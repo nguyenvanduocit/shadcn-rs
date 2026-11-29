@@ -112,6 +112,11 @@ pub struct Painter {
     window_inactive: bool,
     activations: u64,
     chunks: foldhash::HashMap<ChunkId, Retained>,
+    /// The most room [`Self::chunks`] has had: what its table holds, as it
+    /// never shrinks. Its `capacity()` is not: a removed entry leaves a
+    /// tombstone that counts against it until the next rehash, so it falls
+    /// as chunks come and go, by how their ids hash (K4GREEN).
+    chunk_room: usize,
     transforms: Ids,
     clips: Ids,
     effects: Ids,
@@ -1247,6 +1252,9 @@ impl Painter {
         // What left the frame lets go of its text and ids, and its display
         // is kept to record into.
         let mut gone = std::mem::take(&mut self.gone);
+        // Every insert of the record is behind: the table's room now is
+        // the most it will hold until the next record grows it.
+        self.chunk_room = self.chunk_room.max(self.chunks.capacity());
         self.chunks.retain(|_, r| {
             let keep = r.seen == now;
             if !keep {
@@ -1809,7 +1817,8 @@ impl Painter {
     #[must_use]
     pub fn held(&self) -> (usize, u64) {
         let size = |n: usize, each: usize| u64::try_from(n.saturating_mul(each)).unwrap_or(u64::MAX);
-        let table = size(self.chunks.capacity(), std::mem::size_of::<(ChunkId, Retained)>());
+        let room = self.chunk_room.max(self.chunks.capacity());
+        let table = size(room, std::mem::size_of::<(ChunkId, Retained)>());
         let bytes = self.chunks.values().fold(table, |n, r| {
             n.saturating_add(size(r.display.items.capacity(), std::mem::size_of::<Item>()))
                 .saturating_add(size(r.pieces.capacity(), std::mem::size_of::<u64>()))

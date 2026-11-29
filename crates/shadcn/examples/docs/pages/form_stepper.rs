@@ -271,6 +271,9 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     let (x, y) = s.locate("Full Name")?;
     s.click(x, y + 28.0);
     s.type_text("Ada Lovelace");
+    // The name's "Required" goes, and Email moves up with it: located
+    // where the next frame lays it out, not where the last one did.
+    s.settle()?;
     let (x, y) = s.locate("Email")?;
     s.click(x, y + 28.0);
     s.type_text("ada@example.com");

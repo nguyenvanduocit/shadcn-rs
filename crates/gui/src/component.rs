@@ -759,6 +759,9 @@ pub struct ComponentElement {
     /// A control node's description ([`show`], [`each`], [`dynamic_view`]):
     /// its rows are spliced into its parent's children, with no box.
     control: Option<Rc<dyn control::Control>>,
+    /// The slot a typed parent gives it (ADR-0027): its output's root's,
+    /// through every component whose root it is, with no box of its own.
+    pub(crate) slot: Option<crate::layout::engine::Item>,
 }
 
 /// A parent's change to a component's root style, applied after the
@@ -845,6 +848,7 @@ where
         mount: Box::new(Pending { props, setup }),
         fallthrough: None,
         control: None,
+        slot: None,
     }
 }
 
@@ -892,6 +896,9 @@ struct Instance {
     /// there: its output's root is placed by it
     /// ([`crate::element::Common::place`]).
     place: Option<u32>,
+    /// The slot its output's root takes (ADR-0027): its placeholder's, or
+    /// the instance's whose root it is.
+    slot: Option<crate::layout::engine::Item>,
     /// Its last render's output as given and as marked ([`marked`]), when
     /// it was given a node shared with another (a cached output): the
     /// same output given again is the same marked node.
@@ -975,6 +982,7 @@ impl Instance {
             key: self.key,
             at: self.at,
             place: self.place,
+            slot: self.slot,
             marked: self.marked.clone(),
             parent: self.parent,
             depth: self.depth,
@@ -2068,6 +2076,7 @@ fn create(parent: Option<Id>, scope: Scope, props: Box<dyn Any>, render: Render,
             key: None,
             at: 0,
             place: None,
+            slot: None,
             marked: None,
             parent,
             depth,
@@ -2345,9 +2354,9 @@ fn resolve(id: Id) -> Element {
             let (ctl, range) = expand_control(id, c, 0, &before, &mut seen);
             // The box stands in for this instance's root: placed by the
             // instance's key, made by it, as `mark_root` places a root.
-            let place = with_tree(|t| t.get(id).map(|i| (i.key, i.place, i.scope.id().owner_id())));
-            let (key, at, owner) = place.map_or((None, None, None), |(k, p, o)| (k, p, Some(o)));
-            (boxed(ctl, &range, key, at, owner), Some(range))
+            let place = with_tree(|t| t.get(id).map(|i| (i.key, i.place, i.scope.id().owner_id(), i.slot)));
+            let (key, at, owner, slot) = place.map_or((None, None, None, None), |(k, p, o, s)| (k, p, Some(o), s));
+            (boxed(ctl, &range, (key, at, slot), owner), Some(range))
         }
         _ => (
             expand(id, &raw, 0, chain, &before, &mut seen).unwrap_or_else(|| raw.clone()),
@@ -2389,8 +2398,7 @@ fn resolve(id: Id) -> Element {
 fn boxed(
     ctl: Id,
     range: &Rc<[Element]>,
-    key: Option<ElementKey>,
-    place: Option<u32>,
+    (key, place, slot): (Option<ElementKey>, Option<u32>, Option<crate::layout::engine::Item>),
     owner: Option<crate::reactive::OwnerId>,
 ) -> Element {
     let (key, place) = if control::suppressed(control::Suppress::Unplaced) {
@@ -2402,7 +2410,8 @@ fn boxed(
         t.get(ctl)
             .and_then(|i| i.boxed.as_ref())
             .filter(|(r, b)| {
-                Rc::ptr_eq(r, range) && b.common().map(|c| (c.component_key, c.place)) == Some((key, place))
+                Rc::ptr_eq(r, range)
+                    && b.common().map(|c| (c.component_key, c.place, c.slot)) == Some((key, place, slot))
             })
             .map(|(_, b)| b.clone())
     });
@@ -2413,6 +2422,8 @@ fn boxed(
     if let Some(c) = b.common_mut() {
         c.component_key = key;
         c.place = place;
+        // The slot of the instance whose root it stands in for.
+        c.slot = slot;
         if owner.is_some() {
             c.handlers.instance = owner;
         }
@@ -2503,7 +2514,7 @@ fn expand(
                 Chain::Root(key, _, place) => (key, place),
                 Chain::Child(_) => (None, None),
             };
-            Some(boxed(ctl, &range, key, place, None))
+            Some(boxed(ctl, &range, (key, place, root_slot(parent, path, chain)), None))
         }
         Element::Component(c) => {
             let slot = InstanceKey {
@@ -2585,19 +2596,23 @@ fn expand(
             };
             seen.insert(slot, child);
             let (key, at, place) = chain.place(c.key);
+            // Its root's slot: the instance's whose root it is, else its own.
+            let slot_of = root_slot(parent, path, chain).or(c.slot);
             with_tree(|t| {
                 if let Some(i) = t.get_mut(child)
-                    && (i.key, i.at, i.place) != (key, at, place)
+                    && (i.key, i.at, i.place, i.slot) != (key, at, place, slot_of)
                 {
                     i.key = key;
                     i.at = at;
                     i.place = place;
+                    i.slot = slot_of;
                     // Kept, its place changed: its root marked again from
                     // the chain as it is now, and its output expanded
                     // again (a root component of its takes the new chain),
                     // with no render.
                     if let Some(raw) = i.raw.take() {
-                        i.raw = Some(mark_root(&mut i.marked, raw, key, place, i.scope.id().owner_id()));
+                        let owner = i.scope.id().owner_id();
+                        i.raw = Some(mark_root(&mut i.marked, raw, (key, place, slot_of), owner));
                         i.below = true;
                     }
                 }
@@ -2811,37 +2826,54 @@ fn mark_statics(mut raw: Element) -> Element {
 fn mark_root(
     cache: &mut Option<(Element, Element)>,
     raw: Element,
-    key: Option<ElementKey>,
-    place: Option<u32>,
+    mark: RootMark,
     owner: crate::reactive::OwnerId,
 ) -> Element {
-    if !unmarked(&raw, key, place, owner) {
+    if !unmarked(&raw, mark, owner) {
         return raw;
     }
     if !raw.is_shared() {
         *cache = None;
-        return marked(raw, key, place, owner);
+        return marked(raw, mark, owner);
     }
     if let Some((from, to)) = cache.as_ref()
         && from.ptr_eq(&raw)
     {
         return to.clone();
     }
-    let to = marked(raw.clone(), key, place, owner);
+    let to = marked(raw.clone(), mark, owner);
     *cache = Some((raw, to.clone()));
     to
 }
 
+/// What an instance's output's root is marked with: the key and the
+/// static place it is placed by, and the slot a typed parent gave the
+/// instance (ADR-0027).
+type RootMark = (Option<ElementKey>, Option<u32>, Option<crate::layout::engine::Item>);
+
+/// The slot of `parent`'s instance when what sits at `path` under it, in
+/// `chain`, is its output's root (a component, or a control node's box,
+/// with no box of its own between them).
+fn root_slot(parent: Id, path: u64, chain: Chain) -> Option<crate::layout::engine::Item> {
+    if path != 0 || !matches!(chain, Chain::Root(..)) {
+        return None;
+    }
+    with_tree(|t| t.get(parent).and_then(|i| i.slot))
+}
+
 /// Whether `raw`'s root (through a layer around it) lacks the mark
 /// [`marked`] writes.
-fn unmarked(raw: &Element, key: Option<ElementKey>, place: Option<u32>, owner: crate::reactive::OwnerId) -> bool {
+fn unmarked(raw: &Element, mark @ (key, place, slot): RootMark, owner: crate::reactive::OwnerId) -> bool {
     match raw {
         // A component at the root marks its own, placed by this key.
         Element::Component(_) => false,
-        Element::Deferred(d) => unmarked(&d.child, key, place, owner),
-        other => other
-            .common()
-            .is_some_and(|c| c.component_key != key || c.place != place || c.handlers.instance != Some(owner)),
+        Element::Deferred(d) => unmarked(&d.child, mark, owner),
+        other => other.common().is_some_and(|c| {
+            c.component_key != key
+                || c.place != place
+                || slot.is_some_and(|s| c.slot != Some(s))
+                || c.handlers.instance != Some(owner)
+        }),
     }
 }
 
@@ -2852,19 +2884,24 @@ fn unmarked(raw: &Element, key: Option<ElementKey>, place: Option<u32>, owner: c
 /// component's DOM, and shares it with no sibling), and made by the
 /// instance (`owner`, its scope): what tells a node it made from one
 /// another instance made at its path.
-fn marked(mut raw: Element, key: Option<ElementKey>, place: Option<u32>, owner: crate::reactive::OwnerId) -> Element {
+fn marked(mut raw: Element, mark @ (key, place, slot): RootMark, owner: crate::reactive::OwnerId) -> Element {
     if let Element::Deferred(d) = &raw {
         return Element::Deferred(Rc::new(crate::element::Deferred {
             positioning: d.positioning,
             placed: d.placed,
             anchor_part: d.anchor_part,
             tab_after: d.tab_after,
-            child: marked(d.child.clone(), key, place, owner),
+            child: marked(d.child.clone(), mark, owner),
         }));
     }
     if let Some(c) = raw.common_mut() {
         c.component_key = key;
         c.place = place;
+        // A slot given to the instance; with none, the root keeps the one
+        // its render gave it (a row's view under a typed parent).
+        if slot.is_some() {
+            c.slot = slot;
+        }
         c.handlers.instance = Some(owner);
     }
     raw
@@ -2954,8 +2991,8 @@ fn render(id: Id) {
         let Some(i) = t.get_mut(id) else {
             return (Vec::new(), true, Vec::new(), None);
         };
-        let (key, place, owner) = (i.key, i.place, i.scope.id().owner_id());
-        i.raw = Some(mark_root(&mut i.marked, mark_statics(raw), key, place, owner));
+        let (key, place, slot, owner) = (i.key, i.place, i.slot, i.scope.id().owner_id());
+        i.raw = Some(mark_root(&mut i.marked, mark_statics(raw), (key, place, slot), owner));
         i.renders = i.renders.saturating_add(1);
         i.render_scopes.push(rs);
         let excess = i.render_scopes.len().saturating_sub(KEPT_RENDERS);
@@ -2964,11 +3001,12 @@ fn render(id: Id) {
         let updated = if first { Vec::new() } else { i.updated.clone() };
         if first {
             let mounted = std::mem::take(&mut i.mounted);
-            queue_post(
-                mounted
-                    .into_iter()
-                    .map(|f| crate::engine::Stored::owned(crate::engine::Site::AfterLayout, Some(owner), f)),
-            );
+            // Refused (D083), the hooks are dropped here.
+            if let Some(admitted) = crate::engine::admit().admitted() {
+                queue_post(mounted.into_iter().map(|f| {
+                    crate::engine::Stored::owned(crate::engine::Site::AfterLayout, Some(owner), f, admitted.clone())
+                }));
+            }
         }
         (old, first, updated, Some(owner))
     });
@@ -2977,9 +3015,15 @@ fn render(id: Id) {
     each_to_completion(old, Scope::retire);
     if let Some(owner) = scope
         && !first
+        && let Some(admitted) = crate::engine::admit().admitted()
     {
         queue_post(updated.into_iter().map(|f| -> PostHook {
-            crate::engine::Stored::owned(crate::engine::Site::AfterLayout, Some(owner), Box::new(move || f()))
+            crate::engine::Stored::owned(
+                crate::engine::Site::AfterLayout,
+                Some(owner),
+                Box::new(move || f()),
+                admitted.clone(),
+            )
         }));
     }
     count(|s| s.renders = s.renders.saturating_add(1));
@@ -3162,6 +3206,11 @@ pub fn is_cold_render() -> bool {
 /// runs in): if that is disposed before the layout, `f` never runs. Called
 /// with no owner, it is a bug (a debug build panics) and `f` never runs.
 pub fn after_layout(f: impl FnOnce() + 'static) {
+    // Refused (D083): a no-op, `f` dropped here.
+    if let crate::engine::Admission::Refuse = crate::engine::admit() {
+        drop(f);
+        return;
+    }
     match Owner::current() {
         Some(owner) => owner.after_layout(f),
         None => debug_assert!(false, "gui: `after_layout` outside any owner never runs"),
@@ -3185,8 +3234,13 @@ impl Owner {
     /// [`after_layout`], for this owner: `f` never runs if it is disposed
     /// before the layout.
     pub fn after_layout(self, f: impl FnOnce() + 'static) {
+        // Refused (D083): a no-op, `f` dropped here.
+        let Some(admitted) = crate::engine::admit().admitted() else {
+            drop(f);
+            return;
+        };
         let f: Box<dyn FnOnce()> = Box::new(f);
-        let f = crate::engine::Stored::owned(crate::engine::Site::AfterLayout, Some(self.0), f);
+        let f = crate::engine::Stored::owned(crate::engine::Site::AfterLayout, Some(self.0), f, admitted);
         queue_post([f]);
     }
 }
@@ -3216,6 +3270,11 @@ fn queue_post(hooks: impl IntoIterator<Item = PostHook>) {
 
 /// Run `f` after this instance's first frame is laid out.
 pub fn on_mounted(f: impl FnOnce() + 'static) {
+    // Refused (D083): kept by no instance, dropped here.
+    if let crate::engine::Admission::Refuse = crate::engine::admit() {
+        drop(f);
+        return;
+    }
     match current() {
         Some(id) => with_tree(|t| {
             if let Some(i) = t.get_mut(id) {
@@ -3228,6 +3287,11 @@ pub fn on_mounted(f: impl FnOnce() + 'static) {
 
 /// Run `f` after each frame in which this instance rendered again.
 pub fn on_updated(f: impl Fn() + 'static) {
+    // Refused (D083): kept by no instance, dropped here.
+    if let crate::engine::Admission::Refuse = crate::engine::admit() {
+        drop(f);
+        return;
+    }
     match current() {
         Some(id) => with_tree(|t| {
             if let Some(i) = t.get_mut(id) {

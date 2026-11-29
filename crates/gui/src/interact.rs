@@ -181,8 +181,10 @@ pub fn window_active() -> bool {
 /// Record whether the window has the keyboard focus, written only when it
 /// changed (the platform's focus event, a scenario's [`crate::app::Scenario::set_window_active`]).
 pub(crate) fn set_window_active(t: &crate::engine::Turn, active: bool) {
-    let a = crate::focus::window_signals().active;
-    crate::engine::commit(t, |c| a.put(active, c));
+    let Some(s) = crate::focus::window_signals_to_write() else {
+        return;
+    };
+    crate::engine::commit(t, |c| s.active.put(active, c));
 }
 
 /// Where the pointer is over the window, in window pixels, `None` while it
@@ -196,8 +198,10 @@ pub fn pointer_position() -> Option<(f32, f32)> {
 
 /// Record where the pointer is, written only when it moved.
 fn track_pointer(at: Option<(f32, f32)>) {
-    let p = crate::focus::window_signals().pointer;
-    crate::engine::commit_here(|c| p.put(at, c));
+    let Some(s) = crate::focus::window_signals_to_write() else {
+        return;
+    };
+    crate::engine::commit_here(|c| s.pointer.put(at, c));
 }
 
 /// The user acts by `m` now, as the input that shows it comes in, before

@@ -1888,16 +1888,17 @@ mod asks {
     /// answered, for each tree: a flex row measures a text leaf once for
     /// its base size and its automatic minimum together. Before, the
     /// measures were 24, 48, 12, 72 and 12 (the asks are the same: the
-    /// second finds its answer kept).
+    /// second finds its answer kept). The root's own question is asked too
+    /// (L2: one population for asked and ran).
     #[test]
     fn a_flex_row_measures_a_text_leaf_once_for_its_base_size_and_its_minimum() {
         // [asked, ran] as [min, max, definite, placement], then measures.
         let want: [(&str, [u64; 4], [u64; 4], u64); 5] = [
-            ("text row", [8, 8, 0, 8], [8, 8, 0, 9], 16),
-            ("nested flex", [212, 164, 0, 36], [52, 84, 0, 37], 32),
-            ("card grid", [54, 30, 0, 18], [18, 6, 0, 19], 12),
-            ("list window", [132, 24, 0, 48], [96, 0, 0, 49], 48),
-            ("wrapping row", [4, 4, 0, 4], [4, 4, 0, 5], 8),
+            ("text row", [8, 8, 0, 9], [8, 8, 0, 9], 16),
+            ("nested flex", [116, 132, 0, 37], [32, 68, 0, 37], 32),
+            ("card grid", [54, 30, 0, 19], [18, 6, 0, 19], 12),
+            ("list window", [132, 24, 0, 49], [96, 0, 0, 49], 48),
+            ("wrapping row", [4, 4, 0, 5], [4, 4, 0, 5], 8),
         ];
         for ((name, el), (n, asked, ran, measures)) in trees().into_iter().zip(want) {
             let (s, _) = laid(&el);

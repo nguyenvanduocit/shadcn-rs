@@ -1059,8 +1059,8 @@ fn a_cached_root_given_again_is_marked_once_and_is_the_same_node() {
     let owner = crate::reactive::Scope::new().id().owner_id();
     let cached = div().width(10.0).into_element();
     let mut cache = None;
-    let first = mark_root(&mut cache, cached.clone(), Some(7), None, owner);
-    let again = mark_root(&mut cache, cached.clone(), Some(7), None, owner);
+    let first = mark_root(&mut cache, cached.clone(), (Some(7), None, None), owner);
+    let again = mark_root(&mut cache, cached.clone(), (Some(7), None, None), owner);
     assert!(first.ptr_eq(&again), "the same marked node");
     assert!(!first.ptr_eq(&cached), "the cached one is left as it was");
     assert_eq!(first.common().and_then(|c| c.handlers.instance), Some(owner));

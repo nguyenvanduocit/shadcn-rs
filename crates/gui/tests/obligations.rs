@@ -274,6 +274,13 @@ const ENTRIES: &[Entry] = &[
         Guard,
         "ends a Shared init's step",
     ),
+    // layout/lay.rs
+    e(
+        "crates/gui/src/layout/lay.rs",
+        "ShowSlots",
+        Plumbing,
+        "pushes the show's control node onto the builder it borrows (memory only): no engine work",
+    ),
     // style.rs
     e(
         "crates/gui/src/style.rs",
@@ -1050,6 +1057,36 @@ const UNCOUNTED_LENDS: &[(&str, &str, &str)] = &[
         "a value being built: no world state",
     ),
     (
+        "crates/gui/src/layout/engine/typed.rs",
+        "row",
+        "a builder the call makes and owns: no world state is lent",
+    ),
+    (
+        "crates/gui/src/layout/engine/typed.rs",
+        "column",
+        "a builder the call makes and owns: no world state is lent",
+    ),
+    (
+        "crates/gui/src/layout/engine/typed.rs",
+        "stack",
+        "a builder the call makes and owns: no world state is lent",
+    ),
+    (
+        "crates/gui/src/layout/lay.rs",
+        "row",
+        "a builder the call makes and owns: no world state is lent",
+    ),
+    (
+        "crates/gui/src/layout/lay.rs",
+        "column",
+        "a builder the call makes and owns: no world state is lent",
+    ),
+    (
+        "crates/gui/src/layout/lay.rs",
+        "stack",
+        "a builder the call makes and owns: no world state is lent",
+    ),
+    (
         "crates/gui/src/component/control.rs",
         "with_item",
         "a row's item, read through its signal's counted lend",
@@ -1319,4 +1356,141 @@ fn the_gate_lint_catches_a_switch_without_a_count() {
     let problems = gates(&files);
     assert_eq!(problems.len(), 1, "{problems:#?}");
     assert!(problems[0].contains("`Bare` switches"), "{problems:#?}");
+}
+
+/// What registers work that outlives the code making it (D083): an owner
+/// asked for an obligation, a user closure kept to run later, a window's
+/// ambient state written.
+const REGISTERS: &[&str] = &[
+    "engine::owner(",
+    "Stored::owned(",
+    "Stored::by_runtime(",
+    "window_signals().",
+];
+
+/// What shows a body went through the one admission (D083): asked it, was
+/// handed its proof, or writes through the window it resolves.
+const ADMITS: &[&str] = &["admit()", "admitted", "window_to_write()", "window_signals_to_write()"];
+
+/// The public registrars (D083) that must ask the admission themselves,
+/// as (file, fn): each starts a thread, keeps a caller's closure or writes
+/// outside the window, so none may be wrong silently.
+const REGISTRARS: &[(&str, &str)] = &[
+    ("crates/gui/src/port.rs", "port"),
+    ("crates/gui/src/port.rs", "spawn"),
+    ("crates/gui/src/mailbox.rs", "closed_by"),
+    ("crates/gui/src/clock.rs", "after"),
+    ("crates/gui/src/component.rs", "after_layout"),
+    ("crates/gui/src/component.rs", "on_mounted"),
+    ("crates/gui/src/component.rs", "on_updated"),
+    ("crates/gui/src/reactive/effect.rs", "new"),
+    ("crates/gui/src/reactive/effect.rs", "on_cleanup"),
+    ("crates/gui/src/clipboard.rs", "answered"),
+    ("crates/gui/src/engine.rs", "own"),
+    ("crates/gui/src/focus.rs", "set_focus"),
+    ("crates/gui/src/focus.rs", "window_focus_mut"),
+];
+
+/// What is wrong with the registrars in `files` (D083, ADR-0038), each a
+/// line of the failure message:
+///
+/// - **One admission:** `Here::now(` is asked only by `engine::admit`, so
+///   the window work is kept in is the one the admission saw.
+/// - **Every registrar admits:** a `fn` whose body asks an owner, keeps a
+///   closure in a `Stored` or reads the window's ambient signals to write
+///   them goes through the admission in the same body (or was handed its
+///   proof); reads of ambient signals are named as such (`.get()` on
+///   them, nothing else) and pass.
+/// - **The listed public registrars** ([`REGISTRARS`]) each ask it.
+fn registrars(files: &[(String, String)], listed: &[(&str, &str)]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (path, src) in files {
+        let code = library(src);
+        for (name, at) in fns(&code) {
+            let body = drop_body(&code, at);
+            if body.contains("Here::now(") && !(path.ends_with("engine/turn.rs") && (name == "admit" || name == "now"))
+            {
+                problems.push(format!(
+                    "{path}: `{name}` asks `Here::now` itself: keep work only through `engine::admit` (D083)"
+                ));
+            }
+            let registers = REGISTERS.iter().copied().find(|r| {
+                body.match_indices(r).any(|(i, _)| {
+                    // An ambient read (`window_signals().x.get()`) keeps
+                    // nothing; only a write registers.
+                    *r != "window_signals()." || {
+                        let field = &body[i + r.len()..];
+                        !field[ident(field).len()..].starts_with(".get()")
+                    }
+                })
+            });
+            if let Some(r) = registers
+                && !(path.ends_with("engine/turn.rs") || name == "owner" && path.ends_with("engine.rs"))
+                && !ADMITS.iter().any(|a| body.contains(a))
+            {
+                problems.push(format!(
+                    "{path}: `{name}` registers work (`{r}`) without the admission: ask `engine::admit` first (D083)"
+                ));
+            }
+        }
+    }
+    for (file, name) in listed {
+        let Some((_, src)) = files.iter().find(|(p, _)| p == file) else {
+            problems.push(format!("{file}: listed registrar file is gone"));
+            continue;
+        };
+        let code = library(src);
+        let bodies: Vec<&str> = fns(&code)
+            .into_iter()
+            .filter(|(n, _)| n == name)
+            .map(|(_, at)| drop_body(&code, at))
+            .collect();
+        if bodies.is_empty() {
+            problems.push(format!("{file}: listed registrar `{name}` is gone"));
+        } else if !bodies.iter().any(|b| ADMITS.iter().any(|a| b.contains(a))) {
+            problems.push(format!(
+                "{file}: registrar `{name}` does not ask the admission: call `engine::admit` first (D083)"
+            ));
+        }
+    }
+    problems
+}
+
+#[test]
+fn every_registrar_goes_through_the_one_admission() {
+    let files: Vec<(String, String)> = workspace()
+        .into_iter()
+        .filter(|(p, _)| p.starts_with("crates/gui/"))
+        .collect();
+    let problems = registrars(&files, REGISTRARS);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn the_registrar_lint_catches_one_that_skips_the_admission() {
+    let fixture = r"
+        pub fn after(delay: Duration, f: impl Fn() + 'static) -> TimerId {
+            let Some(admitted) = crate::engine::admit().admitted() else { return TimerId(0) };
+            push(Stored::owned(Site::Timer, None, Box::new(f), admitted));
+        }
+        pub fn every(f: impl Fn() + 'static) { let o = crate::engine::owner(); keep(o, f); }
+        fn read() -> bool { crate::focus::window_signals().visible.get() }
+        fn write(v: bool) { let s = crate::focus::window_signals().visible; s.put(v); }
+        fn sneak() { let h = Here::now(); }
+    ";
+    let files = [("crates/gui/src/clock.rs".to_owned(), fixture.to_owned())];
+    let problems = registrars(
+        &files,
+        &[
+            ("crates/gui/src/clock.rs", "after"),
+            ("crates/gui/src/clock.rs", "gone"),
+        ],
+    );
+    let named = |s: &str| problems.iter().any(|p| p.contains(s));
+    assert!(named("`every` registers"), "{problems:#?}");
+    assert!(named("`write` registers"), "{problems:#?}");
+    assert!(named("`sneak` asks `Here::now`"), "{problems:#?}");
+    assert!(named("`gone` is gone"), "{problems:#?}");
+    assert!(!named("`after`") && !named("`read`"), "{problems:#?}");
+    assert_eq!(problems.len(), 4, "{problems:#?}");
 }

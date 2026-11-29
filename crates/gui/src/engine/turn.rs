@@ -762,8 +762,50 @@ pub(crate) fn contained<R>(f: impl FnOnce() -> R) -> Option<R> {
 /// making that window (the reactive core used alone makes none).
 struct Here(Option<std::rc::Weak<FocusRoot>>);
 
+/// What the one admission answers for code that would register work now
+/// (D083, ADR-0038): run it, kept in the window current now, or refuse it.
+#[must_use]
+pub(crate) enum Admission {
+    /// Admitted: the proof a registrar keeps its work with.
+    Run(Admitted),
+    /// A closed window's own code runs, after its close: what it would
+    /// register is dropped where it is made, its captures with it, and the
+    /// registrar answers an already ended handle.
+    Refuse,
+}
+
+/// The proof that code registering work was admitted ([`admit`]), and the
+/// window it is kept in. Only [`admit`] makes one, so no work is kept
+/// ([`Stored::owned`] takes one) without going through it.
+#[derive(Clone)]
+pub(crate) struct Admitted(Here);
+
+/// The one admission of every registrar (D083): a port, a mailbox, a
+/// spawn, a timer, a hook, an effect or cleanup, an obligation, a window
+/// write. Asked first, before a registrar publishes a handle, keeps a
+/// closure or starts a thread. Refused only while a closed window's own
+/// code runs after its close (`Gone` on top of the window stack): what it
+/// makes belongs to no window, so it never runs in any.
+pub(crate) fn admit() -> Admission {
+    if crate::focus::in_closed_window() {
+        return Admission::Refuse;
+    }
+    Admission::Run(Admitted(Here::now()))
+}
+
+impl Admission {
+    /// The proof, or `None` refused.
+    pub(crate) fn admitted(self) -> Option<Admitted> {
+        match self {
+            Self::Run(a) => Some(a),
+            Self::Refuse => None,
+        }
+    }
+}
+
 impl Here {
-    /// The window current now, to run scheduled work in later.
+    /// The window current now, to run scheduled work in later. Only
+    /// [`admit`] asks it.
     fn now() -> Self {
         Self(crate::focus::entered_window().as_ref().map(Rc::downgrade))
     }
@@ -776,7 +818,7 @@ impl Here {
             if !dispatching() && !super::forking() {
                 return thread_turn(|| reach(site, f)).flatten();
             }
-            let _thread = (crate::focus::entered_window().is_some()).then(|| crate::focus::enter_thread(&Entering(())));
+            let _thread = (!crate::focus::in_thread_window()).then(|| crate::focus::enter_thread(&Entering(())));
             return reach(site, f);
         };
         // Its window while it is open or closing (its close runs what its
@@ -859,13 +901,14 @@ pub(crate) struct Stored<F> {
 crate::engine::parts_whole!(Stored<Box<dyn FnOnce()>>, Stored<()>);
 
 impl<F> Stored<F> {
-    /// `f`, of kind `site`, kept in the window current now, owned by
-    /// `owner`, which the gate asks as it would run (ADR-0036).
-    pub(crate) fn owned(site: Site, owner: Option<crate::reactive::OwnerId>, f: F) -> Self {
+    /// `f`, of kind `site`, kept in the window `admitted` names (the one
+    /// current as it was admitted, [`admit`]), owned by `owner`, which the
+    /// gate asks as it would run (ADR-0036).
+    pub(crate) fn owned(site: Site, owner: Option<crate::reactive::OwnerId>, f: F, admitted: Admitted) -> Self {
         stored_kind(site);
         Self {
             site,
-            here: Here::now(),
+            here: admitted.0,
             owner,
             f,
         }
@@ -874,8 +917,21 @@ impl<F> Stored<F> {
     /// [`Self::owned`] for work the reactive runtime runs and gates by its
     /// own node ([`crate::reactive::hold_of`] in its run): an effect's
     /// body, a cleanup.
-    pub(crate) fn by_runtime(site: Site, f: F) -> Self {
-        Self::owned(site, None, f)
+    pub(crate) fn by_runtime(site: Site, f: F, admitted: Admitted) -> Self {
+        Self::owned(site, None, f, admitted)
+    }
+
+    /// `f`, of kind `site`, owned by `owner`, kept in the window this was
+    /// kept in (admitted with it): a delivery held for its owner's
+    /// revival runs where its mailbox or port was made, whoever sent it.
+    pub(crate) fn beside<G>(&self, site: Site, owner: Option<crate::reactive::OwnerId>, f: G) -> Stored<G> {
+        stored_kind(site);
+        Stored {
+            site,
+            here: self.here.clone(),
+            owner,
+            f,
+        }
     }
 
     /// Whether it was made in `window` (its close lets it go).

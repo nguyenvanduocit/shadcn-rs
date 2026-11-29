@@ -31,8 +31,11 @@ pub fn set_window_size(size: (f32, f32)) {
 
 /// The current window is `size` logical pixels, in the turn `t`.
 pub(crate) fn put_window_size(t: &Turn, size: (f32, f32)) {
-    let s = crate::focus::window_signals().size;
-    commit(t, |c| s.put(Some(size), c));
+    // Under a closed window's code after its close, no window (D083).
+    let Some(s) = crate::focus::window_signals_to_write() else {
+        return;
+    };
+    commit(t, |c| s.size.put(Some(size), c));
 }
 
 /// Whether the current window can be seen: not minimised or covered
@@ -56,8 +59,11 @@ pub fn set_window_visible(visible: bool) {
 
 /// The current window can (or cannot) be seen, in the turn `t`.
 pub(crate) fn put_window_visible(t: &Turn, visible: bool) {
-    let s = crate::focus::window_signals().visible;
-    commit(t, |c| s.put(visible, c));
+    // Under a closed window's code after its close, no window (D083).
+    let Some(s) = crate::focus::window_signals_to_write() else {
+        return;
+    };
+    commit(t, |c| s.visible.put(visible, c));
 }
 
 /// The app runs with motion reduced (or not): part of the turn under way,

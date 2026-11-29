@@ -848,19 +848,32 @@ fn a_window_closed_inside_a_scheduled_entry_is_put_back_current() {
     drop(y);
 }
 
-/// Opus r17 I1, with the closed window still held: closed (not dropped)
-/// inside another window's turn, it is struck off the stack, so the code
-/// after it never runs in it; an effect made there runs.
+/// ADR-0038 (D068; was Opus r17 I1's `..._is_never_current_again`): X,
+/// closed (and still held) by its own effect entered from Y's turn, runs
+/// the rest of that code in no window: an effect made there never runs and
+/// lets go of what it captured at once, a read of the window's state sees
+/// the thread window's, and a focus write moves no window's focus, Y's
+/// included.
 #[test]
-fn a_window_closed_but_held_inside_another_turn_is_never_current_again() {
+fn work_made_after_a_window_closes_itself_is_dropped() {
     let mut y = pipe();
+    y.act("y shows", || env::set_window_visible(true));
     let x: Rc<std::cell::RefCell<Option<Pipeline>>> = Rc::new(std::cell::RefCell::new(Some(pipe())));
     let kept: Rc<std::cell::RefCell<Option<Pipeline>>> = Rc::default();
     let ran = Rc::new(Cell::new(false));
+    let captured = Rc::new(());
+    let read = Rc::new(Cell::new(None));
     let s = Signal::new(0);
     {
-        let (slot, kept, ran) = (Rc::clone(&x), Rc::clone(&kept), Rc::clone(&ran));
+        let (slot, kept, ran, captured, read) = (
+            Rc::clone(&x),
+            Rc::clone(&kept),
+            Rc::clone(&ran),
+            Rc::clone(&captured),
+            Rc::clone(&read),
+        );
         x.borrow_mut().as_mut().expect("x").act("x", move || {
+            env::set_window_visible(false);
             // X's effect: run in X, entered from Y's turn when Y writes.
             Effect::new(move || {
                 if s.get() == 1 {
@@ -868,15 +881,244 @@ fn a_window_closed_but_held_inside_another_turn_is_never_current_again() {
                     closing.close().expect("closed");
                     // Held, not dropped: its handle still upgrades.
                     *kept.borrow_mut() = Some(closing);
-                    let r = Rc::clone(&ran);
-                    Effect::new(move || r.set(true));
+                    let (r, c) = (Rc::clone(&ran), Rc::clone(&captured));
+                    Effect::new(move || {
+                        std::hint::black_box(&c);
+                        r.set(true);
+                    });
+                    read.set(Some(env::window_visible()));
+                    gui::focus::set_focus(Some(gui::FocusHandle::new().id()), true);
+                }
+            });
+        });
+    }
+    let focus_before = y.read(gui::focus::focused).expect("y open");
+    y.act("y writes", || s.set(1));
+    assert!(kept.borrow().is_some(), "X closed and held");
+    assert!(!ran.get(), "an effect made after X closed itself ran");
+    // X's own effect went with X's close; the one made after it, at once.
+    assert_eq!(
+        Rc::strong_count(&captured),
+        1,
+        "what the effect made after the close captured is still held"
+    );
+    assert_eq!(
+        read.get(),
+        Some(true),
+        "a read there sees the thread window's state, never X's (hidden)"
+    );
+    assert_eq!(
+        y.read(gui::focus::focused).expect("y open"),
+        focus_before,
+        "Y's focus moved"
+    );
+    drop(kept.borrow_mut().take());
+    drop(y);
+}
+
+/// K4GREEN r2 (Codex and Claude r1, D083): every registrar refuses work
+/// made after a window closes itself, at the one admission: a port is
+/// closed and lets its capture go, a mailbox refuses sends, a spawn starts
+/// no thread and is cancelled, a timer is not pushed, a hook after layout
+/// is a no-op (no panic), a window write moves no window. A window opened
+/// in the same remainder still runs its own work, and Y's timer runs.
+#[test]
+fn every_registrar_refuses_work_made_after_a_window_closes_itself() {
+    clock::script_fresh(Duration::ZERO);
+    let mut y = pipe();
+    let y_ran = Rc::new(Cell::new(false));
+    {
+        let y_ran = Rc::clone(&y_ran);
+        y.act("y's timer", move || {
+            clock::after(Duration::from_millis(10), move || y_ran.set(true));
+        });
+    }
+    let x: Rc<std::cell::RefCell<Option<Pipeline>>> = Rc::new(std::cell::RefCell::new(Some(pipe())));
+    let trigger = Signal::new(false);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let captured = Rc::new(());
+    let job_captured = Arc::new(());
+    let ran = Rc::new(Cell::new(0_u32));
+    let w_ran = Rc::new(Cell::new(false));
+    let w_kept: Rc<std::cell::RefCell<Option<Pipeline>>> = Rc::default();
+    let seen: Rc<std::cell::RefCell<Vec<String>>> = Rc::default();
+    {
+        let (slot, captured, job_captured, ran, w_ran, w_kept, seen) = (
+            Rc::clone(&x),
+            Rc::clone(&captured),
+            Arc::clone(&job_captured),
+            Rc::clone(&ran),
+            Rc::clone(&w_ran),
+            Rc::clone(&w_kept),
+            Rc::clone(&seen),
+        );
+        x.borrow_mut().as_mut().expect("x").act("install", move || {
+            Effect::new(move || {
+                if !trigger.get() {
+                    return;
+                }
+                slot.borrow_mut().take().expect("x").close().expect("closed");
+                let mut wrong = Vec::new();
+                let (p, m, t) = (Rc::clone(&captured), Rc::clone(&captured), Rc::clone(&captured));
+                let (rp, rm, rt) = (Rc::clone(&ran), Rc::clone(&ran), Rc::clone(&ran));
+                let port = gui::port(move |()| {
+                    std::hint::black_box(&p);
+                    rp.set(rp.get() + 1);
+                });
+                if port.is_open() {
+                    wrong.push("port open");
+                }
+                port.post(());
+                let sender = gui::mailbox(move |()| {
+                    std::hint::black_box(&m);
+                    rm.set(rm.get() + 1);
+                });
+                if sender.send(()).is_ok() {
+                    wrong.push("mailbox took a send");
+                }
+                let (job, held) = (tx.clone(), Arc::clone(&job_captured));
+                let task = gui::spawn(
+                    move |c| {
+                        std::hint::black_box(&held);
+                        while !c.is_cancelled() {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                        job.send(()).ok();
+                    },
+                    |()| {},
+                );
+                if !task.is_cancelled() {
+                    wrong.push("spawned task not cancelled");
+                }
+                let timer = clock::after(Duration::from_millis(5), move || {
+                    std::hint::black_box(&t);
+                    rt.set(rt.get() + 1);
+                });
+                if clock::is_pending(timer) {
+                    wrong.push("timer pending");
+                }
+                env::set_window_visible(false);
+                env::set_window_size((7.0, 7.0));
+                if catch_unwind(AssertUnwindSafe(|| gui::after_layout(|| {}))).is_err() {
+                    wrong.push("after_layout panicked");
+                }
+                // A window opened here is open: its code is admitted.
+                let mut w = pipe();
+                let w_ran = Rc::clone(&w_ran);
+                w.act("w", move || {
+                    Effect::new(move || w_ran.set(true));
+                });
+                *w_kept.borrow_mut() = Some(w);
+                seen.borrow_mut().extend(wrong.into_iter().map(str::to_owned));
+            });
+        });
+    }
+    y.act("trigger", || trigger.set(true));
+    y.act("advance", || {
+        clock::advance_to(Duration::from_millis(20));
+    });
+    assert_eq!(
+        *seen.borrow(),
+        Vec::<String>::new(),
+        "work made after the close escaped"
+    );
+    assert_eq!(ran.get(), 0, "a port, mailbox or timer made after the close ran");
+    assert_eq!(Rc::strong_count(&captured), 1, "a refused registrar kept its capture");
+    assert!(
+        rx.recv_timeout(Duration::from_millis(200)).is_err(),
+        "a spawn made after the close started its job"
+    );
+    assert_eq!(Arc::strong_count(&job_captured), 1, "a refused spawn kept its job");
+    assert_eq!(
+        (env::window_visible(), env::window_size()),
+        (true, None),
+        "a window write after the close reached the thread window"
+    );
+    assert!(w_ran.get(), "a window opened in the remainder did not run its effect");
+    assert!(y_ran.get(), "Y's own timer did not run");
+    drop(w_kept.borrow_mut().take());
+}
+
+/// The control of [`every_registrar_refuses_work_made_after_a_window_closes_itself`]:
+/// a spawn made in an open window is cancelled by that window's close.
+#[test]
+fn a_spawn_made_in_an_open_window_is_cancelled_by_its_close() {
+    let mut a = pipe();
+    let task = Rc::new(std::cell::RefCell::new(None));
+    let (tx, rx) = std::sync::mpsc::channel();
+    {
+        let task = Rc::clone(&task);
+        a.act("spawn", move || {
+            *task.borrow_mut() = Some(gui::spawn(
+                move |c| {
+                    while !c.is_cancelled() {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    tx.send(()).ok();
+                },
+                |()| {},
+            ));
+        });
+    }
+    assert!(
+        !task.borrow().as_ref().expect("a task").is_cancelled(),
+        "cancelled while open"
+    );
+    a.close().expect("closed");
+    assert!(
+        task.borrow().as_ref().expect("a task").is_cancelled(),
+        "its close cancelled it"
+    );
+    assert!(
+        rx.recv_timeout(Duration::from_secs(2)).is_ok(),
+        "the job saw its cancel"
+    );
+}
+
+/// ADR-0038 rule 4: with Y, X, Z on the stack, Z (entered from X's code)
+/// closes X: what Z makes runs, in Z; what X's code makes once Z returns
+/// is dropped.
+#[test]
+fn a_window_closed_by_a_nested_turn_drops_its_own_remainder() {
+    let mut y = pipe();
+    let x: Rc<std::cell::RefCell<Option<Pipeline>>> = Rc::new(std::cell::RefCell::new(Some(pipe())));
+    let z: Rc<std::cell::RefCell<Pipeline>> = Rc::new(std::cell::RefCell::new(pipe()));
+    let kept: Rc<std::cell::RefCell<Option<Pipeline>>> = Rc::default();
+    let (in_z, after) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
+    let s = Signal::new(0);
+    {
+        let (slot, kept, z, in_z, after) = (
+            Rc::clone(&x),
+            Rc::clone(&kept),
+            Rc::clone(&z),
+            Rc::clone(&in_z),
+            Rc::clone(&after),
+        );
+        x.borrow_mut().as_mut().expect("x").act("x", move || {
+            Effect::new(move || {
+                if s.get() == 1 {
+                    let (slot, kept, in_z) = (Rc::clone(&slot), Rc::clone(&kept), Rc::clone(&in_z));
+                    z.borrow_mut().act("z closes x", move || {
+                        let mut closing = slot.borrow_mut().take().expect("x");
+                        closing.close().expect("closed");
+                        *kept.borrow_mut() = Some(closing);
+                        Effect::new(move || in_z.set(true));
+                    });
+                    let a = Rc::clone(&after);
+                    Effect::new(move || a.set(true));
                 }
             });
         });
     }
     y.act("y writes", || s.set(1));
-    assert!(kept.borrow().is_some(), "X closed and held");
-    assert!(ran.get(), "an effect made after X closed ran, never in X");
+    assert!(kept.borrow().is_some(), "X closed");
+    assert!(in_z.get(), "what Z made after closing X ran, in Z");
+    assert!(!after.get(), "what X's code made once Z returned ran");
+    assert_eq!(
+        Rc::strong_count(&after),
+        1,
+        "what X's code made once Z returned is still held, never dropped"
+    );
     drop(kept.borrow_mut().take());
     drop(y);
 }

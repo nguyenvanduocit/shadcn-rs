@@ -52,6 +52,107 @@ const WALK_FRAMES: u32 = 4;
 const GROWTH: u64 = 256 * 1024;
 /// Rounds of steady frames; the fastest round's median is what runs compare.
 const ROUNDS: usize = 3;
+/// One display refresh at 60 Hz: how far apart steady frames are (D070).
+const REFRESH: Duration = Duration::from_nanos(16_666_667);
+/// Every page, and the most allocations a steady frame's commit may make on
+/// it (D080, replacing D072's two-page list): the higher of K4GREEN's two
+/// full runs (docs/m10/runs/K4GREEN/r1-bench-all{,-2}.output), plus twice
+/// the run-to-run difference where the runs differed (sidebar, terminal,
+/// test-results, trace). Kept here, not in the baseline json, so a new
+/// baseline cannot raise a cap; a page with no row fails. Caps only go
+/// down: a change that lowers a page's commit lowers its row with it. The
+/// non-zero ones go to 0 for still pages once the bench tells moving pages
+/// from still ones (the K5 issue D080 filed).
+const COMMIT_CAPS: &[(&str, u64)] = &[
+    ("accordion", 8),
+    ("alert", 0),
+    ("alert-dialog", 2),
+    ("aspect-ratio", 0),
+    ("attachment", 2),
+    ("avatar", 2),
+    ("badge", 0),
+    ("breadcrumb", 0),
+    ("bubble", 0),
+    ("button", 3),
+    ("button-group", 12),
+    ("calendar", 351),
+    ("card", 0),
+    ("carousel", 135),
+    ("chart", 202),
+    ("chat", 1),
+    ("checkbox", 2),
+    ("code-block", 771),
+    ("collapsible", 0),
+    ("combobox", 10),
+    ("command", 124),
+    ("context-menu", 0),
+    ("dialog", 8),
+    ("drawer", 143),
+    ("dropdown-menu", 7),
+    ("empty", 0),
+    ("field", 0),
+    ("file-tree", 0),
+    ("form", 103),
+    ("form_formisch", 3),
+    ("form_stepper", 0),
+    ("form_tanstack", 3),
+    ("form_vee", 3),
+    ("hover-card", 0),
+    ("input", 110),
+    ("input-group", 124),
+    ("input-otp", 0),
+    ("item", 0),
+    ("kbd", 4),
+    ("label", 0),
+    ("marker", 3),
+    ("menubar", 8),
+    ("message", 0),
+    ("message-scroller", 24),
+    ("native-select", 1),
+    ("navigation-menu", 7),
+    ("number-field", 111),
+    ("pagination", 2),
+    ("pin-input", 0),
+    ("plan", 1),
+    ("popover", 2),
+    ("progress", 0),
+    ("prompt-input", 117),
+    ("questionnaire", 11),
+    ("radio-group", 1),
+    ("range-calendar", 1),
+    ("reasoning", 0),
+    ("resizable", 0),
+    ("scroll-area", 0),
+    ("scroll-fade", 2),
+    ("select", 10),
+    ("separator", 0),
+    ("sheet", 8),
+    ("shimmer", 0),
+    ("sidebar", 41),
+    ("skeleton", 9),
+    ("slider", 1),
+    ("sonner", 7),
+    ("spinner", 24),
+    ("stack-trace", 0),
+    ("stepper", 2),
+    ("subagent", 570),
+    ("switch", 2),
+    ("table", 1),
+    ("tabs", 0),
+    ("tags-input", 0),
+    ("terminal", 540),
+    ("test-results", 648),
+    ("textarea", 1),
+    ("toggle", 0),
+    ("toggle-group", 0),
+    ("tool", 0),
+    ("tooltip", 12),
+    ("trace", 44),
+    ("typography", 0),
+];
+/// Uncounted frames before each steady round: the compositor's timeline
+/// keeps 250 ms of presented frames, 15 refreshes, and one more (D070).
+const WARM_FRAMES: u32 = 16;
 /// More times a page that reads slower than the baseline is measured.
 const CONFIRM: usize = 2;
 /// How far a best round's median may move from the baseline's before it counts:
@@ -123,6 +224,9 @@ struct Bench {
     stages: Timings,
     /// The steady frames' median allocations and bytes allocated.
     allocations: Option<Heap>,
+    /// The most allocations a steady frame's commit made (the compositor's
+    /// compose and draw): 0, or the page FAILs (D070).
+    commit: Option<u64>,
     rest: Footprint,
     walked: usize,
     targets: usize,
@@ -144,8 +248,26 @@ impl Bench {
             .is_some_and(|(images, heap)| past(images) || heap.is_some_and(past))
     }
 
+    /// The most a steady frame's commit may allocate here (D070, D080);
+    /// `None` for a page [`COMMIT_CAPS`] has no row for.
+    fn commit_cap(&self) -> Option<u64> {
+        COMMIT_CAPS
+            .iter()
+            .find(|(page, _)| *page == self.page)
+            .map(|&(_, cap)| cap)
+    }
+
+    /// A steady frame's commit allocated past its cap, or the page has no
+    /// cap (D070, D080).
+    fn commit_allocates(&self) -> bool {
+        match self.commit_cap() {
+            None => true,
+            Some(cap) => self.commit.is_some_and(|n| n > cap),
+        }
+    }
+
     fn grade(&self, options: &Options) -> &'static str {
-        if self.over_budget(options) || self.grew() {
+        if self.over_budget(options) || self.grew() || self.commit_allocates() {
             "FAIL"
         } else {
             "PASS"
@@ -178,6 +300,9 @@ impl Bench {
         if let Some(n) = self.instructions {
             line.push_str(&format!(r#","best_instructions":{n}"#));
         }
+        if let Some(n) = self.commit {
+            line.push_str(&format!(r#","commit_allocations":{n}"#));
+        }
         if let Some((images, heap)) = self.growth {
             line.push_str(&format!(r#","growth_image_bytes":{images}"#));
             if let Some(heap) = heap {
@@ -194,6 +319,15 @@ impl Bench {
             || "heap not counted".to_owned(),
             |h| format!("{} allocations {}/frame", h.allocations, bytes(h.allocated)),
         );
+        let allocations = match self.commit {
+            Some(n) => {
+                let cap = self
+                    .commit_cap()
+                    .map_or_else(|| "no cap row (D080)".to_owned(), |cap| format!("cap {cap}"));
+                format!("{allocations} (commit at most {n}, {cap})")
+            }
+            None => allocations,
+        };
         let heap = self
             .rest
             .heap
@@ -292,11 +426,14 @@ pub fn bench(only: &[String], options: &Options) -> Result<bool, ScenarioError> 
         Some(path) => compare(&benches, &before, path, only.is_empty()),
         None => 0,
     };
-    let failed = benches.iter().filter(|b| b.over_budget(options) || b.grew()).count();
+    let failed = benches
+        .iter()
+        .filter(|b| b.over_budget(options) || b.grew() || b.commit_allocates())
+        .count();
     let p95 = Spread::of(benches.iter().map(|b| b.steady.p95));
     let worst = benches.iter().max_by_key(|b| b.steady.p95).map_or("-", |b| b.page);
     println!(
-        "\nbench over {} pages: steady p95 median {}, worst {} ({worst}); {failed} FAIL (budget {} p95, growth past {} after a second walk); walks rest on at most {TARGETS} targets in view each",
+        "\nbench over {} pages: steady p95 median {}, worst {} ({worst}); {failed} FAIL (budget {} p95, growth past {} after a second walk, a steady commit past its cap); walks rest on at most {TARGETS} targets in view each",
         benches.len(),
         ms(p95.p50),
         ms(p95.max),
@@ -494,6 +631,10 @@ fn page(p: &'static Page, options: &Options) -> Result<Bench, ScenarioError> {
             vsync: median(&steady, |r| r.timings.vsync),
         },
         allocations,
+        commit: steady
+            .iter()
+            .filter_map(|r| r.footprint.committed.map(|c| c.allocations))
+            .max(),
         rest,
         walked: targets.len(),
         targets: all.len(),
@@ -511,8 +652,19 @@ fn steady_round(
     counter: &mut Option<Instructions>,
     per_frame: &mut Vec<u64>,
 ) -> Result<Vec<FrameReport>, ScenarioError> {
+    // At a display's pace (D070): each steady frame one refresh after the
+    // last, as on screen, so the compositor's timeline of presented frames
+    // keeps what the last 250 ms showed and recycles the rest; a frozen
+    // clock would keep every frame (up to 64), each a fresh snapshot. The
+    // first frames fill that timeline and are not counted.
+    for _ in 0..WARM_FRAMES {
+        s.wait(REFRESH);
+        s.settle()?;
+    }
+    s.take_reports();
     let before = counter.as_mut().and_then(Instructions::read);
     for _ in 0..frames {
+        s.wait(REFRESH);
         s.settle()?;
     }
     let after = counter.as_mut().and_then(Instructions::read);

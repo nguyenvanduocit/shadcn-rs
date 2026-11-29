@@ -2682,10 +2682,25 @@ struct Faulted {
     mail_kept: usize,
 }
 
-/// The fault matrix's script: each step's events, a step beginning where
-/// the screen shows everything before it (a gesture begun, a click, a
-/// drag, which land where the frame on screen shows things).
-fn fault_script() -> Vec<Vec<Event>> {
+/// One step of the fault matrix's script: its events, and whether its
+/// input draws a frame once taken (its wheels scroll a list, or its click
+/// builds the page again). A step that draws is settled only by a frame
+/// drawn after its last event was sent; one that does not (wheels a
+/// handler takes, a drag on the pad) by any frame since the one before.
+/// K4GREEN issue 36: under load the matrix settled a step on a frame drawn
+/// before its input was taken, so the final click was sent before the fine
+/// steps were shown (case 146: fine 0 for 2.4), or the window was dropped
+/// before the UI took the click at all (case 147: live heard no last
+/// click, its replay did).
+struct Step {
+    events: Vec<Event>,
+    draws: bool,
+}
+
+/// The fault matrix's script: each step, a step beginning where the
+/// screen shows everything before it (a gesture begun, a click, a drag,
+/// which land where the frame on screen shows things).
+fn fault_script() -> Vec<Step> {
     let lines = |dy: f32| Event::Wheel {
         delta: WheelDelta::Lines(0.0, dy),
         phase: WheelPhase::None,
@@ -2694,11 +2709,13 @@ fn fault_script() -> Vec<Vec<Event>> {
         delta: WheelDelta::Pixels(0.0, dy),
         phase,
     };
+    let draws = |events: Vec<Event>| Step { events, draws: true };
+    let still = |events: Vec<Event>| Step { events, draws: false };
     vec![
         // Notched wheels over the inner list.
-        vec![Event::Moved(100.0, 150.0), lines(-1.0), lines(-1.0)],
+        draws(vec![Event::Moved(100.0, 150.0), lines(-1.0), lines(-1.0)]),
         // A trackpad's gesture there, and the platform's momentum after.
-        vec![
+        draws(vec![
             pixels(-10.0, WheelPhase::Began),
             pixels(-20.0, WheelPhase::Changed),
             pixels(-20.0, WheelPhase::Changed),
@@ -2708,45 +2725,55 @@ fn fault_script() -> Vec<Vec<Event>> {
             pixels(-6.0, WheelPhase::Momentum),
             pixels(-4.0, WheelPhase::Momentum),
             pixels(0.0, WheelPhase::MomentumEnded),
-        ],
+        ]),
         // Over the wheel handler: a notched wheel and a short gesture.
-        vec![
+        still(vec![
             Event::Moved(100.0, 260.0),
             lines(-1.0),
             pixels(-5.0, WheelPhase::Began),
             pixels(-5.0, WheelPhase::Changed),
             pixels(0.0, WheelPhase::Ended),
-        ],
+        ]),
         // A click on the bar.
-        vec![Event::Moved(50.0, 10.0), Event::Primary(true), Event::Primary(false)],
+        draws(vec![
+            Event::Moved(50.0, 10.0),
+            Event::Primary(true),
+            Event::Primary(false),
+        ]),
         // A drag on the pad.
-        vec![
+        still(vec![
             Event::Moved(50.0, 60.0),
             Event::Primary(true),
             Event::Moved(70.0, 60.0),
             Event::Moved(90.0, 62.0),
             Event::Primary(false),
-        ],
+        ]),
         // Off the inner list onto the strip only the outer is under, and
         // a gesture there.
-        vec![
+        draws(vec![
             Event::Moved(250.0, 150.0),
             pixels(-12.0, WheelPhase::Began),
             pixels(-12.0, WheelPhase::Changed),
             pixels(0.0, WheelPhase::Ended),
-        ],
+        ]),
         // A notched wheel there once its fling is over. (One that cuts a
         // fling short stops it where the frame shown then put it, ahead of
         // the wheel's own time: where depends on when frames fell, faulted
         // or not, so no two live runs would agree; each run's own replay
         // checks that case frame by frame.)
-        vec![lines(-1.0)],
+        draws(vec![lines(-1.0)]),
         // Steps finer than motion's unit over the fine list.
-        std::iter::once(Event::Moved(50.0, 30.0))
-            .chain((0..FINE_STEPS).map(|_| pixels(-FINE_STEP, WheelPhase::None)))
-            .collect(),
+        draws(
+            std::iter::once(Event::Moved(50.0, 30.0))
+                .chain((0..FINE_STEPS).map(|_| pixels(-FINE_STEP, WheelPhase::None)))
+                .collect(),
+        ),
         // Where everything ended up, by the bar's click.
-        vec![Event::Moved(50.0, 10.0), Event::Primary(true), Event::Primary(false)],
+        draws(vec![
+            Event::Moved(50.0, 10.0),
+            Event::Primary(true),
+            Event::Primary(false),
+        ]),
     ]
 }
 
@@ -2841,8 +2868,10 @@ fn run_faulted(faults: &[(usize, Fault)], tag: usize) -> Option<Faulted> {
     // the next step waits out the longest a fling lasts, as frames drawn
     // would have shown it ending.
     let mut lifted_unseen = false;
-    for step in fault_script() {
-        frame = settle(&w, &mut seen, frame.saturating_sub(1));
+    // The frame the next settle must see a later one than ([`Step::draws`]).
+    let mut since = frame.saturating_sub(1);
+    for Step { events: step, draws } in fault_script() {
+        frame = settle(&w, &mut seen, since);
         if std::mem::take(&mut lifted_unseen) {
             std::thread::sleep(Duration::from_millis(1_600));
             frame = settle(&w, &mut seen, frame.saturating_sub(1));
@@ -2914,8 +2943,13 @@ fn run_faulted(faults: &[(usize, Fault)], tag: usize) -> Option<Faulted> {
             drop(w.take_forward_latencies());
         }
         lifted_unseen = lifts && settle(&w, &mut seen, frame.saturating_sub(1)) <= last_sent.saturating_add(1);
+        since = if draws {
+            last_sent.max(frame.saturating_sub(1))
+        } else {
+            frame.saturating_sub(1)
+        };
     }
-    settle(&w, &mut seen, frame.saturating_sub(1));
+    settle(&w, &mut seen, since);
     if faults_seen {
         takes.extend(w.take_input_latencies().into_iter().map(|(_, d)| d));
         hops.extend(w.take_forward_latencies().into_iter().map(|(_, d)| d));
@@ -3120,7 +3154,7 @@ fn a_fault_before_any_input_loses_and_moves_no_wheel_and_replays() {
         clean.calls.last()
     );
     use super::thread::PanicStage;
-    let events: usize = fault_script().iter().map(Vec::len).sum();
+    let events: usize = fault_script().iter().map(|s| s.events.len()).sum();
     let mut plans: Vec<Vec<(usize, Fault)>> = Vec::new();
     for i in 0..events {
         for f in [Fault::Lose, Fault::Hold, Fault::Panic] {

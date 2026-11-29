@@ -530,11 +530,22 @@ pub fn after(delay: Duration, f: impl Fn() + 'static) -> TimerId {
     // Never minted from state a rollback restores: a fork's timer id kept
     // past it names no live timer (ADR-0028, rule 3).
     let id = crate::engine::unique_id(&NEXT_TIMER);
+    // Refused (D083): never pushed, so never pending; `f` and what it
+    // captured are dropped here.
+    let Some(admitted) = crate::engine::admit().admitted() else {
+        drop(f);
+        return TimerId(id);
+    };
     TIMERS.with(|t| {
         t.borrow_mut().timers.push(Timer {
             due: current().saturating_add(delay),
             id,
-            run: crate::engine::Stored::owned(crate::engine::Site::Timer, crate::reactive::owner(), Box::new(f)),
+            run: crate::engine::Stored::owned(
+                crate::engine::Site::Timer,
+                crate::reactive::owner(),
+                Box::new(f),
+                admitted,
+            ),
             owner: crate::reactive::owner(),
         });
     });

@@ -150,6 +150,11 @@ pub(crate) struct Referee {
     pub(crate) frames: u64,
     /// The last frame's nodes paired with no element.
     pub(crate) unpaired: usize,
+    /// The chains the last pass seen declared ([`Self::observe`]), kept
+    /// for the next to fill again: a pass that declares what the last did
+    /// allocates nothing in the referee (a layout's own budget, measured
+    /// on a tree that has one, stays the layout's).
+    observed: HashSet<u64>,
 }
 
 /// One frame's walk: each element's chain, and each frame node's.
@@ -248,7 +253,8 @@ impl Referee {
     /// removed (`Motion::splice`): the pass between does not declare it, so
     /// its ghost is judged as a declaration made again.
     pub(crate) fn observe(&mut self, root: &Element) {
-        let mut declared = HashSet::new();
+        let mut declared = std::mem::take(&mut self.observed);
+        declared.clear();
         if let Some((seg, el)) = seg_of(root, 0) {
             let h = chain_of(0, &seg);
             declared.insert(h);
@@ -256,6 +262,7 @@ impl Referee {
         }
         self.last.retain(|c, _| declared.contains(c));
         self.twice.retain(|c| declared.contains(c));
+        self.observed = declared;
     }
 
     /// Judge `frame`, laid out from `root`: the first assertion that fails.
@@ -382,7 +389,13 @@ crate::engine::engine_local! {
 /// Whether a live tree made now gets a referee: under `GUI_COLD_CHECK=1`,
 /// or as a test asked on this thread.
 pub(crate) fn wanted() -> bool {
-    FORCED.with(std::cell::Cell::get) || crate::app::cold_check_asked()
+    forced() || crate::app::cold_check_asked()
+}
+
+/// Whether a test asked every live tree made on this thread for a referee
+/// ([`force`]), whatever its window's cold check says.
+pub(crate) fn forced() -> bool {
+    FORCED.with(std::cell::Cell::get)
 }
 
 /// Give every live tree made on this thread from now on a referee.

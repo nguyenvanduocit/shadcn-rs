@@ -827,7 +827,7 @@ compositing tables), `interact.rs` (`shift_of`, `hit_shifted`, `apply_scroll`), 
       `Cell<Stack>` of plain entries: `Thread`, `Window(salt)`, `Gone`. Each turn pushes its entry through
       `enter_window` or `enter_thread`. The guard (`Entered`) holds only its index, and dropping it on
       return or unwind cuts the stack back below it. It restores nothing it saved, so it can never bring
-      back a window. The top entry, skipping `Gone`, is the current window. A salt finds its window through
+      back a window. The top entry, skipping `Gone`, is the current window (superseded by [ADR-0038](0038-code-that-outlives-its-window-close-runs-in-no-window.md), D068: a `Gone` on top is a closed window, and what its code registers is dropped). A salt finds its window through
       `WINDOW_OF`, a `[Shared]` weak index written only by `FocusRoot::new` and its `Drop`. A close strikes
       every entry of its window to `Gone` (`cx::forget`), so a pop that would expose a closed window
       exposes the next open entry below it. Implicit turns push too: `in_turn`, `Here::run`, and

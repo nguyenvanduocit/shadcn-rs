@@ -330,6 +330,81 @@ asked once.
 - **The exemption is for a whole typed subtree under a CSS parent.** The CSS parent's min-content probe goes down
   through every node of that subtree ("The bridge"), so each node in it may answer one min-content question more.
   It is counted on its own, and the gate asserts one per node there and none anywhere else.
+- **Amended (L2 r2, D084): the exemption above is too narrow, and is replaced by this one.** Measured on the built
+  engine: a CSS parent puts more to a typed child than its min-content width. A flex column asks the child's
+  height at its cross width under both a max-content and a min-content height (flex basis, automatic minimum), and
+  its width alone at a known height (cross size). A grid asks the width alone at max-content, the min-content width,
+  and the height at the column's width under both heights. When the CSS parent is itself being sized intrinsically,
+  it asks the child's height at the child's min-content width and at its max-content width. A stretch turns each of
+  those two into one `Exact` question at every level below, so the descendants are asked more, not only the root.
+  The counts: in 300 generator seeds the root's children reached 3; under CSS inside CSS
+  (`grid > flex column > typed`) every level reached 4, `{Unbounded width alone, Exact(min-content width),
+  Exact(max-content width), Exact(final)}`, and the count stayed at 4 for CSS chains of depth one to three. The rule:
+  - **Counted in typed limits.** A typed node's `sizes` entries and its `Passes` are keyed by its limits and axis,
+    as "The protocol" says, not by the CSS input. A height that is not known is `Unbounded`, so the min-content and
+    max-content height variants are one question. A width-alone question is answered by a both-sizes entry at the
+    same width limit unless the node's width reads its height.
+  - **The bridge region** is every node with a typed parent and a CSS container somewhere above it. That is each typed
+    subtree under a CSS parent, from its root down to the next CSS container, where a new region begins. Each node
+    there is allowed at most `BRIDGE_MEASURES = 4` distinct measures, each run once. The four are the two above,
+    plus one height at its min-content width and one at its max-content width. It is also allowed at most one
+    min-content width probe, counted apart and kept, and one layout.
+  - **Every other node** with a typed parent keeps two measures, each run once, one layout, and no min-content probe.
+  - **The gate is `check_passes` alone.** A test does not waive faults by matching text. A node at a fifth distinct
+    measure, or one that runs a question twice, is a finding for the architect, filed with the questions it was
+    asked. A wider cap is not the fix.
+- **Amended (L2 r3, D085): below the region root the bound is relative to the root, not a fixed four.** The L2 r3
+  generator (1500 seeds x 3 schedules, CSS rows, columns, one-track grids and CSS chains) found nodes at five. Two
+  CSS questions were not named above, and both are legitimate CSS: a flex column clamps a child's cross size by its
+  own `min-width` and asks again at that `Exact` width; and a flex column asks a child's fit-content width
+  (`AtMost(w)`, the hypothetical cross size) and then, stretching it, its height at `Exact(w)`, once per width the
+  column itself is asked at. Neither repeats work. What a stretch does is pass each distinct width of the region root
+  down to every level, plus each node's own unbounded width alone. So:
+  - **The region root** (a typed node whose parent is CSS) keeps the D084 bound: at most `BRIDGE_MEASURES = 4`
+    distinct measures in typed limits, at most one min-content probe, one layout, each question run once. A root
+    past that is still the architect's finding: the CSS side is asking a question not named here.
+  - **A node below the root in the same region** may run at most `R + 1` distinct measures, where `R` is the region
+    root's distinct measures plus its min-content probes, and the one is its own unbounded width alone; at most one
+    min-content probe; one layout; each question run once. The bound is read from the root, not the parent, so it
+    does not grow with depth: work in a typed subtree under CSS is the subtree's size times a constant fixed by the
+    questions CSS put to its root (at most 6).
+  - **Strict nodes** (no CSS above) keep 2 / once / 1 layout / no probe.
+  - **Corrected (L2 r3, D086, supersedes D085's two counts).** The 1500-seed run showed the pair also reaches the
+    root (a typed row directly under a flex column asked at two widths: `{B(=24), W(<=24), B(=30), W(<=30), W(U)}`),
+    and that `R` without the root's layout falls below the strict two. The root is gated per width instead:
+    group its measures by width value (`AtMost(w)` and `Exact(w)` are both `w`; `Unbounded` is its own group).
+    Each group holds at most one width-alone and one both-sizes measure, and there are at most `ROOT_WIDTHS = 4` groups
+    (`Unbounded` plus three of: the CSS parent's min-content width, its max-content width, its final width, its own
+    `min-width`; D087, after 24 of 1500 seeds showed three). So the root runs at most 8, plus at most one probe and one
+    layout, each once. A node below the root runs at most `max(2, R + 1)`, where `R` is the root's distinct measures
+    plus its probes plus its layouts. A fifth width group at a root, or a third question at one width, is the
+    architect's finding.
+    `W(<=w)` cannot be answered from `B(=w)`: an `Exact` answer says nothing about what the node does when `w` is
+    only a maximum.
+  - Not required by this bound, filed as an issue: answering `AtMost(w)` width alone from a cached unbounded width
+    `m <= w` for a typed node whose width does not read its height, if typed.rs gives `m` there.
+- **Amended (L2 r4, D091).** Round 3 found three ways past the bound and no wrong box. The rules below close
+  that class (work that the gate does not see or does not key exactly):
+  - **No guessed questions.** `speculate()` is gone; every parent runs in parallel only the questions it is
+    about to ask ([ADR-0039](0039-a-parent-runs-in-parallel-only-the-questions-it-asks.md)). `check_passes`
+    also asserts that each node's `Passes` are identical under all four schedules.
+  - **A key is the limit the node reads.** `Node::asked` writes a typed node's width and height as `frame()`
+    resolves them: its own size, min and max applied, then `AtMost(min(v, max))`, `Exact(clamped)` and
+    `Unbounded`. One function (`typed::limits`) serves both, so two inputs that `frame()` clamps to one limit are
+    one key. `asked` is idempotent, and `frame(asked(i)) == frame(i)`.
+  - **Widths are counted by kind.** A region root has at most one `Unbounded` group and at most three finite
+    groups (D087's four, split), checked separately.
+  - **Min-content probes are counted per height.** Where a node's width does not read its height, `asked` drops
+    the height, and there is one probe. Where it does (a ratio leaf, a column-wrap, an item that reads its
+    height), the node may run one probe per distinct height limit. Each such height is `Unbounded` or a height
+    the node was itself measured or laid out at, and there are at most `ROOT_WIDTHS` of them. This applies to the
+    root and to the nodes below it. Strict nodes keep no probe.
+  - **`width_reads_height` is exact for wrap.** A row-wrap's width reads a height only through its items, by the
+    same rule as the single-line row (and the stretched-item clause only where `flex.rs`'s multi-line path passes
+    a known cross size to an item's width probe). A column-wrap reads it.
+  - **The generator covers it** (ratio leaves, row and column wrap, `fr` and `auto 1fr` grids, CSS aspect ratio,
+    typed `max-width`/`max-height`, width-reads-height text, CSS parents of 16 or more typed children above
+    `BATCH_NODES` on every schedule), and it fails when a kind never occurs over the seeds.
 - **The totals stay** (`Stats::asked` and `Stats::ran`, by kind): calls, cache hits (asked less ran) and placements
   are reported, not gated. For the trees in L0's table a typed port asks no min-content at all.
 - **What L0's counters must gain** (`engine/mod.rs`; L2 adds it before it uses them):
@@ -593,6 +668,90 @@ Until then each is listed per box in `<fixture>.bugs`.
 - `one-pass.mjs` sets `overflow-wrap: break-word`, as gui sets all text, and `layout.mjs` does not. Review checked
   that it changes no fixture of `chrome_layout/`. L3 puts the two scripts on one page.
 
+### As built (L2)
+
+The research note for this build is `docs/research-2026-11-29-l2.md`.
+
+**Where it lives.**
+- The algorithm is `crates/gui/src/layout/engine/typed.rs`. The node fields `Node::typed` and `Node::item`
+  dispatch straight to it from `run()`.
+- The builder is `Lay`. The constructors are `Node::row`, `Node::column` and `Node::stack`, each taking a
+  closure, plus `Node::reversed`.
+- The per-node counters are `Passes` in `cache.rs`, counted in debug builds only. The gate over them is
+  `check_passes`.
+
+**Rules the ADR left open, as built.**
+- **Hugs.** A hug is laid out at the limit it was measured at, `Unbounded` on the main axis. It is not laid out
+  at its measured size as an `Exact` limit, because a row of fills would share that size out by weight.
+- **Padding and border.** No box is given less than its padding and border (Taffy `flexbox.rs:2040-2048`).
+  The floor applies in one place, `frame()`, where a node resolves its own outer size. The parent's sizes go
+  through `Member::clamp_main` in one order: the slot's bounds, then the child's own min and max, then the
+  padding-and-border floor.
+- **Weights.** `fit(w)` and `fill(w)` sanitize their weight with `weight()`. NaN and negative values become 0,
+  and values above `MAX_WEIGHT` (1e6) are clamped. Shares are computed in f64. Shrink and grow run at most one
+  pass per child plus one: each pass either freezes a child or commits.
+- **Overlays.** An overlay is placed by its margin box. Its limits lose its margins.
+- **Width.** A typed node's width reads a height only where a child's width does. A column keeps the widths of
+  its first both-ways measure, so depth does not add measures.
+- **A pass that unwinds.** A pass that unwinds (a panic in a measure) leaves the root marked. The next pass then
+  drops every cache and flag and lays out cold. This holds for CSS trees too.
+
+**Checks.**
+- `crates/gui/tests/typed_layout.rs` holds the tables of this ADR and a seeded generator. On every edit the
+  generator compares the tree with a cold rebuild and with an independent model of these rules. It also checks
+  the [min, max] invariant and the pass bound. The generator covers margins, overlays, justify, hidden
+  children, own min/max, extreme weights, wide trees on the parallel schedule, and CSS/typed mixes. 300 seeds
+  run in debug, and 5 000 were run once in release.
+- `chrome_layout.rs` builds each `.typed` fixture as an engine tree, both as CSS and as typed, and checks the
+  hand-written `.typed` values. All nine matched as written.
+
+**On the element path.**
+- `gui::row`, `gui::column` and `gui::stack` (`crates/gui/src/layout/lay.rs`) build a `Div`. Its `Lay`
+  writes each child's slot on the child's element (`Common::slot`, which no style setter reaches) and the
+  container's kind on its own (`Common::typed`).
+- `layout/patch.rs` copies both onto the layout node as it resolves. A change of either is a style change, so
+  the parent lays out again.
+- `Lay::each`, `Lay::show` (with `or_else`) and `Lay::dynamic_view` are the run-once control nodes of
+  ADR-0026. Each row's view adds slots to a `Lay` of the container's kind once per key.
+  - The elements it emitted, slots on them, are what the row keeps.
+  - A cold build takes the live row as it is, so it replays them; the test shows the view does not run again.
+  - Several slots from one row become a range of their own.
+- A component given to a slot adds no box. The slot goes on its `ComponentElement`, and the component writes
+  it on its output's root as it marks that root, through nested component roots too. `Element::Empty` in a
+  slot is no child: it has no item and takes no gap.
+- `Node::is_boundary` asserts, in debug builds, that a typed boundary's last input fixed both sizes.
+- Under a typed parent, parallelism is driven by the parent. Before each of its loops, the parent batches the
+  exact questions it is about to ask (`View::batch`, from 128 nodes up). `speculate()` is not used for typed
+  parents.
+- A typed node under a CSS parent is held to the bridge bound of "Counts (L2)", as amended by D084 and
+  corrected by D086 and D087. `check_passes` alone judges it:
+  - `Node::asked` keys a typed node's cache and counters by its own limits:
+    - a height it is not given is `Unbounded`, and a height asked alone is both sizes;
+    - a width alone drops a known height its width does not read;
+    - definiteness is dropped, and so is a parent size its percentages do not read;
+    - with no size, min or max of its own, the two sizing modes are one. A `ContentSize` probe therefore no
+      longer clears its cache, which is why a root under CSS inside CSS ran its min-content probe three times.
+  - `heights_read` is exact where it was conservative:
+    - a `display: none` node reads nothing;
+    - a typed node reads no available height;
+    - a single-line flex row or column, and a grid without auto-repeated rows, reads a height for its width
+      only through an in-flow item that does (`taffy-0.15.1/src/compute/grid/mod.rs:351-393`).
+  - A child stretched across an `Exact` column keeps the width it was given as its cross size, and is not
+    asked again at the height shared out.
+  - The gate is `Passes::fault` with `Bound::{Strict, RegionRoot, Below(R)}`. The counters exist in debug
+    builds only and keep `2 * ROOT_WIDTHS + 4` questions, so a fault lists the questions of a node past its
+    bound.
+- `crates/gui/tests/typed_elements.rs` covers this path. Every frame is checked against a cold build. Its
+  generator compares each state of `each`/`show`/`dynamic_view` rows with the same state built statically.
+
+**Not built yet.**
+- The item fields leaving `Style`. This waits for K4GREEN's callers.
+- Weights as bindings.
+- The rebuild-time assert of slot kinds.
+- The `row → stack → flex` chain is kept for CSS `flex()` nodes, proposed as D075.
+- `overlay`'s anchor (`Edge` of `Start`, `End`, `Center` or `Span`, with offsets in px and fractions) has not
+  yet been read against the 42 sites.
+
 ## Consequences
 
 - S8 ports each family's layout once, to typed containers, with its move to run-once components. A site that cannot
@@ -653,4 +812,8 @@ Until then each is listed per box in `<fixture>.bugs`.
   slot.
 - Measures are a visible share of layout time in a stress scene: give the hugging column a width from its data (a
   column model, as tables have).
+- A bridge region root reaches a fifth width group or a third question at one width, or a node below it passes
+  `max(2, R + 1)` (D086, D087).
+  Then the CSS side is asking a question this ADR has not named, or a typed level is adding one. Find it before
+  changing `BRIDGE_MEASURES` or the relative bound.
 - The Taffy pin blocks a dependency upgrade, or a grid site needs what Taffy's grid lacks: port the general grid.

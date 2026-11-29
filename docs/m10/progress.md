@@ -289,3 +289,6 @@ Machine rebooted ~08:28; /tmp/m10 wiped. Restored from transcripts (Write/Edit/R
 - User approved (D063–D065): task GATE before K7/S8; bridge rule; threat model for user code; seeded generator per engine area; one review hunt per task. In AGENTS.md and .claude/skills/review/SKILL.md.
 - Running under session shadcn-rs-35: S9A, K4GREEN, L2 (one engineer each).
 - S9A done, 25f5c21: vega ratchet (floor 64 -> 85, 194 baseline rows raised, ratchet validates before writing), vega restyle of 9 components, gui padding-box background clip for fill and image layers. Review: Codex r1 FAIL (3), fixed; Codex verify r2 PASS; Claude r1 PASS. Re-homed to S9: elliptical inner corners (D074), AttachmentDemo 99.9.
+- Checkpoint (K4GREEN r2 + L2 r3), workspace plain and GUI_COLD_CHECK=1 green (92/92 each), fmt, clippy clean (docs/m10/runs/CKPT/):
+  - K4GREEN reviewed: Codex + Opus r1 FAIL (window-close work escape), D083 one admission (engine::admit) fixed, both verify r2 FIXED. 25 issues resolved or re-homed. Open: CI green on origin + fresh bench baseline (needs a push).
+  - L2 r1-r3: typed engine, Lay on elements via patch.rs, each/show/dynamic_view, 9 review findings fixed; r3 review left the bridge-region work bound open (no wrong box) -> architect D091/ADR-0039, perf gate D092, cap 5, fresh engineer r4. Item fields split to L2F (D090).

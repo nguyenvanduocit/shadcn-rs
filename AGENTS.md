@@ -108,14 +108,18 @@ ones fail those goals. Hot reload is out of scope.
 
 The unit of incremental work is a node and a phase. A signal read while building,
 laying out, painting, or compositing a node invalidates only that phase of that
-node. Dependencies flow from `shadcn` to `primitives` to `gui`. [gui](crates/gui/)
+node. Layout is typed: `row`, `column` and `stack` take children through
+slots on a `Lay` (`fixed`, `hug`, `fit`, `fill`, `spacer`, `overlay`) and
+lay out in one pass, at most two measures and one layout per node. A
+container keeps CSS (`flex()`, grid, block) only where one of its items
+needs CSS, and then everything under it is CSS. Dependencies flow from `shadcn` to `primitives` to `gui`. [gui](crates/gui/)
 owns engine mechanisms, [primitives](crates/primitives/) owns behaviour and focus
 without styling, and [shadcn](crates/shadcn/) owns styled components.
 
 | Work area | Entry points and decisions |
 |---|---|
 | Reactive core and components | [reactive](crates/gui/src/reactive/), [ADR-0012](docs/adr/0012-the-reactive-core-is-alien-signals-on-an-arena.md), [current render path](crates/gui/src/component.rs), [run-once migration](docs/adr/0026-a-component-runs-once.md) |
-| Layout and large lists | [layout](crates/gui/src/layout/), [list](crates/gui/src/list/), [retained layout](docs/adr/0014-layout-runs-on-a-retained-tree-in-parallel-islands.md), [typed layout](docs/adr/0027-a-typed-container-lays-out-in-one-pass.md) |
+| Layout and large lists | [layout](crates/gui/src/layout/), [`Lay`](crates/gui/src/layout/lay.rs), [typed engine](crates/gui/src/layout/engine/typed.rs), [list](crates/gui/src/list/), [retained layout](docs/adr/0014-layout-runs-on-a-retained-tree-in-parallel-islands.md), [typed layout](docs/adr/0027-a-typed-container-lays-out-in-one-pass.md) |
 | Paint, input and presentation | [GPU](crates/gui/src/gpu/), [compositor](crates/gui/src/compositor/), [threading and clocks](docs/adr/0015-gui-runs-on-three-threads-timed-by-presentation.md), [property trees and chunks](docs/adr/0016-paint-goes-through-property-trees-and-retained-chunks.md), [GPU data chunks](docs/adr/0018-gpu-data-chunks-carry-charts-and-canvases.md), [path and clip findings](docs/adr/0031-path-coverage-is-the-area-of-the-filled-and-clipped-region.md) |
 | Text and accessibility | [text](crates/gui/src/text/), [accessibility](crates/gui/src/access.rs), [text rendering](docs/adr/0019-text-is-shaped-by-parley-and-rasterized-by-gui.md), [a11y deltas](docs/adr/0021-accessibility-sends-only-what-changed.md) |
 | Behaviour and styles | [layers and focus](docs/adr/0024-the-engine-keeps-the-layer-stack-and-focus-scopes.md), [behaviour rules](docs/adr/0025-primitives-hold-behaviour-in-one-rule-per-concern.md), [typed design and theme](docs/adr/0022-a-style-is-a-typed-value-components-read.md), [style research](docs/research-2026-11-21-style.md) |

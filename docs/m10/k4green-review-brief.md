@@ -1,0 +1,49 @@
+You are an independent code reviewer. Repo: /Users/firegroup/projects/shadcn-rs (Rust GPU GUI library; crates gui ← primitives ← shadcn), uncommitted working tree on HEAD a1d3d8d.
+
+STRICTLY READ-ONLY, with one exception for repro tests (below). Do not edit any other file, change git state, run cargo clean, or create extra target dirs, and never kill other processes. Disk is tight, so build only what you need. Another agent (task L2, typed layout) is editing right now: crates/gui/src/layout/{lay.rs, engine/, patch.rs, mod.rs}, crates/gui/src/element.rs (Common::slot/typed), crates/gui/src/component/control.rs and component.rs slot hunks, crates/gui/tests/{typed_layout,typed_elements,chrome_layout}.rs, AGENTS.md, ADR-0027. If the build breaks briefly, wait and retry. Failures in those areas (including the 4 lint tests cell_fields / kept_closures / process_state / obligations that flag lay.rs, typed.rs, Node.cells, ShowSlots.otherwise) are not this round's.
+
+EVIDENCE. No finding may rest on reasoning alone. Every IMPORTANT finding must carry:
+1. The code path: file:line for each step of the state transition or ordering that breaks the invariant.
+2. A repro test, given in full as a code block, with its inputs, the expected result and the actual result.
+3. A run of that repro, with the observed output pasted. To run it, you may create ONE file `crates/<crate>/tests/repro_<your-tag>.rs` (an integration test using the public API), run only that target (`cargo test -p <crate> --test repro_<your-tag>`), paste the output, and DELETE the file before you finish. Touch nothing else. If the scenario needs crate-private API, give the repro as a unit test (with the module it belongs in) and mark it "repro not run: needs private API"; it still needs the full code path.
+A finding without a repro is at most PLAUSIBLE, never IMPORTANT. Performance findings need a measured number, not an estimate. Say so plainly when a repro did not reproduce; drop that finding.
+
+SCOPE. This task's original scope is K4GREEN: make the joint K4d (exit and presence under control nodes) / K4e (node identity) checkpoint green — workspace tests plain and GUI_COLD_CHECK=1, CI stress and the docs bench on every page, the D045 allocation A/B attribution, and each of the 25 issues owned by K4GREEN fixed with a regression test or re-homed with a reason. A fix that only weakens a test, an oracle or a budget without finding where the defect is (engine vs how the test counts the cold path) is IMPORTANT. Rank a finding IMPORTANT only if it is a real bug or real performance/allocation problem INSIDE that scope (including bugs the round's fixes introduce). Report real problems outside the scope as OUT-OF-SCOPE, one line each. Minor issues are NIT. Verdict is PASS when there are no IMPORTANT findings.
+
+USER CODE (AGENTS.md "Threat model for user code"). App code wrong in ordinary ways is in scope: it panics, calls back into the engine, is disposed while running (e.g. closes its own window), or answers late. App code built to defeat the engine (mem::forget on an engine guard, a check opened inside PartialEq/Debug/Hash, hidden interior mutability in a declared-immutable value, a destructor rescheduling itself forever) only needs a fault naming the cause; a wrong result behind it is NIT.
+
+TEMPORARY CODE (AGENTS.md "Bridge rule"). A defect only on the legacy render path, or only where legacy and run-once meet (shared mount, Waiting, exit ghost, PathSeg chains, motion::inert), is OUT-OF-SCOPE "bridge, K8", unless it blocks a migrated component, corrupts state the run-once path reads, or fails a CI test.
+
+CLASS. Tag every finding: systemic / architectural / long-term / minor. For systemic or architectural findings, name the root cause in one line.
+
+TINY NUMERIC DIFFERENCES. Sub-visible differences are NIT unless they accumulate, break determinism (live vs replay, incremental vs cold) or flip a discrete outcome.
+
+Review K4GREEN round 1 (first review). K4GREEN's files (see `git diff HEAD -- <path>`; ignore L2 hunks in shared files): crates/gui/src/{app.rs, engine.rs, engine/turn.rs, focus.rs, mailbox.rs, port.rs, paint.rs (chunk_room hunks near 114, 1258, 1830), reactive/effect.rs, compositor/replay.rs, layout/referee.rs, layout/referee/tests.rs, component/tests.rs, component.rs (non-slot hunks), component/presence/k4d.rs (fmt)}, crates/gui/tests/{dispatch_kinds.rs, shown_reads.rs, window_owns_work.rs, k4green_identity.rs (new)}, crates/shadcn/examples/docs/{bench.rs, pages/form_stepper.rs, pages/select.rs}, crates/shadcn/examples/stress/{main.rs, scenes.rs}, docs/adr/0015 and new docs/adr/0038-code-that-outlives-its-window-close-runs-in-no-window.md, decisions D066-D072 and D080 in docs/decisions.tsv. Logs: docs/m10/runs/K4GREEN/.
+
+Claims (engineer's report):
+1. dispatch_kinds cold (20 cases): the test counted calls made during cold frames (157 cold vs 154 plain); call() now skips counting while is_cold_render(). dispatch_kinds 5/5 cold.
+2. shown_reads interact.rs:1766: a false positive; `state.scroll.retain(|id| tree.holds_id(id))` reads identity, not geometry; added to the lint's NOT_GEOMETRY list with a reason.
+3. The identity referee ran even with the cold check off: engine defect; LayoutTree::referee_follows called from Scenario::check_cold; observe() reuses its set. Tests the_identity_referee_follows_the_cold_check, observing_the_same_declarations_again_allocates_nothing.
+4. retained::paint_holds_the_same_across_grow_and_shrink_cycles: the reported held bytes followed the chunks HashMap's capacity, which shrinks as tombstones build up; chunk_room keeps the high-water capacity (667024 every cycle). Test drawing_a_label_again_allocates_nothing (failed cold before).
+5. Window close (CLIP issue 3; D068, ADR-0038 amending ADR-0015 rule 14): work made by code still running after its window closed itself was registered in the window below; Stack::top reads only the top entry, and every registrar (Owner::Closed, Here::now, Effect::new, set_focus) refuses work there. Tests work_made_after_a_window_closes_itself_is_dropped, a_window_closed_by_a_nested_turn_drops_its_own_remainder (effect, focus write, ambient read, timer, hook and mail each dropped).
+6. Stress: dashboard 'click @0' now clicks by label; harness renders in a detached scope (fixes 'made with no scope'); toasts budget 2_100 -> 2_150 (D071, performance-dx-lead). Stress plain and cold EXIT 0.
+7. Bench form_stepper and select scripts did not settle, so ADR-0033 routed input to the shown frame; settled at the needed steps. Both PASS.
+8. Bench 52/85 pages failed the steady commit cap 0 (D072 decided from 5 pages); D080: per-page commit cap table for all 85 pages in bench.rs, missing row fails, caps only go down; K5 issue for still pages that allocate in commit. Bench 0 FAIL.
+9. Replay fault matrix intermittent (cases 146, 147): harness, not engine — under load a step settled on a frame drawn before its input was handled; a DRAWS flag per step makes a drawing step settle only on a frame drawn after its last event. No on-demand red test (load-only).
+10. D045 A/B: 7067ef0 not built (D067); saved B0 logs vs HEAD at display pace (D070): badge 1/1, card 1/1, button 10/10, form_stepper 5 vs 9, select 47 vs 51. The +7 was the presented timeline not recycling while the bench clock was frozen; 0 at display pace. exit_until while a windowed list scrolls: 137 ns per 17-node row.
+11. Issues resolved or re-homed (45->K8 bridge, 38->V12, 54->K5, 5->V6); CLIP repro already in mailbox.rs. k4green_identity.rs adds each rows to the referee's seeded generator; a broken Element::seg is caught at seed 0 frame 63.
+12. Broken variants (referee skipping the cold check, paint fix removed, Gone skip restored in top(), generator seg fault) each fail their tests: docs/m10/runs/K4GREEN/r1-broken-variants.output.
+
+Look for:
+- Every class in docs/failure-classes.md this change touches (13, 15, 16 and cold/live isolation especially); say which ones you probed.
+- Claim 1: does skipping counts during cold render hide a real cold-path call into user code (cold work must not run user code twice or with side effects)? Is is_cold_render() reliable on every thread and across nested turns?
+- Claim 2: is the NOT_GEOMETRY entry right, or does holds_id depend on layout state that a geometry change can flip?
+- Claim 4: does keeping the high-water capacity hide a real leak or unbounded growth? Is "held" now meaningful?
+- Claim 5: every registrar that can make work (effects, timers, spawns, ports, mailbox senders, focus, a11y, clipboard, motion, presence/exit) refuses work after its window closed itself; nested windows, a close inside an effect inside a timer, a close then reopen in the same turn; no work leaks into the window below and none is silently lost from a window that is still open.
+- Claims 6-9: is each a harness/script/budget fix with a real cause, or does it mask an engine defect? Is D080's per-page cap table a ratchet, or a way to accept regressions?
+- Claim 10: is the attribution sound, without a like-for-like regression hidden by comparing different builds?
+- Whether the tests prove their claims (would each still pass with the fix removed?).
+
+You may run: cargo test -p gui --test dispatch_kinds / shown_reads / window_owns_work / k4green_identity / retained / dispatch_faults / dispatch_turn; cargo test -p gui --lib (with a filter, e.g. compositor::replay, layout::referee, paint, mailbox, focus); each plain and with GUI_COLD_CHECK=1. No workspace-wide or bench/stress runs (shared machine); read the logs instead.
+
+Final answer: verdict PASS or FAIL, then findings ranked important / plausible / nit / out-of-scope. Each important finding: class, code path (file:line), repro code, repro output (or "not run: needs private API"). Confirm your repro_ file is deleted. Be concise.

@@ -36,10 +36,10 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use gui::layout::{FrameNode, UiState, layout};
+use gui::layout::{BoxStyle, FrameNode, Leaf, Len, UiState, engine, layout};
 use gui::style::{
     Align, Display, Edges, FlexDirection, GridAutoFlow, GridSpan, Justify, Length, LineHeight, Overflow, Position,
-    Style, Track,
+    ResolvedText, Style, Track,
 };
 use gui::text::TextSystem;
 use gui::{Element, ImageSource, IntoElement, Motion, Styled, div, image, text};
@@ -708,6 +708,320 @@ fn typed_check_catches_wrong_files() {
     assert!(typed_faults("t", &out_of_range, &theirs).contains("Chrome has"));
     let twice = vec![real[0], real[0]];
     assert!(typed_faults("t", &twice, &theirs).contains("listed twice"));
+}
+
+// ── The typed tree (ADR-0027, "L3") ──────────────────────────────────────────
+
+type EngineNode = engine::Node<BoxStyle, Leaf>;
+
+/// A fixture element read once: its gui style, and what it holds.
+struct Read {
+    style: Style,
+    text: Option<String>,
+    children: Vec<Read>,
+}
+
+fn read(e: roxmltree::Node<'_, '_>) -> Read {
+    let style = e.attribute("style");
+    match e.tag_name().name() {
+        "div" => Read {
+            style: styled(div(), style).style_mut().clone(),
+            text: None,
+            children: e.children().filter(roxmltree::Node::is_element).map(read).collect(),
+        },
+        "p" => {
+            let content = e.text().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+            Read {
+                style: styled(text(content.clone()), style).style_mut().clone(),
+                text: Some(content),
+                children: Vec::new(),
+            }
+        }
+        other => panic!("the typed reader has no <{other}>"),
+    }
+}
+
+/// The engine's tree of `r`, every container CSS, styled as the frame
+/// pipeline styles it (`layout/patch.rs`: the content each node provides
+/// in its direction, its box style, an inline box in block flow at the
+/// start).
+fn engine_tree(r: &Read, enclosing: &ResolvedText, parent_block: bool) -> EngineNode {
+    let resolved = ResolvedText {
+        direction: r.style.direction.unwrap_or(enclosing.direction),
+        ..r.style.content_in(enclosing)
+    };
+    let mut b = r.style.box_style(resolved.direction);
+    if r.style.inline && parent_block && r.style.justify_self.is_none() {
+        b.justify_self = Some(taffy::AlignItems::START);
+    }
+    let leaf = r.text.as_ref().map(|t| {
+        Leaf::Text {
+            content: std::sync::Arc::from(t.as_str()),
+            text: resolved.clone(),
+            runs: std::sync::Arc::from(Vec::<gui::text::Run>::new()),
+            objects: Vec::new(),
+        }
+        .measuring()
+    });
+    let mut n = EngineNode::new(b, leaf);
+    let block = r.style.display == Display::Block;
+    n.children = r.children.iter().map(|c| engine_tree(c, &resolved, block)).collect();
+    n
+}
+
+fn px_of(l: Length) -> Option<f32> {
+    if let Length::Px(v) = l { Some(v) } else { None }
+}
+
+fn percent(l: Length) -> bool {
+    matches!(l, Length::Fraction(_) | Length::Calc { .. })
+}
+
+/// Whether item `s` of a flex line needs CSS on its own account (ADR-0027,
+/// "What keeps CSS" and the mapping of "L3"): a grower with an automatic
+/// minimum, a basis that is neither zero nor `auto`, a percentage on either
+/// axis, a ratio, an `auto` margin, a baseline, or an out-of-flow box. One
+/// such item keeps its whole container `flex()`, and everything under it
+/// CSS: the unit that falls back is the container, and no line holds slots
+/// and CSS items together.
+fn needs_css(s: &Style, row: bool) -> bool {
+    let sizes = [s.width, s.height, s.min_width, s.min_height, s.max_width, s.max_height];
+    let margins = [s.margin.top, s.margin.right, s.margin.bottom, s.margin.left];
+    let zero_basis = matches!(s.flex_basis, Length::Px(v) | Length::Fraction(v) if v == 0.0);
+    let (min_main, overflow_main) = if row {
+        (s.min_width, s.overflow_x)
+    } else {
+        (s.min_height, s.overflow_y)
+    };
+    let automatic_minimum = min_main == Length::Auto && overflow_main == Overflow::Visible;
+    sizes.into_iter().any(percent)
+        || margins.into_iter().any(|m| m == Length::Auto || percent(m))
+        || s.aspect_ratio.is_some()
+        || s.position == Position::Absolute
+        || s.align_self == Some(Align::Baseline)
+        || !(zero_basis || s.flex_basis == Length::Auto)
+        || (s.flex_grow > 0.0 && (!zero_basis || automatic_minimum))
+}
+
+/// The slot item `s` takes in a typed line (ADR-0027, the mapping of "L3").
+fn slot_of(s: &Style, row: bool, build: Build) -> engine::Item {
+    let (main, min, max, overflow) = if row {
+        (s.width, s.min_width, s.max_width, s.overflow_x)
+    } else {
+        (s.height, s.min_height, s.max_height, s.overflow_y)
+    };
+    let slot = if s.flex_grow > 0.0 && build == Build::FillsAsFits {
+        engine::Slot::Fit(1.0)
+    } else if s.flex_grow > 0.0 {
+        engine::Slot::Fill(s.flex_grow)
+    } else if s.flex_shrink == 0.0 {
+        px_of(main).map_or(engine::Slot::Hug, engine::Slot::Fixed)
+    } else if row || min == Length::Px(0.0) || overflow != Overflow::Visible {
+        engine::Slot::Fit(s.flex_shrink)
+    } else {
+        engine::Slot::Hug
+    };
+    engine::Item {
+        slot,
+        min: px_of(min).filter(|&v| v > 0.0),
+        max: px_of(max),
+        align: s.align_self.map(|a| match a {
+            Align::Start => engine::Align::Start,
+            Align::Center => engine::Align::Center,
+            Align::End => engine::Align::End,
+            _ => engine::Align::Stretch,
+        }),
+    }
+}
+
+/// Make `n` (read as `r`) typed where the mapping of ADR-0027's "L3" says;
+/// `may` is false under a container that stays CSS as a whole. Returns
+/// how many containers it made typed.
+fn make_typed(r: &Read, n: &mut EngineNode, may: bool, build: Build) -> usize {
+    let s = &r.style;
+    let row = matches!(s.flex_direction, FlexDirection::Row | FlexDirection::RowReverse);
+    let line = s.display == Display::Flex
+        && !s.flex_wrap
+        && s.aspect_ratio.is_none()
+        && s.align_items != Some(Align::Baseline);
+    let typed = may && line && !r.children.iter().any(|c| needs_css(&c.style, row));
+    if typed {
+        let t = if row {
+            engine::Typed::row()
+        } else {
+            engine::Typed::column()
+        };
+        n.typed = Some(
+            if matches!(
+                s.flex_direction,
+                FlexDirection::RowReverse | FlexDirection::ColumnReverse
+            ) {
+                t.reverse()
+            } else {
+                t
+            },
+        );
+        for (c, cn) in r.children.iter().zip(&mut n.children) {
+            cn.item = slot_of(&c.style, row, build);
+        }
+    }
+    // Under a flex() or a grid, everything is CSS; under a block or a
+    // typed line, each child is read again.
+    let below = may && (typed || s.display == Display::Block);
+    let mut made = usize::from(typed);
+    for (c, cn) in r.children.iter().zip(&mut n.children) {
+        made += make_typed(c, cn, below, build);
+    }
+    made
+}
+
+/// How the reader builds a fixture's engine tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Build {
+    /// Every container CSS.
+    Css,
+    /// Typed by ADR-0027's mapping.
+    Typed,
+    /// A deliberately wrong mapping, for the check's referee proof: a fill
+    /// read as a fit.
+    FillsAsFits,
+}
+
+/// The fixture `name` as the engine's tree, under a block root the size of
+/// the window (as the frame pipeline's root), built by `build`, laid out;
+/// with the number of typed containers in it.
+fn engine_laid_out(dir: &Path, name: &str, build: Build, ts: &mut TextSystem) -> (EngineNode, usize) {
+    let source = std::fs::read_to_string(dir.join(format!("{name}.html"))).expect("a fixture");
+    let doc = roxmltree::Document::parse(&source).unwrap_or_else(|e| panic!("{name}.html: {e}"));
+    let fixture = read(doc.root_element());
+    let window = ResolvedText::root(gui::Color::BLACK);
+    let mut root_style = div().style_mut().clone().box_style(window.direction);
+    root_style.size = taffy::Size {
+        width: Len::Px(WIDTH),
+        height: Len::Px(HEIGHT),
+    };
+    let mut root = EngineNode::new(root_style, None);
+    let mut child = engine_tree(&fixture, &window, true);
+    let made = if build == Build::Css {
+        0
+    } else {
+        make_typed(&fixture, &mut child, true, build)
+    };
+    root.children.push(child);
+    root.recount();
+    root.compute_root(
+        taffy::Size {
+            width: taffy::AvailableSpace::Definite(WIDTH),
+            height: taffy::AvailableSpace::Definite(HEIGHT),
+        },
+        ts,
+        engine::Schedule {
+            parallel: false,
+            reverse: false,
+        },
+    );
+    (root, made)
+}
+
+/// The boxes below the root, absolute, in document order.
+fn engine_boxes(root: &EngineNode) -> Vec<Placed> {
+    fn go(n: &EngineNode, at: (f32, f32), depth: usize, out: &mut Vec<Placed>) {
+        for c in &n.children {
+            let l = c.layout();
+            let (x, y) = (at.0 + l.location.x, at.1 + l.location.y);
+            out.push(Placed {
+                depth,
+                tag: if c.leaf.is_some() { "p" } else { "div" }.to_owned(),
+                rect: [x, y, l.size.width, l.size.height],
+            });
+            go(c, (x, y), depth + 1, out);
+        }
+    }
+    let mut out = Vec::new();
+    go(root, (0.0, 0.0), 0, &mut out);
+    out
+}
+
+fn close(a: [f32; 4], b: [f32; 4]) -> bool {
+    a.iter().zip(&b).all(|(x, y)| (x - y).abs() <= TOLERANCE)
+}
+
+/// Every fixture with a `.typed` file, built as the engine's tree straight
+/// from the markup (ADR-0027, "L3"): all CSS, it equals Chrome except the
+/// boxes of `.bugs` (the build is faithful); typed by the mapping, each box
+/// listed in `.typed` equals its listed value and differs from Chrome, and
+/// every other box, those of its CSS subtrees too, equals Chrome. Each typed
+/// tree keeps the pass bound (`check_passes`).
+#[test]
+fn typed_fixtures_match_their_typed_files() {
+    let (failures, typed) = typed_failures(Build::Typed);
+    eprintln!("9 .typed fixtures, {typed} typed containers");
+    assert!(failures.is_empty(), "{failures}");
+}
+
+/// The check's referee proof: a reader that reads fills as fits is caught.
+#[test]
+fn typed_fixture_check_catches_a_wrong_mapping() {
+    let (failures, _) = typed_failures(Build::FillsAsFits);
+    assert!(failures.contains("(typed) box"), "a wrong mapping passed");
+}
+
+/// What differs, fixture by fixture and box by box, with the typed tree
+/// built by `build`; and how many containers were typed.
+fn typed_failures(build: Build) -> (String, usize) {
+    let dir = one_pass_dir();
+    let mut ts = TextSystem::new();
+    let mut failures = String::new();
+    let (mut checked, mut containers) = (0, 0);
+    for name in fixtures_in(&dir) {
+        let typed_path = dir.join(format!("{name}.typed"));
+        if !typed_path.exists() {
+            continue;
+        }
+        checked += 1;
+        let theirs = chrome(&dir.join(format!("{name}.chrome")));
+        let bugs = known_bugs(&dir, &name);
+        let css = engine_boxes(&engine_laid_out(&dir, &name, Build::Css, &mut ts).0);
+        assert_eq!(
+            css.len(),
+            theirs.len(),
+            "{name}: the engine's tree has another number of boxes"
+        );
+        for (i, (a, b)) in css.iter().zip(&theirs).enumerate() {
+            assert!(a.depth == b.depth && a.tag == b.tag, "{name}: box {i} is not Chrome's");
+            if !close(a.rect, b.rect) && !bugs.contains(&i) {
+                writeln!(failures, "{name} (CSS) box {i}: {:?}, Chrome {:?}", a.rect, b.rect).expect("a String");
+            }
+        }
+        let listed = typed_exceptions(&typed_path);
+        let (tree, made) = engine_laid_out(&dir, &name, build, &mut ts);
+        assert!(made > 0, "{name}: no container was typed");
+        containers += made;
+        let typed = engine_boxes(&tree);
+        for (i, (a, b)) in typed.iter().zip(&theirs).enumerate() {
+            match listed.iter().find(|(at, _)| *at == i) {
+                Some((_, want)) if !close(a.rect, *want) => {
+                    writeln!(failures, "{name} (typed) box {i}: {:?}, {name}.typed {want:?}", a.rect)
+                }
+                Some(_) if close(a.rect, b.rect) => {
+                    writeln!(
+                        failures,
+                        "{name} (typed) box {i} equals Chrome's: take it off {name}.typed"
+                    )
+                }
+                None if !close(a.rect, b.rect) => {
+                    writeln!(failures, "{name} (typed) box {i}: {:?}, Chrome {:?}", a.rect, b.rect)
+                }
+                _ => Ok(()),
+            }
+            .expect("a String");
+        }
+        for fault in engine::check_passes(&tree) {
+            writeln!(failures, "{name} (typed): {fault}").expect("a String");
+        }
+    }
+    assert_eq!(checked, 9, "the nine .typed files");
+    (failures, containers)
 }
 
 /// The layout dump (`gui::inspect::dump`) of fixtures with text, grids and

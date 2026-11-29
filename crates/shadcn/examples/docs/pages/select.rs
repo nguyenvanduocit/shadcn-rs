@@ -186,14 +186,20 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("small open")?;
     s.click_text("Greenwich Mean Time (GMT)")?;
     s.frame("picked gmt")?;
-    // A click right after a pick, with no frame between, reaches what is
-    // under the pointer now (the multiple select's trigger), not the closed list.
+    // A pick, then a click on what lay under the list once the next frame
+    // shows it gone (the multiple select's trigger). Input lands as the
+    // pixels show (ADR-0033, `presented_routing`): with no frame between,
+    // the click would land on the closed list still on screen, which
+    // takes nothing.
     s.click_text("Blueberry")?;
     s.settle()?;
     s.click_text("Pineapple")?;
+    s.settle()?;
     s.click_text("Select a fruit")?;
-    s.frame("pick then click at once")?;
+    s.frame("pick then click")?;
     key(s, NamedKey::Escape);
+    // Its list gone from the screen before the trigger is clicked again.
+    s.settle()?;
     // `multiple` (the first select shows Blueberry by now): each pick
     // toggles and the list stays open.
     s.click_text("Select a fruit")?;

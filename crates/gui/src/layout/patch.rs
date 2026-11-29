@@ -780,7 +780,15 @@ impl LayoutTree {
         if style.inline && inherit.block && style.justify_self.is_none() {
             b.justify_self = Some(taffy::AlignItems::START);
         }
-        let style_changed = match &mut ex.base {
+        // Its typed container and its slot in a typed parent (ADR-0027):
+        // what its parent reads of it beside its style, so a change is one.
+        let item = common.slot.unwrap_or_default();
+        let typed_changed = node.typed != common.typed || node.item != item;
+        if typed_changed {
+            node.typed = common.typed;
+            node.item = item;
+        }
+        let box_changed = match &mut ex.base {
             Some(base) => {
                 let changed = **base != b;
                 if changed {
@@ -797,6 +805,7 @@ impl LayoutTree {
                 changed
             }
         };
+        let style_changed = box_changed || typed_changed;
 
         // What it holds. A span's bound properties replay here, under
         // the paragraph's own trackers: a signal they read resolves the

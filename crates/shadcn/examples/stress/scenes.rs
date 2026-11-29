@@ -222,9 +222,11 @@ pub const ALL: &[Scene] = &[
         size: (960, 640),
         script: &["click \"Burst 30\"", "hover \"Toast 30\"", "leave", "wait 6000", "rest"],
         cycle: &["click \"Burst 30\"", "wait 8000", "rest"],
+        // D071: 2_122 measured on the K4GREEN tree (+20 since e7c9e49, once
+        // per burst, from run-once mount bookkeeping K8 retires).
         budget: Budget {
             steady: 75,
-            action: 2_100,
+            action: 2_150,
         },
     },
     Scene {
@@ -292,7 +294,10 @@ pub const ALL: &[Scene] = &[
             "click \"Search customers…\"",
             "type an",
             "click Edit",
-            "click @0",
+            // A press inside the open dialog, on no control: it stays open.
+            // (Was `click @0`, the root's centre, which the dialog covers:
+            // devtools acts on a node only where the screen shows it.)
+            "click \"Edit customer\"",
             "setvalue \"Customer name\" \"Ana Nguyễn\"",
             "click \"Save changes\"",
             "click Settings",

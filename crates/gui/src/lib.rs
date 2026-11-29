@@ -89,6 +89,7 @@ pub use interact::Interaction;
 pub use layer::{
     Dismiss, DismissPolicy, DismissReason, Layer, LayerHandle, PointerButton, PointerKind, PointerOutside,
 };
+pub use layout::{Lay, Reverse, column, row, stack};
 pub use list::{ListState, virtual_list};
 pub use mailbox::{Closed, Sender, mailbox};
 pub use members::Members;

@@ -2247,6 +2247,8 @@ impl Scenario {
     pub fn check_cold(&mut self, on: bool) {
         let on = on && cfg!(debug_assertions);
         self.pipeline.cold_check = on;
+        #[cfg(debug_assertions)]
+        self.pipeline.tree.referee_follows(on);
         self.headless.gpu.check_cold(on);
         self.headless.compositor.check_cold(on);
     }
@@ -3223,6 +3225,41 @@ mod tests {
             said.downcast_ref::<String>().map(String::as_str),
             Some("the cold build fails")
         );
+    }
+
+    /// K4GREEN: the identity referee is the cold check's work, so it follows
+    /// the window's check, whatever `GUI_COLD_CHECK` asked as the tree was
+    /// made: a measuring test's measured pass (check off) pays nothing for
+    /// it, and its cold pass (check on) is refereed. It failed under
+    /// `GUI_COLD_CHECK=1` (the referee kept, 5,276 bytes a hover in
+    /// `interaction`'s steady frames) and plain (none made on).
+    #[test]
+    #[cfg(debug_assertions)]
+    fn the_identity_referee_follows_the_cold_check() {
+        let n = crate::reactive::Signal::new(0_u32);
+        let mut s = Scenario::measuring(
+            move || div().size(10.0).child(text(format!("{}", n.get()))).into_element(),
+            100,
+            50,
+            1.0,
+        )
+        .expect("a scenario");
+        s.check_cold(false);
+        assert!(
+            s.pipeline.tree.referee.is_none(),
+            "a window not checked keeps no referee"
+        );
+        s.settle().expect("a frame");
+        s.check_cold(true);
+        assert!(s.pipeline.tree.referee.is_some(), "a checked window is refereed");
+        n.set(1);
+        s.settle().expect("a frame");
+        assert!(
+            s.pipeline.tree.referee.as_ref().is_some_and(|r| r.frames > 0),
+            "it judges the frames laid out since"
+        );
+        s.check_cold(false);
+        assert!(s.pipeline.tree.referee.is_none(), "turned off, it goes");
     }
 
     /// ADR-0015 rule 12: a checker that only ever skips checks nothing, so

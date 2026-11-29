@@ -164,6 +164,10 @@ const NOT_GEOMETRY: &[(&str, &str)] = &[
         "the UI state's scroll offsets by container: the scroll model",
     ),
     (
+        "state.scroll.retain(|id| tree.holds_id(id))",
+        "the UI state's scroll offsets by container, pruned to the ids layout still holds: identity, no geometry (ADR-0026)",
+    ),
+    (
         "e.spec.policy.scroll",
         "a layer's dismiss policy: whether a scroll closes it",
     ),

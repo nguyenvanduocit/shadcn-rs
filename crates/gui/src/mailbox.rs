@@ -457,6 +457,28 @@ pub fn mailbox<T: Send + 'static>(handler: impl FnMut(T) + 'static) -> Sender<T>
 /// cancel token, which a job's cancellation sets too.
 #[track_caller]
 pub(crate) fn closed_by<T: Send + 'static>(handler: impl FnMut(T) + 'static, closed: Arc<AtomicBool>) -> Sender<T> {
+    // Admitted first (D083): refused, made by a closed window's code after
+    // its close, it is a mailbox closed and retired from the start, made
+    // nowhere and numbered at no address: every send is refused, and its
+    // handler, with what it captured, is dropped here. A job's cancel
+    // token (`closed`) is set.
+    let Some(admitted) = crate::engine::admit().admitted() else {
+        drop(handler);
+        closed.store(true, Ordering::Release);
+        let (tx, rx) = mpsc::channel();
+        drop(rx);
+        let bell = Arc::new(Bell {
+            at: Address { site: 0, nth: u64::MAX },
+            wake: Mutex::new((None, 0, false)),
+            sent: AtomicU64::new(0),
+            taken: AtomicU64::new(0),
+            ended: AtomicBool::new(false),
+            closed,
+            gone: AtomicBool::new(true),
+        });
+        let last = Arc::new(crate::engine::Ends::new(LastSender(Arc::clone(&bell))));
+        return Sender { tx, bell, last };
+    };
     // Its owner first, before anything is made: the window it is made in
     // keeps it in `MADE_IN` ([`close_window`]); a scope retires it too.
     let owner = crate::engine::owner("gui::mailbox");
@@ -467,11 +489,12 @@ pub(crate) fn closed_by<T: Send + 'static>(handler: impl FnMut(T) + 'static, clo
         crate::engine::Site::Mail,
         held_by,
         RefCell::new(handler),
+        admitted.clone(),
     ));
     // Values held and not yet handed over: one that comes after them waits
     // behind them, in order.
     let waiting: Rc<std::cell::Cell<usize>> = Rc::default();
-    let here = crate::engine::Stored::owned(crate::engine::Site::Mail, held_by, ());
+    let here = crate::engine::Stored::owned(crate::engine::Site::Mail, held_by, (), admitted);
     let id = crate::engine::unique_id(&NEXT);
     let site = site_of(std::panic::Location::caller());
     let nth = MADE.with_borrow_mut(|m| {
@@ -560,27 +583,25 @@ pub(crate) fn closed_by<T: Send + 'static>(handler: impl FnMut(T) + 'static, clo
                     }
                 }
                 let waiting = crate::engine::Ends::new(Waiting(waiting));
-                crate::component::hold_post(crate::engine::Stored::owned(
-                    crate::engine::Site::Mail,
-                    held_by,
-                    Box::new(move || {
-                        let left = Rc::clone(&waiting.0);
-                        drop(waiting);
-                        if !is_open(id) {
-                            return;
+                // Kept in the mailbox's window, beside its handler.
+                let held: Box<dyn FnOnce()> = Box::new(move || {
+                    let left = Rc::clone(&waiting.0);
+                    drop(waiting);
+                    if !is_open(id) {
+                        return;
+                    }
+                    counted.taken.fetch_add(1, Ordering::AcqRel);
+                    h.call(|h| {
+                        if let Ok(mut h) = h.try_borrow_mut() {
+                            h(value);
                         }
-                        counted.taken.fetch_add(1, Ordering::AcqRel);
-                        h.call(|h| {
-                            if let Ok(mut h) = h.try_borrow_mut() {
-                                h(value);
-                            }
-                        });
-                        // Its last value, its senders gone: let go of.
-                        if left.get() == 0 && is_open(id) && counted.done() {
-                            release(id);
-                        }
-                    }),
-                ));
+                    });
+                    // Its last value, its senders gone: let go of.
+                    if left.get() == 0 && is_open(id) && counted.done() {
+                        release(id);
+                    }
+                });
+                crate::component::hold_post(handler.beside(crate::engine::Site::Mail, held_by, held));
                 continue;
             }
             counted.taken.fetch_add(1, Ordering::AcqRel);

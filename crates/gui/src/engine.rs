@@ -75,9 +75,9 @@ mod turn;
 #[cfg(debug_assertions)]
 pub(crate) use turn::injected;
 pub(crate) use turn::{
-    Commit, Entering, Failed, Gather, Hold, Kept, Owned, Stored, ThisTurn, attempt, call_out_of, commit, commit_here,
-    contained, dispatching, drop_quietly, go_on, hold, in_commit, in_turn, raise, ruled, said_of, stored_kind, turn,
-    turn_own,
+    Admission, Commit, Entering, Failed, Gather, Hold, Kept, Owned, Stored, ThisTurn, admit, attempt, call_out_of,
+    commit, commit_here, contained, dispatching, drop_quietly, go_on, hold, in_commit, in_turn, raise, ruled, said_of,
+    stored_kind, turn, turn_own,
 };
 #[cfg(debug_assertions)]
 pub use turn::{GateFault, held_asks, inject};
@@ -2662,6 +2662,12 @@ pub(crate) fn owned_by_scope(dispose: impl FnOnce() + 'static) {
 /// handle.
 #[track_caller]
 pub(crate) fn own(what: &str, owned: &std::rc::Rc<dyn crate::focus::WindowOwned>) {
+    // Refused (D083): made by a closed window's code after its close, it
+    // belongs to no window, so it ends at once, where that code runs.
+    if let Admission::Refuse = admit() {
+        owned.end_with_window();
+        return;
+    }
     let weak = std::rc::Rc::downgrade(owned);
     match owner(what) {
         Owner::Scope => allocating(|| {

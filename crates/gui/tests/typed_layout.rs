@@ -1,0 +1,2980 @@
+//! Typed containers (ADR-0027, L2): `row()`, `column()` and `stack()` laid
+//! out by `layout::engine::typed`, checked four ways.
+//!
+//! - **The ADR's own numbers**: the shrink and grow tables ("How fits
+//!   shrink", "How fills grow"), the `AtMost` row, spacers, overlays, the
+//!   stack, written as the ADR computes them by hand.
+//! - **A seeded generator** (AGENTS.md, "A seeded generator per engine
+//!   area"): random typed trees under random edits (text, a child's slot,
+//!   a container's kind, gap, padding and direction, the space), each step
+//!   judged against a cold rebuild and against [`model`], an independent
+//!   reading of the ADR's rules: a recursive function with no cache, no
+//!   `LayoutInput`, no relayout boundary, that reads the description and
+//!   not the engine's tree. Every step also checks that each slot's size
+//!   lies within its [min, max] and, on the cold tree, the pass bound
+//!   (`check_passes`: two measures and one layout per node, and the bridge
+//!   region's bound under CSS containers, D086/D087), with no waiver.
+//! - **The failure classes** of `docs/failure-classes.md` the engine
+//!   touches: a measure kept across a change inside (cache invalidation), a
+//!   panic in a measure part-way through a pass, growth per frame (a steady
+//!   frame allocates nothing; a relayout allocates the same at 100 and
+//!   1 000 children).
+//! - **Referee proofs**: the gate and the model each shown to catch a
+//!   deliberately broken variant.
+
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::as_conversions,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "a test harness: small numbers, and a failure is a failed test"
+)]
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use gui::layout::engine::typed::{Kind, Row};
+use gui::layout::engine::{
+    Align, Anchor, Change, Edge, Item, Lay, Measure, MeasureReads, Measured, Node, Offset, Place, Schedule, Slot,
+    Typed, Worker, check_passes,
+};
+use taffy::prelude::*;
+use taffy::{Layout, Point};
+
+type Style = taffy::Style<String>;
+
+// ── Leaves ───────────────────────────────────────────────────────────────────
+
+/// Set to make every [`Leaf::Panic`] panic when measured.
+static PANIC: AtomicBool = AtomicBool::new(false);
+
+/// What a leaf measures: text 7 px a character and 20 px a line, wrapped at
+/// spaces, or a leaf that panics while [`PANIC`] is set.
+#[derive(Clone, Debug, PartialEq)]
+enum Leaf {
+    Text(String),
+    Panic,
+}
+
+fn text_size(s: &str, width: AvailableSpace) -> Size<f32> {
+    let words: Vec<usize> = s.split(' ').map(str::len).collect();
+    let longest = words.iter().copied().max().unwrap_or(0) as f32 * 7.0;
+    let all = s.len() as f32 * 7.0;
+    let width = match width {
+        AvailableSpace::MinContent => longest,
+        AvailableSpace::MaxContent => all,
+        AvailableSpace::Definite(w) => w.min(all).max(longest),
+    };
+    let mut lines = 1_u32;
+    let mut line = 0.0_f32;
+    for w in words {
+        let w = w as f32 * 7.0;
+        if line > 0.0 && line + 7.0 + w > width + 0.01 {
+            lines += 1;
+            line = w;
+        } else {
+            line += if line > 0.0 { 7.0 + w } else { w };
+        }
+    }
+    Size {
+        width,
+        height: lines as f32 * 20.0,
+    }
+}
+
+/// A pass's context: the leaf measures it ran (a pool thread counts apart).
+#[derive(Default)]
+struct Count(u64);
+
+impl Worker for Count {
+    fn with_worker<R>(f: impl FnOnce(&mut Self) -> R) -> R {
+        f(&mut Self::default())
+    }
+}
+
+impl Measure for Leaf {
+    type Cx = Count;
+    fn reads(&self) -> MeasureReads {
+        MeasureReads::TEXT
+    }
+    fn measure(&self, cx: &mut Count, known: Size<Option<f32>>, available: Size<AvailableSpace>) -> Measured {
+        cx.0 += 1;
+        match self {
+            Self::Text(s) => text_size(s, known.width.map_or(available.width, AvailableSpace::Definite)).into(),
+            Self::Panic => {
+                assert!(!PANIC.load(Ordering::Relaxed), "a measure panicked");
+                Size {
+                    width: 10.0,
+                    height: 10.0,
+                }
+                .into()
+            }
+        }
+    }
+}
+
+type N = Node<Style, Leaf>;
+
+fn text(s: &str) -> N {
+    N::new(Style::default(), Some(Leaf::Text(s.to_owned())))
+}
+
+/// A box of its own size in px (its content under `hug` and `fit`).
+fn sized(w: f32, h: f32) -> N {
+    N::new(
+        Style {
+            size: Size {
+                width: length(w),
+                height: length(h),
+            },
+            ..Style::default()
+        },
+        None,
+    )
+}
+
+fn padded(px: f32) -> Style {
+    Style {
+        padding: Rect {
+            left: LengthPercentage::length(px),
+            right: LengthPercentage::length(px),
+            top: LengthPercentage::length(0.0),
+            bottom: LengthPercentage::length(0.0),
+        },
+        ..Style::default()
+    }
+}
+
+const SEQUENTIAL: Schedule = Schedule {
+    parallel: false,
+    reverse: false,
+};
+
+fn lay_out(n: &mut N, width: AvailableSpace, height: AvailableSpace) {
+    n.compute_root(Size { width, height }, &mut Count::default(), SEQUENTIAL);
+}
+
+fn exact(n: &mut N, w: f32, h: f32) {
+    let style = Style {
+        size: Size {
+            width: length(w),
+            height: length(h),
+        },
+        ..n.style.clone()
+    };
+    n.style = style;
+    n.recount();
+    lay_out(n, AvailableSpace::Definite(w), AvailableSpace::Definite(h));
+}
+
+/// The children's widths (main sizes of a row).
+fn widths(n: &N) -> Vec<f32> {
+    n.children.iter().map(|c| c.layout().size.width).collect()
+}
+
+fn xs(n: &N) -> Vec<f32> {
+    n.children.iter().map(|c| c.layout().location.x).collect()
+}
+
+fn close(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.01)
+}
+
+#[track_caller]
+fn assert_close(got: &[f32], want: &[f32]) {
+    assert!(close(got, want), "got {got:?}, want {want:?}");
+}
+
+// ── The ADR's tables ─────────────────────────────────────────────────────────
+
+/// Two fits of (weight, content) in a row `width` wide.
+fn two_fits(a: (f32, f32), b: (f32, f32), width: f32, min_a: Option<f32>) -> Vec<f32> {
+    let mut n = N::row(Style::default(), |r| {
+        let s = r.fit(a.0, sized(a.1, 10.0));
+        if let Some(m) = min_a {
+            let _ = s.min(m);
+        }
+        r.fit(b.0, sized(b.1, 10.0));
+    });
+    exact(&mut n, width, 10.0);
+    widths(&n)
+}
+
+#[test]
+fn fits_shrink_as_the_adr_tables_say() {
+    // The reviewers' inputs, recomputed in round 3.
+    assert_close(&two_fits((9.0, 100.0), (1.0, 100.0), 50.0, None), &[0.0, 50.0]);
+    assert_close(&two_fits((10.0, 10.0), (1.0, 100.0), 60.0, None), &[0.0, 60.0]);
+    assert_close(&two_fits((9.0, 10.0), (1.0, 90.0), 50.0, None), &[0.0, 50.0]);
+    assert_close(
+        &two_fits((10.0, 100.0), (1.0, 100.0), 150.0, None),
+        &[54.545_456, 95.454_544],
+    );
+    assert_close(&two_fits((10.0, 100.0), (1.0, 100.0), 150.0, Some(60.0)), &[60.0, 90.0]);
+    // Every weight zero: nothing shrinks, the row overflows by 50.
+    assert_close(&two_fits((0.0, 100.0), (0.0, 100.0), 150.0, None), &[100.0, 100.0]);
+}
+
+#[test]
+fn fills_grow_as_the_adr_tables_say() {
+    // 1 with 60 px of padding, and 1, beside fixed(150) in 200: 60 / 0 / 150.
+    let mut n = N::row(Style::default(), |r| {
+        r.fill(1.0, N::new(padded(30.0), None));
+        r.fill(1.0, sized(0.0, 0.0));
+        r.fixed(150.0, sized(0.0, 0.0));
+    });
+    exact(&mut n, 200.0, 10.0);
+    assert_close(&widths(&n), &[60.0, 0.0, 150.0]);
+    // 0.5 with max(60) and 0.5 in 200: 60 / 140 (Chrome 60 / 100).
+    let mut n = N::row(Style::default(), |r| {
+        let _ = r.fill(0.5, sized(0.0, 0.0)).max(60.0);
+        r.fill(0.5, sized(0.0, 0.0));
+    });
+    exact(&mut n, 200.0, 10.0);
+    assert_close(&widths(&n), &[60.0, 140.0]);
+    // 1 with 40 px of padding, and 1: 100 / 100 (a share is the outer size).
+    let mut n = N::row(Style::default(), |r| {
+        r.fill(1.0, N::new(padded(20.0), None));
+        r.fill(1.0, sized(0.0, 0.0));
+    });
+    exact(&mut n, 200.0, 10.0);
+    assert_close(&widths(&n), &[100.0, 100.0]);
+    // 1 with max(50), 1 and 2: 50 / 50 / 100, nothing freezes.
+    let mut n = N::row(Style::default(), |r| {
+        let _ = r.fill(1.0, sized(0.0, 0.0)).max(50.0);
+        r.fill(1.0, sized(0.0, 0.0));
+        r.fill(2.0, sized(0.0, 0.0));
+    });
+    exact(&mut n, 200.0, 10.0);
+    assert_close(&widths(&n), &[50.0, 50.0, 100.0]);
+    // A lone fill(0.5) takes all that is left (Chrome: half).
+    let mut n = N::row(Style::default(), |r| {
+        r.fill(0.5, sized(0.0, 0.0));
+    });
+    exact(&mut n, 200.0, 10.0);
+    assert_close(&widths(&n), &[200.0]);
+}
+
+/// Two fills of `a` and `b` (on empty boxes) in a row `width` wide.
+fn two_fills(a: f32, b: f32, width: f32) -> Vec<f32> {
+    let mut n = N::row(Style::default(), |r| {
+        r.fill(a, sized(0.0, 0.0));
+        r.fill(b, sized(0.0, 0.0));
+    });
+    exact(&mut n, width, 10.0);
+    widths(&n)
+}
+
+/// Round 1 review (B): a weight's product overflowed to infinity and its
+/// share to NaN, and a pass that froze nothing could go round again. A
+/// weight is now finite and at most [`gui::layout::engine::MAX_WEIGHT`],
+/// shares are in f64, and each pass commits or freezes one.
+#[test]
+fn an_extreme_weight_is_clamped_and_its_shares_stay_finite() {
+    // Equal huge weights share equally.
+    assert_close(
+        &two_fits((f32::MAX, 80.0), (f32::MAX, 80.0), 100.0, None),
+        &[50.0, 50.0],
+    );
+    assert_close(&two_fills(f32::MAX, f32::MAX, 100.0), &[50.0, 50.0]);
+    // Infinity is the largest weight: a million to 1.
+    let got = two_fits((f32::INFINITY, 80.0), (1.0, 80.0), 100.0, None);
+    assert_close(&got, &[20.000_06, 79.999_94]);
+    let got = two_fills(f32::INFINITY, 1.0, 100.0);
+    assert_close(&got, &[99.9999, 0.0001]);
+    // NaN and a negative weight are 0: that slot keeps its content.
+    assert_close(&two_fits((f32::NAN, 80.0), (1.0, 80.0), 100.0, None), &[80.0, 20.0]);
+    assert_close(&two_fits((-3.0, 80.0), (1.0, 80.0), 100.0, None), &[80.0, 20.0]);
+    assert_close(&two_fills(f32::NAN, 1.0, 100.0), &[0.0, 100.0]);
+    assert_close(&two_fills(-1.0, 1.0, 100.0), &[0.0, 100.0]);
+    // 0 with 0: no share, nothing grows.
+    assert_close(&two_fills(0.0, 0.0, 100.0), &[0.0, 0.0]);
+    // The builder keeps the clamped weight, so an unchanged NaN slot is
+    // equal to itself and does not lay its row out again.
+    let mut n = N::row(Style::default(), |r| {
+        r.fit(f32::NAN, sized(10.0, 10.0));
+    });
+    assert_eq!(n.children[0].item.slot, Slot::Fit(0.0));
+    exact(&mut n, 100.0, 10.0);
+    assert!(widths(&n).iter().all(|w| w.is_finite()));
+}
+
+#[test]
+fn an_at_most_row_that_does_not_fit_shrinks_its_fills_from_their_content() {
+    // Three one-line fills of 20, 20 and 161 px in 200: 1 px lost between
+    // them, 0.80 of it by the long label (sharing 200 by weight would cut
+    // it by 94).
+    let mut n = N::row(Style::default(), |r| {
+        r.fill(1.0, sized(20.0, 10.0));
+        r.fill(1.0, sized(20.0, 10.0));
+        r.fill(1.0, sized(161.0, 10.0));
+    });
+    lay_out(&mut n, AvailableSpace::Definite(200.0), AvailableSpace::MaxContent);
+    assert_eq!(n.layout().size.width, 200.0);
+    let lost = |content: f32| content - content / 201.0;
+    assert_close(&widths(&n), &[lost(20.0), lost(20.0), lost(161.0)]);
+    // With room, the row hugs and each is its content.
+    lay_out(&mut n, AvailableSpace::Definite(300.0), AvailableSpace::MaxContent);
+    assert_eq!(n.layout().size.width, 201.0);
+    assert_close(&widths(&n), &[20.0, 20.0, 161.0]);
+}
+
+/// Each slot's size within its [min, max] under every limit of the row
+/// (Exact, AtMost with and without room, Unbounded), and `fixed` held under
+/// all of them.
+#[test]
+fn every_slot_stays_within_its_min_and_max_under_every_limit() {
+    let build = || {
+        N::row(Style::default(), |r| {
+            let _ = r.hug(sized(100.0, 10.0)).max(60.0);
+            let _ = r.hug(sized(10.0, 10.0)).min(40.0);
+            let _ = r.fit(1.0, sized(10.0, 10.0)).min(80.0);
+            let _ = r.fit(1.0, sized(200.0, 10.0)).max(90.0);
+            let _ = r.fill(1.0, sized(5.0, 10.0)).min(30.0).max(70.0);
+            let _ = r.fixed(25.0, sized(0.0, 10.0)).min(35.0);
+            r.fixed(15.0, sized(300.0, 10.0));
+        })
+    };
+    let bounds = [
+        (None, Some(60.0)),
+        (Some(40.0), None),
+        (Some(80.0), None),
+        (None, Some(90.0)),
+        (Some(30.0), Some(70.0)),
+        (Some(35.0), None),
+        (Some(15.0), Some(15.0)),
+    ];
+    for width in [
+        AvailableSpace::Definite(1000.0),
+        AvailableSpace::Definite(390.0),
+        AvailableSpace::Definite(100.0),
+        AvailableSpace::MaxContent,
+    ] {
+        for exact_width in [false, true] {
+            let mut n = build();
+            if exact_width && let AvailableSpace::Definite(w) = width {
+                n.style.size.width = length(w);
+            }
+            lay_out(&mut n, width, AvailableSpace::MaxContent);
+            for (c, (min, max)) in n.children.iter().zip(bounds) {
+                let w = c.layout().size.width;
+                assert!(
+                    min.is_none_or(|m| w >= m - 0.001) && max.is_none_or(|m| w <= m + 0.001),
+                    "{width:?} exact {exact_width}: width {w} outside {min:?}..{max:?}: {:?}",
+                    widths(&n)
+                );
+            }
+        }
+    }
+    // Under AtMost, a fit of content 10 with min(80) counts as 80 in the
+    // test for room: 60 + 40 + 80 + 90 + 30 + 35 + 15 = 350 fits in 390.
+    let mut n = build();
+    lay_out(&mut n, AvailableSpace::Definite(390.0), AvailableSpace::MaxContent);
+    assert_eq!(n.layout().size.width, 350.0);
+}
+
+#[test]
+fn a_hug_never_shrinks_and_an_unbounded_row_hugs_its_fills() {
+    let mut n = N::row(Style::default(), |r| {
+        r.hug(sized(80.0, 10.0));
+        r.hug(sized(80.0, 10.0));
+        r.fill(1.0, sized(30.0, 10.0));
+    });
+    exact(&mut n, 100.0, 10.0);
+    assert_close(&widths(&n), &[80.0, 80.0, 0.0]);
+    let mut n = N::row(Style::default(), |r| {
+        r.fixed(40.0, sized(5.0, 10.0));
+        r.fill(1.0, text("abc"));
+    });
+    lay_out(&mut n, AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+    assert_close(&widths(&n), &[40.0, 21.0]);
+}
+
+#[test]
+fn a_column_item_with_no_flex_is_a_hug_and_the_column_overflows() {
+    // `min_auto_column`, last column: three of 50 px holding 20 in 100.
+    let mut n = N::column(Style::default(), |c| {
+        for _ in 0..3 {
+            c.hug(sized(10.0, 50.0));
+        }
+    });
+    exact(&mut n, 10.0, 100.0);
+    let heights: Vec<f32> = n.children.iter().map(|c| c.layout().size.height).collect();
+    assert_close(&heights, &[50.0, 50.0, 50.0]);
+}
+
+#[test]
+fn spacers_take_no_gap_and_yield_to_fills() {
+    let gap = |n: &mut N| {
+        n.style.gap = Size {
+            width: LengthPercentage::length(10.0),
+            height: LengthPercentage::length(10.0),
+        };
+    };
+    let mut n = N::row(Style::default(), |r| {
+        r.hug(sized(50.0, 10.0));
+        r.spacer();
+        r.hug(sized(50.0, 10.0));
+    });
+    gap(&mut n);
+    exact(&mut n, 300.0, 10.0);
+    assert_close(&xs(&n), &[0.0, 50.0, 250.0]);
+    assert_close(&widths(&n), &[50.0, 190.0, 50.0]);
+    let mut n = N::row(Style::default(), |r| {
+        r.hug(sized(50.0, 10.0));
+        r.spacer();
+        r.fill(1.0, sized(0.0, 10.0));
+    });
+    exact(&mut n, 300.0, 10.0);
+    assert_close(&widths(&n), &[50.0, 0.0, 250.0]);
+    // Two spacers centre; in a row that is not Exact a spacer is zero.
+    let mut n = N::row(Style::default(), |r| {
+        r.spacer();
+        r.hug(sized(50.0, 10.0));
+        r.spacer();
+    });
+    exact(&mut n, 300.0, 10.0);
+    assert_close(&xs(&n), &[0.0, 125.0, 175.0]);
+    let mut n = N::row(Style::default(), |r| {
+        r.spacer();
+        r.hug(sized(50.0, 10.0));
+    });
+    lay_out(&mut n, AvailableSpace::Definite(300.0), AvailableSpace::MaxContent);
+    assert_eq!(n.layout().size.width, 50.0);
+}
+
+#[test]
+fn reverse_and_right_to_left_place_from_the_other_end() {
+    let build = || {
+        N::row(Style::default(), |r| {
+            r.fixed(10.0, sized(0.0, 10.0));
+            r.fixed(20.0, sized(0.0, 10.0));
+        })
+    };
+    let mut n = build().reversed();
+    exact(&mut n, 100.0, 10.0);
+    assert_close(&xs(&n), &[90.0, 70.0]);
+    let mut n = build();
+    n.style.direction = taffy::Direction::Rtl;
+    exact(&mut n, 100.0, 10.0);
+    assert_close(&xs(&n), &[90.0, 70.0]);
+    let mut n = build().reversed();
+    n.style.direction = taffy::Direction::Rtl;
+    exact(&mut n, 100.0, 10.0);
+    assert_close(&xs(&n), &[0.0, 10.0]);
+}
+
+#[test]
+fn a_stack_is_as_large_as_its_largest_sizing_child_and_matches_the_rest() {
+    let mut n = N::stack(Style::default(), |s| {
+        s.child(
+            Place {
+                x: Align::Start,
+                y: Align::Start,
+            },
+            sized(40.0, 10.0),
+        );
+        s.child(
+            Place {
+                x: Align::End,
+                y: Align::Center,
+            },
+            sized(20.0, 30.0),
+        );
+        s.matching(sized(5.0, 5.0));
+    });
+    lay_out(&mut n, AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+    assert_eq!(
+        n.layout().size,
+        Size {
+            width: 40.0,
+            height: 30.0
+        }
+    );
+    let c = &n.children;
+    assert_eq!(c[1].layout().location, Point { x: 20.0, y: 0.0 });
+    assert_eq!(c[0].layout().location, Point { x: 0.0, y: 0.0 });
+    assert_eq!(
+        c[2].layout().size,
+        Size {
+            width: 40.0,
+            height: 30.0
+        }
+    );
+}
+
+#[test]
+fn an_overlay_takes_no_space_and_sits_at_its_anchor() {
+    let mut n = N::row(Style::default(), |r| {
+        r.fixed(100.0, sized(0.0, 40.0));
+        r.overlay(
+            Anchor {
+                x: Edge::End(Offset::px(4.0)),
+                y: Edge::Start(Offset::px(2.0)),
+            },
+            sized(10.0, 10.0),
+        );
+        r.overlay(Anchor::FILL, sized(0.0, 0.0));
+        r.overlay(
+            Anchor {
+                x: Edge::Start(Offset::fraction(0.25)),
+                y: Edge::Center(Offset::ZERO),
+            },
+            sized(8.0, 8.0),
+        );
+    });
+    lay_out(&mut n, AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+    assert_eq!(
+        n.layout().size,
+        Size {
+            width: 100.0,
+            height: 40.0
+        }
+    );
+    let c = &n.children;
+    assert_eq!(c[1].layout().location, Point { x: 86.0, y: 2.0 });
+    assert_eq!(
+        c[2].layout().size,
+        Size {
+            width: 100.0,
+            height: 40.0
+        }
+    );
+    assert_eq!(c[3].layout().location, Point { x: 25.0, y: 16.0 });
+}
+
+/// Round 1 review (nit): an overlay's margins were dropped. Its anchor now
+/// places its margin box, as an absolutely positioned box's.
+#[test]
+fn an_overlay_is_placed_by_its_margin_box() {
+    let margined = |w: f32, m: f32| {
+        let mut s = sized(w, w).style;
+        s.margin = Rect {
+            left: LengthPercentageAuto::length(m),
+            right: LengthPercentageAuto::length(m),
+            top: LengthPercentageAuto::length(m),
+            bottom: LengthPercentageAuto::length(m),
+        };
+        N::new(s, None)
+    };
+    let mut n = N::row(Style::default(), |r| {
+        r.fixed(100.0, sized(0.0, 40.0));
+        r.overlay(
+            Anchor {
+                x: Edge::End(Offset::ZERO),
+                y: Edge::Start(Offset::ZERO),
+            },
+            margined(10.0, 3.0),
+        );
+        r.overlay(Anchor::FILL, {
+            let mut f = margined(0.0, 5.0);
+            f.style.size = Size::auto();
+            f
+        });
+    });
+    lay_out(&mut n, AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+    let c = &n.children;
+    assert_eq!(c[1].layout().location, Point { x: 87.0, y: 3.0 });
+    assert_eq!(c[2].layout().location, Point { x: 5.0, y: 5.0 });
+    assert_eq!(
+        c[2].layout().size,
+        Size {
+            width: 90.0,
+            height: 30.0
+        }
+    );
+}
+
+#[test]
+fn a_hugging_column_of_stretched_rows_is_its_widest_row_and_lays_each_out_once() {
+    let mut n = N::column(Style::default(), |c| {
+        for label in ["Copy", "Paste special", "Cut"] {
+            c.hug(N::row(Style::default(), |r| {
+                r.fixed(16.0, sized(0.0, 16.0));
+                r.fit(1.0, text(label));
+            }));
+        }
+    });
+    lay_out(&mut n, AvailableSpace::Definite(300.0), AvailableSpace::MaxContent);
+    let wide = 16.0 + 13.0 * 7.0;
+    assert_eq!(n.layout().size.width, wide);
+    for row in &n.children {
+        assert_eq!(row.layout().size.width, wide);
+    }
+    assert!(check_passes(&n).is_empty(), "{:?}", check_passes(&n));
+    // In a narrower parent: 80 px, the labels cut.
+    let mut n2 = N::column(Style::default(), |c| {
+        for label in ["Copy", "Paste special", "Cut"] {
+            c.hug(N::row(Style::default(), |r| {
+                r.fixed(16.0, sized(0.0, 16.0));
+                r.fit(1.0, text(label));
+            }));
+        }
+    });
+    lay_out(&mut n2, AvailableSpace::Definite(80.0), AvailableSpace::MaxContent);
+    assert_eq!(n2.layout().size.width, 80.0);
+    assert_eq!(n2.children[1].children[1].layout().size.width, 64.0);
+}
+
+#[test]
+fn a_stretched_child_whose_layout_reads_its_height_gets_the_lines_height() {
+    // A row whose height is its content's: a tall text, and a column
+    // stretched across it, holding a box aligned to its end.
+    let mut n = N::row(Style::default(), |r| {
+        r.fixed(14.0, text("a b c"));
+        let mut col = N::column(Style::default(), |c| {
+            c.hug(sized(5.0, 5.0));
+        });
+        col.style.justify_content = JustifyContent::END;
+        r.fixed(20.0, col);
+    });
+    lay_out(&mut n, AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+    assert_eq!(n.layout().size.height, 60.0);
+    assert_eq!(n.children[1].layout().size.height, 60.0);
+    assert_eq!(n.children[1].children[0].layout().location.y, 55.0);
+    assert!(check_passes(&n).is_empty(), "{:?}", check_passes(&n));
+}
+
+// ── The pass bound ───────────────────────────────────────────────────────────
+
+/// Trees of L0's table, typed, and nested hugging columns: every node under
+/// a typed parent within two measures and one layout, and a leaf under k
+/// hugging columns measured once, not k + 1 times.
+#[test]
+fn each_node_is_measured_at_most_twice_and_laid_out_once() {
+    let mut trees: Vec<(&str, N)> = Vec::new();
+    trees.push((
+        "a row of 8 text leaves",
+        N::row(Style::default(), |r| {
+            for i in 0..8 {
+                r.fit(1.0, text(&"w ".repeat(i + 1)));
+            }
+        }),
+    ));
+    trees.push((
+        "4 rows of 4 growing cells, nested",
+        N::column(Style::default(), |c| {
+            for _ in 0..4 {
+                c.hug(N::row(Style::default(), |r| {
+                    for j in 0..4 {
+                        r.fill(
+                            1.0,
+                            N::row(Style::default(), |cell| {
+                                cell.fit(1.0, text(&"cell ".repeat(j + 1)));
+                            }),
+                        );
+                    }
+                }));
+            }
+        }),
+    ));
+    let mut nested = text("a paragraph that wraps");
+    for _ in 0..4 {
+        nested = N::column(Style::default(), |c| {
+            c.hug(N::row(Style::default(), |r| {
+                r.fit(1.0, nested);
+            }));
+        });
+    }
+    trees.push(("a leaf under 4 hugging columns", nested));
+    trees.push((
+        "an AtMost row of fits and fills stretched in a content-sized line",
+        N::row(Style::default(), |r| {
+            r.fit(1.0, text("one two three"));
+            r.fill(
+                2.0,
+                N::column(Style::default(), |c| {
+                    c.hug(text("x"));
+                }),
+            );
+            let _ = r.hug(text("bounded label")).min(30.0).max(60.0);
+        }),
+    ));
+    for (what, mut tree) in trees {
+        for width in [AvailableSpace::Definite(120.0), AvailableSpace::MaxContent] {
+            tree.invalidate_all();
+            let mut count = Count::default();
+            let height = AvailableSpace::MaxContent;
+            tree.compute_root(Size { width, height }, &mut count, SEQUENTIAL);
+            let faults = check_passes(&tree);
+            assert!(faults.is_empty(), "{what} at {width:?}: {faults:?}");
+            let leaves = count_leaves(&tree);
+            let measured = count.0;
+            assert!(
+                measured <= 2 * leaves,
+                "{what} at {width:?}: {measured} leaf measures for {leaves} leaves"
+            );
+        }
+    }
+}
+
+fn count_leaves(n: &N) -> u64 {
+    if n.children.is_empty() {
+        u64::from(n.leaf.is_some())
+    } else {
+        n.children.iter().map(count_leaves).sum()
+    }
+}
+
+/// Clear every cache, as a cold tree has none.
+trait InvalidateAll {
+    fn invalidate_all(&mut self);
+}
+
+impl InvalidateAll for N {
+    fn invalidate_all(&mut self) {
+        for c in &mut self.children {
+            c.invalidate_all();
+        }
+        self.invalidate();
+        self.settle(true, true, Change::Outer);
+    }
+}
+
+/// The gate's referee proof: a tree laid out at two widths with nothing
+/// cleared between has children laid out twice, and the gate says so.
+#[test]
+fn the_pass_gate_catches_a_second_layout() {
+    let mut n = N::row(Style::default(), |r| {
+        r.fill(1.0, text("a b"));
+        r.fill(1.0, text("c d"));
+    });
+    exact(&mut n, 100.0, 20.0);
+    assert!(check_passes(&n).is_empty());
+    // Laid out again at another width, nothing cleared: each fill's
+    // counters hold both layouts.
+    n.style.size.width = length(140.0);
+    n.compute_root(
+        Size {
+            width: AvailableSpace::Definite(140.0),
+            height: AvailableSpace::Definite(20.0),
+        },
+        &mut Count::default(),
+        SEQUENTIAL,
+    );
+    // The root's own cache was cleared by nothing either: its run at 140 is
+    // a new final layout, and its children's caches still hold 100's.
+    let faults = check_passes(&n);
+    if cfg!(debug_assertions) {
+        assert_eq!(faults.len(), 2, "{faults:?}");
+    }
+}
+
+/// A CSS parent's min-content probe reaches a typed child (the bridge):
+/// counted apart, allowed once per node of the typed subtree, and answered
+/// by the ADR's rule (a hug its size, a fit or fill its floor).
+#[test]
+fn a_css_parent_probes_a_typed_child_once_for_its_min_content() {
+    let typed = N::row(Style::default(), |r| {
+        r.hug(sized(30.0, 10.0));
+        r.fit(1.0, N::new(padded(6.0), None));
+        r.fill(1.0, text("long words here"));
+    });
+    let mut css = N::new(
+        Style {
+            display: Display::Grid,
+            grid_template_columns: vec![minmax(
+                taffy::MinTrackSizingFunction::min_content(),
+                taffy::MaxTrackSizingFunction::max_content(),
+            )],
+            ..Style::default()
+        },
+        None,
+    );
+    css.children.push(typed);
+    css.recount();
+    let stats = css.compute_root(
+        Size {
+            width: AvailableSpace::Definite(10.0),
+            height: AvailableSpace::MaxContent,
+        },
+        &mut Count::default(),
+        SEQUENTIAL,
+    );
+    if cfg!(debug_assertions) {
+        assert!(stats.bridged >= 1, "{stats:?}");
+    }
+    // The grid's column is the row's min-content: 30 + 12 + 0.
+    assert_eq!(css.children[0].layout().size.width, 42.0);
+    let faults = check_passes(&css);
+    assert!(faults.is_empty(), "{faults:?}");
+}
+
+/// A typed row's children's flex fields in `Style` are not read: the slot
+/// wins, and a CSS container in a slot is an ordinary slot of its parent.
+#[test]
+fn the_slot_is_the_only_item_parameter_a_typed_row_reads() {
+    let mut grower = sized(10.0, 10.0);
+    grower.style.flex_grow = 5.0;
+    grower.style.flex_basis = length(90.0);
+    let mut css = N::new(
+        Style {
+            display: Display::Flex,
+            ..Style::default()
+        },
+        None,
+    );
+    css.children.push(text("abc"));
+    let mut n = N::row(Style::default(), |r| {
+        r.hug(grower);
+        r.fill(1.0, css);
+    });
+    exact(&mut n, 100.0, 20.0);
+    assert_close(&widths(&n), &[10.0, 90.0]);
+    assert_eq!(n.children[1].children[0].layout().size.width, 21.0);
+}
+
+// ── The bridge region (ADR-0027 "Amended (L2 r2, D084)") ────────────────────
+
+fn css_box(style: Style, kids: Vec<N>) -> N {
+    let mut n = N::new(style, None);
+    n.children = kids;
+    n.recount();
+    n
+}
+
+fn flex_row(kids: Vec<N>) -> N {
+    css_box(
+        Style {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Row,
+            ..Style::default()
+        },
+        kids,
+    )
+}
+
+fn flex_column(kids: Vec<N>) -> N {
+    css_box(
+        Style {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Column,
+            ..Style::default()
+        },
+        kids,
+    )
+}
+
+/// A grid of one auto track.
+fn auto_grid(kids: Vec<N>) -> N {
+    css_box(
+        Style {
+            display: Display::Grid,
+            grid_template_columns: vec![auto()],
+            ..Style::default()
+        },
+        kids,
+    )
+}
+
+/// A typed subtree two levels deep: a row of a hug and a fill holding a
+/// stretched column of two texts.
+fn typed_part() -> N {
+    N::row(Style::default(), |r| {
+        r.hug(text("ab cd"));
+        r.fill(
+            1.0,
+            N::column(Style::default(), |c| {
+                c.hug(text("one two three"));
+                c.hug(text("four"));
+            }),
+        );
+    })
+}
+
+/// What the bridge region of `n` ran, read off each node's counters by a
+/// walk of its own (not `check_passes`): the most distinct measures of a
+/// node there, whether one ran a question twice, the most min-content
+/// probes and layouts of one; and the most measures of a node with a
+/// typed parent and no CSS above it.
+#[derive(Debug, Default, PartialEq)]
+struct Region {
+    measures: usize,
+    repeated: bool,
+    min_content: u8,
+    layouts: u8,
+    strict: usize,
+}
+
+fn region(n: &N) -> Region {
+    fn go(n: &N, parent_typed: bool, css_above: bool, out: &mut Region) {
+        let p = n.passes();
+        let typed = n.typed.is_some();
+        // The region's root (a typed node under a CSS parent) and every
+        // node with a typed parent below a CSS container.
+        if css_above && (parent_typed || typed) {
+            out.measures = out.measures.max(p.measures());
+            out.repeated |= p.repeated();
+            out.min_content = out.min_content.max(p.min_content);
+            out.layouts = out.layouts.max(p.layouts);
+        } else if parent_typed {
+            out.strict = out.strict.max(p.measures());
+        }
+        // A CSS container starts a new region below it.
+        let above = if typed { css_above } else { true };
+        for c in &n.children {
+            go(c, typed, above, out);
+        }
+    }
+    let mut out = Region::default();
+    go(n, false, false, &mut out);
+    out
+}
+
+fn lay_out_at(n: &mut N, width: f32) {
+    n.recount();
+    lay_out(n, AvailableSpace::Definite(width), AvailableSpace::MaxContent);
+}
+
+/// D084's shape `typed > css > typed > css > stretched column`: a node in
+/// the region is asked at most three questions in typed limits, each run
+/// once, and the strict nodes keep two.
+#[test]
+fn a_typed_chain_through_two_css_columns_stays_at_three() {
+    let mut n = N::row(Style::default(), |r| {
+        r.fill(
+            1.0,
+            flex_column(vec![N::row(Style::default(), |r| {
+                r.fill(1.0, flex_column(vec![typed_part()]));
+            })]),
+        );
+    });
+    lay_out_at(&mut n, 300.0);
+    let faults = check_passes(&n);
+    assert!(faults.is_empty(), "{faults:?}");
+    if cfg!(debug_assertions) {
+        let r = region(&n);
+        assert!(r.measures <= 3 && !r.repeated && r.layouts <= 1, "{r:?}");
+        assert!(r.strict <= 2, "{r:?}");
+    }
+}
+
+/// D084's CSS-inside-CSS chains: each node in the region at most four
+/// distinct measures, each run once, one min-content probe, one layout.
+#[test]
+fn css_inside_css_above_a_typed_subtree_stays_at_four() {
+    type Make = fn() -> N;
+    let chains: Vec<(&str, Make)> = vec![
+        ("flex row > flex column > typed", || {
+            flex_row(vec![flex_column(vec![typed_part()])])
+        }),
+        ("grid > flex column > typed", || {
+            auto_grid(vec![flex_column(vec![typed_part()])])
+        }),
+        ("grid > flex row > flex column > typed", || {
+            auto_grid(vec![flex_row(vec![flex_column(vec![typed_part()])])])
+        }),
+        ("typed row > grid > flex row > flex column > typed", || {
+            N::row(Style::default(), |r| {
+                r.fill(1.0, auto_grid(vec![flex_row(vec![flex_column(vec![typed_part()])])]));
+            })
+        }),
+    ];
+    for (name, make) in chains {
+        for width in [AvailableSpace::Definite(300.0), AvailableSpace::MaxContent] {
+            let mut n = make();
+            n.recount();
+            lay_out(&mut n, width, AvailableSpace::MaxContent);
+            let faults = check_passes(&n);
+            assert!(faults.is_empty(), "{name} at {width:?}: {faults:?}");
+            if cfg!(debug_assertions) {
+                let r = region(&n);
+                assert!(
+                    r.measures <= 4 && !r.repeated && r.min_content <= 1 && r.layouts <= 1,
+                    "{name} at {width:?}: {r:?}"
+                );
+                assert!(r.strict <= 2, "{name} at {width:?}: {r:?}");
+            }
+        }
+    }
+}
+
+/// E2: a CSS parent's min-content probe of a typed subtree runs once a
+/// pass and its answer is kept: asked again, it is a cache hit.
+#[test]
+fn a_min_content_probe_runs_once_and_is_kept() {
+    let mut n = auto_grid(vec![flex_row(vec![flex_column(vec![typed_part()])])]);
+    lay_out_at(&mut n, 300.0);
+    if cfg!(debug_assertions) {
+        let root = &n.children[0].children[0].children[0];
+        assert!(root.typed.is_some());
+        let p = root.passes();
+        assert_eq!(p.min_content, 1, "{p:?}");
+        assert!(!p.repeated(), "{p:?}");
+    }
+    let faults = check_passes(&n);
+    assert!(faults.is_empty(), "{faults:?}");
+}
+
+/// `levels` typed columns, each the stretched only child of the one above,
+/// over a text.
+fn typed_chain(levels: usize) -> N {
+    let mut n = text("one two three four");
+    for _ in 0..levels {
+        let inner = n;
+        n = N::column(Style::default(), |c| {
+            c.hug(inner);
+        });
+    }
+    n
+}
+
+/// The typed node `depth` levels below `n` along first children.
+fn level(n: &N, depth: usize) -> &N {
+    (0..depth).fold(n, |n, _| &n.children[0])
+}
+
+/// D085: below a region's root the count is the root's questions and one
+/// more, the same at every depth: a CSS flex column (in a grid, so it
+/// sizes itself by its content) over six stretched typed columns.
+#[test]
+fn a_bridge_regions_count_does_not_grow_with_depth() {
+    for width in [AvailableSpace::Definite(300.0), AvailableSpace::MaxContent] {
+        let mut n = auto_grid(vec![flex_column(vec![typed_chain(6)])]);
+        n.recount();
+        lay_out(&mut n, width, AvailableSpace::MaxContent);
+        let faults = check_passes(&n);
+        assert!(faults.is_empty(), "{width:?}: {faults:?}");
+        if cfg!(debug_assertions) {
+            let root = level(&n, 2);
+            assert!(root.typed.is_some());
+            let counts: Vec<usize> = (3..=8).map(|d| level(&n, d).passes().measures()).collect();
+            let first = counts[0];
+            assert!(first > 0, "{counts:?}");
+            assert!(counts.iter().all(|&c| c == first), "{width:?}: {counts:?}");
+            assert!(
+                first <= root.passes().region() + 1,
+                "{width:?}: {counts:?}, root {:?}",
+                root.passes()
+            );
+        }
+    }
+}
+
+/// The gate's proof on a tree: a node below a region's root that ran
+/// questions the root was not asked this pass (its counters kept from a
+/// pass at another width, the root's cleared) is caught, and a node past
+/// its bound at the root is too.
+#[test]
+fn the_gate_catches_a_node_that_ran_more_than_its_root_was_asked() {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let mut n = auto_grid(vec![flex_column(vec![typed_chain(3)])]);
+    n.recount();
+    lay_out(&mut n, AvailableSpace::Definite(300.0), AvailableSpace::MaxContent);
+    assert!(check_passes(&n).is_empty(), "{:?}", check_passes(&n));
+    // Passes at other widths, counted on: the root past its own bound.
+    for w in [60.0, 25.0] {
+        lay_out(&mut n, AvailableSpace::Definite(w), AvailableSpace::MaxContent);
+    }
+    let faults = check_passes(&n);
+    assert!(faults.iter().any(|f| f.starts_with("[0, 0]: ")), "{faults:?}");
+    // The root's counters (and its CSS parents') start again; the nodes
+    // below keep theirs: they ran more than this root was asked.
+    n.children[0].children[0].invalidate();
+    n.children[0].invalidate();
+    n.invalidate();
+    lay_out(&mut n, AvailableSpace::Definite(140.0), AvailableSpace::MaxContent);
+    let faults = check_passes(&n);
+    assert!(!faults.iter().any(|f| f.starts_with("[0, 0]: ")), "{faults:?}");
+    assert!(
+        faults
+            .iter()
+            .any(|f| f.starts_with("[0, 0, 0") && f.contains("its region's root asked")),
+        "{faults:?}"
+    );
+}
+
+/// The seeds that found D085's and D086's questions (a CSS container's own
+/// `min-width` asked as an `Exact` width; a fit-content width at
+/// `AtMost(w)` beside its height at `Exact(w)`, at each width the CSS
+/// container is asked; a root's final layout width carried down), kept on
+/// every schedule; and two whose roots are asked at four widths
+/// (`[B(U), B(=10), B(=298), B(=74)]`: the CSS parent's min-width, its
+/// max-content and min-content widths, its final one; D087).
+#[test]
+fn the_seeds_that_found_d086_stay_in_the_bound() {
+    for seed in [25, 64, 136, 271, 415, 625, 835, 880, 1210, 1219, 1225, 1306] {
+        for s in SCHEDULES {
+            assert_eq!(run(seed, s, 24, false), None, "seed {seed} {s:?}");
+        }
+    }
+}
+
+/// A measure at width `w` (`None`: max-content): both sizes at `Exact(w)`,
+/// or `alone`, the width alone at `AtMost(w)`.
+fn ask_at(w: Option<f32>, alone: bool) -> taffy::LayoutInput {
+    taffy::LayoutInput {
+        run_mode: taffy::RunMode::ComputeSize,
+        sizing_mode: taffy::SizingMode::InherentSize,
+        axis: if alone {
+            taffy::RequestedAxis::Horizontal
+        } else {
+            taffy::RequestedAxis::Both
+        },
+        known_dimensions: Size {
+            width: w.filter(|_| !alone),
+            height: None,
+        },
+        parent_size: Size::NONE,
+        available_space: Size {
+            width: w.map_or(AvailableSpace::MaxContent, AvailableSpace::Definite),
+            height: AvailableSpace::MaxContent,
+        },
+        vertical_margins_are_collapsible: Line::FALSE,
+        known_dimensions_are_definite: Size {
+            width: true,
+            height: true,
+        },
+    }
+}
+
+/// The gate's bounds, on counters fed by hand (D086, D087). A region's root:
+/// four widths, a width alone and both sizes at each; a fifth width, or a
+/// third question at one, is named. A node below it: the root's questions
+/// and one, never fewer than two, and past it the seventh is seen (kept,
+/// not hidden). A strict node: two.
+#[test]
+fn a_fifth_distinct_measure_is_reported() {
+    use gui::layout::engine::{Bound, Passes};
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let mut root = Passes::default();
+    for w in [None, Some(24.0), Some(30.0), Some(40.0)] {
+        root.record(&ask_at(w, true));
+        root.record(&ask_at(w, false));
+    }
+    assert_eq!(root.measures(), 8);
+    assert_eq!(root.fault(Bound::RegionRoot), None, "four widths, two at each");
+    assert!(root.fault(Bound::Strict).is_some(), "eight past the strict two");
+    // A fifth width.
+    let mut five = root;
+    five.record(&ask_at(Some(50.0), false));
+    let f = five.fault(Bound::RegionRoot);
+    assert!(
+        f.as_ref()
+            .is_some_and(|f| f.contains("5 widths") && f.contains("B(=50 x U)")),
+        "{f:?}"
+    );
+    // A third question at one width: a width alone at `Exact(24)` beside the
+    // one at `AtMost(24)`.
+    let mut third = root;
+    let mut known = ask_at(Some(24.0), true);
+    known.known_dimensions.width = Some(24.0);
+    third.record(&known);
+    let f = third.fault(Bound::RegionRoot);
+    assert!(
+        f.as_ref().is_some_and(|f| f.contains("a third question at width 24")),
+        "{f:?}"
+    );
+    // Below a root asked its eight, a probe and a layout: eleven.
+    let mut below = Passes::default();
+    for w in 1..=11 {
+        below.record(&ask_at(Some(w as f32), false));
+    }
+    assert_eq!(below.fault(Bound::Below(10)), None);
+    below.record(&ask_at(Some(12.0), false));
+    assert_eq!(below.measures(), 12, "the twelfth is kept apart, not hidden");
+    let f = below.fault(Bound::Below(10));
+    assert!(
+        f.as_ref()
+            .is_some_and(|f| f.contains("(11 allowed)") && f.contains("B(=12 x U)")),
+        "{f:?}"
+    );
+    below.record(&ask_at(Some(12.0), false));
+    assert!(below.repeated(), "the twelfth run twice is seen: {below:?}");
+    // A root asked nothing but its layout: its nodes keep the strict two.
+    let mut two = Passes::default();
+    two.record(&ask_at(None, true));
+    two.record(&ask_at(Some(5.0), false));
+    assert_eq!(two.fault(Bound::Below(1)), None);
+    two.record(&ask_at(Some(6.0), false));
+    assert!(two.fault(Bound::Below(1)).is_some());
+}
+
+// ── Failure classes ──────────────────────────────────────────────────────────
+
+/// Cache invalidation: a hugging column keeps its rows' width measures; a
+/// label growing inside one row must reach the column's width (the
+/// measure dropped by the layout marks of its subtree), and a change below
+/// 0.5 px on the axis the parent uses must too.
+#[test]
+fn a_change_inside_drops_the_kept_measures_above_it() {
+    for grow_by in ["ab", "abcdefghijklmnop"] {
+        let mut n = N::column(Style::default(), |c| {
+            c.hug(N::row(Style::default(), |r| {
+                r.fit(1.0, text("short"));
+            }));
+            c.hug(N::row(Style::default(), |r| {
+                r.fit(1.0, text("tiny"));
+            }));
+        });
+        lay_out(&mut n, AvailableSpace::Definite(400.0), AvailableSpace::MaxContent);
+        n.children[1].children[0].leaf = Some(Leaf::Text(format!("tiny{grow_by}")));
+        let reach = n.children[1].children[0].settle(false, true, Change::None);
+        let reach = n.children[1].settle(false, false, reach);
+        n.settle(false, false, reach);
+        lay_out(&mut n, AvailableSpace::Definite(400.0), AvailableSpace::MaxContent);
+        let want = (4 + grow_by.len()).max(5) as f32 * 7.0;
+        assert_eq!(n.layout().size.width, want, "after growing by {grow_by:?}");
+        assert_eq!(n.children[0].layout().size.width, want);
+    }
+    // Below half a pixel, on the axis the parent uses.
+    let mut n = N::row(Style::default(), |r| {
+        r.hug(sized(10.0, 10.0));
+        r.hug(sized(10.0, 10.0));
+    });
+    lay_out(&mut n, AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+    n.children[0].style.size.width = length(10.3);
+    let reach = n.children[0].settle(true, false, Change::None);
+    n.settle(false, false, reach);
+    lay_out(&mut n, AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+    assert_close(&xs(&n), &[0.0, 10.3]);
+    assert!((n.layout().size.width - 20.3).abs() < 1e-4);
+}
+
+/// Cache invalidation: a slot changed (the parent's item parameter, a
+/// change of style of the child) lays the row out again.
+#[test]
+fn a_changed_slot_lays_its_row_out_again() {
+    let mut n = N::row(Style::default(), |r| {
+        r.hug(sized(30.0, 10.0));
+        r.fill(1.0, sized(0.0, 10.0));
+    });
+    exact(&mut n, 100.0, 10.0);
+    assert_close(&widths(&n), &[30.0, 70.0]);
+    n.children[0].item = Item::of(Slot::Fixed(50.0));
+    let reach = n.children[0].settle(true, false, Change::None);
+    n.settle(false, false, reach);
+    exact(&mut n, 100.0, 10.0);
+    assert_close(&widths(&n), &[50.0, 50.0]);
+    n.typed = Some(Typed::row().reverse());
+    n.settle(true, false, Change::None);
+    exact(&mut n, 100.0, 10.0);
+    assert_close(&xs(&n), &[50.0, 0.0]);
+}
+
+/// Panic part-way: a measure panics in the middle of a pass; the next pass,
+/// with nothing panicking, lays out as a cold tree does. The same for the
+/// same tree as CSS flex boxes: the pass that unwound had cleared the
+/// flags of a boundary it was laying out alone and of the root, so a
+/// change in a later row was never laid out (seen first in typed trees,
+/// owned by the engine's pass, not by either algorithm).
+#[test]
+fn a_panic_in_a_measure_leaves_the_next_pass_whole() {
+    for css in [true, false] {
+        panic_part_way(css);
+    }
+}
+
+/// `n` and its subtree as CSS flex boxes instead of typed lines.
+fn as_css(n: &mut N) {
+    if let Some(t) = n.typed.take() {
+        n.style.display = Display::Flex;
+        n.style.flex_direction = if t.kind == Kind::Row {
+            FlexDirection::Row
+        } else {
+            FlexDirection::Column
+        };
+    }
+    for c in &mut n.children {
+        as_css(c);
+    }
+}
+
+fn panic_part_way(css: bool) {
+    let build = || {
+        let mut n = N::column(Style::default(), |c| {
+            for i in 0..6 {
+                c.hug(N::row(Style::default(), |r| {
+                    r.fit(1.0, text(&"word ".repeat(i + 1)));
+                    r.fit(1.0, N::new(Style::default(), Some(Leaf::Panic)));
+                    r.fill(1.0, text("tail"));
+                }));
+            }
+        });
+        if css {
+            as_css(&mut n);
+        }
+        n.recount();
+        n
+    };
+    let mut live = build();
+    lay_out(&mut live, AvailableSpace::Definite(200.0), AvailableSpace::MaxContent);
+    // A change, then a pass that panics in a measure.
+    live.children[3].children[0].leaf = Some(Leaf::Text("a much longer label now".to_owned()));
+    let reach = live.children[3].children[0].settle(false, true, Change::None);
+    let reach = live.children[3].settle(false, false, reach);
+    live.settle(false, false, reach);
+    live.children[2].children[1].invalidate();
+    let reach = live.children[2].children[1].settle(true, false, Change::None);
+    let reach = live.children[2].settle(false, false, reach);
+    live.settle(false, false, reach);
+    PANIC.store(true, Ordering::Relaxed);
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        lay_out(&mut live, AvailableSpace::Definite(200.0), AvailableSpace::MaxContent);
+    }));
+    PANIC.store(false, Ordering::Relaxed);
+    assert!(panicked.is_err(), "the measure panicked");
+    lay_out(&mut live, AvailableSpace::Definite(200.0), AvailableSpace::MaxContent);
+    let mut cold = build();
+    cold.children[3].children[0].leaf = Some(Leaf::Text("a much longer label now".to_owned()));
+    cold.recount();
+    lay_out(&mut cold, AvailableSpace::Definite(200.0), AvailableSpace::MaxContent);
+    assert_eq!(boxes(&live), boxes(&cold), "css {css}");
+}
+
+fn boxes(n: &N) -> Vec<[f32; 4]> {
+    fn go(n: &N, out: &mut Vec<[f32; 4]>) {
+        let l: &Layout = n.layout();
+        out.push([l.location.x, l.location.y, l.size.width, l.size.height]);
+        for c in &n.children {
+            go(c, out);
+        }
+    }
+    let mut out = Vec::new();
+    go(n, &mut out);
+    out
+}
+
+// ── Allocation ───────────────────────────────────────────────────────────────
+
+#[global_allocator]
+static HEAP: gui::heap::Counting = gui::heap::COUNTING;
+
+/// Allocations `f` made on this thread (other tests run on other threads).
+fn allocs(f: impl FnOnce()) -> u64 {
+    let ((), heap) = gui::heap::measure(f);
+    heap.expect("the counting allocator is installed").allocations
+}
+
+/// A steady frame allocates nothing; a relayout after one label changed
+/// allocates the same at 100 and at 1 000 children (the typed row keeps
+/// what it needs on the node: no list rebuilt per run, class 13).
+#[test]
+fn layout_allocates_nothing_steady_and_a_constant_on_change() {
+    let mut on_change = Vec::new();
+    for n_children in [100_usize, 1000] {
+        let mut n = N::column(Style::default(), |c| {
+            for i in 0..n_children {
+                c.hug(N::row(Style::default(), |r| {
+                    r.fixed(16.0, sized(0.0, 16.0));
+                    r.fit(1.0, text(&format!("row {i}")));
+                    r.fill(1.0, sized(0.0, 0.0));
+                }));
+            }
+        });
+        n.style.size.width = length(300.0);
+        n.recount();
+        let space = (AvailableSpace::Definite(300.0), AvailableSpace::MaxContent);
+        lay_out(&mut n, space.0, space.1);
+        assert_eq!(allocs(|| lay_out(&mut n, space.0, space.1)), 0, "a steady frame");
+        // Warm the path once, then count a change.
+        let change = |n: &mut N, label: &str| {
+            n.children[7].children[1].leaf = Some(Leaf::Text(label.to_owned()));
+            let reach = n.children[7].children[1].settle(false, true, Change::None);
+            let reach = n.children[7].settle(false, false, reach);
+            n.settle(false, false, reach);
+        };
+        change(&mut n, "warm");
+        lay_out(&mut n, space.0, space.1);
+        change(&mut n, "again");
+        on_change.push(allocs(|| lay_out(&mut n, space.0, space.1)));
+    }
+    assert_eq!(
+        on_change[0], on_change[1],
+        "allocations on a change grow with the children: {on_change:?}"
+    );
+}
+
+// ── The generator ────────────────────────────────────────────────────────────
+
+/// A typed tree both sides are built from.
+#[derive(Clone, Debug)]
+struct Desc {
+    kind: Option<Kind>,
+    reverse: bool,
+    rtl: bool,
+    gap: f32,
+    padding: f32,
+    align: Align,
+    item: Item,
+    /// A leaf: text, or a box of its own size.
+    text: Option<String>,
+    /// Its own size (a leaf's, or a container's, which may be less than
+    /// its padding).
+    size: Option<(f32, f32)>,
+    /// Its own min and max width (its style's, not its slot's).
+    minw: Option<f32>,
+    maxw: Option<f32>,
+    /// A margin on each side (a child of a row or column).
+    margin: f32,
+    /// `display: none`: no part in its parent's line.
+    hidden: bool,
+    /// How a row or column places spare room.
+    justify: Justify,
+    /// A CSS container rather than a typed one: its typed children meet a
+    /// CSS parent (the bridge region); the model does not cover it, the
+    /// cold rebuild and the pass bound do.
+    css: bool,
+    /// Which CSS container, where `css`.
+    css_kind: Css,
+    children: Vec<Desc>,
+}
+
+/// The CSS containers a typed subtree meets (D084): flex columns and rows,
+/// and a grid of one auto track.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Css {
+    FlexColumn,
+    FlexRow,
+    Grid,
+}
+
+fn css_kind(r: &mut Rng) -> Css {
+    r.pick(&[Css::FlexColumn, Css::FlexRow, Css::Grid])
+}
+
+/// `inner` under one to three CSS containers, each the only child of the
+/// one above: CSS inside CSS above a typed subtree (`grid > flex row >
+/// flex column > typed`), in the slot `item` of its parent.
+fn css_chain(r: &mut Rng, item: Item, mut inner: Desc) -> Desc {
+    inner.css = false;
+    inner.item = Item::default();
+    inner.margin = 0.0;
+    inner.hidden = false;
+    for _ in 0..1 + r.below(3) {
+        let mut d = Desc {
+            kind: Some(Kind::Column),
+            css: true,
+            css_kind: css_kind(r),
+            children: vec![inner],
+            ..leaf(r, Item::default())
+        };
+        d.text = None;
+        d.size = None;
+        d.minw = None;
+        d.maxw = None;
+        inner = d;
+    }
+    inner.item = item;
+    inner
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Justify {
+    Start,
+    Center,
+    End,
+    Between,
+    Around,
+    Evenly,
+}
+
+/// Whether `c` takes part in its parent's line: not hidden, not an overlay.
+fn in_line(c: &Desc) -> bool {
+    !c.hidden && !matches!(c.item.slot, Slot::Overlay(_))
+}
+
+/// An overlay's place and limits in a box `w` by `h` (no border): its
+/// margin box at its anchor, as the ADR's overlay reads.
+fn model_overlay(c: &Desc, anchor: Anchor, w: f32, h: f32) -> ((f32, f32), Lim, Lim) {
+    let m = 2.0 * c.margin;
+    let limit = |e: Edge, len: f32, wraps: bool| match e {
+        Edge::Span(a, b) => Lim::Exact((len - off(a, len) - off(b, len) - m).max(0.0)),
+        Edge::Start(o) | Edge::End(o) if wraps => Lim::AtMost((len - off(o, len) - m).max(0.0)),
+        Edge::Center(_) if wraps => Lim::AtMost((len - m).max(0.0)),
+        _ => Lim::Unb,
+    };
+    let (lw, lh) = (limit(anchor.x, w, true), limit(anchor.y, h, false));
+    let (sw, sh) = model(c, lw, lh, (0.0, 0.0), None);
+    let at = |e: Edge, len: f32, size: f32| match e {
+        Edge::Start(o) | Edge::Span(o, _) => off(o, len),
+        Edge::End(o) => len - off(o, len) - size,
+        Edge::Center(o) => (len - size) / 2.0 + off(o, len),
+    };
+    (
+        (at(anchor.x, w, sw + m) + c.margin, at(anchor.y, h, sh + m) + c.margin),
+        lw,
+        lh,
+    )
+}
+
+/// An offset of a length: its px and its fraction of the length.
+fn off(o: Offset, len: f32) -> f32 {
+    o.px + o.fraction * len
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+
+    fn pick<T: Copy>(&mut self, of: &[T]) -> T {
+        of[self.below(of.len())]
+    }
+
+    fn maybe(&mut self, of: &[f32]) -> Option<f32> {
+        if self.below(3) == 0 { Some(self.pick(of)) } else { None }
+    }
+}
+
+fn words(r: &mut Rng) -> String {
+    let n = 1 + r.below(4);
+    (0..n).map(|_| "x".repeat(1 + r.below(7))).collect::<Vec<_>>().join(" ")
+}
+
+fn slot(r: &mut Rng, stack: bool) -> Item {
+    let slot = if stack {
+        match r.below(3) {
+            0 => Slot::Matching,
+            _ => Slot::Child(Place {
+                x: r.pick(&[Align::Start, Align::Center, Align::End]),
+                y: r.pick(&[Align::Start, Align::Center, Align::End]),
+            }),
+        }
+    } else {
+        match r.below(9) {
+            0 | 1 => Slot::Hug,
+            2 | 3 => Slot::Fit(r.pick(&[0.0, 0.5, 1.0, 3.0, f32::INFINITY, f32::MAX, f32::NAN, -1.0, 1.0e9])),
+            4..=6 => Slot::Fill(r.pick(&[0.5, 1.0, 2.0, 0.0, f32::INFINITY, f32::MAX, f32::NAN, -2.0])),
+            7 => Slot::Fixed(r.pick(&[0.0, 12.0, 40.0, 90.0])),
+            8 if r.below(3) == 0 => {
+                let edge = |r: &mut Rng| {
+                    let o = r.pick(&[Offset::ZERO, Offset::px(4.0), Offset::fraction(0.25)]);
+                    match r.below(4) {
+                        0 => Edge::Start(o),
+                        1 => Edge::End(o),
+                        2 => Edge::Center(o),
+                        _ => Edge::Span(o, Offset::px(2.0)),
+                    }
+                };
+                Slot::Overlay(Anchor { x: edge(r), y: edge(r) })
+            }
+            _ => Slot::Spacer,
+        }
+    };
+    let bounded = !stack && slot != Slot::Spacer && !matches!(slot, Slot::Overlay(_));
+    Item {
+        slot,
+        min: if bounded { r.maybe(&[5.0, 30.0, 70.0]) } else { None },
+        max: if bounded { r.maybe(&[20.0, 50.0, 120.0]) } else { None },
+        align: if r.below(3) == 0 {
+            Some(r.pick(&[Align::Start, Align::Center, Align::End, Align::Stretch]))
+        } else {
+            None
+        },
+    }
+}
+
+fn leaf(r: &mut Rng, item: Item) -> Desc {
+    let (text, size) = match r.below(3) {
+        0 => (
+            None,
+            Some((r.pick(&[0.0, 10.0, 35.0, 80.0]), r.pick(&[0.0, 8.0, 20.0]))),
+        ),
+        _ => (Some(words(r)), None),
+    };
+    Desc {
+        kind: None,
+        reverse: false,
+        rtl: false,
+        gap: 0.0,
+        padding: 0.0,
+        align: Align::Stretch,
+        item,
+        text,
+        // A spacer has no box of its own to bound (`Lay::spacer` adds none).
+        minw: size
+            .filter(|_| item.slot != Slot::Spacer)
+            .and_then(|_| r.maybe(&[10.0, 40.0])),
+        maxw: size
+            .filter(|_| item.slot != Slot::Spacer)
+            .and_then(|_| r.maybe(&[6.0, 30.0, 90.0])),
+        size,
+        margin: 0.0,
+        hidden: false,
+        justify: Justify::Start,
+        css: false,
+        css_kind: Css::FlexColumn,
+        children: Vec::new(),
+    }
+}
+
+fn container(r: &mut Rng, depth: usize, item: Item) -> Desc {
+    let kind = r.pick(&[Kind::Row, Kind::Row, Kind::Column, Kind::Column, Kind::Stack]);
+    let n = 1 + r.below(4);
+    let children = (0..n)
+        .map(|_| {
+            let item = slot(r, kind == Kind::Stack);
+            let mut c = if item.slot == Slot::Spacer || depth == 0 || r.below(3) != 0 {
+                leaf(r, item)
+            } else if r.below(4) == 0 {
+                // CSS inside CSS above a typed subtree, under this typed
+                // container (D084's `typed row > grid > flex row > flex
+                // column > typed`).
+                let inner = container(r, depth - 1, Item::default());
+                css_chain(r, item, inner)
+            } else {
+                container(r, depth - 1, item)
+            };
+            // Margins and hidden children in a row or column (a spacer has
+            // no box).
+            if kind != Kind::Stack && item.slot != Slot::Spacer {
+                c.margin = r.pick(&[0.0, 0.0, 0.0, 2.0, 5.0]);
+                c.hidden = r.below(10) == 0;
+            }
+            c
+        })
+        .collect();
+    let mut d = Desc {
+        kind: Some(kind),
+        children,
+        ..leaf(r, item)
+    };
+    d.text = None;
+    restyle(r, &mut d);
+    // At times a CSS container among the typed ones: a flex column or row,
+    // or a grid.
+    d.css = depth > 0 && r.below(8) == 0;
+    if d.css {
+        d.css_kind = css_kind(r);
+    }
+    d
+}
+
+/// The kinds on the way to the node a fault (`[a, b, …]: …`) names.
+fn along(d: &Desc, fault: &str) -> String {
+    let path = fault.split(']').next().unwrap_or("").trim_start_matches('[');
+    let mut at = d;
+    let name = |d: &Desc| {
+        if d.css {
+            format!("{:?}", d.css_kind)
+        } else {
+            format!("{:?}", d.kind)
+        }
+    };
+    let mut out = vec![name(at)];
+    for i in path.split(", ").filter_map(|s| s.parse::<usize>().ok()) {
+        at = &at.children[i];
+        out.push(format!("{} {:?}", name(at), at.item.slot));
+    }
+    out.join(" > ")
+}
+
+/// Whether a CSS container is anywhere in `d`.
+fn has_css(d: &Desc) -> bool {
+    d.css || d.children.iter().any(has_css)
+}
+
+/// A row or column of 40 to 59 slots, nearly all containers themselves.
+fn wide(r: &mut Rng) -> Desc {
+    let mut d = container(r, 0, Item::default());
+    d.kind = Some(r.pick(&[Kind::Row, Kind::Column]));
+    d.size = None;
+    d.children = (0..40 + r.below(20))
+        .map(|_| {
+            let item = slot(r, false);
+            if item.slot == Slot::Spacer {
+                leaf(r, item)
+            } else {
+                container(r, 1, item)
+            }
+        })
+        .collect();
+    d
+}
+
+fn restyle(r: &mut Rng, d: &mut Desc) {
+    d.reverse = r.below(4) == 0;
+    d.rtl = r.below(5) == 0;
+    d.gap = r.pick(&[0.0, 0.0, 4.0, 10.0]);
+    d.padding = r.pick(&[0.0, 0.0, 3.0, 8.0]);
+    d.align = r.pick(&[Align::Start, Align::Center, Align::End, Align::Stretch, Align::Stretch]);
+    // A container's own size, at times below its padding (round 1, C),
+    // and its own min and max width.
+    d.size = (r.below(6) == 0).then(|| (r.pick(&[4.0, 12.0, 60.0]), r.pick(&[4.0, 30.0])));
+    d.minw = r.maybe(&[10.0, 40.0]);
+    d.maxw = r.maybe(&[6.0, 30.0, 90.0]);
+    d.justify = if r.below(2) == 0 {
+        Justify::Start
+    } else {
+        r.pick(&[
+            Justify::Center,
+            Justify::End,
+            Justify::Between,
+            Justify::Around,
+            Justify::Evenly,
+        ])
+    };
+}
+
+fn style_of(d: &Desc) -> Style {
+    let p = LengthPercentage::length(d.padding);
+    Style {
+        size: match d.size {
+            Some((w, h)) => Size {
+                width: length(w),
+                height: length(h),
+            },
+            None => Size::auto(),
+        },
+        min_size: Size {
+            width: d.minw.map_or(auto(), length),
+            height: auto(),
+        },
+        max_size: Size {
+            width: d.maxw.map_or(auto(), length),
+            height: auto(),
+        },
+        padding: Rect {
+            left: p,
+            right: p,
+            top: p,
+            bottom: p,
+        },
+        gap: Size {
+            width: LengthPercentage::length(d.gap),
+            height: LengthPercentage::length(d.gap),
+        },
+        align_items: match d.align {
+            Align::Start => AlignItems::START,
+            Align::Center => AlignItems::CENTER,
+            Align::End => AlignItems::END,
+            Align::Stretch => AlignItems::STRETCH,
+        },
+        direction: if d.rtl {
+            taffy::Direction::Rtl
+        } else {
+            taffy::Direction::Ltr
+        },
+        margin: Rect {
+            left: LengthPercentageAuto::length(d.margin),
+            right: LengthPercentageAuto::length(d.margin),
+            top: LengthPercentageAuto::length(d.margin),
+            bottom: LengthPercentageAuto::length(d.margin),
+        },
+        display: if d.hidden {
+            Display::None
+        } else if d.css && d.css_kind == Css::Grid {
+            Display::Grid
+        } else {
+            Display::Flex
+        },
+        flex_direction: if d.css && d.css_kind == Css::FlexRow {
+            FlexDirection::Row
+        } else {
+            FlexDirection::Column
+        },
+        grid_template_columns: if d.css && d.css_kind == Css::Grid {
+            vec![auto()]
+        } else {
+            Vec::new()
+        },
+        justify_content: match d.justify {
+            Justify::Start => JustifyContent::START,
+            Justify::Center => JustifyContent::CENTER,
+            Justify::End => JustifyContent::END,
+            Justify::Between => JustifyContent::SPACE_BETWEEN,
+            Justify::Around => JustifyContent::SPACE_AROUND,
+            Justify::Evenly => JustifyContent::SPACE_EVENLY,
+        },
+        ..Style::default()
+    }
+}
+
+fn build(d: &Desc) -> N {
+    let mut n = N::new(style_of(d), d.text.clone().map(Leaf::Text));
+    n.item = d.item;
+    n.typed = d.kind.filter(|_| !d.css).map(|k| Typed {
+        kind: k,
+        reverse: d.reverse,
+    });
+    n.children = d.children.iter().map(build).collect();
+    n
+}
+
+fn space(r: &mut Rng) -> Size<AvailableSpace> {
+    Size {
+        width: r.pick(&[
+            AvailableSpace::Definite(60.0),
+            AvailableSpace::Definite(150.0),
+            AvailableSpace::Definite(400.0),
+            AvailableSpace::MaxContent,
+        ]),
+        height: r.pick(&[AvailableSpace::Definite(300.0), AvailableSpace::MaxContent]),
+    }
+}
+
+// ── The model: the ADR's rules read independently ────────────────────────────
+
+/// A limit, as the ADR's protocol names them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Lim {
+    Exact(f32),
+    AtMost(f32),
+    Unb,
+}
+
+impl Lim {
+    fn inside(self, by: f32) -> Self {
+        match self {
+            Self::Exact(v) => Self::Exact((v - by).max(0.0)),
+            Self::AtMost(v) => Self::AtMost((v - by).max(0.0)),
+            Self::Unb => Self::Unb,
+        }
+    }
+    fn exact(self) -> Option<f32> {
+        if let Self::Exact(v) = self { Some(v) } else { None }
+    }
+}
+
+/// The model's boxes for `d` laid out at `(w, h)` with its corner at `at`,
+/// in document order (itself first); returns its size.
+fn model(d: &Desc, w: Lim, h: Lim, at: (f32, f32), out: Option<&mut Vec<[f32; 4]>>) -> (f32, f32) {
+    // A hidden box and all in it: nothing, where its parent is.
+    if d.hidden {
+        fn zeros(d: &Desc, at: (f32, f32), out: &mut Vec<[f32; 4]>) {
+            out.push([at.0, at.1, 0.0, 0.0]);
+            for c in &d.children {
+                zeros(c, at, out);
+            }
+        }
+        if let Some(out) = out {
+            zeros(d, at, out);
+        }
+        return (0.0, 0.0);
+    }
+    // Its own size, from what it is given or its own style, within its own
+    // min and max and never less than its padding (CSS's box model); a
+    // width it is not given is at most its max.
+    let pb = 2.0 * d.padding;
+    let (lo, hi) = (d.minw, d.maxw);
+    let within = |v: f32| {
+        let v = hi.map_or(v, |m| v.min(m));
+        lo.map_or(v, |m| v.max(m))
+    };
+    let w = match (w, d.size) {
+        (Lim::Exact(v), _) | (_, Some((v, _))) => Lim::Exact(within(v).max(pb)),
+        (Lim::AtMost(v), None) => Lim::AtMost(hi.map_or(v, |m| v.min(m))),
+        (Lim::Unb, None) => hi.map_or(Lim::Unb, Lim::AtMost),
+    };
+    let h = match (h, d.size) {
+        (Lim::Exact(v), _) | (_, Some((_, v))) => Lim::Exact(v.max(pb)),
+        (other, None) => other,
+    };
+    let mut kids = Vec::new();
+    let size = model_inner(d, w, h, out.is_some().then_some(&mut kids));
+    let size = (
+        if w.exact().is_some() {
+            size.0
+        } else {
+            within(size.0).max(pb)
+        },
+        size.1,
+    );
+    if let Some(out) = out {
+        out.push([at.0, at.1, size.0, size.1]);
+        for (child, (cx, cy), cw, ch) in kids {
+            model(child, cw, ch, (at.0 + cx, at.1 + cy), Some(out));
+        }
+    }
+    size
+}
+
+type Placed<'a> = (&'a Desc, (f32, f32), Lim, Lim);
+
+fn model_inner<'a>(d: &'a Desc, w: Lim, h: Lim, place: Option<&mut Vec<Placed<'a>>>) -> (f32, f32) {
+    let p = d.padding;
+    let Some(kind) = d.kind else {
+        if let Some((sw, sh)) = d.size {
+            return (w.exact().unwrap_or(sw), h.exact().unwrap_or(sh));
+        }
+        let Some(t) = &d.text else {
+            return (w.exact().unwrap_or(0.0), h.exact().unwrap_or(0.0));
+        };
+        let width = match w {
+            Lim::Exact(v) => v,
+            Lim::AtMost(v) => text_size(t, AvailableSpace::Definite(v)).width,
+            Lim::Unb => text_size(t, AvailableSpace::MaxContent).width,
+        };
+        let height = h
+            .exact()
+            .unwrap_or_else(|| text_size(t, AvailableSpace::Definite(width)).height);
+        return (width, height);
+    };
+    if d.children.is_empty() {
+        return (w.exact().unwrap_or(2.0 * p), h.exact().unwrap_or(2.0 * p));
+    }
+    if kind == Kind::Stack {
+        return model_stack(d, w, h, place);
+    }
+    let x = kind == Kind::Row;
+    let along = |s: (f32, f32)| if x { s.0 } else { s.1 };
+    let across = |s: (f32, f32)| if x { s.1 } else { s.0 };
+    let ask = |c: &Desc, m: Lim, k: Lim| {
+        if x {
+            model(c, m, k, (0.0, 0.0), None)
+        } else {
+            model(c, k, m, (0.0, 0.0), None)
+        }
+    };
+    let (om, oc) = if x { (w, h) } else { (h, w) };
+    // A height is the content's unless known (an AtMost height is none).
+    let oc = if !x {
+        oc
+    } else if let Lim::AtMost(_) = oc {
+        Lim::Unb
+    } else {
+        oc
+    };
+    let om = if x {
+        om
+    } else if let Lim::AtMost(_) = om {
+        Lim::Unb
+    } else {
+        om
+    };
+    let main = om.inside(2.0 * p);
+    let mut cross = oc.inside(2.0 * p);
+    let n = d.children.len();
+    // Hidden children and overlays take no part in the line; a margin
+    // (`m` a side) is around a child's box, along and across.
+    let real = d
+        .children
+        .iter()
+        .filter(|c| in_line(c) && c.item.slot != Slot::Spacer)
+        .count();
+    let gaps = d.gap * real.saturating_sub(1) as f32;
+    let margins: f32 = d.children.iter().filter(|c| in_line(c)).map(|c| 2.0 * c.margin).sum();
+    let stretch = |c: &Desc| c.item.align.unwrap_or(d.align) == Align::Stretch && c.size.is_none();
+    // A column of unknown width is its widest child's, within an AtMost.
+    if !x && cross.exact().is_none() {
+        let widest = d
+            .children
+            .iter()
+            .filter(|c| in_line(c) && c.item.slot != Slot::Spacer)
+            .map(|c| {
+                let m = if let Slot::Fixed(px) = c.item.slot {
+                    Lim::Exact(clamp(px, &c.item))
+                } else {
+                    Lim::Unb
+                };
+                model(c, Lim::Unb, m, (0.0, 0.0), None).0 + 2.0 * c.margin
+            })
+            .fold(0.0_f32, f32::max);
+        let inner = if let Lim::AtMost(v) = cross {
+            widest.min(v)
+        } else {
+            widest
+        };
+        // Its width is then its own: within its min and max, at least its
+        // padding.
+        let outer = d.maxw.map_or(inner + 2.0 * p, |m| (inner + 2.0 * p).min(m));
+        let outer = d.minw.map_or(outer, |m| outer.max(m)).max(2.0 * p);
+        cross = Lim::Exact(outer - 2.0 * p);
+    }
+    let cross_of = |c: &Desc| -> Lim {
+        let m = 2.0 * c.margin;
+        match cross {
+            Lim::Exact(v) if stretch(c) => Lim::Exact((v - m).max(0.0)),
+            Lim::Exact(v) | Lim::AtMost(v) => {
+                if x {
+                    Lim::Unb
+                } else {
+                    Lim::AtMost((v - m).max(0.0))
+                }
+            }
+            Lim::Unb => Lim::Unb,
+        }
+    };
+    // Main sizes; `None`: a fill sharing an Exact row.
+    let mut size: Vec<Option<f32>> = vec![None; n];
+    let mut content = vec![0.0_f32; n];
+    let mut laid_unbounded = vec![false; n];
+    // A size along the line as the child takes it: within its slot's min
+    // and max, then (in a row) its own min and max width, which the child
+    // applies to any size it is given; at least its padding.
+    let fit = |c: &Desc, v: f32| {
+        let v = clamp(v, &c.item);
+        let v = if x {
+            let v = c.maxw.map_or(v, |m| v.min(m));
+            c.minw.map_or(v, |m| v.max(m))
+        } else {
+            v
+        };
+        v.max(2.0 * c.padding)
+    };
+    for (i, c) in d.children.iter().enumerate() {
+        if !in_line(c) {
+            size[i] = Some(0.0);
+            continue;
+        }
+        let bounded = c.item.min.is_some() || c.item.max.is_some() || (x && (c.minw.is_some() || c.maxw.is_some()));
+        size[i] = match c.item.slot {
+            Slot::Fixed(px) => Some(fit(c, px)),
+            Slot::Spacer => Some(0.0),
+            Slot::Fill(_) if main.exact().is_some() => None,
+            s => {
+                content[i] = fit(c, along(ask(c, Lim::Unb, cross_of(c))));
+                let measured = matches!(s, Slot::Fit(_))
+                    || (matches!(s, Slot::Fill(_)) && matches!(main, Lim::AtMost(_)))
+                    || bounded;
+                laid_unbounded[i] = !measured;
+                Some(content[i])
+            }
+        };
+    }
+    let sum = |size: &[Option<f32>]| size.iter().flatten().sum::<f32>() + gaps + margins;
+    let floor = |c: &Desc| fit(c, 0.0);
+    let inner_main = match main {
+        Lim::Exact(v) => {
+            let total = sum(&size);
+            if total > v {
+                model_shrink(d, &mut size, &content, total - v, |s| matches!(s, Slot::Fit(_)), floor);
+            }
+            let left = (v - sum(&size)).max(0.0);
+            model_grow(d, &mut size, left, fit);
+            let spare = v - sum(&size);
+            let spacers = d
+                .children
+                .iter()
+                .filter(|c| in_line(c) && c.item.slot == Slot::Spacer)
+                .count();
+            if spare > 0.0 && spacers > 0 {
+                for (i, c) in d.children.iter().enumerate() {
+                    if in_line(c) && c.item.slot == Slot::Spacer {
+                        size[i] = Some(spare / spacers as f32);
+                    }
+                }
+            }
+            v
+        }
+        Lim::AtMost(v) => {
+            let total = sum(&size);
+            if total > v {
+                model_shrink(
+                    d,
+                    &mut size,
+                    &content,
+                    total - v,
+                    |s| matches!(s, Slot::Fit(_) | Slot::Fill(_)),
+                    floor,
+                );
+                v
+            } else {
+                total
+            }
+        }
+        Lim::Unb => sum(&size),
+    };
+    let size: Vec<f32> = size.into_iter().map(|s| s.unwrap_or(0.0)).collect();
+    let main_limit = |i: usize| {
+        if laid_unbounded[i] {
+            Lim::Unb
+        } else {
+            Lim::Exact(size[i])
+        }
+    };
+    let crosses: Vec<f32> = d
+        .children
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            if c.item.slot == Slot::Spacer || !in_line(c) {
+                0.0
+            } else {
+                across(ask(c, main_limit(i), cross_of(c)))
+            }
+        })
+        .collect();
+    let line = d
+        .children
+        .iter()
+        .zip(&crosses)
+        .filter(|(c, _)| in_line(c) && c.item.slot != Slot::Spacer)
+        .fold(0.0_f32, |m, (c, &v)| m.max(v + 2.0 * c.margin));
+    let inner_cross = match cross {
+        Lim::Exact(v) => v,
+        Lim::AtMost(v) => line.min(v),
+        Lim::Unb => line,
+    };
+    let outer_main = om.exact().unwrap_or_else(|| {
+        // A row's width is its own: within its min and max.
+        let o = inner_main + 2.0 * p;
+        if x {
+            let o = d.maxw.map_or(o, |m| o.min(m));
+            d.minw.map_or(o, |m| o.max(m)).max(2.0 * p)
+        } else {
+            o
+        }
+    });
+    let outer_cross = oc.exact().unwrap_or(inner_cross + 2.0 * p);
+    if let Some(place) = place {
+        let flip = d.reverse ^ (x && d.rtl);
+        // Spare room along the line, by the container's justification.
+        let used: f32 = size.iter().sum::<f32>() + gaps + margins;
+        let spare = (outer_main - 2.0 * p - used).max(0.0);
+        let k = real as f32;
+        let (lead, between) = if spare <= 0.0 || real == 0 {
+            (0.0, 0.0)
+        } else {
+            match d.justify {
+                Justify::Start => (0.0, 0.0),
+                Justify::End => (spare, 0.0),
+                Justify::Center => (spare / 2.0, 0.0),
+                Justify::Between if real > 1 => (0.0, spare / (k - 1.0)),
+                Justify::Between => (0.0, 0.0),
+                Justify::Around => (spare / k / 2.0, spare / k),
+                Justify::Evenly => (spare / (k + 1.0), spare / (k + 1.0)),
+            }
+        };
+        let mut o = lead;
+        let mut first = true;
+        let mut placed: Vec<Option<Placed<'a>>> = vec![None; n];
+        for (i, c) in d.children.iter().enumerate() {
+            if !in_line(c) {
+                continue;
+            }
+            if c.item.slot != Slot::Spacer {
+                if !first {
+                    o += d.gap + between;
+                }
+                first = false;
+            }
+            let m = c.margin;
+            let at = o + m;
+            o = at + size[i] + m;
+            let pos_main = if flip { outer_main - p - at - size[i] } else { p + at };
+            let (cl, cs) = if c.item.slot == Slot::Spacer {
+                (Lim::Exact(0.0), 0.0)
+            } else if stretch(c) {
+                let room = (inner_cross - 2.0 * m).max(0.0);
+                // Across a column, its own min and max width bound it.
+                let own = if x {
+                    room
+                } else {
+                    let v = c.maxw.map_or(room, |mx| room.min(mx));
+                    c.minw.map_or(v, |mn| v.max(mn))
+                };
+                (Lim::Exact(room), own.max(2.0 * c.padding))
+            } else {
+                (cross_of(c), crosses[i])
+            };
+            let mut a = c.item.align.unwrap_or(d.align);
+            if !x && d.rtl {
+                a = match a {
+                    Align::Start | Align::Stretch => Align::End,
+                    Align::End => Align::Start,
+                    Align::Center => Align::Center,
+                };
+            }
+            let free = inner_cross - cs - 2.0 * m;
+            let pos_cross = p
+                + m
+                + match a {
+                    Align::Start | Align::Stretch => 0.0,
+                    Align::Center => free / 2.0,
+                    Align::End => free,
+                };
+            let (pos, lw, lh) = if x {
+                ((pos_main, pos_cross), main_limit(i), cl)
+            } else {
+                ((pos_cross, pos_main), cl, main_limit(i))
+            };
+            placed[i] = Some((c, pos, lw, lh));
+        }
+        let (ow, oh) = if x {
+            (outer_main, outer_cross)
+        } else {
+            (outer_cross, outer_main)
+        };
+        for (i, c) in d.children.iter().enumerate() {
+            if c.hidden {
+                placed[i] = Some((c, (0.0, 0.0), Lim::Exact(0.0), Lim::Exact(0.0)));
+            } else if let Slot::Overlay(anchor) = c.item.slot {
+                let (pos, lw, lh) = model_overlay(c, anchor, ow, oh);
+                placed[i] = Some((c, pos, lw, lh));
+            }
+        }
+        place.extend(placed.into_iter().flatten());
+    }
+    if x {
+        (outer_main, outer_cross)
+    } else {
+        (outer_cross, outer_main)
+    }
+}
+
+fn model_stack<'a>(d: &'a Desc, w: Lim, h: Lim, place: Option<&mut Vec<Placed<'a>>>) -> (f32, f32) {
+    let p = d.padding;
+    let iw = w.inside(2.0 * p);
+    let ih = if let Lim::Exact(v) = h {
+        Lim::Exact((v - 2.0 * p).max(0.0))
+    } else {
+        Lim::Unb
+    };
+    let cw = match iw {
+        Lim::Exact(v) | Lim::AtMost(v) => Lim::AtMost(v),
+        Lim::Unb => Lim::Unb,
+    };
+    let sizes: Vec<(f32, f32)> = d
+        .children
+        .iter()
+        .map(|c| {
+            if c.item.slot == Slot::Matching {
+                (0.0, 0.0)
+            } else {
+                model(c, cw, Lim::Unb, (0.0, 0.0), None)
+            }
+        })
+        .collect();
+    let widest = sizes.iter().map(|s| s.0).fold(0.0_f32, f32::max);
+    let tallest = sizes.iter().map(|s| s.1).fold(0.0_f32, f32::max);
+    let inner_w = match iw {
+        Lim::Exact(v) => v,
+        Lim::AtMost(v) => widest.min(v),
+        Lim::Unb => widest,
+    };
+    // Its width is its own (within its min and max) before it places.
+    let inner_w = if iw.exact().is_some() {
+        inner_w
+    } else {
+        let o = d.maxw.map_or(inner_w + 2.0 * p, |m| (inner_w + 2.0 * p).min(m));
+        d.minw.map_or(o, |m| o.max(m)).max(2.0 * p) - 2.0 * p
+    };
+    let inner_h = ih.exact().unwrap_or(tallest);
+    if let Some(place) = place {
+        for (c, s) in d.children.iter().zip(&sizes) {
+            if c.item.slot == Slot::Matching {
+                place.push((c, (p, p), Lim::Exact(inner_w), Lim::Exact(inner_h)));
+                continue;
+            }
+            let Slot::Child(at) = c.item.slot else { continue };
+            let px = if d.rtl {
+                match at.x {
+                    Align::Start | Align::Stretch => Align::End,
+                    Align::End => Align::Start,
+                    Align::Center => Align::Center,
+                }
+            } else {
+                at.x
+            };
+            let off = |a: Align, free: f32| match a {
+                Align::Start | Align::Stretch => 0.0,
+                Align::Center => free / 2.0,
+                Align::End => free,
+            };
+            place.push((
+                c,
+                (p + off(px, inner_w - s.0), p + off(at.y, inner_h - s.1)),
+                cw,
+                Lim::Unb,
+            ));
+        }
+    }
+    (
+        w.exact().unwrap_or(inner_w + 2.0 * p),
+        h.exact().unwrap_or(inner_h + 2.0 * p),
+    )
+}
+
+fn clamp(v: f32, item: &Item) -> f32 {
+    let v = item.max.map_or(v, |m| v.min(m));
+    item.min.map_or(v, |m| v.max(m))
+}
+
+/// The ADR's weight rule, kept here apart from the engine's: NaN and a
+/// negative weight are 0, a larger one than a million is a million.
+fn weight(item: &Item) -> f64 {
+    match item.slot {
+        Slot::Fit(w) | Slot::Fill(w) if w > 0.0 => f64::from(w.min(1.0e6)),
+        _ => 0.0,
+    }
+}
+
+/// "How fits shrink", as the ADR's pseudocode reads.
+fn model_shrink(
+    d: &Desc,
+    size: &mut [Option<f32>],
+    content: &[f32],
+    mut deficit: f32,
+    pick: impl Fn(Slot) -> bool,
+    floor: impl Fn(&Desc) -> f32,
+) {
+    let mut unfrozen: Vec<usize> = (0..d.children.len())
+        .filter(|&i| pick(d.children[i].item.slot) && in_line(&d.children[i]) && size[i].is_some())
+        .collect();
+    while deficit > 0.0 && !unfrozen.is_empty() {
+        let total: f64 = unfrozen
+            .iter()
+            .map(|&i| weight(&d.children[i].item) * f64::from(content[i]))
+            .sum();
+        if total == 0.0 {
+            return;
+        }
+        let target = |i: usize| {
+            (f64::from(content[i]) - f64::from(deficit) * weight(&d.children[i].item) * f64::from(content[i]) / total)
+                as f32
+        };
+        let below: Vec<usize> = unfrozen
+            .iter()
+            .copied()
+            .filter(|&i| target(i) < floor(&d.children[i]))
+            .collect();
+        if below.is_empty() {
+            for &i in &unfrozen {
+                size[i] = Some(target(i));
+            }
+            return;
+        }
+        for &i in &below {
+            let f = floor(&d.children[i]);
+            size[i] = Some(f);
+            deficit -= content[i] - f;
+        }
+        unfrozen.retain(|i| !below.contains(i));
+    }
+}
+
+/// "How fills grow", as the ADR's pseudocode reads.
+fn model_grow(d: &Desc, size: &mut [Option<f32>], mut left: f32, fit: impl Fn(&Desc, f32) -> f32) {
+    let mut unfrozen: Vec<usize> = (0..d.children.len()).filter(|&i| size[i].is_none()).collect();
+    while !unfrozen.is_empty() {
+        let total: f64 = unfrozen.iter().map(|&i| weight(&d.children[i].item)).sum();
+        let share = |i: usize| {
+            if total > 0.0 {
+                (f64::from(left) * weight(&d.children[i].item) / total) as f32
+            } else {
+                0.0
+            }
+        };
+        let sized = |i: usize| {
+            let c = &d.children[i];
+            let s = share(i);
+            fit(c, s)
+        };
+        let excess: f32 = unfrozen.iter().map(|&i| sized(i) - share(i)).sum();
+        let clamped: Vec<usize> = unfrozen
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let (s, z) = (share(i), sized(i));
+                if excess > 0.0 {
+                    z > s
+                } else if excess < 0.0 {
+                    z < s
+                } else {
+                    z != s
+                }
+            })
+            .collect();
+        if clamped.is_empty() {
+            for &i in &unfrozen {
+                size[i] = Some(sized(i));
+            }
+            return;
+        }
+        let mut took = 0.0;
+        for &i in &clamped {
+            size[i] = Some(sized(i));
+            took += sized(i);
+        }
+        left = (left - took).max(0.0);
+        unfrozen.retain(|i| !clamped.contains(i));
+    }
+}
+
+fn model_boxes(d: &Desc, space: Size<AvailableSpace>) -> Vec<[f32; 4]> {
+    let lim = |s: AvailableSpace| match s {
+        AvailableSpace::Definite(v) => Lim::AtMost(v),
+        _ => Lim::Unb,
+    };
+    let mut out = Vec::new();
+    model(d, lim(space.width), lim(space.height), (0.0, 0.0), Some(&mut out));
+    out
+}
+
+/// Absolute boxes of the engine's tree, in document order.
+fn engine_boxes(n: &N) -> Vec<[f32; 4]> {
+    fn go(n: &N, at: (f32, f32), out: &mut Vec<[f32; 4]>) {
+        let l = n.layout();
+        let (x, y) = (at.0 + l.location.x, at.1 + l.location.y);
+        out.push([x, y, l.size.width, l.size.height]);
+        for c in &n.children {
+            go(c, (x, y), out);
+        }
+    }
+    let mut out = Vec::new();
+    let l = n.layout();
+    out.push([0.0, 0.0, l.size.width, l.size.height]);
+    for c in &n.children {
+        go(c, (0.0, 0.0), &mut out);
+    }
+    out
+}
+
+fn differ(a: &[[f32; 4]], b: &[[f32; 4]]) -> Option<usize> {
+    if a.len() != b.len() {
+        return Some(usize::MAX);
+    }
+    a.iter()
+        .zip(b)
+        .position(|(x, y)| x.iter().zip(y).any(|(u, v)| (u - v).abs() > 0.01))
+}
+
+/// Each slot's main size within its [min, max] (spacers and stacks aside).
+fn slot_faults(n: &N, d: &Desc, out: &mut Vec<String>) {
+    if d.hidden {
+        return;
+    }
+    if let Some(t) = n.typed
+        && t.kind != Kind::Stack
+    {
+        for (c, cd) in n.children.iter().zip(&d.children) {
+            let s = if t.kind == Kind::Row {
+                c.layout().size.width
+            } else {
+                c.layout().size.height
+            };
+            let i = c.item;
+            if matches!(i.slot, Slot::Spacer | Slot::Overlay(_)) || cd.hidden {
+                continue;
+            }
+            // The minimum wins over the maximum, as in CSS, and a box's
+            // padding over both. In a row, the child's own min and max
+            // width then bound what the slot gave (it resolves its own
+            // size), its min winning.
+            let pb = 2.0 * cd.padding;
+            let own = |v: f32| {
+                if t.kind == Kind::Row {
+                    let v = cd.maxw.map_or(v, |m| v.min(m));
+                    cd.minw.map_or(v, |m| v.max(m))
+                } else {
+                    v
+                }
+            };
+            let slot_lo = i.min.unwrap_or(0.0);
+            let slot_hi = i.max.unwrap_or(f32::INFINITY).max(slot_lo);
+            let lo = own(slot_lo).max(pb);
+            let hi = own(slot_hi).max(lo);
+            if s < lo - 0.01 || s > hi + 0.01 {
+                out.push(format!("{i:?} sized {s}"));
+            }
+        }
+    }
+    for (c, cd) in n.children.iter().zip(&d.children) {
+        slot_faults(c, cd, out);
+    }
+}
+
+fn paths(d: &Desc, at: &mut Vec<usize>, leaves: &mut Vec<Vec<usize>>, boxes: &mut Vec<Vec<usize>>) {
+    if d.kind.is_some() {
+        boxes.push(at.clone());
+    } else if !at.is_empty() {
+        leaves.push(at.clone());
+    }
+    for (i, c) in d.children.iter().enumerate() {
+        at.push(i);
+        paths(c, at, leaves, boxes);
+        at.pop();
+    }
+}
+
+fn desc_at<'a>(d: &'a mut Desc, path: &[usize]) -> &'a mut Desc {
+    match path.split_first() {
+        None => d,
+        Some((&i, rest)) => desc_at(&mut d.children[i], rest),
+    }
+}
+
+/// Apply the description at `path` to `ours`, settling up the path as the
+/// tree's owner does.
+fn change(n: &mut N, path: &[usize], d: &Desc, style: bool) -> Change {
+    match path.split_first() {
+        None => {
+            n.style = style_of(d);
+            n.leaf = d.text.clone().map(Leaf::Text);
+            n.item = d.item;
+            n.typed = d.kind.filter(|_| !d.css).map(|k| Typed {
+                kind: k,
+                reverse: d.reverse,
+            });
+            n.settle(style, !style, Change::None)
+        }
+        Some((&i, rest)) => {
+            let reach = change(&mut n.children[i], rest, &d.children[i], style);
+            n.settle(false, false, reach)
+        }
+    }
+}
+
+fn run(seed: u64, schedule: Schedule, steps: usize, broken: bool) -> Option<String> {
+    let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let item = Item::default();
+    // One seed in five a tree above the parallel batch size (128 nodes) of
+    // non-leaf fits, fills and hugs (round 1, A): the parallel schedule
+    // batches its typed parents' questions.
+    let mut desc = if seed.is_multiple_of(5) {
+        wide(&mut r)
+    } else {
+        container(&mut r, 2, item)
+    };
+    // CSS containers in one seed in three: the model checks the others.
+    if seed % 3 != 1 {
+        fn typed_only(d: &mut Desc) {
+            d.css = false;
+            d.children.iter_mut().for_each(typed_only);
+        }
+        typed_only(&mut desc);
+    } else if r.below(3) == 0 {
+        // The whole tree under CSS inside CSS (`grid > flex row > flex
+        // column > typed`): the region's root meets a CSS container that
+        // sizes itself by its content.
+        desc = css_chain(&mut r, Item::default(), desc);
+    }
+    let mut space = space(&mut r);
+    let mut ours = build(&desc);
+    ours.recount();
+    let check = |ours: &N, desc: &Desc, space: Size<AvailableSpace>, what: &str| -> Option<String> {
+        let live = engine_boxes(ours);
+        let mut cold = build(desc);
+        cold.recount();
+        cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
+        if let Some(i) = differ(&live, &engine_boxes(&cold)) {
+            return Some(format!("seed {seed} {what}: box {i} differs from a cold rebuild"));
+        }
+        let mut model = model_boxes(desc, space);
+        if broken {
+            // A deliberately broken variant: the model's first child moved.
+            if let Some(b) = model.get_mut(1) {
+                b[0] += 1.0;
+            }
+        }
+        // A CSS container is the cold rebuild's and the bound's to check.
+        if (!has_css(desc) || broken)
+            && let Some(i) = differ(&live, &model)
+        {
+            return Some(format!(
+                "seed {seed} {what}: box {i} engine {:?}, model {:?} in {space:?}\n{desc:?}",
+                live.get(i),
+                model.get(i)
+            ));
+        }
+        let mut faults = Vec::new();
+        slot_faults(ours, desc, &mut faults);
+        if !faults.is_empty() {
+            return Some(format!("seed {seed} {what}: slots outside their bounds: {faults:?}"));
+        }
+        // The bound on a cold pass, sequential and in this schedule (a
+        // parallel batch is only questions the parent asks). The counts
+        // run from a node's last change, so a live tree's span passes.
+        let mut fresh = build(desc);
+        fresh.recount();
+        fresh.compute_root(space, &mut Count::default(), schedule);
+        if let Some(i) = differ(&engine_boxes(&fresh), &engine_boxes(&cold)) {
+            return Some(format!("seed {seed} {what}: box {i} differs between schedules"));
+        }
+        for (n, which) in [(&cold, "cold"), (&fresh, "cold, this schedule")] {
+            // `check_passes` alone judges, the bridge region's cap
+            // included (D084): no fault is waived here.
+            let passes = check_passes(n);
+            if !passes.is_empty() {
+                let along: Vec<String> = passes.iter().map(|p| along(desc, p)).collect();
+                return Some(format!(
+                    "seed {seed} {what}: the pass bound ({which}, {schedule:?}) in {space:?}: {passes:?}\n{along:?}\n{desc:?}"
+                ));
+            }
+        }
+        None
+    };
+    ours.compute_root(space, &mut Count::default(), schedule);
+    if let Some(d) = check(&ours, &desc, space, "cold") {
+        return Some(d);
+    }
+    let (mut leaves, mut boxes) = (Vec::new(), Vec::new());
+    paths(&desc, &mut Vec::new(), &mut leaves, &mut boxes);
+    for step in 0..steps {
+        let what = match r.below(8) {
+            0 => {
+                space = self::space(&mut r);
+                format!("step {step} (space {space:?})")
+            }
+            1 | 2 => {
+                let path = boxes[r.below(boxes.len())].clone();
+                let d = desc_at(&mut desc, &path);
+                restyle(&mut r, d);
+                if r.below(3) == 0 {
+                    // Another kind of line; a stack keeps its slots.
+                    d.kind = Some(match d.kind {
+                        Some(Kind::Row) => Kind::Column,
+                        Some(Kind::Column) => Kind::Row,
+                        k => k.unwrap_or(Kind::Row),
+                    });
+                }
+                change(&mut ours, &path, &desc, true);
+                format!("step {step} (container at {path:?})")
+            }
+            3 | 4 if !leaves.is_empty() => {
+                let path = leaves[r.below(leaves.len())].clone();
+                let (parent, _) = path.split_at(path.len() - 1);
+                let stack = desc_at(&mut desc, parent).kind == Some(Kind::Stack);
+                let d = desc_at(&mut desc, &path);
+                if d.item.slot != Slot::Spacer {
+                    let new = slot(&mut r, stack);
+                    if new.slot != Slot::Spacer {
+                        d.item = new;
+                    }
+                }
+                change(&mut ours, &path, &desc, true);
+                format!("step {step} (slot at {path:?})")
+            }
+            _ if !leaves.is_empty() => {
+                let path = leaves[r.below(leaves.len())].clone();
+                let d = desc_at(&mut desc, &path);
+                if d.text.is_some() {
+                    d.text = Some(words(&mut r));
+                } else if d.size.is_some() {
+                    d.size = Some((r.pick(&[0.0, 10.0, 35.3, 80.0]), r.pick(&[0.0, 8.0, 20.0])));
+                }
+                let style = d.size.is_some();
+                change(&mut ours, &path, &desc, style);
+                format!("step {step} (leaf at {path:?})")
+            }
+            _ => format!("step {step} (nothing)"),
+        };
+        ours.compute_root(space, &mut Count::default(), schedule);
+        if let Some(d) = check(&ours, &desc, space, &what) {
+            return Some(d);
+        }
+    }
+    None
+}
+
+const SCHEDULES: [Schedule; 3] = [
+    SEQUENTIAL,
+    Schedule {
+        parallel: true,
+        reverse: false,
+    },
+    Schedule {
+        parallel: false,
+        reverse: true,
+    },
+];
+
+#[test]
+fn typed_trees_match_a_cold_rebuild_and_the_model_after_every_edit() {
+    let seeds = std::env::var("TYPED_SEEDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(if cfg!(debug_assertions) { 300 } else { 1500 });
+    let failed: Vec<String> = (0..seeds)
+        .flat_map(|seed| SCHEDULES.iter().filter_map(move |&s| run(seed, s, 24, false)))
+        .take(1)
+        .collect();
+    assert!(failed.is_empty(), "{}", failed.join("\n\n"));
+}
+
+/// The referee's proof: a model moved by one pixel is caught on every seed.
+#[test]
+fn the_generator_catches_a_broken_model() {
+    for seed in 0..20 {
+        assert!(
+            run(seed, SEQUENTIAL, 0, true).is_some(),
+            "seed {seed}: a broken model passed"
+        );
+    }
+}
+
+/// A parallel pass guesses a child's measure for its siblings: under a
+/// typed parent only for siblings it asks the same (equal slot and style),
+/// not for every sibling in the same kind of slot (`fixed(16)` and
+/// `fixed(24)` are asked at different heights), else the guess is a
+/// measure the parent never asked, past the bound.
+#[test]
+fn a_parallel_guess_is_only_a_question_the_typed_parent_asks() {
+    // A column the row measures both ways: its rows asked at its width,
+    // stretched (Exact) or, aligned to the start, at most it (AtMost).
+    let column = N::column(Style::default(), |c| {
+        for i in 0..48 {
+            let s = c.hug(N::row(Style::default(), |r| {
+                for j in 0..3 {
+                    r.fit(1.0, text(&"w ".repeat(1 + (i + j) % 4)));
+                }
+            }));
+            if i % 2 == 1 {
+                let _ = s.align(Align::Start);
+            }
+        }
+    });
+    let mut n = N::row(Style::default(), |r| {
+        r.fit(1.0, column);
+    });
+    n.recount();
+    n.compute_root(
+        Size {
+            width: AvailableSpace::Definite(300.0),
+            height: AvailableSpace::MaxContent,
+        },
+        &mut Count::default(),
+        Schedule {
+            parallel: true,
+            reverse: false,
+        },
+    );
+    let faults = check_passes(&n);
+    assert!(faults.is_empty(), "{faults:?}");
+}
+
+const PARALLEL: Schedule = Schedule {
+    parallel: true,
+    reverse: false,
+};
+
+/// Round 1 review (A, Claude's repro): 40 fits of columns of 4 fixed
+/// leaves, each column its own content. A child's miss put its question
+/// (its exact main size) to every sibling not yet asked: one guessed
+/// measure per sibling per miss, quadratic and past the bound. A typed
+/// parent now batches only the questions it is about to ask.
+#[test]
+fn a_typed_parent_batches_only_its_own_questions() {
+    let build = || {
+        let mut n = N::row(Style::default(), |r| {
+            for i in 0..40 {
+                r.fit(
+                    1.0,
+                    N::column(Style::default(), |c| {
+                        for _ in 0..4 {
+                            c.fixed(10.0, sized(5.0 + i as f32, 10.0));
+                        }
+                    }),
+                );
+            }
+        });
+        n.recount();
+        n
+    };
+    let space = Size {
+        width: AvailableSpace::Definite(300.0),
+        height: AvailableSpace::MaxContent,
+    };
+    let mut seq = build();
+    seq.compute_root(space, &mut Count::default(), SEQUENTIAL);
+    let mut par = build();
+    let stats = par.compute_root(space, &mut Count::default(), PARALLEL);
+    let faults = check_passes(&par);
+    assert!(faults.is_empty(), "{faults:?}");
+    assert_eq!(boxes(&par), boxes(&seq));
+    // And it is still parallel: its batches went to the pool.
+    assert!(stats.jobs > 0, "no batch ran: {stats:?}");
+}
+
+/// Round 1 review (A, Codex's repro): a row 800 wide of 48 fits, each a
+/// row of 3 `fixed(i)` leaves; sequential and parallel both keep the bound.
+#[test]
+fn a_wide_row_of_fitting_rows_keeps_the_bound_on_both_schedules() {
+    for schedule in [SEQUENTIAL, PARALLEL] {
+        let mut n = N::row(Style::default(), |r| {
+            for i in 0..48 {
+                r.fit(
+                    1.0,
+                    N::row(Style::default(), |r| {
+                        for j in 0..3 {
+                            r.fixed((i + j) as f32, sized(4.0, 10.0));
+                        }
+                    }),
+                );
+            }
+        });
+        n.recount();
+        n.compute_root(
+            Size {
+                width: AvailableSpace::Definite(800.0),
+                height: AvailableSpace::MaxContent,
+            },
+            &mut Count::default(),
+            schedule,
+        );
+        let faults = check_passes(&n);
+        assert!(faults.is_empty(), "{schedule:?}: {faults:?}");
+    }
+}
+
+/// Seed 0's tree, the generator's first find: a capped fill in a column
+/// in a column was measured both ways at an unbounded height, then again
+/// at the height shared out to it (three measures, one more per depth).
+/// Its width is the one it has at any height: kept from the first.
+#[test]
+fn a_capped_fill_under_nested_columns_is_measured_twice() {
+    let mut n = N::row(Style::default(), |r| {
+        let mut outer = N::column(padded(8.0), |c| {
+            let mut inner = N::column(padded(3.0), |c| {
+                let _ = c.fill(0.5, sized(10.0, 0.0)).max(50.0);
+            })
+            .reversed();
+            inner.item = Item::of(Slot::Fill(2.0));
+            inner.item.max = Some(20.0);
+            let _ = c.fill(2.0, inner).max(20.0);
+        });
+        outer.style.align_items = AlignItems::CENTER;
+        let _ = r.fill(2.0, outer).align(Align::Center);
+        let _ = r.fit(1.0, text("xxxxx xxxxxxx")).min(70.0).max(20.0);
+    });
+    n.style.align_items = AlignItems::END;
+    // What each node's answers read, as a built tree learns it.
+    n.recount();
+    lay_out(&mut n, AvailableSpace::Definite(400.0), AvailableSpace::MaxContent);
+    let faults = check_passes(&n);
+    assert!(faults.is_empty(), "{faults:?}");
+}
+
+/// Seed 113's tree: a hugging row of two fills, stretched across its
+/// parent's line, was laid out at its content's width as an exact one, and
+/// shared it out by weight (106 / 106) instead of hugging (177 / 35).
+#[test]
+fn a_hugging_row_of_fills_is_laid_out_as_it_was_measured() {
+    let mut n = N::row(Style::default(), |r| {
+        r.hug(N::row(Style::default(), |r| {
+            r.fill(2.0, text("xxxxxxx xxxx"));
+            r.fill(2.0, sized(35.0, 20.0));
+        }));
+    });
+    lay_out(&mut n, AvailableSpace::Definite(150.0), AvailableSpace::MaxContent);
+    assert_close(&widths(&n.children[0]), &[84.0, 35.0]);
+}
+
+/// Seed 67's tree: a box given less than its padding is as large as its
+/// padding (CSS's box model), and placed by that size: in a right-to-left
+/// column it overflows to the left.
+#[test]
+fn a_box_is_never_given_less_than_its_padding() {
+    let mut n = N::column(Style::default(), |c| {
+        c.fixed(2.0, N::new(padded(5.0), None));
+        c.hug(N::column(padded(3.0), |c| {
+            c.hug(sized(0.0, 0.0));
+        }));
+    });
+    exact(&mut n, 4.0, 40.0);
+    assert_eq!(n.children[0].layout().size.height, 2.0);
+    assert_eq!(n.children[0].layout().size.width, 10.0);
+    assert_eq!(n.children[1].layout().size.width, 6.0);
+    n.style.direction = taffy::Direction::Rtl;
+    n.settle(true, false, Change::None);
+    exact(&mut n, 4.0, 40.0);
+    assert_eq!(n.children[1].layout().location.x, -2.0);
+}
+
+/// `Lay` as a closure builds: a row whose slots carry parameters.
+/// Round 1 review (C): a hugging row 10 wide with 20 px of padding was
+/// measured at 20 and laid out at 10, its own width taken as it was; the
+/// next slot sat at 10, inside it. A box's outer size is now resolved in
+/// one place (`frame`), whatever gives it: at least its padding.
+#[test]
+fn a_hug_narrower_than_its_padding_takes_its_padding() {
+    let mut n = N::row(Style::default(), |r| {
+        let style = Style {
+            size: Size {
+                width: length(10.0),
+                height: Dimension::auto(),
+            },
+            padding: Rect {
+                left: LengthPercentage::length(20.0),
+                right: LengthPercentage::length(0.0),
+                top: LengthPercentage::length(0.0),
+                bottom: LengthPercentage::length(0.0),
+            },
+            ..Style::default()
+        };
+        r.hug(N::row(style, |r| r.spacer()));
+        r.fixed(1.0, sized(1.0, 1.0));
+    });
+    exact(&mut n, 100.0, 10.0);
+    assert_close(&widths(&n), &[20.0, 1.0]);
+    assert_close(&xs(&n), &[0.0, 20.0]);
+    assert!(check_passes(&n).is_empty(), "{:?}", check_passes(&n));
+}
+
+/// A child's own min and max (its style's) bound it under an exact size
+/// from a typed parent too, as CSS bounds a flex item's: the line plans
+/// with them, so the next slot is placed after the box the child is.
+#[test]
+fn a_childs_own_min_and_max_bound_it_under_a_typed_parent() {
+    let bounded = |min: Option<f32>, max: Option<f32>| {
+        let mut s = Style::default();
+        if let Some(m) = min {
+            s.min_size.width = length(m);
+        }
+        if let Some(m) = max {
+            s.max_size.width = length(m);
+            s.max_size.height = length(m);
+        }
+        N::new(s, None)
+    };
+    // fixed(50) of a box at most 30 wide: 30, the next at 30.
+    let mut n = N::row(Style::default(), |r| {
+        r.fixed(50.0, bounded(None, Some(30.0)));
+        r.fixed(5.0, sized(5.0, 5.0));
+    });
+    exact(&mut n, 100.0, 10.0);
+    assert_close(&widths(&n), &[30.0, 5.0]);
+    assert_close(&xs(&n), &[0.0, 30.0]);
+    // Two fills, the first at least 80 wide: 80 and 20.
+    let mut n = N::row(Style::default(), |r| {
+        r.fill(1.0, bounded(Some(80.0), None));
+        r.fill(1.0, sized(0.0, 0.0));
+    });
+    exact(&mut n, 100.0, 10.0);
+    assert_close(&widths(&n), &[80.0, 20.0]);
+    // Stretched across a column, a box at most 30 wide and high: 30 x 30
+    // under a fixed(50).
+    let mut n = N::column(Style::default(), |c| {
+        c.fixed(50.0, bounded(None, Some(30.0)));
+        c.fixed(5.0, sized(5.0, 5.0));
+    });
+    exact(&mut n, 100.0, 100.0);
+    let b = boxes(&n);
+    assert_eq!(b[1], [0.0, 0.0, 30.0, 30.0]);
+    assert_eq!(b[2][1], 30.0);
+    // A typed child bounds itself the same way, given an exact size.
+    let mut own = padded(0.0);
+    own.max_size.width = length(30.0);
+    let mut n = N::row(Style::default(), |r| {
+        r.fill(1.0, N::row(own, |r| r.spacer()));
+        r.hug(sized(5.0, 5.0));
+    });
+    exact(&mut n, 100.0, 10.0);
+    assert_close(&widths(&n), &[30.0, 5.0]);
+    assert_close(&xs(&n), &[0.0, 30.0]);
+}
+
+#[test]
+fn lay_builds_slots_with_their_parameters() {
+    let mut lay: Lay<Row, N> = Lay::new();
+    let _ = lay.fit(2.0, text("a")).min(3.0).max(9.0).align(Align::Center);
+    lay.spacer();
+    lay.overlay(Anchor::FILL, text("b"));
+    let entries = lay.into_entries();
+    assert_eq!(entries.len(), 3);
+    assert_eq!(
+        entries[0].0,
+        Item {
+            slot: Slot::Fit(2.0),
+            min: Some(3.0),
+            max: Some(9.0),
+            align: Some(Align::Center)
+        }
+    );
+    assert_eq!(entries[1].0, Item::of(Slot::Spacer));
+    assert!(entries[1].1.is_none());
+}

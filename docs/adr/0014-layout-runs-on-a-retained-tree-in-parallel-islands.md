@@ -172,7 +172,9 @@ Built in `crates/gui/src/layout/` (`mod.rs` the reconciler and the frame, `engin
   alone when its parent fixed its size and used nothing else (Flutter's rule, `is_boundary`). Otherwise it is laid
   out again for every answer it gave and compared with the old ones (as Blink stops at a box whose size did not
   change); only a differing answer dirties the parent. A wrong boundary therefore costs time, never a wrong layout.
-- **Parallel layout is speculative, by subtree.** On a cache miss of child `i`, the same input is put to its alike
+- **Superseded by [ADR-0039](0039-a-parent-runs-in-parallel-only-the-questions-it-asks.md) (2026-11-30):
+  a parent runs in parallel only the questions it asks; the guess below is deleted.**
+  **Parallel layout is speculative, by subtree.** On a cache miss of child `i`, the same input is put to its alike
   siblings (same display and position, no cached answer, not yet placed in this parent run) as jobs on the layout
   pool (rayon, ¾ of the cores, at most 8, `GUI_LAYOUT_THREADS`), grouped to at least 16 nodes, 128 in all
   (Ladybird's thresholds). What the parent then asks is a cache hit. Changed subtrees that wait at boundaries run as

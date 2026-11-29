@@ -60,15 +60,40 @@ mod cx {
     }
 
     impl Stack {
-        /// The window current: the top entry not struck out; `None` for
-        /// the thread's own (an empty stack, or `Thread` on top).
+        /// The window current: the top entry alone (ADR-0038, rule 1);
+        /// `None` for the thread's own (an empty stack, or `Thread` on
+        /// top) and for a closed window's, `Gone` on top: a guard cuts
+        /// the stack back below its entry as it returns, so a `Gone` on
+        /// top is a closed window's own code still running, which runs in
+        /// no window ([`in_closed_window`]).
         fn top(&self) -> Option<u64> {
-            self.at.get(..self.len)?.iter().rev().find_map(|e| match e {
-                Entry::Thread => Some(None),
-                Entry::Window(salt) => Some(Some(*salt)),
-                Entry::Gone => None,
-            })?
+            match self.top_entry() {
+                Some(Entry::Window(salt)) => Some(salt),
+                Some(Entry::Thread | Entry::Gone) | None => None,
+            }
         }
+
+        /// The top entry, if any.
+        fn top_entry(&self) -> Option<Entry> {
+            self.len.checked_sub(1).and_then(|i| self.at.get(i).copied())
+        }
+    }
+
+    /// Whether the code running is a closed window's own, after its close
+    /// (ADR-0038): `Gone` on top. What it registers is `Held(Gone)` and
+    /// dropped by its registrar; what it reads is the thread window's.
+    pub(crate) fn in_closed_window() -> bool {
+        STACK
+            .try_with(|s| s.get().top_entry() == Some(Entry::Gone))
+            .unwrap_or(false)
+    }
+
+    /// Whether the thread's own window is current: no entry, or `Thread`
+    /// on top (not a window's code, nor a closed window's).
+    pub(crate) fn in_thread_window() -> bool {
+        STACK
+            .try_with(|s| matches!(s.get().top_entry(), None | Some(Entry::Thread)))
+            .unwrap_or(true)
     }
 
     crate::engine::engine_local! {
@@ -244,7 +269,7 @@ mod cx {
 
 pub use cx::Entered;
 use cx::current;
-pub(crate) use cx::{enter_thread, enter_window, entered_window, is_current};
+pub(crate) use cx::{enter_thread, enter_window, entered_window, in_closed_window, in_thread_window, is_current};
 
 crate::engine::engine_local! {
     /// Each window's focus to hand on and focusable nodes, by its salt.
@@ -449,9 +474,26 @@ impl WindowSignals {
     }
 }
 
-/// The current window's ambient signals ([`WindowSignals`]).
+/// The current window's ambient signals ([`WindowSignals`]), to read. A
+/// closed window's code after its close reads the thread window's.
 pub(crate) fn window_signals() -> WindowSignals {
     current().window
+}
+
+/// The window an engine write made now lands in (D083): the current one,
+/// or none while a closed window's own code runs after its close, where a
+/// write is a no-op. Never the thread window's read fallback: that is for
+/// reads only.
+pub(crate) fn window_to_write() -> Option<Rc<FocusRoot>> {
+    match crate::engine::admit() {
+        crate::engine::Admission::Run(_) => Some(current()),
+        crate::engine::Admission::Refuse => None,
+    }
+}
+
+/// The ambient signals a write made now lands in ([`window_to_write`]).
+pub(crate) fn window_signals_to_write() -> Option<WindowSignals> {
+    window_to_write().map(|w| w.window)
 }
 
 /// A window's focus to hand on once laid out ([`hand_on`]) and its
@@ -699,11 +741,13 @@ fn window_focus<R>(f: impl FnOnce(Option<&WindowFocus>) -> R) -> R {
     WINDOW_FOCUS.with_borrow(|w| f(w.get(&salt)))
 }
 
-/// The current window's [`WindowFocus`], written (logged in a fork).
-fn window_focus_mut<R>(f: impl FnOnce(&mut WindowFocus) -> R) -> R {
+/// The current window's [`WindowFocus`], written (logged in a fork);
+/// `None`, nothing written, where a write lands in no window
+/// ([`window_to_write`]).
+fn window_focus_mut<R>(f: impl FnOnce(&mut WindowFocus) -> R) -> Option<R> {
+    let salt = window_to_write()?.salt;
     sweep_gone();
-    let salt = current().salt;
-    WINDOW_FOCUS.with_borrow_mut(|w| f(w.entry_mut(salt)))
+    Some(WINDOW_FOCUS.with_borrow_mut(|w| f(w.entry_mut(salt))))
 }
 
 impl fmt::Debug for FocusRoot {
@@ -769,7 +813,7 @@ fn take_hand_on(frame: &Frame, stack: &Stack) -> bool {
     if !window_focus(|w| w.is_some_and(|w| w.hand_on.is_some())) {
         return false;
     }
-    let Some(h) = window_focus_mut(|w| w.hand_on.take()) else {
+    let Some(h) = window_focus_mut(|w| w.hand_on.take()).flatten() else {
         return false;
     };
     if focused_now() != Some(h.from) || node_of(frame, h.from).is_some() {
@@ -901,6 +945,12 @@ pub fn focus_visible() -> bool {
 /// is left as it is. The ring shows when the modality is `Keyboard`: one
 /// fact decides it, whoever moves focus.
 pub fn set_focus(id: Option<FocusId>, by_keyboard: bool) {
+    // A closed window's own code, after its close, moves no focus
+    // (ADR-0038 rule 3, D083): the write lands in no window, the one below
+    // it included.
+    let Some(root) = window_to_write() else {
+        return;
+    };
     // Focus asked for a node laid out but not shown does nothing, as
     // `focus()` on an element that is not rendered does nothing in a
     // browser: what holds focus keeps it.
@@ -918,7 +968,6 @@ pub fn set_focus(id: Option<FocusId>, by_keyboard: bool) {
                 set_modality(Modality::Keyboard, c);
             }
             let visible = id.is_some() && MODALITY.with(|m| m.get_untracked()) == Modality::Keyboard;
-            let root = current();
             root.focused.put(id, c);
             root.visible.put(visible, c);
         });

@@ -42,3 +42,4 @@ no longer clones its content String; the shadcn-rs-0c handoff is void.
 ## For the user
 
 - VoiceOver listening and real trackpad logs. Replies on Taffy #1418 and AccessKit #871.
+- (K4GREEN r2 review, Codex, plausible) compositor/replay.rs:2837 `settle` returns the last frame on timeout without confirming the step's input was handled; a frame number later than `last_sent` proves presentation advanced, not that the input was processed. No replay mismatch reproduced. Fix by an input acknowledgement per step if the fault matrix flakes again.

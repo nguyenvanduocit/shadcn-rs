@@ -32,8 +32,19 @@ impl Effect {
         // rule).
         // Kept in its window ([`crate::engine::Stored`]): each run there,
         // in a turn, and none once that window closed.
+        // Refused (D083: a closed window's own code after its close): it
+        // never runs, in any window; `f` and what it captured go now, and
+        // the handle names an effect already disposed.
+        let Some(admitted) = crate::engine::admit().admitted() else {
+            drop(f);
+            let id =
+                crate::engine::allocating(|| runtime::with(|rt| rt.alloc(Kind::Effect, flag::WATCHING, created_at)));
+            let effect = Self { id, created_at };
+            effect.dispose();
+            return effect;
+        };
         // The runtime gates its runs by its own node (ADR-0036).
-        let f = crate::engine::Stored::by_runtime(crate::engine::Site::Effect, f);
+        let f = crate::engine::Stored::by_runtime(crate::engine::Site::Effect, f, admitted);
         let run: Run = Rc::new(move || {
             f.run(|f| f());
         });
@@ -115,8 +126,13 @@ pub fn watch<T: PartialEq + 'static>(
 /// cancelled with the window, never run in another.
 #[track_caller]
 pub fn on_cleanup(f: impl FnOnce() + 'static) {
+    // Refused (D083): it would run in no window; dropped here.
+    let Some(admitted) = crate::engine::admit().admitted() else {
+        drop(f);
+        return;
+    };
     // A teardown: never held (ADR-0036).
-    let f = crate::engine::Stored::by_runtime(crate::engine::Site::Cleanup, f);
+    let f = crate::engine::Stored::by_runtime(crate::engine::Site::Cleanup, f, admitted);
     register(Location::caller(), move || {
         f.run_once(|f| f());
     });

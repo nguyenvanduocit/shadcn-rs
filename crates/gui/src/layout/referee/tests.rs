@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use super::Referee;
+use crate::component::each;
 use crate::element::{IntoElement, Positioning, deferred, div, text};
 use crate::geometry::NodeId;
 use crate::layout::{Frame, LayoutTree, UiState};
@@ -33,6 +34,10 @@ struct M {
     inst: Option<usize>,
     /// Leaves with an exit animation.
     exit: bool,
+    /// An `each` declared as its first child, over these row keys, before
+    /// `kids` (K4GREEN, issues 18 and 24: unkeyed siblings after an `each`,
+    /// a control node added beside them).
+    rows: Option<Vec<u64>>,
     kids: Vec<M>,
 }
 
@@ -46,6 +51,7 @@ impl M {
             layer: false,
             inst: None,
             exit: false,
+            rows: None,
             kids: Vec::new(),
         }
     }
@@ -159,6 +165,11 @@ fn build(m: &M, scopes: &[Scope], boom: Signal<u32>) -> Element {
                 }
                 30.0
             })
+            .children(
+                m.rows
+                    .clone()
+                    .map(|rows| each(move || rows.clone(), |r| *r, |r| text(r.key().to_string())).into_element()),
+            )
             .children(m.kids.iter().map(|k| build(k, scopes, boom)));
         if m.exit {
             d = d.duration_ms(200.0).exit_animation(Animation::exit().fade(0.0));
@@ -344,6 +355,48 @@ fn edit_some(root: &mut M, rng: &mut Rng, next: &mut u32, scopes: usize, pool: &
     })
 }
 
+/// A control node's edit (K4GREEN, issues 18 and 24), drawn from its own
+/// generator so the seeds' other edits stay as they were: an `each` added
+/// before a div's children, a row inserted at a random place (before the
+/// rows too), one removed, the rows reversed, the `each` removed.
+fn edit_rows(root: &mut M, rng: &mut Rng) -> Option<String> {
+    let mut places = Vec::new();
+    root.places(&mut Vec::new(), &mut places);
+    let divs: Vec<Vec<usize>> = places
+        .iter()
+        .filter(|p| root.clone().at(p).is_some_and(|m| !m.text))
+        .cloned()
+        .collect();
+    let p = divs.get(rng.index(divs.len()))?.clone();
+    let m = root.at(&p)?;
+    let Some(rows) = m.rows.as_mut() else {
+        m.rows = Some((0..rng.below(3)).collect());
+        return Some(format!("each added at {p:?}"));
+    };
+    Some(match rng.below(5) {
+        0 | 1 => {
+            let key = (0..).map(|_| rng.below(1_000)).find(|k| !rows.contains(k))?;
+            let at = rng.index(rows.len() + 1);
+            rows.insert(at, key);
+            format!("row {key} at {p:?}/{at}")
+        }
+        2 => {
+            if !rows.is_empty() {
+                rows.remove(rng.index(rows.len()));
+            }
+            format!("row removed at {p:?}")
+        }
+        3 => {
+            rows.reverse();
+            format!("rows reversed at {p:?}")
+        }
+        _ => {
+            m.rows = None;
+            format!("each removed at {p:?}")
+        }
+    })
+}
+
 /// The declared tree, short: `n` key, flags (h hidden, l layer, x exit,
 /// t text, iN instance), children in brackets.
 fn shape(m: &M) -> String {
@@ -354,8 +407,9 @@ fn shape(m: &M) -> String {
         .collect();
     let key = m.key.map_or(String::new(), |k| format!("#{k}"));
     let inst = m.inst.map_or(String::new(), |i| format!("i{i}"));
+    let rows = m.rows.as_ref().map_or(String::new(), |r| format!("each{r:?}"));
     let kids: Vec<String> = m.kids.iter().map(shape).collect();
-    format!("{}{key}{flags}{inst}[{}]", m.n, kids.join(" "))
+    format!("{}{key}{flags}{inst}[{rows}{}]", m.n, kids.join(" "))
 }
 
 fn said(p: &(dyn std::any::Any + Send)) -> String {
@@ -378,6 +432,7 @@ fn generate_with(seed: u64, steps: usize, faults: crate::layout::Faults) {
         crate::layout::FAULTS.with(|f| f.set(faults));
         super::force(true);
         let mut rng = Rng::new(seed);
+        let mut controls = Rng::new(seed ^ 0x4b34_6752_4545_4e00);
         let scopes: Vec<Scope> = (0..4).map(|_| Scope::new()).collect();
         let mut root = M::leaf(1, None, false);
         let mut next = 1_u32;
@@ -416,7 +471,12 @@ fn generate_with(seed: u64, steps: usize, faults: crate::layout::Faults) {
         };
         frame(&mut s, &log, false);
         for step in 0..steps {
-            let (what, n) = edit(&mut model.borrow_mut(), &mut rng, &mut next, scopes.len(), &mut pool);
+            let (mut what, n) = edit(&mut model.borrow_mut(), &mut rng, &mut next, scopes.len(), &mut pool);
+            if controls.chance(0.4)
+                && let Some(more) = edit_rows(&mut model.borrow_mut(), &mut controls)
+            {
+                what = format!("{what}; {more}");
+            }
             log.push(format!("{what} => {}", shape(&model.borrow())));
             boom.set(n);
             version.set(u64::try_from(step).unwrap_or_default() + 1);
@@ -432,6 +492,66 @@ fn generate_with(seed: u64, steps: usize, faults: crate::layout::Faults) {
     if let Err(p) = run.join() {
         std::panic::resume_unwind(p);
     }
+}
+
+/// Run the declared trees `states` in turn through a window, the referee
+/// judging each layout, and motion played out between them.
+fn run_states(states: Vec<M>) {
+    let run = std::thread::spawn(move || {
+        super::force(true);
+        let scopes: Vec<Scope> = (0..4).map(|_| Scope::new()).collect();
+        let model = Rc::new(RefCell::new(states[0].clone()));
+        let version = Signal::new(0_usize);
+        let m = Rc::clone(&model);
+        let sc = scopes;
+        let mut s = crate::Scenario::measuring(
+            move || {
+                version.get();
+                build(&m.borrow(), &sc, Signal::new(0))
+            },
+            300,
+            300,
+            1.0,
+        )
+        .expect("a scenario");
+        s.check_cold(true);
+        s.play_motion();
+        s.frame("first").expect("a frame");
+        for (i, state) in states.into_iter().enumerate().skip(1) {
+            *model.borrow_mut() = state;
+            version.set(i);
+            s.frame("step").unwrap_or_else(|e| panic!("state {i}: {e}"));
+            s.wait(Duration::from_millis(50));
+            s.frame("after").unwrap_or_else(|e| panic!("state {i}, after: {e}"));
+        }
+    });
+    if let Err(p) = run.join() {
+        std::panic::resume_unwind(p);
+    }
+}
+
+/// K4GREEN r2, seed 41 of the generator at 200 seeds, minimised: an
+/// unkeyed node beside a range (a static place), in a layer of its own,
+/// with an exit and an `each` inside, moved one place on by a keyed node
+/// inserted before it. The referee finds a frame node, the moved node's
+/// row at the new place, that pairs with no declaration. Each of the four
+/// is needed: no layer, no exit, or no range beside it, and it passes.
+/// With the referee off, the frame after the insert shows the leaving node
+/// (still at `Index(1)`) and its row under new ids (n6.1, n7.1 for n3.1,
+/// n4.1), and the new node at `Index(2)` under n3.2: the leaving layer row
+/// lost its identity.
+/// Open, not fixed in K4GREEN (docs/issues.tsv, filed with this test).
+#[test]
+#[ignore = "known red, K4GREEN r2 generator finding (docs/issues.tsv): run with --ignored"]
+fn an_each_in_a_layer_moved_on_by_an_insert_before_it_keeps_its_rows() {
+    let mut two = M::leaf(2, None, false);
+    (two.layer, two.exit, two.rows) = (true, true, Some(vec![0]));
+    let mut root = M::leaf(1, Some(900_001), false);
+    root.rows = Some(vec![0, 1]);
+    root.kids = vec![two];
+    let mut after = root.clone();
+    after.kids.insert(0, M::leaf(4, Some(4), false));
+    run_states(vec![root, after]);
 }
 
 /// D039: structural edits (insert, remove, move, hide and show, a
@@ -728,4 +848,26 @@ fn h4_an_exit_meets_a_hidden_parent() {
             panic!("reverse {reverse}: {}", said(&*p));
         }
     }
+}
+
+/// K4GREEN: the referee sees every pass's element tree inside the live
+/// layout call, so a pass that declares what the last did allocates
+/// nothing in it: under `GUI_COLD_CHECK=1` a layout's own zero-allocation
+/// budget (`interaction`'s `runs_written_twice_before_each_paint_allocate_nothing`,
+/// 1,200-odd bytes a frame before) stays the layout's.
+#[test]
+fn observing_the_same_declarations_again_allocates_nothing() {
+    let el = div()
+        .child(text("a"))
+        .child(div().key(7).child(text("b")))
+        .child(deferred(Positioning::At { x: 4.0, y: 4.0 }, div().child(text("c"))))
+        .into_element();
+    let mut r = Referee::default();
+    r.observe(&el);
+    let ((), n) = crate::heap::allocations(|| {
+        for _ in 0..4 {
+            r.observe(&el);
+        }
+    });
+    assert_eq!(n, 0, "{n} allocations observing the same tree again");
 }

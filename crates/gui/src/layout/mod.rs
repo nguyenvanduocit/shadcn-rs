@@ -22,6 +22,7 @@ mod changes;
 mod field;
 mod frame;
 mod identity;
+pub mod lay;
 mod layers;
 mod patch;
 mod place;
@@ -36,6 +37,7 @@ use std::sync::Arc;
 
 pub use boxstyle::{BoxStyle, Len};
 pub use engine::{Asks, Schedule, Stats};
+pub use lay::{Lay, Reverse, column, row, stack};
 pub use leaf::{ImageMeasure, Leaf};
 
 pub(crate) use attrs::{AttrBound, attr_def};
@@ -980,6 +982,23 @@ impl LayoutTree {
     /// `root` (the last pass's, exits spliced in), when the tree has one
     /// (D039): panics on an identity it refutes. Called once a frame's
     /// passes are done: a pass inside one is not shown.
+    /// The identity referee follows the window's cold check: it is a
+    /// check's work, so a window whose check is turned off (a measuring
+    /// test's measured pass under `GUI_COLD_CHECK=1`) neither keeps one nor
+    /// pays for it, and one turned on starts one afresh, with no history
+    /// to judge against (every id it sees first is new to it). A test's
+    /// [`referee::force`] keeps one either way; a detached (cold) tree
+    /// never has one.
+    #[cfg(debug_assertions)]
+    pub(crate) fn referee_follows(&mut self, on: bool) {
+        let on = (on || referee::forced()) && !self.detached && !crate::engine::forking();
+        match (on, self.referee.is_some()) {
+            (true, false) => self.referee = Some(Box::default()),
+            (false, true) => self.referee = None,
+            _ => {}
+        }
+    }
+
     #[cfg(debug_assertions)]
     pub(crate) fn judge_identity(&mut self, root: Option<&Element>) {
         if let (Some(r), Some(root)) = (self.referee.as_deref_mut(), root) {

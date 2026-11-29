@@ -87,7 +87,12 @@ fn scene(name: &str) -> Result<&'static scenes::Scene, String> {
 }
 
 fn session(scene: &scenes::Scene) -> Result<Session, String> {
-    let scenario = Scenario::measuring((scene.render)(), scene.size.0, scene.size.1, 1.0).map_err(|e| e.to_string())?;
+    // The scene's setup makes live obligations (a list's views, mailboxes):
+    // made in a scope of the scene's own, never disposed, which ends them
+    // with the process, as `gui::run`'s window ends an app's. At the top
+    // level with no owner, a debug build refuses them (engine::own).
+    let render = gui::Scope::detached().run(|| (scene.render)());
+    let scenario = Scenario::measuring(render, scene.size.0, scene.size.1, 1.0).map_err(|e| e.to_string())?;
     Session::new(scenario).map_err(|e| e.to_string())
 }
 

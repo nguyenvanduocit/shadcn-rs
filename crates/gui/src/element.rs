@@ -285,6 +285,12 @@ pub struct Common {
     /// A leaving row's spliced output root (D058). Descendants still
     /// carry `held_by` for bindings, independent of this placement mark.
     pub(crate) exit_root: Option<crate::reactive::OwnerId>,
+    /// Its slot in a typed parent (ADR-0027): an item parameter its
+    /// parent's `Lay` writes, which no style setter or restyle reaches.
+    pub(crate) slot: Option<crate::layout::engine::Item>,
+    /// The typed container it is (`row`, `column`, `stack`: ADR-0027),
+    /// laid out by `layout::engine::typed` and no other algorithm.
+    pub(crate) typed: Option<crate::layout::engine::Typed>,
 }
 
 /// What a node states beyond its style: what a screen reader is told

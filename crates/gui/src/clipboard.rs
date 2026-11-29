@@ -23,7 +23,9 @@ pub fn write<C: 'static>(text: String, context: C, answer: Port<(Wrote, C)>) {
 /// a port. The same rule: inside a fork nothing is written and no answer
 /// comes; live, the answer comes now, after the write.
 pub(crate) fn answered<C>(text: String, context: C, answer: impl FnOnce(Wrote, C)) {
-    if crate::engine::forking() {
+    // Refused too (D083): a closed window's code after its close writes
+    // nothing to the outside world, and no answer comes.
+    if crate::engine::forking() || matches!(crate::engine::admit(), crate::engine::Admission::Refuse) {
         return;
     }
     let wrote = arboard::Clipboard::new()

@@ -107,12 +107,22 @@ static NEXT: crate::engine::IdKind = crate::engine::IdKind::new("port");
 /// test's top level): nothing would close it.
 #[track_caller]
 pub fn port<M: 'static>(deliver: impl FnMut(M) + 'static) -> Port<M> {
-    let owner = crate::engine::owner("gui::port");
     let id = crate::engine::unique_id(&NEXT);
+    // Refused (D083): a port never opened, `deliver` and what it captured
+    // dropped here; a post to it is dropped.
+    let Some(admitted) = crate::engine::admit().admitted() else {
+        drop(deliver);
+        return Port {
+            id,
+            ty: PhantomData,
+            ui: PhantomData,
+        };
+    };
+    let owner = crate::engine::owner("gui::port");
     let deliver: Deliver<M> = Box::new(deliver);
     let held_by = crate::reactive::owner();
     let entry: Rc<dyn Any> = Rc::new(Entry {
-        deliver: Stored::owned(Site::Mail, held_by, RefCell::new(deliver)),
+        deliver: Stored::owned(Site::Mail, held_by, RefCell::new(deliver), admitted.clone()),
         queued: RefCell::new(VecDeque::new()),
         running: Cell::new(false),
         owner: held_by,
@@ -120,7 +130,10 @@ pub fn port<M: 'static>(deliver: impl FnMut(M) + 'static) -> Port<M> {
     });
     PORTS.with(|p| p.borrow_mut().push((id, entry)));
     OPEN.with_borrow_mut(|o| o.insert(id, ()));
-    MADE_IN.with(|m| m.borrow_mut().push((id, Stored::owned(Site::Mail, held_by, ()))));
+    MADE_IN.with(|m| {
+        m.borrow_mut()
+            .push((id, Stored::owned(Site::Mail, held_by, (), admitted)))
+    });
     match owner {
         crate::engine::Owner::Scope => crate::reactive::on_release(move || retire(id)),
         crate::engine::Owner::Window | crate::engine::Owner::Nothing => {}
@@ -220,17 +233,15 @@ impl<M: 'static> Port<M> {
                 }
             }
             let waiting = crate::engine::Ends::new(Waiting::<M>(id, PhantomData));
-            crate::component::hold_post(Stored::owned(
-                Site::Mail,
-                open.owner,
-                Box::new(move || {
-                    drop(waiting);
-                    let open = entry(id).and_then(|e| e.downcast::<Entry<M>>().ok());
-                    if let Some(open) = open {
-                        Self::deliver(id, &open, message);
-                    }
-                }),
-            ));
+            // Kept in the port's window, beside its delivery.
+            let held: Box<dyn FnOnce()> = Box::new(move || {
+                drop(waiting);
+                let open = entry(id).and_then(|e| e.downcast::<Entry<M>>().ok());
+                if let Some(open) = open {
+                    Self::deliver(id, &open, message);
+                }
+            });
+            crate::component::hold_post(open.deliver.beside(Site::Mail, open.owner, held));
             return;
         }
         Self::deliver(self.id, &open, message);
@@ -352,7 +363,10 @@ pub fn spawn<T: Send + 'static>(
     then: impl FnOnce(T) + 'static,
 ) -> Task {
     let cancel = Cancel::default();
-    if crate::engine::forking() {
+    // In a fork, or refused (D083: a closed window's code after its close),
+    // no thread starts and the task is cancelled; `job` and `then` with
+    // what they captured are dropped here.
+    if crate::engine::forking() || matches!(crate::engine::admit(), crate::engine::Admission::Refuse) {
         cancel.set();
         return Task {
             cancel,

@@ -291,6 +291,7 @@ where
         type_id: TypeId::of::<Desc<T, K>>(),
         fallthrough: None,
         control: Some(desc),
+        slot: None,
     }
     .into_element()
 }

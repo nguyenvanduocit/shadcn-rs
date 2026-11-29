@@ -207,6 +207,258 @@ pub struct NodeCache {
     /// a text is measured at its max- and min-content widths, then at the
     /// width it is given, which its final layout asks again.
     measures: [Option<(u64, Measured)>; 2],
+    /// What its own algorithm ran since the last clear (ADR-0027, "Counts
+    /// (L2)"): debug builds only.
+    passes: Passes,
+}
+
+/// Distinct measures a node with a typed parent may run in a pass: two
+/// (ADR-0027, "Counts (L2)").
+pub const STRICT_MEASURES: usize = 2;
+
+/// The widths the root of a bridge region (a typed node whose parent is a
+/// CSS container) may be measured at in a pass, in typed limits:
+/// `Unbounded`, and three more (its CSS parent's min- and max-content
+/// widths and its final one, or the parent's own `min-width`), each by at
+/// most a width alone (`AtMost(w)`) and both sizes (`Exact(w)`) (ADR-0027,
+/// "Corrected (L2 r3, D086)", four widths by D087). A node
+/// below it is bound by what the root was asked ([`Passes::region`]). A
+/// node past either goes to the architect with its questions; the bound
+/// is not widened.
+pub const ROOT_WIDTHS: usize = 4;
+
+/// The distinct measures a node keeps apart: as many as a node below a
+/// region's root may run (the root's eight, its probe and its layout, and
+/// its own width alone) and one more, so a node past its bound is seen
+/// with each question kept, run twice or not.
+#[cfg(debug_assertions)]
+const KEPT: usize = 2 * ROOT_WIDTHS + 4;
+
+/// How many times a node's own algorithm ran since its cache was last
+/// cleared, by kind (ADR-0027, "Counts (L2)"): the measures, one count per
+/// distinct input, the layouts, and the min-content questions apart.
+/// Counted in debug builds only (release keeps zeros, holds no questions
+/// and does nothing). Measures are keyed by the input as the node's
+/// algorithm reads it (`Node::asked`: a typed node's own limits).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Passes {
+    #[cfg(debug_assertions)]
+    keys: [Option<Key>; KEPT],
+    #[cfg(debug_assertions)]
+    runs: [u8; KEPT],
+    /// Distinct measures past the ones kept.
+    #[cfg(debug_assertions)]
+    more: u8,
+    /// Final layouts.
+    pub layouts: u8,
+    /// Size probes of its width at its min-content ("The bridge").
+    pub min_content: u8,
+}
+
+/// The bound a node is held to ([`Passes::fault`]). Each question run
+/// once and one layout in all three.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bound {
+    /// A node with a typed parent and no CSS container above it:
+    /// [`STRICT_MEASURES`], no min-content probe.
+    Strict,
+    /// The root of a bridge region: its measures in at most
+    /// [`ROOT_WIDTHS`] widths, a width alone and both sizes at each, and
+    /// one probe.
+    RegionRoot,
+    /// A node below the root of a bridge region whose root was asked
+    /// `region` questions ([`Passes::region`]): one measure per question
+    /// and its own width alone, never fewer than the strict two, and one
+    /// probe (D086). From the root, not the parent: it does not grow with
+    /// depth.
+    Below(usize),
+}
+
+impl Bound {
+    fn probes(self) -> u8 {
+        match self {
+            Self::Strict => 0,
+            Self::RegionRoot | Self::Below(_) => 1,
+        }
+    }
+}
+
+impl Passes {
+    /// Count a run of the node's algorithm for `input`.
+    pub fn record(&mut self, input: &LayoutInput) {
+        #[cfg(debug_assertions)]
+        match input.run_mode {
+            RunMode::PerformHiddenLayout => {}
+            RunMode::PerformLayout => self.layouts = self.layouts.saturating_add(1),
+            RunMode::ComputeSize
+                if input.known_dimensions.width.is_none()
+                    && input.available_space.width == AvailableSpace::MinContent =>
+            {
+                self.min_content = self.min_content.saturating_add(1);
+            }
+            RunMode::ComputeSize => {
+                let key = Key::of(input);
+                if let Some(at) = self.keys.iter().position(|k| *k == Some(key)) {
+                    if let Some(n) = self.runs.get_mut(at) {
+                        *n = n.saturating_add(1);
+                    }
+                } else if let Some(at) = self.keys.iter().position(Option::is_none) {
+                    if let (Some(k), Some(n)) = (self.keys.get_mut(at), self.runs.get_mut(at)) {
+                        *k = Some(key);
+                        *n = 1;
+                    }
+                } else {
+                    self.more = self.more.saturating_add(1);
+                }
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = (&self, input);
+    }
+
+    /// Distinct measures that ran.
+    #[must_use]
+    pub fn measures(&self) -> usize {
+        #[cfg(debug_assertions)]
+        return self
+            .keys
+            .iter()
+            .flatten()
+            .count()
+            .saturating_add(usize::from(self.more));
+        #[cfg(not(debug_assertions))]
+        0
+    }
+
+    /// Whether a measure ran twice at the same input (its answer was not kept).
+    #[must_use]
+    pub fn repeated(&self) -> bool {
+        #[cfg(debug_assertions)]
+        return self.runs.iter().any(|&n| n > 1);
+        #[cfg(not(debug_assertions))]
+        false
+    }
+
+    /// What a region's root was asked, for the nodes below it
+    /// ([`Bound::Below`]): its distinct measures, its min-content probes
+    /// and its layouts (the width it was laid out at is a width it was
+    /// asked, and a stretch carries it down).
+    #[must_use]
+    pub fn region(&self) -> usize {
+        self.measures()
+            .saturating_add(usize::from(self.min_content))
+            .saturating_add(usize::from(self.layouts))
+    }
+
+    /// Where its measures break [`Bound::RegionRoot`]: more than
+    /// [`ROOT_WIDTHS`] widths (`AtMost(w)` and `Exact(w)` are the width
+    /// `w`, `Unbounded` one of its own), or more than a width alone or
+    /// more than both sizes at one.
+    fn root_fault(&self) -> Option<String> {
+        #[cfg(debug_assertions)]
+        {
+            if self.more > 0 {
+                return Some("more measures than its counters keep".to_owned());
+            }
+            // (width, kind is unbounded) → (widths alone, both sizes).
+            let mut widths: Vec<((u32, bool), (u8, u8))> = Vec::new();
+            for k in self.keys.iter().flatten() {
+                let at = (k.space[0], k.kind[0] == Kind::MaxContent);
+                let at = if at.1 { (0, true) } else { at };
+                let i = widths.iter().position(|(w, _)| *w == at).unwrap_or_else(|| {
+                    widths.push((at, (0, 0)));
+                    widths.len().saturating_sub(1)
+                });
+                if let Some((_, (alone, both))) = widths.get_mut(i) {
+                    if k.axis == 1 {
+                        *alone = alone.saturating_add(1);
+                    } else {
+                        *both = both.saturating_add(1);
+                    }
+                }
+            }
+            if widths.len() > ROOT_WIDTHS {
+                return Some(format!("{} widths ({ROOT_WIDTHS} allowed)", widths.len()));
+            }
+            if let Some(((w, unbounded), _)) = widths.iter().find(|(_, (a, b))| *a > 1 || *b > 1) {
+                let w = if *unbounded {
+                    "U".to_owned()
+                } else {
+                    f32::from_bits(*w).to_string()
+                };
+                return Some(format!("a third question at width {w}"));
+            }
+            None
+        }
+        #[cfg(not(debug_assertions))]
+        None
+    }
+
+    /// The measures it ran, in typed limits, run counts past one marked:
+    /// `W` a width alone, `B` both sizes, `H` a height; each axis `=v`
+    /// known, `<=v` at most, `U` max-content, `min` min-content.
+    #[must_use]
+    pub fn questions(&self) -> String {
+        #[cfg(debug_assertions)]
+        {
+            let axis = |kind: Kind, bits: u32| match kind {
+                Kind::Known => format!("={}", f32::from_bits(bits)),
+                Kind::Definite => format!("<={}", f32::from_bits(bits)),
+                Kind::MaxContent => "U".to_owned(),
+                Kind::MinContent => "min".to_owned(),
+            };
+            let mut out: Vec<String> = self
+                .keys
+                .iter()
+                .zip(self.runs)
+                .filter_map(|(k, n)| {
+                    let k = (*k)?;
+                    let what = match k.axis {
+                        1 => "W",
+                        2 => "H",
+                        _ => "B",
+                    };
+                    let [w, h] = k.space;
+                    let [kw, kh] = k.kind;
+                    let twice = if n > 1 { format!(" ran {n}x") } else { String::new() };
+                    Some(format!("{what}({} x {}){twice}", axis(kw, w), axis(kh, h)))
+                })
+                .collect();
+            if self.more > 0 {
+                out.push(format!("{} more", self.more));
+            }
+            format!("[{}]", out.join(", "))
+        }
+        #[cfg(not(debug_assertions))]
+        String::new()
+    }
+
+    /// What breaks `bound` on it, if anything: past its measures (for a
+    /// region's root, past its widths) or its min-content probes, a measure
+    /// run twice, or more than one layout.
+    #[must_use]
+    pub fn fault(&self, bound: Bound) -> Option<String> {
+        let measures = match bound {
+            Bound::Strict => (self.measures() > STRICT_MEASURES).then(|| format!("({STRICT_MEASURES} allowed)")),
+            Bound::Below(region) => {
+                let most = STRICT_MEASURES.max(region.saturating_add(1));
+                (self.measures() > most).then(|| format!("({most} allowed)"))
+            }
+            Bound::RegionRoot => self.root_fault().map(|f| format!("({f})")),
+        };
+        let probes = bound.probes();
+        (measures.is_some() || self.repeated() || self.layouts > 1 || self.min_content > probes).then(|| {
+            format!(
+                "{} measures{}{}, {} layouts, {} min-content questions ({probes} allowed): {}",
+                self.measures(),
+                measures.map(|m| format!(" {m}")).unwrap_or_default(),
+                if self.repeated() { " (one run twice)" } else { "" },
+                self.layouts,
+                self.min_content,
+                self.questions()
+            )
+        })
+    }
 }
 
 /// A width given, as [`NodeCache::measured`] keys it.
@@ -264,7 +516,18 @@ impl NodeCache {
         self.measures = [newer, Some((width_key(width), m))];
     }
 
+    /// What its own algorithm ran since the last clear.
+    pub fn passes(&self) -> Passes {
+        self.passes
+    }
+
+    /// Count a run of its own algorithm ([`Passes::record`]).
+    pub fn record(&mut self, input: &LayoutInput) {
+        self.passes.record(input);
+    }
+
     pub fn clear(&mut self) {
+        self.passes = Passes::default();
         self.measures = [None, None];
         self.generation = self.generation.wrapping_add(1);
         self.layout = None;
@@ -370,9 +633,9 @@ impl NodeCache {
             // What its leaf measured does not depend on the sizing mode
             // (the same content, the same width): the answers a parent's
             // pair measure kept stand.
-            let measures = self.measures;
+            let (measures, passes) = (self.measures, self.passes);
             self.clear();
-            self.measures = measures;
+            (self.measures, self.passes) = (measures, passes);
             self.lost = had;
             self.mode = mode;
         }

@@ -74,10 +74,21 @@ fn log() -> std::sync::MutexGuard<'static, Vec<String>> {
     LOG.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The kinds a cold frame runs again by design (`GUI_COLD_CHECK=1`: the
+/// check renders, derives and binds every instance again to compare,
+/// ADR-0028).
+const COLD_RERUNS: &[&str] = &["render", "derive", "binding"];
+
 /// User code of kind `kind` ran, as `what`: logged, and the armed call
-/// panics after. The log line is `who kind what`.
+/// panics after. The log line is `who kind what`. A cold frame's calls of
+/// the kinds it runs again by design ([`COLD_RERUNS`]) are the check's,
+/// not dispatch's: they are neither logged nor counted, so the oracle is
+/// the live path alone, and a frame whose live call panicked (whose check
+/// is then skipped) is compared with the clean one on what dispatch told.
+/// Any other kind called in a cold frame (a handler, a stage, a hook) is
+/// counted: the check reached user code it must not, and the matrix fails.
 fn call(who: &str, kind: &str, what: impl std::fmt::Display) {
-    if !ARMED.load(SeqCst) {
+    if !ARMED.load(SeqCst) || gui::component::is_cold_render() && COLD_RERUNS.contains(&kind) {
         return;
     }
     let n = CALLS.fetch_add(1, SeqCst).saturating_add(1);

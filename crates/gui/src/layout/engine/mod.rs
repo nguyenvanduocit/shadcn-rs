@@ -39,9 +39,15 @@ mod leaf;
 mod row;
 mod sizing;
 mod stack;
+pub mod typed;
 
+pub use cache::{Bound, Passes, ROOT_WIDTHS, STRICT_MEASURES};
 pub use leaf::{Measured, compute as compute_leaf};
 pub use stack::set_memo_min;
+pub use typed::{
+    Align, Anchor, Child, Edge, Item, Lay, LineKind, MAX_WEIGHT, Offset, Place, Slot, SlotMut, Typed, check_passes,
+    weight,
+};
 
 use taffy::{
     AvailableSpace, BlockContainerStyle, BlockItemStyle, CacheTree, CheapCloneStr, CoreStyle, Display,
@@ -59,7 +65,7 @@ pub const SELF: u64 = u64::MAX;
 const FOREIGN: u64 = 1 << 48;
 
 /// What Taffy reads a node's style through.
-pub trait NodeStyle: Sized + 'static {
+pub trait NodeStyle: Sized + PartialEq + 'static {
     type Ident: CheapCloneStr + Send + Sync;
     type Ref<'a>: CoreStyle<CustomIdent = Self::Ident>
         + BlockContainerStyle
@@ -360,6 +366,9 @@ pub struct Stats {
     pub jobs: u64,
     /// What the pool threads' measuring contexts did ([`Worker::take_work`]).
     pub work: u64,
+    /// The min-content questions a CSS parent put to a typed child
+    /// (ADR-0027, "The bridge"), counted apart; debug and test builds only.
+    pub bridged: u64,
     /// What parents asked their children, by kind: every ask, the cache's
     /// answers included.
     pub asked: Asks,
@@ -453,6 +462,7 @@ impl Stats {
         self.placements = self.placements.saturating_add(o.placements);
         self.jobs = self.jobs.saturating_add(o.jobs);
         self.work = self.work.saturating_add(o.work);
+        self.bridged = self.bridged.saturating_add(o.bridged);
     }
 }
 
@@ -485,6 +495,15 @@ pub struct Node<S: NodeStyle, L> {
     pub offstage: Vec<Node<S, L>>,
     /// The owner's handle on what it keeps beside the node.
     pub user: u32,
+    /// A typed container (ADR-0027): laid out by [`typed`] and only by it,
+    /// whatever its style's `display`. A change to it is a change of style.
+    pub typed: Option<Typed>,
+    /// Its slot in its parent, when the parent is typed: written by the
+    /// parent's [`Lay`] only. A change to it is a change of style.
+    pub item: Item,
+    /// A typed container's children as its last run saw them (kept for
+    /// their capacity).
+    cells: Vec<typed::Member>,
     cache: NodeCache,
     layout: Layout,
     rounded: Layout,
@@ -525,6 +544,13 @@ pub struct Node<S: NodeStyle, L> {
     in_flow: bool,
     /// The space it was last laid out in as a root.
     root_space: Option<Size<AvailableSpace>>,
+    /// A pass as a root began and has not returned: one that unwound (a
+    /// measure panicked) left flags cleared and results half written, so
+    /// the next pass starts cold.
+    in_pass: bool,
+    /// The question its typed parent is about to ask it, put to it ahead
+    /// in a parallel batch ([`View::batch`]); taken as it runs.
+    batched: Option<LayoutInput>,
     /// A grid's tracks as last laid out, where its out-of-flow children find their grid area.
     info: taffy::DetailedLayoutInfo<S::Ident>,
     /// A flex column's items' answers (its own style and children unchanged since).
@@ -562,6 +588,9 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             children: Vec::new(),
             offstage: Vec::new(),
             user: 0,
+            typed: None,
+            item: Item::default(),
+            cells: Vec::new(),
             cache: NodeCache::default(),
             layout: Layout::with_order(0),
             rounded: Layout::with_order(0),
@@ -583,6 +612,8 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             failed: false,
             in_flow: false,
             root_space: None,
+            in_pass: false,
+            batched: None,
             stack: None,
             grid: grid::Memo::default(),
             inline_hidden: false,
@@ -591,6 +622,53 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             width_reads_height: true,
             free_answer: false,
         }
+    }
+
+    /// `input` as its own algorithm reads it, the form its cache and its
+    /// counters key it by (ADR-0027, "Amended (L2 r2, D084)", E1). A typed
+    /// container reads its limits only: a height it is not given is
+    /// `Unbounded` whatever the CSS parent said of it (definite, min- or
+    /// max-content), and a width it is asked alone is the same at any
+    /// height unless its width reads one. Whether a known size is definite
+    /// it does not read. So the CSS intrinsic probes that differ only there
+    /// are one question, answered once. Any other node: `input` itself.
+    fn asked(&self, mut input: LayoutInput) -> LayoutInput {
+        if self.typed.is_none() || self.children.is_empty() || self.style.display() == Display::None {
+            return input;
+        }
+        // A height asked alone is both sizes asked (`typed::run` computes
+        // both for it).
+        if input.axis == taffy::RequestedAxis::Vertical {
+            input.axis = taffy::RequestedAxis::Both;
+        }
+        if input.run_mode == RunMode::ComputeSize
+            && input.axis == taffy::RequestedAxis::Horizontal
+            && !self.width_reads_height
+        {
+            input.known_dimensions.height = None;
+        }
+        // Its own size, min and max are all it reads of the sizing mode
+        // (`typed::frame`): with none set, the two modes are one.
+        let style = self.style.view();
+        if style.size() == Size::auto() && style.min_size() == Size::auto() && style.max_size() == Size::auto() {
+            input.sizing_mode = taffy::SizingMode::InherentSize;
+        }
+        if input.known_dimensions.height.is_none() {
+            input.available_space.height = AvailableSpace::MaxContent;
+        }
+        // The parent's size on an axis its own percentages do not read.
+        let reads = self.style.reads_parent();
+        if !reads.width {
+            input.parent_size.width = None;
+        }
+        if !reads.height {
+            input.parent_size.height = None;
+        }
+        input.known_dimensions_are_definite = Size {
+            width: true,
+            height: true,
+        };
+        input
     }
 
     /// What its answers read, for its cache ([`cache::Reads`]).
@@ -621,22 +699,62 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     /// - Anything else reads it.
     fn heights_read(&self) -> (bool, bool) {
         let style = self.style.view();
+        // `display: none`: zero, whatever it is given.
+        if self.style.display() == Display::None {
+            return (false, false);
+        }
+        // Any child's width as it reads a height (in flow).
+        let items_read = || {
+            self.children.iter().any(|c| {
+                !c.style.view().position().is_out_of_flow()
+                    && c.style.display() != Display::None
+                    && c.width_reads_height
+            })
+        };
+        // A typed container reads no available height: a height it is not
+        // given is `Unbounded` (`typed::frame`, and `Node::asked`, which
+        // keys it so). Its width is its children's widths (a row's sum, a
+        // column's or a stack's widest, each asked width-alone): it reads a
+        // height only where one of theirs does.
+        if self.typed.is_some() && !self.children.is_empty() {
+            return (false, self.children.iter().any(|c| c.width_reads_height));
+        }
         if self.children.is_empty() {
             let m = self.leaf.as_ref().map_or(MeasureReads::WIDTH_ONLY, Measure::reads);
             let width = m.width_reads_height || style.aspect_ratio().is_some();
             return (m.available_height, width);
         }
+        // A grid sizes its columns before its rows; its height reaches its
+        // columns only through an item whose width reads the height it is
+        // given (Taffy's column re-run when a min-content contribution
+        // changes, `compute/grid/mod.rs` 351-393), or through rows it
+        // repeats to fill it (`auto-fill`, `auto-fit`), which place items.
+        if self.leaf.is_none() && self.style.display() == Display::Grid && style.aspect_ratio().is_none() {
+            use taffy::GridContainerStyle as _;
+            let repeats = style
+                .grid_template_rows()
+                .is_some_and(|mut rows| rows.any(|r| r.is_auto_repetition()));
+            return (true, repeats || items_read());
+        }
         // A leaf with children ([`inline`]) reads it: it gives it to them.
         if self.leaf.is_some()
             || self.style.display() != Display::Flex
             || style.aspect_ratio().is_some()
-            || !matches!(
-                style.flex_direction(),
-                taffy::FlexDirection::Row | taffy::FlexDirection::RowReverse
-            )
             || style.flex_wrap() != taffy::FlexWrap::NoWrap
         {
             return (true, true);
+        }
+        // A single-line flex container's width is its items' widths, each
+        // probed at the height it gives them (known where stretched or
+        // flexed, else available): it reads a height only through an item
+        // whose width reads one (D084: else every typed container above a
+        // CSS one asks its width at each height).
+        let width = items_read();
+        if !matches!(
+            style.flex_direction(),
+            taffy::FlexDirection::Row | taffy::FlexDirection::RowReverse
+        ) {
+            return (true, width);
         }
         let align_items = FlexboxContainerStyle::align_items(&style);
         let reads = self.children.iter().any(|c| {
@@ -651,7 +769,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             ) && !matches!(item.size().height.expand(), taffy::style::ExpandedDimension::Length(_));
             c.reads_available_height || (stretched && c.width_reads_height)
         });
-        (reads, true)
+        (reads, width)
     }
 
     /// A leaf with children: their boxes in its lines as its last final
@@ -705,10 +823,29 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         self.count
     }
 
+    /// What its own algorithm ran since its cache was last cleared
+    /// ([`Passes`]; zeros in a release build).
+    #[must_use]
+    pub fn passes(&self) -> Passes {
+        self.cache.passes()
+    }
+
     /// Whether its parent fixed its size and used nothing else of it.
     #[must_use]
     pub fn is_boundary(&self) -> bool {
-        self.tight && self.input.is_some()
+        let boundary = self.tight && self.input.is_some();
+        // A typed node's parent fixes its size only by a final layout at a
+        // known width and height (ADR-0027: a strictly typed node is a
+        // relayout boundary by its slot, and by nothing else).
+        debug_assert!(
+            !boundary
+                || self.typed.is_none()
+                || self
+                    .input
+                    .is_some_and(|i| i.known_dimensions.width.is_some() && i.known_dimensions.height.is_some()),
+            "a typed relayout boundary whose size its parent did not fix"
+        );
+        boundary
     }
 
     /// Drop its cached results (its own layout must run again).
@@ -842,11 +979,20 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     /// left without a cached result.
     pub fn compute_root(&mut self, available: Size<AvailableSpace>, cx: &mut L::Cx, schedule: Schedule) -> Stats {
         let mut stats = Stats::default();
+        // The last pass unwound part-way: a job had cleared its node's
+        // flags before it ran, an algorithm had cleared a cache it never
+        // refilled, a parent kept results built on children it had not
+        // reached. Which of them is unknowable from here, so all of it
+        // goes: the tree lays out as a cold one does.
+        if std::mem::take(&mut self.in_pass) {
+            self.unwind();
+        }
         // Nothing changed: nothing to ask.
         let clean = !(self.pending || self.verify || self.relayout);
         if clean && self.cache.has_layout() && self.root_space == Some(available) {
             return stats;
         }
+        self.in_pass = true;
         self.root_space = Some(available);
         self.tight = false;
         if relayout(self, cx, schedule, &mut stats) {
@@ -859,7 +1005,27 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             stats: &mut stats,
         };
         taffy::compute_root_layout(&mut view, NodeId::new(SELF), available);
+        self.in_pass = false;
         stats
+    }
+
+    /// Drop everything a pass keeps, in the whole subtree: after one that
+    /// unwound, its next pass is a cold one.
+    fn unwind(&mut self) {
+        for c in &mut self.children {
+            c.unwind();
+        }
+        self.invalidate();
+        self.pending = false;
+        self.verify = false;
+        self.relayout = false;
+        self.failed = false;
+        self.check.clear();
+        self.stack = None;
+        self.grid.clear();
+        self.cells.clear();
+        self.batched = None;
+        self.root_space = None;
     }
 
     /// The node `id` names in this node's view.
@@ -979,6 +1145,8 @@ fn relayout<S: NodeStyle, L: Measure>(
     if node.relayout {
         node.relayout = false;
         if let Some(input) = node.input {
+            // A boundary's own job: its parent's question, asked again.
+            stats.asked.count(&input);
             let out = compute(node, input, None, cx, schedule, stats);
             // Its size stands, but its parent also takes its scrollable
             // overflow (and its own reaches the ancestors' while it shows):
@@ -1004,6 +1172,8 @@ fn verify<S: NodeStyle, L: Measure>(
 ) -> bool {
     check.sort_by_key(|a| a.input.run_mode == RunMode::PerformLayout);
     for answer in check {
+        // Each answer checked is its question asked again.
+        stats.asked.count(&answer.input);
         let output = if answer.in_flow {
             // Laid out in a block formatting context that had no floats (a
             // box in one with floats is never cached): a fresh one is the same.
@@ -1079,6 +1249,7 @@ fn compute<S: NodeStyle, L: Measure>(
     stats: &mut Stats,
 ) -> LayoutOutput {
     stats.calls = stats.calls.saturating_add(1);
+    let input = node.asked(input);
     let mut view = View {
         node,
         cx,
@@ -1118,6 +1289,7 @@ fn compute_missed<S: NodeStyle, L: Measure>(
     stats: &mut Stats,
 ) -> LayoutOutput {
     stats.calls = stats.calls.saturating_add(1);
+    let input = node.asked(input);
     let mut view = View {
         node,
         cx,
@@ -1138,6 +1310,7 @@ fn run<S: NodeStyle, L: Measure>(
 ) -> LayoutOutput {
     view.stats.misses = view.stats.misses.saturating_add(1);
     view.stats.ran.count(&input);
+    view.node.cache.record(&input);
     view.node.free_answer = false;
     let placements = view.stats.placements;
     if input.run_mode == RunMode::PerformLayout {
@@ -1151,6 +1324,9 @@ fn run<S: NodeStyle, L: Measure>(
     let me = NodeId::new(SELF);
     let mut output = match (view.node.style.display(), view.node.children.is_empty()) {
         (Display::None, _) => taffy::compute_hidden_layout(view, me),
+        // A typed container: its own algorithm, named by its caller
+        // (ADR-0027), and no other.
+        (_, false) if view.node.typed.is_some() => typed::compute(view, input),
         // A leaf with children lays them in its content (a paragraph
         // holding elements): an inline formatting context.
         (_, false) if view.node.leaf.is_some() => inline::compute(view, input),
@@ -1343,6 +1519,9 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
     fn child_layout(&mut self, id: NodeId, input: LayoutInput, block: Option<&mut BlockContext<'_>>) -> LayoutOutput {
         let raw = u64::from(id);
         if raw == SELF {
+            // The root's own question: asked as any other (ADR-0027, "one
+            // population for `asked` and `ran`").
+            self.stats.asked.count(&input);
             return compute(self.node, input, block, self.cx, self.schedule, self.stats);
         }
         if raw >= FOREIGN {
@@ -1374,6 +1553,18 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         let Some(c) = self.node.children.get_mut(i) else {
             return LayoutOutput::HIDDEN;
         };
+        let input = c.asked(input);
+        // A CSS parent's min-content question to a typed child (ADR-0027,
+        // "The bridge"): counted apart.
+        #[cfg(any(test, debug_assertions))]
+        if self.node.typed.is_none()
+            && c.typed.is_some()
+            && input.run_mode == RunMode::ComputeSize
+            && input.known_dimensions.width.is_none()
+            && input.available_space.width == AvailableSpace::MinContent
+        {
+            self.stats.bridged = self.stats.bridged.saturating_add(1);
+        }
         // A block in its parent's formatting context also hands its parent
         // the margins that collapse through it: the parent uses more than
         // its size.
@@ -1444,6 +1635,14 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         if first.leaf.is_some() {
             return false;
         }
+        // A typed container never guesses: it knows each question it will
+        // ask and batches exactly those ahead ([`View::batch`]). A guess
+        // from a child's miss would be another child's question put to its
+        // siblings, a measure or a layout the parent never asks (round 1
+        // of L2: one per sibling per miss, quadratic, past ADR-0027's bound).
+        if self.node.typed.is_some() {
+            return false;
+        }
         // A final layout places a node's own children, so it is put only to
         // siblings this run of the algorithm has yet to lay out: each is then
         // asked this same input and finds it cached, or another and lays out
@@ -1482,6 +1681,53 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
             s
         }));
         true
+    }
+
+    /// Whether a batch of this node's children may go to the layout pool:
+    /// a parallel schedule, and enough nodes below to share out.
+    pub(super) fn parallel(&self) -> bool {
+        self.schedule.parallel && self.node.count.saturating_sub(1) >= BATCH_NODES
+    }
+
+    /// A typed container's next questions, `asks` (child, the exact input
+    /// it is about to ask it), put to them ahead in parallel: the parent
+    /// then asks each in turn and finds its answer cached. Only questions
+    /// the parent asks, each once, so the pass bound holds; nothing on a
+    /// sequential schedule or a tree too small to share out (no
+    /// allocation there).
+    pub(super) fn batch(&mut self, asks: impl Iterator<Item = (usize, LayoutInput)>) {
+        if !self.parallel() {
+            return;
+        }
+        let (mut n, mut total) = (0_usize, 0_u32);
+        for (i, input) in asks {
+            let Some(c) = self.node.children.get_mut(i) else {
+                continue;
+            };
+            // A leaf's measure is short, and its text context is the
+            // caller's: asked in turn.
+            if c.leaf.is_some() || c.cache.has(&input, c.reads()) {
+                continue;
+            }
+            c.batched = Some(input);
+            n = n.saturating_add(1);
+            total = total.saturating_add(c.count);
+        }
+        let chosen: Vec<&mut Node<S, L>> = self.node.children.iter_mut().filter(|c| c.batched.is_some()).collect();
+        if n < 2 || total < BATCH_NODES {
+            for c in chosen {
+                c.batched = None;
+            }
+            return;
+        }
+        let schedule = self.schedule;
+        self.stats.add(jobs_run(chosen, self.cx, schedule, &|c, cx| {
+            let mut s = Stats::default();
+            if let Some(input) = c.batched.take() {
+                compute(c, input, None, cx, schedule, &mut s);
+            }
+            s
+        }));
     }
 }
 
