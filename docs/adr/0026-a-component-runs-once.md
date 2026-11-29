@@ -1,6 +1,7 @@
 # 0026. A component runs once
 
-Status: accepted, 2026-11-24; not yet built (M11, K4–K8). Supersedes ADR-0013's instance, render and scheduler; keeps
+Status: accepted, 2026-11-24; partly built (2026-11-29): K4a–K4e and K4g landed (496487e and earlier, see "As built");
+K4f, the slice, K5–K8 not yet built (M11). Supersedes ADR-0013's instance, render and scheduler; keeps
 its bindings by phase, its `Callback`, `Model`, context and panic rule. ADR-0013's status line changes at K8, when the
 old path is deleted, not before. Amends ADR-0010, ADR-0015, ADR-0022, ADR-0023 and ADR-0025 (see "Amendments").
 Written together with ADR-0028, which shares its definition of a cold frame. Amended by ADR-0027 (2026-11-24, small):

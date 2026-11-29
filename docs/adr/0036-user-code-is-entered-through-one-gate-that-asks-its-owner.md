@@ -1,6 +1,7 @@
 # ADR-0036: User code is entered through one gate that asks its owner
 
-Status: accepted 2026-11-27 (architect, K4d design step after review round 2); built in K4d r3 (see "As built"), in review.
+Status: accepted 2026-11-27 (architect, K4d design step after review round 2); built in K4d r3–r5 (see "As built"), landed in 496487e; K4d closed 2026-11-29 (D060). The workspace-wide
+green run and the D045 benchmark A/B are task K4GREEN.
 Supersedes D037's "freeze unlinks deps, thaw requeues the subtree" and its per-control parked queue, and
 ADR-0026 "Leaving"'s "their trackers are disposed … subscribe again and run once against current state".
 Detail and test plan: `docs/m10/arch-k4d-one-gate.md`.

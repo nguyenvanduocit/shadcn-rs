@@ -43,6 +43,10 @@ ones fail those goals. Hot reload is out of scope.
     the change touches, and show it fails before writing the code.
   - **Independent referees.** A cold check or referee computes its answer independently of the live path
     and reads the real output. A deliberately broken variant shows that it catches the bug.
+  - **A seeded generator per engine area.** Each engine area (structure and identity, presence, dispatch,
+    layout, list window, reactive) has a generator that makes seeded random edits and a referee that judges
+    every step against a cold rebuild. A task that changes an area extends its generator before it asks for
+    review. A hole a reviewer finds becomes a generator edit. Review hunts once; later rounds only verify.
   - **New classes.** When review finds a bug that fits no listed class, add the class.
 - Check decision-critical assumptions early with the relevant fixture, model,
   trace, or benchmark. Exercise new cross-layer contracts in a production-quality
@@ -50,6 +54,11 @@ ones fail those goals. Hot reload is out of scope.
   criteria. Revise the design if the evidence invalidates an assumption.
   For M11/M12, use tabs, select, and a virtual-list page through GUI, primitives,
   shadcn, demos, and tests before the component families migrate.
+  **Gate before K7 and S8 (the user, 2026-11-29).** The families start only after ledger task `GATE` passes:
+  the slice runs with the run-once model, typed parts (K6) and typed layout (`Lay`, L2) together, and its
+  report gives measured numbers against the legacy versions of the same components: lines per component,
+  build time, allocations per interaction, bench p95 and verdict score. A no-go sends the failing contract
+  back to the architect before any family is ported.
 - Change internal APIs, modules, and crates freely. Update callers, examples,
   and tests with the change. A staged migration may use a temporary boundary
   documented in its ADR, with a removal milestone and a workspace-wide check.
@@ -59,6 +68,17 @@ ones fail those goals. Hot reload is out of scope.
   and a run-once description inside an old render is built in its setup.
   K8 removes the old path once the workspace has no callers. Extend
   render, `Part`, or `on_updated` only when working on the legacy path.
+  **Bridge rule (the user, 2026-11-29).** A defect that exists only on the legacy path, or only where the two
+  paths meet (the shared mount, `Waiting`, the exit ghost, `PathSeg` chains, `motion::inert`), is recorded
+  with owner K8 and is not fixed, because K8 deletes that code. Fix it only when it blocks a migrated
+  family, corrupts state the run-once path reads, or fails a test the CI runs.
+- **Threat model for user code (the user, 2026-11-29).** The engine must stay correct when app code is
+  wrong in ordinary ways: it panics, calls back into the engine, is disposed while running, or sends a
+  late answer. These are in scope, and each needs a test. App code built to defeat the engine is out of
+  scope: `mem::forget` on an engine guard, a check opened inside `PartialEq`, `Debug` or `Hash`, interior
+  mutability hidden in a value the engine was told is immutable, a destructor that reschedules itself
+  without end. For those the engine reports a fault that names the cause, and no more. The workspace
+  forbids unsafe code, so the worst outcome is a wrong check or a fault, never memory unsafety.
 - Fix serious findings where the broken invariant is owned. Reproduce the
   failure, identify the state transition or ordering that breaks the invariant,
   and verify the fix with regression coverage. A local defect can be established
