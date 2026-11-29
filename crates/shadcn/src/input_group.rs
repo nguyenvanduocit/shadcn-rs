@@ -11,10 +11,11 @@ use gui::prelude::*;
 use gui::{Color, Div, Element, FocusHandle, InputType, NamedKey, Style, TextField, div};
 
 use crate::button::{ButtonSize, ButtonVariant, button};
+use crate::design::use_design;
 use crate::focus::{StateLook, destructive_ring, focus_ring};
 use crate::input::{Input, input};
 use crate::textarea::textarea;
-use crate::theme::theme;
+use crate::theme::{theme, use_theme};
 
 /// Where an addon sits (`align`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -121,7 +122,8 @@ pub fn input_group_input(field: &TextField) -> InputGroupControl {
 #[must_use]
 pub fn input_group_textarea(field: &TextField) -> InputGroupControl {
     control(
-        frameless(textarea().field(*field).named("input-group-control")).padding_y(12.0),
+        frameless(textarea().field(*field).named("input-group-control"))
+            .padding_y(use_design().input_group().textarea_y),
         field.focus,
         true,
     )
@@ -219,11 +221,12 @@ pub fn input_group_addon(align: InputGroupAlign) -> InputGroupAddon {
         .line_height(20.0)
         .font_weight(500);
     let el = match align {
-        InputGroupAlign::InlineStart => el.padding_left(12.0),
-        InputGroupAlign::InlineEnd => el.padding_right(12.0),
-        InputGroupAlign::BlockStart | InputGroupAlign::BlockEnd => {
-            el.width(pct(100.0)).justify_content(Justify::Start).padding_x(12.0)
-        }
+        InputGroupAlign::InlineStart => el.padding_left(use_design().input_group().inline_x),
+        InputGroupAlign::InlineEnd => el.padding_right(use_design().input_group().inline_x),
+        InputGroupAlign::BlockStart | InputGroupAlign::BlockEnd => el
+            .width(pct(100.0))
+            .justify_content(Justify::Start)
+            .padding_x(use_design().input_group().block_x),
     };
     InputGroupAddon {
         align,
@@ -338,7 +341,7 @@ impl IntoElement for InputGroup {
                     } else {
                         &mut below
                     };
-                    list.push(place(a, false, None).when(disabled, |a| a.opacity(0.5)).into_element());
+                    list.push(place(a, None).when(disabled, |a| a.opacity(0.5)).into_element());
                 }
                 return root.children(above).child(*content).children(below).into_element();
             }
@@ -364,13 +367,14 @@ impl IntoElement for InputGroup {
             ..
         } = control;
         let own = el.style_mut().padding;
+        let beside = use_design().input_group().control_beside;
         let field = el
             .when(disabled, |c| c.disabled(true))
             .when(one_line && inline_start && own.left == made_with.left, |c| {
-                c.padding_left(8.0)
+                c.padding_left(beside)
             })
             .when(one_line && inline_end && own.right == made_with.right, |c| {
-                c.padding_right(8.0)
+                c.padding_right(beside)
             })
             .when(one_line && block_start && own.bottom == made_with.bottom, |c| {
                 c.padding_bottom(12.0)
@@ -393,11 +397,7 @@ impl IntoElement for InputGroup {
                 InputGroupAlign::InlineEnd => &mut after,
                 InputGroupAlign::BlockEnd => &mut below,
             };
-            list.push(
-                place(a, one_line, Some(focus))
-                    .when(disabled, |a| a.opacity(0.5))
-                    .into_element(),
-            );
+            list.push(place(a, Some(focus)).when(disabled, |a| a.opacity(0.5)).into_element());
         }
         root.children(above)
             .children(before)
@@ -409,7 +409,7 @@ impl IntoElement for InputGroup {
 }
 
 /// An addon's spacing by its place and content; a click on it focuses the control.
-fn place(addon: InputGroupAddon, one_line: bool, focus: Option<FocusHandle>) -> Div {
+fn place(addon: InputGroupAddon, focus: Option<FocusHandle>) -> Div {
     let InputGroupAddon {
         align,
         mut el,
@@ -418,22 +418,20 @@ fn place(addon: InputGroupAddon, one_line: bool, focus: Option<FocusHandle>) -> 
     } = addon;
     let border_b = el.style_mut().border_widths.bottom > 0.0;
     let border_t = el.style_mut().border_widths.top > 0.0;
+    let parts = use_design().input_group();
     let pull = if has_button {
-        -7.2
+        parts.pull_button
     } else if has_kbd {
-        -5.6
+        parts.pull_kbd
     } else {
         0.0
     };
+    let block = parts.block_y;
     let el = match align {
         InputGroupAlign::InlineStart => el.margin_left(pull),
         InputGroupAlign::InlineEnd => el.margin_right(pull),
-        InputGroupAlign::BlockStart => el
-            .padding_top(if one_line { 10.0 } else { 12.0 })
-            .when(border_b, |e| e.padding_bottom(12.0)),
-        InputGroupAlign::BlockEnd => el
-            .padding_bottom(if one_line { 10.0 } else { 12.0 })
-            .when(border_t, |e| e.padding_top(12.0)),
+        InputGroupAlign::BlockStart => el.padding_top(block).when(border_b, |e| e.padding_bottom(block)),
+        InputGroupAlign::BlockEnd => el.padding_bottom(block).when(border_t, |e| e.padding_top(block)),
     };
     match focus {
         Some(focus) => el.on_click(move |_| focus.focus()),
@@ -454,11 +452,10 @@ pub enum InputGroupButtonSize {
 /// A small button for an addon (ghost, `xs` by default in shadcn).
 #[must_use]
 pub fn input_group_button(variant: ButtonVariant, size: InputGroupButtonSize) -> Div {
-    // `rounded-[calc(var(--radius)-5px)]`.
-    let small_radius = 5.0;
-    // Each size here pads the same with an icon as without
-    // (`has-[>svg]:px-2` over `px-2`): the box is taken before any child,
-    // so the default size's icon padding never applies.
+    let (th, parts) = (use_theme(), use_design().input_group());
+    let (xs, sm) = (parts.button_xs, parts.button_sm);
+    // The button's own box (its 1 px clear border included), each size's
+    // metrics over it; an icon child narrows nothing (no `data-icon`).
     let b = button(variant, ButtonSize::Default)
         .into_div()
         .named("input-group-button")
@@ -469,9 +466,17 @@ pub fn input_group_button(variant: ButtonVariant, size: InputGroupButtonSize) ->
         .gap(8.0)
         .align_items(Align::Center);
     match size {
-        InputGroupButtonSize::Xs => b.height(24.0).gap(4.0).padding_x(8.0).radius(small_radius),
-        InputGroupButtonSize::Sm => b.height(32.0).padding_x(10.0).gap(6.0).radius(8.0),
-        InputGroupButtonSize::IconXs => b.size(24.0).radius(small_radius).padding(0.0),
+        InputGroupButtonSize::Xs => b
+            .height(xs.height)
+            .gap(xs.gap)
+            .padding_x(xs.padding_x)
+            .radius(th.corner(xs.corner)),
+        InputGroupButtonSize::Sm => b
+            .height(sm.height)
+            .padding_x(sm.padding_x)
+            .gap(sm.gap)
+            .radius(th.corner(sm.corner)),
+        InputGroupButtonSize::IconXs => b.size(xs.height).radius(th.corner(xs.corner)).padding(0.0),
         InputGroupButtonSize::IconSm => b.size(32.0).padding(0.0),
     }
 }

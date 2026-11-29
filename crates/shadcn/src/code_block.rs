@@ -18,9 +18,10 @@ use gui::prelude::*;
 use gui::{Div, Icon, Signal, Track, component, div, icon, span, text};
 
 use crate::button::{ButtonSize, ButtonVariant, button};
+use crate::design::use_design;
 use crate::focus::StateLook;
 use crate::part::Part;
-use crate::theme::{Colors, theme};
+use crate::theme::{Colors, theme, use_theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum CodeBlockVariant {
@@ -56,6 +57,12 @@ impl CodeBlockProps {
     fn destructive(self) -> bool {
         self.variant == CodeBlockVariant::Destructive
     }
+
+    /// The style's inset of the header, code and footer from the box's edge.
+    fn inset(self) -> f32 {
+        let parts = use_design().code_block();
+        if self.sm() { parts.inset_small } else { parts.inset }
+    }
 }
 
 /// The box; its children are a header, the [`code_block_content`], and a
@@ -71,7 +78,7 @@ pub fn code_block(p: CodeBlockProps) -> Div {
         .width(pct(100.0))
         .min_width(0.0)
         .overflow(Overflow::Hidden)
-        .radius(10.0)
+        .radius(use_theme().corner(use_design().code_block().corner))
         .border(1.0);
     let d = if p.sm() {
         d.text_size(12.0).line_height(16.0)
@@ -100,8 +107,8 @@ pub fn code_block_header(p: CodeBlockProps) -> Div {
         .flex_shrink(0.0)
         .min_width(0.0)
         .gap(8.0)
-        .padding_x(if p.sm() { 10.0 } else { 12.0 })
-        .padding_top(if p.sm() { 10.0 } else { 12.0 })
+        .padding_x(p.inset())
+        .padding_top(p.inset())
         .text_color(if p.destructive() {
             t.destructive
         } else {
@@ -109,12 +116,13 @@ pub fn code_block_header(p: CodeBlockProps) -> Div {
         })
 }
 
-/// The file name or label, with an optional 14px icon before it.
+/// The file name or label, with an optional icon before it, the style's size.
 ///
 /// Vue's title is one truncated line: the icon an inline `align-middle` box
 /// with `me-1.5`, then the white space the template leaves before the text.
-/// The icon's top sits where `align-middle` puts it on Inter's line (measured
-/// in Chrome: 4.18px down a 20px line, 2.08px down a 16px one).
+/// The icon's middle sits where `align-middle` puts it on Inter's line (measured
+/// in Chrome for a 14px icon: its top 4.18px down a 20px line, 2.08px down a
+/// 16px one, so its middle 11.18px and 9.08px down).
 #[must_use]
 pub fn code_block_title(p: CodeBlockProps, leading: Option<Icon>, title: impl Into<String>) -> Div {
     let t = theme();
@@ -126,15 +134,22 @@ pub fn code_block_title(p: CodeBlockProps, leading: Option<Icon>, title: impl In
         .font_family(FontFamily::INTER)
         .font_weight(500)
         .text_color(if p.destructive() { t.destructive } else { t.foreground });
-    let (d, middle) = if p.sm() {
-        (d.text_size(12.0).line_height(16.0), 2.08)
+    let parts = use_design().code_block();
+    let (d, middle, glyph) = if p.sm() {
+        (d.text_size(12.0).line_height(16.0), 9.08, parts.title_glyph_small)
     } else {
-        (d.text_size(14.0).line_height(20.0), 4.18)
+        (d.text_size(14.0).line_height(20.0), 11.18, parts.title_glyph)
     };
     let title = title.into();
     match leading {
         Some(i) => d
-            .child(icon(i).size(14.0).flex_shrink(0.0).margin_end(6.0).margin_top(middle))
+            .child(
+                icon(i)
+                    .size(glyph)
+                    .flex_shrink(0.0)
+                    .margin_end(6.0)
+                    .margin_top(middle - glyph / 2.0),
+            )
             .child(
                 text(format!(" {title}"))
                     .truncate(true)
@@ -291,7 +306,7 @@ pub fn code_block_content(
     lines: impl IntoIterator<Item = CodeBlockLine>,
 ) -> Div {
     let t = theme();
-    let pad = if p.sm() { 10.0 } else { 12.0 };
+    let pad = p.inset();
     let top = match (p.header, p.sm()) {
         (true, true) => 6.0,
         (true, false) => 8.0,
@@ -427,8 +442,8 @@ pub fn code_block_footer(p: CodeBlockProps) -> Div {
         .flex_shrink(0.0)
         .min_width(0.0)
         .gap(8.0)
-        .padding_x(if p.sm() { 10.0 } else { 12.0 })
-        .padding_bottom(if p.sm() { 10.0 } else { 12.0 })
+        .padding_x(p.inset())
+        .padding_bottom(p.inset())
         .text_color(theme().muted_foreground)
 }
 

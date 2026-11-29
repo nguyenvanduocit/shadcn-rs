@@ -1,10 +1,11 @@
 //! Button (`ui/button`): a pressable control in six variants and eight sizes.
 
 use gui::prelude::*;
-use gui::{Color, Div, Element, div};
+use gui::{Div, Element, div};
 
+use crate::design::{DesignHandle, HoverOn, Size, use_design};
 use crate::focus::{StateLook, destructive_ring, focus_ring};
-use crate::theme::{Colors, theme};
+use crate::theme::{Colors, ThemeHandle, theme, use_theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ButtonVariant {
@@ -30,10 +31,15 @@ pub enum ButtonSize {
     IconLg,
 }
 
-/// A button box; add its label and icons with `.child`, its action with `.on_click`.
+/// A button box; add its label and icons with `.child`, its action with `.on_click`. Its metrics, corner,
+/// label text and the tones styles disagree on come from the style in scope ([`use_design`]).
 pub fn button(variant: ButtonVariant, size: ButtonSize) -> Button {
     let t = theme();
+    let (th, d) = (use_theme(), use_design());
+    let (step, square) = metric(size);
     let i = Interaction::new();
+    // `border border-transparent bg-clip-padding`: every variant keeps a 1 px border, only outline paints it,
+    // and the fill stays inside it. The same in every style.
     let base = div()
         .named("button")
         .interaction(i)
@@ -42,36 +48,34 @@ pub fn button(variant: ButtonVariant, size: ButtonSize) -> Button {
         .inline(true)
         .align_items(Align::Center)
         .justify_content(Justify::Center)
-        .gap(8.0)
         .nowrap(true)
-        .radius(8.0)
-        .text_size(14.0)
-        .line_height(20.0)
-        .font_weight(500)
         .flex_shrink(0.0)
-        .border_color(t.border)
+        .border(1.0)
+        .background_clip_padding(true)
         .focusable()
         .dim_disabled(i, 0.5);
     Button {
-        el: sized(styled(base, i, variant, &t), size),
+        el: sized(styled(base, i, variant, &t, th, d), size, th, d),
         interaction: i,
-        icon_padding_x: icon_padding_x(size),
-        has_icon: false,
+        // Upstream narrows on a marked icon in the text sizes only; a square size keeps its icon centred.
+        beside_icon: (!square).then(|| d.spacing().beside_icon.get(step)),
+        icon_start: false,
+        icon_end: false,
     }
 }
 
-/// A [`button`] being built: a box that knows whether an icon is among its
-/// children, for the sizes whose padding then narrows (shadcn's
-/// `has-[>svg]:px-*`). The icon is a direct child given as a
-/// [`gui::icon`] element, as `:has(> svg)` sees it.
+/// A [`button`] being built: a box that knows whether an icon leads or ends its label, for the text sizes whose
+/// padding on that side then narrows (`has-data-[icon=inline-start]:pl-*`). As upstream, an icon given with
+/// [`Button::child`] narrows nothing; [`Button::icon_start`] and [`Button::icon_end`] mark it.
 #[must_use]
 pub struct Button {
     el: Div,
     /// What the pointer and keyboard do to it, which its bindings read.
     interaction: Interaction,
-    /// The horizontal padding of the size when an icon is a child.
-    icon_padding_x: Option<f32>,
-    has_icon: bool,
+    /// The padding on the side of a marked icon; none in a square (icon-only) size.
+    beside_icon: Option<f32>,
+    icon_start: bool,
+    icon_end: bool,
 }
 
 impl Button {
@@ -82,11 +86,9 @@ impl Button {
         self.interaction
     }
 
-    /// Add a child; an icon child narrows the padding of the text sizes.
+    /// Add a child.
     pub fn child(mut self, child: impl IntoElement) -> Self {
-        let child = child.into_element();
-        self.has_icon |= matches!(child, Element::Icon(_));
-        self.el = self.el.child(child);
+        self.el = self.el.child(child.into_element());
         self
     }
 
@@ -95,13 +97,30 @@ impl Button {
         children.into_iter().fold(self, Self::child)
     }
 
-    /// The button's box, its padding decided by its children.
+    /// Add an icon before the label (`data-icon="inline-start"`): a text size's start padding narrows.
+    pub fn icon_start(mut self, icon: impl IntoElement) -> Self {
+        self.icon_start = true;
+        self.child(icon)
+    }
+
+    /// Add an icon after the label (`data-icon="inline-end"`): a text size's end padding narrows.
+    pub fn icon_end(mut self, icon: impl IntoElement) -> Self {
+        self.icon_end = true;
+        self.child(icon)
+    }
+
+    /// The button's box, its padding decided by its marked icons.
     #[must_use]
     pub fn into_div(self) -> Div {
-        match self.icon_padding_x {
-            Some(px) if self.has_icon => self.el.padding_x(px),
-            _ => self.el,
-        }
+        let Some(beside) = self.beside_icon else {
+            return self.el;
+        };
+        let el = if self.icon_start {
+            self.el.padding_left(beside)
+        } else {
+            self.el
+        };
+        if self.icon_end { el.padding_right(beside) } else { el }
     }
 }
 
@@ -203,57 +222,56 @@ impl From<Button> for Div {
     }
 }
 
-/// The horizontal padding a size takes when an icon is a child.
-fn icon_padding_x(size: ButtonSize) -> Option<f32> {
+/// The control size of `size`, and whether it is an icon-only square.
+const fn metric(size: ButtonSize) -> (Size, bool) {
     match size {
-        ButtonSize::Default => Some(12.0),
-        ButtonSize::Xs => Some(6.0),
-        ButtonSize::Sm => Some(10.0),
-        ButtonSize::Lg => Some(16.0),
-        ButtonSize::Icon | ButtonSize::IconXs | ButtonSize::IconSm | ButtonSize::IconLg => None,
+        ButtonSize::Default => (Size::Default, false),
+        ButtonSize::Xs => (Size::Xs, false),
+        ButtonSize::Sm => (Size::Sm, false),
+        ButtonSize::Lg => (Size::Lg, false),
+        ButtonSize::Icon => (Size::Default, true),
+        ButtonSize::IconXs => (Size::Xs, true),
+        ButtonSize::IconSm => (Size::Sm, true),
+        ButtonSize::IconLg => (Size::Lg, true),
     }
 }
 
-fn styled(d: Div, i: Interaction, variant: ButtonVariant, t: &Colors) -> Div {
+fn styled(d: Div, i: Interaction, variant: ButtonVariant, t: &Colors, th: ThemeHandle, design: DesignHandle) -> Div {
     let t = *t;
+    let colors = design.colors();
     // Hover reads the node's flag through a source: no tracker per binding.
     let d = match variant {
+        // `bg-primary hover:bg-primary/80`; styles whose default changes only on links leave it.
         ButtonVariant::Default => d
-            .background(i.hover(t.primary, t.primary.opacity(0.9)))
+            .background(match colors.default_hover {
+                HoverOn::All => i.hover(t.primary, t.primary.opacity(0.8)),
+                HoverOn::LinksOnly => i.hover(t.primary, t.primary),
+            })
             .text_color(t.primary_foreground),
+        // `bg-destructive/10 hover:bg-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30
+        // text-destructive`, the same in every style.
         ButtonVariant::Destructive => d
-            .background(i.hover(
-                if t.dark {
-                    t.destructive.opacity(0.6)
-                } else {
-                    t.destructive
-                },
-                t.destructive.opacity(0.9),
-            ))
-            .text_color(gui::Color::WHITE),
-        ButtonVariant::Outline => d
-            .border(1.0)
-            .when(t.dark, |d| d.border_color(t.input))
             .background(if t.dark {
-                i.hover(t.input.opacity(0.3), t.input.opacity(0.5))
+                i.hover(t.destructive.opacity(0.2), t.destructive.opacity(0.3))
             } else {
-                i.hover(t.background, t.accent)
+                i.hover(t.destructive.opacity(0.1), t.destructive.opacity(0.2))
             })
-            .shadow(Shadow {
-                x: 0.0,
-                y: 1.0,
-                blur: 2.0,
-                spread: 0.0,
-                color: Color::BLACK.opacity(0.05),
-            })
-            .text_color(i.hover(None, Some(t.accent_foreground))),
+            .text_color(t.destructive),
+        ButtonVariant::Outline => {
+            let fill = colors.outline;
+            d.border_color(if t.dark { t.input } else { t.border })
+                .background(i.hover(th.ink(fill.rest), th.ink(fill.hovered)))
+                .shadow(th.shadow(design.elevation().control))
+                .text_color(i.hover(None, Some(t.foreground)))
+        }
         ButtonVariant::Secondary => d
-            .background(i.hover(t.secondary, t.secondary.opacity(0.8)))
+            .background(i.hover(t.secondary, th.ink(colors.secondary_hover)))
             .text_color(t.secondary_foreground),
-        // No base colour: a ghost button takes its parent's, as shadcn's does.
+        // No base colour: a ghost button takes its parent's, as shadcn's does. `hover:bg-muted
+        // dark:hover:bg-muted/50 hover:text-foreground`, the same in every style.
         ButtonVariant::Ghost => d
-            .background(i.hover(None, Some(if t.dark { t.accent.opacity(0.5) } else { t.accent })))
-            .text_color(i.hover(None, Some(t.accent_foreground))),
+            .background(i.hover(None, Some(if t.dark { t.muted.opacity(0.5) } else { t.muted })))
+            .text_color(i.hover(None, Some(t.foreground))),
         ButtonVariant::Link => d
             .text_color(t.primary)
             .underline_offset(4.0)
@@ -267,22 +285,23 @@ fn styled(d: Div, i: Interaction, variant: ButtonVariant, t: &Colors) -> Div {
     d.ring_while(move || i.focus_visible(), &ring)
 }
 
-fn sized(d: Div, size: ButtonSize) -> Div {
-    match size {
-        ButtonSize::Default => d.height(36.0).padding_x(16.0).padding_y(8.0),
-        ButtonSize::Xs => d
-            .height(24.0)
-            .gap(4.0)
-            .padding_x(8.0)
-            .text_size(12.0)
-            .line_height(16.0)
-            .icon_size(12.0),
-        ButtonSize::Sm => d.height(32.0).gap(6.0).padding_x(12.0),
-        ButtonSize::Lg => d.height(40.0).padding_x(24.0),
-        ButtonSize::Icon => d.size(36.0),
-        ButtonSize::IconXs => d.size(24.0).icon_size(12.0),
-        ButtonSize::IconSm => d.size(32.0),
-        ButtonSize::IconLg => d.size(40.0),
+/// The style's height, padding, gap, corner, label text and icon size for `size`.
+fn sized(d: Div, size: ButtonSize, th: ThemeHandle, design: DesignHandle) -> Div {
+    let (step, square) = metric(size);
+    let spacing = design.spacing();
+    let text = th.text(design.text().control.get(step));
+    let d = d
+        .radius(th.corner(design.corners().control.get(step)))
+        .gap(spacing.gap.get(step))
+        .text_size(text.size)
+        .line_height(text.line_height)
+        .font_weight(text.weight)
+        .icon_size(spacing.glyph.get(step));
+    let height = design.size().get(step);
+    if square {
+        d.size(height)
+    } else {
+        d.height(height).padding_x(spacing.control_x.get(step))
     }
 }
 
@@ -291,6 +310,7 @@ mod tests {
     use gui::{Icon, icon};
 
     use super::*;
+    use crate::design::VEGA;
 
     fn padding_x(b: Button) -> (f32, f32) {
         let mut d = b.into_div();
@@ -299,25 +319,94 @@ mod tests {
     }
 
     #[test]
-    fn an_icon_child_narrows_the_padding_of_a_text_size() {
+    fn a_marked_icon_narrows_the_padding_on_its_side() {
         let label = |size| button(ButtonVariant::Default, size).child("Save");
-        let with_icon = |size| label(size).child(icon(Icon::Check));
-        for (size, base, narrow) in [
-            (ButtonSize::Default, 16.0, 12.0),
-            (ButtonSize::Xs, 8.0, 6.0),
-            (ButtonSize::Sm, 12.0, 10.0),
-            (ButtonSize::Lg, 24.0, 16.0),
+        for (size, step) in [
+            (ButtonSize::Default, Size::Default),
+            (ButtonSize::Xs, Size::Xs),
+            (ButtonSize::Sm, Size::Sm),
+            (ButtonSize::Lg, Size::Lg),
         ] {
+            let (base, narrow) = (VEGA.spacing.control_x.get(step), VEGA.spacing.beside_icon.get(step));
             assert_eq!(padding_x(label(size)), (base, base), "{size:?}");
-            assert_eq!(padding_x(with_icon(size)), (narrow, narrow), "{size:?}");
+            // An icon given as a child narrows nothing, as upstream's `data-icon` alone does.
+            assert_eq!(
+                padding_x(label(size).child(icon(Icon::Check))),
+                (base, base),
+                "{size:?}"
+            );
+            assert_eq!(
+                padding_x(label(size).icon_start(icon(Icon::Check))),
+                (narrow, base),
+                "{size:?}"
+            );
+            assert_eq!(
+                padding_x(label(size).icon_end(icon(Icon::Check))),
+                (base, narrow),
+                "{size:?}"
+            );
         }
-        // Over a padding written after the icon, as `:has(> svg)` was.
-        let late = with_icon(ButtonSize::Default).padding_x(0.0);
-        assert_eq!(padding_x(late), (12.0, 12.0));
+        // Over a padding written after the icon, as `:has()` was.
+        let late = label(ButtonSize::Default).icon_start(icon(Icon::Check)).padding_x(0.0);
+        assert_eq!(padding_x(late), (8.0, 0.0));
         // An icon size keeps its square.
         assert_eq!(
             padding_x(button(ButtonVariant::Ghost, ButtonSize::Icon).child(icon(Icon::Check))),
             (0.0, 0.0)
         );
+    }
+
+    #[test]
+    fn a_marked_icon_stays_centred_in_a_square_size() {
+        // Upstream's `has-data-[icon=inline-*]:p*-*` is written on the text sizes only; `size-icon-*` keeps
+        // its square with the icon in the middle, marked or not.
+        for size in [
+            ButtonSize::Icon,
+            ButtonSize::IconXs,
+            ButtonSize::IconSm,
+            ButtonSize::IconLg,
+        ] {
+            for side in ["start", "end"] {
+                let mut s = gui::app::Scenario::measuring(
+                    move || {
+                        let b = button(ButtonVariant::Outline, size);
+                        let b = if side == "start" {
+                            b.icon_start(icon(Icon::Check))
+                        } else {
+                            b.icon_end(icon(Icon::Check))
+                        };
+                        div().padding(10.0).child(b).into_element()
+                    },
+                    200,
+                    200,
+                    1.0,
+                )
+                .expect("a scenario");
+                s.settle().expect("settled");
+                let boxes: Vec<_> = s
+                    .last()
+                    .nodes
+                    .iter()
+                    .map(|n| (n.name, n.bounds(gui::inspect::OUTSIDE)))
+                    .collect();
+                let square = boxes
+                    .iter()
+                    .find(|(name, _)| *name == Some("button"))
+                    .map(|&(_, b)| b)
+                    .expect("the button");
+                // The icon: the one box strictly inside the button.
+                let glyph = boxes
+                    .iter()
+                    .map(|&(_, b)| b)
+                    .find(|g| g.width < square.width && g.x > square.x && g.y > square.y)
+                    .expect("the icon");
+                assert_eq!(square.width, square.height, "{size:?} {side}: a square");
+                let (left, right) = (glyph.x - square.x, square.right() - glyph.right());
+                assert!(
+                    (left - right).abs() < 0.01,
+                    "{size:?} {side}: the icon is centred ({left} left, {right} right)"
+                );
+            }
+        }
     }
 }

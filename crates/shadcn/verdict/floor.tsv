@@ -3,4 +3,4 @@
 # run below it and says when a run is above it; raising the line is part of the change that raised the score.
 # A style that is not judged yet (its Design const is not built) has no line.
 # style	score
-vega	64
+vega	85

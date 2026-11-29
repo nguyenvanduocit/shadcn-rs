@@ -40,9 +40,11 @@ pub fn button_group_separator(orientation: Orientation) -> Div {
         .background(t.input)
         .margin(0.0)
         .align_self(Align::Stretch);
+    // `data-vertical:my-px data-horizontal:mx-px`: it ends where the buttons' fill does, inside their
+    // transparent border.
     match orientation {
-        Orientation::Vertical => d.height(Length::Auto),
-        Orientation::Horizontal => d,
+        Orientation::Vertical => d.height(Length::Auto).margin_y(1.0),
+        Orientation::Horizontal => d.margin_x(1.0),
     }
 }
 

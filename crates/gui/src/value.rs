@@ -592,6 +592,7 @@ pub enum Field {
     OverlayBorder,
     Backdrop,
     HitSlop,
+    BackgroundClip,
 }
 
 impl Field {
@@ -701,6 +702,7 @@ impl Field {
             Self::OverlayBorder => 1 << 100,
             Self::Backdrop => 1 << 101,
             Self::HitSlop => 1 << 102,
+            Self::BackgroundClip => 1 << 103,
         }
     }
 }
@@ -1228,6 +1230,7 @@ mod tests {
         OverlayBorder,
         Backdrop,
         HitSlop,
+        BackgroundClip,
     );
 
     #[test]

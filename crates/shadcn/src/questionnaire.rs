@@ -1230,7 +1230,9 @@ pub fn questionnaire_actions() -> Div {
         .grid_columns(vec![gui::Track::Fr(1.0), gui::Track::Auto, gui::Track::Auto])
         .align_items(Align::Center)
         .width(pct(100.0))
-        .min_height(36.0)
+        // The base's `min-h-11` is a utility: it wins over the style's `sm:min-h-9`, which sits in the
+        // components layer (Chrome measures the row 44 tall in every style).
+        .min_height(44.0)
         .gap(8.0)
 }
 

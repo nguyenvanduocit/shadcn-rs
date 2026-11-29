@@ -2524,14 +2524,22 @@ fn record_box(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSystem) 
             ring.color,
         );
     }
+    // Where the whole background shows, its colour and its image alike: the
+    // border box, or inside the border along its inner corners
+    // (`bg-clip-padding`).
+    let clip = if decoration.background_clip_padding {
+        border_inner(b, radius, *border).unwrap_or((b, radius))
+    } else {
+        (b, radius)
+    };
     // A background clipped to the text is painted with the text.
     if let Some(bg) = background.filter(|c| !c.is_transparent())
         && effects::text_background(node).is_none()
     {
-        fill(target, b, radius, k, bg);
+        fill(target, clip.0, clip.1, k, bg);
     }
     if let Some(img) = effects::box_background(node) {
-        effects::record_background(target, node, img, text);
+        effects::record_background(target, node, img, clip, text);
     }
     if let Some(color) = border_color.filter(|c| !c.is_transparent()) {
         border_band(target, b, radius, *border, k, color);

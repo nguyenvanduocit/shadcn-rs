@@ -21,12 +21,13 @@ pub struct Parts {
     pub check: CheckParts,
     /// The close button of dialog and sheet.
     pub close: CloseParts,
-    pub code_block: Corner,
+    pub code_block: CodeBlockParts,
     pub command: CommandParts,
     pub dialog: DialogParts,
     pub drawer: DrawerParts,
     pub empty: EmptyParts,
     pub hover_card: OverlayParts,
+    pub input_group: InputGroupParts,
     /// The `Item` component.
     pub item: Corner,
     pub kbd: KbdParts,
@@ -110,6 +111,8 @@ pub enum Footer {
 pub struct CardParts {
     pub corner: Corner,
     pub title: TextRole,
+    /// Between the header's title and description (`cn-card-header`'s `gap-*`).
+    pub header_gap: f32,
     pub footer: Footer,
 }
 
@@ -175,6 +178,51 @@ pub struct EmptyParts {
 pub struct OverlayParts {
     pub corner: Corner,
     pub width: f32,
+}
+
+/// A control's box at one size: height, inline padding, gap and corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ControlBox {
+    pub height: f32,
+    pub padding_x: f32,
+    pub gap: f32,
+    pub corner: Corner,
+}
+
+/// Input group: its addon button by size (`cn-input-group-button-size-*` over the button's own).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InputGroupParts {
+    /// `size="xs"`; `icon-xs` is a square of its height, with its corner.
+    pub button_xs: ControlBox,
+    /// `size="sm"`.
+    pub button_sm: ControlBox,
+    /// A block addon's inline padding (`cn-input-group-addon-align-block-*`'s `px-*`).
+    pub block_x: f32,
+    /// A block addon's padding away from the control, and toward it past a border (`pb-*`/`pt-*`, `[.border-t]:pt-*`).
+    pub block_y: f32,
+    /// The block padding of a textarea control (`cn-input-group-textarea`'s `py-*`).
+    pub textarea_y: f32,
+    /// An inline addon's padding on its outer side (`cn-input-group-addon-align-inline-*`'s `pl-*`/`pr-*`).
+    pub inline_x: f32,
+    /// An inline addon's outer margin when it holds a button (`has-[>button]:-ml-1`), and a kbd.
+    pub pull_button: f32,
+    pub pull_kbd: f32,
+    /// A one-line control's padding on the side of an inline addon (`[&>input]:pl-1.5`).
+    pub control_beside: f32,
+}
+
+/// Code block: its corner, and the inset of its header, code and footer from its edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CodeBlockParts {
+    pub corner: Corner,
+    /// `px-4 py-4`, the header's `px-4 pt-4` and the footer's `px-4 pb-4`.
+    pub inset: f32,
+    /// The same at `size="sm"`.
+    pub inset_small: f32,
+    /// The title's icon (`cn-code-block-title`'s svg size).
+    pub title_glyph: f32,
+    /// The same at `size="sm"`.
+    pub title_glyph_small: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -7,11 +7,11 @@ use gui::Color;
 
 use super::{
     AccordionFrame, AccordionParts, AlertKind, AlertParts, Backdrop, BadgeKind, BadgeParts, BySize, CardParts,
-    CheckParts, CloseParts, ColorUse, CommandParts, Corner, Corners, Density, Design, DialogParts, DrawerFrame,
-    DrawerParts, Elevation, EmptyParts, Field, FieldKind, FieldTransition, Focus, Footer, HoverOn, KbdParts, Leading,
-    Level, MenuDensity, MenuFrame, MenuParts, MenubarParts, Motion, OtpParts, OtpSlots, OverlayParts, Pad, Parts,
-    SelectPadding, SelectParts, SidebarParts, SliderParts, Spacing, SwitchParts, TableDensity, TableParts, TabsParts,
-    TextRole, TextRoles, TextSize, TooltipParts,
+    CheckParts, CloseParts, CodeBlockParts, ColorUse, CommandParts, ControlBox, Corner, Corners, Density, Design,
+    DialogParts, DrawerFrame, DrawerParts, Elevation, EmptyParts, Field, FieldKind, FieldTransition, Focus, Footer,
+    HoverOn, InputGroupParts, KbdParts, Leading, Level, MenuDensity, MenuFrame, MenuParts, MenubarParts, Motion,
+    OtpParts, OtpSlots, OverlayParts, Pad, Parts, SelectPadding, SelectParts, SidebarParts, SliderParts, Spacing,
+    SwitchParts, TableDensity, TableParts, TabsParts, TextRole, TextRoles, TextSize, TooltipParts,
 };
 use crate::theme::ColorRole::{Border, Foreground, Input, Muted, Secondary};
 use crate::theme::RadiusStep::{Lg, Md, Sm, Xl, Xl2, Xl4};
@@ -239,7 +239,10 @@ pub const VEGA: Design = Design {
         calendar: 12.0,
         card: CardParts {
             corner: Corner::Step(Xl),
+            // `cn-card-title`: `text-base leading-normal font-medium`.
             title: TextRole::step(TextStep::Base, MEDIUM),
+            // `cn-card-header`: `gap-1`.
+            header_gap: 4.0,
             footer: Footer::Plain,
         },
         chart_tooltip: Corner::Step(Lg),
@@ -253,7 +256,15 @@ pub const VEGA: Design = Design {
             sheet: 16.0,
             filled: false,
         },
-        code_block: Corner::Step(Lg),
+        // `cn-code-block-content`: `px-4 py-4`, `size=sm`: `px-3 py-3`.
+        code_block: CodeBlockParts {
+            corner: Corner::Step(Lg),
+            inset: 16.0,
+            inset_small: 12.0,
+            // `cn-code-block-title`: svg `size-4`, `size=sm`: `size-3.5`.
+            title_glyph: 16.0,
+            title_glyph_small: 14.0,
+        },
         command: CommandParts {
             item: Corner::Step(Sm),
             item_in_dialog: Corner::Step(Lg),
@@ -277,6 +288,33 @@ pub const VEGA: Design = Design {
         hover_card: OverlayParts {
             corner: Corner::Step(Lg),
             width: 256.0,
+        },
+        // `cn-input-group-button-size-xs`: `h-6 gap-1 rounded-[calc(var(--radius)-5px)] px-1.5`. Vega writes no
+        // `size-sm`: the button's own default size (`h-9 px-2.5 rounded-md`), at `cn-input-group-button`'s `gap-2`.
+        input_group: InputGroupParts {
+            button_xs: ControlBox {
+                height: 24.0,
+                padding_x: 6.0,
+                gap: 4.0,
+                corner: Corner::Plus(Lg, -5.0),
+            },
+            button_sm: ControlBox {
+                height: 36.0,
+                padding_x: 10.0,
+                gap: 8.0,
+                corner: Corner::Step(Md),
+            },
+            // `cn-input-group-addon-align-block-end`: `px-2.5 pb-2 [.border-t]:pt-2` (block-start alike).
+            block_x: 10.0,
+            block_y: 8.0,
+            // `cn-input-group-textarea`: `py-2`.
+            textarea_y: 8.0,
+            // `cn-input-group-addon-align-inline-start`: `pl-2 has-[>button]:-ml-1 has-[>kbd]:ml-[-0.15rem]`;
+            // `cn-input-group`: `has-[>[data-align=inline-start]]:[&>input]:pl-1.5`.
+            inline_x: 8.0,
+            pull_button: -4.0,
+            pull_kbd: -2.4,
+            control_beside: 6.0,
         },
         item: Corner::Step(Md),
         kbd: KbdParts {

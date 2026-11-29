@@ -305,6 +305,11 @@ fn corner_inside(u: f32, v: f32, k: f32) -> bool {
 /// `::before` and `::after`, as typed values.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Decoration {
+    /// The background fills the padding box, inside the border, with the
+    /// border's inner corners (`bg-clip-padding`): a transparent border shows
+    /// what lies behind, so a filled control's ink is its border's width
+    /// smaller on each side than its box.
+    pub background_clip_padding: bool,
     pub edge_bar: Option<EdgeBar>,
     pub inset: Option<InsetLayer>,
     pub overlay: Option<OverlayBorder>,

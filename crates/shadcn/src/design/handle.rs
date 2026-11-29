@@ -7,10 +7,10 @@ use std::rc::Rc;
 use gui::{ComponentElement, Computed, IntoElement, Signal, Slot, component, detached, provide, use_context};
 
 use super::{
-    AccordionParts, AlertParts, BadgeParts, BySize, CardParts, CheckParts, CloseParts, ColorUse, CommandParts, Corner,
-    Corners, Density, Design, DialogParts, DrawerParts, Elevation, EmptyParts, Field, Focus, KbdParts, MenuParts,
-    MenubarParts, Motion, OtpParts, OverlayParts, SelectParts, SidebarParts, SliderParts, Spacing, SwitchParts,
-    TableParts, TabsParts, TextRoles, TooltipParts, VEGA,
+    AccordionParts, AlertParts, BadgeParts, BySize, CardParts, CheckParts, CloseParts, CodeBlockParts, ColorUse,
+    CommandParts, Corner, Corners, Density, Design, DialogParts, DrawerParts, Elevation, EmptyParts, Field, Focus,
+    InputGroupParts, KbdParts, MenuParts, MenubarParts, Motion, OtpParts, OverlayParts, SelectParts, SidebarParts,
+    SliderParts, Spacing, SwitchParts, TableParts, TabsParts, TextRoles, TooltipParts, VEGA,
 };
 use crate::theme::handle::{Edit, Override, Whole};
 
@@ -69,12 +69,13 @@ groups! {
     chart_tooltip: Corner = parts.chart_tooltip;
     check: CheckParts = parts.check;
     close: CloseParts = parts.close;
-    code_block: Corner = parts.code_block;
+    code_block: CodeBlockParts = parts.code_block;
     command: CommandParts = parts.command;
     dialog: DialogParts = parts.dialog;
     drawer: DrawerParts = parts.drawer;
     empty: EmptyParts = parts.empty;
     hover_card: OverlayParts = parts.hover_card;
+    input_group: InputGroupParts = parts.input_group;
     item: Corner = parts.item;
     kbd: KbdParts = parts.kbd;
     menu: MenuParts = parts.menu;

@@ -4,7 +4,8 @@
 use gui::prelude::*;
 use gui::{Div, Icon, Span, Text, div, icon, span, text};
 
-use crate::theme::theme;
+use crate::design::use_design;
+use crate::theme::{theme, use_theme};
 
 /// The centred column. `md:p-12` applies: a native window is a desktop
 /// viewport, past Tailwind's `md` breakpoint. Add `.border(1.0)` for the outline
@@ -12,18 +13,21 @@ use crate::theme::theme;
 #[must_use]
 pub fn empty() -> Div {
     let t = theme();
+    let d = use_design();
+    // `flex w-full min-w-0 flex-1`; `cn-empty`'s `gap-4` is every style's.
     div()
         .named("empty")
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
+        .width(pct(100.0))
         .min_width(0.0)
         .flex(Flex::grow(1.0))
         .align_items(Align::Center)
         .justify_content(Justify::Center)
-        .gap(24.0)
-        .radius(10.0)
+        .gap(16.0)
+        .radius(use_theme().corner(d.empty().corner))
         .border_color(t.border)
-        .padding(48.0)
+        .padding(d.density().empty)
         .text_wrap(WrapStyle::Balance)
         .text_align(TextAlign::Center)
 }

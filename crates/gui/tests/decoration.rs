@@ -158,6 +158,35 @@ fn an_edge_bar_covers_its_side_over_the_border() {
 }
 
 #[test]
+fn a_background_clipped_to_the_padding_box_leaves_a_clear_border() {
+    // `border border-transparent bg-clip-padding`: the fill stops at the
+    // border's inner edge, and what lies behind shows through the border.
+    let boxed = |clip: bool| {
+        paint(
+            div()
+                .width(60.0)
+                .height(30.0)
+                .border(2.0)
+                .background(BLUE)
+                .background_clip_padding(clip),
+            60,
+            30,
+        )
+    };
+    let (clipped, whole) = (boxed(true), boxed(false));
+    for (x, y) in [(0, 15), (1, 15), (30, 0), (59, 15), (30, 29)] {
+        assert_eq!(clipped(x, y), WHITE, "the border at ({x}, {y}) is clear");
+        assert_eq!(
+            whole(x, y),
+            [0, 0, 255],
+            "unclipped, the fill runs under it at ({x}, {y})"
+        );
+    }
+    assert_eq!(clipped(2, 15), [0, 0, 255], "the fill starts inside the border");
+    assert_eq!(clipped(30, 15), [0, 0, 255]);
+}
+
+#[test]
 fn an_inset_layer_paints_inside_behind_the_content() {
     let at = paint(
         div()
@@ -480,6 +509,94 @@ fn an_overlay_coming_and_going_records_as_a_cold_frame_does() {
 }
 
 #[test]
+fn a_padding_clip_bounds_a_gradient_tile_that_runs_past_the_padding_edge() {
+    // `background-clip` is the whole background's: a tile placed 8 px out
+    // over the border is cut at the padding edge as the colour fill is.
+    let tile = |clip: bool| {
+        let mut img = gui::style::BackgroundImage::from(gui::style::LinearGradient {
+            angle: 90.0,
+            stops: [
+                gui::style::Stop {
+                    at: gui::style::Calc::px(0.0),
+                    color: gui::style::StopColor::Color(Color::BLACK),
+                },
+                gui::style::Stop {
+                    at: gui::style::Calc::px(64.0),
+                    color: gui::style::StopColor::Color(Color::BLACK),
+                },
+            ]
+            .into(),
+        });
+        img.position = [gui::style::Calc::px(-8.0); 2];
+        img.size = [gui::style::Calc::px(64.0); 2];
+        paint(
+            div()
+                .size(64.0)
+                .border(8.0)
+                .background_image(img)
+                .background_clip_padding(clip),
+            64,
+            64,
+        )
+    };
+    let (clipped, whole) = (tile(true), tile(false));
+    assert_eq!(clipped(32, 32), BLACK);
+    for (x, y) in [(2, 32), (32, 2), (7, 7)] {
+        assert_eq!(clipped(x, y), WHITE, "the border at ({x}, {y}) is clear");
+        assert_eq!(whole(x, y), BLACK, "unclipped, the tile runs under it at ({x}, {y})");
+    }
+    assert_eq!(clipped(8, 8), BLACK, "the tile starts inside the border");
+}
+
+#[test]
+#[ignore = "S9A r2 item 1: Corners holds one radius per corner; the inner corner of unequal borders is elliptical (CSS Backgrounds 3 corner shaping) — architect question"]
+fn unequal_borders_inset_each_corner_axis_on_its_own() {
+    // Radius 24, top 20 and left 2: the inner top-left corner is rx 22, ry 4.
+    let at = paint(
+        div()
+            .size(64.0)
+            .radius(24.0)
+            .border_top(20.0)
+            .border_left(2.0)
+            .background(Color::BLACK)
+            .background_clip_padding(true),
+        64,
+        64,
+    );
+    assert_eq!(at(5, 20), WHITE, "outside the 22×4 inner corner");
+    assert_eq!(at(30, 30), BLACK);
+}
+
+#[test]
+fn a_background_clip_coming_and_going_records_as_a_cold_frame_does() {
+    // Failure classes 6 and 9: the clip set as a value and then by a binding,
+    // and switched after mount; every frame matches a cold rebuild.
+    let on = Signal::new(false);
+    let mut s = Scenario::measuring(
+        move || {
+            div()
+                .size(60.0)
+                .border(4.0)
+                .radius(12.0)
+                .background(BLUE)
+                .background_clip_padding(true)
+                .background_clip_padding(move || on.get())
+                .into_element()
+        },
+        100,
+        100,
+        1.0,
+    )
+    .expect("a scenario");
+    s.check_cold(true);
+    s.frame("whole box").expect("a frame");
+    for (i, v) in [true, false, true].into_iter().enumerate() {
+        s.act("toggle", || on.set(v));
+        s.frame(&format!("toggle {i}")).expect("a frame");
+    }
+}
+
+#[test]
 fn writing_shape_and_decoration_allocates_nothing() {
     let hovered = Signal::new(false);
     let shadow = |y: f32| Shadow {
@@ -524,7 +641,8 @@ fn writing_shape_and_decoration_allocates_nothing() {
             })
         })
         .backdrop(move || Some(Backdrop::blur(if hovered.get() { 40.0 } else { 8.0 })))
-        .hit_slop(move || Edges::all(if hovered.get() { 8.0 } else { 0.0 }));
+        .hit_slop(move || Edges::all(if hovered.get() { 8.0 } else { 0.0 }))
+        .background_clip_padding(move || hovered.get());
     let (style, bindings) = node.style_and_bindings();
     let base: Style = style.clone();
     let bindings = bindings.expect("an element keeps its bindings");

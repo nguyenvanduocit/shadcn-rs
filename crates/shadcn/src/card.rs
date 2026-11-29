@@ -4,7 +4,8 @@
 use gui::prelude::*;
 use gui::{Color, Div, IntoElement, Track, div, text};
 
-use crate::theme::theme;
+use crate::design::use_design;
+use crate::theme::{theme, use_theme};
 
 #[must_use]
 pub fn card() -> Div {
@@ -48,16 +49,18 @@ pub fn card_header() -> Div {
         .grid_auto_rows(Track::MinContent)
         .grid_columns(vec![Track::Fr(1.0), Track::Auto])
         .align_items(Align::Start)
-        .gap(6.0)
+        .gap(use_design().card().header_gap)
         .padding_x(24.0)
 }
 
 #[must_use]
 pub fn card_title(title: impl Into<String>) -> impl IntoElement {
+    let role = use_theme().text(use_design().card().title);
     text(title)
         .named("card-title")
-        .line_height(LineHeight::Relative(1.0))
-        .font_weight(600)
+        .text_size(role.size)
+        .line_height(role.line_height)
+        .font_weight(role.weight)
         .grid_column_start(1)
 }
 

@@ -7,6 +7,7 @@ use gui::style::Calc;
 use gui::{Div, div};
 use primitives::progress::{DEFAULT_MAX, Progress, ProgressText};
 
+use crate::design::use_design;
 use crate::theme::theme;
 
 /// A bar filled to `value` percent (0–100; reka's `modelValue`); a value
@@ -23,7 +24,7 @@ pub fn progress(value: f32) -> Div {
         .named("progress")
         .background(t.primary.opacity(0.2))
         .position(Position::Relative)
-        .height(8.0)
+        .height(use_design().progress())
         .width(pct(100.0))
         .overflow(Overflow::Hidden)
         .radius(9999.0)

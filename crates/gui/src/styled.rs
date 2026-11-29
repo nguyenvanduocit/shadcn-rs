@@ -191,6 +191,9 @@ pub trait Styled: Sized {
         /// A gradient tile over the background; a [`crate::style::LinearGradient`]
         /// covers the whole box.
         background_image: Option<BackgroundImage> [BackgroundImage] => |s, v| s.effects.background_image = v;
+        /// The background fills the padding box, inside the border
+        /// (`bg-clip-padding`), not the border box.
+        background_clip_padding: bool [BackgroundClip] => |s, v| s.decoration.background_clip_padding = v;
         /// Border widths in pixels: one for every side, or [`Edges`].
         border: Edges<f32> [BorderTop, BorderRight, BorderBottom, BorderLeft] => |s, v| s.border_widths = v;
         border_top: f32 [BorderTop] => |s, v| s.border_widths.top = v;

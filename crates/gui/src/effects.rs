@@ -9,7 +9,9 @@ use crate::convert::f32_to_i32;
 use crate::geometry::Bounds;
 use crate::layout::FrameNode;
 use crate::scene::{Gradient, Item, PixelRect};
-use crate::style::{Axis, BackgroundClip, BackgroundImage, Direction, LinearGradient, MaskImage, ResolvedText};
+use crate::style::{
+    Axis, BackgroundClip, BackgroundImage, Corners, Direction, LinearGradient, MaskImage, ResolvedText,
+};
 use crate::text::{Paragraph, Target, TextSystem};
 
 /// The effects' reader of laid-out geometry ([`crate::layout::Sight`]).
@@ -82,11 +84,14 @@ pub(crate) fn text_background(node: &FrameNode) -> Option<&BackgroundImage> {
     (img.clip == BackgroundClip::Text).then_some(img)
 }
 
-/// Record `img` over `node`'s border box, inside its rounded corners.
+/// Record `img` over `node`, inside `clip`: the box and corners the whole
+/// background shows in (the border box, or the padding box under
+/// `bg-clip-padding`), as the colour fill is.
 pub(crate) fn record_background(
     target: &mut Target<'_>,
     node: &FrameNode,
     img: &BackgroundImage,
+    clip: (Bounds, Corners),
     text: &mut TextSystem,
 ) {
     let ch = ch(text, &node.look.text);
@@ -94,10 +99,10 @@ pub(crate) fn record_background(
     let Some(gradient) = gradient(&img.gradient, tile, node.look.text.color, ch) else {
         return;
     };
-    let b = target.snapped(node.bounds(SIGHT));
+    let (at, radius) = clip;
     target.items.push(Item::Gradient {
-        bounds: b.intersect(&tile),
-        radius: node.look.shape.used(b.width, b.height),
+        bounds: at.intersect(&tile),
+        radius,
         gradient,
     });
 }

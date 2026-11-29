@@ -292,7 +292,10 @@ mod tests {
     }
 
     #[test]
-    fn an_icon_given_after_the_part_narrows_its_padding() {
+    fn an_icon_given_after_the_part_keeps_the_styles_padding() {
+        // Every button keeps a 1px clear border; an icon child narrows nothing (upstream narrows on
+        // `data-icon` alone, which these parts do not set).
+        let pad = 1.0 + crate::design::VEGA.spacing.control_x.default;
         let action = |with_icon: bool| {
             inset("alert-dialog-action", move || {
                 alert_dialog_action(|()| {})
@@ -301,15 +304,14 @@ mod tests {
                     .into_element()
             })
         };
-        assert_eq!(action(false), 16.0);
-        assert_eq!(action(true), 12.0);
-        // The outline's 1px border, then the padding.
+        assert_eq!(action(false), pad);
+        assert_eq!(action(true), pad);
         let cancel = inset("alert-dialog-cancel", || {
             alert_dialog_cancel()
                 .child(icon(Icon::X))
                 .child("Cancel")
                 .into_element()
         });
-        assert_eq!(cancel, 13.0);
+        assert_eq!(cancel, pad);
     }
 }
