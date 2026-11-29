@@ -1,0 +1,731 @@
+//! The identity referee (D039): seeded structural edits through a window,
+//! judged frame by frame, and the holes the architect's ruling names
+//! (H1–H4) probed one by one.
+
+use std::cell::RefCell;
+use std::panic::AssertUnwindSafe;
+use std::rc::Rc;
+use std::time::Duration;
+
+use super::Referee;
+use crate::element::{IntoElement, Positioning, deferred, div, text};
+use crate::geometry::NodeId;
+use crate::layout::{Frame, LayoutTree, UiState};
+use crate::motion::Motion;
+use crate::reactive::{Scope, Signal};
+use crate::style::Display;
+use crate::styled::Styled;
+use crate::testing::Rng;
+use crate::text::TextSystem;
+use crate::{Animation, Element};
+
+/// One declared node of the generator's tree.
+#[derive(Clone, Debug)]
+struct M {
+    /// Its number, for a binding that panics on it.
+    n: u32,
+    key: Option<u64>,
+    text: bool,
+    hidden: bool,
+    /// Declared in a layer of its own (`deferred`).
+    layer: bool,
+    /// Made by instance `scopes[i]`.
+    inst: Option<usize>,
+    /// Leaves with an exit animation.
+    exit: bool,
+    kids: Vec<M>,
+}
+
+impl M {
+    fn leaf(n: u32, key: Option<u64>, text: bool) -> Self {
+        Self {
+            n,
+            key,
+            text,
+            hidden: false,
+            layer: false,
+            inst: None,
+            exit: false,
+            kids: Vec::new(),
+        }
+    }
+
+    /// Every node's place, root first: the indices down to it.
+    fn places(&self, at: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+        out.push(at.clone());
+        for (i, k) in self.kids.iter().enumerate() {
+            at.push(i);
+            k.places(at, out);
+            at.pop();
+        }
+    }
+
+    fn at(&mut self, place: &[usize]) -> Option<&mut Self> {
+        match place.split_first() {
+            None => Some(self),
+            Some((i, rest)) => self.kids.get_mut(*i)?.at(rest),
+        }
+    }
+
+    /// The node numbered `n`, if it is declared.
+    fn numbered(&mut self, n: u32) -> Option<&mut Self> {
+        if self.n == n {
+            return Some(self);
+        }
+        self.kids.iter_mut().find_map(|k| k.numbered(n))
+    }
+}
+
+/// What the generator carries between steps.
+#[derive(Default)]
+struct Pool {
+    /// Nodes removed, each with the number of the parent it was removed
+    /// from: declared again with their own keys and numbers (D046 §2), so
+    /// the referee's C (removed is new) is exercised.
+    removed: Vec<(u32, M)>,
+    /// The rest of a composite edit, a step each, in order (D046 §2).
+    script: std::collections::VecDeque<Scripted>,
+}
+
+/// One step of a composite edit, its nodes named by number (one another
+/// edit removed is skipped).
+#[derive(Debug)]
+enum Scripted {
+    Hide(u32),
+    Show(u32),
+    /// Remove child `1` of node `0`, kept to be declared again.
+    Remove(u32, u32),
+    /// Declare again, under node `0`, the node numbered `1` removed.
+    Redeclare(u32, u32),
+}
+
+impl Pool {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// Run the script's next step on `root`: what it did.
+    fn step(&mut self, root: &mut M) -> Option<String> {
+        let s = self.script.pop_front()?;
+        let said = format!("script {s:?}");
+        match s {
+            Scripted::Hide(n) | Scripted::Show(n) => {
+                if let Some(m) = root.numbered(n) {
+                    m.hidden = matches!(s, Scripted::Hide(_));
+                }
+            }
+            Scripted::Remove(p, k) => {
+                if let Some(m) = root.numbered(p)
+                    && let Some(at) = m.kids.iter().position(|c| c.n == k)
+                {
+                    let gone = m.kids.remove(at);
+                    self.removed.push((p, gone));
+                }
+            }
+            Scripted::Redeclare(p, k) => {
+                if let Some(at) = self.removed.iter().position(|(_, m)| m.n == k)
+                    && let Some(parent) = root.numbered(p)
+                {
+                    let (_, m) = self.removed.remove(at);
+                    parent.kids.push(m);
+                }
+            }
+        }
+        Some(said)
+    }
+}
+
+fn shown(hidden: bool) -> Display {
+    if hidden { Display::None } else { Display::Block }
+}
+
+/// The element `m` declares. `boom`: the number of a node whose width
+/// binding panics.
+fn build(m: &M, scopes: &[Scope], boom: Signal<u32>) -> Element {
+    let mut el = if m.text {
+        let mut t = text("t").display(shown(m.hidden));
+        if let Some(k) = m.key {
+            t = t.key(k);
+        }
+        t.into_element()
+    } else {
+        let n = m.n;
+        let mut d = div()
+            .height(6.0)
+            .display(shown(m.hidden))
+            .width(move || {
+                if boom.get() == n {
+                    std::panic::panic_any("boom");
+                }
+                30.0
+            })
+            .children(m.kids.iter().map(|k| build(k, scopes, boom)));
+        if m.exit {
+            d = d.duration_ms(200.0).exit_animation(Animation::exit().fade(0.0));
+        }
+        if let Some(k) = m.key {
+            d = d.key(k);
+        }
+        d.into_element()
+    };
+    if let Some(s) = m.inst.and_then(|i| scopes.get(i))
+        && let Some(c) = el.common_mut()
+    {
+        c.handlers.instance = Some(s.id().owner_id());
+    }
+    if m.layer {
+        el = deferred(Positioning::At { x: 4.0, y: 4.0 }, el).into_element();
+    }
+    el
+}
+
+/// What one step of the generator does to the declared tree, said; and
+/// the node whose binding panics in it (0: none).
+fn edit(root: &mut M, rng: &mut Rng, next: &mut u32, scopes: usize, pool: &mut Pool) -> (String, u32) {
+    edit_some(root, rng, next, scopes, pool).unwrap_or_else(|| ("none".into(), 0))
+}
+
+/// [`edit`]; `None` when the tree has no node the edit picks.
+fn edit_some(root: &mut M, rng: &mut Rng, next: &mut u32, scopes: usize, pool: &mut Pool) -> Option<(String, u32)> {
+    let mut places = Vec::new();
+    root.places(&mut Vec::new(), &mut places);
+    let below: Vec<Vec<usize>> = places.iter().filter(|p| !p.is_empty()).cloned().collect();
+    let pick = |rng: &mut Rng, from: &[Vec<usize>]| from.get(rng.index(from.len())).cloned();
+    let divs: Vec<Vec<usize>> = places
+        .iter()
+        .filter(|p| root.clone().at(p).is_some_and(|m| !m.text))
+        .cloned()
+        .collect();
+    // A composite edit under way takes most steps, other edits between.
+    if !pool.script.is_empty() && rng.chance(0.7) {
+        return pool.step(root).map(|s| (s, 0));
+    }
+    let kind = rng.below(14);
+    let mut fresh = || {
+        *next += 1;
+        *next
+    };
+    Some(match kind {
+        0 | 1 => {
+            let p = pick(rng, &divs)?;
+            let n = fresh();
+            let key = rng.chance(0.6).then_some(u64::from(n));
+            let text = rng.chance(0.3);
+            let mut m = M::leaf(n, key, text);
+            m.exit = !text && rng.chance(0.3);
+            m.layer = rng.chance(0.15);
+            let parent = root.at(&p)?;
+            let at = rng.index(parent.kids.len() + 1);
+            parent.kids.insert(at, m);
+            (format!("insert {n} key {key:?} text {text} at {p:?}/{at}"), 0)
+        }
+        2 => {
+            let p = pick(rng, &below)?;
+            let (last, up) = p.split_last().map(|(l, u)| (*l, u.to_vec())).unwrap_or_default();
+            if let Some(parent) = root.at(&up)
+                && last < parent.kids.len()
+            {
+                let from = parent.n;
+                pool.removed.push((from, parent.kids.remove(last)));
+            }
+            (format!("remove {p:?}"), 0)
+        }
+        3 => {
+            let p = pick(rng, &divs)?;
+            if let Some(m) = root.at(&p) {
+                m.kids.reverse();
+            }
+            (format!("reverse {p:?}"), 0)
+        }
+        4 | 5 => {
+            let p = pick(rng, &below)?;
+            if let Some(m) = root.at(&p) {
+                m.hidden = !m.hidden;
+            }
+            (format!("toggle hidden {p:?}"), 0)
+        }
+        6 => {
+            let p = pick(rng, &places)?;
+            let i = rng.index(scopes);
+            if let Some(m) = root.at(&p) {
+                m.inst = Some(i);
+            }
+            (format!("instance {i} at {p:?}"), 0)
+        }
+        7 => {
+            let p = pick(rng, &below)?;
+            if let Some(m) = root.at(&p) {
+                m.layer = !m.layer;
+            }
+            (format!("toggle layer {p:?}"), 0)
+        }
+        8 => {
+            // A binding that panics for one pass, with a node shown or
+            // hidden in the same pass (H1).
+            let p = pick(rng, &divs)?;
+            let n = root.clone().at(&p).map_or(0, |m| m.n);
+            if let Some(q) = pick(rng, &below)
+                && let Some(m) = root.at(&q)
+            {
+                m.hidden = !m.hidden;
+            }
+            (format!("panic at {p:?}"), n)
+        }
+        9 => {
+            let p = pick(rng, &below)?;
+            if let Some(m) = root.at(&p) {
+                m.exit = !m.text && !m.exit;
+            }
+            (format!("toggle exit {p:?}"), 0)
+        }
+        10 => {
+            // The window root's key: a new one, or one it had (D046 §2).
+            let key = match rng.below(3) {
+                0 => None,
+                1 => Some(900_001),
+                _ => Some(900_002),
+            };
+            root.key = key;
+            (format!("root key {key:?}"), 0)
+        }
+        11 => {
+            root.hidden = !root.hidden;
+            (format!("root hidden {}", root.hidden), 0)
+        }
+        12 => {
+            // A removed node declared again with its own keys and numbers:
+            // under the parent it left when that is still declared, else
+            // anywhere.
+            if pool.removed.is_empty() {
+                return None;
+            }
+            let (from, m) = pool.removed.remove(rng.index(pool.removed.len()));
+            let n = m.n;
+            let home = root.clone().numbered(from).is_some_and(|p| !p.text);
+            let parent = if home {
+                root.numbered(from)?
+            } else {
+                let p = pick(rng, &divs)?;
+                root.at(&p)?
+            };
+            let under = parent.n;
+            let at = rng.index(parent.kids.len() + 1);
+            parent.kids.insert(at, m);
+            (format!("redeclare {n} under {under}"), 0)
+        }
+        _ => {
+            // Layer content edited under a declarer that is not placed
+            // (D046 §2), over the next few steps: a node declared in a
+            // layer, given a keyed child now; then its declarer hidden, the
+            // child removed and declared again with its own key while the
+            // declarer is hidden, and the declarer shown.
+            let layered: Vec<Vec<usize>> = divs.iter().filter(|p| !p.is_empty()).cloned().collect();
+            let p = pick(rng, &layered)?;
+            let (_, up) = p.split_last().map(|(l, u)| (*l, u.to_vec())).unwrap_or_default();
+            let declarer = root.clone().at(&up)?.n;
+            let n = fresh();
+            let mut kid = M::leaf(n, Some(u64::from(n)), false);
+            kid.kids.push(M::leaf(fresh(), Some(u64::from(n) + 1_000_000), true));
+            let l = root.at(&p)?;
+            l.layer = true;
+            l.kids.push(kid);
+            let at = l.n;
+            pool.script.extend([
+                Scripted::Hide(declarer),
+                Scripted::Remove(at, n),
+                Scripted::Redeclare(at, n),
+                Scripted::Show(declarer),
+            ]);
+            (
+                format!("layer {at} declared by {declarer} takes keyed {n}, scripted"),
+                0,
+            )
+        }
+    })
+}
+
+/// The declared tree, short: `n` key, flags (h hidden, l layer, x exit,
+/// t text, iN instance), children in brackets.
+fn shape(m: &M) -> String {
+    let flags: String = [(m.hidden, "h"), (m.layer, "l"), (m.exit, "x"), (m.text, "t")]
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, f)| *f)
+        .collect();
+    let key = m.key.map_or(String::new(), |k| format!("#{k}"));
+    let inst = m.inst.map_or(String::new(), |i| format!("i{i}"));
+    let kids: Vec<String> = m.kids.iter().map(shape).collect();
+    format!("{}{key}{flags}{inst}[{}]", m.n, kids.join(" "))
+}
+
+fn said(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_default()
+}
+
+/// Run `steps` seeded edits of a window's declared tree, the referee
+/// judging every layout; a refuted identity fails with the seed and the
+/// edits that led to it.
+fn generate(seed: u64, steps: usize) {
+    generate_with(seed, steps, crate::layout::Faults::default());
+}
+
+/// [`generate`] with `faults` on in every tree the window makes.
+fn generate_with(seed: u64, steps: usize, faults: crate::layout::Faults) {
+    let run = std::thread::spawn(move || {
+        crate::layout::FAULTS.with(|f| f.set(faults));
+        super::force(true);
+        let mut rng = Rng::new(seed);
+        let scopes: Vec<Scope> = (0..4).map(|_| Scope::new()).collect();
+        let mut root = M::leaf(1, None, false);
+        let mut next = 1_u32;
+        let mut pool = Pool::new();
+        let mut log = Vec::new();
+        for _ in 0..6 {
+            log.push(edit(&mut root, &mut rng, &mut next, scopes.len(), &mut pool).0);
+        }
+        let model = Rc::new(RefCell::new(root));
+        let version = Signal::new(0_u64);
+        let boom = Signal::new(0_u32);
+        let (m, sc) = (Rc::clone(&model), scopes.clone());
+        let mut s = crate::Scenario::measuring(
+            move || {
+                if version.get() == u64::MAX {
+                    return div().into_element();
+                }
+                build(&m.borrow(), &sc, boom)
+            },
+            300,
+            300,
+            1.0,
+        )
+        .expect("a scenario");
+        s.check_cold(true);
+        s.play_motion();
+        log.push("first frame".into());
+        let frame = |s: &mut crate::Scenario, log: &[String], panics: bool| {
+            let r = std::panic::catch_unwind(AssertUnwindSafe(|| s.frame("step")));
+            if let Err(p) = r {
+                let why = said(&*p);
+                assert!(panics && why == "boom", "seed {seed}: {why}\nafter {log:#?}");
+            } else if let Ok(r) = r {
+                r.expect("a frame");
+            }
+        };
+        frame(&mut s, &log, false);
+        for step in 0..steps {
+            let (what, n) = edit(&mut model.borrow_mut(), &mut rng, &mut next, scopes.len(), &mut pool);
+            log.push(format!("{what} => {}", shape(&model.borrow())));
+            boom.set(n);
+            version.set(u64::try_from(step).unwrap_or_default() + 1);
+            frame(&mut s, &log, n != 0);
+            if n != 0 {
+                boom.set(0);
+                frame(&mut s, &log, false);
+            }
+            s.wait(Duration::from_millis(rng.below(150)));
+            frame(&mut s, &log, false);
+        }
+    });
+    if let Err(p) = run.join() {
+        std::panic::resume_unwind(p);
+    }
+}
+
+/// D039: structural edits (insert, remove, move, hide and show, a
+/// component replaced, keyed layers, wrapped in a layer, a binding that
+/// panics for a pass and the retry, exits) through a window, the referee
+/// judging every layout.
+#[test]
+fn seeded_structural_edits_keep_every_declared_nodes_id() {
+    crate::testing::run_seeded(24, &[], |seed| generate(seed, 40));
+}
+
+/// The 24 seeds of [`seeded_structural_edits_keep_every_declared_nodes_id`]
+/// run with `faults` on: those that fail, each with the first line of why.
+fn failing_seeds(faults: crate::layout::Faults) -> Vec<(u64, String)> {
+    let mut failed = Vec::new();
+    for seed in 1..=24 {
+        let r = std::panic::catch_unwind(AssertUnwindSafe(|| generate_with(seed, 40, faults)));
+        if let Err(p) = r {
+            failed.push((seed, said(&*p).lines().next().unwrap_or_default().to_owned()));
+        }
+    }
+    for (seed, why) in &failed {
+        eprintln!("failing seed {seed}: {why}");
+    }
+    failed
+}
+
+/// K4e r4 (D046 item 5): the generator's root key change and root hide
+/// find broken variant (f), the window root matched with its segment
+/// ignored, among the 24 seeds.
+#[test]
+fn seeded_edits_find_a_root_that_ignores_its_segment() {
+    let failed = failing_seeds(crate::layout::Faults {
+        root_ignores_segment: true,
+        ..Default::default()
+    });
+    assert!(!failed.is_empty(), "no seed of 24 failed with fault (f) on");
+}
+
+/// K4e r4 (D046 item 5): the generator's layer content edited under a
+/// hidden declarer, and a removed node declared again, find broken variant
+/// (g), the layers of an unplaced declarer left waiting, among the 24.
+#[test]
+fn seeded_edits_find_unplaced_layers_that_wait() {
+    let failed = failing_seeds(crate::layout::Faults {
+        unplaced_layers_wait: true,
+        ..Default::default()
+    });
+    assert!(!failed.is_empty(), "no seed of 24 failed with fault (g) on");
+}
+
+// ── The holes of the ruling, one by one ─────────────────────────────────
+
+fn tree3() -> (LayoutTree, Motion, TextSystem, Referee) {
+    (
+        LayoutTree::new(),
+        Motion::default(),
+        TextSystem::new(),
+        Referee::default(),
+    )
+}
+
+fn judge(t: &mut LayoutTree, m: &mut Motion, ts: &mut TextSystem, r: &mut Referee, el: &Element) -> Result<(), String> {
+    let f = t.layout(el, 300.0, 200.0, &UiState::default(), m, ts);
+    r.check(el, f)
+}
+
+fn named(f: &Frame, name: &str) -> Option<NodeId> {
+    f.nodes.iter().find(|n| n.name == Some(name)).map(|n| n.id)
+}
+
+/// H1: a node under a hidden ancestor whose binding panics as it is
+/// shown again; the retry shows it with the id it had.
+#[test]
+fn h1_a_node_shown_again_in_a_pass_that_panics_keeps_its_id_on_the_retry() {
+    let run = std::thread::spawn(|| {
+        let (mut t, mut m, mut ts, mut r) = tree3();
+        let el = |on: bool, boom: bool| {
+            div()
+                .child(
+                    div().display(shown(!on)).child(
+                        div()
+                            .named("x")
+                            .height(5.0)
+                            .width(move || {
+                                if boom {
+                                    std::panic::panic_any("boom");
+                                }
+                                5.0
+                            })
+                            .child(text("y").named("y")),
+                    ),
+                )
+                .into_element()
+        };
+        judge(&mut t, &mut m, &mut ts, &mut r, &el(true, false)).expect("shown");
+        let first = named(t.frame(), "x");
+        judge(&mut t, &mut m, &mut ts, &mut r, &el(false, false)).expect("hidden");
+        let unwound = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            t.layout(&el(true, true), 300.0, 200.0, &UiState::default(), &mut m, &mut ts);
+        }));
+        assert!(unwound.is_err());
+        let verdict = judge(&mut t, &mut m, &mut ts, &mut r, &el(true, false));
+        (first, named(t.frame(), "x"), verdict)
+    });
+    let (first, after, verdict) = run.join().expect("joined");
+    assert_eq!(after, first, "the retry keeps the id: {verdict:?}");
+    verdict.expect("the referee agrees");
+}
+
+/// H2: a keyed layer whose content's key is an ordinary sibling's: two
+/// nodes, two ids, kept through reorder and hide and show.
+#[test]
+fn h2_a_layer_keyed_as_its_sibling_keeps_its_own_id() {
+    let (mut t, mut m, mut ts, mut r) = tree3();
+    let at = Positioning::At { x: 0.0, y: 0.0 };
+    let el = |flip: bool, hide: bool| {
+        let s = div().key(5).named("s").size(4.0).display(shown(hide)).into_element();
+        let l = deferred(at, div().key(5).named("l").size(4.0)).into_element();
+        let kids = if flip { [l, s] } else { [s, l] };
+        div().children(kids).into_element()
+    };
+    let mut seen = Vec::new();
+    for (flip, hide) in [
+        (false, false),
+        (true, false),
+        (true, true),
+        (false, true),
+        (false, false),
+    ] {
+        judge(&mut t, &mut m, &mut ts, &mut r, &el(flip, hide)).expect("judged");
+        seen.push((named(t.frame(), "s"), named(t.frame(), "l")));
+    }
+    let (s0, l0) = seen.first().copied().expect("first");
+    assert_ne!(s0, l0);
+    for (s, l) in seen {
+        assert!(s.is_none() || s == s0, "the sibling keeps its id");
+        assert_eq!(l, l0, "the layer keeps its id");
+    }
+}
+
+/// H3: a layer declared inside a layer whose root hides: shown again,
+/// both keep their ids, in either order.
+#[test]
+fn h3_a_layer_inside_a_hidden_layer_root_keeps_its_id() {
+    let at = Positioning::At { x: 0.0, y: 0.0 };
+    let el = |outer: bool, inner: bool| {
+        div()
+            .child(deferred(
+                at,
+                div()
+                    .named("outer")
+                    .size(10.0)
+                    .display(shown(!outer))
+                    .child(deferred(at, div().named("inner").size(4.0).display(shown(!inner)))),
+            ))
+            .into_element()
+    };
+    for order in [[(false, true), (true, true)], [(true, false), (true, true)]] {
+        let (mut t, mut m, mut ts, mut r) = tree3();
+        judge(&mut t, &mut m, &mut ts, &mut r, &el(true, true)).expect("shown");
+        let first = (named(t.frame(), "outer"), named(t.frame(), "inner"));
+        judge(&mut t, &mut m, &mut ts, &mut r, &el(false, false)).expect("hidden");
+        for (o, i) in order {
+            judge(&mut t, &mut m, &mut ts, &mut r, &el(o, i)).expect("judged");
+        }
+        assert_eq!(
+            (named(t.frame(), "outer"), named(t.frame(), "inner")),
+            first,
+            "{order:?}"
+        );
+    }
+}
+
+/// Keyed layers reordered, judged: each keeps its own id (a layer placed by
+/// its position would swap them, B).
+#[test]
+fn the_referee_passes_keyed_layers_reordered() {
+    let (mut t, mut m, mut ts, mut r) = tree3();
+    let at = Positioning::At { x: 0.0, y: 0.0 };
+    let el = |flip: bool| {
+        let a = deferred(at, text("a").key(1)).into_element();
+        let b = deferred(at, text("b").key(2)).into_element();
+        div().children(if flip { [b, a] } else { [a, b] }).into_element()
+    };
+    for flip in [false, true, false] {
+        judge(&mut t, &mut m, &mut ts, &mut r, &el(flip)).expect("judged");
+    }
+}
+
+/// A node hidden and shown again, judged: it keeps its id (one freed while
+/// hidden would come back new, A).
+#[test]
+fn the_referee_passes_a_node_hidden_and_shown() {
+    let (mut t, mut m, mut ts, mut r) = tree3();
+    let el = |hide: bool| {
+        div()
+            .child(div().key(1).size(4.0).display(shown(hide)).child(text("x")))
+            .into_element()
+    };
+    for hide in [false, true, false] {
+        judge(&mut t, &mut m, &mut ts, &mut r, &el(hide)).expect("judged");
+    }
+}
+
+/// The hole the generator found (seed 2): a child hidden in flow, then
+/// wrapped in a layer while hidden, then shown, takes the in-flow node's
+/// id; the same wrap while shown gives a new one. Whether a node survives
+/// a change of what it is depends on whether it was hidden: the waiting
+/// record and the layer root share a path and a parent. D039's revisit
+/// condition, met by K4e r3's peer shape (D043): the hidden in-flow node is
+/// retained offstage and the layer root is held by its declarer, so the
+/// two never meet.
+#[test]
+fn a_child_wrapped_in_a_layer_is_a_new_node_hidden_or_shown() {
+    let at = Positioning::At { x: 0.0, y: 0.0 };
+    let el = |layer: bool, hide: bool| {
+        let x = text("x").named("x").display(shown(hide));
+        let kid = if layer {
+            deferred(at, x).into_element()
+        } else {
+            x.into_element()
+        };
+        div().child(div().child(kid)).into_element()
+    };
+    let mut ids = Vec::new();
+    for hidden_between in [false, true] {
+        let (mut t, mut m, mut ts, mut r) = tree3();
+        judge(&mut t, &mut m, &mut ts, &mut r, &el(false, false)).expect("in flow");
+        let first = named(t.frame(), "x");
+        if hidden_between {
+            judge(&mut t, &mut m, &mut ts, &mut r, &el(false, true)).expect("hidden");
+            judge(&mut t, &mut m, &mut ts, &mut r, &el(true, true)).expect("wrapped hidden");
+        }
+        let verdict = judge(&mut t, &mut m, &mut ts, &mut r, &el(true, false));
+        ids.push((hidden_between, named(t.frame(), "x") == first, verdict));
+    }
+    assert!(
+        ids.iter().all(|(_, same, v)| !same && v.is_ok()),
+        "(hidden between, kept the in-flow id, verdict): {ids:?}"
+    );
+}
+
+/// H4: a node leaving with an exit whose parent then hides, and a node
+/// that leaves while its parent is hidden; the referee judging each frame.
+#[test]
+fn h4_an_exit_meets_a_hidden_parent() {
+    for reverse in [false, true] {
+        let run = std::thread::spawn(move || {
+            super::force(true);
+            let on = Signal::new(true);
+            let hide = Signal::new(false);
+            let mut s = crate::Scenario::measuring(
+                move || {
+                    let leaving = div()
+                        .key(3)
+                        .height(20.0)
+                        .duration_ms(200.0)
+                        .exit_animation(Animation::exit().fade(0.0))
+                        .child(text("bye"));
+                    div()
+                        .child(
+                            div()
+                                .key(2)
+                                .display(shown(hide.get()))
+                                .child(div().key(1).height(10.0))
+                                .children(on.get().then_some(leaving)),
+                        )
+                        .into_element()
+                },
+                300,
+                300,
+                1.0,
+            )
+            .expect("a scenario");
+            s.check_cold(true);
+            s.play_motion();
+            s.settle().expect("settled");
+            let steps: [(bool, bool); 3] = if reverse {
+                [(true, true), (false, true), (false, false)]
+            } else {
+                [(false, false), (false, true), (false, false)]
+            };
+            for (o, h) in steps {
+                on.set(o);
+                hide.set(h);
+                s.settle().expect("judged");
+                s.wait(Duration::from_millis(50));
+                s.settle().expect("judged");
+            }
+            s.rest(Duration::from_millis(400)).expect("at rest");
+        });
+        if let Err(p) = run.join() {
+            panic!("reverse {reverse}: {}", said(&*p));
+        }
+    }
+}

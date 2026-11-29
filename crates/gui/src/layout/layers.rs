@@ -8,32 +8,33 @@ use crate::placement::{EDGE_MARGIN, fitted_height, over, placed, position};
 use crate::scroll::ScrollHandle;
 use crate::text::TextSystem;
 
-use super::{BoxStyle, Frame, LayerRoot, LayerTodo, LayoutTree, Len, Node, set_style};
-
-/// The waiting layer that opened first: one kept from the last pass, oldest
-/// first, else the first new one found.
-pub(super) fn take_oldest(
-    todo: &mut std::collections::VecDeque<LayerTodo>,
-    old: &[LayerRoot],
-    carried: &HashMap<NodePath, u64>,
-) -> Option<LayerTodo> {
-    let opened = |t: &LayerTodo| {
-        old.iter()
-            .find(|l| l.path == t.path)
-            .map(|l| l.opened)
-            .or_else(|| carried.get(&t.path).copied())
-            .unwrap_or(u64::MAX)
-    };
-    let (i, _) = todo.iter().enumerate().min_by_key(|(_, t)| opened(t))?;
-    todo.remove(i)
-}
+use super::{BoxStyle, Frame, LayerTodo, LayoutTree, Len, Node, set_style};
 
 impl LayoutTree {
-    /// The box of the node at `path`, as placed.
-    /// Whether the node at `path`, placed in `frame`, is hidden other than
-    /// by sleeping, dormant alone, and inert.
-    pub(super) fn shown_at(&self, frame: &Frame, path: &NodePath) -> (bool, bool, bool) {
-        let Some(i) = self.placed_at(frame, path) else {
+    /// The declared layer that opened first: one held from an earlier
+    /// pass, oldest first (or one a cold build carries the window's order
+    /// for), else the first new one found.
+    pub(super) fn take_oldest(
+        &self,
+        todo: &mut std::collections::VecDeque<LayerTodo>,
+        carried: &HashMap<NodePath, u64>,
+    ) -> Option<LayerTodo> {
+        let opened = |t: &LayerTodo| {
+            self.extra(t.declarer)
+                .and_then(|e| e.layers.get(t.held))
+                .map(|h| h.opened)
+                .filter(|&o| o != 0)
+                .or_else(|| carried.get(&t.path).copied())
+                .unwrap_or(u64::MAX)
+        };
+        let (i, _) = todo.iter().enumerate().min_by_key(|(_, t)| opened(t))?;
+        todo.remove(i)
+    }
+
+    /// Whether node `u`, placed in `frame`, is hidden other than by
+    /// sleeping, dormant alone, and inert.
+    pub(super) fn shown_at(&self, frame: &Frame, u: u32) -> (bool, bool, bool) {
+        let Some(i) = self.placed_at(frame, u) else {
             return (false, false, false);
         };
         let inert = frame.behaviour(i).is_some_and(|b| b.inert);
@@ -42,18 +43,17 @@ impl LayoutTree {
         })
     }
 
-    pub(super) fn bounds_at(&self, frame: &Frame, path: &NodePath) -> Option<Bounds> {
-        let e = self.by_path.get(path).and_then(|&u| self.extra(u))?;
-        let i = usize::try_from(e.index)
-            .ok()
-            .filter(|&i| frame.nodes.get(i).is_some_and(|n| n.id == e.id))
-            .or_else(|| frame.index_of(e.id))?;
+    /// The box of node `u`, as placed.
+    pub(super) fn bounds_at(&self, frame: &Frame, u: u32) -> Option<Bounds> {
+        let e = self.extra(u)?;
+        let i = self.placed_at(frame, u).or_else(|| frame.index_of(e.id))?;
         frame.nodes.get(i).map(|n| n.bounds)
     }
 
-    /// Where the node at `path` is placed in `frame`, if it is.
-    pub(super) fn placed_at(&self, frame: &Frame, path: &NodePath) -> Option<usize> {
-        let e = self.by_path.get(path).and_then(|&u| self.extra(u))?;
+    /// Where node `u` is placed in `frame`, if it is: its index, valid only
+    /// while the frame node there is it (the frame-index rule).
+    pub(super) fn placed_at(&self, frame: &Frame, u: u32) -> Option<usize> {
+        let e = self.extra(u)?;
         usize::try_from(e.index)
             .ok()
             .filter(|&i| frame.nodes.get(i).is_some_and(|n| n.id == e.id))

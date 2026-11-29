@@ -28,6 +28,7 @@ use crate::reactive::{RenderNode, Scope, Signal, SignalRef};
 
 mod children;
 mod control;
+mod presence;
 
 use children::Children;
 
@@ -37,6 +38,7 @@ pub use control::{
     DuplicateKey, Dynamic, Each, Row, Show, StructureStats, dynamic_view, each, show, structure_stats,
     take_duplicate_keys,
 };
+pub(crate) use control::{end_exits_due, end_hidden_exits, exits_froze, leaving_hidden, publish_exits_play};
 
 /// What an instance's setup gets: its props, reactive.
 pub struct Ctx<P: 'static> {
@@ -117,6 +119,7 @@ pub struct Callback<A: 'static, R: 'static = ()> {
 
 impl<A: 'static, R: 'static> Callback<A, R> {
     pub fn new(f: impl Fn(A) -> R + 'static) -> Self {
+        crate::engine::stored_kind(crate::engine::Site::Callback);
         Self {
             f: Rc::new(f),
             owner: handler_owner(),
@@ -131,14 +134,13 @@ impl<A: 'static, R: 'static> Callback<A, R> {
     /// no rollback puts back, ADR-0028 rule 5), or it panicked inside a
     /// dispatch, which keeps the panic. A caller that asks for a veto
     /// treats `None` as no veto. One whose answer a fork would need is a
-    /// bug there, loud in a debug build.
+    /// bug there, loud in a debug build. An owner that leaves (frozen,
+    /// ADR-0026 "Leaving") answers `None` too: nothing of it runs while its
+    /// exit plays.
     pub fn call(&self, arg: A) -> Option<R> {
-        if let Some(owner) = self.owner
-            && !crate::reactive::is_live(owner)
-        {
-            return None;
-        }
-        let called = crate::engine::call_out(crate::engine::Site::Callback, || match self.owner {
+        // A callback answers now or never: one the gate holds (its owner
+        // gone or leaving, ADR-0036) answers `None`.
+        let called = crate::engine::call_out_of(crate::engine::Site::Callback, self.owner, || match self.owner {
             Some(owner) => crate::reactive::run_owned(Some(owner), || (self.f)(arg)),
             None => crate::reactive::untracked(|| (self.f)(arg)),
         });
@@ -1087,12 +1089,12 @@ pub(crate) fn cold_tree_steps() -> usize {
 /// A render node's mark: instance, generation, the write that woke it, its lane.
 type Mark = (Id, u32, Option<SignalRef>, Priority);
 
-/// A hook due after layout, and the scope that owns it: the instance's, or
-/// the owner a handler runs in. Disposed meanwhile, it never runs.
-/// A hook due after layout: its owner (disposed, it never runs), and the
-/// hook, kept in the window it was queued in (it runs there; once that
-/// window closed, never: [`crate::engine::Stored`]).
-type PostHook = (crate::reactive::OwnerId, crate::engine::Stored<Box<dyn FnOnce()>>);
+/// Work due after layout (ADR-0036): a hook after layout, or a mail
+/// delivery or port post held for its owner, kept in the window it was
+/// queued in (it runs there; once that window closed, never) with its
+/// owner, which the gate asks as it would run ([`crate::engine::Stored`]):
+/// held, it waits at its place; gone, it is dropped.
+type PostHook = crate::engine::Stored<Box<dyn FnOnce()>>;
 
 crate::engine::engine_local! {
     /// The instances. A cold frame writes them in place, each slot's live
@@ -1110,7 +1112,21 @@ crate::engine::engine_local! {
     /// Hooks due after the frame is laid out (`on_mounted`, `on_updated`).
     /// Each by the scope that owns it: one whose owner was disposed
     /// meanwhile never runs.
-    [Fresh] static POST: RefCell<Vec<PostHook>> = RefCell::new(Vec::new());
+    /// In the order queued, each with its place in that order
+    /// ([`POST_NEXT`]): a run takes them one by one, in place, up to the
+    /// last queued as it began, so a close made by one of them cancels
+    /// the rest of its window's still in the queue (CLIP P1).
+    [Fresh] static POST: RefCell<std::collections::VecDeque<(u64, PostHook)>> = RefCell::new(std::collections::VecDeque::new());
+    /// The place of the next hook queued in [`POST`]: an order, not an
+    /// identity (a fork's queue is its own, and runs nothing).
+    [Fresh] static POST_NEXT: Cell<u64> = const { Cell::new(0) };
+    /// Whether [`run_post`] runs: one a hook asks for inside it runs none.
+    [Fresh] static POST_RUNNING: Cell<bool> = const { Cell::new(false) };
+    /// How many entries at the front of [`POST`] the gate held at the
+    /// hold epoch given ([`crate::reactive::hold_epoch`]): while it has
+    /// not moved they are held still, and neither [`run_post`] nor
+    /// [`take_due`] asks them again (ADR-0036; class 13).
+    [Fresh] static POST_HELD: Cell<(u64, usize)> = const { Cell::new((0, 0)) };
     /// While a resolve that leaves disposal to its caller runs
     /// ([`Root::resolve_leaving`]): the scopes of the instances it unmounted,
     /// disposed once the caller let go of what they hold.
@@ -1335,7 +1351,25 @@ pub fn take_due() -> bool {
         || MARKED.with(|m| !m.borrow().is_empty())
         || DEFERRED.with(|d| !d.borrow().is_empty())
         // A hook waiting for layout: the next input is routed after it ran.
-        || POST.with(|p| !p.borrow().is_empty())
+        // One the gate holds (its owner leaves or is pending) waits for
+        // its release, not for a layout.
+        || POST.with(|p| {
+            let p = p.borrow();
+            p.iter()
+                .skip(post_held(p.len()))
+                .any(|(_, f)| f.hold().is_none_or(|h| h == crate::engine::Hold::Gone))
+        })
+}
+
+/// How many entries at the front of a [`POST`] of `len` are known held
+/// still ([`POST_HELD`]).
+fn post_held(len: usize) -> usize {
+    let (epoch, n) = POST_HELD.get();
+    if epoch == crate::reactive::hold_epoch() {
+        n.min(len)
+    } else {
+        0
+    }
 }
 
 /// Mark the frame due (a tracker of what layout and paint read).
@@ -1666,13 +1700,18 @@ impl Root {
     /// Outside a turn, the panic goes on to the caller, once, and the next
     /// resolve mounts the tree again.
     pub fn resolve(&self) -> Element {
-        match crate::engine::attempt(|| self.resolve_fresh()) {
+        let out = match crate::engine::attempt(|| self.resolve_fresh()) {
             Ok(out) => out,
             Err(failed) => {
                 self.failed(failed);
                 Element::Empty
             }
-        }
+        };
+        // Effects parked for a control node run as that node's commit
+        // ends (`control::commit_control`), never here: another root's,
+        // or a resolve that did not reach the node, releases none (K4d r1,
+        // A).
+        out
     }
 
     /// Resolve, the tree mounted again first if a panic tore it down in
@@ -1732,11 +1771,14 @@ impl Root {
         });
         LEAVING.with(|l| *l.borrow_mut() = outer);
         // The hooks queued for the instances torn down are cancelled.
+        // Taken out, their drops run with no borrow held; the rest keep
+        // their places, and what a drop queued stays after them.
         let queued = POST.with(|p| std::mem::take(&mut *p.borrow_mut()));
-        let live: Vec<_> = queued
+        POST_HELD.set((0, 0));
+        let (live, gone): (std::collections::VecDeque<_>, std::collections::VecDeque<_>) = queued
             .into_iter()
-            .filter(|(owner, _)| crate::reactive::is_live(*owner))
-            .collect();
+            .partition(|(_, f)| f.hold() != Some(crate::engine::Hold::Gone));
+        drop(gone);
         POST.with(|p| {
             let mut p = p.borrow_mut();
             let since = std::mem::replace(&mut *p, live);
@@ -2211,6 +2253,38 @@ impl Drop for LeaveGuard {
     }
 }
 
+/// Instance `id`, held by the gate, and every instance below it marked
+/// due: not due now (left due, the frame would loop on it); the render
+/// node of each that was marked is held in the runtime (ADR-0036), so its
+/// mark runs again as it is released and it renders then. O(the marked
+/// part of the subtree), once per hold.
+fn hold_renders(id: Id) {
+    let marked = with_tree(|t| {
+        let mut nodes = Vec::new();
+        let mut todo = vec![id];
+        while let Some(at) = todo.pop() {
+            let Some(i) = t.get_mut(at) else { continue };
+            if !(i.dirty || i.below) {
+                continue;
+            }
+            if i.dirty
+                && let Some(node) = i.node
+            {
+                nodes.push(node);
+            }
+            if i.below {
+                todo.extend(i.children.values().copied());
+            }
+            i.dirty = false;
+            i.below = false;
+        }
+        nodes
+    });
+    for node in marked {
+        node.hold();
+    }
+}
+
 /// How many render scopes an instance keeps: what is on screen and what a
 /// leaving node may still be found in.
 const KEPT_RENDERS: usize = 2;
@@ -2225,12 +2299,23 @@ fn resolve(id: Id) -> Element {
             if defer {
                 DEFERRED.with(|d| d.borrow_mut().push((id, i.generation)));
             }
-            let dirty = i.dirty && !defer;
-            let cached = (!dirty && !i.below).then(|| i.output.clone()).flatten();
-            (dirty, i.below, cached)
+            // Inside a leaving row (frozen, ADR-0026 "Leaving"): its last
+            // output, live and cold alike (a cold frame, which marks every
+            // instance due, renders none of it again).
+            // The gate holds its render (ADR-0036): frozen, or under a
+            // control node whose commit is pending.
+            let frozen = (i.dirty || i.below)
+                && i.output.is_some()
+                && crate::engine::hold(crate::engine::Site::Render, Some(i.scope.id().owner_id())).is_some();
+            let dirty = i.dirty && !defer && !frozen;
+            let cached = (frozen || (!dirty && !i.below)).then(|| i.output.clone()).flatten();
+            (dirty, i.below, cached.map(|c| (c, frozen)))
         })
     });
-    if let Some(out) = cached {
+    if let Some((out, frozen)) = cached {
+        if frozen {
+            hold_renders(id);
+        }
         return out;
     }
     if dirty {
@@ -2639,8 +2724,15 @@ fn expand_control(
             let scope = with_tree(|t| t.get(parent).map(|p| p.scope));
             let scope = scope.map_or_else(Scope::detached, |s| s.run(Scope::new));
             let child = create(Some(parent), scope, Box::new(()), Rc::new(Element::default), c.name);
+            // D037: what its rows make is controlled (their effects wait
+            // while its commit is pending), and a write to its source
+            // means a commit is pending.
+            scope.control();
             with_tree(|t| {
                 if let Some(i) = t.get_mut(child) {
+                    if let Some(node) = i.node {
+                        node.structure(scope);
+                    }
                     i.control = Some(desc.fresh());
                     i.met = Rc::downgrade(c);
                 }
@@ -2817,6 +2909,9 @@ fn child_step(el: &Element, index: usize) -> u64 {
 fn render(id: Id) {
     // A cancellation point per instance a check renders (ADR-0028).
     crate::engine::cancel_point();
+    // A render is user code the gate holds with its instance (ADR-0036;
+    // asked in `resolve` before it gets here).
+    crate::engine::stored_kind(crate::engine::Site::Render);
     // A cold frame reuses the output the live instance holds over its
     // render's panic, never running it again ([`Holds`]).
     let held = opaque(id, Fault::Render);
@@ -2869,13 +2964,11 @@ fn render(id: Id) {
         let updated = if first { Vec::new() } else { i.updated.clone() };
         if first {
             let mounted = std::mem::take(&mut i.mounted);
-            POST.with(|p| {
-                p.borrow_mut().extend(
-                    mounted
-                        .into_iter()
-                        .map(|f| (owner, crate::engine::Stored::new(crate::engine::Site::AfterLayout, f))),
-                );
-            });
+            queue_post(
+                mounted
+                    .into_iter()
+                    .map(|f| crate::engine::Stored::owned(crate::engine::Site::AfterLayout, Some(owner), f)),
+            );
         }
         (old, first, updated, Some(owner))
     });
@@ -2885,14 +2978,9 @@ fn render(id: Id) {
     if let Some(owner) = scope
         && !first
     {
-        POST.with(|p| {
-            p.borrow_mut().extend(updated.into_iter().map(|f| -> PostHook {
-                (
-                    owner,
-                    crate::engine::Stored::new(crate::engine::Site::AfterLayout, Box::new(move || f())),
-                )
-            }));
-        });
+        queue_post(updated.into_iter().map(|f| -> PostHook {
+            crate::engine::Stored::owned(crate::engine::Site::AfterLayout, Some(owner), Box::new(move || f()))
+        }));
     }
     count(|s| s.renders = s.renders.saturating_add(1));
     if let Some(rendered) = rendered {
@@ -2914,24 +3002,110 @@ pub fn run_post() -> bool {
     if crate::engine::forking() {
         return false;
     }
-    let hooks = POST.with(|p| std::mem::take(&mut *p.borrow_mut()));
-    let any = !hooks.is_empty();
-    // Every one runs, though one panics: the first panic goes on once all
-    // have (taken out, a hook a panic skipped would never run); inside a
-    // turn, to its arbiter as it is caught (`engine::Gather`).
-    let mut all = crate::engine::Gather::new();
-    for (owner, f) in hooks {
-        // Its owner was disposed since it was queued (its instance
-        // unmounted): cancelled.
-        if !crate::reactive::is_live(owner) {
-            continue;
-        }
-        // In the window it was queued in, whichever window's layout runs
-        // the hooks (ADR-0015); never once that window closed.
-        all.run(|| f.call_once(|f| f()));
+    // A hook that runs the hooks runs none: the ones this run has yet to
+    // reach are its own, in order, and the next never runs inside the one
+    // before (Codex K4g r2 2). They stay in the queue meanwhile, where a
+    // window's close finds them. What is queued meanwhile waits for the
+    // next run.
+    if POST_RUNNING.with(Cell::get) {
+        return false;
     }
+    // The hooks queued before this run: one by one, each taken from the
+    // queue as it runs, so what one of them does to the queue holds for
+    // the rest. A window it closes cancels that window's hooks still
+    // queued ([`cancel_hooks`]) in its own close turn, never to be dropped
+    // in another's (CLIP P1). What they queue waits for the next run.
+    // Held entries at the front, still held as the hold epoch has not
+    // moved, are passed by without asking (ADR-0036; class 13).
+    let (skip, last) = POST.with(|p| {
+        let p = p.borrow();
+        let skip = post_held(p.len());
+        (skip, p.back().map(|(at, _)| *at).filter(|_| skip < p.len()))
+    });
+    let Some(last) = last else {
+        return false;
+    };
+    /// The run under way ([`POST_RUNNING`]), ended however it ends.
+    struct Running;
+    impl Drop for Running {
+        fn drop(&mut self) {
+            POST_RUNNING.try_with(|r| r.set(false)).ok();
+        }
+    }
+    POST_RUNNING.with(|r| r.set(true));
+    let _running = Running;
+    // Every one runs, though one panics: the first panic goes on once all
+    // have; inside a turn, to its arbiter as it is caught
+    // (`engine::Gather`).
+    let mut all = crate::engine::Gather::new();
+    let mut any = false;
+    // Work the gate holds (its owner leaves, or is under a control node
+    // whose commit is pending; ADR-0036): neither run nor dropped; it
+    // waits at its place, asked again at each run, until its owner is
+    // released (it runs then, in place order across every owner released)
+    // or gone (dropped).
+    let mut held: Vec<(u64, PostHook)> = POST.with(|p| p.borrow_mut().drain(..skip).collect());
+    loop {
+        let next = POST.with(|p| {
+            let mut p = p.borrow_mut();
+            // By place, not count: one cancelled meanwhile leaves no gap
+            // a later hook could fill (2^64 places: never wrapped).
+            if p.front().is_some_and(|(at, _)| *at <= last) {
+                p.pop_front()
+            } else {
+                None
+            }
+        });
+        let Some((at, f)) = next else { break };
+        // In the window it was queued in, whichever window's layout runs
+        // the hooks (ADR-0015); never once that window closed. Its owner
+        // disposed since it was queued (its instance unmounted): dropped.
+        match all.run(|| f.call_once(|f| f()).err()) {
+            Some(Some(f)) => held.push((at, f)),
+            Some(None) | None => any = true,
+        }
+    }
+    // Back at the front, in their order: each queued before anything this
+    // run queued.
+    let n = held.len();
+    if !held.is_empty() {
+        POST.with(|p| {
+            let mut p = p.borrow_mut();
+            for hook in held.into_iter().rev() {
+                p.push_front(hook);
+            }
+        });
+    }
+    POST_HELD.set((crate::reactive::hold_epoch(), n));
     all.finish();
     any
+}
+
+/// The release at thaw of K4d r1 (injected: `GateFault::ReleaseAtThaw`):
+/// work held for owners no longer held lets go of its owner and moves to
+/// the back of the queue, in this thaw's order, so nothing asks again.
+#[cfg(debug_assertions)]
+pub(crate) fn release_at_thaw() {
+    let queued = POST.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    POST_HELD.set((0, 0));
+    // K4d r1 asked nothing of the commit under way: what is no longer
+    // frozen goes, pending or not.
+    let (mut freed, kept): (Vec<_>, Vec<_>) = queued.into_iter().partition(|(_, f)| {
+        f.owner().is_some() && !matches!(f.hold(), Some(crate::engine::Hold::Frozen | crate::engine::Hold::Gone))
+    });
+    POST.with(|p| *p.borrow_mut() = kept.into_iter().collect());
+    for (_, f) in &mut freed {
+        f.forget_owner();
+    }
+    queue_post(freed.into_iter().map(|(_, f)| f));
+}
+
+/// How much work the gate holds now (tests): queued posts it holds (mail,
+/// a port's, hooks after layout) and the runtime's held runs.
+#[cfg(test)]
+pub(crate) fn held_work() -> usize {
+    let posts = POST.with(|p| p.borrow().iter().filter(|(_, f)| f.hold().is_some()).count());
+    posts.saturating_add(crate::reactive::held_len())
 }
 
 /// `window` closes: the hooks queued in it are cancelled (ADR-0015, the
@@ -2942,9 +3116,11 @@ pub(crate) fn cancel_hooks(window: &crate::focus::FocusRoot) -> usize {
         .try_with(|p| {
             p.try_borrow_mut()
                 .map(|mut p| {
-                    let (gone, kept) = std::mem::take(&mut *p).into_iter().partition(|(_, f)| f.is_of(window));
+                    let (gone, kept): (std::collections::VecDeque<_>, _) =
+                        std::mem::take(&mut *p).into_iter().partition(|(_, f)| f.is_of(window));
                     *p = kept;
-                    gone
+                    POST_HELD.try_with(|h| h.set((0, 0))).ok();
+                    gone.into_iter().map(|(_, hook)| hook).collect()
                 })
                 .unwrap_or_default()
         })
@@ -3010,9 +3186,32 @@ impl Owner {
     /// before the layout.
     pub fn after_layout(self, f: impl FnOnce() + 'static) {
         let f: Box<dyn FnOnce()> = Box::new(f);
-        let f = crate::engine::Stored::new(crate::engine::Site::AfterLayout, f);
-        POST.with(|p| p.borrow_mut().push((self.0, f)));
+        let f = crate::engine::Stored::owned(crate::engine::Site::AfterLayout, Some(self.0), f);
+        queue_post([f]);
     }
+}
+
+/// Keep `work` (a mail delivery or a port post whose owner the gate holds)
+/// in [`POST`], at the next place: it runs from [`run_post`] once its owner
+/// is released, in place order with the hooks after layout and the other
+/// held work, or is dropped once its owner is gone (ADR-0036).
+pub(crate) fn hold_post(work: PostHook) {
+    queue_post([work]);
+}
+
+/// Queue `hooks` in [`POST`], each after all queued before it.
+fn queue_post(hooks: impl IntoIterator<Item = PostHook>) {
+    POST.with(|p| {
+        let mut p = p.borrow_mut();
+        for hook in hooks {
+            let at = POST_NEXT.with(|n| {
+                let at = n.get();
+                n.set(at.wrapping_add(1));
+                at
+            });
+            p.push_back((at, hook));
+        }
+    });
 }
 
 /// Run `f` after this instance's first frame is laid out.

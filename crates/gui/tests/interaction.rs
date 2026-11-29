@@ -1884,3 +1884,51 @@ fn a_blinking_caret_paints_as_a_cold_frame_does_through_every_blink() {
         s.frame("a blink").unwrap();
     }
 }
+
+/// A part hidden by its bound display and shown again (ADR-0026, "As
+/// built (K4e)": retained offstage, ADR-0024): hidden, it loses focus as a
+/// removed part does and is not hovered, and shown again it does not get
+/// focus back (Chrome blurs on `display: none`) nor reads hovered with the
+/// pointer elsewhere. The cold check judges every frame.
+#[test]
+fn a_part_hidden_and_shown_again_has_neither_focus_nor_hover() {
+    let i = Interaction::new();
+    let hide = gui::Signal::new(false);
+    let mut s = Scenario::measuring(
+        move || {
+            div()
+                .padding(10.0)
+                .height(100.0)
+                .child(
+                    div()
+                        .interaction(i)
+                        .focusable()
+                        .on_click(|_| {})
+                        .display(move || if hide.get() { Display::None } else { Display::Block })
+                        .child(text("part")),
+                )
+                .into_element()
+        },
+        200,
+        120,
+        1.0,
+    )
+    .unwrap();
+    s.check_cold(true);
+    s.settle().unwrap();
+    let (x, y) = s.locate("part").unwrap();
+    s.click(x, y);
+    s.settle().unwrap();
+    assert!(i.focused() && i.hovered(), "clicked: focused and hovered");
+    hide.set(true);
+    s.settle().unwrap();
+    assert!(!i.focused(), "hidden: focus goes as from a removed part");
+    assert!(!i.hovered(), "hidden: not hovered");
+    s.hover(150.0, 110.0);
+    s.settle().unwrap();
+    hide.set(false);
+    s.settle().unwrap();
+    assert!(s.locate("part").is_ok(), "shown again");
+    assert!(!i.focused(), "shown: focus does not come back");
+    assert!(!i.hovered(), "shown: the pointer is elsewhere");
+}

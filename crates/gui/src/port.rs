@@ -21,9 +21,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::engine::{Site, Stored};
 
 /// A typed way out, owned by the scope that made it ([`port`]). `Copy`.
+///
+/// It stays on the UI thread that made it: its `deliver` lives there, so a
+/// port is neither `Send` nor `Sync` (another thread hands the UI thread a
+/// value through a [`crate::mailbox`]'s [`crate::Sender`]):
+///
+/// ```compile_fail
+/// fn needs_send<T: Send>(_: T) {}
+/// fn to_a_worker(port: gui::Port<u8>) {
+///     needs_send(port);
+/// }
+/// ```
 pub struct Port<M: 'static> {
     id: u64,
     ty: PhantomData<fn(M)>,
+    /// Of the UI thread that made it: neither `Send` nor `Sync`.
+    ui: PhantomData<Rc<()>>,
 }
 
 impl<M: 'static> Clone for Port<M> {
@@ -59,12 +72,22 @@ struct Entry<M: 'static> {
     /// entering it again. Empty, it holds no allocation.
     queued: RefCell<VecDeque<M>>,
     running: Cell<bool>,
+    /// What owned it when it was made: while that owner leaves, posts are
+    /// held for its revival ([`crate::reactive::holds`]).
+    owner: Option<crate::reactive::OwnerId>,
+    /// Posts held and not yet delivered: a later one waits behind them.
+    waiting: Cell<usize>,
 }
 
 crate::engine::engine_local! {
-    /// Each open port, by id. A fork sees none of the live ones (what it
-    /// posts reaches nothing) and what it opens goes with it.
+    /// Each open port's delivery, by id. A fork reaches none of the live
+    /// ones (what it posts reaches nothing) and what it opens goes with it.
     [Fresh] static PORTS: RefCell<Vec<(u64, Rc<dyn Any>)>> = const { RefCell::new(Vec::new()) };
+    /// The ports open, by id: what [`Port::is_open`] reads, live and in a
+    /// fork alike (a check reads live state; only a post is held back).
+    /// A fork closes none (it runs no cleanup) and what it opens goes with
+    /// it.
+    [Fork(log)] static OPEN: RefCell<crate::engine::ForkMap<u64, ()>> = RefCell::default();
     /// The window each port was made in, by id: retired as it closes
     /// ([`close_window`]).
     [Fresh] static MADE_IN: RefCell<Vec<(u64, Stored<()>)>> = const { RefCell::new(Vec::new()) };
@@ -87,18 +110,26 @@ pub fn port<M: 'static>(deliver: impl FnMut(M) + 'static) -> Port<M> {
     let owner = crate::engine::owner("gui::port");
     let id = crate::engine::unique_id(&NEXT);
     let deliver: Deliver<M> = Box::new(deliver);
+    let held_by = crate::reactive::owner();
     let entry: Rc<dyn Any> = Rc::new(Entry {
-        deliver: Stored::new(Site::Mail, RefCell::new(deliver)),
+        deliver: Stored::owned(Site::Mail, held_by, RefCell::new(deliver)),
         queued: RefCell::new(VecDeque::new()),
         running: Cell::new(false),
+        owner: held_by,
+        waiting: Cell::new(0),
     });
     PORTS.with(|p| p.borrow_mut().push((id, entry)));
-    MADE_IN.with(|m| m.borrow_mut().push((id, Stored::new(Site::Mail, ()))));
+    OPEN.with_borrow_mut(|o| o.insert(id, ()));
+    MADE_IN.with(|m| m.borrow_mut().push((id, Stored::owned(Site::Mail, held_by, ()))));
     match owner {
         crate::engine::Owner::Scope => crate::reactive::on_release(move || retire(id)),
         crate::engine::Owner::Window | crate::engine::Owner::Nothing => {}
     }
-    Port { id, ty: PhantomData }
+    Port {
+        id,
+        ty: PhantomData,
+        ui: PhantomData,
+    }
 }
 
 /// Port `id`'s entry, while it is open.
@@ -113,6 +144,7 @@ fn entry(id: u64) -> Option<Rc<dyn Any>> {
 /// the lists are let go of (a drop that makes or closes a port finds them
 /// free).
 fn retire(id: u64) {
+    OPEN.try_with(|o| o.with_mut(|o| o.remove(&id))).ok();
     let entry = PORTS
         .try_with(|p| {
             let mut p = p.borrow_mut();
@@ -165,6 +197,48 @@ impl<M: 'static> Port<M> {
         let Ok(open) = open.downcast::<Entry<M>>() else {
             return;
         };
+        // The gate holds its owner (ADR-0036: it leaves, or is pending):
+        // the post waits for its release in the queue of work due after
+        // layout, at its place (so posts across rows keep the order they
+        // were made), and one after it waits behind it. Its owner gone,
+        // the post is dropped there.
+        if open.waiting.get() != 0
+            || matches!(
+                open.deliver.hold(),
+                Some(crate::engine::Hold::Frozen | crate::engine::Hold::Pending)
+            )
+        {
+            open.waiting.set(open.waiting.get().saturating_add(1));
+            let id = self.id;
+            /// Counts the post off however it ends: delivered, or dropped.
+            struct Waiting<M: 'static>(u64, PhantomData<fn() -> M>);
+            impl<M: 'static> crate::engine::Ending for Waiting<M> {
+                fn end(self) {
+                    if let Some(open) = entry(self.0).and_then(|e| e.downcast::<Entry<M>>().ok()) {
+                        open.waiting.set(open.waiting.get().saturating_sub(1));
+                    }
+                }
+            }
+            let waiting = crate::engine::Ends::new(Waiting::<M>(id, PhantomData));
+            crate::component::hold_post(Stored::owned(
+                Site::Mail,
+                open.owner,
+                Box::new(move || {
+                    drop(waiting);
+                    let open = entry(id).and_then(|e| e.downcast::<Entry<M>>().ok());
+                    if let Some(open) = open {
+                        Self::deliver(id, &open, message);
+                    }
+                }),
+            ));
+            return;
+        }
+        Self::deliver(self.id, &open, message);
+    }
+
+    /// Deliver `message` through `open`, port `id`'s entry, now (or, while
+    /// it delivers, as that delivery returns).
+    fn deliver(id: u64, open: &Entry<M>, message: M) {
         if open.running.get() {
             open.queued.borrow_mut().push_back(message);
             return;
@@ -176,32 +250,46 @@ impl<M: 'static> Port<M> {
                 self.0.set(false);
             }
         }
-        open.running.set(true);
-        let _running = Running(&open.running);
-        let mut next = Some(message);
-        while let Some(message) = next {
-            open.deliver.call(|d| {
-                if let Ok(mut d) = d.try_borrow_mut() {
-                    d(message);
+        // Each delivery under a catch of its own, as a mailbox's values are:
+        // one whose `deliver` panics leaves what it posted to be delivered,
+        // in order, before its panic goes on (inside a turn, to the turn's
+        // arbiter as it is caught; outside one, the first goes on once the
+        // queue is drained). A later post never overtakes a queued one.
+        let mut all = crate::engine::Gather::new();
+        {
+            open.running.set(true);
+            let _running = Running(&open.running);
+            let mut next = Some(message);
+            while let Some(message) = next {
+                all.run(|| {
+                    open.deliver.call(|d| {
+                        if let Ok(mut d) = d.try_borrow_mut() {
+                            d(message);
+                        }
+                    })
+                });
+                // Closed by what it delivered: what waits is dropped with it.
+                if entry(id).is_none() {
+                    break;
                 }
-            });
-            // Closed by what it delivered: what waits is dropped with it.
-            if entry(self.id).is_none() {
-                break;
+                next = open.queued.borrow_mut().pop_front();
             }
-            next = open.queued.borrow_mut().pop_front();
         }
+        all.finish();
     }
 
     /// Whether it is open: its owner lives, its window too.
     #[must_use]
     pub fn is_open(self) -> bool {
-        entry(self.id).is_some()
+        OPEN.try_with(|o| o.with(|o| o.contains_key(&self.id))).unwrap_or(false)
     }
 }
 
-/// A job's cancel token: set as its owner ends ([`spawn`]) or by
-/// [`Task::cancel`]. A job reads it where it can stop early.
+/// A job's cancel token: set as its owner ends or its window closes (at
+/// once, whatever a delivery under way holds: it is the closed flag of the
+/// job's answer mailbox, [`crate::mailbox`]), or by [`Task::cancel`]. A
+/// job that answered is not cancelled. A job reads it where it can stop
+/// early.
 #[derive(Clone, Debug, Default)]
 pub struct Cancel(Arc<AtomicBool>);
 
@@ -217,33 +305,32 @@ impl Cancel {
     }
 }
 
-/// Sets the token as it drops: kept by the job's answer, so a job whose
-/// answer can never run (its owner ended, its window closed) is cancelled.
-struct CancelOnDrop(Cancel);
-
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        self.0.set();
-    }
-}
-
 /// A job [`spawn`] started.
 #[derive(Clone, Debug)]
 pub struct Task {
     cancel: Cancel,
+    /// Set as its answer is handed to `then`, before `then` runs: a job
+    /// that answered is not cancelled, whatever `then` ends.
+    answered: Arc<AtomicBool>,
 }
 
 impl Task {
-    /// Cancel it: its result is dropped, and `then` never runs.
+    /// Cancel it: its result is dropped, and `then` never runs. Inside a
+    /// fork (a check) it cancels nothing: a cancellation is an effect on
+    /// the outside world, which a fork's effects never reach (ADR-0028,
+    /// rule 5).
     pub fn cancel(&self) {
+        if crate::engine::forking() {
+            return;
+        }
         self.cancel.set();
     }
 
-    /// Whether it was cancelled (by its owner ending too), or never started
-    /// (inside a fork).
+    /// Whether it was cancelled (by its owner ending too) before it
+    /// answered, or never started (inside a fork).
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
-        self.cancel.is_cancelled()
+        self.cancel.is_cancelled() && !self.answered.load(Ordering::Acquire)
     }
 }
 
@@ -267,18 +354,33 @@ pub fn spawn<T: Send + 'static>(
     let cancel = Cancel::default();
     if crate::engine::forking() {
         cancel.set();
-        return Task { cancel };
+        return Task {
+            cancel,
+            answered: Arc::default(),
+        };
     }
     let mut then = Some(then);
-    let ended = CancelOnDrop(cancel.clone());
-    let answer = crate::mailbox::mailbox(move |value: T| {
-        if ended.0.is_cancelled() {
-            return;
-        }
-        if let Some(then) = then.take() {
-            then(value);
-        }
-    });
+    let ended = cancel.clone();
+    let answered = Arc::new(AtomicBool::new(false));
+    let done = Arc::clone(&answered);
+    // Its answer's mailbox is closed by `cancel`'s flag: retired (its owner
+    // ended, its window closed), the job is cancelled at once; answered,
+    // its sender gone, it ends with the flag unset. Answered is marked
+    // before `then` runs: a `then` that ends its own owner (a dialog that
+    // closes itself on success) retires the mailbox and sets the flag, and
+    // the task stays answered (Codex K4g r3 CHANGED-1).
+    let answer = crate::mailbox::closed_by(
+        move |value: T| {
+            if ended.is_cancelled() {
+                return;
+            }
+            if let Some(then) = then.take() {
+                done.store(true, Ordering::Release);
+                then(value);
+            }
+        },
+        Arc::clone(&cancel.0),
+    );
     let token = cancel.clone();
     let started = std::thread::Builder::new().name("gui spawn".to_owned()).spawn(move || {
         let out = job(&token);
@@ -290,7 +392,7 @@ pub fn spawn<T: Send + 'static>(
     if started.is_err() {
         cancel.set();
     }
-    Task { cancel }
+    Task { cancel, answered }
 }
 
 #[cfg(test)]

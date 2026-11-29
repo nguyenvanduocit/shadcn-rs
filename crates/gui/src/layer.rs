@@ -159,13 +159,17 @@ impl Default for DismissPolicy {
 /// What the owner of a layer is asked.
 pub type DismissHandler = Rc<dyn Fn(&DismissReason) -> Dismiss>;
 
+/// A [`DismissHandler`] with its owner as it was given (ADR-0036): the
+/// gate asks that owner as it would run.
+type Answer = (crate::engine::Kept, DismissHandler);
+
 /// A floating layer as the engine keeps it: modal or not, the requests it
 /// takes, who answers them, and the focus scope over its region.
 #[derive(Clone, Default)]
 pub struct Layer {
     pub(crate) modal: bool,
     pub(crate) policy: DismissPolicy,
-    pub(crate) on_dismiss: Option<DismissHandler>,
+    pub(crate) on_dismiss: Option<Answer>,
     pub(crate) scope: Option<FocusScope>,
     pub(crate) handle: Option<LayerHandle>,
     /// Nothing in its region is a Tab stop ([`Self::tab_stops`]).
@@ -200,7 +204,7 @@ impl Layer {
     #[must_use]
     pub fn on_dismiss(self, f: impl Fn(&DismissReason) -> Dismiss + 'static) -> Self {
         Self {
-            on_dismiss: Some(Rc::new(f)),
+            on_dismiss: Some((crate::engine::Kept::new(crate::engine::Site::Dismiss), Rc::new(f))),
             ..self
         }
     }
@@ -277,9 +281,7 @@ impl Layer {
         }
         // The owner's closure, through the one gate: a fork asks no one
         // (ADR-0028, rule 5), and a request no one answers is not taken.
-        self.on_dismiss
-            .as_ref()
-            .and_then(|f| crate::engine::call_out(crate::engine::Site::Dismiss, || f(reason)))
+        self.on_dismiss.as_ref().and_then(|(kept, f)| kept.call(|| f(reason)))
     }
 }
 
@@ -288,7 +290,7 @@ static NEXT_HANDLE: crate::engine::IdKind = crate::engine::IdKind::new("layer ha
 
 crate::engine::engine_local! {
     /// Who answers each handle's requests, as the last settled frame has it.
-    [Fresh] static ANSWERS: RefCell<Vec<(LayerHandle, DismissHandler)>> = const { RefCell::new(Vec::new()) };
+    [Fresh] static ANSWERS: RefCell<Vec<(LayerHandle, Answer)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A layer's name for code: made once (a component's setup), given to its
@@ -317,8 +319,15 @@ impl LayerHandle {
     /// Ask the layer to close ([`DismissReason::Programmatic`]); its
     /// owner's answer, `None` when no such layer is open.
     pub fn dismiss(self) -> Option<Dismiss> {
-        let f = ANSWERS.with(|a| a.borrow().iter().find(|(h, _)| *h == self).map(|(_, f)| Rc::clone(f)))?;
-        Some(f(&DismissReason::Programmatic))
+        let (kept, f) = ANSWERS.with(|a| {
+            a.borrow()
+                .iter()
+                .find(|(h, _)| *h == self)
+                .map(|(_, (k, f))| (*k, Rc::clone(f)))
+        })?;
+        // The owner's closure, through the one gate (ADR-0028, rule 5;
+        // its owner asked, ADR-0036).
+        kept.call(|| f(&DismissReason::Programmatic))
     }
 }
 
@@ -560,8 +569,8 @@ impl Stack {
             let mut a = a.borrow_mut();
             a.clear();
             for e in &self.entries {
-                if let (Some(h), Some(f)) = (e.spec.handle, &e.spec.on_dismiss) {
-                    a.push((h, Rc::clone(f)));
+                if let (Some(h), Some((k, f))) = (e.spec.handle, &e.spec.on_dismiss) {
+                    a.push((h, (*k, Rc::clone(f))));
                 }
             }
         });

@@ -57,8 +57,23 @@ struct Timer {
 /// through the gate, under `all`: one that panics leaves the others to run.
 fn run_timer(timer: &Timer, all: &mut crate::engine::Gather) {
     all.run(|| {
+        // The gate asks its owner as it runs (ADR-0036).
         timer.run.call(|f| crate::reactive::run_owned(timer.owner, f));
     });
+}
+
+impl Timer {
+    /// Whether the gate holds it (ADR-0036: its owner leaves, or is under
+    /// a control node whose commit is pending): it stays in the queue, not
+    /// due, until it is released (then it runs if due, in due order with
+    /// the rest) or its owner is gone (whose teardown cancels it). Asked
+    /// at every take, so one a timer before it froze waits too.
+    fn held(&self) -> bool {
+        matches!(
+            self.run.hold(),
+            Some(crate::engine::Hold::Frozen | crate::engine::Hold::Pending)
+        )
+    }
 }
 
 /// `window` closes: the timers set in it are cancelled (ADR-0015, the
@@ -497,7 +512,7 @@ fn take_due(by: Duration) -> Option<Timer> {
         let first = timers
             .iter()
             .enumerate()
-            .filter(|(_, x)| x.due <= by)
+            .filter(|(_, x)| x.due <= by && !x.held())
             .min_by_key(|(_, x)| (x.due, x.id))
             .map(|(i, _)| i)?;
         Some(timers.remove(first))
@@ -519,7 +534,7 @@ pub fn after(delay: Duration, f: impl Fn() + 'static) -> TimerId {
         t.borrow_mut().timers.push(Timer {
             due: current().saturating_add(delay),
             id,
-            run: crate::engine::Stored::new(crate::engine::Site::Timer, Box::new(f)),
+            run: crate::engine::Stored::owned(crate::engine::Site::Timer, crate::reactive::owner(), Box::new(f)),
             owner: crate::reactive::owner(),
         });
     });
@@ -573,13 +588,21 @@ pub fn run_due_timers() -> bool {
 /// When the last timer due by `by` on the clock is due, if one is pending.
 #[must_use]
 pub fn last_due_by(by: Duration) -> Option<Duration> {
-    TIMERS.with(|t| t.borrow().timers.iter().map(|x| x.due).filter(|&due| due <= by).max())
+    TIMERS.with(|t| {
+        t.borrow()
+            .timers
+            .iter()
+            .filter(|x| x.due <= by && !x.held())
+            .map(|x| x.due)
+            .max()
+    })
 }
 
-/// When the next timer is due, in real time.
+/// When the next timer is due, in real time (one held waits for its
+/// owner's revival, not for a time).
 #[must_use]
 pub fn next_deadline() -> Option<Instant> {
-    let due = TIMERS.with(|t| t.borrow().timers.iter().map(|x| x.due).min())?;
+    let due = TIMERS.with(|t| t.borrow().timers.iter().filter(|x| !x.held()).map(|x| x.due).min())?;
     start().checked_add(due)
 }
 

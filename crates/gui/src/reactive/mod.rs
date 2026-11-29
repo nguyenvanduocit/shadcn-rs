@@ -120,13 +120,56 @@ pub(crate) fn run_owned<R>(owner: Option<OwnerId>, f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// Whether a control node's source changed and its structure commit has
+/// not run yet.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "K4d: read by K4f's devtools; tests read it now")
+)]
+pub(crate) fn structure_pending() -> bool {
+    runtime::structure_pending()
+}
+
+/// Whether `owner` (as [`owner`] gave it) is frozen (ADR-0026, "Leaving"):
+/// what it owns runs nothing, a callback of it answers `None` and a hook
+/// of it waits.
+pub(crate) fn is_frozen(owner: OwnerId) -> bool {
+    owner.node().is_some_and(runtime::is_frozen)
+}
+
+/// The predicate of the gate (ADR-0036), owned by the runtime that keeps
+/// the state bits: whether what `owner` owns is held now, and why. Gone
+/// (disposed, or of another thread), frozen (in a leaving subtree), or,
+/// asked with `pending`, under a control node whose structure commit has
+/// not ended. When nothing is frozen or pending, one borrow and the
+/// owner's liveness; frozen is the owner's own bit; pending is an owner
+/// walk, only while a commit is pending and only for a controlled owner.
+pub(crate) fn hold_of(owner: OwnerId, pending: bool) -> Option<crate::engine::Hold> {
+    let Some(node) = owner.node() else {
+        return Some(crate::engine::Hold::Gone);
+    };
+    runtime::try_with(|rt| rt.hold_of(node, pending)).unwrap_or(Some(crate::engine::Hold::Gone))
+}
+
+/// A number that moves whenever something may stop being held or start
+/// being gone (a freeze, a thaw, a structure commit's start or end, a
+/// disposal): a queue whose held entries were all held at the last value
+/// need not ask them again while it has not moved (ADR-0036).
+pub(crate) fn hold_epoch() -> u64 {
+    runtime::try_with(|rt| rt.hold_epoch()).unwrap_or(0)
+}
+
 /// Whether `owner` (as [`owner`] gave it) was not disposed; never, named
-/// on another thread.
+/// on another thread (tests).
+#[cfg(test)]
 pub(crate) fn is_live(owner: OwnerId) -> bool {
-    owner
-        .node()
-        .and_then(|o| runtime::try_with(|rt| rt.live(o).is_some()))
-        .unwrap_or(false)
+    hold_of(owner, false).is_none_or(|h| h != crate::engine::Hold::Gone)
+}
+
+/// How many effects and render nodes the runtime holds (tests).
+#[cfg(test)]
+pub(crate) fn held_len() -> usize {
+    runtime::freezing().3
 }
 
 pub(crate) fn has_owner() -> bool {
@@ -176,6 +219,20 @@ impl RenderNode {
     /// What its last run read.
     pub(crate) fn deps(self) -> Vec<SignalRef> {
         runtime::deps_of(self.0.index)
+    }
+
+    /// Mark it the source tracker of the control node whose scope is
+    /// `scope` (D037): its notification means that node's structure commit
+    /// is pending (K4d r1, A).
+    pub(crate) fn structure(self, scope: Scope) {
+        runtime::mark_structure(self.0, scope.id());
+    }
+
+    /// Held with its owner (a frozen instance whose output stays as it
+    /// was): if it is marked, its mark runs again once it is released
+    /// (ADR-0036), so the instance renders then.
+    pub(crate) fn hold(self) {
+        runtime::with(|rt| rt.hold_marked(self.0));
     }
 
     /// Whether something its last run read changed since (its mark ran):

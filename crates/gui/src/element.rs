@@ -149,12 +149,14 @@ fn in_owner<E: ?Sized + 'static, R: Default + Clone + 'static>(
     // the owner ended is live, and answers as no handler would.
     // Inside a dispatch, one that panics answers as no handler would, and
     // its panic goes on once the dispatch is done (the gate catches it).
+    // Its owner gone or leaving, the gate answers as no handler would
+    // (ADR-0036).
+    let kept = crate::engine::Kept::owned(site, owner);
     let call = move |e: &E| match owner {
-        Some(owner) if crate::reactive::is_live(owner) => crate::reactive::run_owned(Some(owner), || f(e)),
-        Some(_) => R::default(),
+        Some(owner) => crate::reactive::run_owned(Some(owner), || f(e)),
         None => f(e),
     };
-    Rc::new(move |e| match crate::engine::call_out(site, || call(e)) {
+    Rc::new(move |e| match kept.call(|| call(e)) {
         Some(r) => r,
         None if crate::engine::forking() => fork.answer(),
         None => R::default(),
@@ -276,6 +278,13 @@ pub struct Common {
     pub(crate) scroll_built: Option<Rc<dyn std::any::Any>>,
     /// The lists it joins when laid out ([`crate::Members`]).
     pub(crate) joins: Vec<crate::members::Join>,
+    /// The owner whose rows it shows while they leave (a leaving copy's,
+    /// K4d): its bindings ask the gate for this owner as they would run
+    /// ([`crate::engine::Site::Binding`], ADR-0036).
+    pub(crate) held_by: Option<crate::reactive::OwnerId>,
+    /// A leaving row's spliced output root (D058). Descendants still
+    /// carry `held_by` for bindings, independent of this placement mark.
+    pub(crate) exit_root: Option<crate::reactive::OwnerId>,
 }
 
 /// What a node states beyond its style: what a screen reader is told
@@ -920,13 +929,10 @@ impl Element {
     #[must_use]
     pub(crate) fn seg(&self, index: usize) -> crate::geometry::PathSeg {
         use crate::geometry::PathSeg;
-        // A layer at a keyed component's root, or at a static place, is
-        // placed as its content.
-        if let Self::Deferred(d) = self
-            && d.child
-                .common()
-                .is_some_and(|c| c.component_key.is_some() || c.place.is_some())
-        {
+        // A layer is placed as its content: by its key (a keyed component's
+        // root, a keyed node, K4e r2), its static place, or its place, as
+        // an ordinary child is, so keyed layers reordered keep their paths.
+        if let Self::Deferred(d) = self {
             return d.child.seg(index);
         }
         match self.common() {

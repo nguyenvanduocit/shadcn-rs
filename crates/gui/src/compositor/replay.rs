@@ -2468,6 +2468,88 @@ fn mail_from_another_thread_replays_in_its_place_among_the_input() {
     assert!(differ.is_empty(), "frames (live, replayed) differ: {differ:?}\n{text}");
 }
 
+/// Codex K4g r3 h3 1: a mailbox whose only sender goes with nothing sent
+/// logs no value: the last sender's going lets the mailbox go, unlogged,
+/// so the log holds what was taken, live and in a replay alike, and a
+/// replay whose producer still holds its sender waits for no value that
+/// never was.
+#[test]
+fn a_sender_dropped_with_nothing_sent_logs_no_mail_and_replays_alike() {
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::time::Instant;
+
+    let live_calls: Arc<Mutex<Vec<String>>> = Arc::default();
+    let live_slot: MailSlot = Arc::default();
+    let page = a_mail_page(Arc::clone(&live_calls), Arc::clone(&live_slot));
+    let Ok(mut w) = crate::app::offscreen(
+        page,
+        crate::app::RunOptions::default(),
+        (300, 300),
+        1.0,
+        Duration::from_millis(8),
+    ) else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    let path = std::env::temp_dir().join(format!("gui-mail-dropped-{}.txt", std::process::id()));
+    if w.record_input(&path, (300, 300), 1.0).is_err() {
+        eprintln!("no temp file: skipped");
+        return;
+    }
+    let made = Instant::now() + Duration::from_secs(10);
+    while live_slot.lock().unwrap_or_else(PoisonError::into_inner).is_none() && Instant::now() < made {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let sender = live_slot
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+        .expect("the page made its mailbox");
+    // The render thread can present a blank frame before the first UI commit.
+    let committed = Instant::now() + Duration::from_secs(10);
+    while w.presented().commit == 0 && Instant::now() < committed {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_ne!(w.presented().commit, 0, "live presented the page before input");
+    w.send(Event::Moved(50.0, 20.0));
+    std::thread::spawn(move || drop(sender)).join().expect("the dropper");
+    w.send(Event::Primary(true));
+    w.send(Event::Primary(false));
+    let clicked = Instant::now() + Duration::from_secs(10);
+    while live_calls.lock().unwrap_or_else(PoisonError::into_inner).is_empty() && Instant::now() < clicked {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(w);
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    std::fs::remove_file(&path).ok();
+    let log = InputLog::parse(&text).expect("the live log reads back");
+    let mails = log
+        .observed
+        .iter()
+        .filter(|o| matches!(o.what, Observation::Mail(..)))
+        .count();
+    assert_eq!(mails, 0, "nothing was sent, so nothing was taken: {text}");
+    let live_calls = live_calls.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    assert_eq!(live_calls, ["click at (0.0, 0.0)"], "live heard the click: {text}");
+
+    let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+    let slot: MailSlot = Arc::default();
+    let page = crate::engine::owned(a_mail_page(Arc::clone(&calls), Arc::clone(&slot)));
+    let mut s = Scenario::measuring(page, 300, 300, 1.0).expect("a scenario");
+    s.settle().expect("a frame");
+    // The replay's producer holds its sender the whole replay.
+    let held = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let started = Instant::now();
+    replay_observed(&mut s, &log);
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "the replay waited for a value never sent: {text}"
+    );
+    drop(held);
+    let calls = calls.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    assert_eq!(calls, live_calls, "the replay heard what live did\n{text}");
+}
+
 /// The fault matrix's page: a bar over an outer list holding a pad that
 /// takes drags, an inner list beside a strip only the outer list is under,
 /// and a box whose wheel handler takes every wheel. Each handler notes

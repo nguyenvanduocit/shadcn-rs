@@ -584,6 +584,20 @@ impl NodeFlags {
         self.wake(changed);
     }
 
+    /// The node left the frame but stays retained (hidden: ADR-0026, "As
+    /// built (K4e)"): neither hovered, pressed nor focused, as a node
+    /// removed reads; `disabled` stays as its attributes give it.
+    pub(crate) fn leave_frame(&self) {
+        let changed = crate::engine::commit_here(|c| {
+            self.put(Flag::Hovered, false, c)
+                | self.put(Flag::Pressed, false, c)
+                | self.put(Flag::Focused, false, c)
+                | self.put(Flag::FocusVisible, false, c)
+                | self.put(Flag::FocusWithin, false, c)
+        });
+        self.wake(changed);
+    }
+
     /// Hit testing: the pointer came over the node or left it.
     pub(crate) fn set_hovered(&self, on: bool, c: &Commit) {
         self.wake(self.put(Flag::Hovered, on, c));

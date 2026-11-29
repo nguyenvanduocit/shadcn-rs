@@ -32,7 +32,8 @@ impl Effect {
         // rule).
         // Kept in its window ([`crate::engine::Stored`]): each run there,
         // in a turn, and none once that window closed.
-        let f = crate::engine::Stored::new(crate::engine::Site::Effect, f);
+        // The runtime gates its runs by its own node (ADR-0036).
+        let f = crate::engine::Stored::by_runtime(crate::engine::Site::Effect, f);
         let run: Run = Rc::new(move || {
             f.run(|f| f());
         });
@@ -114,7 +115,8 @@ pub fn watch<T: PartialEq + 'static>(
 /// cancelled with the window, never run in another.
 #[track_caller]
 pub fn on_cleanup(f: impl FnOnce() + 'static) {
-    let f = crate::engine::Stored::new(crate::engine::Site::Cleanup, f);
+    // A teardown: never held (ADR-0036).
+    let f = crate::engine::Stored::by_runtime(crate::engine::Site::Cleanup, f);
     register(Location::caller(), move || {
         f.run_once(|f| f());
     });

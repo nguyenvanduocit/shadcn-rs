@@ -5,42 +5,77 @@ use std::sync::Arc;
 use crate::element::{Common, Element};
 use crate::focus::FocusHandle;
 use crate::geometry::{NodePath, PathSeg};
-use crate::style::{ContentStyle, Cursor, Display, Length, ResolvedText, Style};
+use crate::style::{Cursor, Display, Length, ResolvedText, Style};
 use crate::text::Run;
 
 use super::attrs::AttrBinding;
-use super::binding::{StyleBinding, Tracked, Tracker};
+use super::binding::{StyleBinding, Tracked};
+use super::identity::{Evidence, Ident, kind_of};
 use super::{
-    Behaviour, BoxStyle, Extra, ImageMeasure, Inherit, LayerTodo, LayoutTree, Leaf, Len, NO_SLOT, Node, PaintStyle,
+    Behaviour, BoxStyle, Extra, HeldLayer, ImageMeasure, Inherit, LayerTodo, LayoutTree, Leaf, Len, Node, PaintStyle,
     Pass, Pending, PendingInput, SpanTarget, UiState, engine, leaf, need, trim_scratch, writable,
 };
 
-fn kind_of(el: &Element) -> u8 {
-    match el {
-        Element::Div(_) => 1,
-        Element::Text(_) => 2,
-        Element::Icon(_) => 3,
-        Element::Input(_) => 4,
-        Element::Figures(_) => 5,
-        Element::Image(_) => 6,
-        Element::Deferred(_) => 7,
-        Element::Component(_) => 8,
-        Element::Drawn(_) => 9,
-        Element::Empty => 0,
+/// The homes of the nodes a children patch moves (ADR-0026, "As built
+/// (K4e)": a pass never leaves a retained node homeless, even while it
+/// unwinds): the old children, in flow and offstage, and the new lists,
+/// in declared order. Each node is patched in place in one of these, never
+/// on the stack; if a panic unwinds through the patch, every node goes
+/// back to its parent's children, for the repair to resolve again.
+struct Homes<'a> {
+    home: &'a mut Vec<Node>,
+    old: Vec<Option<Node>>,
+    out: Vec<Node>,
+    off: Vec<Node>,
+    /// Put back on a panic (a test's fault turns it off).
+    restore: bool,
+}
+
+impl Homes<'_> {
+    /// The lists, taken: nothing is left to put back.
+    fn finish(&mut self) -> (Vec<Option<Node>>, Vec<Node>, Vec<Node>) {
+        (
+            std::mem::take(&mut self.old),
+            std::mem::take(&mut self.out),
+            std::mem::take(&mut self.off),
+        )
     }
 }
 
-/// The component instance whose output's root `el` is, if it is one.
-fn instance_of(el: &Element) -> Option<crate::reactive::OwnerId> {
-    el.common().and_then(|c| c.handlers.instance)
+impl Drop for Homes<'_> {
+    fn drop(&mut self) {
+        if self.restore && std::thread::panicking() {
+            self.home.extend(self.old.drain(..).flatten());
+            self.home.append(&mut self.out);
+            self.home.append(&mut self.off);
+        }
+    }
 }
 
-/// Whether retained node `e` stands for `el` when patched: the same kind,
-/// made by the same instance. One another instance made at its place (a
-/// component replaced at its key) is another node, with an id of its own
-/// (ADR-0026, "As built (K4e)").
-fn stands_for(e: &Extra, el: &Element) -> bool {
-    e.kind == kind_of(el) && instance_of(&e.element) == instance_of(el)
+impl LayoutTree {
+    /// Whether retained node `e` stands for `el`, matched among one
+    /// parent's children or one declaring node's held layers: the one
+    /// correspondence rule ([`Evidence::stands_for`]). One another instance
+    /// made at its place (a component replaced at its key) is another node,
+    /// with an id of its own (ADR-0026, "As built (K4e)").
+    fn corresponds(&self, e: &Extra, el: &Element) -> bool {
+        #[cfg(test)]
+        if self.faults.skip_correspondence {
+            return true;
+        }
+        e.ev.stands_for(el)
+    }
+
+    /// Whether retained node `n`, at segment `seg`, stands for `el`.
+    fn fits(&self, n: &Node, el: &Element, seg: PathSeg) -> bool {
+        self.extra(n.user)
+            .is_some_and(|e| self.corresponds(e, el) && e.path.0.last() == Some(&seg))
+    }
+
+    /// Whether retained node `n` was last patched from `el` itself.
+    fn patched_from(&self, n: &Node, el: &Element) -> bool {
+        self.extra(n.user).is_some_and(|e| e.element.ptr_eq(el))
+    }
 }
 
 /// The focus handle of a node: its own, or one from its id when it is
@@ -56,143 +91,95 @@ struct Resolved {
     style_changed: bool,
     leaf_changed: bool,
     mine: Inherit,
+    /// It takes no space (`display: none`): it goes offstage.
+    hidden: bool,
 }
 
 impl LayoutTree {
-    /// Patch `old` into what `el` (at `path`) now is, or build it anew; `None`
-    /// when `el` takes no space.
+    /// Patch the root held in `slot` (the window's, or a layer's held by
+    /// its declaring node) into what `el` (at `path`) now is, patched in
+    /// place there; or, when it does not stand for `el`, release it and
+    /// build a new one there. How far its change reaches; `None` when it
+    /// takes no space (it stays in `slot`, offstage) or there is none.
     #[expect(clippy::too_many_arguments, reason = "a node, where it is and what it inherits")]
     pub(super) fn renew(
         &mut self,
         pass: &mut Pass<'_>,
-        old: Option<Node>,
+        slot: &mut Option<Node>,
         el: &Element,
         path: &NodePath,
         inherit: &Inherit,
         layer: usize,
         parent: u32,
-    ) -> Option<Node> {
-        self.renew_layer(pass, old, el, path, inherit, layer, parent)
-            .map(|(n, _)| n)
+    ) -> Option<engine::Change> {
+        // The one rule of every home: its segment and what it stands for
+        // (`fits`), the window root's key included (D046, rule 2).
+        let seg = path.0.last().copied().unwrap_or_else(|| el.seg(0));
+        #[cfg(test)]
+        let ignore_seg = self.faults.root_ignores_segment;
+        #[cfg(not(test))]
+        let ignore_seg = false;
+        let same = slot.as_ref().is_some_and(|n| {
+            if ignore_seg {
+                self.extra(n.user).is_some_and(|e| self.corresponds(e, el))
+            } else {
+                self.fits(n, el, seg)
+            }
+        });
+        if !same {
+            if let Some(n) = slot.take() {
+                self.release(n);
+            }
+            *slot = self.build(el, path.clone(), inherit, layer, parent);
+        }
+        let n = slot.as_mut()?;
+        let change = self.patch(pass, n, el, inherit, layer, !same, false);
+        if !same {
+            if let Some(e) = self.extra_mut(n.user) {
+                e.base = Some(Box::new(n.style.clone()));
+            }
+            n.invalidate();
+            return change.map(|_| engine::Change::Outer);
+        }
+        change
     }
 
-    #[expect(clippy::too_many_arguments, reason = "a node, where it is and what it inherits")]
-    pub(super) fn renew_layer(
-        &mut self,
-        pass: &mut Pass<'_>,
-        old: Option<Node>,
-        el: &Element,
-        path: &NodePath,
-        inherit: &Inherit,
-        layer: usize,
-        parent: u32,
-    ) -> Option<(Node, engine::Change)> {
-        let same = old
-            .as_ref()
-            .is_some_and(|n| self.extra(n.user).is_some_and(|e| stands_for(e, el)));
-        if same && let Some(mut n) = old {
-            return match self.patch(pass, &mut n, el, inherit, layer, false) {
-                Some(change) => Some((n, change)),
-                None => {
-                    self.release(n);
-                    None
-                }
-            };
-        }
-        if let Some(n) = old {
-            self.release(n);
-        }
-        let mut n = self.build(pass, el, path.clone(), inherit, layer, parent)?;
-        if let Some(e) = self.extra_mut(n.user) {
-            e.base = Some(Box::new(n.style.clone()));
-        }
-        n.invalidate();
-        Some((n, engine::Change::Outer))
-    }
-
-    /// A new node for `el` at `path`; `None` when it takes no space.
-    fn build(
-        &mut self,
-        pass: &mut Pass<'_>,
-        el: &Element,
-        path: NodePath,
-        inherit: &Inherit,
-        layer: usize,
-        parent: u32,
-    ) -> Option<Node> {
+    /// A new node for `el` at `path`, a child of `parent`, not resolved yet
+    /// (the caller puts it in its home and patches it there); `None` for an
+    /// element that is no node. A node built is a new node, with a new id.
+    fn build(&mut self, el: &Element, path: NodePath, inherit: &Inherit, layer: usize, parent: u32) -> Option<Node> {
         el.common()?;
         self.structure = true;
-        let (id, parked) = self.take_id(&path);
-        let u = self.alloc(Box::new(Extra {
+        let id = self.new_id(&path, el);
+        let ev = Evidence::of(el);
+        let u = self.alloc(Box::new(Extra::new(
             id,
-            path: path.clone(),
-            kind: kind_of(el),
-            name: None,
-            style: PaintStyle::default(),
-            text: inherit.text.clone(),
-            provides: ContentStyle::default(),
-            span_content: Vec::new(),
-            runs: Vec::new(),
-            spare_runs: Vec::new(),
-            last_spans: 0,
-            spare_boxes: Vec::new(),
-            takes_decorations: true,
-            span_bindings: Vec::new(),
-            span_styles: Vec::new(),
-            opacity: 1.0,
-            invisible: false,
-            dormant: false,
-            translating: false,
-            curves: None,
-            content: Pending::None,
-            behaviour: Rc::default(),
+            path.clone(),
+            ev,
+            inherit.clone(),
             layer,
-            style_binding: None,
-            text_binding: None,
-            draw_binding: None,
-            attr_binding: None,
-            base: None,
-            element: Element::Empty,
-            inherit: None,
-            mine: inherit.clone(),
             parent,
-            anchor: NO_SLOT,
-            own: need::RESOLVE,
-            below: 0,
-            index: u32::MAX,
-            ran: u64::MAX,
-            kids: None,
-            rebuilt: 0,
-            resolve: Tracker::default(),
-            place: Tracker::default(),
-            focus_id: None,
-            claim: None,
-            motion: false,
-            measures: false,
-            fresh_behaviour: true,
-            hidden: None,
-            hidden_waits: Vec::new(),
-            hidden_mark: None,
-            interaction: crate::engine::Ends::default(),
-        }));
+        )));
+        self.by_id.insert(id, (u, Ident { path: path.clone(), ev }));
         self.by_path.insert(path, u);
-        self.by_id.insert(id, u);
         let mut node = Node::new(BoxStyle::default(), None);
         node.user = u;
-        if self.patch(pass, &mut node, el, inherit, layer, true).is_none() {
-            // Hidden still: what of its subtree it parked stays parked.
-            let prior = self.untake(parked);
-            self.hide_as(parent, node, prior);
-            return None;
-        }
         Some(node)
     }
 
     /// Bring `node` up to `el`; how far its change reaches, or `None` when
-    /// `el` now takes no space. A node whose element is the one it was
-    /// patched from, with nothing marked on it, is not resolved again; its
-    /// subtree is walked only where something below is marked, and skipped
-    /// when nothing is.
+    /// it takes no space (it is offstage). A node whose element is the one
+    /// it was patched from, with nothing marked on it, is not resolved
+    /// again; its subtree is walked only where something below is marked,
+    /// and skipped when nothing is.
+    ///
+    /// `hid`: an ancestor is offstage. What is marked waits until it is
+    /// shown: a node patched from the element it was is left as it is; one
+    /// whose element changed is resolved and its children reconciled (the
+    /// structure kept eagerly, as Vue's `v-show` keeps patching), with no
+    /// motion sampled, no list joined, no field claimed and no layer
+    /// declared, and it stays marked to do those once shown.
+    #[expect(clippy::too_many_arguments, reason = "a node, its element and what it inherits")]
     fn patch(
         &mut self,
         pass: &mut Pass<'_>,
@@ -201,19 +188,22 @@ impl LayoutTree {
         inherit: &Inherit,
         layer: usize,
         force: bool,
+        hid: bool,
     ) -> Option<engine::Change> {
         let common = el.common()?;
         let u = node.user;
-        let (same, own, below) = self.extra(u).map_or((false, need::RESOLVE, 0), |ex| {
+        let (same, own, below, offstage) = self.extra(u).map_or((false, need::RESOLVE, 0, false), |ex| {
             (
                 el.ptr_eq(&ex.element) && ex.inherit.as_ref() == Some(inherit) && ex.layer == layer,
                 ex.own,
                 ex.below,
+                ex.offstage,
             )
         });
-        if !force && same && own & need::RESOLVE == 0 {
-            if (own | below) & (need::RESOLVE | need::VISIT) == 0 {
-                return Some(engine::Change::None);
+        let shown = |change| (!offstage).then_some(change);
+        if !force && same && (hid || own & need::RESOLVE == 0) {
+            if hid || offstage || (own | below) & (need::RESOLVE | need::VISIT) == 0 {
+                return shown(engine::Change::None);
             }
             return self.walk(pass, node, el, common);
         }
@@ -222,6 +212,8 @@ impl LayoutTree {
         // passes it on to its children the same way. Only the text, icons
         // and inputs that show it are written again; nothing lays out.
         if !force
+            && !hid
+            && !offstage
             && own & need::RESOLVE == 0
             && let Some(ex) = self.extra_mut(u)
             && el.ptr_eq(&ex.element)
@@ -236,67 +228,87 @@ impl LayoutTree {
         let mut ex = self.take_extra(u)?;
         let mut tracker = std::mem::take(&mut ex.resolve);
         let (probe, marks) = (*self.probe, Rc::clone(&self.marks));
-        let resolved = tracker.run(probe, &marks, u, need::RESOLVE, || {
-            self.resolve_own(pass, node, el, common, inherit, layer, &mut ex)
+        let r = tracker.run(probe, &marks, u, need::RESOLVE, || {
+            self.resolve_own(pass, node, el, common, inherit, layer, &mut ex, hid)
         });
         ex.resolve = tracker;
-        let Some(r) = resolved else {
-            self.put_extra(u, ex);
-            return None;
-        };
+        // Hidden, or below a hidden node: what only a shown node does waits.
+        let quiet = r.hidden || hid;
+        self.set_exit_root(u, ex.element.common().and_then(|c| c.exit_root), common.exit_root);
+        if quiet
+            && !self.detached
+            && let Some(o) = common.exit_root
+        {
+            self.exit_nominees.insert(o);
+        }
         // What it passes on changed: a change of what paints alone reaches
         // its children unresolved (above), any other resolves them.
         let mine_changed = ex.inherit.is_none() || !ex.mine.paints_as(&r.mine);
         ex.mine = r.mine;
         ex.element = el.clone();
         ex.inherit = Some(inherit.clone());
-        // Its children are built again below: hidden ones it does not
-        // build again are gone ([`LayoutTree::settle_ids`]).
-        ex.rebuilt = self.passes;
-        let visit = !common.joins.is_empty()
-            || el
-                .kids()
-                .is_some_and(|k| k.iter().any(|c| matches!(c, Element::Deferred(_))));
+        ex.offstage = r.hidden;
+        let visit = !quiet
+            && (!common.joins.is_empty()
+                || el
+                    .kids()
+                    .is_some_and(|k| k.iter().any(|c| matches!(c, Element::Deferred(_)))));
         ex.own = (ex.own & !(need::RESOLVE | need::VISIT)) | need::PLACE;
         if visit {
             ex.own |= need::VISIT;
         }
-        if ex.motion && pass.motion.busy(ex.id) {
+        if !quiet && ex.motion && pass.motion.busy(ex.id) {
             // What moves is sampled again next pass.
             ex.own |= need::RESOLVE;
         }
-        if let Some(f) = ex.focus_id {
+        if hid {
+            // Resolved again once shown, for what a shown node does.
+            ex.own |= need::RESOLVE;
+        }
+        // Found by its focus while shown: a hidden one does not take the
+        // handle from a shown one showing it.
+        if let Some(f) = ex.focus_id.filter(|_| !quiet) {
             self.by_focus.insert(f, u);
         }
-        if let Some(h) = ex.hidden.as_deref() {
-            // Its hidden children are built again below, and say again what they read.
-            h.track(|| ());
-        }
-        let stale = ex.hidden_waits.len();
         let path = ex.path.clone();
         let mine = ex.mine.clone();
         self.put_extra(u, ex);
 
+        // What changes below a hidden node changes no frame.
+        let structure_before = self.structure;
         let (structure, children) = match el.kids() {
-            Some(kids) => self.patch_children(pass, node, kids, &path, &mine, layer, force || mine_changed),
+            Some(kids) => self.patch_children(pass, node, kids, &path, &mine, layer, force || mine_changed, quiet),
             None => {
-                let gone = !node.children.is_empty();
+                let gone = !node.children.is_empty() || !node.offstage.is_empty();
                 for c in std::mem::take(&mut node.children) {
                     self.release(c);
                 }
+                for c in std::mem::take(&mut node.offstage) {
+                    self.release(c);
+                }
+                // No kids, so no layer: each it held goes.
+                self.match_layers(u, &[], None);
                 (gone, engine::Change::None)
             }
         };
-        // Its hidden children registered again as they were built: the
-        // registrations of the last build go.
-        if stale > 0
-            && let Some(ex) = self.extra_mut(u)
-        {
-            ex.hidden_waits.drain(..stale.min(ex.hidden_waits.len()));
+        if quiet {
+            self.structure = structure_before;
+        }
+        if r.hidden && !offstage {
+            // Hidden now: it and what it holds leave the frame, retained.
+            let mut nominees = std::mem::take(&mut self.exit_nominees);
+            self.leave_frame(node, pass.motion, false, &mut nominees);
+            self.exit_nominees = nominees;
         }
         let objects = self.lay_objects(node, el);
         self.sum_below(node);
-        Some(node.settle(r.style_changed, r.leaf_changed || structure || objects, children))
+        let content = r.leaf_changed || structure || objects;
+        let change = if quiet {
+            node.settle_unlaid(r.style_changed, content, children)
+        } else {
+            node.settle(r.style_changed, content, children)
+        };
+        (!r.hidden).then_some(change)
     }
 
     /// Set which of a paragraph's atomic inlines took space (are its
@@ -339,98 +351,287 @@ impl LayoutTree {
             })
     }
 
-    /// Let go of `node`, a child of `parent` that now takes no space, keeping
-    /// what decided that (its patch's reads and every binding's, of every
-    /// kind: [`Extra::trackers`]) as `parent`'s: a change there resolves
-    /// `parent` again, which builds it.
-    fn hide(&mut self, parent: u32, node: Node) {
-        self.hide_as(parent, node, Vec::new());
-    }
-
-    /// [`Self::hide`], with what its subtree parked before and did not
-    /// take again (ADR-0026, "As built (K4e)": hidden is not unmounted, so
-    /// its ids wait for it).
-    fn hide_as(&mut self, parent: u32, node: Node, prior: Vec<(NodePath, crate::geometry::NodeId)>) {
-        let reads: Vec<crate::reactive::RenderNode> =
-            self.extra(node.user).map_or_else(Vec::new, |e| e.trackers().collect());
-        if !reads.is_empty() && parent != NO_SLOT {
-            let marks = Rc::clone(&self.marks);
-            if let Some(p) = self.extra_mut(parent) {
-                let hidden = **p.hidden.get_or_insert_with(|| {
-                    super::binding::Node::new(crate::reactive::detached(|| {
-                        crate::reactive::RenderNode::new(move || {
-                            marks.try_with_mut(|m| m.push((parent, need::RESOLVE)));
-                            crate::component::frame_due();
-                        })
-                    }))
-                });
-                for r in reads {
-                    hidden.take_deps(r);
-                }
-            }
-        }
-        // Its sources' registrations wake the parent in its place.
-        // Into the parent's list, by its mark: both kept from the last time.
-        if parent != NO_SLOT
-            && let Some(mut waits) = self.extra_mut(parent).map(|p| std::mem::take(&mut p.hidden_waits))
-        {
-            let from = waits.len();
-            if let Some(e) = self.extra_mut(node.user) {
-                e.take_waits(&mut waits);
-            }
-            // Not what reads a handle bound inside it: a hidden node is never
-            // hovered nor focused, and built again it registers anew. Handed
-            // on, its unbinding would wake the parent, which builds it hidden
-            // again, which unbinds it.
-            let mut k = from;
-            while let Some(w) = waits.get(k) {
-                if w.handle().is_some_and(|h| self.bound_inside(&node, h)) {
-                    drop(waits.swap_remove(k));
-                } else {
-                    k = k.saturating_add(1);
-                }
-            }
-            let marks = Rc::clone(&self.marks);
-            if let Some(p) = self.extra_mut(parent) {
-                if let Some(moved) = waits.get(from..)
-                    && !moved.is_empty()
-                {
-                    let mark = p
-                        .hidden_mark
-                        .get_or_insert_with(|| super::binding::resolve_mark(&marks, parent));
-                    for w in moved {
-                        w.repoint(mark);
-                    }
-                }
-                p.hidden_waits = waits;
-            }
-        }
-        self.release_as(node, (parent != NO_SLOT).then_some(parent), prior);
-    }
-
-    /// Whether the handle numbered `handle` is bound to `node` or a node
-    /// below it.
-    fn bound_inside(&self, node: &Node, handle: u64) -> bool {
-        self.extra(node.user)
-            .and_then(|e| e.interaction.handle())
-            .is_some_and(|h| h.id() == handle)
-            || node.children.iter().any(|c| self.bound_inside(c, handle))
-    }
-
-    /// Recount what `node`'s subtree needs from its children.
+    /// Recount what `node`'s subtree needs from its children: all of what
+    /// its children in flow need, and of its offstage children only their
+    /// own resolve (one may be shown again); what waits below an offstage
+    /// child is not walked to (a hidden subtree costs no visit).
     fn sum_below(&mut self, node: &Node) {
-        let below = node
+        let shown = node
             .children
             .iter()
             .fold(0, |b, c| b | self.extra(c.user).map_or(0, |e| e.own | e.below));
+        let offstage = node
+            .offstage
+            .iter()
+            .fold(0, |b, c| b | self.extra(c.user).map_or(0, |e| e.own & need::RESOLVE));
         if let Some(e) = self.extra_mut(node.user) {
-            e.below = below;
+            e.below = shown | offstage;
         }
+    }
+
+    /// Hand on the layer the `held`-th deferred kid `d` of slot `declarer`
+    /// declares (its root at `path`), to lay out once this tree is.
+    fn declare(
+        pass: &mut Pass<'_>,
+        declarer: u32,
+        held: usize,
+        d: &Rc<crate::element::Deferred>,
+        path: NodePath,
+        mine: &Inherit,
+    ) {
+        pass.todo.push_back(LayerTodo {
+            deferred: Rc::clone(d),
+            path,
+            declarer,
+            held,
+            inert: mine.inert,
+            disabled: mine.disabled,
+        });
+    }
+
+    /// Reconcile slot `declarer`'s held layers to the deferred kids among
+    /// `kids`, in declared order: each kid keeps the held layer at its
+    /// segment that stands for its content, else holds a new one; held
+    /// layers no kid declares now go, at once. The decision is the
+    /// declaring node's alone, as releasing a child that went is its
+    /// parent's. `pool`: the node's old children (a test's fault looks
+    /// there too).
+    ///
+    /// Then each held layer that keeps a node is handled this pass, one
+    /// way or the other, never neither (D046, rule 1): `placed`, the
+    /// declarer will be placed, so each is declared (the layer loop renews
+    /// and places it); else each is patched where it is held, quiet (as
+    /// below a hidden node), its placement let go if anything changed. One
+    /// first declared while unplaced stays unbuilt until it is placed.
+    /// `path` and `mine`: the declarer's path and what it passes on.
+    #[expect(clippy::too_many_arguments, reason = "a declarer, its kids and how it stands")]
+    fn hold_layers(
+        &mut self,
+        pass: &mut Pass<'_>,
+        declarer: u32,
+        kids: &[Element],
+        pool: Option<&mut Vec<Option<Node>>>,
+        placed: bool,
+        path: &NodePath,
+        mine: &Inherit,
+    ) {
+        self.match_layers(declarer, kids, pool);
+        #[cfg(test)]
+        if !placed && self.faults.unplaced_layers_wait {
+            return;
+        }
+        let mut held = 0_usize;
+        for (i, kid) in kids.iter().enumerate() {
+            let Element::Deferred(d) = kid else { continue };
+            let k = held;
+            held = held.saturating_add(1);
+            if placed {
+                Self::declare(pass, declarer, k, d, path.child(kid.seg(i)), mine);
+                continue;
+            }
+            let detached = self.detached;
+            let Some(layer) = self.extra_mut(declarer).and_then(|e| e.layers.get_mut(k)) else {
+                continue;
+            };
+            let Some(mut n) = layer.node.take() else {
+                if !detached && layer.unbuilt.as_ref().is_none_or(|was| !was.ptr_eq(&d.child)) {
+                    layer.unbuilt = Some(d.child.clone());
+                    self.nominate_unbuilt_exits(&d.child);
+                }
+                continue;
+            };
+            // Out of its home while it is patched, and put back whatever
+            // happens: a panic leaves it held.
+            let (inherit, layer) = self.extra(n.user).map_or_else(
+                || {
+                    (
+                        Inherit {
+                            invisible: true,
+                            ..mine.clone()
+                        },
+                        0,
+                    )
+                },
+                |e| {
+                    (
+                        e.inherit.clone().unwrap_or_else(|| Inherit {
+                            invisible: true,
+                            ..mine.clone()
+                        }),
+                        e.layer,
+                    )
+                },
+            );
+            let ran = crate::engine::attempt(|| self.patch(pass, &mut n, &d.child, &inherit, layer, false, true));
+            let changed = !matches!(ran, Ok(Some(engine::Change::None)));
+            match self.extra_mut(declarer).and_then(|e| e.layers.get_mut(k)) {
+                Some(l) => {
+                    l.node = Some(n);
+                    if changed {
+                        l.memo = None;
+                    }
+                }
+                None => self.release(n),
+            }
+            if let Err(failed) = ran {
+                failed.go_on();
+            }
+        }
+    }
+
+    /// An unbuilt layer has no retained slots. Its resolved declaration
+    /// still contains the output roots of any nested control nodes. Visit
+    /// them without resolving bindings or creating layout nodes.
+    fn nominate_unbuilt_exits(&mut self, root: &Element) {
+        let mut todo = vec![root];
+        while let Some(el) = todo.pop() {
+            if let Element::Deferred(d) = el {
+                todo.push(&d.child);
+            } else {
+                if let Some(owner) = el.common().and_then(|c| c.exit_root) {
+                    self.exit_nominees.insert(owner);
+                }
+                if let Some(kids) = el.kids() {
+                    todo.extend(kids);
+                }
+            }
+        }
+    }
+
+    /// Match slot `declarer`'s held layers to the deferred kids among
+    /// `kids` (the first half of [`Self::hold_layers`]).
+    fn match_layers(&mut self, declarer: u32, kids: &[Element], pool: Option<&mut Vec<Option<Node>>>) {
+        let Some(ex) = self.extra_mut(declarer) else { return };
+        let mut held = std::mem::take(&mut ex.layers);
+        let mut k = 0_usize;
+        let mut aligned = true;
+        for (i, kid) in kids.iter().enumerate() {
+            let Element::Deferred(d) = kid else { continue };
+            let seg = kid.seg(i);
+            aligned &= held
+                .get(k)
+                .is_some_and(|h| h.seg == seg && h.node.as_ref().is_none_or(|n| self.fits(n, &d.child, seg)));
+            k = k.saturating_add(1);
+        }
+        if aligned && held.len() == k {
+            if let Some(ex) = self.extra_mut(declarer) {
+                ex.layers = held;
+            }
+            return;
+        }
+        #[cfg(test)]
+        let merge = self.faults.merge_layer_lists;
+        #[cfg(not(test))]
+        let merge = false;
+        let mut pool = pool;
+        let mut now: Vec<HeldLayer> = Vec::with_capacity(k);
+        for (i, kid) in kids.iter().enumerate() {
+            let Element::Deferred(d) = kid else { continue };
+            let seg = kid.seg(i);
+            let at = held
+                .iter()
+                .position(|h| h.seg == seg && h.node.as_ref().is_none_or(|n| self.fits(n, &d.child, seg)));
+            let layer = match at {
+                Some(at) => held.remove(at),
+                None => {
+                    // The fault: an in-flow or offstage child at the
+                    // segment stands for the layer's root.
+                    let node = if merge {
+                        pool.as_deref_mut().and_then(|p| {
+                            let at = p
+                                .iter()
+                                .position(|n| n.as_ref().is_some_and(|n| self.fits(n, &d.child, seg)))?;
+                            p.get_mut(at)?.take()
+                        })
+                    } else {
+                        None
+                    };
+                    HeldLayer {
+                        seg,
+                        node,
+                        unbuilt: None,
+                        memo: None,
+                        opened: 0,
+                    }
+                }
+            };
+            now.push(layer);
+        }
+        for h in held {
+            if let Some(n) = h.node {
+                self.release(n);
+            }
+        }
+        if let Some(ex) = self.extra_mut(declarer) {
+            ex.layers = now;
+        }
+    }
+
+    /// Put each of `node`'s retained children (in flow and offstage, each
+    /// list in declared order, each node patched from its kid in `kids`)
+    /// back in the list its last resolve says, in declared order: a child
+    /// hidden or shown moves between the two lists, nothing else changes.
+    /// Into the tree's spare lists, swapped with the node's: nothing is
+    /// allocated once they have grown.
+    fn rehome(&mut self, node: &mut Node, kids: &[Element]) {
+        self.structure = true;
+        let (mut shown, mut off) = std::mem::take(&mut self.spare_homes);
+        shown.clear();
+        off.clear();
+        {
+            let mut c = node.children.drain(..).peekable();
+            let mut o = node.offstage.drain(..).peekable();
+            for kid in kids {
+                if matches!(kid, Element::Deferred(_)) || kid.common().is_none() {
+                    continue;
+                }
+                let n = if c.peek().is_some_and(|n| self.patched_from(n, kid)) {
+                    c.next()
+                } else if o.peek().is_some_and(|n| self.patched_from(n, kid)) {
+                    o.next()
+                } else {
+                    None
+                };
+                if let Some(n) = n {
+                    if self.extra(n.user).is_some_and(|e| e.offstage) {
+                        off.push(n);
+                    } else {
+                        shown.push(n);
+                    }
+                }
+            }
+            // None is left (each was patched from its kid); kept if so.
+            for n in c.chain(o) {
+                if self.extra(n.user).is_some_and(|e| e.offstage) {
+                    off.push(n);
+                } else {
+                    shown.push(n);
+                }
+            }
+        }
+        std::mem::swap(&mut node.children, &mut shown);
+        std::mem::swap(&mut node.offstage, &mut off);
+        self.drop_offstage_fault(node);
+        self.spare_homes = (shown, off);
+    }
+
+    /// The test fault (d): offstage children released, not retained.
+    fn drop_offstage_fault(&mut self, node: &mut Node) {
+        #[cfg(test)]
+        if self.faults.drop_offstage {
+            for n in std::mem::take(&mut node.offstage) {
+                self.release(n);
+            }
+        }
+        let _ = node;
     }
 
     /// Walk a node that needs nothing itself to the children that need
     /// something, running what it does each pass (joining its lists,
-    /// handing on its deferred subtrees).
+    /// handing on its deferred subtrees). Its element is the one it was
+    /// patched from, so each of its children is the next of its list in
+    /// flow or of its offstage list patched from the kid: a merge of the
+    /// two in declared order.
     fn walk(&mut self, pass: &mut Pass<'_>, node: &mut Node, el: &Element, common: &Common) -> Option<engine::Change> {
         self.visits.walked = self.visits.walked.saturating_add(1);
         if !common.joins.is_empty() {
@@ -442,45 +643,37 @@ impl LayoutTree {
         let Some((path, mine, layer)) = self.extra(node.user).map(|e| (e.path.clone(), e.mine.clone(), e.layer)) else {
             return Some(engine::Change::None);
         };
-        let mut at = 0_usize;
+        let declares = all.iter().any(|k| matches!(k, Element::Deferred(_)));
+        if declares || self.extra(node.user).is_some_and(|e| !e.layers.is_empty()) {
+            // Walked, so shown and placed: its layers are declared.
+            self.hold_layers(pass, node.user, all, None, true, &path, &mine);
+        }
+        let (mut ci, mut oi) = (0_usize, 0_usize);
         let mut reach = engine::Change::None;
-        let mut gone: Vec<usize> = Vec::new();
-        for (i, kid) in all.iter().enumerate() {
-            if let Element::Deferred(d) = kid {
-                let seg = kid.seg(i);
-                pass.todo.push_back(LayerTodo {
-                    deferred: Rc::clone(d),
-                    path: path.child(seg),
-                    anchor: path.clone(),
-                    inert: mine.inert,
-                    disabled: mine.disabled,
-                });
+        let mut moved = false;
+        for kid in all {
+            if matches!(kid, Element::Deferred(_)) || kid.common().is_none() {
                 continue;
             }
-            if kid.common().is_none() {
-                continue;
-            }
-            // The children are the kids that took space, in order: a kid
-            // that is not the next child's element took none.
-            let Some(c) = node.children.get_mut(at) else { break };
-            let ours = self.extra(c.user).is_some_and(|e| e.element.ptr_eq(kid));
-            if !ours {
-                continue;
-            }
-            match self.patch(pass, c, kid, &mine, layer, false) {
-                Some(change) => reach = reach.max(change),
-                None => gone.push(at),
-            }
-            at = at.saturating_add(1);
-        }
-        let structure = !gone.is_empty();
-        for &g in gone.iter().rev() {
-            if g < node.children.len() {
-                let n = node.children.remove(g);
-                self.hide(node.user, n);
+            if node.children.get(ci).is_some_and(|c| self.patched_from(c, kid)) {
+                let Some(c) = node.children.get_mut(ci) else { continue };
+                ci = ci.saturating_add(1);
+                match self.patch(pass, c, kid, &mine, layer, false, false) {
+                    Some(change) => reach = reach.max(change),
+                    None => moved = true,
+                }
+            } else if node.offstage.get(oi).is_some_and(|c| self.patched_from(c, kid)) {
+                let Some(c) = node.offstage.get_mut(oi) else { continue };
+                oi = oi.saturating_add(1);
+                if self.patch(pass, c, kid, &mine, layer, false, false).is_some() {
+                    moved = true;
+                }
             }
         }
-        let structure = self.lay_objects(node, el) || structure;
+        if moved {
+            self.rehome(node, all);
+        }
+        let structure = self.lay_objects(node, el) || moved;
         self.sum_below(node);
         if !structure && reach == engine::Change::None {
             return Some(engine::Change::None);
@@ -489,7 +682,10 @@ impl LayoutTree {
     }
 
     /// Resolve `el`'s own style and content into `node` and `ex`: what
-    /// changed, or `None` when it now takes no space.
+    /// changed, and whether it now takes no space. Resolved fully either
+    /// way, so showing it again builds nothing; hidden (or `hid`, below a
+    /// hidden node) it samples no motion, joins no list and claims no
+    /// field.
     #[expect(clippy::too_many_arguments, reason = "a node, its element and what it inherits")]
     fn resolve_own(
         &mut self,
@@ -500,8 +696,12 @@ impl LayoutTree {
         inherit: &Inherit,
         layer: usize,
         ex: &mut Extra,
-    ) -> Option<Resolved> {
+        hid: bool,
+    ) -> Resolved {
         let u = node.user;
+        // A leaving copy's bindings ask the gate for its row's owner as they
+        // would run (ADR-0036, K4d): held, each keeps what it gave.
+        let _held = super::binding::Holding::enter(common.held_by);
         // The one order a node resolves in, so each binding reads the
         // node's flags bound and as they are (never an unbound handle,
         // whose late bind would be a write from the frame):
@@ -542,17 +742,18 @@ impl LayoutTree {
             self.bind_flags(pass.state, el, common, disabled, ex, layer);
         }
         let mut style = self.resolve_style(common, ex, u);
-        if style.display == Display::None {
-            return None;
+        let hidden = style.display == Display::None;
+        let quiet = hidden || hid;
+        if !quiet {
+            if !common.joins.is_empty() {
+                self.joining.push(u);
+            }
+            let sampled = pass.motion.sample(ex.id, &ex.path, &mut style);
+            ex.translating = sampled.translating;
+            ex.curves = sampled.curves;
+            ex.motion |= sampled.kept;
+            ex.measures = sampled.measures;
         }
-        if !common.joins.is_empty() {
-            self.joining.push(u);
-        }
-        let sampled = pass.motion.sample(ex.id, &ex.path, &mut style);
-        ex.translating = sampled.translating;
-        ex.curves = sampled.curves;
-        ex.motion |= sampled.kept;
-        ex.measures = sampled.measures;
         // The content provided to it with what it provides itself, in its
         // direction (which alone flows to every node).
         let text = ResolvedText {
@@ -921,9 +1122,10 @@ impl LayoutTree {
             Pending::Input(p) => Some(p.field.focus.id()),
             _ => None,
         };
-        if ex.claim != shows {
+        if !quiet && ex.claim != shows {
             // Patched to show another handle (or none): it gives up the
             // old claim, and claims the new one once the frame is whole.
+            // Hidden, it claims nothing until it is shown again.
             if let Some(old) = ex.claim.take()
                 && self.by_field.get(&old) == Some(&u)
             {
@@ -941,20 +1143,30 @@ impl LayoutTree {
             inert,
             passes,
             disabled,
-            block: style.display == Display::Block,
+            // Hidden, it lays nothing out: its children keep the flow it
+            // last gave them, so hiding and showing it again resolves none
+            // of them.
+            block: if hidden {
+                ex.mine.block
+            } else {
+                style.display == Display::Block
+            },
         };
         ex.style = PaintStyle::of(style);
-        Some(Resolved {
+        Resolved {
             style_changed,
             leaf_changed,
             mine,
-        })
+            hidden,
+        }
     }
 
-    /// Patch `node`'s children to `kids`, matched by place or key and kind;
-    /// whether the list of children changed, and the furthest a child's
-    /// change reaches. With `force`, every child is resolved again (what
-    /// it inherits changed).
+    /// Patch `node`'s children to `kids`, matched by place or key and kind
+    /// among its retained children alone, in flow and offstage; whether the
+    /// list of children in flow changed, and the furthest a child's change
+    /// reaches. With `force`, every child is resolved again (what it
+    /// inherits changed). `hid`: `node` is hidden or below a hidden node
+    /// (its children patch as [`Self::patch`] says, and declare no layer).
     #[expect(clippy::too_many_arguments, reason = "a node, its kids and what they inherit")]
     fn patch_children(
         &mut self,
@@ -965,106 +1177,100 @@ impl LayoutTree {
         inherit: &Inherit,
         layer: usize,
         force: bool,
+        hid: bool,
     ) -> (bool, engine::Change) {
         let parent = node.user;
         // Most passes find the same children in the same places: patched
-        // where they lie, nothing moved.
+        // where they lie, nothing moved. Each kid is the next node of the
+        // list in flow, else of the offstage list, and both end together.
         let same = {
-            let mut olds = node.children.iter();
+            let (mut ci, mut oi) = (0_usize, 0_usize);
             kids.iter()
                 .enumerate()
                 .filter(|(_, c)| !matches!(c, Element::Deferred(_)) && c.common().is_some())
                 .all(|(i, c)| {
                     let seg = c.seg(i);
-                    olds.next()
-                        .and_then(|n| self.extra(n.user))
-                        .is_some_and(|e| stands_for(e, c) && e.path.0.last() == Some(&seg))
+                    if node.children.get(ci).is_some_and(|n| self.fits(n, c, seg)) {
+                        ci = ci.saturating_add(1);
+                        true
+                    } else if node.offstage.get(oi).is_some_and(|n| self.fits(n, c, seg)) {
+                        oi = oi.saturating_add(1);
+                        true
+                    } else {
+                        false
+                    }
                 })
-                && olds.next().is_none()
+                && ci == node.children.len()
+                && oi == node.offstage.len()
         };
         if same {
+            self.hold_layers(pass, parent, kids, None, !hid, path, inherit);
             let mut reach = engine::Change::None;
-            let mut gone = false;
-            let mut at = 0_usize;
-            let mut keep = Vec::new();
+            let mut moved = false;
+            let (mut ci, mut oi) = (0_usize, 0_usize);
             for (i, child) in kids.iter().enumerate() {
+                if matches!(child, Element::Deferred(_)) || child.common().is_none() {
+                    continue;
+                }
                 let seg = child.seg(i);
-                if let Element::Deferred(d) = child {
-                    pass.todo.push_back(LayerTodo {
-                        deferred: Rc::clone(d),
-                        path: path.child(seg),
-                        anchor: path.clone(),
-                        inert: inherit.inert,
-                        disabled: inherit.disabled,
-                    });
-                    continue;
-                }
-                if child.common().is_none() {
-                    continue;
-                }
-                let Some(n) = node.children.get_mut(at) else { break };
-                at = at.saturating_add(1);
-                match self.patch(pass, n, child, inherit, layer, force) {
-                    Some(change) => {
-                        reach = reach.max(change);
-                        if gone {
-                            keep.push(true);
-                        }
+                if node.children.get(ci).is_some_and(|n| self.fits(n, child, seg)) {
+                    let Some(n) = node.children.get_mut(ci) else { continue };
+                    ci = ci.saturating_add(1);
+                    match self.patch(pass, n, child, inherit, layer, force, hid) {
+                        Some(change) => reach = reach.max(change),
+                        None => moved = true,
                     }
-                    None => {
-                        if !gone {
-                            keep.resize(at.saturating_sub(1), true);
-                        }
-                        gone = true;
-                        keep.push(false);
+                } else if let Some(n) = node.offstage.get_mut(oi) {
+                    oi = oi.saturating_add(1);
+                    if self.patch(pass, n, child, inherit, layer, force, hid).is_some() {
+                        moved = true;
                     }
                 }
             }
-            if gone {
-                let mut flags = keep.into_iter();
-                let (kept, dropped): (Vec<Node>, Vec<Node>) = std::mem::take(&mut node.children)
-                    .into_iter()
-                    .partition(|_| flags.next().unwrap_or(true));
-                node.children = kept;
-                for n in dropped {
-                    self.hide(parent, n);
-                }
-                self.structure = true;
+            if moved {
+                self.rehome(node, kids);
             }
-            return (gone, reach);
+            return (moved, reach);
         }
-        let mut old: Vec<Option<Node>> = std::mem::take(&mut node.children).into_iter().map(Some).collect();
+        let shown_before = node.children.len();
+        let old: Vec<Option<Node>> = std::mem::take(&mut node.children)
+            .into_iter()
+            .chain(std::mem::take(&mut node.offstage))
+            .map(Some)
+            .collect();
+        #[cfg(test)]
+        let restore = !self.faults.homeless_unwind;
+        #[cfg(not(test))]
+        let restore = true;
+        let mut homes = Homes {
+            home: &mut node.children,
+            old,
+            out: Vec::with_capacity(kids.len()),
+            off: Vec::new(),
+            restore,
+        };
+        self.hold_layers(pass, parent, kids, Some(&mut homes.old), !hid, path, inherit);
         // Children are found by place first (a list that did not reorder
         // matches child for child), by key and kind only past a mismatch.
         let mut index: Option<HashMap<(PathSeg, u8), usize>> = None;
-        let before = old.len();
         let mut structure = false;
         let mut last_taken: Option<usize> = None;
         let mut reach = engine::Change::None;
-        let mut out = Vec::with_capacity(kids.len());
         for (i, child) in kids.iter().enumerate() {
             let seg = child.seg(i);
-            if let Element::Deferred(d) = child {
-                pass.todo.push_back(LayerTodo {
-                    deferred: Rc::clone(d),
-                    path: path.child(seg),
-                    anchor: path.clone(),
-                    inert: inherit.inert,
-                    disabled: inherit.disabled,
-                });
-                continue;
-            }
-            if child.common().is_none() {
+            if matches!(child, Element::Deferred(_)) || child.common().is_none() {
                 continue;
             }
             let kind = kind_of(child);
-            let here = old.get(i).and_then(Option::as_ref).and_then(|n| self.extra(n.user));
-            let at = if here.is_some_and(|e| stands_for(e, child) && e.path.0.last() == Some(&seg)) {
+            let here = homes.old.get(i).and_then(Option::as_ref);
+            let at = if here.is_some_and(|n| self.fits(n, child, seg)) {
                 Some(i)
             } else {
                 index
                     .get_or_insert_with(|| {
-                        old.iter()
+                        homes
+                            .old
+                            .iter()
                             .enumerate()
                             .filter_map(|(i, n)| {
                                 let e = self.extra(n.as_ref()?.user)?;
@@ -1076,44 +1282,57 @@ impl LayoutTree {
                     .copied()
                     // Another instance's node at its place is left to go.
                     .filter(|&at| {
-                        old.get(at)
+                        homes
+                            .old
+                            .get(at)
                             .and_then(Option::as_ref)
                             .and_then(|n| self.extra(n.user))
-                            .is_some_and(|e| stands_for(e, child))
+                            .is_some_and(|e| self.corresponds(e, child))
                     })
             };
-            let found = at.and_then(|at| Some((at, old.get_mut(at)?.take()?)));
-            match found {
-                Some((at, mut n)) => {
+            let found = at.and_then(|at| Some((at, homes.old.get_mut(at)?.take()?)));
+            // Into its home first, patched there.
+            let was_shown = match found {
+                Some((at, n)) => {
                     if last_taken.is_some_and(|l| at < l) {
                         structure = true;
                     }
                     last_taken = Some(at);
-                    match self.patch(pass, &mut n, child, inherit, layer, force) {
-                        Some(change) => {
-                            reach = reach.max(change);
-                            out.push(n);
-                        }
-                        None => {
-                            structure = true;
-                            self.hide(parent, n);
-                        }
+                    homes.out.push(n);
+                    Some(at < shown_before)
+                }
+                None => match self.build(child, path.child(seg), inherit, layer, parent) {
+                    Some(n) => {
+                        homes.out.push(n);
+                        None
                     }
+                    None => continue,
+                },
+            };
+            let Some(n) = homes.out.last_mut() else { continue };
+            match self.patch(pass, n, child, inherit, layer, force || was_shown.is_none(), hid) {
+                Some(change) => {
+                    reach = reach.max(change);
+                    structure |= was_shown != Some(true);
                 }
                 None => {
-                    if let Some(n) = self.build(pass, child, path.child(seg), inherit, layer, parent) {
-                        structure = true;
-                        out.push(n);
+                    structure |= was_shown == Some(true);
+                    if let Some(n) = homes.out.pop() {
+                        homes.off.push(n);
                     }
                 }
             }
         }
+        let (old, out, off) = homes.finish();
+        drop(homes);
         for n in old.into_iter().flatten() {
             structure = true;
             self.release(n);
         }
-        structure |= out.len() != before;
+        structure |= out.len() != shown_before;
         node.children = out;
+        node.offstage = off;
+        self.drop_offstage_fault(node);
         if structure {
             self.structure = true;
         }

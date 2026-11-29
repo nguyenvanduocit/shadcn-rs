@@ -2,7 +2,7 @@
 //! (`crates/shadcn/verdict/run.sh`, light and `--dark`) scored it: a badge
 //! per demo on its component's page, and the Fidelity page listing them all.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gui::prelude::*;
 use gui::{Div, Element, Icon, Track, div, icon, key_of, text};
@@ -16,9 +16,19 @@ use super::prose::{code, h1, h2, inline, lead};
 use super::{Nav, Part};
 use crate::verdict::{self, Grade, Judged};
 
-/// Where `run.sh` writes the verdict of every page in vega, the default style, light and dark.
-const LIGHT: &str = "/tmp/shadcn-verdict/vega/all/verdict.json";
-const DARK: &str = "/tmp/shadcn-verdict/vega/all-dark/verdict.json";
+/// The runs `run.sh` writes for every page in vega, the default style, light and dark.
+const LIGHT: &str = "all";
+const DARK: &str = "all-dark";
+
+/// Where `run.sh` writes `run`'s verdict: `$CARGO_TARGET_DIR/shadcn-verdict/vega/<run>/verdict.json`, the
+/// repository's `target/` when that is not set, as `run.sh` resolves it.
+fn verdict_path(run: &str) -> PathBuf {
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
+        PathBuf::from,
+    );
+    target.join("shadcn-verdict/vega").join(run).join("verdict.json")
+}
 
 /// The last verdict runs, as found on disk.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -30,8 +40,8 @@ pub struct Verdicts {
 impl Verdicts {
     pub fn read() -> Self {
         Self {
-            light: verdict::read_json(Path::new(LIGHT)),
-            dark: verdict::read_json(Path::new(DARK)),
+            light: verdict::read_json(&verdict_path(LIGHT)),
+            dark: verdict::read_json(&verdict_path(DARK)),
         }
     }
 
@@ -139,10 +149,10 @@ fn none_yet() -> Div {
 /// Which file each run was read from, or that it has none yet.
 fn read_from(runs: &[(&str, Option<&[Judged]>)]) -> String {
     runs.iter()
-        .zip([LIGHT, DARK])
+        .zip([LIGHT, DARK].map(verdict_path))
         .map(|((mode, run), path)| match run {
-            Some(_) => format!("{mode} read from `{path}`"),
-            None => format!("{mode}: no `{path}` yet"),
+            Some(_) => format!("{mode} read from `{}`", path.display()),
+            None => format!("{mode}: no `{}` yet", path.display()),
         })
         .collect::<Vec<_>>()
         .join("; ")

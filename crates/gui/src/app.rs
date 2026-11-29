@@ -896,11 +896,19 @@ impl Pipeline {
     /// that pass panic too, the frame stays as the arbiter found it, stale.
     fn lay_out(&mut self) -> Timings {
         match crate::engine::attempt(|| self.lay_out_once()) {
-            Ok(timings) => timings,
+            Ok(timings) => {
+                #[cfg(debug_assertions)]
+                self.tree.judge_identity(self.last_root.as_ref());
+                timings
+            }
             Err(failed) => {
                 self.root.failed(failed);
                 match crate::engine::attempt(|| self.lay_out_once()) {
-                    Ok(timings) => timings,
+                    Ok(timings) => {
+                        #[cfg(debug_assertions)]
+                        self.tree.judge_identity(self.last_root.as_ref());
+                        timings
+                    }
                     Err(failed) => {
                         self.root.failed(failed);
                         Timings::default()
@@ -926,8 +934,12 @@ impl Pipeline {
             // Post-flush: scroll handles' hooks, `on_mounted`, `on_updated`.
             // And the layers' focus rules, on the frame just laid out
             // (ADR-0024); settling takes in where focus is now.
-            let hooks =
-                after_layout(self.tree.frame()) | crate::component::run_post() | self.input_state.settle(&self.tree);
+            // A leaving row the pass found offstage ends its exit (D046 §4):
+            // torn down in the next pass, so in this frame.
+            let hooks = after_layout(self.tree.frame())
+                | crate::component::run_post()
+                | self.input_state.settle(&self.tree)
+                | crate::component::end_hidden_exits();
             let busy = hooks | again | moved | crate::component::take_due();
             // The frame's last pass: focus left on a node it does not show
             // goes, and what shows focus is laid out once more.
@@ -953,12 +965,21 @@ impl Pipeline {
     /// it took to `timings`; whether what moves needs another pass.
     fn pass(&mut self, timings: &mut Timings, pass: usize) -> bool {
         let t0 = Instant::now();
+        // Control nodes' leaving rows (ADR-0026, "Leaving"): whether exits
+        // play this frame, and the nodes whose exits ended by now commit
+        // in this resolve, so the frame an exit ends in shows it gone.
+        crate::component::publish_exits_play(self.motion.exits_play());
+        crate::component::end_exits_due(clock::frame_nanos());
         let (built, leaving) = reactive::in_phase(reactive::Phase::Render, false, || self.root.resolve_leaving());
         // What the instances that left hold captured gets its cancel while
         // they are alive, in the frame that last held their nodes; then
-        // they are disposed, as the resolve would have.
-        if !leaving.is_empty() {
-            self.input_state.release_owned(self.tree.frame(), &|o| leaving.holds(o));
+        // they are disposed, as the resolve would have. Those that started
+        // leaving with an exit are frozen, inert: theirs too.
+        let froze = crate::component::exits_froze();
+        if !leaving.is_empty() || froze {
+            self.input_state.release_owned(self.tree.frame(), &|o| {
+                leaving.holds(o) || (froze && reactive::is_frozen(o))
+            });
         }
         reactive::in_phase(reactive::Phase::Render, false, || drop(leaving));
         let root = self.motion.splice(built);
@@ -1529,6 +1550,13 @@ impl Pipeline {
         self.mail_waiting(at, Duration::ZERO)
     }
 
+    /// The last sender of the mailbox at `at` went ([`mailbox::let_go`]):
+    /// one turn, as what it lets go of (its handler and what it captured)
+    /// is user code's.
+    fn mail_ended(&mut self, at: mailbox::Address) -> bool {
+        self.turn(|_| mailbox::let_go(at)).unwrap_or_default()
+    }
+
     /// [`Self::mail`], waiting up to `wait` for the value (a replay's
     /// sender may not have sent it yet).
     /// One turn ([`Self::turn`]): the handlers are user code (each runs in
@@ -1844,6 +1872,10 @@ impl WindowHandler for Live {
 
     fn mail(&mut self, at: mailbox::Address) -> bool {
         self.pipeline.mail(at)
+    }
+
+    fn mail_ended(&mut self, at: mailbox::Address) -> bool {
+        self.pipeline.mail_ended(at)
     }
 
     fn input(&mut self, input: Input, presented: &Shown) -> bool {

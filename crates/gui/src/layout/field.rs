@@ -23,15 +23,27 @@ impl LayoutTree {
     /// layer with it, so a field moving from a closing layer to another
     /// finds the one leaving gone. A second field showing a handle while
     /// the first is mounted is a bug, a panic in a debug build; else the
-    /// first keeps it, and its focus.
-    pub(super) fn claim_fields(&mut self) {
+    /// first keeps it, and its focus. A claim held by a field not placed in
+    /// `frame` (hidden, retained offstage) yields to one that is.
+    pub(super) fn claim_fields(&mut self, frame: &super::Frame) {
         let mut mounting = std::mem::take(&mut self.mounting);
         for (f, u) in mounting.drain(..) {
             let Some(ex) = self.extra(u) else { continue };
             if !matches!(&ex.content, Pending::Input(p) if p.field.focus.id() == f) {
                 continue;
             }
+            let placed = |t: &Self, s: u32| t.placed_at(frame, s).is_some();
             match self.by_field.get(&f).copied() {
+                Some(first) if first != u && !placed(self, first) => {
+                    if let Some(e) = self.extra_mut(first) {
+                        e.claim = None;
+                    }
+                    self.by_field.insert(f, u);
+                    self.by_focus.insert(f, u);
+                    if let Some(ex) = self.extra_mut(u) {
+                        ex.claim = Some(f);
+                    }
+                }
                 Some(first) if first != u => {
                     debug_assert!(
                         self.detached,

@@ -16,6 +16,18 @@ crate::engine::engine_local! {
     [Fork] static STATE: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
+/// The seed a sequence with none set starts at: made once for the process,
+/// by the first draw anywhere (live or in a fork), never changed. A check
+/// that draws first and the live draw it stands for so start at the same
+/// state (an engine-local would give a fork that touched it first a
+/// stand-in of its own).
+static ORIGIN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+/// The seed a sequence with none set starts at ([`ORIGIN`]).
+fn origin() -> u64 {
+    *ORIGIN.get_or_init(fresh)
+}
+
 /// Start the sequence of this thread's engine at `seed`: the same seed
 /// gives the same draws, in every build.
 pub fn seed(seed: u64) {
@@ -35,7 +47,7 @@ fn fresh() -> u64 {
 #[must_use]
 pub fn next_u64() -> u64 {
     STATE.with(|s| {
-        let state = s.get().unwrap_or_else(fresh).wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let state = s.get().unwrap_or_else(origin).wrapping_add(0x9e37_79b9_7f4a_7c15);
         s.set(Some(state));
         let mut z = state;
         z = (z ^ z.wrapping_shr(30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -111,8 +123,20 @@ mod tests {
         }
     }
 
+    /// With no seed set, two checks and the first live draw agree: the
+    /// first seed is made once, never once per fork (Codex K4g r1 3).
+    #[cfg(debug_assertions)]
+    #[test]
+    fn codex_first_draw() {
+        let a = crate::testing::in_check(next_u64);
+        let b = crate::testing::in_check(next_u64);
+        let live = next_u64();
+        assert_eq!((a, b), (live, live));
+    }
+
     /// A check draws from a copy: the live sequence goes on as if it had
     /// not drawn.
+    #[cfg(debug_assertions)]
     #[test]
     fn a_check_leaves_the_live_sequence() {
         seed(11);

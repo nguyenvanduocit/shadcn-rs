@@ -10,7 +10,9 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 run="$here/run.sh"
-reports=/tmp/shadcn-verdict
+root="$(cd "$here/../../.." && pwd)"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
+reports="$CARGO_TARGET_DIR/shadcn-verdict"
 
 fail() { echo "FAIL $1" >&2; exit 1; }
 ok() { echo "ok $1"; }
@@ -52,7 +54,8 @@ dir style-keeps-radius lyra/kbd-dark --style lyra --theme radius=large --dark kb
 dir style-keeps-radius-menu lyra/kbd-dark@menuAccent=bold --style lyra --theme radius=large,menuAccent=bold --dark kbd
 
 # compare.mjs: a demo lower than in the last run fails; equal, higher, new or gone does not.
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/run-test.XXXXXX")"
+mkdir -p "$reports"
+tmp="$(mktemp -d "$reports/run-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/last.json" <<'EOF'
 [{"page":"button","demo":"ButtonDemo.vue","score":99.0},{"page":"badge","demo":"BadgeDemo.vue","score":80.0},{"page":"kbd","demo":"KbdDemo.vue","score":50.0}]

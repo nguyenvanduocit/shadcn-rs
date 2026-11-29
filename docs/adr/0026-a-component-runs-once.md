@@ -176,6 +176,19 @@ are kept in signals.
   `Signal::new` with `T: Clone`, time and randomness only through `gui::clock` and `gui::random`, the lints (signal
   types, captured `Rc<Cell>`, the system clock) and the clippy bans. F2 and F3 change no component code, and
   ADR-0030 is to need none. The lint for process-wide state is F1's.
+  - *As built (K4g round 2).* The component lints (`crates/gui/tests/component_lints.rs`) resolve names per
+    module: `use` aliases are scoped to the module that declares them; `crate::`, `self::`, `super::`, crate names
+    and module-relative paths resolve to the one definition they name. They catch: the clock (jiff
+    `Timestamp::now` and `Zoned::now`, any `.elapsed()`, renamed clocks inside macros); cells (`OnceLock`,
+    `LazyLock`, `LazyCell`, a renamed `Signal`); captures (`Rc::downgrade`, a plain move, trait default methods,
+    per-block shadowing). `std::os::unix::fs::symlink` is banned in the primitives and shadcn `clippy.toml`.
+  - *What the lints deliberately do not catch* (also stated in the lint's module doc): a signal whose `T` is
+    inferred (no type written), or a type reached through a glob import or a `pub use` re-export when two
+    definitions share its name; a cell captured through a field, a function's return, a pattern other than a
+    name, tuple or typed name, or a closure parameter that shadows it; a `use` inside a function body (counted as
+    its whole module's); a clock read through another crate's function under another name, or a macro that
+    expands to one without naming it. Revisit as a compiler lint if the source lint misses a real leak
+    (ADR-0028).
 - **Layout parameters of rows under a boxless `each`** (`fill`, `hug` of a typed parent) are settled by ADR-0027
   ("Control functions under a typed container"): the row's view receives its container's `Lay` and says each row's
   slot; the slot kind is read untracked and fixed per key. The slice exercises that API before any S8 family port
@@ -358,23 +371,105 @@ Today the virtual list chooses its window when it renders (`list/virtual_list.rs
 - **Generations: one policy for every engine id** (wave C §3.12). A slot whose generation would overflow is retired
   and never reused; an id never wraps. Every generation is 32 bits, node and synthetic slots included, so one slot is
   lost per 2³² reuses of it; retired slots are counted in devtools `memory`.
-- **As built (K4e; architect decision D025).** Until K8 every frame still gathers an element tree and layout patches
-  its retained tree from it, so identity is minted where retained nodes are made:
+- **As built (K4e; architect decisions D025, D039, D043, D046).** Until K8 every frame still gathers an element tree and
+  layout patches its retained tree from it, so identity is minted where retained nodes are made. K4e round 3 took
+  the peer shape (D043, `docs/m10/arch-k4e-peer-shape.md`; research in `docs/m10/arch-k4e-identity.md`): *the
+  retained tree is the identity*. An id lives exactly as long as the retained node that holds it, and no id
+  waits anywhere outside the tree.
   - *Who mints.* Each `LayoutTree` owns one allocator (`geometry::Ids`): live domain for the window's tree, cold
-    domain for a detached tree (a cold check's, a fork's). A node takes its id when it is built and keeps it while it
-    is patched, through a keyed move (the patch matches it by key). Release frees the slot with its generation bumped.
-    The allocator survives `forget` (the rebuild after a panicked pass).
-  - *Correspondence is adoption at build.* The legacy patch still matches elements by `PathSeg` (the stand-in for the
-    three-part key of "What a cold frame runs"), and a tree's adoption map, keyed by that path, gives a node being
-    built the id it should have: the cold tree is seeded from the live tree (a cold node standing for a live node
-    carries the live id, so frames compare directly and live per-node state is read; one with no correspondent has a
-    cold-domain id, so a structural difference shows); `forget` keeps its own map, and what the rebuild did not adopt
-    is released in that pass; a node released because it takes no space (`display: none`), or kept by a running
-    exit (the legacy ghost), parks its id until its parent is built again without it, or its exit ends. Adoption
-    takes an entry out, so it is injective: a second node at the same path gets a fresh id. The cold tree never
-    writes the live map.
+    domain for a detached tree (a cold check's, a fork's). A node takes a new id when it is built
+    (`identity::new_id`; a cold build takes the id the live frame shows at the same derived path) and keeps it
+    while it is retained. Release frees the slot, generation bumped, at once. The allocator survives a panicked
+    pass.
+  - *Every retained node has one home*: its parent's in-flow children, its parent's offstage children
+    (`engine::Node::offstage`), the held layers of the node that declares it (`Extra::layers`), or the root slot.
+    Nothing else holds a node; there is no adoption map, no `Waiting`, no `Hold`, no `take_id`, no records: the
+    temporary bridge D039 named (removal milestone K8) is gone at K4e, with the hole it had.
+  - *Correspondence happens only in reconciliation* (`patch_children`, `hold_layers`, the root's `renew`), by one
+    rule, `fits`, everywhere (D046 rule 2). A kid keeps the node in its home when its segment matches and it stands
+    for it (`Evidence::stands_for`: the element's kind and the instance whose output's root it is,
+    `Handlers::instance`); otherwise the old node is released with its subtree and a new one built. The window
+    root is matched the same way: its path is derived each pass from the root element's own segment (cached, so a
+    pass allocates nothing), and a root whose key changed, to a new key or back to an old one, is a new root with
+    new nodes below it (`changed_window_root_key`). Reconciliation is scoped to one parent's homes, so an id never moves to
+    another parent, and a node built new holds nothing below it: a new instance's descendants never inherit its
+    predecessor's ids (with their scroll offsets and AccessKit ids).
+  - *Hidden is retained offstage* (Vue's `v-show`, Chrome keeping the DOM node of a `display: none` element). A
+    child that resolves to `display: none` moves to its parent's offstage list, keeping its id, subtree, layers,
+    bindings and trackers; it is neither laid out nor placed, and starts no exit (exits belong to leaving the tree;
+    a test that wants one on hide uses `Presence`). In-flow and offstage children are reconciled together in
+    element order, so a keyed reorder of hidden siblings keeps every id. A node below a hidden one is patched
+    eagerly (its structure kept as the elements give it) but quietly: no motion sampled, no list joined, no field
+    claimed, no focus registered, no layer declared, and its layout cache dropped (`settle_unlaid`) so shown again
+    it lays out afresh. A mark below a hidden node waits there: `mark` stops at the first offstage ancestor, which
+    carries only the resolve; a hidden subtree costs no visit per frame, and hiding or showing one builds nothing
+    and allocates no more than resolving its root does (class-13 tests in `layout/tests/peer.rs`). Those few
+    allocations (12–13 for a hide and reveal) are accepted (D046 §3): hiding allocates the same at 10 and 1,000
+    nodes, and revealing allocates what resolving its root shown does plus the same few at either size
+    (`hide_and_reveal_allocate_alike_at_ten_and_a_thousand_nodes`). Going offstage,
+    the subtree leaves the frame as a removed one does for what reads the frame (`LayoutTree::leave_frame`, once per
+    hide): its interaction flags read neither hovered, pressed nor focused (focus itself goes, `focus::drop_lost`,
+    and does not come back on reveal, as Chrome blurs on `display: none`), and what moves on it stops as CSS
+    specifies for `display: none` (CSS Animations 1 §3, CSS Transitions 1 §3; `Motion::hidden`): no transition or
+    animation runs or wakes while hidden, and shown again its animations start from the beginning and nothing
+    transitions in. *Hiding stops animations* is accepted and supersedes D043 §1's "motion state kept" (D046 §3);
+    the spec is the reference, and `input-otp`'s caret ("blinks afresh") depends on it. The exit goes too (D046
+    §4): an exit belongs to a laid-out node, so a node removed while hidden leaves at once (no frame scheduled, no
+    ghost, its id freed; `an_exit_removed_while_hidden_leaves_at_once`), while one shown again is sampled, takes its
+    exit up again and plays it when removed (`an_exit_hidden_shown_again_and_removed_plays`).
+  - *A layer is held by the node that declares it.* Its root lives in the declarer's `Extra::layers`
+    (`HeldLayer`: its segment, node, memo and the order it opened in), reconciled against the declarer's `Deferred`
+    kids each time the declarer is patched, by segment and correspondence, never against its in-flow or offstage
+    children: the two lists never meet, which closes D039's hole (a child hidden in flow, wrapped in a layer, then
+    shown, took the in-flow node's id). `hold_layers` alone decides a held layer's fate each time its declarer is
+    patched (D046 rule 1), never neither: a placed declarer declares the layer (queued to lay out); a declarer
+    hidden or below a hidden node renews it in place, quietly (patched as a node below a hidden one is, its memo
+    dropped if anything changed), so its content is reconciled as the elements give it and a keyed child removed
+    and declared again while the declarer is hidden is a new node when shown (`replaced_child_of_unplaced_layer`).
+    A layer first declared while its declarer is unplaced stays unbuilt until placed. Held layers come back with
+    their ids; a declarer released releases them. A layer is
+    placed as its content (`Element::seg`): keyed layers reordered keep their ids. Layer numbers go only to layers
+    whose root is shown.
+  - *A panicked pass keeps every retained node.* While a children patch runs, its old nodes are held by a guard
+    (`Homes`) that puts them back in their home if the patch unwinds; the root and each layer root are taken out and
+    laid out under `engine::attempt`, and put back before the panic goes on; an extra lent out while its node
+    resolves keeps its held layers in `lent`. `repair` then gives every node the tree reaches its extra again
+    (rebuilt from `by_id`, which keeps each id's path and evidence), marks everything to resolve from its element
+    (no pointer-equality shortcut is trusted), and releases only ids no retained node holds (counted; tests assert
+    none). A panic at every resolve of a tree with hidden children, a hidden layer root, nested layers and a hidden
+    subtree keeps every id (`a_panic_at_every_resolve_keeps_every_retained_node`).
+  - *The exit ghost takes new ids* (legacy, until K8). `Motion::splice` puts a released node's element back one pass
+    later; it is built as new nodes, and `Motion::sample` maps a node it has no state for to the leaving entry at
+    the same path (`Motion::take_over`). The mapping is sound because `splice` drops a leaving entry whose slot is
+    taken again before layout.
+  - *The cold check referees values; an identity referee referees identity* (architect ruling D039). A single
+    cold frame cannot referee identity: a rule that swaps or inherits ids gives frames each consistent on their
+    own. The cold build reads no record of the live tree: a node takes the id the live frame shows at the same
+    derived path (`Frame::path_of`) when the kind of content matches, else a cold-domain id (hidden nodes are in
+    neither frame). Identity across frames is judged by `layout/referee.rs`, on under `GUI_COLD_CHECK=1` in a debug
+    build and run once per committed frame from `Pipeline::lay_out` (D040), on the element tree the frame's last
+    pass laid out (exit ghosts spliced in); it also sees each pass's element tree (`Referee::observe`), so a
+    chain one pass inside a frame removed is owed no id, and a ghost spliced back is judged as declared again.
+    From the element trees alone it derives each node's declared chain (its own segment per step: component key
+    with instance, else key, else static place, else index; kind; instance; how many layers wrap it; a layer's
+    content a child of its declaring element), never calling `Element::seg`, `new_id`, `Evidence` or reading the
+    tree's `by_id`, and asserts: (A) a chain declared since it was shown keeps its id; (B) an id is never shown for
+    another chain; (C) a chain removed and declared again gets an id never shown; (D) every frame node pairs with a
+    declaration, with no exemption (D046 §2); no two nodes of a frame share an id. Broken variants it or the repair
+    test catches, each proved by a single-line revert (`docs/m10/k4e-r3-revert-*.log`, `k4e-r4-revert-*.log`): (a)
+    correspondence skipped, (b) held layers matched among the declarer's children, (c) a layer placed by its
+    position, (d) an offstage child released, (e) a children patch's homes not restored on unwind, (f) the root
+    matched with its segment ignored, (g) an unplaced declarer's layers left waiting, (h) a frame node written at
+    a segment no declaration has (D alone sees it). A seeded generator of structural edits (`referee/tests.rs`;
+    besides inserts, removes, moves, hides, instances, layers, panics and exits: the root's key changed or given
+    back, the root hidden, a removed node declared again with its keys, and a composite edit that hides a layer's
+    declarer, removes a keyed child of the layer and declares it again before showing it) drives it through a
+    window; with (f) on 20 of its 24 seeds fail, with (g) on 11, and with no fault 24 and 200 pass.
+    Tests also follow declared keys across frames apart from any id map (`follows`). The cold tree never writes the
+    live store.
   - *Hidden is not unmounted.* A node hidden and shown again keeps its id, its scroll offset and its accessibility id,
-    as it kept its path before.
+    as it kept its path before; a root too. A domain's 2³⁰ slots exhausted stops the process, in release as in debug
+    (`geometry::fresh_slot`): a wrapped slot would name two nodes.
   - *A change of owning instance at one place is a new node.* The patch releases and builds a node whose element
     names another instance (`Handlers::instance`), so a component replaced by another at its key is new nodes, and
     `ScrollId` is the `NodeId` alone (the owner it carried is gone).
@@ -391,7 +486,9 @@ Today the virtual list chooses its window when it renders (`list/virtual_list.rs
     before them, or adding a control node beside them leaves their identity (issue K4a/25). An unkeyed component
     there carries the place through its instance (`Chain::Root`'s third field, `Instance::place`) to its output's
     root, and a layer whose content is a range to its box; the hashed static key is gone. Range rows are keyed
-    instances (`PathSeg::Component`), so a static `Index` never meets a row's segment.
+    instances (`PathSeg::Component`), so a static `Index` never meets a row's segment. Whatever finds a child by its
+    segment (the legacy ghost splice included) asks each child's own `Element::seg`, never reads an `Index` as a
+    vector index.
   - *What stays until K8.* `NodePath` lives inside layout (the patch's match key, the adoption map) and in the
     legacy ghost splice of `Motion` (one path per leaving entry, gone with the ghost at K4d/K8), and, for K4c's
     virtual list until it moves to ids, in `ScrollLayout::path` and `focus::path_of`. `patch`,

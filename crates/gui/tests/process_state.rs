@@ -33,6 +33,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ("crates/gui/src/icon.rs", "DRAWINGS", "the icon drawings, parsed once"),
     ("crates/gui/src/text/fonts.rs", "BLOB", "the font data, loaded once"),
     ("crates/gui/src/clock.rs", "START", "the clock's start, set once"),
+    (
+        "crates/gui/src/random.rs",
+        "ORIGIN",
+        "the first random seed when none is set, made once by the first draw and never changed: a check and the live draw it stands for start at it alike",
+    ),
     ("crates/gui/src/heap.rs", "STARTED", "the heap's init, run once"),
     ("crates/gui/src/gpu/mod.rs", "INSTANCE", "the GPU instance, made once"),
     (
@@ -336,11 +341,6 @@ const HANDLES: &[(&str, &str, &str)] = &[
         "Fork by value: one layout's output, as `Frame`; its `scroll_built` is the render's plan, never written after it is made",
     ),
     (
-        "crates/gui/src/list/virtual_list.rs",
-        "State",
-        "Fork(log): a list's state, held in the lists' `ForkSlab` and saved whole at a fork's first write; the plan it keeps (`taken`) is never written after it is made",
-    ),
-    (
         // K4c round 4, D034.
         "crates/gui/src/list/virtual_list.rs",
         "Taken",
@@ -385,6 +385,40 @@ const HANDLES: &[(&str, &str, &str)] = &[
         "crates/shadcn/src/resizable.rs",
         "SaveLayout",
         "Shared: an app's storage, as `MemoryStorage`: written only by `save`, which a timer runs after the layout changed, never a fork",
+    ),
+    // K4g: `Signal::new` asks `T: Clone` (ADR-0028), so the state a part
+    // keeps in its signal derives `Clone`; no code clones it (the signal
+    // holds the one value, and hands out a reference). A fork reaches the
+    // same value through the signal, which the reactive arena forks.
+    (
+        "crates/primitives/src/accordion.rs",
+        "State",
+        "Shared: the value of the accordion's state signal (Clone for `Signal::new`, never cloned): its open model behind `Rc<dyn OpenSections>` is a `UseModel` or signal the arena forks, its options closure is pure (listed), its triggers a `Collection` (listed)",
+    ),
+    (
+        "crates/primitives/src/menu.rs",
+        "Level",
+        "Shared: the value of a menu level's state signal (Clone for `Signal::new`, never cloned): its world cells refuse a write in a check (ADR-0034 S7), its open model behind `Rc<dyn OpenModel>` is a `UseModel` or signal the arena forks, its registries, collections and rows are listed",
+    ),
+    (
+        "crates/primitives/src/menubar.rs",
+        "Bar",
+        "Shared: the value of the menubar's state signal (Clone for `Signal::new`, never cloned): its value behind `Rc<dyn BarValue>` is a `UseModel` or signal the arena forks, its menus a `Registry` (listed)",
+    ),
+    (
+        "crates/primitives/src/navigation_menu.rs",
+        "Nav",
+        "Shared: the value of the navigation menu's state signal (Clone for `Signal::new`, never cloned): its world cells refuse a write in a check (ADR-0034 S7), its value behind `Rc<dyn NavValue>` is a `UseModel` or signal the arena forks, its members, collections and registries are listed",
+    ),
+    (
+        "crates/primitives/src/splitter.rs",
+        "Persist",
+        "Shared: a group's storage, held in its `Holder` (Clone for `Holder::new`, never cloned): the app's storage behind `Rc<dyn Storage>`, as `MemoryStorage`, written only by `save` from a group's commit (handlers and layout callbacks)",
+    ),
+    (
+        "crates/primitives/src/splitter.rs",
+        "State",
+        "Shared: the value of a splitter group's state signal (Clone for `Signal::new`, never cloned): its world cells refuse a write in a check (ADR-0034 S7), its options closure is pure (listed), its holders and collection are listed",
     ),
 ];
 
@@ -609,6 +643,11 @@ fn policy_before(before: &str) -> Option<String> {
 /// `[Fork]` counters (an integer `Cell`) that are no identity, each with why: the
 /// rest mint only through `engine::unique_id` (ADR-0028, rule 3).
 const COUNTS: &[(&str, &str, &str)] = &[
+    (
+        "crates/gui/src/random.rs",
+        "STATE",
+        "the random generator's state (SplitMix64), not an identity: a fork draws from its copy and the live sequence goes on as if it had not drawn, so a check and the live draw it stands for agree",
+    ),
     (
         "crates/gui/src/engine/turn.rs",
         "KINDS",
@@ -1016,6 +1055,11 @@ const SHARED_CELLS: &[(&str, &str, &str)] = &[
         "crates/gui/src/layout/engine/mod.rs",
         "HANDED",
         "test-only: a count of batches handed the pool threads, a fork's included on purpose; no frame reads it",
+    ),
+    (
+        "crates/gui/src/layout/mod.rs",
+        "FAULTS",
+        "test-only (K4e's referee): a test's switch, set before any tree is made and read only at `LayoutTree::new`; no frame writes it",
     ),
     (
         "crates/gui/src/sum_tree.rs",
@@ -1728,6 +1772,7 @@ const CLOSURES: &[&str] = &[
     "crates/gui/src/component.rs | PostHook | post hooks: `run_post` runs none in a fork",
     "crates/gui/src/mailbox.rs | Wake | wakes the window from another thread: no state of a fork",
     "crates/gui/src/mailbox.rs | Drain | a mailbox's drain: `deliver` runs none in a fork",
+    "crates/gui/src/port.rs | Deliver | a port's `deliver`, kept in a `Stored`: `post` calls it through `Stored::call` (the gate), never in a fork, where a post is dropped",
     "crates/gui/src/layer.rs | DismissHandler | the owner's answer: `Layer::ask` calls it through `call_out`",
     "crates/gui/src/engine/release.rs | Job | a live obligation's transition (ADR-0034, S4, S5): run live only, FIFO, each under its own catch; the engine's own closures (list views, focus roots, roots, scopes), never a caller's",
     "crates/gui/src/motion.rs | StageReport.0 | told through `after_layout`: `run_post` runs none in a fork",

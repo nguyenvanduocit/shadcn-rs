@@ -4,14 +4,29 @@
 //! network thread that receives what a screen shows sends it here.
 
 use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Wakes the window's event loop for one value sent to the mailbox at an
-/// address, from any thread: a window's wake sends it through the one
-/// producer of the UI's input (ADR-0033), which logs it where the UI takes
-/// it, in order with the input.
-pub(crate) type Wake = Arc<dyn Fn(Address) + Send + Sync>;
+/// Wakes the window's event loop for the mailbox at an address, from any
+/// thread, for what [`Rung`] says.
+pub(crate) type Wake = Arc<dyn Fn(Address, Rung) + Send + Sync>;
+
+/// Why a mailbox's bell rang.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Rung {
+    /// One value was sent: a window's wake sends it through the one
+    /// producer of the UI's input (ADR-0033), which logs it where the UI
+    /// takes it, in order with the input, and delivers it
+    /// ([`deliver_one`]).
+    Sent,
+    /// Its last sender went: nothing more can come. Not input (no value
+    /// is taken, and a replay's own last sender says the same): the window
+    /// hands it to the UI unlogged, which lets the mailbox go once every
+    /// value sent was delivered ([`let_go`]; Codex K4g r3 h3 1).
+    Ended,
+}
 
 /// Which mailbox: the site its maker was called from (a stable hash of the
 /// file, line and column) and how many mailboxes that site made before it
@@ -28,32 +43,63 @@ pub struct Address {
 /// window runs, with the values sent before that rung for then.
 struct Bell {
     at: Address,
-    wake: Mutex<(Option<Wake>, u64)>,
+    /// The window's wake once set; before it, the values sent and whether
+    /// the last sender went, rung for as it is set.
+    wake: Mutex<(Option<Wake>, u64, bool)>,
+    /// How many values were sent (counted once each is in the channel),
+    /// and how many the UI took: with [`Bell::ended`], whether every one
+    /// was delivered.
+    sent: AtomicU64,
+    taken: AtomicU64,
+    /// Set as its last sender goes ([`LastSender`]), after every send.
+    ended: AtomicBool,
+    /// Set as the mailbox is retired ([`retire`]: its scope ended, its
+    /// window closed), whoever holds its receiver then (a delivery under
+    /// way takes them all out): from then on a send is refused at once.
+    /// A job's cancel token ([`crate::spawn`]) is this flag.
+    closed: Arc<AtomicBool>,
+    /// Set as the mailbox is let go of, retired or released: no delivery
+    /// will ever look for it again, so its last sender's going rings
+    /// nothing ([`LastSender`]). A cancelled job's is closed, not yet let
+    /// go of: its last sender's going rings, and that delivery lets it go.
+    gone: AtomicBool,
 }
 
 impl Bell {
     fn set(&self, wake: Wake) {
-        let unrung = {
+        let (unrung, ended) = {
             let mut w = self.wake.lock().unwrap_or_else(PoisonError::into_inner);
             w.0 = Some(Arc::clone(&wake));
-            std::mem::take(&mut w.1)
+            (std::mem::take(&mut w.1), std::mem::take(&mut w.2))
         };
         for _ in 0..unrung {
-            wake(self.at);
+            wake(self.at, Rung::Sent);
+        }
+        if ended {
+            wake(self.at, Rung::Ended);
         }
     }
 
-    fn ring(&self) {
+    fn ring(&self, rung: Rung) {
         let wake = {
             let mut w = self.wake.lock().unwrap_or_else(PoisonError::into_inner);
             if w.0.is_none() {
-                w.1 = w.1.saturating_add(1);
+                match rung {
+                    Rung::Sent => w.1 = w.1.saturating_add(1),
+                    Rung::Ended => w.2 = true,
+                }
             }
             w.0.clone()
         };
         if let Some(wake) = wake {
-            wake(self.at);
+            wake(self.at, rung);
         }
+    }
+
+    /// Whether its last sender went and every value sent was taken:
+    /// nothing can come again.
+    fn done(&self) -> bool {
+        self.ended.load(Ordering::Acquire) && self.taken.load(Ordering::Acquire) >= self.sent.load(Ordering::Acquire)
     }
 }
 
@@ -62,6 +108,8 @@ impl Bell {
 pub struct Sender<T> {
     tx: mpsc::Sender<T>,
     bell: Arc<Bell>,
+    /// Shared by every clone: the last one dropped rings the bell once.
+    last: Arc<crate::engine::Ends<LastSender>>,
 }
 
 impl<T> Clone for Sender<T> {
@@ -69,6 +117,27 @@ impl<T> Clone for Sender<T> {
         Self {
             tx: self.tx.clone(),
             bell: Arc::clone(&self.bell),
+            last: Arc::clone(&self.last),
+        }
+    }
+}
+
+/// Marks its mailbox ended as the last sender goes, from whatever thread
+/// drops it, and rings [`Rung::Ended`] once: the UI lets the mailbox go (a
+/// finished or cancelled job's included) once every value sent was
+/// delivered, with no value to wake it, rather than at its owner's end
+/// ([`let_go`]). Rings nothing for a mailbox already let go of, nor from
+/// inside a fork on the UI thread (a fork wakes nothing). An
+/// [`crate::engine::Ending`] (ADR-0035, D1): a live mailbox's last sender
+/// let go of inside a check rings after the switch back to live; another
+/// thread's drop is live and rings at once.
+struct LastSender(Arc<Bell>);
+
+impl crate::engine::Ending for LastSender {
+    fn end(self) {
+        self.0.ended.store(true, Ordering::Release);
+        if !self.0.gone.load(Ordering::Acquire) && !crate::engine::forking() {
+            self.0.ring(Rung::Ended);
         }
     }
 }
@@ -101,8 +170,14 @@ impl<T: Send> Sender<T> {
             drop(value);
             return Ok(());
         }
+        // Retired while a delivery holds its receiver: closed all the same.
+        if self.bell.closed.load(Ordering::Acquire) {
+            drop(value);
+            return Err(Closed);
+        }
         self.tx.send(value).map_err(|_| Closed)?;
-        self.bell.ring();
+        self.bell.sent.fetch_add(1, Ordering::AcqRel);
+        self.bell.ring(Rung::Sent);
         Ok(())
     }
 }
@@ -115,22 +190,122 @@ enum Take {
     One(std::time::Duration),
 }
 
-/// A mailbox's drain: whether anything arrived, or `None` once it closed.
-/// Each value's handler runs under the delivery's [`Gather`]: one that
-/// panics leaves the next value to be delivered.
-type Drain = Box<dyn FnMut(Take, &mut Gather) -> Option<bool>>;
+/// What one drain did: whether anything arrived (a handler ran), and
+/// whether the mailbox is done (closed, or every sender gone and nothing
+/// left): two facts, as a drain can deliver its last value and find its
+/// senders gone in one go.
+#[derive(Clone, Copy, Default)]
+struct Drained {
+    got: bool,
+    ended: bool,
+}
+
+/// A mailbox's drain ([`Drained`]). Each value's handler runs under the
+/// delivery's [`Gather`]: one that panics leaves the next value to be
+/// delivered.
+type Drain = Box<dyn FnMut(Take, &mut Gather) -> Drained>;
 
 use crate::engine::Gather;
 
+/// One mailbox in [`BOXES`]: its address, its id, its drain (`None` while
+/// a delivery has it lent out).
+struct Place {
+    at: Address,
+    id: u64,
+    drain: Option<Drain>,
+}
+
+/// The mailboxes' drains, in the order made, found by id and by address
+/// without a search: a delivery with nothing arrived costs one step per
+/// mailbox (Codex K4g r2 3).
+#[derive(Default)]
+struct Boxes {
+    /// By place in the order made.
+    by_place: std::collections::BTreeMap<u64, Place>,
+    /// Each mailbox's place, by id and by address.
+    of_id: std::collections::HashMap<u64, u64>,
+    of_address: std::collections::HashMap<Address, u64>,
+    /// The place the next one made takes.
+    next: u64,
+}
+
+impl Boxes {
+    fn insert(&mut self, at: Address, id: u64, drain: Drain) {
+        let place = self.next;
+        self.next = place.wrapping_add(1);
+        self.by_place.insert(
+            place,
+            Place {
+                at,
+                id,
+                drain: Some(drain),
+            },
+        );
+        self.of_id.insert(id, place);
+        self.of_address.insert(at, place);
+    }
+
+    /// Mailbox `id`'s place, taken out.
+    fn remove(&mut self, id: u64) -> Option<Place> {
+        let place = self.of_id.remove(&id)?;
+        let out = self.by_place.remove(&place)?;
+        if self.of_address.get(&out.at) == Some(&place) {
+            self.of_address.remove(&out.at);
+        }
+        Some(out)
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.by_place.len()
+    }
+}
+
+impl crate::engine::parts_seal::Sealed for Boxes {}
+impl crate::engine::Parts for Boxes {
+    /// Each drain (a handler and all it captured) on its own box (S9): two
+    /// whose captures panic as they drop are two faults, never one unwind
+    /// into another. The maps hold ids and addresses alone.
+    /// Every field is named (the drain lint): one added states how it drops.
+    fn parts(self, out: &mut Vec<Box<dyn std::any::Any>>) {
+        let Self {
+            by_place,
+            of_id,
+            of_address,
+            next,
+        } = self;
+        for (_, place) in by_place {
+            let Place { at, id, drain } = place;
+            let _ = (at, id);
+            if let Some(drain) = drain {
+                out.push(Box::new(drain));
+            }
+        }
+        out.push(Box::new(of_id));
+        out.push(Box::new(of_address));
+        let _ = next;
+    }
+}
+
 crate::engine::engine_local! {
-    /// Each mailbox's drain, by address and id: runs its handler on what
-    /// arrived, says whether anything did. One closes as its scope ends,
-    /// and is let go of then ([`retire`]).
-    [Fresh] static BOXES: RefCell<Vec<(Address, u64, Drain)>> = const { RefCell::new(Vec::new()) };
-    [Fresh] static BELLS: RefCell<Vec<(u64, Arc<Bell>)>> = const { RefCell::new(Vec::new()) };
+    /// Each mailbox's drain ([`Boxes`]): runs its handler on what arrived,
+    /// says whether anything did. One closes as its scope ends, and is let
+    /// go of then ([`retire`]); one whose senders all went, as a delivery
+    /// finds it so ([`release`]). Each stays in its place while it is
+    /// delivered, its drain lent out: what the handlers do to the list (a
+    /// scope's or a window's close retiring the rest) holds for the rest
+    /// of the delivery (CLIP P1).
+    [Fresh] static BOXES: RefCell<Boxes> = RefCell::new(Boxes::default());
+    /// Whether a delivery runs: one a handler asks for inside it runs
+    /// nothing ([`run`]).
+    [Fresh] static DELIVERING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Each mailbox's bell, by id (in the order made): let go of by its id
+    /// in one step, so a burst of them costs one step each (Codex K4g r3
+    /// h3 4).
+    [Fresh] static BELLS: RefCell<std::collections::BTreeMap<u64, Arc<Bell>>> = const { RefCell::new(std::collections::BTreeMap::new()) };
     /// The window each mailbox was made in, by id: retired as it closes
     /// ([`close_window`]), with its handler.
-    [Fresh] static MADE_IN: RefCell<Vec<(u64, crate::engine::Stored<()>)>> = const { RefCell::new(Vec::new()) };
+    [Fresh] static MADE_IN: RefCell<std::collections::BTreeMap<u64, crate::engine::Stored<()>>> = const { RefCell::new(std::collections::BTreeMap::new()) };
     /// The running window's wake, for the mailboxes made after it started.
     [Fork] static WAKE: RefCell<Option<Wake>> = const { RefCell::new(None) };
     /// The mailboxes open, by id: one closes as its scope ends. A fork
@@ -139,6 +314,20 @@ crate::engine::engine_local! {
     /// How many mailboxes each site made ([`Address`]); what a fork makes
     /// is numbered again live.
     [Fork(log)] static MADE: RefCell<crate::engine::ForkMap<u64, u64>> = RefCell::default();
+    /// Registry entries looked at on this thread ([`stepped`]): what the
+    /// cost tests bound, by count rather than by clock.
+    #[cfg(test)]
+    [Fresh] static STEPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// One registry entry looked at, or one keyed step on the registry: every
+/// walk over [`BOXES`], [`BELLS`] or [`MADE_IN`] counts each entry it
+/// visits, so a cost test sees a scan wherever one is added.
+fn stepped(n: usize) {
+    #[cfg(test)]
+    STEPS.with(|s| s.set(s.get().saturating_add(u64::try_from(n).unwrap_or(u64::MAX))));
+    #[cfg(not(test))]
+    let _ = n;
 }
 
 /// The mailboxes as the live registry holds them, with no id: what V2
@@ -179,37 +368,43 @@ fn is_open(id: u64) -> bool {
 
 /// Close mailbox `id` and let go of it at once (Codex r13 5): its drain
 /// (its handler and all it captured) and its bell, not at a delivery to
-/// its address that may never come. One being delivered is not in
-/// [`BOXES`] then: its delivery finds it closed and drops it. What is let
+/// its address that may never come. One being delivered has its drain
+/// lent out: its place goes now, and its delivery, finding it closed, drops
+/// the drain. Its senders are refused at once ([`Bell::closed`]). What is let
 /// go of is dropped after the lists are let go of, so a drop that makes
 /// or closes a mailbox finds them free.
 fn retire(id: u64) {
+    forget(id, true);
+}
+
+/// Let go of mailbox `id`, whose senders all went and whose values were
+/// all delivered: as [`retire`], but not closed (a job that answered is
+/// not cancelled), and its owner's later end finds nothing to retire.
+fn release(id: u64) {
+    forget(id, false);
+}
+
+/// [`retire`], [`release`]: `closing` marks it closed for its senders.
+fn forget(id: u64, closing: bool) {
+    stepped(1);
     OPEN.try_with(|o| o.with_mut(|o| o.remove(&id))).ok();
     let drain = BOXES
-        .try_with(|b| {
-            let mut b = b.borrow_mut();
-            let i = b.iter().position(|(_, of, _)| *of == id)?;
-            // In the order made, as a delivery runs them.
-            Some(b.remove(i))
-        })
+        .try_with(|b| b.try_borrow_mut().ok().and_then(|mut b| b.remove(id)))
         .ok()
         .flatten();
-    let bell = BELLS
-        .try_with(|b| {
-            let mut b = b.borrow_mut();
-            let i = b.iter().position(|(of, _)| *of == id)?;
-            Some(b.remove(i))
-        })
+    let bell = BELLS.try_with(|b| b.borrow_mut().remove(&id)).ok().flatten();
+    // Closed now, for every sender, though a delivery holds its receiver.
+    if let Some(bell) = &bell {
+        bell.gone.store(true, Ordering::Release);
+        if closing {
+            bell.closed.store(true, Ordering::Release);
+        }
+    }
+    let made_in = MADE_IN
+        .try_with(|m| m.try_borrow_mut().ok().and_then(|mut m| m.remove(&id)))
         .ok()
         .flatten();
-    MADE_IN
-        .try_with(|m| {
-            if let Ok(mut m) = m.try_borrow_mut() {
-                m.retain(|(of, _)| *of != id);
-            }
-        })
-        .ok();
-    drop((drain, bell));
+    drop((drain, bell, made_in));
 }
 
 /// `window` closes: the mailboxes made in it are retired with their
@@ -220,6 +415,7 @@ pub(crate) fn close_window(window: &crate::focus::FocusRoot) -> usize {
         .try_with(|m| {
             m.borrow()
                 .iter()
+                .inspect(|_| stepped(1))
                 .filter(|(_, made)| made.is_of(window))
                 .map(|(id, _)| *id)
                 .collect()
@@ -253,11 +449,29 @@ pub(crate) fn close_window(window: &crate::focus::FocusRoot) -> usize {
 /// thread can keep (ADR-0034, S4; review r17, decision 5).
 #[track_caller]
 pub fn mailbox<T: Send + 'static>(handler: impl FnMut(T) + 'static) -> Sender<T> {
+    closed_by(handler, Arc::default())
+}
+
+/// [`mailbox`], `closed` set as it is retired (its scope ends, its window
+/// closes), at once, whatever holds its receiver then: [`crate::spawn`]'s
+/// cancel token, which a job's cancellation sets too.
+#[track_caller]
+pub(crate) fn closed_by<T: Send + 'static>(handler: impl FnMut(T) + 'static, closed: Arc<AtomicBool>) -> Sender<T> {
     // Its owner first, before anything is made: the window it is made in
     // keeps it in `MADE_IN` ([`close_window`]); a scope retires it too.
     let owner = crate::engine::owner("gui::mailbox");
-    let handler = crate::engine::Stored::new(crate::engine::Site::Mail, RefCell::new(handler));
-    let here = crate::engine::Stored::new(crate::engine::Site::Mail, ());
+    // What owns it: a value delivered while the gate holds that owner (it
+    // leaves, or is pending) waits for its release (ADR-0036).
+    let held_by = crate::reactive::owner();
+    let handler = Rc::new(crate::engine::Stored::owned(
+        crate::engine::Site::Mail,
+        held_by,
+        RefCell::new(handler),
+    ));
+    // Values held and not yet handed over: one that comes after them waits
+    // behind them, in order.
+    let waiting: Rc<std::cell::Cell<usize>> = Rc::default();
+    let here = crate::engine::Stored::owned(crate::engine::Site::Mail, held_by, ());
     let id = crate::engine::unique_id(&NEXT);
     let site = site_of(std::panic::Location::caller());
     let nth = MADE.with_borrow_mut(|m| {
@@ -268,7 +482,7 @@ pub fn mailbox<T: Send + 'static>(handler: impl FnMut(T) + 'static) -> Sender<T>
     });
     let at = Address { site, nth };
     OPEN.with_borrow_mut(|o| o.insert(id, ()));
-    MADE_IN.with(|m| m.borrow_mut().push((id, here)));
+    MADE_IN.with(|m| m.borrow_mut().insert(id, here));
     match owner {
         crate::engine::Owner::Scope => crate::reactive::on_release(move || retire(id)),
         crate::engine::Owner::Window | crate::engine::Owner::Nothing => {}
@@ -276,7 +490,12 @@ pub fn mailbox<T: Send + 'static>(handler: impl FnMut(T) + 'static) -> Sender<T>
     let (tx, rx) = mpsc::channel();
     let bell = Arc::new(Bell {
         at,
-        wake: Mutex::new((None, 0)),
+        wake: Mutex::new((None, 0, false)),
+        sent: AtomicU64::new(0),
+        taken: AtomicU64::new(0),
+        ended: AtomicBool::new(false),
+        closed,
+        gone: AtomicBool::new(false),
     });
     // One a fork makes goes with it and wakes nothing: its address is
     // numbered again live.
@@ -285,53 +504,99 @@ pub fn mailbox<T: Send + 'static>(handler: impl FnMut(T) + 'static) -> Sender<T>
     {
         bell.set(wake);
     }
-    BELLS.with(|b| b.borrow_mut().push((id, Arc::clone(&bell))));
-    BOXES.with(|b| {
-        b.borrow_mut().push((
-            at,
-            id,
-            Box::new(move |take, all: &mut Gather| {
-                let mut any = false;
-                // Each value under a catch of its own: one whose handler
-                // panics leaves the next to be delivered (its mailbox is
-                // asked whether it is open again, as the handler may close
-                // it).
-                loop {
-                    if !is_open(id) {
-                        return if any { Some(true) } else { None };
+    BELLS.with(|b| b.borrow_mut().insert(id, Arc::clone(&bell)));
+    let counted = Arc::clone(&bell);
+    let drain: Drain = Box::new(move |take, all: &mut Gather| {
+        let mut got = false;
+        // Each value under a catch of its own: one whose handler panics
+        // leaves the next to be delivered (its mailbox is asked whether it
+        // is open again, as the handler may close it).
+        loop {
+            if !is_open(id) {
+                return Drained { got, ended: true };
+            }
+            let value = match take {
+                Take::All => rx.try_recv().map_err(|e| e == mpsc::TryRecvError::Disconnected),
+                // Its one value delivered: ended if that was the last its
+                // last sender sent (no `Ended` wake left to let it go).
+                Take::One(_) if got => Err(counted.done()),
+                Take::One(wait) => rx
+                    .recv_timeout(wait)
+                    .map_err(|e| e == mpsc::RecvTimeoutError::Disconnected),
+            };
+            let value = match value {
+                Ok(value) => value,
+                // Every sender gone and nothing left: nothing can come
+                // again, so it ends, though it delivered a value just now
+                // ([`release`]: let go of, not closed). One holding values
+                // for its owner's revival ends as the last is delivered.
+                Err(true) => {
+                    return Drained {
+                        got,
+                        ended: waiting.get() == 0,
+                    };
+                }
+                Err(false) => break,
+            };
+            got = true;
+            // The gate holds its owner (ADR-0036): the value waits for its
+            // release in the queue of work due after layout, at its place,
+            // and one after it waits behind it; it is taken as it is
+            // delivered. Its owner gone, the value is dropped there.
+            if waiting.get() != 0
+                || matches!(
+                    handler.hold(),
+                    Some(crate::engine::Hold::Frozen | crate::engine::Hold::Pending)
+                )
+            {
+                waiting.set(waiting.get().saturating_add(1));
+                let (h, waiting, counted) = (Rc::clone(&handler), Rc::clone(&waiting), Arc::clone(&counted));
+                /// Counts the value off however it ends: delivered, or
+                /// dropped with its owner.
+                struct Waiting(Rc<std::cell::Cell<usize>>);
+                impl crate::engine::Ending for Waiting {
+                    fn end(self) {
+                        self.0.set(self.0.get().saturating_sub(1));
                     }
-                    let value = match take {
-                        Take::All => rx.try_recv().map_err(|e| e == mpsc::TryRecvError::Disconnected),
-                        Take::One(_) if any => Err(false),
-                        Take::One(wait) => rx
-                            .recv_timeout(wait)
-                            .map_err(|e| e == mpsc::RecvTimeoutError::Disconnected),
-                    };
-                    let value = match value {
-                        Ok(value) => value,
-                        // Every sender gone and nothing left: nothing can
-                        // come again, so it is let go of (a mailbox no
-                        // scope owns, whose senders all went).
-                        Err(true) => {
-                            OPEN.try_with(|o| o.with_mut(|o| o.remove(&id))).ok();
-                            return if any { Some(true) } else { None };
+                }
+                let waiting = crate::engine::Ends::new(Waiting(waiting));
+                crate::component::hold_post(crate::engine::Stored::owned(
+                    crate::engine::Site::Mail,
+                    held_by,
+                    Box::new(move || {
+                        let left = Rc::clone(&waiting.0);
+                        drop(waiting);
+                        if !is_open(id) {
+                            return;
                         }
-                        Err(false) => break,
-                    };
-                    any = true;
-                    all.run(|| {
-                        handler.call(|h| {
+                        counted.taken.fetch_add(1, Ordering::AcqRel);
+                        h.call(|h| {
                             if let Ok(mut h) = h.try_borrow_mut() {
                                 h(value);
                             }
-                        })
-                    });
-                }
-                Some(any)
-            }),
-        ));
+                        });
+                        // Its last value, its senders gone: let go of.
+                        if left.get() == 0 && is_open(id) && counted.done() {
+                            release(id);
+                        }
+                    }),
+                ));
+                continue;
+            }
+            counted.taken.fetch_add(1, Ordering::AcqRel);
+            all.run(|| {
+                handler.call(|h| {
+                    if let Ok(mut h) = h.try_borrow_mut() {
+                        h(value);
+                    }
+                })
+            });
+        }
+        Drained { got, ended: false }
     });
-    Sender { tx, bell }
+    BOXES.with(|b| b.borrow_mut().insert(at, id, drain));
+    let last = Arc::new(crate::engine::Ends::new(LastSender(Arc::clone(&bell))));
+    Sender { tx, bell, last }
 }
 
 /// Run every handler on what arrived; whether anything did. A handler that
@@ -353,6 +618,27 @@ pub(crate) fn deliver_one(at: Address, wait: std::time::Duration) -> bool {
     run(Some((at, wait)))
 }
 
+/// The last sender of the mailbox at `at` went ([`Rung::Ended`]): let it
+/// go now if every value sent was delivered; else the delivery of its last
+/// value does. Runs no handler and takes no value, so it is not input and
+/// no log has it: a replay derives it from its own senders (Codex K4g r3
+/// h3 1). Whether a frame must follow: never.
+pub(crate) fn let_go(at: Address) -> bool {
+    if crate::engine::forking() {
+        return false;
+    }
+    let id = BOXES.with(|b| {
+        let b = b.borrow();
+        b.of_address.get(&at).and_then(|p| b.by_place.get(p)).map(|p| p.id)
+    });
+    if let Some(id) = id
+        && BELLS.with(|b| b.borrow().get(&id).is_some_and(|bell| bell.done()))
+    {
+        release(id);
+    }
+    false
+}
+
 /// One delivery: every mailbox's handler on all that arrived, or one
 /// mailbox's on one value.
 fn run(one: Option<(Address, std::time::Duration)>) -> bool {
@@ -361,22 +647,68 @@ fn run(one: Option<(Address, std::time::Duration)>) -> bool {
     if crate::engine::forking() {
         return false;
     }
-    /// The mailboxes taken out, put back however `deliver` ends: an
-    /// unwind from anywhere in it loses no receiver.
-    struct Taken(Vec<(Address, u64, Drain)>);
-    impl Drop for Taken {
+    // A handler that asks for a delivery runs none: the mailboxes this one
+    // has yet to reach are its own, in order, and the next is never run
+    // inside the one before (Codex K4g r2 2). What arrives meanwhile waits
+    // for the next delivery.
+    if DELIVERING.with(std::cell::Cell::get) {
+        return false;
+    }
+    /// The delivery under way ([`DELIVERING`]), ended however it ends.
+    struct Delivering;
+    impl Drop for Delivering {
         fn drop(&mut self) {
-            let mut boxes = std::mem::take(&mut self.0);
-            BOXES
-                .try_with(|b| {
-                    let mut b = b.borrow_mut();
-                    boxes.append(&mut b);
-                    *b = boxes;
-                })
-                .ok();
+            DELIVERING.try_with(|d| d.set(false)).ok();
         }
     }
-    let mut taken = Taken(BOXES.with(|b| std::mem::take(&mut *b.borrow_mut())));
+    DELIVERING.with(|d| d.set(true));
+    let _delivering = Delivering;
+    /// One mailbox's drain, lent out of its place in [`BOXES`] while it
+    /// runs: given back however the run ends (an unwind loses no
+    /// receiver), unless its mailbox was retired meanwhile, its place gone
+    /// (then dropped here, with no list borrowed), or it ended (then let
+    /// go of, [`release`]).
+    struct Lent {
+        id: u64,
+        drain: Option<Drain>,
+        ended: bool,
+    }
+    impl Drop for Lent {
+        fn drop(&mut self) {
+            let id = self.id;
+            let mut drain = self.drain.take();
+            if self.ended {
+                release(id);
+            } else {
+                BOXES
+                    .try_with(|b| {
+                        let mut b = b.borrow_mut();
+                        if let Some(place) = b.of_id.get(&id).copied()
+                            && let Some(p) = b.by_place.get_mut(&place)
+                        {
+                            p.drain = drain.take();
+                        }
+                    })
+                    .ok();
+            }
+            drop(drain);
+        }
+    }
+    // The mailboxes open as the delivery starts, in the order made, each
+    // lent out of its place in turn, found by place (no list copied): a
+    // close one of their handlers makes retires the rest in place, and
+    // they are not delivered (CLIP P1). One made meanwhile, past `until`,
+    // waits for the next delivery.
+    let (mut from, until) = BOXES.with(|b| {
+        let b = b.borrow();
+        match one {
+            None => (0, b.next),
+            Some((at, _)) => b
+                .of_address
+                .get(&at)
+                .map_or((0, 0), |place| (*place, place.wrapping_add(1))),
+        }
+    });
     // Every mailbox drains, whatever the others held; a closed one is dropped.
     // One batch for the delivery (Opus nit 7, F1 review 8): an effect what
     // several handlers write wakes runs once, on all of it, never on a
@@ -390,38 +722,53 @@ fn run(one: Option<(Address, std::time::Duration)>) -> bool {
     let mut end = Gather::new();
     end.run(|| {
         crate::reactive::batch(|| {
-            taken.0.retain_mut(|(at, id, drain)| {
-                let take = match one {
-                    None => Take::All,
-                    Some((only, wait)) if only == *at => Take::One(wait),
-                    Some(_) => return true,
+            let take = match one {
+                None => Take::All,
+                Some((_, wait)) => Take::One(wait),
+            };
+            loop {
+                // The next still in its place (one a handler retired
+                // before its turn is not delivered).
+                let next = BOXES.with(|b| {
+                    let mut b = b.borrow_mut();
+                    let (place, p) = b.by_place.range_mut(from..until).next()?;
+                    Some((*place, p.id, p.drain.take()))
+                });
+                let Some((place, id, drain)) = next else { break };
+                stepped(1);
+                from = place.wrapping_add(1);
+                let Some(drain) = drain else { continue };
+                let mut lent = Lent {
+                    id,
+                    drain: Some(drain),
+                    ended: false,
                 };
-                match drain(take, &mut each) {
-                    Some(got) => {
-                        any |= got;
-                        true
-                    }
-                    // Closed: its bell goes with it.
-                    None => {
-                        let id = *id;
-                        BELLS.try_with(|b| b.borrow_mut().retain(|(of, _)| *of != id)).ok();
-                        false
-                    }
+                if let Some(drain) = lent.drain.as_mut() {
+                    let did = drain(take, &mut each);
+                    any |= did.got;
+                    // Closed, or every sender gone: let go of with its bell.
+                    lent.ended = did.ended;
                 }
-            });
+                drop(lent);
+            }
         });
     });
-    drop(taken);
     // The handlers' panics came before the batch's end's.
     each.finish();
     end.finish();
     any
 }
 
-/// Wake the window with `wake` for each value that arrives, from now on,
-/// and for each sent before (rung for once it is set).
+/// Wake the window with `wake` for each value that arrives and each
+/// mailbox whose last sender goes, from now on, and for each before (rung
+/// for once it is set).
 pub(crate) fn wake_with(wake: Wake) {
-    BELLS.with(|b| b.borrow().iter().for_each(|(_, bell)| bell.set(Arc::clone(&wake))));
+    BELLS.with(|b| {
+        b.borrow().values().for_each(|bell| {
+            stepped(1);
+            bell.set(Arc::clone(&wake));
+        });
+    });
     WAKE.with(|w| *w.borrow_mut() = Some(wake));
 }
 
@@ -456,19 +803,86 @@ mod tests {
         let got = Rc::new(RefCell::new(Vec::new()));
         let into = Rc::clone(&got);
         let sender = mailbox(move |n: u32| into.borrow_mut().push(n));
-        let rings = Arc::new(AtomicUsize::new(0));
+        let rings = Arc::new(Mutex::new(Vec::new()));
         let counted = Arc::clone(&rings);
-        wake_with(Arc::new(move |_| {
-            counted.fetch_add(1, Ordering::SeqCst);
-        }));
+        wake_with(Arc::new(move |_, rung| counted.lock().unwrap().push(rung)));
         std::thread::spawn(move || (1..=3).all(|n| sender.send(n).is_ok()))
             .join()
             .unwrap();
         assert!(got.borrow().is_empty(), "nothing runs off the UI thread");
         assert!(deliver());
         assert_eq!(*got.borrow(), [1, 2, 3]);
-        assert_eq!(rings.load(Ordering::SeqCst), 3);
+        // One per value, and one as the last sender went (the thread's end),
+        // which is no value.
+        assert_eq!(
+            *rings.lock().unwrap(),
+            [Rung::Sent, Rung::Sent, Rung::Sent, Rung::Ended]
+        );
         assert!(!deliver(), "nothing new arrived");
+    }
+
+    /// Codex K4g r3 h3 1: the window's path. A last sender's going rings
+    /// `Ended`, not a value: [`let_go`] lets go of the mailbox once every
+    /// value sent was delivered, and runs no handler; with values left, the
+    /// delivery of the last one lets it go.
+    #[test]
+    fn a_last_sender_rings_ended_and_is_let_go_of_once_all_was_delivered() {
+        let boxes = || BOXES.with(|b| b.borrow().len());
+        let held = boxes();
+        let rung = Arc::new(Mutex::new(Vec::new()));
+        let into = Arc::clone(&rung);
+        wake_with(Arc::new(move |at, r| into.lock().unwrap().push((at, r))));
+        let got = Rc::new(RefCell::new(Vec::new()));
+        let into = Rc::clone(&got);
+        let none = mailbox(|(): ()| {});
+        let some = mailbox(move |n: u32| into.borrow_mut().push(n));
+        let (quiet, busy) = (none.bell.at, some.bell.at);
+        assert!(some.send(1).is_ok() && some.send(2).is_ok());
+        std::thread::spawn(move || drop((none, some))).join().unwrap();
+        assert_eq!(
+            *rung.lock().unwrap(),
+            [
+                (busy, Rung::Sent),
+                (busy, Rung::Sent),
+                (quiet, Rung::Ended),
+                (busy, Rung::Ended)
+            ]
+        );
+        assert!(!let_go(quiet));
+        assert_eq!(boxes(), held + 1, "the one with nothing sent let go of");
+        assert!(!let_go(busy));
+        assert_eq!(boxes(), held + 1, "two values left to deliver");
+        assert!(deliver_one(busy, std::time::Duration::ZERO));
+        assert_eq!(boxes(), held + 1);
+        assert!(deliver_one(busy, std::time::Duration::ZERO));
+        assert_eq!(boxes(), held, "let go of as its last value was delivered");
+        assert_eq!(*got.borrow(), [1, 2]);
+    }
+
+    /// K4g r2 (obligations, ADR-0035 D1): a live mailbox's last sender let
+    /// go of inside a check wakes nothing from the check; its end runs live
+    /// after the switch back, and that delivery lets the mailbox go.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_last_sender_let_go_of_in_a_check_rings_after_the_switch_back() {
+        let boxes = || BOXES.with(|b| b.borrow().len());
+        let held = boxes();
+        let sender = mailbox(|_: u32| {});
+        let rings = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&rings);
+        wake_with(Arc::new(move |_, _| {
+            counted.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert_eq!(boxes(), held + 1);
+        let bell = Arc::clone(&sender.bell);
+        crate::engine::in_cold_frame(move || drop(sender));
+        assert_eq!(rings.load(Ordering::SeqCst), 0, "no wake leaves the check");
+        assert!(!bell.ended.load(Ordering::Acquire), "the live end bit waits too");
+        crate::engine::run_releases();
+        assert!(bell.ended.load(Ordering::Acquire), "the end bit is set live");
+        assert_eq!(rings.load(Ordering::SeqCst), 1, "rung live, after it");
+        assert!(!deliver(), "no value");
+        assert_eq!(boxes(), held, "let go of by that delivery");
     }
 
     /// Codex r12 7: each value rings its mailbox's address once, those sent
@@ -488,7 +902,7 @@ mod tests {
         assert!(a.send(1).is_ok() && a.send(2).is_ok() && b.send(3).is_ok());
         let rung = Arc::new(Mutex::new(Vec::new()));
         let into = Arc::clone(&rung);
-        wake_with(Arc::new(move |at| into.lock().unwrap().push(at)));
+        wake_with(Arc::new(move |at, _| into.lock().unwrap().push(at)));
         assert_eq!(
             *rung.lock().unwrap(),
             [a.bell.at, a.bell.at, b.bell.at],
@@ -723,7 +1137,7 @@ mod tests {
         let sender = mailbox(move |n: u32| into.borrow_mut().push(n));
         let rings = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&rings);
-        wake_with(Arc::new(move |_| {
+        wake_with(Arc::new(move |_, _| {
             counted.fetch_add(1, Ordering::SeqCst);
         }));
         // Sent live, waiting for the next delivery.
@@ -741,5 +1155,254 @@ mod tests {
         assert!(sender.send(3).is_ok());
         assert!(deliver());
         assert_eq!(*got.borrow(), [1, 3], "the mailbox works live after");
+    }
+
+    /// Says, as it drops, whether its window was visible then: inside the
+    /// close turn of a hidden window, `false`.
+    struct Says(Rc<std::cell::Cell<Option<bool>>>);
+    impl Drop for Says {
+        fn drop(&mut self) {
+            self.0.set(Some(crate::environment::window_visible()));
+        }
+    }
+
+    fn pipe() -> crate::app::Pipeline {
+        crate::app::Pipeline::new(|| crate::element::Element::Empty, false)
+    }
+
+    /// CLIP P1, the hooks' half: one hook run closes window A; A's hook
+    /// queued after it is cancelled in A's close turn, never dropped later
+    /// in B's (the confirmed repro, kept).
+    #[test]
+    fn a_hook_a_run_has_not_reached_is_cancelled_in_its_windows_close() {
+        let a: Rc<RefCell<Option<crate::app::Pipeline>>> = Rc::new(RefCell::new(Some(pipe())));
+        let mut b = pipe();
+        let seen = Rc::new(std::cell::Cell::new(None));
+        let a2 = Rc::clone(&a);
+        b.act("queue closer", move || {
+            crate::reactive::Scope::detached().run(move || {
+                crate::component::after_layout(move || {
+                    if let Some(a) = a2.borrow_mut().as_mut() {
+                        assert_eq!(a.close(), Ok(()));
+                    }
+                });
+            });
+        });
+        let says = Says(Rc::clone(&seen));
+        if let Some(a) = a.borrow_mut().as_mut() {
+            a.act("hide and queue", move || {
+                crate::environment::set_window_visible(false);
+                crate::reactive::Scope::detached().run(move || {
+                    crate::component::after_layout(move || std::hint::black_box(&says).0.set(None));
+                });
+            });
+        }
+        b.act("run hooks", || {
+            crate::component::run_post();
+        });
+        assert_eq!(seen.get(), Some(false), "A's hook went inside A's close turn");
+    }
+
+    /// CLIP P1, the mailboxes' half: one handler closes window A; A's
+    /// mailbox, later in the same delivery, is retired in A's close turn
+    /// (its handler, and what it captured, dropped there) and never runs.
+    #[test]
+    fn a_mailbox_a_delivery_has_not_reached_is_retired_in_its_windows_close() {
+        let a: Rc<RefCell<Option<crate::app::Pipeline>>> = Rc::new(RefCell::new(Some(pipe())));
+        let mut b = pipe();
+        let seen = Rc::new(std::cell::Cell::new(None));
+        let ran = Rc::new(std::cell::Cell::new(false));
+        let a2 = Rc::clone(&a);
+        let mut closer = None;
+        b.act("make closer", || {
+            closer = Some(crate::reactive::Scope::detached().run(move || {
+                super::mailbox(move |(): ()| {
+                    if let Some(a) = a2.borrow_mut().as_mut() {
+                        assert_eq!(a.close(), Ok(()));
+                    }
+                })
+            }));
+        });
+        let says = Says(Rc::clone(&seen));
+        let into = Rc::clone(&ran);
+        let mut victim = None;
+        if let Some(a) = a.borrow_mut().as_mut() {
+            a.act("hide and make", || {
+                crate::environment::set_window_visible(false);
+                victim = Some(crate::reactive::Scope::detached().run(move || {
+                    super::mailbox(move |(): ()| {
+                        std::hint::black_box(&says);
+                        into.set(true);
+                    })
+                }));
+            });
+        }
+        let (closer, victim) = (closer.expect("made"), victim.expect("made"));
+        assert!(closer.send(()).is_ok());
+        assert!(victim.send(()).is_ok());
+        b.act("deliver", || {
+            deliver();
+        });
+        assert!(!ran.get(), "A's handler never ran after A closed");
+        assert_eq!(seen.get(), Some(false), "A's handler went inside A's close turn");
+        assert_eq!(victim.send(()), Err(Closed), "closed with its window");
+    }
+
+    /// A mailbox whose last value is delivered in the same drain that finds
+    /// every sender gone is let go of in that drain: its handler, and what
+    /// it captured, dropped (Codex K4g r2 1).
+    #[test]
+    fn one_frame_does_not_release_disconnected_handler() {
+        let mut window =
+            crate::app::Scenario::measuring(|| crate::element::Element::Empty, 80, 80, 1.0).expect("a scenario");
+        let owner = crate::reactive::Scope::detached();
+        let capture = Rc::new(());
+        let retained = Rc::clone(&capture);
+        let sender = owner.run(|| {
+            super::mailbox(move |(): ()| {
+                std::hint::black_box(&retained);
+            })
+        });
+        assert!(sender.send(()).is_ok());
+        drop(sender);
+        window.frame("deliver").expect("a frame");
+        assert_eq!(Rc::strong_count(&capture), 1, "its handler was let go of");
+        owner.dispose();
+    }
+
+    /// A hook that runs the hooks itself does not run the next one before
+    /// it returns: the hooks an outer run claimed are its own (Codex K4g
+    /// r2 2).
+    #[test]
+    fn recursive_layout() {
+        let owner = crate::reactive::Scope::detached();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let a = Rc::clone(&seen);
+        let b = Rc::clone(&seen);
+        owner.run(|| {
+            crate::component::after_layout(move || {
+                a.borrow_mut().push("A started");
+                crate::component::run_post();
+                a.borrow_mut().push("A finished");
+            });
+            crate::component::after_layout(move || b.borrow_mut().push("B"));
+        });
+        crate::component::run_post();
+        assert_eq!(*seen.borrow(), ["A started", "A finished", "B"]);
+        owner.dispose();
+    }
+
+    /// The same for mail: a handler that delivers does not run the next
+    /// mailbox's handler before it returns.
+    #[test]
+    fn a_handler_that_delivers_runs_no_other_handler_inside_it() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let a = Rc::clone(&seen);
+        let b = Rc::clone(&seen);
+        let first = mailbox(move |(): ()| {
+            a.borrow_mut().push("A started");
+            deliver();
+            a.borrow_mut().push("A finished");
+        });
+        let second = mailbox(move |(): ()| b.borrow_mut().push("B"));
+        assert!(first.send(()).is_ok());
+        assert!(second.send(()).is_ok());
+        deliver();
+        assert_eq!(*seen.borrow(), ["A started", "A finished", "B"]);
+    }
+
+    /// Registry entries looked at on this thread so far ([`stepped`]).
+    fn steps() -> u64 {
+        STEPS.with(std::cell::Cell::get)
+    }
+
+    /// A delivery with nothing arrived costs at most linear time in the
+    /// mailboxes open (Codex K4g r2 3, measured quadratic: 258 ms a frame
+    /// at 8,000): counted, not timed (no load makes it flake), one step
+    /// per mailbox and a constant, at 1,000 and at 8,000.
+    #[test]
+    fn an_idle_delivery_costs_linear_time_in_the_mailboxes() {
+        let owner = crate::reactive::Scope::detached();
+        let mut senders = Vec::new();
+        let mut cost = |n: usize| {
+            owner.run(|| {
+                while senders.len() < n {
+                    senders.push(super::mailbox(|(): ()| {}));
+                }
+            });
+            let before = steps();
+            assert!(!deliver(), "nothing arrived");
+            steps() - before
+        };
+        let (small, large) = (cost(1_000), cost(8_000));
+        assert!(small <= 1_000 + 8, "1k: {small} steps");
+        assert!(large <= 8_000 + 8, "8k: {large} steps");
+        assert!(large <= 8 * small + 8, "1k: {small}, 8k: {large} steps");
+        owner.dispose();
+    }
+
+    /// How a burst of `n` mailboxes is let go of: every sender dropped and
+    /// one delivery, their scope's end, or their window's close.
+    #[derive(Clone, Copy, Debug)]
+    enum Burst {
+        Senders,
+        Scope,
+        Window,
+    }
+
+    /// Letting go of a burst of mailboxes costs at most linear time in
+    /// them: each is found by its id, not by a search of what is left
+    /// (Codex K4g r3 h3 4, measured quadratic: 569 ms a frame for 8,000
+    /// whose senders all went; a `retain` over `MADE_IN` per release).
+    /// Counted, not timed: a few steps per mailbox, the same at 1,000 and
+    /// at 8,000, whichever way they go; and every one goes.
+    #[test]
+    fn letting_go_of_a_burst_costs_linear_time_in_the_mailboxes() {
+        let boxes = || BOXES.with(|b| b.borrow().len());
+        let cost = |n: usize, burst: Burst| {
+            let held = boxes();
+            let before;
+            match burst {
+                Burst::Senders | Burst::Scope => {
+                    let owner = crate::reactive::Scope::detached();
+                    let senders: Vec<_> = owner.run(|| (0..n).map(|_| super::mailbox(|(): ()| {})).collect());
+                    if matches!(burst, Burst::Senders) {
+                        drop(senders);
+                        before = steps();
+                        assert!(!deliver(), "no value");
+                        let took = steps() - before;
+                        assert_eq!(boxes(), held, "{burst:?}: all let go of");
+                        owner.dispose();
+                        return took;
+                    }
+                    before = steps();
+                    owner.dispose();
+                    let took = steps() - before;
+                    assert_eq!(boxes(), held, "{burst:?}: all let go of");
+                    drop(senders);
+                    took
+                }
+                Burst::Window => {
+                    let mut window = pipe();
+                    let mut senders = Vec::new();
+                    window.act("make", || {
+                        senders = (0..n).map(|_| super::mailbox(|(): ()| {})).collect()
+                    });
+                    before = steps();
+                    assert_eq!(window.close(), Ok(()));
+                    let took = steps() - before;
+                    assert_eq!(boxes(), held, "{burst:?}: all let go of");
+                    assert!(senders.iter().all(|s| s.send(()).is_err()), "closed with the window");
+                    took
+                }
+            }
+        };
+        for burst in [Burst::Senders, Burst::Scope, Burst::Window] {
+            let (small, large) = (cost(1_000, burst), cost(8_000, burst));
+            assert!(
+                small <= 3 * 1_000 + 8 && large <= 3 * 8_000 + 8 && large <= 8 * small + 8,
+                "{burst:?}: 1k: {small}, 8k: {large} steps"
+            );
+        }
     }
 }

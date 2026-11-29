@@ -179,6 +179,13 @@ pub trait WindowHandler {
     fn mail(&mut self, at: crate::mailbox::Address) -> bool {
         crate::mailbox::deliver_one(at, std::time::Duration::ZERO)
     }
+    /// The last sender of the mailbox at `at` went: let go of it once all
+    /// it was sent is delivered. No value is taken, so it is not input and
+    /// no log has it (Codex K4g r3 h3 1). Return `true` when a frame must
+    /// follow.
+    fn mail_ended(&mut self, at: crate::mailbox::Address) -> bool {
+        crate::mailbox::let_go(at)
+    }
     /// The cursor to show where the pointer is.
     fn cursor(&self) -> Cursor;
     /// Where an input method may type, after the last frame; `None` turns
@@ -228,6 +235,10 @@ pub(crate) enum ToUi {
     /// The mailbox at this address has a value, in one order with the
     /// input (ADR-0033), and what the compositor scrolled that rides with it.
     Mail(crate::mailbox::Address, Pulled),
+    /// The last sender of the mailbox at this address went: not input,
+    /// never logged, in no order with the input (the mailbox is let go of
+    /// only once every value sent was delivered, whichever comes first).
+    MailEnded(crate::mailbox::Address),
     /// The app stops (an offscreen window dropped, a test's end).
     Quit,
 }
@@ -832,6 +843,8 @@ pub(crate) fn ui_loop(
                 wants |= handler.mail(at);
                 follow(handler, edge, &mut cursor, &mut ime);
             }
+            // Runs no handler: no input around it to keep order with.
+            ToUi::MailEnded(at) => wants |= handler.mail_ended(at),
             ToUi::Quit => return,
         }
     }
@@ -1104,7 +1117,13 @@ fn spawn(
         .stack_size(crate::layout::STACK)
         .spawn(move || {
             note(&noted, "ui", priority::set_current(ThreadType::Ui));
-            crate::mailbox::wake_with(Arc::new(move |at| {
+            crate::mailbox::wake_with(Arc::new(move |at, rung| {
+                // A last sender's going is no value: straight to the UI,
+                // unlogged (Codex K4g r3 h3 1).
+                if rung == crate::mailbox::Rung::Ended {
+                    mail.send(ToUi::MailEnded(at)).ok();
+                    return;
+                }
                 mail_route.send(|route| {
                     if route.through {
                         mail_render.send(ToRender::Mail(at)).ok();

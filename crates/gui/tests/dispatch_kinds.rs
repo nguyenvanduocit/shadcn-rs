@@ -361,6 +361,26 @@ fn fixture(p: Parts, members: Members<u32>) -> Scenario {
                     div().size(1.).into_element()
                 }
             }));
+            // R: a render (its kind, `Render`), told as `shift` renders it
+            // again; and a bound attribute (`Binding`), told as `shift`
+            // runs it again. What each gives is the same either way, so a
+            // panic held at either shows the same.
+            r = r.child(gui::component((), move |_| {
+                move || {
+                    if shift.get() {
+                        call("R", "render", "as it renders again");
+                    }
+                    div()
+                        .size(1.)
+                        .opacity(move || {
+                            if shift.get() {
+                                call("R", "binding", "as it runs again");
+                            }
+                            1.0
+                        })
+                        .into_element()
+                }
+            }));
             if p.shift.get() {
                 r = r.child(
                     div()
@@ -843,6 +863,8 @@ const KINDS: &[&str] = &[
     "effect",
     "cleanup",
     "derive",
+    "render",
+    "binding",
 ];
 
 #[test]
@@ -945,6 +967,8 @@ const fn case(site: Site) -> &'static str {
         Site::Effect => "effect",
         Site::Cleanup => "cleanup",
         Site::Derive => "derive",
+        Site::Render => "render",
+        Site::Binding => "binding",
     }
 }
 
@@ -1029,17 +1053,10 @@ fn every_kind_the_engine_stores_is_a_case() {
     let stored = gui::engine::stored_kinds();
     let uncovered: Vec<_> = stored.iter().filter(|s| !KINDS.contains(&case(**s))).collect();
     assert!(uncovered.is_empty(), "stored with no case: {uncovered:?}");
-    // Every stored kind (those the engine keeps to run later, and Derive)
-    // is stored by the script, so the registry is the whole list.
-    let kept = [
-        Site::Timer,
-        Site::Mail,
-        Site::AfterLayout,
-        Site::Effect,
-        Site::Cleanup,
-        Site::Derive,
-    ];
-    let unstored: Vec<_> = kept.iter().filter(|s| !stored.contains(s)).collect();
+    // Every kind registers as it is kept (ADR-0036: a handler, a handle's
+    // hook, a callback, a render and a binding too), and the script stores
+    // each, so the registry is the whole list.
+    let unstored: Vec<_> = Site::ALL.iter().filter(|s| !stored.contains(s)).collect();
     assert!(unstored.is_empty(), "kinds the script never stored: {unstored:?}");
 }
 
@@ -1089,6 +1106,12 @@ const CATCHES: &[(&str, usize, &str)] = &[
         "app.rs",
         1,
         "F1 (ADR-0034, S3): the debug check's verdict on a cold build that panicked, raised as its string",
+    ),
+    (
+        "component/presence/k4d.rs",
+        1,
+        "test code (K4d): the whole file is a test module (`presence.rs` declares it under `#[cfg(test)]`), \
+         whose broken-switch proofs catch a scenario's failed assertion to show the switch is caught; no UI turn",
     ),
     (
         "compositor/replay.rs",

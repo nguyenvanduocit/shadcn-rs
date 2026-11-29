@@ -1,5 +1,5 @@
 //! Flex rows laid out by the retained tree's own row pass (ADR-0014,
-//! `layout::engine::row`) against `TaffyTree` built anew: random rows of
+//! `layout::engine::row`) against `Oracle` built anew: random rows of
 //! the case the pass takes (`row` and `row-reverse`, left to right and right
 //! to left, a known or unknown width, growing and shrinking items, `auto`
 //! margins, every alignment, gaps, minimum and maximum sizes, box sizing,
@@ -26,8 +26,12 @@ use gui::layout::engine::{Change, Measure, MeasureReads, Measured, Node, Schedul
 use taffy::prelude::*;
 use taffy::{
     GridTemplateComponent, Layout, LayoutInput, LayoutOutput, MaxTrackSizingFunction, MinTrackSizingFunction, Overflow,
-    Point, TaffyTree, TrackSizingFunction,
+    Point, TrackSizingFunction,
 };
+
+#[path = "common/oracle.rs"]
+mod oracle;
+use oracle::Oracle;
 
 type Style = taffy::Style<String>;
 
@@ -543,7 +547,7 @@ fn build_ours(d: &Desc) -> Ours {
     n
 }
 
-fn build_taffy(d: &Desc, tree: &mut TaffyTree<Text>) -> NodeId {
+fn build_taffy(d: &Desc, tree: &mut Oracle<Text>) -> NodeId {
     if d.children.is_empty() {
         let id = tree.new_leaf(d.style.clone()).expect("leaf");
         if let Some(t) = &d.text {
@@ -570,7 +574,7 @@ fn same(a: &Layout, b: &Layout) -> bool {
     a.location == b.location && a.size == b.size && a.scrollable_overflow_rect == b.scrollable_overflow_rect
 }
 
-fn compare(ours: &Ours, tree: &TaffyTree<Text>, id: NodeId, at: &str) -> Option<String> {
+fn compare(ours: &Ours, tree: &Oracle<Text>, id: NodeId, at: &str) -> Option<String> {
     let theirs = tree.layout(id).ok()?;
     if !same(ours.layout(), theirs) {
         return Some(format!("{at}: ours {:?}, Taffy's {:?}", ours.layout(), theirs));
@@ -644,7 +648,7 @@ fn run(seed: u64, schedule: Schedule, steps: usize, wild: u8) -> Option<String> 
     let mut ours = build_ours(&desc);
     ours.recount();
     let check = |ours: &Ours, desc: &Desc, space: Size<AvailableSpace>, what: &str| {
-        let mut tree = TaffyTree::<Text>::new();
+        let mut tree = Oracle::<Text>::new();
         tree.disable_rounding();
         let id = build_taffy(desc, &mut tree);
         tree.compute_layout_with_measure(id, space, measure).ok()?;
@@ -751,4 +755,59 @@ fn rows_with_absolute_or_baseline_items_lay_out_as_taffy() {
 fn rows_with_baseline_items_after_every_change() {
     gui::layout::engine::set_memo_min(0);
     all(if cfg!(debug_assertions) { 160 } else { 600 }, 24, 2);
+}
+
+/// The oracle is `TaffyTree` bit for bit on every seeded tree where neither
+/// Chrome exception of ADR-0027 ("Bugs L2 fixes") applied, and the
+/// exceptions do apply on some trees, so this compares something.
+#[test]
+fn the_oracle_is_taffy_where_no_exception_applies() {
+    fn build(d: &Desc, tree: &mut taffy::TaffyTree<Text>) -> NodeId {
+        if d.children.is_empty() {
+            let id = tree.new_leaf(d.style.clone()).expect("leaf");
+            if let Some(t) = &d.text {
+                tree.set_node_context(id, Some(t.clone())).expect("context");
+            }
+            return id;
+        }
+        let ids: Vec<NodeId> = d.children.iter().map(|c| build(c, tree)).collect();
+        tree.new_with_children(d.style.clone(), &ids).expect("node")
+    }
+    fn differ(o: &Oracle<Text>, oid: NodeId, t: &taffy::TaffyTree<Text>, tid: NodeId) -> bool {
+        let (a, b) = (o.layout(oid).expect("laid out"), t.layout(tid).expect("laid out"));
+        !same(a, b)
+            || o.children(oid)
+                .expect("children")
+                .into_iter()
+                .zip(t.children(tid).expect("children"))
+                .any(|(oc, tc)| differ(o, oc, t, tc))
+    }
+    let (mut plain, mut excepted, mut excepted_differ) = (0, 0, 0);
+    for seed in 0_u64..400 {
+        let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, 0);
+        let desc = table(&mut r);
+        let space = space(&mut r);
+        let mut theirs = taffy::TaffyTree::<Text>::new();
+        theirs.disable_rounding();
+        let tid = build(&desc, &mut theirs);
+        theirs.compute_layout_with_measure(tid, space, measure).expect("layout");
+        let mut ours = Oracle::<Text>::new();
+        let oid = build_taffy(&desc, &mut ours);
+        ours.compute_layout_with_measure(oid, space, measure).expect("layout");
+        if ours.overrides() == 0 {
+            plain += 1;
+            assert!(
+                !differ(&ours, oid, &theirs, tid),
+                "seed {seed}: no exception applied, yet the oracle differs from TaffyTree"
+            );
+        } else {
+            excepted += 1;
+            excepted_differ += usize::from(differ(&ours, oid, &theirs, tid));
+        }
+    }
+    eprintln!("{plain} trees with no exception equal TaffyTree; {excepted} with one, {excepted_differ} of them differ");
+    assert!(
+        plain > 0 && excepted_differ > 0,
+        "{plain} plain, {excepted_differ} differing"
+    );
 }

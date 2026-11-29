@@ -837,9 +837,6 @@ pub(crate) trait Mounted {
     /// nothing: a held write a cold build reuses in its place (ADR-0015,
     /// rule 12, a hold per setter), never running its closure.
     fn snapshot(&self) -> Box<dyn Mounted>;
-    /// A source's registration, taken out: its node is hidden, and its
-    /// parent waits in its place.
-    fn take_wait(&mut self) -> Option<source::Wait>;
 }
 
 /// What a bound setter reads, `R`, and the setter's write `W` of what it
@@ -923,10 +920,6 @@ where
         }
         self.last = Some(v);
         true
-    }
-
-    fn take_wait(&mut self) -> Option<source::Wait> {
-        self.wait.take()
     }
 
     fn write(&self, style: &mut Style) -> bool {

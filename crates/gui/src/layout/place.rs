@@ -532,9 +532,17 @@ impl LayoutTree {
                 mode: input.mode,
             },
         };
+        let seg = ex.seg();
+        // The test fault (h): a keyed node written at another place.
+        #[cfg(test)]
+        let seg = if self.faults.misplaced_segment && matches!(seg, crate::geometry::PathSeg::Key(_)) {
+            crate::geometry::PathSeg::Index(0)
+        } else {
+            seg
+        };
         let fresh = FrameNode {
             id: ex.id,
-            seg: ex.seg(),
+            seg,
             name: ex.name,
             bounds,
             content_box,

@@ -6,7 +6,7 @@
 # Runs `docs --bench` (examples/docs/bench.rs): per page the steady frames'
 # p50/p95 with build, layout and paint, allocations per frame, what it holds,
 # and two pointer walks that must leave nothing behind. Each set of pages has
-# its own directory, /tmp/shadcn-bench[-dark]/<pages>/: bench.txt and bench.json.
+# its own directory, target/shadcn-bench[-dark]/<pages>/: bench.txt and bench.json.
 # The committed crates/shadcn/bench.baseline.json (B0, docs/baseline-2026-11-24.md)
 # belongs to the machine it was measured on, a Mac with Apple silicon, light scheme
 # (instructions are counted per process on macOS, per thread on Linux: not
@@ -33,8 +33,8 @@ for a in "$@"; do
   esac
 done
 run="$(IFS=+; echo "${pages[*]:-all}")"
-out="/tmp/shadcn-bench${dark:+-dark}/$run"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
+out="$CARGO_TARGET_DIR/shadcn-bench${dark:+-dark}/$run"
 
 # Release only: a debug build's frame times say nothing about the app's.
 cargo build -q --release -p shadcn --example docs 2> >(grep -A6 '^error' >&2)

@@ -47,6 +47,34 @@ pub(crate) mod flag {
     pub(crate) const HAS_CHILD: u8 = 64;
 }
 
+/// What the engine keeps of a node beside alien-signals' flags, in a byte
+/// of its own: `set_flags` and every run write the flag byte whole, so a
+/// state that must outlive a run cannot live there (D037).
+pub(crate) mod state {
+    /// Frozen (ADR-0026, "Leaving"): it runs nothing, reads nothing, and is
+    /// woken by nothing until thawed.
+    pub(crate) const FROZEN: u8 = 1;
+    /// Owned under a control node's scope (inherited at creation): while a
+    /// structure commit is pending its runs are parked until the commit
+    /// is whole, so it never sees state its branch is leaving for.
+    pub(crate) const CONTROLLED: u8 = 2;
+    /// A control node's source tracker: notified, a structure commit is
+    /// pending.
+    pub(crate) const STRUCTURE: u8 = 4;
+    /// Where a freeze started: a thaw of what owns it leaves it frozen.
+    pub(crate) const FREEZE_ROOT: u8 = 8;
+    /// On a control node's scope: its source changed and its structure
+    /// commit has not run yet (K4d r1, A). What it holds waits for that
+    /// commit alone, never for another node's or another root's.
+    pub(crate) const PENDING: u8 = 16;
+    /// In the runtime's held list (ADR-0036): once, however often it falls
+    /// due while held.
+    pub(crate) const HELD: u8 = 32;
+    /// On a pending control node's scope: its source was written again
+    /// (during its commit): the commit's end leaves it pending.
+    pub(crate) const AGAIN: u8 = 64;
+}
+
 /// How many times one effect may run in one flush before it is taken for a
 /// cycle and stopped (Vue's `RECURSION_LIMIT`).
 const RECURSION_LIMIT: u32 = 100;
@@ -154,6 +182,8 @@ pub(crate) struct Node {
     pub(crate) alive: bool,
     pub(crate) kind: Kind,
     pub(crate) flags: u8,
+    /// Bits of [`state`]: what no run of it overwrites.
+    pub(crate) state: u8,
     pub(crate) deps: usize,
     pub(crate) deps_tail: usize,
     pub(crate) subs: usize,
@@ -194,6 +224,7 @@ impl Node {
             alive: true,
             kind,
             flags,
+            state: 0,
             deps: NONE,
             deps_tail: NONE,
             subs: NONE,
@@ -237,6 +268,7 @@ impl Node {
             alive: self.alive,
             kind: self.kind,
             flags: self.flags,
+            state: self.state,
             deps: self.deps,
             deps_tail: self.deps_tail,
             subs: self.subs,
@@ -488,6 +520,35 @@ pub(crate) struct Runtime {
     /// so far: kept only when the outermost returns.
     making: u32,
     made: Vec<NodeId>,
+    /// How many nodes are frozen ([`state::FROZEN`]).
+    frozen: usize,
+    /// How many control nodes' scopes are [`state::PENDING`] (D037, K4d r1
+    /// A): a controlled effect under one of them is parked until its
+    /// commit.
+    structure_pending: usize,
+    /// `frozen > 0 || structure_pending > 0`: the one branch an effect run
+    /// pays for freezing and parking when neither is in use.
+    gate: bool,
+    /// Effects and render nodes whose run fell due while the gate held
+    /// them (ADR-0036: frozen, or under a pending control node), in the
+    /// order it fell due, each once ([`state::HELD`]). Each asks the gate
+    /// again at the first flush after a hold-state change
+    /// ([`Runtime::release_held`]); released ones go to the queue in this
+    /// order, the rest stay.
+    held: Vec<NodeId>,
+    /// Moves on every freeze, thaw, structure commit's start and end, and
+    /// disposal ([`super::hold_epoch`]).
+    hold_epoch: u64,
+    /// `hold_epoch` as `held` was last asked.
+    held_seen: u64,
+    /// Owners the pending walk stepped over so far (tests: class 13).
+    #[cfg(test)]
+    pub(crate) walked: std::cell::Cell<u64>,
+    /// Each control node's source tracker ([`state::STRUCTURE`]), by arena
+    /// index, and the control node's scope: what its notification marks
+    /// pending. A render node is owned through its owner's `owned` list,
+    /// not a link, so this is its one way up. One entry per control node.
+    structures: std::collections::HashMap<usize, NodeId>,
 }
 
 /// What runs that must write nothing live: a component's render or setup
@@ -529,6 +590,13 @@ impl Runtime {
             of(&self.links),
             of(&self.free_links),
             of(&self.queued),
+            of(&self.held),
+            u64::try_from(
+                self.structures
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<(usize, NodeId)>()),
+            )
+            .unwrap_or(u64::MAX),
             of(&self.stack),
             of(&self.unwatched_stack),
         ]
@@ -562,6 +630,15 @@ pub(crate) fn try_with<R>(f: impl FnOnce(&mut Runtime) -> R) -> Option<R> {
 /// Run what left the graph: cleanups in the order they were queued (each may
 /// queue more), then drop what was let go.
 pub(crate) fn settle() {
+    // Held runs of what left go with it (ADR-0036): nothing of a disposed
+    // node waits. Only while something is held, linear in what is.
+    try_with(|rt| {
+        if !rt.held.is_empty() {
+            let mut held = std::mem::take(&mut rt.held);
+            held.retain(|&id| rt.live(id).is_some());
+            rt.held = held;
+        }
+    });
     // Every round runs, though a cleanup of one panics: what a cleanup
     // queued is let go too, and the first panic goes on once all have.
     // Inside a turn, each to its arbiter as it is caught.
@@ -849,6 +926,323 @@ impl Runtime {
             }
             None => {}
         }
+        // What runs under a control node, or under a frozen owner, is so
+        // too (D037): made while its owner is frozen, it waits for the thaw.
+        let inherit = self
+            .live(owner)
+            .map_or(0, |o| o.state & (state::FROZEN | state::CONTROLLED));
+        if inherit != 0 && matches!(kind, Some(Kind::Effect | Kind::Scope | Kind::Render)) {
+            if let Some(n) = self.node_mut(id.index) {
+                n.state |= inherit;
+            }
+            if inherit & state::FROZEN != 0 {
+                self.frozen = self.frozen.saturating_add(1);
+                self.regate();
+            }
+        }
+    }
+
+    fn regate(&mut self) {
+        self.gate = self.frozen != 0 || self.structure_pending != 0;
+    }
+
+    /// Node `root` and the effects, scopes and render nodes it owns, each
+    /// before what it owns: a node, the render nodes it owns, then its
+    /// child effects and scopes, each list in the order it was made. A node
+    /// below the root that `prune` takes is left out with all it owns. No
+    /// recursion: a deep tree is a loop.
+    fn owned_tree(&self, root: usize, prune: impl Fn(&Node) -> bool) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut stack = vec![root];
+        let mut kids = Vec::new();
+        while let Some(i) = stack.pop() {
+            let Some(n) = self.slot(i).filter(|n| n.alive) else {
+                continue;
+            };
+            if i != root && prune(n) {
+                continue;
+            }
+            out.push(i);
+            for id in &n.owned {
+                if self
+                    .live(*id)
+                    .is_some_and(|o| o.kind == Kind::Render && (i == root || !prune(o)))
+                {
+                    out.push(id.index);
+                }
+            }
+            kids.clear();
+            let mut link = n.deps;
+            while link != NONE {
+                let l = self.l(link);
+                if self
+                    .slot(l.dep)
+                    .is_some_and(|d| d.alive && matches!(d.kind, Kind::Effect | Kind::Scope))
+                {
+                    kids.push(l.dep);
+                }
+                link = l.next_dep;
+            }
+            stack.extend(kids.iter().rev());
+        }
+        out
+    }
+
+    /// Freeze `root` and what it owns (ADR-0026, "Leaving"; ADR-0036):
+    /// each effect, scope and render node is marked frozen and keeps what
+    /// it read and its flags (Vue 3.5's `pause`): a write notifies it once
+    /// (its flags dedupe), and its run, as it falls due, waits in `held`.
+    /// Values are kept: signals, computeds, cleanups, what each owns. A
+    /// part already frozen by a freeze of its own stays as it is. A bit
+    /// flip over the tree, once.
+    pub(crate) fn freeze(&mut self, root: NodeId) {
+        let Some(was) = self.live(root).map(|r| r.state) else {
+            return;
+        };
+        self.bump_hold();
+        if was & state::FROZEN != 0 {
+            // Inside a frozen tree: frozen already, and a root of its own,
+            // so a thaw of the outer tree leaves it frozen.
+            if let Some(n) = self.node_mut(root.index) {
+                n.state |= state::FREEZE_ROOT;
+            }
+            return;
+        }
+        let tree = self.owned_tree(root.index, |n| n.state & state::FROZEN != 0);
+        for i in tree {
+            if let Some(n) = self.node_mut(i) {
+                n.state |= state::FROZEN;
+            }
+            self.frozen = self.frozen.saturating_add(1);
+        }
+        if let Some(n) = self.node_mut(root.index) {
+            n.state |= state::FREEZE_ROOT;
+        }
+        self.regate();
+    }
+
+    /// The hold state may have changed ([`super::hold_epoch`]).
+    fn bump_hold(&mut self) {
+        self.hold_epoch = self.hold_epoch.wrapping_add(1);
+    }
+
+    /// What `hold_epoch` is now.
+    pub(crate) fn hold_epoch(&self) -> u64 {
+        self.hold_epoch
+    }
+
+    /// Thaw `root`, frozen by [`Self::freeze`]: each node of its tree is
+    /// live again; nothing is queued here. What fell due while it was
+    /// frozen waits in `held` for the next flush ([`Self::release_held`]),
+    /// so one commit that thaws several releases them all in the order
+    /// they fell due. A part frozen by a freeze of its own stays frozen;
+    /// so does `root` while what owns it is frozen. Whether a flush is due
+    /// now (outside a batch, with work held).
+    pub(crate) fn thaw(&mut self, root: NodeId) -> bool {
+        let Some(r) = self.live(root) else { return false };
+        if r.state & state::FREEZE_ROOT == 0 {
+            return false;
+        }
+        if let Some(n) = self.node_mut(root.index) {
+            n.state &= !state::FREEZE_ROOT;
+        }
+        if self.owner_frozen(root.index) {
+            return false;
+        }
+        self.bump_hold();
+        let tree = self.owned_tree(root.index, |n| n.state & state::FREEZE_ROOT != 0);
+        for i in tree {
+            let was = self.slot(i).map_or(0, |n| n.state);
+            if was & state::FROZEN == 0 {
+                continue;
+            }
+            if let Some(n) = self.node_mut(i) {
+                n.state &= !state::FROZEN;
+            }
+            self.frozen = self.frozen.saturating_sub(1);
+        }
+        self.regate();
+        !self.held.is_empty() && self.batch_depth == 0
+    }
+
+    /// The gate's predicate (ADR-0036) for node `id`: gone, frozen, or
+    /// (asked with `pending`) under a control node whose structure commit
+    /// has not ended. Only the liveness is asked while nothing is frozen
+    /// or pending.
+    pub(crate) fn hold_of(&self, id: NodeId, pending: bool) -> Option<crate::engine::Hold> {
+        let Some(n) = self.live(id) else {
+            return Some(crate::engine::Hold::Gone);
+        };
+        if !self.gate {
+            return None;
+        }
+        if n.state & state::FROZEN != 0 {
+            return Some(crate::engine::Hold::Frozen);
+        }
+        (pending
+            && self.structure_pending != 0
+            && n.state & state::CONTROLLED != 0
+            && self.pending_over(id.index).is_some())
+        .then_some(crate::engine::Hold::Pending)
+    }
+
+    /// [`Self::hold_of`] for a queued run of node `i` (an effect or render
+    /// node): a render node waits only while frozen (its render is ordered
+    /// by the resolve, parent first, after its control node's commit).
+    fn hold_of_run(&self, i: usize) -> Option<crate::engine::Hold> {
+        let id = self.id_of(i)?;
+        let pending = self.slot(i).is_some_and(|n| n.kind == Kind::Effect);
+        // Gone is no hold here: a disposed node is not queued.
+        let h = self.hold_of(id, pending).filter(|&h| h != crate::engine::Hold::Gone)?;
+        crate::engine::ruled(crate::engine::HeldAs::Defer, h)
+    }
+
+    /// Keep node `i`'s run for later (ADR-0036): in `held`, once, its
+    /// flags left as they are (a node notified while held is not notified
+    /// again until it runs).
+    fn hold_run(&mut self, i: usize) {
+        let Some(id) = self.id_of(i) else { return };
+        let fresh = self.node_mut(i).is_some_and(|n| {
+            let fresh = n.state & state::HELD == 0;
+            n.state |= state::HELD;
+            fresh
+        });
+        if fresh {
+            self.held.push(id);
+        }
+    }
+
+    /// Render node `id` belongs to a frozen instance whose output stays as
+    /// it was: if it is marked, its mark runs again once it is released.
+    pub(crate) fn hold_marked(&mut self, id: NodeId) {
+        if self.live(id).is_some_and(|n| n.flags & flag::DIRTY != 0) {
+            self.hold_run(id.index);
+        }
+    }
+
+    /// Ask every held run again (ADR-0036), once per change of the hold
+    /// state: those no longer held go to the queue in the order they fell
+    /// due, the gone are dropped, the rest stay in place. O(held), at most
+    /// once per flush and only after a freeze, thaw, structure commit or
+    /// disposal.
+    fn release_held(&mut self) {
+        if self.held.is_empty() || self.held_seen == self.hold_epoch {
+            return;
+        }
+        self.held_seen = self.hold_epoch;
+        #[cfg(debug_assertions)]
+        if self.cold.is_some() {
+            return;
+        }
+        let mut held = std::mem::take(&mut self.held);
+        held.retain(|&id| {
+            if self.live(id).is_none() {
+                return false;
+            }
+            match self.hold_of_run(id.index) {
+                Some(crate::engine::Hold::Frozen | crate::engine::Hold::Pending) => true,
+                Some(crate::engine::Hold::Gone) => false,
+                None => {
+                    if let Some(n) = self.node_mut(id.index) {
+                        n.state &= !state::HELD;
+                    }
+                    self.queued.push(id.index);
+                    false
+                }
+            }
+        });
+        // What was held meanwhile (nothing: the borrow is ours) stays after.
+        held.append(&mut self.held);
+        self.held = held;
+    }
+
+    /// Whether what owns node `i` (the effect or scope it is a child of)
+    /// is frozen.
+    fn owner_frozen(&self, i: usize) -> bool {
+        let subs = self.node(i).map_or(NONE, |n| n.subs);
+        subs != NONE
+            && self
+                .slot(self.l(subs).sub)
+                .is_some_and(|o| o.alive && o.state & state::FROZEN != 0)
+    }
+
+    /// What owns node `i` (the effect or scope it is a child of).
+    fn owner_of(&self, i: usize) -> Option<usize> {
+        let subs = self.node(i).map_or(NONE, |n| n.subs);
+        (subs != NONE).then(|| self.l(subs).sub)
+    }
+
+    /// The nearest scope above node `i` marked [`state::PENDING`]: a
+    /// control node whose structure commit has not run. O(depth), asked
+    /// only while one is pending.
+    fn pending_over(&self, i: usize) -> Option<NodeId> {
+        let mut at = self.owner_of(i);
+        while let Some(o) = at {
+            #[cfg(test)]
+            self.walked.set(self.walked.get().saturating_add(1));
+            let n = self.slot(o)?;
+            if !n.alive {
+                return None;
+            }
+            if n.state & state::PENDING != 0 {
+                return self.id_of(o);
+            }
+            at = self.owner_of(o);
+        }
+        None
+    }
+
+    /// Node `tracker` (a control node's source tracker, [`state::STRUCTURE`])
+    /// was notified: its owner, the control node's scope, is pending.
+    fn mark_pending(&mut self, tracker: usize) {
+        let Some(&scope) = self.structures.get(&tracker) else {
+            return;
+        };
+        let fresh = self.live_mut(scope).is_some_and(|n| {
+            let fresh = n.state & state::PENDING == 0;
+            // Pending already: a write during its commit (or before it)
+            // asks for another commit, so its end leaves it pending.
+            n.state |= if fresh { state::PENDING } else { state::AGAIN };
+            fresh
+        });
+        if fresh {
+            self.structure_pending = self.structure_pending.saturating_add(1);
+            self.gate = true;
+            self.bump_hold();
+        }
+    }
+
+    /// The structure commit of the control node whose scope is `scope`
+    /// starts (K4d r1, A; ADR-0036): it stays pending until its end, so no
+    /// flush inside the commit releases what it holds; a write the commit
+    /// makes to its source from here on keeps it pending past its end.
+    pub(crate) fn begin_structure(&mut self, scope: NodeId) {
+        if let Some(n) = self.live_mut(scope) {
+            n.state &= !state::AGAIN;
+        }
+    }
+
+    /// The structure commit of the control node whose scope is `scope` is
+    /// whole: it is pending no more (unless its commit wrote its source
+    /// again), and what it held is asked again at the next flush (each
+    /// frozen meanwhile, gone, or under another control node still
+    /// pending, waits on or goes). Whether a flush is due now.
+    pub(crate) fn end_structure(&mut self, scope: NodeId) -> bool {
+        let was = self.live_mut(scope).is_some_and(|n| {
+            let was = n.state & state::PENDING != 0 && n.state & state::AGAIN == 0;
+            if was {
+                n.state &= !state::PENDING;
+            }
+            n.state &= !state::AGAIN;
+            was
+        });
+        if !was {
+            return false;
+        }
+        self.structure_pending = self.structure_pending.saturating_sub(1);
+        self.regate();
+        self.bump_hold();
+        !self.held.is_empty() && self.batch_depth == 0
     }
 
     fn alloc_link(&mut self, link: Link) -> usize {
@@ -1152,8 +1546,14 @@ impl Runtime {
     /// Queue `effect`, and every watching effect that owns it, owners first.
     fn notify(&mut self, effect: usize) {
         let writer = self.writer;
-        if let Some(n) = self.node_mut(effect) {
+        let structure = self.node_mut(effect).is_some_and(|n| {
             n.woken_by = writer;
+            n.state & state::STRUCTURE != 0
+        });
+        // A control node's source changed: its commit is pending, and
+        // controlled effects wait for it (D037).
+        if structure {
+            self.mark_pending(effect);
         }
         let first = self.queued.len();
         let mut e = effect;
@@ -1298,8 +1698,25 @@ impl Runtime {
         }
         self.set_flags(i, flag::NONE);
         // Mark it gone first so an unlink that reaches it again stops here.
-        if let Some(n) = self.node_mut(i) {
+        let was = self.node_mut(i).map_or(0, |n| {
             n.alive = false;
+            std::mem::take(&mut n.state)
+        });
+        if was & state::FROZEN != 0 {
+            self.frozen = self.frozen.saturating_sub(1);
+        }
+        if was & state::PENDING != 0 {
+            // A control node gone before its commit: what waited for it
+            // is gone with it (owned below it).
+            self.structure_pending = self.structure_pending.saturating_sub(1);
+        }
+        // Held work of what is gone is dropped at the next ask (ADR-0036).
+        self.bump_hold();
+        if was & state::STRUCTURE != 0 {
+            self.structures.remove(&i);
+        }
+        if was & (state::FROZEN | state::PENDING) != 0 {
+            self.regate();
         }
         self.dispose_deps_in_reverse(i);
         let owned = self
@@ -1666,14 +2083,30 @@ pub(crate) fn first_run_or_defer(id: NodeId) {
         return;
     }
     let deferred = with(|rt| {
-        let defer = rt.in_render > 0;
-        if defer {
+        if rt.in_render > 0 {
             rt.deferred.push(id);
+            return true;
         }
-        defer
+        rt.held_first(id.index)
     });
     if !deferred {
         first_run(id.index);
+    }
+}
+
+impl Runtime {
+    /// Whether the first run of new effect `i` is held (ADR-0036: made
+    /// under a frozen owner, or under a control node whose commit is
+    /// pending), as every later run is: then it waits in `held`, marked
+    /// dirty, and runs on its release, or never if its owner goes.
+    fn held_first(&mut self, i: usize) -> bool {
+        if !self.gate || self.hold_of_run(i).is_none() {
+            return false;
+        }
+        let f = self.flags(i);
+        self.set_flags(i, f | flag::DIRTY);
+        self.hold_run(i);
+        true
     }
 }
 
@@ -1684,7 +2117,19 @@ pub(crate) fn first_run(i: usize) {
 
 /// `run(e)` of alien-signals: run the effect when one of its deps changed.
 fn run(i: usize) {
-    let flags = with(|rt| rt.flags(i));
+    // Held by the gate (ADR-0036: frozen, or an effect under a pending
+    // control node): it waits in `held`, its flags as they are; one
+    // branch when nothing is frozen or pending.
+    let (flags, held) = with(|rt| {
+        let held = rt.gate && rt.hold_of_run(i).is_some();
+        if held {
+            rt.hold_run(i);
+        }
+        (rt.flags(i), held)
+    });
+    if held {
+        return;
+    }
     let dirty = flags & flag::DIRTY != 0 || (flags & flag::PENDING != 0 && check_dirty_of(i));
     let render = with(|rt| rt.node(i).is_some_and(|n| n.kind == Kind::Render));
     if dirty && render {
@@ -1927,6 +2372,9 @@ pub(crate) fn refresh_computed(i: usize) {
 /// Run the queued effects, unless a flush is running already (it will reach
 /// them): no flush nests in another.
 pub(crate) fn flush() {
+    // What the gate held and lets go now joins the queue, in the order it
+    // fell due (ADR-0036): once per change of the hold state.
+    try_with(Runtime::release_held);
     // The effects run in a turn (ADR-0015, no bare mode): the one under
     // way, or, a write made with none (a test's top level), one of the
     // current window's, so their panics have one arbiter.
@@ -1988,6 +2436,58 @@ pub(crate) fn flush_unbatched() {
     if try_with(|rt| rt.batch_depth == 0 && rt.queued.len() > rt.notify_index).unwrap_or(false) {
         flush();
     }
+}
+
+/// The structure commit of the control node whose scope is `scope` starts
+/// (K4d r1, A): it is no longer pending.
+pub(crate) fn begin_structure(scope: NodeId) {
+    with(|rt| rt.begin_structure(scope));
+}
+
+/// The structure commit of the control node whose scope is `scope` is
+/// whole (ADR-0026 frame step 2, D037; K4d r1, A): what was parked for it,
+/// and for it alone, runs now, in the order it was due, a frozen or
+/// disposed one skipped, one still under another pending node parked
+/// again there.
+pub(crate) fn end_structure(scope: NodeId) {
+    if with(|rt| rt.end_structure(scope)) {
+        flush();
+    }
+}
+
+/// Whether a control node's source changed and its commit has not run.
+pub(crate) fn structure_pending() -> bool {
+    with(|rt| rt.structure_pending != 0)
+}
+
+/// Whether `id` names a live frozen node.
+pub(crate) fn is_frozen(id: NodeId) -> bool {
+    try_with(|rt| rt.live(id).is_some_and(|n| n.state & state::FROZEN != 0)).unwrap_or(false)
+}
+
+/// Make live render node `tracker` the source tracker of the control node
+/// whose scope is `scope` ([`state::STRUCTURE`]): its notification marks
+/// that scope, and only it, pending.
+pub(crate) fn mark_structure(tracker: NodeId, scope: NodeId) {
+    with(|rt| {
+        let live = rt.live_mut(tracker).is_some_and(|n| {
+            n.state |= state::STRUCTURE;
+            true
+        });
+        if live {
+            rt.structures.insert(tracker.index, scope);
+        }
+    });
+}
+
+/// Give live node `id` the state bits `bits` (a control node's scope its
+/// [`state::CONTROLLED`]).
+pub(crate) fn mark_state(id: NodeId, bits: u8) {
+    with(|rt| {
+        if let Some(n) = rt.live_mut(id) {
+            n.state |= bits;
+        }
+    });
 }
 
 /// Ends a flush: on return or while a panic unwinds, effects still queued
@@ -2228,7 +2728,9 @@ fn flush_deferred(mark: usize) {
     let mut all = crate::engine::Gather::new();
     in_phase(Phase::Effect, settles, || {
         for id in queued {
-            if with(|rt| rt.live(id).is_some()) {
+            // Held since it was made (frozen, or under a pending control
+            // node): it runs first when released (ADR-0036).
+            if with(|rt| rt.live(id).is_some() && !rt.held_first(id.index)) {
                 all.run(|| first_run(id.index));
             }
         }
@@ -2342,6 +2844,17 @@ struct Aside {
     renders_run: u32,
     in_render: u32,
     deferred: Vec<NodeId>,
+    /// Freezing and parking (D037): a fork's are its own.
+    frozen: usize,
+    structure_pending: usize,
+    /// The held runs and the hold epoch (ADR-0036): a fork holds and
+    /// releases none of the live ones; rolled back, they are as they were.
+    held: Vec<NodeId>,
+    hold_epoch: u64,
+    held_seen: u64,
+    /// The live control nodes' trackers: the fork starts from a copy, and
+    /// what it adds goes with it.
+    structures: std::collections::HashMap<usize, NodeId>,
 }
 
 impl Runtime {
@@ -2443,6 +2956,7 @@ impl Runtime {
         each(&mut made, garbage);
         made.push(Box::new(std::mem::take(&mut self.late)));
         made.push(Box::new(std::mem::take(&mut self.deferred)));
+        made.push(Box::new(std::mem::take(&mut self.held)));
         made
     }
 
@@ -2521,6 +3035,12 @@ impl Runtime {
             renders_run,
             in_render,
             deferred,
+            frozen,
+            structure_pending,
+            held,
+            hold_epoch,
+            held_seen,
+            structures,
         } = aside;
         // The frame's queue of cleanups and garbage was drained; the rest
         // are ids and records, data.
@@ -2552,6 +3072,13 @@ impl Runtime {
         self.rendering = rendering;
         self.renders_run = renders_run;
         self.in_render = in_render;
+        self.frozen = frozen;
+        self.structure_pending = structure_pending;
+        self.held = held;
+        self.hold_epoch = hold_epoch;
+        self.held_seen = held_seen;
+        self.structures = structures;
+        self.regate();
         put_by(made);
     }
 }
@@ -2587,6 +3114,12 @@ fn cold_enter() -> Box<dyn Any> {
             renders_run: rt.renders_run,
             in_render: rt.in_render,
             deferred: std::mem::take(&mut rt.deferred),
+            frozen: rt.frozen,
+            structure_pending: rt.structure_pending,
+            held: std::mem::take(&mut rt.held),
+            hold_epoch: rt.hold_epoch,
+            held_seen: rt.held_seen,
+            structures: rt.structures.clone(),
         };
         rt.cold = Some(Box::new(ColdLog {
             wrote: Vec::new(),
@@ -2613,6 +3146,48 @@ fn cold_drain(_: &dyn Any) -> Vec<Box<dyn Any>> {
 #[cfg(all(debug_assertions, test))]
 pub(crate) fn arena() -> (usize, usize) {
     with(|rt| (rt.nodes.len(), rt.nodes.iter().filter(|n| n.alive).count()))
+}
+
+/// How many nodes are frozen, whether a structure commit is pending, the
+/// gate an effect run pays, and how many effects are parked (tests).
+#[cfg(test)]
+pub(crate) fn freezing() -> (usize, bool, bool, usize) {
+    with(|rt| (rt.frozen, rt.structure_pending != 0, rt.gate, rt.held.len()))
+}
+
+/// The arena's graph as data (tests): every live slot's node (its kind,
+/// flags, state, lists and what it owns), every link, the free lists and
+/// the freezing and parking state. Two equal digests are the same graph.
+#[cfg(all(debug_assertions, test))]
+pub(crate) fn digest() -> String {
+    with(|rt| {
+        let mut out = String::new();
+        for (i, n) in rt.nodes.iter().enumerate() {
+            out.push_str(&format!(
+                "n{i} {} g{} {:?} f{} s{} d{} {} s{} {} o{:?}\n",
+                n.alive, n.generation, n.kind, n.flags, n.state, n.deps, n.deps_tail, n.subs, n.subs_tail, n.owned
+            ));
+        }
+        for (i, l) in rt.links.iter().enumerate() {
+            out.push_str(&format!(
+                "l{i} v{} {}->{} {} {} {} {}\n",
+                l.version, l.dep, l.sub, l.prev_sub, l.next_sub, l.prev_dep, l.next_dep
+            ));
+        }
+        out.push_str(&format!(
+            "free {:?} {:?} frozen {} pending {} gate {} held {:?} epoch {} seen {} queued {:?}\n",
+            rt.free_nodes,
+            rt.free_links,
+            rt.frozen,
+            rt.structure_pending,
+            rt.gate,
+            rt.held,
+            rt.hold_epoch,
+            rt.held_seen,
+            rt.queued
+        ));
+        out
+    })
 }
 
 /// Run `f`, a Shared piece's init, as a step of its own: what it allocates

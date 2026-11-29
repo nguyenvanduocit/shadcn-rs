@@ -67,7 +67,9 @@ trait Watched {
     fn notify(&self, all: &mut crate::engine::Gather);
 }
 
-type Watch<T> = Rc<dyn Fn(&[T])>;
+/// A caller's watcher, with its owner as it registered (ADR-0036): the
+/// gate asks that owner as the watcher would run.
+type Watch<T> = Rc<(crate::engine::Kept, Box<dyn Fn(&[T])>)>;
 
 /// A list's state, of the world that made it: a live list is filled by the
 /// live layout and watched by live mounts alone (review r18, decision 2).
@@ -116,9 +118,11 @@ impl<T> Watched for Inner<T> {
             });
             let Some((id, f)) = next else { break };
             after = id;
-            // A caller's closure, through the one gate (ADR-0028, rule 5).
+            // A caller's closure, through the one gate (ADR-0028, rule 5;
+            // its owner asked, ADR-0036).
+            let (kept, f) = &*f;
             all.run(|| {
-                crate::engine::call_out(crate::engine::Site::LaidOut, || {
+                kept.call(|| {
                     if self.current() {
                         self.items.with(|items| f(items));
                     } else {
@@ -210,7 +214,7 @@ impl<T: 'static> Members<T> {
     /// works out only if it changed, as a pass need not change it.
     #[track_caller]
     pub fn on_laid_out(&self, f: impl Fn(&[T]) + 'static) {
-        let f: Watch<T> = Rc::new(f);
+        let f: Watch<T> = Rc::new((crate::engine::Kept::new(crate::engine::Site::LaidOut), Box::new(f)));
         let list = Rc::downgrade(&self.0);
         crate::while_mounted(move || -> Box<dyn FnOnce()> {
             let Some(inner) = list.upgrade() else {

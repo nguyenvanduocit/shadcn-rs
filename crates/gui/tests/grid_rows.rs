@@ -1,5 +1,5 @@
 //! Grids of rows laid out by the retained tree's own grid pass (ADR-0014,
-//! `layout::engine::grid`) against `TaffyTree` built anew: random tables
+//! `layout::engine::grid`) against `Oracle` built anew: random tables
 //! and forms of the case the pass takes and some just outside it (a
 //! `repeat()`, an `auto` column, a span, a template row, right to left),
 //! inside flex columns and rows, blocks and grids, under definite, min- and
@@ -22,8 +22,12 @@ use gui::layout::engine::{Change, Measure, MeasureReads, Measured, Node, Schedul
 use taffy::prelude::*;
 use taffy::{
     GridTemplateComponent, GridTemplateRepetition, Layout, LayoutInput, LayoutOutput, MaxTrackSizingFunction,
-    MinTrackSizingFunction, Overflow, Point, RepetitionCount, TaffyTree, TrackSizingFunction,
+    MinTrackSizingFunction, Overflow, Point, RepetitionCount, TrackSizingFunction,
 };
+
+#[path = "common/oracle.rs"]
+mod oracle;
+use oracle::Oracle;
 
 type Style = taffy::Style<String>;
 
@@ -508,7 +512,7 @@ fn build_ours(d: &Desc) -> Ours {
     n
 }
 
-fn build_taffy(d: &Desc, tree: &mut TaffyTree<Text>) -> NodeId {
+fn build_taffy(d: &Desc, tree: &mut Oracle<Text>) -> NodeId {
     if d.children.is_empty() {
         let id = tree.new_leaf(d.style.clone()).expect("leaf");
         if let Some(t) = &d.text {
@@ -535,7 +539,7 @@ fn same(a: &Layout, b: &Layout) -> bool {
     a.location == b.location && a.size == b.size && a.scrollable_overflow_rect == b.scrollable_overflow_rect
 }
 
-fn compare(ours: &Ours, tree: &TaffyTree<Text>, id: NodeId, at: &str) -> Option<String> {
+fn compare(ours: &Ours, tree: &Oracle<Text>, id: NodeId, at: &str) -> Option<String> {
     let theirs = tree.layout(id).ok()?;
     if !same(ours.layout(), theirs) {
         return Some(format!("{at}: ours {:?}, Taffy's {:?}", ours.layout(), theirs));
@@ -609,7 +613,7 @@ fn run(seed: u64, schedule: Schedule, steps: usize, wild: u8) -> Option<String> 
     let mut ours = build_ours(&desc);
     ours.recount();
     let check = |ours: &Ours, desc: &Desc, space: Size<AvailableSpace>, what: &str| {
-        let mut tree = TaffyTree::<Text>::new();
+        let mut tree = Oracle::<Text>::new();
         tree.disable_rounding();
         let id = build_taffy(desc, &mut tree);
         tree.compute_layout_with_measure(id, space, measure).ok()?;
@@ -785,7 +789,7 @@ fn a_probe_that_lays_out_a_baseline_cell_does_not_leave_its_children_stale() {
             height,
         };
         ours.compute_root(space, &mut (), schedule);
-        let mut tree = TaffyTree::<Text>::new();
+        let mut tree = Oracle::<Text>::new();
         tree.disable_rounding();
         let id = build_taffy(&desc, &mut tree);
         tree.compute_layout_with_measure(id, space, measure).expect("layout");

@@ -27,9 +27,11 @@ use taffy::{
     BlockContext, Cache, CacheTree, Clear, DetailedGridInfo, DetailedLayoutInfo, Float, Layout, LayoutBlockContainer,
     LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput, LayoutPartialTree,
     Overflow, Point, RunMode, TextAlign, TraversePartialTree, TraverseTree, compute_block_layout,
-    compute_cached_layout, compute_flexbox_layout, compute_grid_layout, compute_hidden_layout, compute_oof_layout,
-    compute_root_layout,
+    compute_cached_layout, compute_grid_layout, compute_hidden_layout, compute_oof_layout, compute_root_layout,
 };
+
+#[path = "common/oracle.rs"]
+mod oracle;
 
 type Style = taffy::Style<String>;
 
@@ -422,7 +424,7 @@ impl Oracle {
                 (Display::None, _) => compute_hidden_layout(tree, id),
                 (Display::Block, false) => compute_block_layout(tree, id, inputs, block),
                 (Display::FlowRoot, false) => compute_block_layout(tree, id, inputs, None),
-                (Display::Flex, false) => compute_flexbox_layout(tree, id, inputs),
+                (Display::Flex, false) => oracle::flexbox(tree, id, inputs, |t, id| &t.node(id).style),
                 (Display::Grid, false) => compute_grid_layout(tree, id, inputs),
                 (_, true) => {
                     let node = tree.node_mut(id);

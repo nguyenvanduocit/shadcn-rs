@@ -86,9 +86,6 @@ pub(crate) trait AttrRun {
     /// What it holds over a run that panicked in a turn, for a cold build
     /// to write in its place: `None` when it holds nothing.
     fn held(&self) -> Option<HeldWrite>;
-
-    /// Its tracker: what its closure read.
-    fn tracker(&self) -> crate::reactive::RenderNode;
 }
 
 struct Run<T> {
@@ -131,10 +128,6 @@ impl<T: Clone + PartialEq + 'static> AttrRun for Run<T> {
                 w
             })
         })
-    }
-
-    fn tracker(&self) -> crate::reactive::RenderNode {
-        self.tracked.tracker()
     }
 }
 
@@ -242,10 +235,5 @@ impl AttrBinding {
             .iter()
             .filter_map(|(name, r)| Some((*name, r.held()?)))
             .collect()
-    }
-
-    /// Every tracker it holds: what its closures read.
-    pub(super) fn nodes(&self) -> impl Iterator<Item = crate::reactive::RenderNode> + '_ {
-        self.runs.iter().map(|(_, r)| r.tracker())
     }
 }

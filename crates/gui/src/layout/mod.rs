@@ -21,9 +21,12 @@ mod binding;
 mod changes;
 mod field;
 mod frame;
+mod identity;
 mod layers;
 mod patch;
 mod place;
+#[cfg(debug_assertions)]
+pub(crate) mod referee;
 mod state;
 mod write;
 
@@ -203,6 +206,10 @@ struct Extra {
     /// (ADR-0026, "As built (K4e)"), made once when it was built.
     path: NodePath,
     kind: u8,
+    /// What it was built as (its kind and making instance), the evidence
+    /// its id was given for: what the patch keeps it by
+    /// ([`identity::Evidence::stands_for`]).
+    ev: identity::Evidence,
     name: Option<&'static str>,
     /// What placing and paint read of its resolved style (bindings and
     /// motion applied); the layout half is the node's own style.
@@ -276,15 +283,22 @@ struct Extra {
     /// What it needs ([`need`]) and what its subtree needs.
     own: u8,
     below: u8,
-    /// Its place in the frame, as last placed.
+    /// Its place in the frame, as last placed: a frame index only while
+    /// `frame.nodes[index].id` is its id (it may since have gone offstage,
+    /// and the index name another node).
     index: u32,
     /// The run of its own layout algorithm it was last placed after.
     ran: u64,
     /// What it passed its children when last placed.
     kids: Option<Placed>,
-    /// The pass that last built its children again (resolved it): its
-    /// hidden children parked before then and not again are gone.
-    rebuilt: u64,
+    /// Its own last resolve gave `display: none`: it is retained among its
+    /// parent's offstage children (or held so as a root), takes no space,
+    /// is not placed, and what is marked below it waits until it is shown
+    /// (ADR-0026, "As built (K4e)").
+    offstage: bool,
+    /// The layers it declares, held by it, in declared order (the portal
+    /// rule: a layer's content is its declaring node's).
+    layers: Vec<HeldLayer>,
     /// What patching and placing it read (ADR-0013).
     resolve: Tracker,
     place: Tracker,
@@ -299,16 +313,6 @@ struct Extra {
     measures: bool,
     /// Its behaviour was made anew since it was last placed.
     fresh_behaviour: bool,
-    /// What its children that took no space (`display: none`) read to
-    /// decide so: a change resolves this node again, which builds them.
-    hidden: Option<binding::Node>,
-    /// The same for what its hidden children's sources read
-    /// ([`crate::value::source`]): their registrations, waking this node
-    /// through `hidden_mark`, made once. Those of its last resolve go once
-    /// its children are built again (and registered again), so that what
-    /// they hold (a signal's hub) is kept, not made anew.
-    hidden_waits: Vec<crate::value::source::Wait>,
-    hidden_mark: Option<crate::reactive::Mark>,
     /// Its [`Interaction`](crate::Interaction) flags, made once and bound
     /// to the handle its element gives (ADR-0022): a render that makes a
     /// new handle makes no signal. Unbound, its flags disposed, in the
@@ -317,38 +321,65 @@ struct Extra {
 }
 
 impl Extra {
+    /// What the tree keeps beside a node built as `ev` at `path` with id
+    /// `id`, a child of slot `parent`, before its first resolve.
+    fn new(id: NodeId, path: NodePath, ev: identity::Evidence, inherit: Inherit, layer: usize, parent: u32) -> Self {
+        Self {
+            id,
+            path,
+            kind: ev.kind(),
+            ev,
+            name: None,
+            style: PaintStyle::default(),
+            text: inherit.text.clone(),
+            provides: ContentStyle::default(),
+            span_content: Vec::new(),
+            runs: Vec::new(),
+            spare_runs: Vec::new(),
+            last_spans: 0,
+            spare_boxes: Vec::new(),
+            takes_decorations: true,
+            span_bindings: Vec::new(),
+            span_styles: Vec::new(),
+            opacity: 1.0,
+            invisible: false,
+            dormant: false,
+            translating: false,
+            curves: None,
+            content: Pending::None,
+            behaviour: Rc::default(),
+            layer,
+            style_binding: None,
+            text_binding: None,
+            draw_binding: None,
+            attr_binding: None,
+            base: None,
+            element: Element::Empty,
+            inherit: None,
+            mine: inherit,
+            parent,
+            anchor: NO_SLOT,
+            own: need::RESOLVE,
+            below: 0,
+            index: u32::MAX,
+            ran: u64::MAX,
+            kids: None,
+            offstage: false,
+            layers: Vec::new(),
+            resolve: Tracker::default(),
+            place: Tracker::default(),
+            focus_id: None,
+            claim: None,
+            motion: false,
+            measures: false,
+            fresh_behaviour: true,
+            interaction: crate::engine::Ends::default(),
+        }
+    }
+
     /// Its last step in the tree.
     fn seg(&self) -> PathSeg {
         self.path.0.last().copied().unwrap_or(PathSeg::Index(0))
-    }
-
-    /// Every tracker its resolve and its bindings hold, of every kind
-    /// (style, spans, attributes, text, drawing): what decided what it
-    /// is. A node that takes no space hands these to its parent (the
-    /// tree's `hide`), so a binding kind added here is
-    /// handed over with no change there.
-    fn trackers(&self) -> impl Iterator<Item = crate::reactive::RenderNode> + '_ {
-        self.resolve
-            .0
-            .as_deref()
-            .copied()
-            .into_iter()
-            .chain(self.style_binding.iter().flat_map(|b| b.nodes()))
-            .chain(self.span_bindings.iter().flatten().flat_map(StyleBinding::nodes))
-            .chain(self.attr_binding.iter().flat_map(|b| b.nodes()))
-            .chain(self.text_binding.as_deref().map(binding::Tracked::tracker))
-            .chain(self.draw_binding.as_deref().map(binding::Tracked::tracker))
-    }
-
-    /// Its bindings' sources' registrations, of every kind, taken out
-    /// into `into` (as [`Self::trackers`], for a node that takes no space).
-    fn take_waits(&mut self, into: &mut Vec<crate::value::source::Wait>) {
-        if let Some(b) = self.style_binding.as_mut() {
-            b.take_waits(into);
-        }
-        for b in self.span_bindings.iter_mut().flatten() {
-            b.take_waits(into);
-        }
     }
 
     /// Its background image or mask may paint `currentColor`.
@@ -453,17 +484,6 @@ fn trim_scratch<T>(v: &mut Vec<T>, keep: usize) {
 /// No slot: the parent of a root.
 const NO_SLOT: u32 = u32::MAX;
 
-/// A released subtree's ids, kept for it to take again ([`LayoutTree::parked`]).
-struct Parked {
-    /// Each node's path and id, its root first.
-    ids: Vec<(NodePath, NodeId)>,
-    /// For a hidden subtree, its parent (slot and id): built again without
-    /// it, the subtree is gone. `None` for one motion keeps.
-    holder: Option<(u32, NodeId)>,
-    /// The pass it was parked in.
-    pass: u64,
-}
-
 /// The part of a resolved [`Style`] that placing and paint read.
 #[derive(Default)]
 struct PaintStyle {
@@ -530,6 +550,19 @@ struct Inherit {
 }
 
 impl Inherit {
+    /// What the window gives its root.
+    fn root() -> Self {
+        Self {
+            text: ResolvedText::root(Color::BLACK),
+            invisible: false,
+            dormant: false,
+            inert: false,
+            passes: false,
+            disabled: false,
+            block: true,
+        }
+    }
+
     /// The two differ in what paints alone (a provider's colour): a node
     /// taking `other` for `self` lays out as it did.
     fn paints_as(&self, other: &Self) -> bool {
@@ -543,24 +576,37 @@ impl Inherit {
     }
 }
 
+/// A layer declared this pass, to lay out once the tree it is declared in
+/// is: its declaring node's slot, and which of its held layers it is.
 struct LayerTodo {
     deferred: Rc<Deferred>,
+    /// Where a root built for it goes (its declaring node's path and its
+    /// content's segment): a path, not its identity.
     path: NodePath,
-    /// The anchor's path.
-    anchor: NodePath,
+    /// The declaring node's slot, and the layer's place among its held
+    /// layers ([`Extra::layers`]).
+    declarer: u32,
+    held: usize,
     /// The anchor is inert, and so is the subtree.
     inert: bool,
     /// The anchor is disabled, and so is the subtree.
     disabled: bool,
 }
 
-/// A deferred subtree's root, kept across frames by its path.
-struct LayerRoot {
-    path: NodePath,
-    node: Node,
+/// A layer held by the node that declares it (ADR-0026, "As built (K4e)"):
+/// matched only among that node's held layers, by its content's segment
+/// and [`identity::Evidence::stands_for`], so it never aliases one of the
+/// node's in-flow children.
+struct HeldLayer {
+    seg: PathSeg,
+    /// Its root; `None` only while the layer loop has it out, or before a
+    /// layer declared this pass is first built.
+    node: Option<Node>,
+    /// The unbuilt content last inspected for offstage exit roots.
+    unbuilt: Option<Element>,
     memo: Option<LayerMemo>,
     /// When it opened, as [`LayoutTree::opened`] counts: layers paint in
-    /// opening order (ADR-0024).
+    /// opening order (ADR-0024). Zero: not opened yet.
     opened: u64,
 }
 
@@ -642,27 +688,19 @@ struct LayerMemo {
 /// The layout tree kept across frames (ADR-0014): the window's root and each
 /// layer's, patched every pass from the resolved element tree.
 pub struct LayoutTree {
+    /// The window's root, retained whether it is shown or offstage.
     root: Option<Node>,
-    layers: Vec<LayerRoot>,
     /// Boxed: a pass takes each out and puts it back.
     extras: Vec<Option<Box<Extra>>>,
     free: Vec<u32>,
+    /// The held layers of extras a pass has taken out ([`Self::take_extra`]),
+    /// by slot: an unwind that drops an extra leaves its layers here, for
+    /// the repair to give back.
+    lent: Vec<(u32, Vec<HeldLayer>)>,
     /// Its nodes' ids (ADR-0026): live for the window's tree, cold for a
-    /// detached one. Kept when the tree is dropped after a panic.
+    /// detached one.
     ids: crate::geometry::Ids,
-    /// The ids nodes built at a path this pass take, first built first
-    /// (ADR-0026, "As built (K4e)": correspondence is adoption): a cold
-    /// tree's live correspondents, what a tree dropped after a panic held,
-    /// the subtree under a hidden node shown again. Taken out as adopted,
-    /// so no two nodes share one; what is left at the end of the pass is
-    /// freed.
-    adopt: foldhash::HashMap<NodePath, Vec<NodeId>>,
-    /// The ids of subtrees released but not gone (ADR-0026, "As built
-    /// (K4e)"), by their root's path: one hidden (`display: none`) until
-    /// its parent is built again without it, one whose motion plays on
-    /// (an exit) until motion lets every id in it go.
-    parked: foldhash::HashMap<NodePath, Parked>,
-    /// Passes laid out, for [`Extra::rebuilt`] and [`Parked::pass`].
+    /// Passes laid out.
     passes: u64,
     /// Nodes built at a path another node of the tree holds (duplicate
     /// keys): each took an id of its own.
@@ -678,7 +716,9 @@ pub struct LayoutTree {
     /// slots of it and its ancestors, innermost first.
     focused: Option<(NodeId, usize)>,
     focused_slots: Vec<(u32, NodeId)>,
-    /// The root's path, made once: a pass allocates nothing for it.
+    /// The window root's path, its own segment (D046, rule 2): derived
+    /// each pass from the root element, made again only when that changed,
+    /// so a pass allocates nothing for it.
     root_path: NodePath,
     /// The frame as laid out, kept and written in place (ADR-0013).
     frame: Frame,
@@ -689,7 +729,16 @@ pub struct LayoutTree {
     probe: binding::Node,
     /// Nodes by path and by focus id, to mark what interactive state names.
     by_path: foldhash::HashMap<NodePath, u32>,
-    by_id: foldhash::HashMap<NodeId, u32>,
+    /// Each node built and not released, by its id: its slot and what it
+    /// was built as, kept apart from its extra so a pass that panicked with
+    /// the extra out of the tree still knows what the node is ([`Self::repair`]).
+    by_id: foldhash::HashMap<NodeId, (u32, identity::Ident)>,
+    /// Only stamped row output roots (D058), kept across clean passes.
+    exit_roots: foldhash::HashMap<crate::reactive::OwnerId, foldhash::HashSet<u32>>,
+    /// Rows whose visibility this pass could have changed.
+    exit_nominees: foldhash::HashSet<crate::reactive::OwnerId>,
+    #[cfg(test)]
+    exit_checks: usize,
     by_focus: foldhash::HashMap<FocusId, u32>,
     /// The field showing each text field handle, by its focus: one at a
     /// time ([`LayoutTree::claim_fields`]).
@@ -700,14 +749,41 @@ pub struct LayoutTree {
     /// Scroll writes the passes placed (tests: a pass costs what changed).
     #[cfg(test)]
     scroll_marked: u64,
+    /// Test faults, the broken variants the referee and the repair test
+    /// must catch ([`Faults`]).
+    #[cfg(test)]
+    pub(crate) faults: Faults,
+    /// The cross-frame identity referee ([`referee`]): a live tree's, under
+    /// `GUI_COLD_CHECK=1` in a debug build.
+    #[cfg(debug_assertions)]
+    pub(crate) referee: Option<Box<referee::Referee>>,
+    /// A cold build's: the ids the window's frame shows, by derived path,
+    /// each with its content's kind (ADR-0026, "As built (K4e)", D039). A
+    /// node built at a path takes the first of the same kind there; else a
+    /// cold id. No record of the window's tree is read.
+    carried_ids: foldhash::HashMap<NodePath, Vec<(NodeId, u8)>>,
+    /// Nodes released and repaired (tests: what identity's bookkeeping
+    /// visits is what it releases or repairs).
+    #[cfg(test)]
+    pub(crate) identity_steps: u64,
+    /// Ids a repair after a panicking pass found no retained node for
+    /// (tests: none is ever lost).
+    #[cfg(test)]
+    pub(crate) lost: u64,
     /// Nodes released this pass that motion kept a state for, with where
     /// they were.
     released: Vec<(NodeId, NodePath)>,
     /// This pass added, removed or reordered a node: the frame is rebuilt.
     structure: bool,
-    /// The layers' paths, as the last pass placed them, each with when it
-    /// opened: what a pass that panics carries to the next.
-    layer_paths: Vec<(NodePath, u64)>,
+    /// The roots of the layers the last pass placed, in paint order: a
+    /// layer at another place in that order is written anew. With the
+    /// list this pass fills, kept so it allocates nothing.
+    layer_ids: Vec<NodeId>,
+    layer_ids_now: Vec<NodeId>,
+    /// The lists a node's children move into as one is hidden or shown
+    /// ([`LayoutTree::rehome`]), swapped with the node's: kept so moving
+    /// allocates nothing once they have grown.
+    spare_homes: (Vec<Node>, Vec<Node>),
     /// The member nodes ([`crate::Members`]) this pass patched or walked,
     /// in tree order: each joins its lists once placed, when shown.
     joining: Vec<u32>,
@@ -729,9 +805,10 @@ pub struct LayoutTree {
     /// How many layers have opened: the next one's place in opening order.
     opened: u64,
     /// The opening order of a tree laid out beside the window's (a cold
-    /// check, [`layout_carrying`]): the window's layers, where they opened.
-    /// Which layer opened first is retained state, as a scroll offset is,
-    /// so a cold build paints the layers in the order the window does.
+    /// check, [`layout_carrying`]): the window's held layers, by their
+    /// roots' paths, where they opened. Which layer opened first is
+    /// retained state, as a scroll offset is, so a cold build paints the
+    /// layers in the order the window does.
     carried: HashMap<NodePath, u64>,
     /// What the window's bindings hold over runs that panicked, by node
     /// (a cold check, [`layout_carrying`]): reused as they are, never run
@@ -741,6 +818,41 @@ pub struct LayoutTree {
     size: (f32, f32),
     /// The motion generation the last pass sampled at.
     motion_seen: u64,
+}
+
+/// The broken variants of identity a test turns on, each for the referee
+/// (or, for `homeless_unwind`, the repair test) to catch (ADR-0026, "As
+/// built (K4e)").
+#[cfg(test)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Faults {
+    /// (a) Reconciliation matches by segment alone, `stands_for` skipped,
+    /// among children and among held layers.
+    pub(crate) skip_correspondence: bool,
+    /// (b) Held layers are matched among the declaring node's in-flow and
+    /// offstage children too: the alias of D039's hole.
+    pub(crate) merge_layer_lists: bool,
+    /// (d) An offstage child is released instead of retained.
+    pub(crate) drop_offstage: bool,
+    /// (e) The homes of a children patch are not restored on a panic.
+    pub(crate) homeless_unwind: bool,
+    /// (f) A root (the window's, a layer's) is matched by what it stands
+    /// for alone, its segment ignored: D046's hole 2.
+    pub(crate) root_ignores_segment: bool,
+    /// (g) The held layers of a declarer that is not placed are neither
+    /// declared nor renewed: D046's hole 1.
+    pub(crate) unplaced_layers_wait: bool,
+    /// (h) Each keyed node is written into the frame with segment
+    /// `Index(0)`: caught by the referee's check D alone.
+    pub(crate) misplaced_segment: bool,
+}
+
+#[cfg(test)]
+crate::engine::engine_local! {
+    /// The faults every tree made on this thread starts with: how a
+    /// seeded test turns one on in a window's tree, which it cannot reach.
+    [Shared("a test's switch; set before any tree is made, read only at `LayoutTree::new`")]
+    pub(crate) static FAULTS: std::cell::Cell<Faults> = std::cell::Cell::new(Faults::default());
 }
 
 impl Default for LayoutTree {
@@ -777,6 +889,19 @@ impl LayoutTree {
             .collect()
     }
 
+    /// Each layer it holds, by its root's path, with when it opened: the
+    /// order a cold build paints the layers in (a walk of the nodes, on a
+    /// cold check's path only).
+    fn held_layers_opened(&self) -> HashMap<NodePath, u64> {
+        self.extras
+            .iter()
+            .flatten()
+            .flat_map(|e| e.layers.iter())
+            .filter(|l| l.opened != 0)
+            .filter_map(|l| Some((self.extra(l.node.as_ref()?.user)?.path.clone(), l.opened)))
+            .collect()
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self::with_schedule(Schedule::from_env())
@@ -790,16 +915,14 @@ impl LayoutTree {
         }
         Self {
             root: None,
-            layers: Vec::new(),
             extras: Vec::new(),
             free: Vec::new(),
+            lent: Vec::new(),
             ids: crate::geometry::Ids::new(if crate::engine::forking() {
                 crate::geometry::Domain::Cold
             } else {
                 crate::geometry::Domain::Live
             }),
-            adopt: foldhash::HashMap::default(),
-            parked: foldhash::HashMap::default(),
             passes: 0,
             duplicates: 0,
             schedule,
@@ -816,15 +939,30 @@ impl LayoutTree {
             probe: binding::Node::new(crate::reactive::detached(|| crate::reactive::RenderNode::new(|| {}))),
             by_path: foldhash::HashMap::default(),
             by_id: foldhash::HashMap::default(),
+            exit_roots: foldhash::HashMap::default(),
+            exit_nominees: foldhash::HashSet::default(),
+            #[cfg(test)]
+            exit_checks: 0,
             by_focus: foldhash::HashMap::default(),
             by_field: foldhash::HashMap::default(),
             mounting: Vec::new(),
             seen: None,
             #[cfg(test)]
             scroll_marked: 0,
+            #[cfg(test)]
+            faults: FAULTS.with(std::cell::Cell::get),
+            #[cfg(debug_assertions)]
+            referee: (!crate::engine::forking() && referee::wanted()).then(Box::default),
+            carried_ids: foldhash::HashMap::default(),
+            #[cfg(test)]
+            identity_steps: 0,
+            #[cfg(test)]
+            lost: 0,
             released: Vec::new(),
             structure: true,
-            layer_paths: Vec::new(),
+            layer_ids: Vec::new(),
+            layer_ids_now: Vec::new(),
+            spare_homes: (Vec::new(), Vec::new()),
             joining: Vec::new(),
             measured_due: crate::engine::WorldRefCell::new("a layout tree's measure hooks due", Vec::new()),
             fields: crate::engine::WorldRefCell::new("a layout tree's text fields placed", Vec::new()),
@@ -835,6 +973,17 @@ impl LayoutTree {
             held: HashMap::new(),
             size: (-1.0, -1.0),
             motion_seen: 0,
+        }
+    }
+
+    /// The identity referee judges the frame committed, laid out from
+    /// `root` (the last pass's, exits spliced in), when the tree has one
+    /// (D039): panics on an identity it refutes. Called once a frame's
+    /// passes are done: a pass inside one is not shown.
+    #[cfg(debug_assertions)]
+    pub(crate) fn judge_identity(&mut self, root: Option<&Element>) {
+        if let (Some(r), Some(root)) = (self.referee.as_deref_mut(), root) {
+            r.judge(root, &self.frame);
         }
     }
 
@@ -977,8 +1126,10 @@ impl LayoutTree {
     /// whole frame and places every layer again.
     pub fn invalidate_all(&mut self) {
         self.structure = true;
-        for l in &mut self.layers {
-            l.memo = None;
+        for ex in self.extras.iter_mut().flatten() {
+            for l in &mut ex.layers {
+                l.memo = None;
+            }
         }
     }
 
@@ -1003,13 +1154,17 @@ impl LayoutTree {
     /// the interactive state, the size or what moves changed since the last.
     #[must_use]
     pub fn is_clean(&self, root: &Element, width: f32, height: f32, state: &UiState) -> bool {
-        let root_same = self
-            .root
-            .as_ref()
-            .and_then(|n| self.extra(n.user))
-            .is_some_and(|e| e.element.ptr_eq(root) && (e.own | e.below) & (need::RESOLVE | need::PLACE) == 0);
+        let root_same = self.root.as_ref().and_then(|n| self.extra(n.user)).is_some_and(|e| {
+            // An offstage root waits for its own marks alone.
+            let needs = if e.offstage {
+                e.own & need::RESOLVE
+            } else {
+                (e.own | e.below) & (need::RESOLVE | need::PLACE)
+            };
+            e.element.ptr_eq(root) && needs == 0
+        });
         root_same
-            && self.layers.is_empty()
+            && self.layer_ids.is_empty()
             && self.marks.with(Vec::is_empty)
             && self.size == (width, height)
             && self.seen.as_ref().is_some_and(|s| s.same_as(state))
@@ -1034,55 +1189,95 @@ impl LayoutTree {
         u32::try_from(self.extras.len().saturating_sub(1)).unwrap_or(u32::MAX)
     }
 
-    /// Let `node` and its subtree go. Their ids are freed, or parked when
-    /// motion keeps a state for one of them (an exit may bring it back as
-    /// the legacy ghost, ADR-0026 "As built (K4e)").
-    fn release(&mut self, node: Node) {
-        self.release_as(node, None, Vec::new());
-    }
-
-    /// [`Self::release`]; with `holder`, `node` is a child of the node in
-    /// slot `holder` that takes no space, its ids parked (with `prior`,
-    /// what it parked before and did not take again) until `holder` is
-    /// built again without it.
-    fn release_as(&mut self, node: Node, holder: Option<u32>, prior: Vec<(NodePath, NodeId)>) {
-        let root = self.extra(node.user).map(|e| e.path.clone());
-        let mut ids = Vec::new();
-        let mut kept = false;
-        self.release_nodes(node, &mut ids, &mut kept);
-        ids.extend(prior);
-        let holder = holder.and_then(|h| self.extra(h).map(|e| (h, e.id)));
-        match root {
-            Some(root) if holder.is_some() || kept => {
-                let pass = self.passes;
-                if let Some(was) = self.parked.insert(root, Parked { ids, holder, pass }) {
-                    for (_, id) in was.ids {
-                        self.ids.free(id);
-                    }
+    /// `node` went offstage (hidden): it and everything it holds leave the
+    /// frame while retained, so each reads neither hovered, pressed nor
+    /// focused, as a node removed does; hit testing and focus, which write
+    /// those from the frame, no longer reach them. Shown again, a node
+    /// resolving writes its flags from the window's state, and hit testing
+    /// from then on. What moves on each stops ([`Motion::hidden`], CSS's
+    /// `display: none`), and each node below `node` that moved is marked to
+    /// resolve, a mark that waits below the hidden node: shown again, it is
+    /// sampled afresh. O(subtree), once per hide; nothing per frame.
+    fn leave_frame(
+        &self,
+        node: &Node,
+        motion: &mut Motion,
+        below: bool,
+        nominees: &mut foldhash::HashSet<crate::reactive::OwnerId>,
+    ) {
+        if let Some(e) = self.extra(node.user) {
+            if let Some(f) = e.interaction.flags() {
+                f.leave_frame();
+            }
+            if !self.detached
+                && let Some(o) = e.element.common().and_then(|c| c.exit_root)
+            {
+                nominees.insert(o);
+            }
+            if e.motion {
+                motion.hidden(e.id);
+                // Marked as a tracker marks (taken at the next pass, where
+                // it waits below the hidden node).
+                if below {
+                    self.marks.try_with_mut(|m| m.push((node.user, need::RESOLVE)));
                 }
             }
-            _ => {
-                for (_, id) in ids {
-                    self.ids.free(id);
-                }
+            for n in e.layers.iter().filter_map(|l| l.node.as_ref()) {
+                self.leave_frame(n, motion, true, nominees);
             }
+        }
+        for c in node.children.iter().chain(&node.offstage) {
+            self.leave_frame(c, motion, true, nominees);
         }
     }
 
-    /// Take `node`'s subtree out of the tree, its ids into `ids` (root
-    /// first); `kept` when motion keeps a state for one.
-    fn release_nodes(&mut self, node: Node, ids: &mut Vec<(NodePath, NodeId)>, kept: &mut bool) {
+    /// Keep the sparse placement index in step with the root's stamp.
+    fn set_exit_root(
+        &mut self,
+        slot: u32,
+        was: Option<crate::reactive::OwnerId>,
+        now: Option<crate::reactive::OwnerId>,
+    ) {
+        if self.detached || was == now {
+            return;
+        }
+        if let Some(owner) = was {
+            self.exit_nominees.insert(owner);
+            if let std::collections::hash_map::Entry::Occupied(mut entry) = self.exit_roots.entry(owner) {
+                entry.get_mut().remove(&slot);
+                if entry.get().is_empty() {
+                    entry.remove();
+                }
+            }
+        }
+        if let Some(owner) = now {
+            self.exit_roots.entry(owner).or_default().insert(slot);
+            self.exit_nominees.insert(owner);
+        }
+    }
+
+    /// Let `node` go with everything it holds: its children in flow and
+    /// offstage and the layers it declares. Every id is freed at once (a
+    /// node removed is gone; one declared again is new). One motion keeps
+    /// a state for is told it left ([`Motion::left`]).
+    fn release(&mut self, node: Node) {
         self.structure = true;
+        let mut layers = Vec::new();
         if let Some(slot) = usize::try_from(node.user).ok().and_then(|i| self.extras.get_mut(i))
-            && let Some(ex) = slot.take()
+            && let Some(mut ex) = slot.take()
         {
-            ids.push((ex.path.clone(), ex.id));
-            *kept |= ex.motion;
+            self.set_exit_root(node.user, ex.element.common().and_then(|c| c.exit_root), None);
+            #[cfg(test)]
+            {
+                self.identity_steps = self.identity_steps.saturating_add(1);
+            }
+            if self.by_id.get(&ex.id).is_some_and(|(u, _)| *u == node.user) {
+                self.by_id.remove(&ex.id);
+                self.ids.free(ex.id);
+            }
+            layers = std::mem::take(&mut ex.layers);
             if self.by_path.get(&ex.path) == Some(&node.user) {
                 self.by_path.remove(&ex.path);
-            }
-            if self.by_id.get(&ex.id) == Some(&node.user) {
-                self.by_id.remove(&ex.id);
             }
             if let Some(f) = ex.focus_id
                 && self.by_focus.get(&f) == Some(&node.user)
@@ -1099,105 +1294,21 @@ impl LayoutTree {
             }
             self.free.push(node.user);
         }
+        // Its layers, lent out with its extra by a pass that unwound.
+        if let Some(at) = self.lent.iter().position(|(s, _)| *s == node.user) {
+            layers.extend(self.lent.swap_remove(at).1);
+        }
         for c in node.children {
-            self.release_nodes(c, ids, kept);
+            self.release(c);
         }
-    }
-
-    /// The id a node built at `path` takes: one parked for it or adopted
-    /// at its path, else a new one; with what of its subtree was parked
-    /// with it (put up for adoption below it, [`Self::adopt`]).
-    fn take_id(&mut self, path: &NodePath) -> (NodeId, Vec<(NodePath, NodeId)>) {
-        if let Some(p) = self.parked.remove(path) {
-            let mut ids = p.ids.into_iter();
-            if let Some((_, id)) = ids.next() {
-                let rest: Vec<(NodePath, NodeId)> = ids.collect();
-                for (p, id) in &rest {
-                    self.adopt.entry(p.clone()).or_default().push(*id);
-                }
-                return (id, rest);
+        for c in node.offstage {
+            self.release(c);
+        }
+        for l in layers {
+            if let Some(n) = l.node {
+                self.release(n);
             }
         }
-        if self.by_path.contains_key(path) {
-            self.duplicates = self.duplicates.saturating_add(1);
-        }
-        let adopted = self
-            .adopt
-            .get_mut(path)
-            .and_then(|v| (!v.is_empty()).then(|| v.remove(0)));
-        (adopted.unwrap_or_else(|| self.ids.mint()), Vec::new())
-    }
-
-    /// What of `rest` (parked below a node built again, [`Self::take_id`])
-    /// no node below it took: taken back from adoption, to be parked
-    /// again with it when it hides once more.
-    fn untake(&mut self, rest: Vec<(NodePath, NodeId)>) -> Vec<(NodePath, NodeId)> {
-        rest.into_iter()
-            .filter(|(p, id)| {
-                let Some(v) = self.adopt.get_mut(p) else { return false };
-                let Some(at) = v.iter().position(|x| x == id) else {
-                    return false;
-                };
-                v.remove(at);
-                true
-            })
-            .collect()
-    }
-
-    /// At the end of a pass: ids up for adoption that no node took are
-    /// freed (those of another tree, a cold tree's live correspondents,
-    /// are not its to free), and parked subtrees that are gone too: a
-    /// hidden one whose parent was built again without it, or that went
-    /// with it, and one motion no longer keeps.
-    fn settle_ids(&mut self, motion: &Motion) {
-        for (_, ids) in self.adopt.drain() {
-            for id in ids {
-                self.ids.free(id);
-            }
-        }
-        let pass = self.passes;
-        let gone: Vec<NodePath> = self
-            .parked
-            .iter()
-            .filter(|(_, p)| match p.holder {
-                Some((slot, id)) => match self.extra(slot) {
-                    Some(h) if h.id == id => h.rebuilt == pass && p.pass != pass,
-                    _ => true,
-                },
-                None => !p.ids.iter().any(|(_, id)| motion.keeps(*id)),
-            })
-            .map(|(path, _)| path.clone())
-            .collect();
-        for path in gone {
-            if let Some(p) = self.parked.remove(&path) {
-                for (_, id) in p.ids {
-                    self.ids.free(id);
-                }
-            }
-        }
-    }
-
-    /// The id of each node of the tree by its path, in tree order: what a
-    /// tree built beside it adopts (ADR-0026, the correspondence).
-    fn correspondence(&self) -> foldhash::HashMap<NodePath, Vec<NodeId>> {
-        fn walk(t: &LayoutTree, n: &Node, out: &mut foldhash::HashMap<NodePath, Vec<NodeId>>) {
-            if let Some(e) = t.extra(n.user) {
-                out.entry(e.path.clone()).or_default().push(e.id);
-            }
-            for c in &n.children {
-                walk(t, c, out);
-            }
-        }
-        let mut out = foldhash::HashMap::default();
-        for n in self.root.iter().chain(self.layers.iter().map(|l| &l.node)) {
-            walk(self, n, &mut out);
-        }
-        for (path, p) in &self.parked {
-            if let Some((_, id)) = p.ids.first() {
-                out.entry(path.clone()).or_default().push(*id);
-            }
-        }
-        out
     }
 
     /// How many ids it has freed: what holds state by id lets go of what
@@ -1232,34 +1343,157 @@ impl LayoutTree {
         self.ids.held()
     }
 
+    /// Take slot `u`'s extra out, to resolve or place it. The layers it
+    /// holds stay with the tree ([`Self::lent`]) until it is put back: an
+    /// unwind that drops the extra drops none of them.
     fn take_extra(&mut self, u: u32) -> Option<Box<Extra>> {
-        self.extras.get_mut(usize::try_from(u).ok()?)?.take()
+        let mut ex = self.extras.get_mut(usize::try_from(u).ok()?)?.take()?;
+        if !ex.layers.is_empty() {
+            self.lent.push((u, std::mem::take(&mut ex.layers)));
+        }
+        Some(ex)
     }
 
-    fn put_extra(&mut self, u: u32, extra: Box<Extra>) {
+    fn put_extra(&mut self, u: u32, mut extra: Box<Extra>) {
+        if let Some(at) = self.lent.iter().rposition(|(s, _)| *s == u) {
+            extra.layers = self.lent.swap_remove(at).1;
+        }
         if let Some(slot) = usize::try_from(u).ok().and_then(|i| self.extras.get_mut(i)) {
             *slot = Some(extra);
         }
     }
 
-    /// Mark `need` on node `u`, and as a need below on its ancestors.
+    /// Mark `need` on node `u`, and as a need below on its ancestors. An
+    /// offstage node wakes its parent only to be resolved (it may be shown
+    /// again); what is marked below an offstage node waits there until it
+    /// is shown (Chrome's `content-visibility` rule): no ancestor above it
+    /// is marked, so a hidden subtree costs no visit.
     fn mark(&mut self, u: u32, need: u8) {
         let Some(ex) = self.extra_mut(u) else { return };
         ex.own |= need;
+        let need = if ex.offstage { need & need::RESOLVE } else { need };
         let mut p = ex.parent;
-        while p != NO_SLOT {
+        while p != NO_SLOT && need != 0 {
             let Some(e) = self.extra_mut(p) else { break };
             if e.below & need == need {
                 break;
             }
             e.below |= need;
+            if e.offstage {
+                break;
+            }
             p = e.parent;
         }
     }
 
+    /// After a pass that panicked: every node the tree retains (each in
+    /// its home, as the pass's guards left it) gets an extra again if the
+    /// unwind dropped its own (the same id, what it was built as, its path,
+    /// to resolve), and is resolved again in the next pass from its element
+    /// (its element let go, so nothing is taken as patched). An id no
+    /// retained node holds is released, and counted (tests: none is).
+    /// O(retained nodes), once per panicking pass.
+    fn repair(&mut self) {
+        let mut by_slot: foldhash::HashMap<u32, NodeId> = foldhash::HashMap::default();
+        for (&id, (u, _)) in &self.by_id {
+            by_slot.insert(*u, id);
+        }
+        let mut reached: foldhash::HashSet<NodeId> = foldhash::HashSet::default();
+        let mut root = self.root.take();
+        if let Some(n) = root.as_mut() {
+            self.repair_node(n, NO_SLOT, NO_SLOT, &by_slot, &mut reached);
+        }
+        self.root = root;
+        // Layers lent out with an extra no node reaches any more.
+        let orphans: Vec<(u32, Vec<HeldLayer>)> = std::mem::take(&mut self.lent);
+        for (_, layers) in orphans {
+            for l in layers {
+                if let Some(n) = l.node {
+                    self.release(n);
+                }
+            }
+        }
+        let lost: Vec<(NodeId, u32)> = self
+            .by_id
+            .iter()
+            .filter(|(id, _)| !reached.contains(id))
+            .map(|(id, (u, _))| (*id, *u))
+            .collect();
+        #[cfg(test)]
+        {
+            self.lost = self.lost.saturating_add(u64::try_from(lost.len()).unwrap_or(u64::MAX));
+        }
+        for &(id, u) in &lost {
+            self.by_id.remove(&id);
+            self.ids.free(id);
+            if let Some(slot) = usize::try_from(u).ok().and_then(|i| self.extras.get_mut(i)) {
+                *slot = None;
+                if !self.free.contains(&u) {
+                    self.free.push(u);
+                }
+            }
+        }
+        if !lost.is_empty() {
+            let gone: foldhash::HashSet<u32> = lost.iter().map(|&(_, u)| u).collect();
+            self.by_path.retain(|_, u| !gone.contains(u));
+            self.by_focus.retain(|_, u| !gone.contains(u));
+            self.by_field.retain(|_, u| !gone.contains(u));
+        }
+    }
+
+    /// [`Self::repair`] for `node`, a child of slot `parent` (a layer's
+    /// root: declared by slot `anchor`), and everything it holds.
+    fn repair_node(
+        &mut self,
+        node: &mut Node,
+        parent: u32,
+        anchor: u32,
+        by_slot: &foldhash::HashMap<u32, NodeId>,
+        reached: &mut foldhash::HashSet<NodeId>,
+    ) {
+        let u = node.user;
+        let Some(&id) = by_slot.get(&u) else { return };
+        reached.insert(id);
+        #[cfg(test)]
+        {
+            self.identity_steps = self.identity_steps.saturating_add(1);
+        }
+        if self.extra(u).is_none() {
+            let ident = self.by_id.get(&id).map(|(_, i)| i.clone());
+            if let Some(ident) = ident {
+                let mut ex = Extra::new(id, ident.path, ident.ev, Inherit::root(), 0, parent);
+                ex.anchor = anchor;
+                self.put_extra(u, Box::new(ex));
+            }
+        }
+        let mut layers = Vec::new();
+        if let Some(ex) = self.extra_mut(u) {
+            ex.element = Element::Empty;
+            ex.inherit = None;
+            ex.own |= need::RESOLVE;
+            ex.below |= need::RESOLVE;
+            ex.parent = parent;
+            layers = std::mem::take(&mut ex.layers);
+        }
+        for c in node.children.iter_mut().chain(node.offstage.iter_mut()) {
+            self.repair_node(c, u, NO_SLOT, by_slot, reached);
+        }
+        for l in &mut layers {
+            l.memo = None;
+            l.unbuilt = None;
+            if let Some(n) = l.node.as_mut() {
+                self.repair_node(n, NO_SLOT, u, by_slot, reached);
+            }
+        }
+        if let Some(ex) = self.extra_mut(u) {
+            ex.layers = layers;
+        }
+        node.invalidate();
+    }
+
     /// Mark `need` on the node `id` names, if the tree holds it.
     fn mark_id(&mut self, id: NodeId, need: u8) {
-        if let Some(&u) = self.by_id.get(&id) {
+        if let Some(&(u, _)) = self.by_id.get(&id) {
             self.mark(u, need);
         }
     }
@@ -1373,12 +1607,25 @@ pub(crate) fn layout_carrying(
 ) -> Frame {
     let mut tree = LayoutTree::new();
     tree.detached = true;
+    #[cfg(debug_assertions)]
+    {
+        tree.referee = None;
+    }
     tree.ids = crate::geometry::Ids::new(crate::geometry::Domain::Cold);
     if let Some(w) = window {
-        // The correspondence (ADR-0026): a node standing for one of the
-        // window's carries its id; one with none has a cold id.
-        tree.adopt = w.correspondence();
-        tree.carried = w.layers.iter().map(|l| (l.path.clone(), l.opened)).collect();
+        // A node takes the id the window's frame shows at its derived path
+        // when its kind matches, else a cold id (ADR-0026, "As built
+        // (K4e)", D039): the cold check referees values; identity across
+        // frames is the referee's ([`referee`]). Hidden nodes are in
+        // neither frame.
+        let live = w.frame();
+        for (i, n) in live.nodes.iter().enumerate() {
+            tree.carried_ids
+                .entry(live.path_of(i))
+                .or_default()
+                .push((n.id, identity::content_kind(&n.content)));
+        }
+        tree.carried = w.held_layers_opened();
         tree.opened = w.opened;
         tree.held = w.held_values();
     }

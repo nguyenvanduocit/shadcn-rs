@@ -296,11 +296,28 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     let known_dimensions_are_definite = inputs
         .known_dimensions_are_definite
         .zip_map(known_dimensions, |is_definite, known| is_definite || known.is_none());
-    let inputs = LayoutInput {
+    let mut inputs = LayoutInput {
         known_dimensions: styled,
         known_dimensions_are_definite,
         ..inputs
     };
+
+    // A single-line row whose width is not known: sized and laid out as
+    // Chrome does (`row::settled_width`).
+    let one_line_row = {
+        let style = view.node.style.view();
+        matches!(style.flex_direction(), FlexDirection::Row | FlexDirection::RowReverse)
+            && style.flex_wrap() == taffy::FlexWrap::NoWrap
+    };
+    if one_line_row && ratio.is_none() && styled.width.is_none() && !view.node.children.is_empty() {
+        let reads = super::row::items_read_width(view);
+        if let Some(width) = super::row::settled_width(inputs, reads, |probe| preliminary(view, probe, false).0) {
+            if run_mode == RunMode::ComputeSize && inputs.axis == RequestedAxis::Horizontal {
+                return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
+            }
+            inputs = super::row::at_width(inputs, width);
+        }
+    }
 
     let mut output = match ratio {
         None => preliminary(view, inputs, false).0,

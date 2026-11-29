@@ -24,9 +24,10 @@
 # and scores ours, in the same style and theme, against theirs (docs
 # --verdict). A style whose Design const is not built yet is still shot; the
 # report says which const is missing. Each run has its own directory,
-#   /tmp/shadcn-verdict/<style>/<pages>[-dark][@<theme choices not default>]/
+#   target/shadcn-verdict/<style>/<pages>[-dark][@<theme choices not default>]/
 # (verdict.txt, verdict.json, run.json, and per demo <page>/<Demo>/side.png),
-# so parallel runs never share a file; /tmp/shadcn-verdict/index.html sets the
+# under $CARGO_TARGET_DIR when set, never /tmp (a reboot wipes it), so parallel
+# runs never share a file; target/shadcn-verdict/index.html sets the
 # styles' reports side by side (report.mjs).
 #
 # Never lower (ADR-0022): a run fails, and lists them, if a demo scores lower
@@ -39,7 +40,6 @@ set -euo pipefail
 main() {
   here="$(cd "$(dirname "$0")" && pwd)"
   root="$(cd "$here/../../.." && pwd)"
-  reports=/tmp/shadcn-verdict
   usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
 
   style=vega; theme=""; dark=""; where=""; pages=(); tolerance=()
@@ -59,6 +59,7 @@ main() {
     shift
   done
   export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
+  reports="$CARGO_TARGET_DIR/shadcn-verdict"
 
   # Release: scoring paints and diffs 2x pixmaps, ~15x faster optimised (164 demos: 26 s, not 7 min).
   # Every icon library, so a theme may pick any (`iconLibrary`); lucide stays the default.
@@ -95,18 +96,19 @@ main() {
   fi
 
   "$here/fetch.sh"
+  mkdir -p "$reports"
   if [ ! -f "$here/node_modules/.package-lock.json" ] || [ "$here/package-lock.json" -nt "$here/node_modules/.package-lock.json" ]; then
     (cd "$here" && npm ci --no-audit --no-fund)
   fi
   if ! curl -s -o /dev/null 127.0.0.1:5298; then
     # Its own session: the server is shared by every run, so it must outlive the one that started it.
-    (cd "$here" && perl -MPOSIX -e 'setsid; exec @ARGV' npx vite >/tmp/shadcn-verdict-vite.log 2>&1 &)
+    (cd "$here" && perl -MPOSIX -e 'setsid; exec @ARGV' npx vite >"$reports/vite.log" 2>&1 &)
     for _ in $(seq 1 60); do curl -s -o /dev/null 127.0.0.1:5298 && break; sleep 0.5; done
   fi
 
   # The last run of this directory, judged against the same reference: what this one must not fall below
   # (when it forgave as much: the tolerance it printed).
-  last="$(mktemp "${TMPDIR:-/tmp}/shadcn-verdict-last.XXXXXX")"
+  last="$(mktemp "$reports/last.XXXXXX")"
   cp "$out/verdict.json" "$last" 2>/dev/null || : > "$last"
   last_tolerance="$(grep '^tolerance ' "$out/verdict.txt" 2>/dev/null || true)"
   rm -rf "$out" && mkdir -p "$out"

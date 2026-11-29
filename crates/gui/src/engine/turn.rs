@@ -308,6 +308,191 @@ sites! {
     /// its panic is the render's, contained at the instance (the render
     /// keeps its last output), never run apart from it.
     Derive,
+    /// A component's render or setup.
+    Render,
+    /// A bound attribute's closure (K4b), run as its node resolves.
+    Binding,
+}
+
+/// How a kind of user code is held while its owner is (ADR-0036): what the
+/// gate does with it when the owner is gone, frozen (a leaving row) or
+/// pending (under a control node whose structure commit has not ended).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldAs {
+    /// Answers an input now or never: not run while its owner is frozen
+    /// or gone (the site's absent answer); run while it is pending (the
+    /// input already happened, against state its dispatch just wrote).
+    Answer,
+    /// Reports the current layout: not run while frozen or gone; the next
+    /// layout after a revival reports again. Run while pending.
+    Observe,
+    /// Scheduled: waits in its own queue while frozen or pending, re-asked
+    /// at each drain; dropped once its owner is gone.
+    Defer,
+    /// A cleanup: runs as its owner ends (or its effect reruns), never
+    /// held.
+    Teardown,
+    /// Runs inside a render, which is itself gated.
+    Inline,
+}
+
+impl Site {
+    /// How this kind is held (ADR-0036): matched without a wildcard, so a
+    /// kind added does not compile until it states its rule.
+    #[must_use]
+    pub const fn held_as(self) -> HeldAs {
+        match self {
+            Self::Click
+            | Self::MouseDown
+            | Self::Drag
+            | Self::KeyDown
+            | Self::WindowKey
+            | Self::SecondaryClick
+            | Self::Hover
+            | Self::PointerMove
+            | Self::Wheel
+            | Self::FocusOnPress
+            | Self::PressFocuses
+            | Self::LongPress
+            | Self::Release
+            | Self::Touch
+            | Self::Ime
+            | Self::SpanClick
+            | Self::Dismiss
+            | Self::Reveal
+            | Self::Callback => HeldAs::Answer,
+            Self::Measured | Self::ScrollLayout | Self::ListLayout | Self::LaidOut => HeldAs::Observe,
+            Self::Timer | Self::Mail | Self::AfterLayout | Self::Effect | Self::Render | Self::Binding => HeldAs::Defer,
+            Self::Cleanup => HeldAs::Teardown,
+            Self::Derive => HeldAs::Inline,
+        }
+    }
+}
+
+/// Why user code is not run now (ADR-0036).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hold {
+    /// Its owner was disposed, or is not of this thread.
+    Gone,
+    /// Its owner is in a frozen (leaving) subtree.
+    Frozen,
+    /// Its owner sits under a control node whose structure commit has not
+    /// ended.
+    Pending,
+}
+
+/// The one predicate of the gate (ADR-0036): whether user code of kind
+/// `site` owned by `owner` is held now, and why. `None` for code with no
+/// owner (a stated choice: window-level code), and for the kinds whose
+/// rule runs them whatever (`Teardown`, `Inline`). When nothing is frozen
+/// or pending this is one runtime borrow: the owner's liveness.
+pub(crate) fn hold(site: Site, owner: Option<crate::reactive::OwnerId>) -> Option<Hold> {
+    let owner = owner?;
+    let rule = site.held_as();
+    if matches!(rule, HeldAs::Teardown | HeldAs::Inline) {
+        return None;
+    }
+    ruled(rule, crate::reactive::hold_of(owner, rule == HeldAs::Defer)?)
+}
+
+/// What `rule` makes of the owner's state `h` ([`hold`]): the one table,
+/// which the runtime's queued runs (an effect's, a render node's, each
+/// [`HeldAs::Defer`]) go through too.
+pub(crate) fn ruled(rule: HeldAs, h: Hold) -> Option<Hold> {
+    #[cfg(debug_assertions)]
+    ASKS.try_with(|a| a.set(a.get().saturating_add(1))).ok();
+    #[cfg(debug_assertions)]
+    if h != Hold::Gone && injected(GateFault::Gate) {
+        return None;
+    }
+    match (rule, h) {
+        (HeldAs::Teardown | HeldAs::Inline, _) | (HeldAs::Answer | HeldAs::Observe, Hold::Pending) => None,
+        (_, h) => Some(h),
+    }
+}
+
+/// A fault a test injects into the gate, to prove the tests that drive it
+/// see it (ADR-0036; debug builds only).
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GateFault {
+    /// The gate ignores `Frozen` and `Pending` (it still drops what is
+    /// gone): every kind of user code of a leaving row runs.
+    Gate,
+    /// A thaw releases its held work at once, in that thaw's order, and
+    /// forgets its owner (K4d r1): what a later freeze holds again runs.
+    ReleaseAtThaw,
+}
+
+crate::engine::engine_local! {
+    /// The fault injected into this thread's gate (tests; debug builds).
+    /// Fresh: read under the runtime's borrow (an effect's queued run asks
+    /// [`ruled`]), so its init touches no engine state; a fork, whose gate
+    /// the cold check compares, starts with none.
+    #[cfg(debug_assertions)]
+    [Fresh]
+    static FAULT: std::cell::Cell<Option<GateFault>> = const { std::cell::Cell::new(None) };
+    /// How many times the gate was asked about held work (an owner frozen,
+    /// pending or gone): what a queue's scan over its held entries costs
+    /// (failure class 13; tests, debug builds). Fresh, as [`FAULT`].
+    #[cfg(debug_assertions)]
+    [Fresh]
+    static ASKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times this thread's gate was asked about held work so far
+/// (tests; debug builds).
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+#[must_use]
+pub fn held_asks() -> u64 {
+    ASKS.try_with(std::cell::Cell::get).unwrap_or(0)
+}
+
+/// Inject `fault` into this thread's gate, or none (tests; debug builds).
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn inject(fault: Option<GateFault>) {
+    FAULT.with(|f| f.set(fault));
+}
+
+/// Whether `fault` is injected on this thread.
+#[cfg(debug_assertions)]
+pub(crate) fn injected(fault: GateFault) -> bool {
+    FAULT.try_with(std::cell::Cell::get).ok().flatten() == Some(fault)
+}
+
+/// A caller's closure kept by a handle (a scroll container's or a list's
+/// layout hook, a reveal, a members watcher, a layer's dismiss answer, an
+/// element's handler): its kind registered and its owner taken as it is
+/// registered ([`crate::component::handler_owner`]), so the gate asks that
+/// owner when it would run (ADR-0036). It runs in the window that runs it,
+/// as these are answered synchronously inside that window's own pass.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Kept {
+    site: Site,
+    owner: Option<crate::reactive::OwnerId>,
+}
+
+crate::engine::parts_whole!(Kept);
+
+impl Kept {
+    /// Kind `site`, owned by what runs now.
+    pub(crate) fn new(site: Site) -> Self {
+        Self::owned(site, crate::component::handler_owner())
+    }
+
+    /// Kind `site`, owned by `owner`.
+    pub(crate) fn owned(site: Site, owner: Option<crate::reactive::OwnerId>) -> Self {
+        stored_kind(site);
+        Self { site, owner }
+    }
+
+    /// Run `f` through the gate ([`call_out_of`]).
+    pub(crate) fn call<R>(self, f: impl FnOnce() -> R) -> Option<R> {
+        call_out_of(self.site, self.owner, f)
+    }
 }
 
 /// The one gate a caller's closure is reached through (ADR-0028, rule 5):
@@ -323,9 +508,17 @@ sites! {
 /// unwound run now. A site that must tell the two `None`s apart asks
 /// [`super::forking`].
 ///
-/// `_site` names the kind of user code `f` is ([`Site`]).
+/// `site` names the kind of user code `f` is ([`Site`]). Code reached here
+/// has no reactive owner (window-level code), a stated choice: it is never
+/// held. The engine's own callers state the owner ([`call_out_of`]).
 pub fn call_out<R>(site: Site, f: impl FnOnce() -> R) -> Option<R> {
-    if super::forking() {
+    call_out_of(site, None, f)
+}
+
+/// [`call_out`] for user code owned by `owner` (ADR-0036): the gate asks
+/// that owner as the code would run, and holds it ([`hold`]) instead.
+pub(crate) fn call_out_of<R>(site: Site, owner: Option<crate::reactive::OwnerId>, f: impl FnOnce() -> R) -> Option<R> {
+    if super::forking() || hold(site, owner).is_some() {
         return None;
     }
     reach(site, f)
@@ -656,20 +849,33 @@ pub fn stored_kinds() -> Vec<Site> {
 pub(crate) struct Stored<F> {
     site: Site,
     here: Here,
+    /// What owns it (ADR-0036): the gate asks it as it would run. `None`
+    /// for work the reactive runtime gates itself by its own node (an
+    /// effect, a cleanup) and for window-level work.
+    owner: Option<crate::reactive::OwnerId>,
     f: F,
 }
 
 crate::engine::parts_whole!(Stored<Box<dyn FnOnce()>>, Stored<()>);
 
 impl<F> Stored<F> {
-    /// `f`, of kind `site`, kept in the window current now.
-    pub(crate) fn new(site: Site, f: F) -> Self {
+    /// `f`, of kind `site`, kept in the window current now, owned by
+    /// `owner`, which the gate asks as it would run (ADR-0036).
+    pub(crate) fn owned(site: Site, owner: Option<crate::reactive::OwnerId>, f: F) -> Self {
         stored_kind(site);
         Self {
             site,
             here: Here::now(),
+            owner,
             f,
         }
+    }
+
+    /// [`Self::owned`] for work the reactive runtime runs and gates by its
+    /// own node ([`crate::reactive::hold_of`] in its run): an effect's
+    /// body, a cleanup.
+    pub(crate) fn by_runtime(site: Site, f: F) -> Self {
+        Self::owned(site, None, f)
     }
 
     /// Whether it was made in `window` (its close lets it go).
@@ -677,14 +883,33 @@ impl<F> Stored<F> {
         self.here.0.as_ref().is_some_and(|w| std::ptr::eq(w.as_ptr(), window))
     }
 
+    /// Whether the gate holds it now, and why ([`hold`]).
+    pub(crate) fn hold(&self) -> Option<Hold> {
+        hold(self.site, self.owner)
+    }
+
+    /// What owns it.
+    pub(crate) fn owner(&self) -> Option<crate::reactive::OwnerId> {
+        self.owner
+    }
+
+    /// Forget its owner (the K4d r1 release at thaw, injected: tests).
+    #[cfg(debug_assertions)]
+    pub(crate) fn forget_owner(&mut self) {
+        self.owner = None;
+    }
+
     /// Run it (`go` given the closure) in its window, as part of a turn:
     /// the turn under way, its window entered and the one before put back
     /// after, or, with none, a turn of its own of its window ([`turn`]).
     /// Inside a turn its panic goes to the arbiter and it answers `None`,
     /// as through the gate ([`reach`]). `None` too, without running it,
-    /// once its window has closed. Whether a fork runs it is the caller's
-    /// to say: [`Self::call`] asks.
+    /// once its window has closed, and while its owner is held ([`hold`]).
+    /// Whether a fork runs it is the caller's to say: [`Self::call`] asks.
     pub(crate) fn run<R>(&self, go: impl FnOnce(&F) -> R) -> Option<R> {
+        if hold(self.site, self.owner).is_some() {
+            return None;
+        }
         self.here.run(self.site, || go(&self.f))
     }
 
@@ -698,19 +923,38 @@ impl<F> Stored<F> {
     }
 
     /// [`Self::call`], for work that runs once (it is given the closure).
-    pub(crate) fn call_once<R>(self, go: impl FnOnce(F) -> R) -> Option<R> {
+    /// Held, it is handed back (`Err`), for its queue to keep in place.
+    pub(crate) fn call_once<R>(self, go: impl FnOnce(F) -> R) -> Result<Option<R>, Self> {
         if super::forking() {
-            return None;
+            return Ok(None);
         }
-        let Self { site, here, f } = self;
-        here.run(site, || go(f))
+        match hold(self.site, self.owner) {
+            None => {}
+            Some(Hold::Gone) => {
+                drop_kept(self);
+                return Ok(None);
+            }
+            Some(Hold::Frozen | Hold::Pending) => return Err(self),
+        }
+        let Self { site, here, f, .. } = self;
+        Ok(here.run(site, || go(f)))
     }
 
     /// [`Self::run`], for work that runs once.
     pub(crate) fn run_once<R>(self, go: impl FnOnce(F) -> R) -> Option<R> {
-        let Self { site, here, f } = self;
+        if hold(self.site, self.owner).is_some() {
+            drop_kept(self);
+            return None;
+        }
+        let Self { site, here, f, .. } = self;
         here.run(site, || go(f))
     }
+}
+
+/// Drop kept work whose owner is gone, under a catch: what it captured is
+/// user data, whose drop may panic.
+fn drop_kept<F>(work: Stored<F>) {
+    contained(move || drop(work));
 }
 
 /// One step of the engine's own state that writes more than one signal

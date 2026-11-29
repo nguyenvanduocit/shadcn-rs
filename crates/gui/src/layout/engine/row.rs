@@ -365,22 +365,114 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
     let definite = inputs
         .known_dimensions_are_definite
         .zip_map(known_dimensions, |d, k| d || k.is_none());
+    let mut inputs = LayoutInput {
+        known_dimensions: styled_known,
+        known_dimensions_are_definite: definite,
+        ..inputs
+    };
     let mut items = take_scratch();
-    let out = preliminary(
-        view,
-        LayoutInput {
-            known_dimensions: styled_known,
-            known_dimensions_are_definite: definite,
-            ..inputs
-        },
-        &mut items,
-    );
+    if styled_known.width.is_none() {
+        let reads = items_read_width(view);
+        let mut fallback = false;
+        let width = settled_width(inputs, reads, |probe| {
+            let out = preliminary(view, probe, &mut items);
+            items.clear();
+            fallback |= out.is_none();
+            out.unwrap_or(LayoutOutput::HIDDEN)
+        });
+        if fallback {
+            give_scratch(items);
+            return None;
+        }
+        if let Some(width) = width {
+            if run_mode == RunMode::ComputeSize && inputs.axis == RequestedAxis::Horizontal {
+                give_scratch(items);
+                return Some(LayoutOutput::from_outer_size(Size { width, height: 0.0 }));
+            }
+            inputs = at_width(inputs, width);
+        }
+    }
+    let out = preliminary(view, inputs, &mut items);
     give_scratch(items);
     let mut output = out?;
     if contain.suppresses_baseline() {
         output.baselines = Baselines::NONE;
     }
     Some(output)
+}
+
+/// Whether an item of the row reads the row's width: a percentage of it in
+/// its size, minimum, maximum, insets, margins, padding, border or flex basis.
+pub(super) fn items_read_width<S: NodeStyle, L: Measure>(view: &View<'_, S, L>) -> bool {
+    view.node.children.iter().any(|child| {
+        child.style.reads_parent().width
+            || FlexboxItemStyle::flex_basis(&child.style.view())
+                .into_raw()
+                .uses_percentage()
+    })
+}
+
+/// The width a single-line row whose width is not known takes, as Chrome
+/// sizes it, when that is not the width Taffy's algorithm gives it, or
+/// `None` (ADR-0027, "Bugs L2 fixes"). `lay` runs the row's algorithm for
+/// an input.
+///
+/// - It fits its content (CSS Sizing 3 §5.1, fit-content): wider than a
+///   definite space only up to its min-content. Taffy takes the sum of its
+///   items' flex bases there, so a hugging row in a column aligned to its
+///   start overflowed the column (`fill_in_hug_row`).
+/// - An item that reads the row's width (a percentage) is measured at the
+///   width the row ends with: Taffy measures its height before that width
+///   is settled (`percent_indefinite`).
+///
+/// The row is then laid out at that width as a known one. Both are probes
+/// of the row's own width (`RequestedAxis::Horizontal`), which its
+/// algorithm answers before laying out any item.
+pub(super) fn settled_width(
+    inputs: LayoutInput,
+    reads_width: bool,
+    mut lay: impl FnMut(LayoutInput) -> LayoutOutput,
+) -> Option<f32> {
+    let definite = match inputs.available_space.width {
+        AvailableSpace::Definite(space) => Some(space),
+        _ => None,
+    };
+    if definite.is_none() && !reads_width {
+        return None;
+    }
+    let mut width_in = |width: AvailableSpace| {
+        lay(LayoutInput {
+            run_mode: RunMode::ComputeSize,
+            axis: RequestedAxis::Horizontal,
+            available_space: Size {
+                width,
+                height: inputs.available_space.height,
+            },
+            ..inputs
+        })
+        .size
+        .width
+    };
+    let width = width_in(inputs.available_space.width);
+    match definite {
+        Some(space) if width > space => Some(space.max(width_in(AvailableSpace::MinContent))),
+        _ => reads_width.then_some(width),
+    }
+}
+
+/// `inputs` with the node's width known: `width`, definite.
+pub(super) fn at_width(inputs: LayoutInput, width: f32) -> LayoutInput {
+    LayoutInput {
+        known_dimensions: Size {
+            width: Some(width),
+            height: inputs.known_dimensions.height,
+        },
+        known_dimensions_are_definite: Size {
+            width: true,
+            height: inputs.known_dimensions_are_definite.height,
+        },
+        ..inputs
+    }
 }
 
 /// Taffy's `compute_constants`, the single-line row case.

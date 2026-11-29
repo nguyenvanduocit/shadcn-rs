@@ -70,12 +70,6 @@ const ENTRIES: &[Entry] = &[
         Guard,
         "a port's delivery under way, cleared as it returns or unwinds; borrows the port's flag",
     ),
-    e(
-        "crates/gui/src/port.rs",
-        "CancelOnDrop",
-        Plumbing,
-        "sets a spawned job's atomic cancel token, read by the job's own thread (other threads)",
-    ),
     // canvas
     e(
         "crates/gui/src/canvas/planner.rs",
@@ -180,6 +174,19 @@ const ENTRIES: &[Entry] = &[
         Guard,
         "puts the outer press claim back",
     ),
+    // layout
+    e(
+        "crates/gui/src/layout/binding.rs",
+        "Holding",
+        Guard,
+        "restores the dynamically scoped binding owner as one resolve returns or unwinds in the same world",
+    ),
+    e(
+        "crates/gui/src/layout/patch.rs",
+        "Homes",
+        Guard,
+        "borrows the parent's children for one patch and puts retained nodes back during unwind before the pass repairs the tree",
+    ),
     // list
     e(
         "crates/gui/src/list/virtual_list.rs",
@@ -190,9 +197,21 @@ const ENTRIES: &[Entry] = &[
     // mailbox.rs
     e(
         "crates/gui/src/mailbox.rs",
-        "Taken",
+        "Lent",
         Guard,
-        "puts the mailboxes a delivery took out back",
+        "gives the one mailbox drain a delivery lent out back to its place, or lets it go once its mailbox ended; stack-scoped, as it returns or unwinds",
+    ),
+    e(
+        "crates/gui/src/mailbox.rs",
+        "Delivering",
+        Guard,
+        "clears the delivery-under-way flag as the delivery returns or unwinds; stack-scoped",
+    ),
+    e(
+        "crates/gui/src/component.rs",
+        "Running",
+        Guard,
+        "clears the after-layout run's flag as `run_post` returns or unwinds; stack-scoped",
     ),
     // reactive
     e(
@@ -280,6 +299,7 @@ const ENTRIES: &[Entry] = &[
 
 /// Files that are test modules of their own, not read.
 const TEST_FILES: &[&str] = &[
+    "crates/gui/src/component/presence/k4d.rs",
     "crates/gui/src/engine/r14.rs",
     "crates/gui/src/engine/verify.rs",
     "crates/gui/src/engine/disposal_cost.rs",

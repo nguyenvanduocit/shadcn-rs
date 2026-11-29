@@ -310,23 +310,6 @@ impl Waiting {
     pub(crate) fn is_solo(&self) -> bool {
         self.solo.is_some_and(|(key, id)| claim(key, id, |_| ()).is_some())
     }
-
-    /// Wake `mark`'s node from now on (a hidden node's parent, which
-    /// builds the node again when what hid it changes).
-    pub(crate) fn repoint(&self, mark: &Mark) {
-        if let Some((key, id)) = self.solo {
-            claim(key, id, |c| c.mark = Rc::clone(mark));
-        }
-        if let Some(on) = &self.on {
-            on.list.try_with_mut(|l| {
-                if let Some(&at) = l.at.get(self.key)
-                    && let Some(w) = l.items.get_mut(at)
-                {
-                    w.mark = Rc::clone(mark);
-                }
-            });
-        }
-    }
 }
 
 impl crate::engine::Ending for Waiting {

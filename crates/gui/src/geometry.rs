@@ -224,6 +224,11 @@ impl fmt::Display for NodeId {
 /// its generation one higher, so a stale id never names the node now in
 /// its slot; a slot whose generation would overflow is retired, never
 /// reused (ADR-0026, "Generations").
+/// The slot after `len` slots made, while the domain holds one.
+pub(crate) fn fresh_slot(len: usize) -> Option<u32> {
+    u32::try_from(len).ok().filter(|&s| s < SLOTS)
+}
+
 #[derive(Debug)]
 pub(crate) struct Ids {
     domain: Domain,
@@ -262,8 +267,13 @@ impl Ids {
                 .unwrap_or(1);
             return NodeId::new(self.domain, slot, g);
         }
-        let slot = u32::try_from(self.generations.len()).unwrap_or(u32::MAX);
-        debug_assert!(slot < SLOTS, "a domain holds at most 2^30 slots");
+        let Some(slot) = fresh_slot(self.generations.len()) else {
+            // Every slot of the domain holds a live node: a slot taken
+            // again would name two nodes (its bits wrap to slot 0), so no
+            // build goes on, in release as in debug.
+            eprintln!("gui: every one of the 2^30 node id slots of a domain is live or retired");
+            std::process::abort();
+        };
         self.generations.push(1);
         NodeId::new(self.domain, slot, 1)
     }

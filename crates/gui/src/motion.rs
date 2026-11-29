@@ -183,6 +183,15 @@ impl MotionStyle {
     fn moves(&self) -> bool {
         self.transition != Properties::NONE || self.animation.is_some() || self.exit.is_some() || self.report.is_some()
     }
+
+    /// When its exit, started at `since`, ends (nanoseconds on the frame
+    /// clock); `None` with no exit, or an endless one (K4d, D041: what a
+    /// control node's leaving row waits for).
+    pub(crate) fn exit_end(&self, since: u64) -> Option<u64> {
+        let exit = self.exit.as_ref()?;
+        let (duration, _) = exit.timing(self);
+        exit.end(since, duration)
+    }
 }
 
 /// A height a keyframe sets.
@@ -995,6 +1004,12 @@ impl Motion {
         self.hold_loops = hold;
     }
 
+    /// Whether exits take time now: neither instant nor reduced (K4d, D041:
+    /// a control node's row leaves with its exit only then).
+    pub(crate) fn exits_play(&self) -> bool {
+        !self.reduced && !self.instant
+    }
+
     /// What changes for every node at once (reduced motion, instant, held
     /// loops) changed this many times: layout samples each node again when
     /// it differs from what it saw.
@@ -1007,14 +1022,35 @@ impl Motion {
         self.nodes.iter().map(|(id, s)| (*id, &s.path))
     }
 
-    /// Whether it keeps a state for node `id`, or `id` is leaving.
-    pub(crate) fn keeps(&self, id: NodeId) -> bool {
-        self.nodes.contains_key(&id) || self.leaving_since(id).is_some()
-    }
-
     /// Whether node `id` moves: it is sampled again next pass.
     pub(crate) fn busy(&self, id: NodeId) -> bool {
         self.nodes.get(&id).is_some_and(|s| s.busy) || self.leaving_since(id).is_some()
+    }
+
+    /// Node `id` went offstage (hidden, retained: ADR-0026, "As built
+    /// (K4e)"). As CSS has it for `display: none` (CSS Animations 1 §3:
+    /// display none terminates every running animation of the element and
+    /// its descendants, and showing it again starts them from the
+    /// beginning; CSS Transitions 1 §3: a running transition is cancelled
+    /// when the element stops being rendered), its transitions and
+    /// animations stop here, so it wakes nothing while hidden and, shown
+    /// again, its animations start afresh and nothing transitions in from
+    /// what it showed before. Its exit goes too (D046 §4): an exit belongs
+    /// to a laid-out node, and one removed while hidden has no pixels to
+    /// show it with, so it leaves at once (no frame runs, no ghost comes
+    /// back); shown again, it is sampled and its exit is taken up again.
+    /// What is not motion (its stage reports, its natural height) stays.
+    /// Starts no exit: hiding is not leaving.
+    pub(crate) fn hidden(&mut self, id: NodeId) {
+        if let Some(s) = self.nodes.get_mut(&id) {
+            *s = NodeState {
+                natural: s.natural,
+                report: s.report.take(),
+                told: s.told.take(),
+                path: std::mem::take(&mut s.path),
+                ..NodeState::default()
+            };
+        }
     }
 
     /// Node `id`, laid out, is `height` tall: its natural height when it
@@ -1029,11 +1065,13 @@ impl Motion {
     }
 
     /// The nodes `released` (each with where it was) left the tree this
-    /// pass (`present` says which paths it still holds): those with an
-    /// exit start leaving at [`Motion::finish`], the others are forgotten.
-    pub(crate) fn left(&mut self, released: &[(NodeId, NodePath)], present: &dyn Fn(&NodePath) -> bool) {
+    /// pass (`present` says which ids a node of the tree took again, as one
+    /// moved): those with an exit start leaving at [`Motion::finish`], the
+    /// others are forgotten. Asked by id, not by path: a node another
+    /// instance builds at the place is not the one that left.
+    pub(crate) fn left(&mut self, released: &[(NodeId, NodePath)], present: &dyn Fn(NodeId) -> bool) {
         for (id, path) in released {
-            if present(path) {
+            if present(*id) {
                 continue;
             }
             let leaving = self.leaving_since(*id).is_some();
@@ -1080,6 +1118,28 @@ impl Motion {
         self.leaving_of(id).map(|l| l.since)
     }
 
+    /// Node `id`, at `path`, with no state here: when it is the legacy exit
+    /// ghost's node built where a leaving node was (a new node, with a new
+    /// id: ADR-0026, "As built (K4e)"), it takes that node's state and its
+    /// place among the leaving. Valid by path because [`Self::splice`] lets
+    /// a leaving subtree go before layout once its slot holds a node again:
+    /// while one leaves, its path holds only its ghost. Legacy: goes with
+    /// `splice` at K8.
+    fn take_over(&mut self, id: NodeId, path: &NodePath) {
+        let Some(old) = self
+            .leaving
+            .iter_mut()
+            .flat_map(|l| l.ids.iter_mut())
+            .find(|(_, p)| p == path)
+            .map(|entry| std::mem::replace(&mut entry.0, id))
+        else {
+            return;
+        };
+        if let Some(state) = self.nodes.remove(&old) {
+            self.nodes.insert(id, state);
+        }
+    }
+
     /// The leaving subtree node `id` left with.
     fn leaving_of(&self, id: NodeId) -> Option<&Leaving> {
         self.leaving.iter().find(|l| l.ids.iter().any(|(i, _)| *i == id))
@@ -1091,6 +1151,9 @@ impl Motion {
     /// paint then applies as a transform rather than in the node's place
     /// (ADR-0016: animated values beside layout values).
     pub(crate) fn sample(&mut self, id: NodeId, path: &NodePath, style: &mut Style) -> Sampled {
+        if !self.leaving.is_empty() && !self.nodes.contains_key(&id) {
+            self.take_over(id, path);
+        }
         let moves = style.motion.as_deref().is_some_and(MotionStyle::moves);
         if !moves && (self.nodes.is_empty() || !self.nodes.contains_key(&id)) {
             return Sampled::default();
@@ -1740,11 +1803,8 @@ fn kids_mut(el: &mut Element) -> Option<&mut [Element]> {
 }
 
 fn child_mut(kids: &mut [Element], seg: PathSeg) -> Option<&mut Element> {
-    match seg {
-        PathSeg::Index(i) => kids.get_mut(i),
-        PathSeg::Key(k) => kids.iter_mut().find(|c| c.key() == Some(k)),
-        PathSeg::Component(..) => kids.iter_mut().find(|c| c.seg(0) == seg),
-    }
+    let at = index_of(kids, seg)?;
+    kids.get_mut(at)
 }
 
 /// The element in the slot at `path` in `root`, and its place among its siblings.
@@ -1783,25 +1843,35 @@ fn kids(el: &Element) -> Option<&[Element]> {
     }
 }
 
+/// Which of `kids` the path segment `seg` names: the one whose own segment
+/// it is ([`Element::seg`], the one rule paths are made by). An index is
+/// not where a child is now: an unkeyed node beside a range is named by
+/// its static place, which the range before it growing leaves as it was.
 fn index_of(kids: &[Element], seg: PathSeg) -> Option<usize> {
-    match seg {
-        PathSeg::Index(i) => (i < kids.len()).then_some(i),
-        PathSeg::Key(k) => kids.iter().position(|c| c.key() == Some(k)),
-        PathSeg::Component(..) => kids.iter().position(|c| c.seg(0) == seg),
+    if let PathSeg::Index(i) = seg
+        && kids.get(i).is_some_and(|c| c.seg(i) == seg)
+    {
+        return Some(i);
     }
+    kids.iter().enumerate().position(|(j, c)| c.seg(j) == seg)
 }
 
 /// Put `slot` back among `kids` at `seg`; false when something holds that
 /// place now (the node came back).
 fn put_back(kids: &mut Vec<Element>, seg: PathSeg, index: usize, slot: &Element) -> bool {
+    // Named by what it is (a key, a component, a static place beside a
+    // range), not by where it stands: back where it stood, unless one
+    // named so is there again.
+    let named = !matches!(seg, PathSeg::Index(_)) || slot.seg(usize::MAX) == seg;
     match seg {
-        PathSeg::Key(_) | PathSeg::Component(..) => {
+        _ if named => {
             if kids.iter().enumerate().any(|(i, c)| c.seg(i) == seg) {
                 return false;
             }
             kids.insert(index.min(kids.len()), slot.clone());
             true
         }
+        PathSeg::Key(_) | PathSeg::Component(..) => false,
         PathSeg::Index(i) => match kids.get_mut(i) {
             // A layer shares its content's place: one that holds nothing
             // now is the place its leaving content goes back to.

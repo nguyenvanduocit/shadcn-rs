@@ -182,9 +182,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("primitives:listbox.rs: OptionsFn<V: Fn>", PURE),
     // K4g: closure types kept in a store a later turn reads (CLIP's lint
     // gaps). Each keeps a type listed above, for the reason given there.
-    ("gui:mailbox.rs: engine_local! static BOXES", "the drains (type Drain, above): the engine's own, the user's handler inside each is Stored"),
     ("gui:mailbox.rs: engine_local! static WAKE", "the window's wake (type Wake, above): rings the window, runs no user code"),
-    ("gui:layer.rs: engine_local! static ANSWERS", "the layers' dismiss handlers (type DismissHandler, above): run in the layer stack's dispatch, a turn of its window"),
     ("gui:list/virtual_list.rs: engine_local! static LISTS", "the lists' states, each with its active-row hook (State.active_from, below): asked in its window's layout"),
     ("gui:list/virtual_list.rs: State.active_from", "a Holder of the list's ActiveFrom (above): asked in its window's layout"),
     ("primitives:accordion.rs: Accordion.state", "the part's State in a signal; its options closure (State.options, above) is PURE"),

@@ -1795,9 +1795,9 @@ impl ListState {
     /// A caller's closure, reached only through the gate: a fork never runs
     /// it (ADR-0028, rule 5) and asks for no pass again.
     pub fn on_layout(&self, f: impl Fn(&ListLayout) -> bool + 'static) {
-        let hook: Hook = Rc::new(move |l: &ListLayout| {
-            crate::engine::call_out(crate::engine::Site::ListLayout, || f(l)).unwrap_or(false)
-        });
+        // Its owner, taken now, is asked as it would run (ADR-0036).
+        let kept = crate::engine::Kept::new(crate::engine::Site::ListLayout);
+        let hook: Hook = Rc::new(move |l: &ListLayout| kept.call(|| f(l)).unwrap_or(false));
         // What it held is dropped once the state is let go.
         let _was = self.write(|s| s.hook.replace(hook));
     }

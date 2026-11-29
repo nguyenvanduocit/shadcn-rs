@@ -7,6 +7,8 @@ use crate::placement::EDGE_MARGIN;
 use crate::prelude::*;
 use crate::styled::Styled;
 
+mod peer;
+
 fn frame(root: impl IntoElement) -> Frame {
     let mut ts = TextSystem::new();
     layout(
@@ -421,11 +423,12 @@ fn trackers_dropped_while_unwinding_leave_the_graph() {
     assert!(marks.with(Vec::is_empty), "a write marks no node");
 }
 
-/// A parent resolved again over children hidden by a source keeps the
-/// mark its hidden children's registrations wake, and their list: the
-/// same mark, the same buffer, each time.
+/// Children hidden by a source stay retained offstage, each keeping its
+/// own registration (K4e r3: nothing is handed to the parent): the parent
+/// resolved again resolves none of them, and the source shows them, the
+/// nodes they were.
 #[test]
-fn a_parent_keeps_the_mark_and_list_of_its_hidden_sources() {
+fn hidden_children_keep_their_own_sources_and_come_back() {
     let (tick, shown) = (
         crate::reactive::Signal::new(0.0_f32),
         crate::reactive::Signal::new(false),
@@ -442,39 +445,22 @@ fn a_parent_keeps_the_mark_and_list_of_its_hidden_sources() {
         .child(hidden("two"))
         .into_element();
     let mut tree = LayoutTree::new();
-    let kept = |tree: &mut LayoutTree, k: f32| {
-        tick.set(k);
-        let mut ts = TextSystem::new();
-        tree.layout(
-            &root,
-            400.0,
-            300.0,
-            &UiState::default(),
-            &mut Motion::default(),
-            &mut ts,
-        );
-        tree.extras.iter().flatten().find_map(|e| {
-            e.hidden_mark.as_ref().map(|m| {
-                (
-                    Rc::as_ptr(m).cast::<()>(),
-                    e.hidden_waits.as_ptr(),
-                    e.hidden_waits.len(),
-                )
-            })
-        })
-    };
-    let first = kept(&mut tree, 1.0);
-    assert!(
-        first.is_some_and(|(_, _, n)| n == 2),
-        "two registrations wake the parent: {first:?}"
-    );
+    let (mut motion, mut ts) = (Motion::default(), TextSystem::new());
+    lay(&mut tree, &root, &mut motion, &mut ts);
+    // The second mount of `shown` made its hub and woke the first to move
+    // in (value::source, `join`): that one resolve is the source's, once.
+    lay(&mut tree, &root, &mut motion, &mut ts);
+    let arena = tree.extras.len();
     for k in 2..6_u8 {
-        assert_eq!(
-            kept(&mut tree, f32::from(k)),
-            first,
-            "resolve {k}: the same mark and list"
-        );
+        tick.set(f32::from(k));
+        lay(&mut tree, &root, &mut motion, &mut ts);
+        assert_eq!(tree.visits().resolved, 1, "resolve {k}: the parent alone");
+        assert_eq!(tree.extras.len(), arena, "resolve {k}: nothing built");
     }
+    shown.set(true);
+    let f = lay(&mut tree, &root, &mut motion, &mut ts);
+    assert!(f.nodes.iter().any(|n| n.name == Some("one")) && f.nodes.iter().any(|n| n.name == Some("two")));
+    assert_eq!(tree.extras.len(), arena, "shown: nothing built");
 }
 
 /// Lay `root` out on `tree`, live; the widths of the nodes named `names`.
@@ -2491,4 +2477,907 @@ fn an_id_slot_at_its_last_generation_is_retired() {
     let next = ids.mint();
     assert_ne!(next.slot(), last.slot(), "never reused");
     assert_eq!(ids.held(), 1);
+}
+
+/// K4e r1: past the 2^30 slots of a domain no slot is made (a slot's bits
+/// would wrap to name slot 0's node): the allocator stops the process, in
+/// release as in debug.
+#[test]
+fn no_slot_is_made_past_the_domains_last() {
+    use crate::geometry::fresh_slot;
+    assert_eq!(fresh_slot(0), Some(0));
+    assert_eq!(fresh_slot((1 << 30) - 1), Some((1 << 30) - 1));
+    assert_eq!(fresh_slot(1 << 30), None, "slot 2^30 would alias slot 0");
+    assert_eq!(fresh_slot(usize::MAX), None);
+}
+
+// K4e r1 (reviews, Codex and Opus): an id is taken again only by a node
+// that stands for the one it named, by the one correspondence rule
+// (`Evidence::stands_for`); what decides its freeing is its own holder.
+
+/// One pass of `tree`: the id of the node named "x", if shown.
+fn x_id(t: &mut LayoutTree, m: &mut Motion, ts: &mut TextSystem, el: Element) -> Option<NodeId> {
+    t.layout(&el, 200.0, 100.0, &UiState::default(), m, ts)
+        .nodes
+        .iter()
+        .find(|n| n.name == Some("x"))
+        .map(|n| n.id)
+}
+
+fn display_if(on: bool) -> Display {
+    if on { Display::Block } else { Display::None }
+}
+
+/// `el` as the root of instance `scope`'s output (`component::marked`).
+fn made_by(scope: crate::reactive::Scope, mut el: Element) -> Element {
+    if let Some(c) = el.common_mut() {
+        c.handlers.instance = Some(scope.id().owner_id());
+    }
+    el
+}
+
+fn tree3() -> (LayoutTree, Motion, TextSystem) {
+    (LayoutTree::new(), Motion::default(), TextSystem::new())
+}
+
+/// Codex 1: a text built at the key a hidden div parked is another node.
+#[test]
+fn a_replacement_at_a_parked_key_takes_a_new_id() {
+    let (mut t, mut m, mut ts) = tree3();
+    let el = |on| {
+        div()
+            .child(div().key(99).display(display_if(on)).named("x"))
+            .into_element()
+    };
+    let first = x_id(&mut t, &mut m, &mut ts, el(true)).expect("shown");
+    x_id(&mut t, &mut m, &mut ts, el(false));
+    assert!(t.holds_id(first), "parked while hidden");
+    let other = x_id(
+        &mut t,
+        &mut m,
+        &mut ts,
+        div().child(text("replacement").key(99).named("x")).into_element(),
+    );
+    assert_ne!(other, Some(first));
+    assert!(!t.holds_id(first), "the hidden one went with it");
+}
+
+/// Codex 1: an accessibility action naming the hidden div that went does
+/// not reach the text built at its key.
+#[test]
+fn a_stale_access_action_reaches_no_replacement_of_a_parked_node() {
+    let (mut t, mut m, mut ts) = tree3();
+    let el = |on| {
+        div()
+            .child(div().key(99).size(20.0).display(display_if(on)).named("x"))
+            .into_element()
+    };
+    let first = x_id(&mut t, &mut m, &mut ts, el(true)).expect("shown");
+    x_id(&mut t, &mut m, &mut ts, el(false));
+    x_id(
+        &mut t,
+        &mut m,
+        &mut ts,
+        div().child(text("replacement").key(99).named("x")).into_element(),
+    );
+    assert_eq!(crate::access::target(t.frame(), crate::access::id_of(first)), None);
+}
+
+/// Codex 1, Opus I1: another instance's node built where one hid (a
+/// child, a window root) is another node.
+#[test]
+fn another_instance_where_one_hid_is_another_node() {
+    let (a, b) = (crate::reactive::Scope::new(), crate::reactive::Scope::new());
+    // A hidden child.
+    let (mut t, mut m, mut ts) = tree3();
+    let child = |s, on| {
+        div()
+            .child(made_by(
+                s,
+                div()
+                    .key(99)
+                    .size(10.0)
+                    .display(display_if(on))
+                    .named("x")
+                    .into_element(),
+            ))
+            .into_element()
+    };
+    let first = x_id(&mut t, &mut m, &mut ts, child(a, true)).expect("shown");
+    x_id(&mut t, &mut m, &mut ts, child(a, false));
+    assert_ne!(x_id(&mut t, &mut m, &mut ts, child(b, true)), Some(first), "a child");
+    assert!(!t.holds_id(first));
+    // A hidden root.
+    let (mut t, mut m, mut ts) = tree3();
+    let root = |s, on| made_by(s, div().size(10.0).display(display_if(on)).named("x").into_element());
+    let first = x_id(&mut t, &mut m, &mut ts, root(a, true)).expect("shown");
+    x_id(&mut t, &mut m, &mut ts, root(a, false));
+    assert_ne!(x_id(&mut t, &mut m, &mut ts, root(b, true)), Some(first), "a root");
+    assert!(!t.holds_id(first));
+}
+
+/// Opus I1: a scroller hidden and replaced by another instance's at its
+/// key gives the new one none of its offset.
+#[test]
+fn a_hidden_scrollers_offset_does_not_reach_its_replacement() {
+    let (a, b) = (crate::reactive::Scope::new(), crate::reactive::Scope::new());
+    let (mut t, mut m, mut ts) = tree3();
+    let list = |s, on| {
+        let l = div()
+            .key(99)
+            .named("x")
+            .height(50.0)
+            .overflow_y(Overflow::Scroll)
+            .display(display_if(on))
+            .child(div().named("row").height(400.0));
+        div().child(made_by(s, l.into_element())).into_element()
+    };
+    let mut state = UiState::default();
+    let f = t.layout(&list(a, true), 200.0, 100.0, &state, &mut m, &mut ts);
+    let first = find(f, "x").id;
+    state.set_scroll(first, units2((0.0, 30.0)));
+    let f = t.layout(&list(a, true), 200.0, 100.0, &state, &mut m, &mut ts);
+    assert_eq!(find(f, "row").bounds.y, -30.0, "A scrolled");
+    t.layout(&list(a, false), 200.0, 100.0, &state, &mut m, &mut ts);
+    let f = t.layout(&list(b, true), 200.0, 100.0, &state, &mut m, &mut ts);
+    assert_ne!(find(f, "x").id, first);
+    assert_eq!(find(f, "row").bounds.y, 0.0, "B's row at its top");
+}
+
+/// Codex 2: after a pass that panicked, the text built at the key of the
+/// div whose binding panicked is another node.
+#[test]
+fn a_replacement_after_a_panic_takes_a_new_id() {
+    on_its_own_thread(|| {
+        let (mut t, mut m, mut ts) = tree3();
+        let el = |boom: bool| {
+            div()
+                .child(div().key(99).named("x").width(move || {
+                    if boom {
+                        std::panic::panic_any("binding");
+                    }
+                    3.0
+                }))
+                .into_element()
+        };
+        let first = x_id(&mut t, &mut m, &mut ts, el(false)).expect("shown");
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            x_id(&mut t, &mut m, &mut ts, el(true));
+        }));
+        assert!(unwound.is_err());
+        let other = x_id(
+            &mut t,
+            &mut m,
+            &mut ts,
+            div().child(text("replacement").key(99).named("x")).into_element(),
+        );
+        assert_ne!(other, Some(first));
+        assert!(!t.holds_id(first));
+    });
+}
+
+/// Opus P1: a hidden subtree keeps its ids through a pass that panicked
+/// and the retry.
+#[test]
+fn a_hidden_subtree_keeps_its_ids_through_a_panic() {
+    on_its_own_thread(|| {
+        let boom = crate::reactive::Signal::new(false);
+        let (mut t, mut m, mut ts) = tree3();
+        let el = |on: bool| {
+            div()
+                .child(div().named("b").height(10.0).width(move || {
+                    if boom.get() {
+                        std::panic::panic_any("binding");
+                    }
+                    10.0
+                }))
+                .child(
+                    div()
+                        .named("h")
+                        .display(display_if(on))
+                        .child(div().named("x").size(4.0).child(div().named("y").size(2.0))),
+                )
+                .into_element()
+        };
+        let f = lay(&mut t, &el(true), &mut m, &mut ts);
+        let before = ids_named(f, ["h", "x", "y"]);
+        lay(&mut t, &el(false), &mut m, &mut ts);
+        boom.set(true);
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            lay(&mut t, &el(false), &mut m, &mut ts);
+        }));
+        assert!(unwound.is_err());
+        boom.set(false);
+        lay(&mut t, &el(false), &mut m, &mut ts);
+        assert!(before.iter().all(|&id| t.holds_id(id)), "held while hidden");
+        assert_eq!(
+            ids_named(lay(&mut t, &el(true), &mut m, &mut ts), ["h", "x", "y"]),
+            before
+        );
+    });
+}
+
+/// Codex 3: an animated node replaced (no exit) lets its id go, and a node
+/// built there later does not take it back.
+#[test]
+fn an_animated_node_replaced_lets_its_id_go() {
+    let (mut t, mut m, mut ts) = tree3();
+    let el = || {
+        div()
+            .child(div().animation(Animation::pulse()).key(99).named("x"))
+            .into_element()
+    };
+    let first = x_id(&mut t, &mut m, &mut ts, el()).expect("shown");
+    x_id(
+        &mut t,
+        &mut m,
+        &mut ts,
+        div().child(text("replacement").key(99).named("x")).into_element(),
+    );
+    assert!(!t.holds_id(first), "the replaced div without an exit is let go");
+    assert_ne!(
+        x_id(&mut t, &mut m, &mut ts, el()),
+        Some(first),
+        "and its id never comes back"
+    );
+}
+
+/// Codex 4: hiding a parent keeps the ids a child of it had parked.
+#[test]
+fn hiding_a_parent_keeps_what_its_hidden_child_parked() {
+    let (mut t, mut m, mut ts) = tree3();
+    let el = |a, b| {
+        div()
+            .child(
+                div()
+                    .display(display_if(a))
+                    .child(div().display(display_if(b)).named("x")),
+            )
+            .into_element()
+    };
+    let first = x_id(&mut t, &mut m, &mut ts, el(true, true)).expect("shown");
+    x_id(&mut t, &mut m, &mut ts, el(true, false));
+    assert!(t.holds_id(first));
+    x_id(&mut t, &mut m, &mut ts, el(false, false));
+    assert!(t.holds_id(first), "held with its parent");
+    assert_eq!(x_id(&mut t, &mut m, &mut ts, el(true, true)), Some(first));
+}
+
+/// Codex 4, the control: a hidden child whose parent went lets its id go.
+#[test]
+fn a_hidden_child_whose_parent_went_lets_its_id_go() {
+    let (mut t, mut m, mut ts) = tree3();
+    let el = |on| {
+        div()
+            .child(div().child(div().display(display_if(on)).named("x")))
+            .into_element()
+    };
+    let first = x_id(&mut t, &mut m, &mut ts, el(true)).expect("shown");
+    x_id(&mut t, &mut m, &mut ts, el(false));
+    x_id(&mut t, &mut m, &mut ts, div().into_element());
+    assert!(!t.holds_id(first));
+    // And one whose hidden parent went, nested.
+    let (mut t, mut m, mut ts) = tree3();
+    let el = |a, b| {
+        div()
+            .child(
+                div()
+                    .display(display_if(a))
+                    .child(div().display(display_if(b)).named("x")),
+            )
+            .into_element()
+    };
+    let first = x_id(&mut t, &mut m, &mut ts, el(true, true)).expect("shown");
+    x_id(&mut t, &mut m, &mut ts, el(true, false));
+    x_id(&mut t, &mut m, &mut ts, el(false, false));
+    x_id(&mut t, &mut m, &mut ts, div().into_element());
+    assert!(!t.holds_id(first), "nested");
+}
+
+/// Codex 5: the window's root and a layer's root keep their ids hidden.
+#[test]
+fn a_root_hidden_and_shown_keeps_its_id() {
+    let (mut t, mut m, mut ts) = tree3();
+    let el = |on| div().display(display_if(on)).named("x").into_element();
+    let first = x_id(&mut t, &mut m, &mut ts, el(true)).expect("shown");
+    x_id(&mut t, &mut m, &mut ts, el(false));
+    x_id(&mut t, &mut m, &mut ts, el(false));
+    assert_eq!(x_id(&mut t, &mut m, &mut ts, el(true)), Some(first), "the window's");
+    let (mut t, mut m, mut ts) = tree3();
+    let el = |on| {
+        div()
+            .child(deferred(
+                crate::element::Positioning::At { x: 0.0, y: 0.0 },
+                div().named("x").size(5.0).display(display_if(on)),
+            ))
+            .into_element()
+    };
+    let first = x_id(&mut t, &mut m, &mut ts, el(true)).expect("shown");
+    x_id(&mut t, &mut m, &mut ts, el(false));
+    x_id(&mut t, &mut m, &mut ts, el(false));
+    assert_eq!(x_id(&mut t, &mut m, &mut ts, el(true)), Some(first), "a layer's");
+    // A layer no longer declared lets its hidden root's id go.
+    x_id(&mut t, &mut m, &mut ts, el(false));
+    x_id(&mut t, &mut m, &mut ts, div().into_element());
+    assert!(!t.holds_id(first), "gone with its layer");
+}
+
+/// Codex 1 (components): another component at the key of one whose
+/// output hid is another node.
+#[test]
+fn another_component_where_ones_output_hid_is_another_node() {
+    let stage = crate::reactive::Signal::new(0);
+    let root = crate::reactive::Scope::detached().run(|| {
+        crate::component::Root::new(move || {
+            let c = if stage.get() < 2 {
+                crate::component::component((), move |_| {
+                    move || {
+                        div()
+                            .named("x")
+                            .size(4.0)
+                            .display(display_if(stage.get() == 0))
+                            .into_element()
+                    }
+                })
+            } else {
+                crate::component::component((), |_| || div().named("x").size(4.0).into_element())
+            };
+            div().child(c.key(99_u64)).into_element()
+        })
+    });
+    let (mut t, mut m, mut ts) = tree3();
+    let first = x_id(&mut t, &mut m, &mut ts, root.resolve()).expect("shown");
+    stage.set(1);
+    assert_eq!(x_id(&mut t, &mut m, &mut ts, root.resolve()), None);
+    stage.set(2);
+    assert_ne!(x_id(&mut t, &mut m, &mut ts, root.resolve()), Some(first));
+}
+
+/// One pass of `t` judged by referee `r` (D039): its verdict.
+#[cfg(debug_assertions)]
+fn judged(
+    r: &mut super::referee::Referee,
+    t: &mut LayoutTree,
+    m: &mut Motion,
+    ts: &mut TextSystem,
+    el: &Element,
+) -> Result<(), String> {
+    let f = t.layout(el, 200.0, 100.0, &UiState::default(), m, ts);
+    r.check(el, f)
+}
+
+/// Codex PLAUSIBLE, Opus P2: the identity referee sees an identity the
+/// live tree gave wrongly. With the live tree's correspondence check
+/// skipped (a test's fault), a text built at a hidden div's key takes the
+/// div's id; the referee, from the declarations alone, refutes it.
+#[cfg(debug_assertions)]
+#[test]
+fn the_referee_sees_an_id_given_to_a_node_that_does_not_stand_for_it() {
+    let el = |on| {
+        div()
+            .child(div().key(99).size(4.0).display(display_if(on)).named("x"))
+            .into_element()
+    };
+    let replaced = div().child(text("replacement").key(99).named("x")).into_element();
+    for faulty in [true, false] {
+        let (mut t, mut m, mut ts) = tree3();
+        let mut r = super::referee::Referee::default();
+        judged(&mut r, &mut t, &mut m, &mut ts, &el(true)).expect("shown");
+        judged(&mut r, &mut t, &mut m, &mut ts, &el(false)).expect("hidden");
+        t.faults.skip_correspondence = faulty;
+        let verdict = judged(&mut r, &mut t, &mut m, &mut ts, &replaced);
+        assert_eq!(verdict.is_err(), faulty, "faulty {faulty}: {verdict:?}");
+    }
+}
+
+// K4e r2 (reviews, Codex and Opus): identity is inherited down the tree. A
+// node takes a waiting id only when, besides standing for the node that
+// held it, its parent is that node's parent (the same id; a layer's root,
+// the same declaring node).
+
+/// The ids of the nodes named `names` in `f`, `None` for one not shown.
+fn named_ids<const N: usize>(f: &Frame, names: [&str; N]) -> [Option<NodeId>; N] {
+    names.map(|n| f.nodes.iter().find(|x| x.name == Some(n)).map(|x| x.id))
+}
+
+/// Declared keys followed between two frames, apart from any id map: each
+/// node named in both keeps its id, and no two named nodes share one.
+fn follows(before: &[Option<NodeId>], after: &[Option<NodeId>]) {
+    for (k, (b, a)) in before.iter().zip(after).enumerate() {
+        if b.is_some() && a.is_some() {
+            assert_eq!(a, b, "named node {k} keeps its id");
+        }
+    }
+    let shown: Vec<NodeId> = after.iter().flatten().copied().collect();
+    let distinct: std::collections::HashSet<NodeId> = shown.iter().copied().collect();
+    assert_eq!(distinct.len(), shown.len(), "no two named nodes share an id: {after:?}");
+}
+
+/// A component's output at key 99 of a div: `which` picks one of two
+/// components, each rendering `out(stage)`.
+fn keyed_component(
+    stage: crate::reactive::Signal<u32>,
+    out: impl Fn(u32) -> Element + Copy + 'static,
+) -> crate::component::Root {
+    crate::reactive::Scope::detached().run(|| {
+        crate::component::Root::new(move || {
+            let c = if stage.get() < 2 {
+                crate::component::component((), move |_| move || out(stage.get()))
+            } else {
+                crate::component::component((), move |_| move || out(stage.get()))
+            };
+            div().child(c.key(99_u64)).into_element()
+        })
+    })
+}
+
+/// Codex (kept) `parked_child_of_replaced_component`, Opus I1a and the
+/// nested variant: a child (and a grandchild) the old instance hid takes
+/// no id below the new instance's root, and an access action naming it
+/// reaches nothing.
+#[test]
+fn a_new_instances_children_take_none_of_what_its_predecessor_hid() {
+    let stage = crate::reactive::Signal::new(0_u32);
+    let root = keyed_component(stage, |s| {
+        div()
+            .named("parent")
+            .child(div().key(7).size(5.0).named("x").display(display_if(s != 1)))
+            .child(
+                div()
+                    .key(8)
+                    .size(5.0)
+                    .child(div().key(9).size(3.0).named("y").display(display_if(s != 1))),
+            )
+            .into_element()
+    });
+    let (mut t, mut m, mut ts) = tree3();
+    let [parent, x, y] = named_ids(lay(&mut t, &root.resolve(), &mut m, &mut ts), ["parent", "x", "y"]);
+    let (x, y) = (x.expect("x"), y.expect("y"));
+    stage.set(1);
+    lay(&mut t, &root.resolve(), &mut m, &mut ts);
+    assert!(t.holds_id(x) && t.holds_id(y), "parked while hidden");
+    stage.set(2);
+    let [parent2, x2, y2] = named_ids(lay(&mut t, &root.resolve(), &mut m, &mut ts), ["parent", "x", "y"]);
+    assert_ne!(parent2, parent, "the new instance's root is new");
+    assert!(x2.is_some() && y2.is_some(), "the new instance shows its own");
+    assert_ne!(x2, Some(x), "a child");
+    assert_ne!(y2, Some(y), "a grandchild");
+    assert_eq!(crate::access::target(t.frame(), crate::access::id_of(x)), None);
+    assert_eq!(crate::access::target(t.frame(), crate::access::id_of(y)), None);
+    assert!(!t.holds_id(x) && !t.holds_id(y), "let go with the old instance");
+}
+
+/// Fresh Codex `replaced_owner`: a component replaced at its key gives
+/// its text's id to the new one's text in no mode: hidden just before
+/// (0), in a layer (1), or shown (2, the control).
+#[test]
+fn a_replaced_components_descendants_take_new_ids() {
+    for mode in 0..3_u32 {
+        let stage = crate::reactive::Signal::new(0_u32);
+        let content = move |s: u32| {
+            let x = text("x").named("x").display(display_if(s != 1));
+            if mode == 1 {
+                div()
+                    .child(deferred(crate::element::Positioning::At { x: 0.0, y: 0.0 }, x))
+                    .into_element()
+            } else {
+                div().child(x).into_element()
+            }
+        };
+        let root = keyed_component(stage, content);
+        let (mut t, mut m, mut ts) = tree3();
+        let first = x_id(&mut t, &mut m, &mut ts, root.resolve()).expect("shown");
+        if mode == 0 {
+            stage.set(1);
+            x_id(&mut t, &mut m, &mut ts, root.resolve());
+        }
+        stage.set(2);
+        let after = x_id(&mut t, &mut m, &mut ts, root.resolve());
+        assert!(after.is_some(), "mode {mode}: shown");
+        assert_ne!(after, Some(first), "mode {mode}");
+    }
+}
+
+/// Opus I1c: a scroller below a component's root, hidden, then the
+/// component replaced at its key: the new scroller has another id and
+/// none of the offset.
+#[test]
+fn a_hidden_scroller_below_a_replaced_root_gives_none_of_its_offset() {
+    let stage = crate::reactive::Signal::new(0_u32);
+    let root = keyed_component(stage, |s| {
+        div()
+            .child(
+                div()
+                    .key(7)
+                    .named("x")
+                    .height(50.0)
+                    .overflow_y(Overflow::Scroll)
+                    .display(display_if(s != 1))
+                    .child(div().named("row").height(400.0)),
+            )
+            .into_element()
+    });
+    let (mut t, mut m, mut ts) = tree3();
+    let mut state = UiState::default();
+    let f = t.layout(&root.resolve(), 200.0, 100.0, &state, &mut m, &mut ts);
+    let first = find(f, "x").id;
+    state.set_scroll(first, units2((0.0, 30.0)));
+    let f = t.layout(&root.resolve(), 200.0, 100.0, &state, &mut m, &mut ts);
+    assert_eq!(find(f, "row").bounds.y, -30.0, "A scrolled");
+    stage.set(1);
+    t.layout(&root.resolve(), 200.0, 100.0, &state, &mut m, &mut ts);
+    stage.set(2);
+    let f = t.layout(&root.resolve(), 200.0, 100.0, &state, &mut m, &mut ts);
+    assert_ne!(find(f, "x").id, first);
+    assert_eq!(find(f, "row").bounds.y, 0.0, "B's row at its top");
+}
+
+/// Fresh Codex 1 `reorder_keyed_layers`: keyed layers reordered keep
+/// their ids, each its own.
+#[test]
+fn keyed_layers_keep_their_ids_as_they_reorder() {
+    let (mut t, mut m, mut ts) = tree3();
+    let el = |flip: bool| {
+        let at = crate::element::Positioning::At { x: 0.0, y: 0.0 };
+        let a = deferred(at, text("a").key(1).named("a"));
+        let b = deferred(at, text("b").key(2).named("b"));
+        if flip {
+            div().child(b).child(a)
+        } else {
+            div().child(a).child(b)
+        }
+        .into_element()
+    };
+    let before = named_ids(lay(&mut t, &el(false), &mut m, &mut ts), ["a", "b"]);
+    let after = named_ids(lay(&mut t, &el(true), &mut m, &mut ts), ["a", "b"]);
+    follows(&before, &after);
+}
+
+/// Fresh Codex 1 `cold_keyed_layers`: with the cold check on, a frame that
+/// swapped two keyed layers' ids does not pass: the ids follow the keys.
+#[test]
+fn keyed_layers_reordered_pass_the_cold_check_with_their_own_ids() {
+    let flip = crate::reactive::Signal::new(false);
+    let mut s = crate::Scenario::measuring(
+        move || {
+            let a = deferred(
+                crate::element::Positioning::At { x: 0.0, y: 0.0 },
+                text("a").key(1).named("a"),
+            );
+            let b = deferred(
+                crate::element::Positioning::At { x: 20.0, y: 0.0 },
+                text("b").key(2).named("b"),
+            );
+            if flip.get() {
+                div().child(b).child(a)
+            } else {
+                div().child(a).child(b)
+            }
+            .into_element()
+        },
+        200,
+        100,
+        1.0,
+    )
+    .expect("a scenario");
+    s.check_cold(true);
+    s.frame("before").expect("a frame");
+    let before = named_ids(s.last(), ["a", "b"]);
+    flip.set(true);
+    s.frame("after").expect("a frame");
+    follows(&before, &named_ids(s.last(), ["a", "b"]));
+}
+
+/// Fresh Codex 3 `show_ancestor_while_inner_stays_hidden`: an ancestor
+/// shown while a node below it stays hidden keeps that node's subtree.
+#[test]
+fn showing_an_ancestor_while_its_child_stays_hidden_keeps_the_childs_subtree() {
+    let (mut t, mut m, mut ts) = tree3();
+    let el = |a, b| {
+        div()
+            .child(
+                div()
+                    .display(display_if(a))
+                    .child(div().display(display_if(b)).child(text("x").named("x"))),
+            )
+            .into_element()
+    };
+    let first = x_id(&mut t, &mut m, &mut ts, el(true, true)).expect("shown");
+    x_id(&mut t, &mut m, &mut ts, el(false, false));
+    x_id(&mut t, &mut m, &mut ts, el(true, false));
+    assert!(t.holds_id(first), "held below the hidden child");
+    assert_eq!(x_id(&mut t, &mut m, &mut ts, el(true, true)), Some(first));
+}
+
+/// Fresh Codex 3 `panic_retry_hidden_ancestor`: after a pass that
+/// panicked, the retry hiding the ancestor keeps its subtree's ids.
+#[test]
+fn a_retry_with_an_ancestor_hidden_keeps_its_subtree() {
+    on_its_own_thread(|| {
+        let (mut t, mut m, mut ts) = tree3();
+        let el = |on: bool, boom: bool| {
+            div()
+                .child(
+                    div()
+                        .display(display_if(on))
+                        .width(move || {
+                            if boom {
+                                std::panic::panic_any("binding");
+                            }
+                            4.0
+                        })
+                        .child(text("x").named("x")),
+                )
+                .into_element()
+        };
+        let first = x_id(&mut t, &mut m, &mut ts, el(true, false)).expect("shown");
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            x_id(&mut t, &mut m, &mut ts, el(true, true));
+        }));
+        assert!(unwound.is_err());
+        x_id(&mut t, &mut m, &mut ts, el(false, false));
+        assert_eq!(x_id(&mut t, &mut m, &mut ts, el(true, false)), Some(first));
+    });
+}
+
+/// Fresh Codex 4 `layer_in_hidden_ancestor`, kept Codex 5
+/// `layer_under_temporarily_hidden_anchor`: a layer declared below a node
+/// hidden and shown again (an ancestor of its declaring node, or that
+/// node itself) keeps its id; one no longer declared lets it go.
+#[test]
+fn a_layer_declared_below_a_hidden_node_keeps_its_id() {
+    let at = crate::element::Positioning::At { x: 0.0, y: 0.0 };
+    // Its declaring node's ancestor hidden.
+    let (mut t, mut m, mut ts) = tree3();
+    let el = |on| {
+        div()
+            .child(
+                div()
+                    .display(display_if(on))
+                    .child(div().child(deferred(at, text("x").named("x")))),
+            )
+            .into_element()
+    };
+    let first = x_id(&mut t, &mut m, &mut ts, el(true)).expect("shown");
+    assert_eq!(x_id(&mut t, &mut m, &mut ts, el(false)), None);
+    assert!(t.holds_id(first), "held with its declaration");
+    assert_eq!(x_id(&mut t, &mut m, &mut ts, el(true)), Some(first), "an ancestor");
+    // Its declaring node hidden.
+    let (mut t, mut m, mut ts) = tree3();
+    let layer = deferred(at, div().size(4.0).named("x")).into_element();
+    let el = |on| {
+        div()
+            .child(div().display(display_if(on)).child(layer.clone()))
+            .into_element()
+    };
+    let first = x_id(&mut t, &mut m, &mut ts, el(true)).expect("shown");
+    assert_eq!(x_id(&mut t, &mut m, &mut ts, el(false)), None);
+    assert_eq!(
+        x_id(&mut t, &mut m, &mut ts, el(true)),
+        Some(first),
+        "its declaring node"
+    );
+    // The hidden declaration gone: the layer's id goes with it.
+    x_id(&mut t, &mut m, &mut ts, el(false));
+    x_id(&mut t, &mut m, &mut ts, div().into_element());
+    assert!(!t.holds_id(first), "gone with its declaration");
+}
+
+/// K4e r3, broken variant (b): the identity referee sees a layer take the
+/// id of one of its declaring node's in-flow children. With held layers
+/// matched among the node's children too (a test's fault, D039's alias), a
+/// child hidden, then wrapped in a layer, takes the in-flow node's id when
+/// shown; the referee, from the declarations alone, refutes it.
+#[cfg(debug_assertions)]
+#[test]
+fn the_referee_sees_a_layer_take_an_in_flow_childs_id() {
+    let at = crate::element::Positioning::At { x: 0.0, y: 0.0 };
+    let el = |layer: bool, hide: bool| {
+        let x = text("x").named("x").display(display_if(!hide));
+        let kid = if layer {
+            deferred(at, x).into_element()
+        } else {
+            x.into_element()
+        };
+        div().child(div().child(kid)).into_element()
+    };
+    for faulty in [true, false] {
+        let (mut t, mut m, mut ts) = tree3();
+        let mut r = super::referee::Referee::default();
+        t.faults.merge_layer_lists = faulty;
+        judged(&mut r, &mut t, &mut m, &mut ts, &el(false, false)).expect("in flow");
+        let first = find(t.frame(), "x").id;
+        judged(&mut r, &mut t, &mut m, &mut ts, &el(false, true)).expect("hidden");
+        judged(&mut r, &mut t, &mut m, &mut ts, &el(true, true)).expect("wrapped, hidden");
+        let verdict = judged(&mut r, &mut t, &mut m, &mut ts, &el(true, false));
+        let took = t.frame().nodes.iter().find(|n| n.name == Some("x")).map(|n| n.id);
+        assert_eq!(took == Some(first), faulty, "the fault takes it, the rule does not");
+        assert_eq!(verdict.is_err(), faulty, "faulty {faulty}: {verdict:?}");
+    }
+}
+
+/// K4e r3, broken variant (d): with an offstage child released instead of
+/// retained (a test's fault), a child hidden and shown again comes back a
+/// new node; the referee, declared all along, refutes it (A, kept).
+#[cfg(debug_assertions)]
+#[test]
+fn the_referee_sees_a_hidden_child_dropped() {
+    let el = |hide: bool| {
+        div()
+            .child(div().named("x").size(4.0).display(display_if(!hide)))
+            .into_element()
+    };
+    for faulty in [true, false] {
+        let (mut t, mut m, mut ts) = tree3();
+        let mut r = super::referee::Referee::default();
+        t.faults.drop_offstage = faulty;
+        judged(&mut r, &mut t, &mut m, &mut ts, &el(false)).expect("shown");
+        let first = find(t.frame(), "x").id;
+        judged(&mut r, &mut t, &mut m, &mut ts, &el(true)).expect("hidden");
+        let verdict = judged(&mut r, &mut t, &mut m, &mut ts, &el(false));
+        assert_eq!(
+            find(t.frame(), "x").id != first,
+            faulty,
+            "the fault drops it, the rule keeps it"
+        );
+        assert_eq!(verdict.is_err(), faulty, "faulty {faulty}: {verdict:?}");
+    }
+}
+
+/// K4e r4, broken variant (f): with the window root matched by what it
+/// stands for alone, its segment ignored (a test's fault), a root whose
+/// key changed keeps its id and its children theirs; the referee, from the
+/// declarations alone, refutes it (C, removed is new).
+#[cfg(debug_assertions)]
+#[test]
+fn the_referee_sees_a_root_keep_its_id_across_a_key() {
+    let el = |key: u64| div().key(key).named("root").child(div().named("item")).into_element();
+    for faulty in [true, false] {
+        let (mut t, mut m, mut ts) = tree3();
+        let mut r = super::referee::Referee::default();
+        t.faults.root_ignores_segment = faulty;
+        judged(&mut r, &mut t, &mut m, &mut ts, &el(1)).expect("first");
+        let first = find(t.frame(), "item").id;
+        let verdict = judged(&mut r, &mut t, &mut m, &mut ts, &el(2));
+        assert_eq!(find(t.frame(), "item").id == first, faulty, "the fault keeps it");
+        assert_eq!(verdict.is_err(), faulty, "faulty {faulty}: {verdict:?}");
+    }
+}
+
+/// K4e r4, broken variant (g): with the layers of a declarer that is not
+/// placed left waiting, neither queued nor renewed (a test's fault), a
+/// keyed child of the layer removed and declared again while its declarer
+/// is hidden is the node it was when shown; the referee refutes it (C).
+#[cfg(debug_assertions)]
+#[test]
+fn the_referee_sees_a_waiting_layer_keep_a_removed_child() {
+    let el = |hidden: bool, present: bool| {
+        let mut layer = div();
+        if present {
+            layer = layer.child(div().key(42).named("item"));
+        }
+        div()
+            .child(
+                div()
+                    .display(display_if(!hidden))
+                    .child(deferred(crate::element::Positioning::Fill, layer)),
+            )
+            .into_element()
+    };
+    for faulty in [true, false] {
+        let (mut t, mut m, mut ts) = tree3();
+        let mut r = super::referee::Referee::default();
+        t.faults.unplaced_layers_wait = faulty;
+        judged(&mut r, &mut t, &mut m, &mut ts, &el(false, true)).expect("shown");
+        let first = find(t.frame(), "item").id;
+        judged(&mut r, &mut t, &mut m, &mut ts, &el(true, false)).expect("hidden, removed");
+        judged(&mut r, &mut t, &mut m, &mut ts, &el(true, true)).expect("hidden, declared again");
+        let verdict = judged(&mut r, &mut t, &mut m, &mut ts, &el(false, true));
+        assert_eq!(find(t.frame(), "item").id == first, faulty, "the fault keeps it");
+        assert_eq!(verdict.is_err(), faulty, "faulty {faulty}: {verdict:?}");
+    }
+}
+
+/// K4e r4, broken variant (h): with each keyed node written into the
+/// frame at segment `Index(0)` (a test's fault), the frame names nodes no
+/// declaration names; only the referee's D (every frame node pairs with a
+/// declaration) sees it, as the ids themselves are right.
+#[cfg(debug_assertions)]
+#[test]
+fn the_referee_sees_a_frame_node_no_declaration_names() {
+    let el = div()
+        .child(div().key(7).named("a").size(4.0))
+        .child(div().key(8).named("b").size(4.0))
+        .into_element();
+    for faulty in [true, false] {
+        let (mut t, mut m, mut ts) = tree3();
+        let mut r = super::referee::Referee::default();
+        t.faults.misplaced_segment = faulty;
+        let verdict = judged(&mut r, &mut t, &mut m, &mut ts, &el);
+        assert_eq!(verdict.is_err(), faulty, "faulty {faulty}: {verdict:?}");
+        if faulty {
+            assert!(verdict.is_err_and(|e| e.starts_with("D:")), "check D refutes it");
+        }
+    }
+}
+
+/// Fresh Codex 5 `wide_hidden`: parking N hidden siblings costs what it
+/// parks, not N² (counted, not timed).
+#[test]
+fn parking_hidden_siblings_costs_linear() {
+    let steps = |n: u64| {
+        let (mut t, mut m, mut ts) = tree3();
+        let mut el = div();
+        for k in 0..n {
+            el = el.child(div().key(k).display(Display::None));
+        }
+        lay(&mut t, &el.into_element(), &mut m, &mut ts);
+        t.identity_steps
+    };
+    let (one, two, four) = (steps(1000), steps(2000), steps(4000));
+    assert!(
+        two <= one.saturating_mul(2).saturating_add(64) && four <= two.saturating_mul(2).saturating_add(64),
+        "linear: {one}, {two}, {four}"
+    );
+}
+
+// ── K4e r3, step 0: two bugs the identity generator found (seeds 3, 14,
+// 21, 22), neither of them identity ──────────────────────────────────────
+
+/// Seeds 3, 14 and 22: a parent walked (its element unchanged) hands on a
+/// layer it declares after a hidden child, pass after pass.
+#[test]
+fn a_layer_declared_after_a_hidden_sibling_stays_open() {
+    let at = crate::element::Positioning::At { x: 0.0, y: 0.0 };
+    for shown_before in [false, true] {
+        let (mut t, mut m, mut ts) = tree3();
+        let mut kids = Vec::new();
+        if shown_before {
+            kids.push(div().size(3.0).into_element());
+        }
+        kids.push(div().size(3.0).display(Display::None).into_element());
+        kids.push(deferred(at, div().size(4.0).named("x")).into_element());
+        let el = div().child(div().children(kids)).into_element();
+        let first = x_id(&mut t, &mut m, &mut ts, el.clone()).expect("open");
+        for pass in 0..3 {
+            assert_eq!(
+                x_id(&mut t, &mut m, &mut ts, el.clone()),
+                Some(first),
+                "pass {pass}, a shown sibling before: {shown_before}"
+            );
+        }
+    }
+}
+
+/// Seed 21: a layer whose root is hidden takes no layer number, so the
+/// layer after it is placed as the frame's layer it is, and its derived
+/// path and "is below" run through the node that declared it.
+#[test]
+fn a_hidden_layer_root_takes_no_layer_number() {
+    let at = crate::element::Positioning::At { x: 0.0, y: 0.0 };
+    let (mut t, mut m, mut ts) = tree3();
+    let el = div()
+        .child(
+            div()
+                .key(9)
+                .named("owner")
+                .size(5.0)
+                .child(deferred(at, div().key(1).size(4.0).display(Display::None)))
+                .child(deferred(at, div().key(2).size(4.0).named("x"))),
+        )
+        .into_element();
+    for pass in 0..2 {
+        let f = lay(&mut t, &el, &mut m, &mut ts);
+        let i = f.nodes.iter().position(|n| n.name == Some("x")).expect("shown");
+        let owner = f.nodes.iter().position(|n| n.name == Some("owner")).expect("owner");
+        assert_eq!(f.layers.len(), 1, "pass {pass}: one layer shown");
+        assert_eq!(f.nodes[i].layer, 1, "pass {pass}: the first layer shown");
+        assert_eq!(f.layers[0].root, i, "pass {pass}");
+        assert!(f.is_below(i, owner), "pass {pass}: below the node that declared it");
+        assert_eq!(
+            f.path_of(i),
+            NodePath::new([PathSeg::Index(0), PathSeg::Key(9), PathSeg::Key(2)].into()),
+            "pass {pass}"
+        );
+    }
 }

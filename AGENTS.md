@@ -53,8 +53,11 @@ ones fail those goals. Hot reload is out of scope.
 - Change internal APIs, modules, and crates freely. Update callers, examples,
   and tests with the change. A staged migration may use a temporary boundary
   documented in its ADR, with a removal milestone and a workspace-wide check.
-  For M11, `legacy(element)` is the sole boundary between component models.
-  K8 removes it and the old path once the workspace has no callers. Extend
+  For M11, run-once and old components share one mount until K8
+  ([ADR-0037](docs/adr/0037-the-slice-select-sleeps-on-one-node-and-run-once-shares-the-mount-until-k8.md));
+  there is no `legacy(element)` node. Run-once bodies use the run-once API,
+  and a run-once description inside an old render is built in its setup.
+  K8 removes the old path once the workspace has no callers. Extend
   render, `Part`, or `on_updated` only when working on the legacy path.
 - Fix serious findings where the broken invariant is owned. Reproduce the
   failure, identify the state transition or ordering that breaks the invariant,
@@ -117,6 +120,11 @@ its goals. See the [architecture research](docs/research-2026-11-21.md) for desi
   `cargo clippy --workspace --all-targets --locked -- -D warnings`. Run
   `cargo test --workspace --locked` for workspace-wide changes, and repeat with
   `GUI_COLD_CHECK=1` for changes to incremental frame behaviour.
+- While fixing, run only the narrow tests for what you touch (module filters,
+  the target test files, the repro). Run the full set (plain and
+  `GUI_COLD_CHECK=1`) once, when you report the task or round done. Turn each
+  hole a reviewer finds into a generator edit or generated test, so the class
+  is caught by machine next time.
 - Every scenario step must match a cold rebuild. Keep the cold path independent
   enough to detect missed writes and structural changes. For reactive changes,
   exercise the seeded tests against the recompute-everything oracle.

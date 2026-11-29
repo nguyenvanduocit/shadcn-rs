@@ -1,0 +1,396 @@
+//! The cross-frame identity referee (ADR-0026, "As built (K4e)", architect
+//! ruling D039): on under `GUI_COLD_CHECK=1` in a debug build, it judges
+//! each committed frame's ids against the element tree its last layout
+//! pass was laid out from (exit ghosts spliced in), frame after frame. The
+//! passes inside a frame are not shown, and are not judged, but each one's
+//! element tree is seen ([`Referee::observe`]): a node one of them removed
+//! left the element tree, and its exit's ghost, spliced back from the next
+//! pass, is a declaration made again (C), with new ids.
+//!
+//! A single-frame cold check cannot referee identity: a rule that swaps or
+//! inherits ids gives frames that are each consistent. So the referee keeps
+//! its own account across frames, from the input alone. For every element
+//! (hidden subtrees included) it derives a *declared chain*: root to node,
+//! each step the element's own segment, computed here: its component key
+//! with its instance, else its key, else its static place, else its index
+//! among its parent's elements; with its kind, the instance that made it,
+//! and how many layers (`Deferred`) wrap it. A layer's content is a child
+//! of the element that declares it (the portal rule of Flutter's
+//! `OverlayPortal` and Vue's `Teleport`); wrapping a child in a layer makes
+//! another node, as a new widget type does there.
+//!
+//! It shares nothing with the live rule: it never calls `Element::seg`,
+//! `new_id`, `Evidence`, `stands_for` or the correspondence, nor reads the
+//! tree's homes or its `by_id`. It reads the element trees and the frame
+//! laid out, the real output.
+//!
+//! Assertions, after each committed frame:
+//! - A, kept: a chain declared in every element tree since it was last
+//!   shown is shown with the id it had.
+//! - B, never renamed: an id is never shown for a chain other than the one
+//!   it was first shown for.
+//! - C, removed is new: a chain that left the element tree and is declared
+//!   again is shown with an id never shown before.
+//! - D, paired: every node of the frame pairs with a declaration (its
+//!   parent's chain and its own segment); one that pairs with none fails,
+//!   as nothing else would judge it or what is below it (D046 §2). No
+//!   node is exempt.
+//! - and no two nodes of a frame share an id.
+//!
+//! Chains declared twice among one parent's elements (a duplicate key, a
+//! user error) are judged only by the last.
+
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::mem::Discriminant;
+
+use crate::element::{Common, Element};
+use crate::geometry::{NodeId, PathSeg};
+
+use super::frame::{Content, Frame};
+
+/// Where an element is among its parent's, as the referee tells it.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum At {
+    Component(u64, Option<u64>),
+    Key(u64),
+    /// Its static place, else its index among its parent's elements.
+    Index(usize),
+}
+
+/// One step of a declared chain.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct Seg {
+    /// How many layers wrap the element at this step.
+    layers: u32,
+    kind: Discriminant<Element>,
+    at: At,
+    instance: Option<crate::reactive::OwnerId>,
+}
+
+/// `kid`, at `index` among its parent's elements: its segment and the
+/// element it declares (a layer's content); `None` for one that is no node.
+fn seg_of(kid: &Element, index: usize) -> Option<(Seg, &Element)> {
+    let mut layers = 0_u32;
+    let mut el = kid;
+    while let Element::Deferred(d) = el {
+        layers = layers.saturating_add(1);
+        el = &d.child;
+    }
+    let c = el.common()?;
+    // A static place is the index the element had before a range came
+    // beside it: one position, either way.
+    let at = match (c.component_key, c.key, c.place) {
+        (Some(k), key, _) => At::Component(k, key),
+        (None, Some(k), _) => At::Key(k),
+        (None, None, Some(p)) => At::Index(usize::try_from(p).unwrap_or(usize::MAX)),
+        (None, None, None) => At::Index(index),
+    };
+    Some((
+        Seg {
+            layers,
+            kind: std::mem::discriminant(el),
+            at,
+            instance: c.handlers.instance,
+        },
+        el,
+    ))
+}
+
+fn chain_of(parent: u64, seg: &Seg) -> u64 {
+    let mut h = DefaultHasher::new();
+    parent.hash(&mut h);
+    seg.hash(&mut h);
+    h.finish()
+}
+
+/// Whether a frame node whose segment is `seg` was laid out from `c`, at
+/// `index` among its parent's elements. Pairing only, inside one frame;
+/// `by_position`: a layer root may also be placed by its layer's index.
+fn laid_from(c: &Common, index: usize, seg: PathSeg, by_position: bool) -> bool {
+    let own = match seg {
+        PathSeg::Component(k, key) => c.component_key == Some(k) && c.key == key,
+        PathSeg::Key(k) => c.component_key.is_none() && c.key == Some(k),
+        PathSeg::Index(n) => {
+            c.component_key.is_none()
+                && c.key.is_none()
+                && c.place.map_or(index, |p| usize::try_from(p).unwrap_or(usize::MAX)) == n
+        }
+    };
+    own || (by_position && seg == PathSeg::Index(index))
+}
+
+/// Whether an element of `el`'s kind shows `content`.
+fn shows(el: &Element, content: &Content) -> bool {
+    match el {
+        Element::Div(_) => matches!(content, Content::None),
+        Element::Text(_) => matches!(content, Content::Text { .. }),
+        Element::Icon(_) => matches!(content, Content::Icon { .. }),
+        Element::Input(_) => matches!(content, Content::Input { .. }),
+        Element::Figures(_) => matches!(content, Content::Figures(_)),
+        Element::Image(_) => matches!(content, Content::Image { .. } | Content::None),
+        Element::Drawn(_) => matches!(content, Content::Drawn(_) | Content::None),
+        Element::Deferred(_) | Element::Component(_) | Element::Empty => false,
+    }
+}
+
+/// The referee's account, kept across frames.
+#[derive(Default)]
+pub(crate) struct Referee {
+    /// Each chain declared since it was last shown, with the id it had.
+    last: HashMap<u64, NodeId>,
+    /// Each id ever shown, with the chain it was shown for.
+    ever: HashMap<NodeId, u64>,
+    /// Chains declared twice among one parent's elements since they were
+    /// last undeclared: no id is owed them.
+    twice: HashSet<u64>,
+    /// Where each chain was first shown, for what a refutation says.
+    shown_at: HashMap<u64, String>,
+    /// Frames judged.
+    pub(crate) frames: u64,
+    /// The last frame's nodes paired with no element.
+    pub(crate) unpaired: usize,
+}
+
+/// One frame's walk: each element's chain, and each frame node's.
+struct Walk<'f> {
+    frame: &'f Frame,
+    /// Each node's in-flow children, in order.
+    children: Vec<Vec<usize>>,
+    /// The roots of the layers each node declares.
+    layers: Vec<Vec<usize>>,
+    /// Every chain declared, and whether twice.
+    declared: HashMap<u64, bool>,
+    /// Each frame node paired: its chain, and whether declared twice.
+    shown: Vec<Option<(u64, bool, Seg)>>,
+}
+
+impl Walk<'_> {
+    /// Walk `el`'s elements below it, whose chain is `chain`, laid out as
+    /// frame node `at` (`None`: not shown).
+    fn below(&mut self, el: &Element, at: Option<usize>, chain: u64, twice: bool) {
+        let Some(kids) = el.kids() else { return };
+        let segs: Vec<Option<(Seg, &Element)>> = kids.iter().enumerate().map(|(i, k)| seg_of(k, i)).collect();
+        let mut count: HashMap<Seg, u32> = HashMap::new();
+        for (s, _) in segs.iter().flatten() {
+            let c = count.entry(*s).or_insert(0);
+            *c = c.saturating_add(1);
+        }
+        let mut laid: Vec<Option<usize>> = vec![None; kids.len()];
+        if let Some(at) = at {
+            // In flow: the frame's children are the elements that took
+            // space, in order.
+            let mut next = 0_usize;
+            for &c in self.children.get(at).map_or(&[][..], Vec::as_slice) {
+                let Some(node) = self.frame.nodes.get(c) else { continue };
+                let found = (next..kids.len()).find(|&i| {
+                    matches!(kids.get(i), Some(k) if !matches!(k, Element::Deferred(_)))
+                        && segs.get(i).copied().flatten().is_some_and(|(_, e)| {
+                            e.common().is_some_and(|cm| laid_from(cm, i, node.seg, false)) && shows(e, &node.content)
+                        })
+                });
+                if let Some(i) = found {
+                    if let Some(l) = laid.get_mut(i) {
+                        *l = Some(c);
+                    }
+                    next = i.saturating_add(1);
+                }
+            }
+            // Its layers: each root by its declaration.
+            for &r in self.layers.get(at).map_or(&[][..], Vec::as_slice) {
+                let Some(node) = self.frame.nodes.get(r) else { continue };
+                let found = (0..kids.len()).find(|&i| {
+                    matches!(kids.get(i), Some(Element::Deferred(_)))
+                        && laid.get(i).copied().flatten().is_none()
+                        && segs.get(i).copied().flatten().is_some_and(|(_, e)| {
+                            e.common().is_some_and(|cm| laid_from(cm, i, node.seg, true)) && shows(e, &node.content)
+                        })
+                });
+                if let Some(l) = found.and_then(|i| laid.get_mut(i)) {
+                    *l = Some(r);
+                }
+            }
+        }
+        for (i, s) in segs.iter().enumerate() {
+            let Some((seg, content)) = s else { continue };
+            let h = chain_of(chain, seg);
+            let t = twice || count.get(seg).is_some_and(|n| *n > 1);
+            let d = self.declared.entry(h).or_insert(false);
+            *d |= t;
+            let node = laid.get(i).copied().flatten();
+            if let Some(n) = node
+                && let Some(slot) = self.shown.get_mut(n)
+            {
+                *slot = Some((h, t, *seg));
+            }
+            self.below(content, node, h, t);
+        }
+    }
+}
+
+/// Every chain `el`'s elements below it declare, its own chain `chain`.
+fn declared_below(el: &Element, chain: u64, into: &mut HashSet<u64>) {
+    let Some(kids) = el.kids() else { return };
+    for (i, k) in kids.iter().enumerate() {
+        if let Some((seg, e)) = seg_of(k, i) {
+            let h = chain_of(chain, &seg);
+            into.insert(h);
+            declared_below(e, h, into);
+        }
+    }
+}
+
+impl Referee {
+    /// See the element tree a layout pass lays out from, shown or not (a
+    /// pass inside a frame): a chain it does not declare left the element
+    /// tree, so no id is owed it any more (A), and declared again it is new
+    /// (C). An exit's ghost is spliced back one pass after its node was
+    /// removed (`Motion::splice`): the pass between does not declare it, so
+    /// its ghost is judged as a declaration made again.
+    pub(crate) fn observe(&mut self, root: &Element) {
+        let mut declared = HashSet::new();
+        if let Some((seg, el)) = seg_of(root, 0) {
+            let h = chain_of(0, &seg);
+            declared.insert(h);
+            declared_below(el, h, &mut declared);
+        }
+        self.last.retain(|c, _| declared.contains(c));
+        self.twice.retain(|c| declared.contains(c));
+    }
+
+    /// Judge `frame`, laid out from `root`: the first assertion that fails.
+    pub(crate) fn check(&mut self, root: &Element, frame: &Frame) -> Result<(), String> {
+        let n = frame.nodes.len();
+        let mut children = vec![Vec::new(); n];
+        let mut layers = vec![Vec::new(); n];
+        for (i, node) in frame.nodes.iter().enumerate() {
+            if let Some(c) = node.parent.and_then(|p| children.get_mut(p)) {
+                c.push(i);
+            }
+        }
+        for l in &frame.layers {
+            if let Some(v) = l.owner.and_then(|o| layers.get_mut(o)) {
+                v.push(l.root);
+            }
+        }
+        let mut walk = Walk {
+            frame,
+            children,
+            layers,
+            declared: HashMap::new(),
+            shown: vec![None; n],
+        };
+        if let Some((seg, el)) = seg_of(root, 0) {
+            let h = chain_of(0, &seg);
+            walk.declared.insert(h, false);
+            let at = frame
+                .nodes
+                .first()
+                .filter(|r| r.layer == 0 && r.parent.is_none() && shows(el, &r.content))
+                .map(|_| 0);
+            if let Some(slot) = at.and_then(|a| walk.shown.get_mut(a)) {
+                *slot = Some((h, false, seg));
+            }
+            walk.below(el, at, h, false);
+        }
+        self.frames = self.frames.saturating_add(1);
+        self.unpaired = walk.shown.iter().filter(|s| s.is_none()).count();
+        let mut seen: HashSet<NodeId> = HashSet::with_capacity(n);
+        for (i, node) in frame.nodes.iter().enumerate() {
+            let id = node.id;
+            let mine = walk.shown.get(i).copied().flatten();
+            let at = || {
+                format!(
+                    "node {i} at {:?} ({:?}), declared as {:?}",
+                    frame.path_of(i),
+                    node.name,
+                    mine.map(|m| m.2)
+                )
+            };
+            if !seen.insert(id) {
+                return Err(format!("two nodes show id {id:?}: {}", at()));
+            }
+            // D: every frame node stands for a declaration (D046 §2); one
+            // that pairs with none is judged by nothing else, nor is what
+            // is below it.
+            let Some((chain, twice, _)) = mine else {
+                return Err(format!(
+                    "D: a frame node pairs with no declaration: {}, its segment {:?}",
+                    at(),
+                    node.seg
+                ));
+            };
+            if twice {
+                self.twice.insert(chain);
+                self.last.remove(&chain);
+                continue;
+            }
+            if let Some(&had) = self.last.get(&chain)
+                && had != id
+            {
+                return Err(format!(
+                    "A: a node declared since it was shown with {had:?} shows {id:?}: {}",
+                    at()
+                ));
+            }
+            match self.ever.get(&id) {
+                Some(&c) if c != chain => {
+                    return Err(format!(
+                        "B: id {id:?} was shown for the declaration first shown {} and now names {}",
+                        self.shown_at.get(&c).map_or("?", String::as_str),
+                        at()
+                    ));
+                }
+                Some(_) if !self.last.contains_key(&chain) && !self.twice.contains(&chain) => {
+                    return Err(format!(
+                        "C: a declaration removed and declared again took its old id {id:?}: {}",
+                        at()
+                    ));
+                }
+                _ => {}
+            }
+            self.last.insert(chain, id);
+            self.ever.insert(id, chain);
+            let frames = self.frames;
+            self.shown_at
+                .entry(chain)
+                .or_insert_with(|| format!("in frame {frames} as {}", at()));
+        }
+        self.last.retain(|c, _| walk.declared.contains_key(c));
+        self.twice.retain(|c| walk.declared.contains_key(c));
+        Ok(())
+    }
+
+    /// [`Self::check`], failing as the cold check does.
+    #[expect(
+        clippy::panic,
+        reason = "an identity the referee refutes fails the debug build's check"
+    )]
+    pub(crate) fn judge(&mut self, root: &Element, frame: &Frame) {
+        if let Err(why) = self.check(root, frame) {
+            panic!("identity referee, frame {}: {why}", self.frames);
+        }
+    }
+}
+
+crate::engine::engine_local! {
+    /// Trees made on this thread get a referee whatever the environment
+    /// says (tests: [`force`]). A fork makes no live tree: fresh there.
+    [Fresh] static FORCED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether a live tree made now gets a referee: under `GUI_COLD_CHECK=1`,
+/// or as a test asked on this thread.
+pub(crate) fn wanted() -> bool {
+    FORCED.with(std::cell::Cell::get) || crate::app::cold_check_asked()
+}
+
+/// Give every live tree made on this thread from now on a referee.
+#[cfg(test)]
+pub(crate) fn force(on: bool) {
+    FORCED.with(|f| f.set(on));
+}
+
+#[cfg(test)]
+#[expect(clippy::arithmetic_side_effects, reason = "tests: seeds, counts and steps are small")]
+mod tests;

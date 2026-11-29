@@ -404,6 +404,7 @@ fn every_bound_attribute_matches_a_cold_build() {
 /// mounts, and leave the live node's as they were (ADR-0035): the live
 /// frame after it sends and runs nothing, and the next write runs the
 /// live binding once and tells that node alone.
+#[cfg(debug_assertions)]
 #[test]
 fn a_binding_read_inside_a_check_leaves_the_live_node_as_it_was() {
     let on = Signal::new(false);

@@ -24,6 +24,11 @@ pub(super) struct Tracked<K: ?Sized, T, E = ()> {
     /// Its last run panicked in a turn: it gives what it gave before, and
     /// a cold build reuses that ([`HeldNode`]).
     held: bool,
+    /// The gate held it at its node's last resolve (a leaving row's,
+    /// ADR-0036, [`Holding`]): it gives what it gave before, and a cold
+    /// build reuses that ([`HeldNode`]), as for a panic; it runs again at
+    /// the first resolve that is not held, if what it read changed.
+    frozen: bool,
 }
 
 impl<K: ?Sized, T: Clone, E: PartialEq + Clone> Tracked<K, T, E> {
@@ -38,6 +43,7 @@ impl<K: ?Sized, T: Clone, E: PartialEq + Clone> Tracked<K, T, E> {
             ran: None,
             value: None,
             held: false,
+            frozen: false,
         }
     }
 
@@ -62,6 +68,15 @@ impl<K: ?Sized, T: Clone, E: PartialEq + Clone> Tracked<K, T, E> {
         run: impl FnOnce() -> T,
         same: impl FnOnce(&T, &T) -> bool,
     ) -> bool {
+        // Its node shows a row that leaves (ADR-0036, K4d): the gate holds
+        // the row's owner, so it keeps what it gave, still marked, and a
+        // cold build reuses that as it does a panicked run's. Asked first,
+        // so a binding that would not run is held too (its value is what
+        // the cold build must show).
+        self.frozen = Holding::held();
+        if self.frozen {
+            return false;
+        }
         if let Some((g, e)) = &self.ran
             && Rc::ptr_eq(g, f)
             && e == input
@@ -104,7 +119,7 @@ impl<K: ?Sized, T: Clone, E: PartialEq + Clone> Tracked<K, T, E> {
     /// to reuse as it is ([`HeldNode`]): `None` when it holds nothing;
     /// `Some(None)` when it holds what it gave before it ever gave.
     fn held(&self) -> Option<Option<T>> {
-        self.held.then(|| self.value.clone())
+        (self.held || self.frozen).then(|| self.value.clone())
     }
 }
 
@@ -131,14 +146,7 @@ impl<K: ?Sized, T: Clone> Tracked<K, T> {
     /// Whether its last run panicked in a turn: it holds what it gave
     /// before ([`HeldNode`]).
     pub(super) fn is_held(&self) -> bool {
-        self.held
-    }
-}
-
-impl<K: ?Sized, T, E> Tracked<K, T, E> {
-    /// Its tracker: what its closure read.
-    pub(super) fn tracker(&self) -> crate::reactive::RenderNode {
-        *self.node
+        self.held || self.frozen
     }
 }
 
@@ -221,6 +229,9 @@ pub(super) struct BoundRun {
     /// Its closure's last run panicked in a turn: the mount gives what it
     /// gave before, and a cold build reuses the style ([`HeldNode`]).
     held: bool,
+    /// The gate held it at its node's last resolve ([`Tracked`]'s
+    /// `frozen`): its mount keeps what it gave, and a cold build reuses it.
+    frozen: bool,
 }
 
 /// One bound write a style binding holds over a run that panicked, by its
@@ -354,6 +365,7 @@ impl BoundRun {
     fn unbind(&mut self) {
         self.mounted = None;
         self.held = false;
+        self.frozen = false;
         if let Some(node) = self.node.as_deref().copied()
             && node.has_deps()
         {
@@ -366,7 +378,40 @@ impl BoundRun {
 /// it drops, in its own world: [`Node`]), not by a scope of its own: a
 /// scope per bound node would cost an arena node and its list for nothing.
 fn tracker(mark: &crate::reactive::Mark) -> Node {
+    crate::engine::stored_kind(crate::engine::Site::Binding);
     Node::new(crate::reactive::detached(|| crate::reactive::RenderNode::marking(mark)))
+}
+
+crate::engine::engine_local! {
+    /// The owner the node resolving now shows rows of while they leave
+    /// ([`Holding`]).
+    [Fresh] static HELD_BY: std::cell::Cell<Option<crate::reactive::OwnerId>> = const { std::cell::Cell::new(None) };
+}
+
+/// While a node resolves: the owner its bindings are held with
+/// (`Common::held_by`, a leaving copy's; ADR-0036), put back as it ends.
+pub(super) struct Holding(Option<crate::reactive::OwnerId>);
+
+impl Holding {
+    pub(super) fn enter(owner: Option<crate::reactive::OwnerId>) -> Self {
+        Self(HELD_BY.with(|h| h.replace(owner)))
+    }
+
+    /// Whether the gate holds the bindings of the node resolving now.
+    fn held() -> bool {
+        HELD_BY
+            .try_with(std::cell::Cell::get)
+            .ok()
+            .flatten()
+            .is_some_and(|o| crate::engine::hold(crate::engine::Site::Binding, Some(o)).is_some())
+    }
+}
+
+impl Drop for Holding {
+    fn drop(&mut self) {
+        let was = self.0;
+        HELD_BY.try_with(|h| h.set(was)).ok();
+    }
 }
 
 /// What a tracker of node `u`'s resolve runs when something it read
@@ -398,30 +443,10 @@ impl StyleBinding {
             .iter()
             .enumerate()
             .filter_map(|(k, r)| {
-                let r = r.as_ref().filter(|r| r.held)?;
+                let r = r.as_ref().filter(|r| r.held || r.frozen)?;
                 Some((k, r.mounted.as_ref().map(|m| m.snapshot())))
             })
             .collect()
-    }
-
-    /// Every tracker it holds.
-    pub(super) fn nodes(&self) -> impl Iterator<Item = crate::reactive::RenderNode> + '_ {
-        self.runs
-            .iter()
-            .flatten()
-            .filter_map(|r| r.node.as_deref().copied())
-            .chain(self.replay.as_deref().copied())
-    }
-
-    /// Its sources' registrations, taken out into `into`: its node is
-    /// hidden, and they wake its parent in its place.
-    pub(super) fn take_waits(&mut self, into: &mut Vec<crate::value::source::Wait>) {
-        into.extend(
-            self.runs
-                .iter_mut()
-                .flatten()
-                .filter_map(|r| r.mounted.as_mut().and_then(|m| m.take_wait())),
-        );
     }
 
     /// `base` with `ops` replayed over it: the closures whose reads changed,
@@ -443,12 +468,22 @@ impl StyleBinding {
         }
         let mut changed = !same_ops;
         let held_at = |k: usize| held.iter().find(|(at, _)| *at == k).map(|(_, m)| m.as_deref());
+        // Its node shows a leaving row (ADR-0036, [`Holding`]): no closure
+        // runs; each mount keeps what it gave. Asked once per resolve, at
+        // its first bound write.
+        let mut frozen: Option<bool> = None;
         for (k, run) in self.runs.iter_mut().enumerate() {
             match ops.get(k).and_then(crate::value::Op::bound) {
                 // Held: written from what it last gave, below.
                 Some(_) if held_at(k).is_some() => changed = true,
+                Some(_) if *frozen.get_or_insert_with(Holding::held) => {
+                    if let Some(run) = run {
+                        run.frozen = true;
+                    }
+                }
                 Some(def) => {
                     let run = run.get_or_insert_with(BoundRun::default);
+                    run.frozen = false;
                     // The same writes as last resolved, fully: each run
                     // holds a mount of its write's definition already.
                     let fresh = !(same_ops && run.mounted.is_some()) && run.bind(def);

@@ -1219,6 +1219,67 @@ fn the_referee_fails_a_stale_row() {
     }
 }
 
+/// K4e r1: a node leaving with an exit below an unkeyed sibling of a range
+/// is put back below that sibling as the range before it grows: the
+/// sibling's path segment is its static place, not its index among its
+/// parent's elements now.
+#[test]
+fn a_leaving_node_below_a_static_place_is_put_back_there_as_the_range_grows() {
+    for grow in [false, true] {
+        leaves_below_a_static_place(grow);
+    }
+}
+
+fn leaves_below_a_static_place(grow: bool) {
+    use crate::styled::Styled;
+    let rows = Signal::new(vec![1_u32]);
+    let on = Signal::new(true);
+    let mut s = crate::Scenario::measuring(
+        move || {
+            let leaving = div()
+                .height(20.0)
+                .duration_ms(200.0)
+                .exit_animation(crate::Animation::exit().fade(0.0))
+                .child(text("bye"));
+            div()
+                .width(200.0)
+                .child(each(
+                    move || rows.get(),
+                    |i| *i,
+                    |r| div().height(20.0).child(text(format!("row {}", r.key()))),
+                ))
+                .child(div().height(40.0).children(on.get().then_some(leaving)))
+                .into_element()
+        },
+        200,
+        400,
+        1.0,
+    )
+    .expect("a scenario");
+    s.play_motion();
+    s.settle().expect("settled");
+    let (_, was) = s.locate("bye").expect("shown");
+    s.act("leave as rows come", || {
+        on.set(false);
+        if grow {
+            rows.set(vec![1, 2, 3]);
+        }
+    });
+    s.settle().expect("settled");
+    s.wait(std::time::Duration::from_millis(50));
+    let (_, y) = s
+        .locate("bye")
+        .unwrap_or_else(|e| panic!("grow {grow}: its exit plays: {e:?}"));
+    // Below the rows, where its parent is: two rows lower when they grew.
+    let lower = if grow { 40.0 } else { 0.0 };
+    assert!(
+        (y - (was + lower)).abs() < 0.5,
+        "grow {grow}: put back below its parent: {y}, was {was}"
+    );
+    s.rest(std::time::Duration::from_millis(400)).expect("at rest");
+    assert!(s.locate("bye").is_err(), "grow {grow}: gone once its exit ended");
+}
+
 /// The longest increasing run picks the rows that stay.
 #[test]
 fn the_longest_increasing_run_is_found() {

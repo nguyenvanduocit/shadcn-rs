@@ -572,10 +572,10 @@ impl ScrollHandle {
     pub fn on_layout(&self, f: impl Fn(&ScrollLayout) -> bool + 'static) {
         self.used();
         // A caller's closure: reached only through the gate, so a fork
-        // never runs it (ADR-0028, rule 5) and asks for no pass again.
-        let hook: Hook = Rc::new(move |l: &ScrollLayout, _: Option<&Built>| {
-            crate::engine::call_out(crate::engine::Site::ScrollLayout, || f(l)).unwrap_or(false)
-        });
+        // never runs it (ADR-0028, rule 5) and asks for no pass again; its
+        // owner, taken now, is asked as it would run (ADR-0036).
+        let kept = crate::engine::Kept::new(crate::engine::Site::ScrollLayout);
+        let hook: Hook = Rc::new(move |l: &ScrollLayout, _: Option<&Built>| kept.call(|| f(l)).unwrap_or(false));
         // What it held is dropped once the state is let go.
         let _was = self.write(|s| s.hook.replace(hook));
     }
@@ -614,9 +614,10 @@ impl ScrollHandle {
     #[track_caller]
     pub fn on_reveal(&self, f: impl Fn(ElementKey) -> bool + 'static) {
         self.used();
-        // A caller's closure, through the gate: a fork scrolls nothing.
-        let reveal: Reveal =
-            Rc::new(move |key| crate::engine::call_out(crate::engine::Site::Reveal, || f(key)).unwrap_or(false));
+        // A caller's closure, through the gate: a fork scrolls nothing; its
+        // owner, taken now, is asked as it would run (ADR-0036).
+        let kept = crate::engine::Kept::new(crate::engine::Site::Reveal);
+        let reveal: Reveal = Rc::new(move |key| kept.call(|| f(key)).unwrap_or(false));
         let _was = self.write(|s| s.reveal.replace(reveal));
     }
 

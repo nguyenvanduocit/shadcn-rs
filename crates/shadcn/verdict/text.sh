@@ -8,16 +8,19 @@
 # and 2x, then measures each line on both (docs --text-compare): ink weight,
 # stem width, colour fringing, OKLab difference and glyph positions. Writes
 # chrome-<s>x.png, ours-<s>x.png and text-sample.tsv to the out directory
-# (default /tmp/shadcn-verdict/text-sample) and prints the table.
+# (default target/shadcn-verdict/text-sample, under $CARGO_TARGET_DIR when
+# set) and prints the table.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
-out="${1:-/tmp/shadcn-verdict/text-sample}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
+reports="$CARGO_TARGET_DIR/shadcn-verdict"
+out="${1:-$reports/text-sample}"
+mkdir -p "$reports"
 
 [ -d "$here/node_modules" ] || (cd "$here" && npm ci --no-audit --no-fund)
 if ! curl -s -o /dev/null 127.0.0.1:5298; then
-  (cd "$here" && perl -MPOSIX -e 'setsid; exec @ARGV' npx vite >/tmp/shadcn-verdict-vite.log 2>&1 &)
+  (cd "$here" && perl -MPOSIX -e 'setsid; exec @ARGV' npx vite >"$reports/vite.log" 2>&1 &)
   for _ in $(seq 1 60); do curl -s -o /dev/null 127.0.0.1:5298 && break; sleep 0.5; done
 fi
 cargo build -q --release -p shadcn --example docs 2> >(grep -A6 '^error' >&2)

@@ -444,8 +444,17 @@ fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/chrome_layout")
 }
 
+/// ADR-0027's fixtures (L1), laid out by `crates/shadcn/verdict/one-pass.mjs`.
+fn one_pass_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/chrome_one_pass")
+}
+
 fn fixtures() -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(dir())
+    fixtures_in(&dir())
+}
+
+fn fixtures_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
         .expect("the fixtures")
         .filter_map(|e| {
             let name = e.ok()?.file_name().into_string().ok()?;
@@ -458,7 +467,11 @@ fn fixtures() -> Vec<String> {
 
 /// Fixture `name` laid out in the window, as a frame's nodes.
 fn laid_out(name: &str, ts: &mut TextSystem) -> Vec<FrameNode> {
-    let source = std::fs::read_to_string(dir().join(format!("{name}.html"))).expect("a fixture");
+    laid_out_in(&dir(), name, ts)
+}
+
+fn laid_out_in(dir: &Path, name: &str, ts: &mut TextSystem) -> Vec<FrameNode> {
+    let source = std::fs::read_to_string(dir.join(format!("{name}.html"))).expect("a fixture");
     let doc = roxmltree::Document::parse(&source).unwrap_or_else(|e| panic!("{name}.html: {e}"));
     let root = div().child(build(doc.root_element())).into_element();
     layout(&root, WIDTH, HEIGHT, &UiState::default(), &mut Motion::default(), ts).nodes
@@ -467,8 +480,12 @@ fn laid_out(name: &str, ts: &mut TextSystem) -> Vec<FrameNode> {
 /// Lay fixture `name` out; where it differs from Chrome, node by node:
 /// the boxes that differ, and the report of them.
 fn compare(name: &str, ts: &mut TextSystem) -> Result<(), (Vec<usize>, String)> {
-    let ours = ours(&laid_out(name, ts));
-    let theirs = chrome(&dir().join(format!("{name}.chrome")));
+    compare_in(&dir(), name, ts)
+}
+
+fn compare_in(dir: &Path, name: &str, ts: &mut TextSystem) -> Result<(), (Vec<usize>, String)> {
+    let ours = ours(&laid_out_in(dir, name, ts));
+    let theirs = chrome(&dir.join(format!("{name}.chrome")));
     if ours.len() != theirs.len() {
         return Err((Vec::new(), format!("{} boxes, Chrome has {}", ours.len(), theirs.len())));
     }
@@ -537,6 +554,160 @@ fn layout_matches_chrome() {
         names.len()
     );
     assert!(failures.is_empty(), "{failures}");
+}
+
+// ── ADR-0027's fixtures ──────────────────────────────────────────────────────
+
+/// A fixture's numbered lines (`#` starts a comment), without their comments.
+fn listed_lines(path: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    text.lines()
+        .map(|l| l.split_once('#').map_or(l, |(before, _)| before).trim().to_owned())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// `<fixture>.bugs`: boxes today's engine lays out wrongly, `<box>[-<box>]  # why`
+/// (ADR-0027, "Bugs L2 fixes"). Empty when the fixture has none.
+fn known_bugs(dir: &Path, name: &str) -> Vec<usize> {
+    let mut boxes = Vec::new();
+    for line in listed_lines(&dir.join(format!("{name}.bugs"))) {
+        let (from, to) = line.split_once('-').unwrap_or((&line, &line));
+        let parse = |v: &str| {
+            v.trim()
+                .parse::<usize>()
+                .unwrap_or_else(|_| panic!("{name}.bugs: {line:?} is not `<box>[-<box>]`"))
+        };
+        boxes.extend(parse(from)..=parse(to));
+    }
+    boxes.sort_unstable();
+    boxes.dedup();
+    boxes
+}
+
+/// `<fixture>.typed`: `<box> = x y width height  # why`, the boxes a typed
+/// container lays out differently from Chrome on purpose (ADR-0027, "L3").
+fn typed_exceptions(path: &Path) -> Vec<(usize, [f32; 4])> {
+    listed_lines(path)
+        .iter()
+        .map(|line| {
+            let (index, rect) = line
+                .split_once('=')
+                .unwrap_or_else(|| panic!("{}: {line:?} is not `<box> = x y w h`", path.display()));
+            let index = index
+                .trim()
+                .parse::<usize>()
+                .unwrap_or_else(|_| panic!("{}: {line:?}: no box index", path.display()));
+            let rect: Vec<f32> = rect.split_whitespace().map(number).collect();
+            let [x, y, w, h] = rect.as_slice() else {
+                panic!("{}: {line:?} is not four numbers", path.display());
+            };
+            (index, [*x, *y, *w, *h])
+        })
+        .collect()
+}
+
+/// What is wrong with a `.typed` file against Chrome's boxes: a box out of
+/// range, listed twice, or equal to Chrome's (a box listed must differ).
+fn typed_faults(name: &str, typed: &[(usize, [f32; 4])], theirs: &[Placed]) -> String {
+    let mut out = String::new();
+    let mut seen = Vec::new();
+    for (index, rect) in typed {
+        if seen.contains(index) {
+            writeln!(out, "{name}.typed: box {index} is listed twice").expect("a String takes text");
+        }
+        seen.push(*index);
+        match theirs.get(*index) {
+            None => writeln!(out, "{name}.typed: box {index}, Chrome has {} boxes", theirs.len()),
+            Some(b) if rect.iter().zip(&b.rect).all(|(x, y)| (x - y).abs() <= TOLERANCE) => {
+                writeln!(
+                    out,
+                    "{name}.typed: box {index} equals Chrome's {:?}: take it off",
+                    b.rect
+                )
+            }
+            Some(_) => Ok(()),
+        }
+        .expect("a String takes text");
+    }
+    out
+}
+
+/// Every fixture of `chrome_one_pass/` (ADR-0027, L1 and L3): the CSS tree
+/// equals Chrome's boxes within [`TOLERANCE`] except the boxes of
+/// `<fixture>.bugs`, which must still differ; every `<fixture>.typed` is
+/// read, and each box it lists exists and differs from Chrome's.
+#[test]
+fn one_pass_fixtures_match_chrome() {
+    let dir = one_pass_dir();
+    let mut ts = TextSystem::new();
+    let names = fixtures_in(&dir);
+    assert!(names.len() >= 23, "the fixtures are there: {}", names.len());
+    let mut failures = String::new();
+    let (mut matched, mut bugs, mut typed_files, mut typed_boxes) = (0, 0, 0, 0);
+    for name in &names {
+        let listed = known_bugs(&dir, name);
+        match compare_in(&dir, name, &mut ts) {
+            Ok(()) if listed.is_empty() => {
+                matched += 1;
+                Ok(())
+            }
+            Ok(()) => writeln!(failures, "{name} now matches Chrome: delete {name}.bugs"),
+            Err((differ, _)) if !listed.is_empty() && differ == listed => {
+                bugs += 1;
+                eprintln!("{name}: known bugs in boxes {listed:?}");
+                Ok(())
+            }
+            Err((differ, diff)) => writeln!(
+                failures,
+                "{name} differs from Chrome in boxes {differ:?} ({name}.bugs lists {listed:?}):\n{diff}"
+            ),
+        }
+        .expect("a String takes text");
+        let typed_path = dir.join(format!("{name}.typed"));
+        if typed_path.exists() {
+            let typed = typed_exceptions(&typed_path);
+            assert!(!typed.is_empty(), "{name}.typed lists no box");
+            typed_files += 1;
+            typed_boxes += typed.len();
+            failures.push_str(&typed_faults(
+                name,
+                &typed,
+                &chrome(&dir.join(format!("{name}.chrome"))),
+            ));
+        }
+    }
+    for entry in std::fs::read_dir(&dir).expect("the fixtures") {
+        let path = entry.expect("an entry").path();
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+        assert!(
+            names.iter().any(|n| n == stem),
+            "{} belongs to no fixture",
+            path.display()
+        );
+    }
+    eprintln!(
+        "{} fixtures: {matched} match Chrome, {bugs} known bugs; {typed_files} .typed files, {typed_boxes} boxes",
+        names.len()
+    );
+    assert!(failures.is_empty(), "{failures}");
+}
+
+/// The `.typed` check catches a wrong file: a box equal to Chrome's, a box
+/// out of range, a box listed twice.
+#[test]
+fn typed_check_catches_wrong_files() {
+    let theirs = chrome(&one_pass_dir().join("tab_list_at_most.chrome"));
+    let real = typed_exceptions(&one_pass_dir().join("tab_list_at_most.typed"));
+    assert_eq!(typed_faults("tab_list_at_most", &real, &theirs), "");
+    let equal = vec![(7, theirs[7].rect)];
+    assert!(typed_faults("t", &equal, &theirs).contains("equals Chrome's"));
+    let out_of_range = vec![(theirs.len(), [0.0; 4])];
+    assert!(typed_faults("t", &out_of_range, &theirs).contains("Chrome has"));
+    let twice = vec![real[0], real[0]];
+    assert!(typed_faults("t", &twice, &theirs).contains("listed twice"));
 }
 
 /// The layout dump (`gui::inspect::dump`) of fixtures with text, grids and

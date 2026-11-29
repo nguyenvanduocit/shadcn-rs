@@ -479,6 +479,10 @@ pub struct Node<S: NodeStyle, L> {
     pub style: S,
     pub leaf: Option<L>,
     pub children: Vec<Node<S, L>>,
+    /// Its retained children that take no space (`display: none`), in
+    /// declared order (ADR-0026, "As built (K4e)"): no algorithm reads
+    /// them, nor does [`Node::count`]; they keep their identity and state.
+    pub offstage: Vec<Node<S, L>>,
     /// The owner's handle on what it keeps beside the node.
     pub user: u32,
     cache: NodeCache,
@@ -556,6 +560,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             style,
             leaf,
             children: Vec::new(),
+            offstage: Vec::new(),
             user: 0,
             cache: NodeCache::default(),
             layout: Layout::with_order(0),
@@ -792,6 +797,26 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             return Change::Inner;
         }
         Change::None
+    }
+
+    /// [`Self::settle`] for a node patched while it is not laid out (it,
+    /// or an ancestor, takes no space: ADR-0026, "As built (K4e)"). No
+    /// layout runs to take up a check of its old answers or a relayout
+    /// alone, so whatever changed drops its cached results outright: shown
+    /// again, it lays out afresh, as a node Chrome makes a layout object
+    /// for again. One that did not change keeps its cache.
+    pub fn settle_unlaid(&mut self, style: bool, content: bool, children: Change) -> Change {
+        let change = self.settle(style, content, children);
+        if change == Change::None {
+            return Change::None;
+        }
+        self.invalidate();
+        self.verify = false;
+        self.check.clear();
+        self.relayout = false;
+        self.stack = None;
+        self.grid.clear();
+        Change::Outer
     }
 
     /// Recount every subtree (a tree built directly, not settled).

@@ -1459,6 +1459,458 @@ fn bump_vec(v: &RefCell<Vec<u32>>, i: usize) {
     }
 }
 
+// ── Freezing and parking (ADR-0026 "Leaving", D037) ──────────────────────
+
+/// A frozen scope's effects run for no write and keep what they own; a
+/// thaw runs each once against current state, the owner first, and they
+/// follow writes again.
+#[test]
+fn a_frozen_scope_runs_nothing_and_a_thaw_runs_each_effect_once() {
+    let log = log();
+    let a = Signal::new(0_i32);
+    let scope = Scope::new();
+    let kept = scope.run(|| Signal::new(7_i32));
+    let l = Rc::clone(&log);
+    scope.run(|| {
+        Effect::new(move || {
+            push(&l, &format!("outer {}", a.get()));
+            let li = Rc::clone(&l);
+            Effect::new(move || push(&li, &format!("inner {}", a.get())));
+        });
+    });
+    assert_eq!(take(&log), ["outer 0", "inner 0"]);
+    scope.freeze();
+    assert!(scope.is_frozen() && is_frozen(scope.id().owner_id()));
+    a.set(1);
+    a.set(2);
+    assert!(take(&log).is_empty(), "frozen: no run");
+    assert_eq!(kept.get_untracked(), 7, "what it owns lives");
+    assert_eq!(runtime::freezing().0, 3, "the scope and both effects");
+    scope.thaw();
+    assert!(!scope.is_frozen());
+    assert_eq!(
+        take(&log),
+        ["outer 2", "inner 2"],
+        "once each, owner first, on current state"
+    );
+    a.set(3);
+    assert_eq!(take(&log), ["outer 3", "inner 3"], "subscribed again");
+    assert_eq!(runtime::freezing(), (0, false, false, 0), "nothing frozen: no gate");
+    scope.dispose();
+}
+
+/// ADR-0026's case: a branch shown while a value is there is frozen in
+/// the same update that takes the value away, before its effect's queued
+/// run, which is skipped: it never sees the value gone.
+#[test]
+fn an_effect_queued_before_its_scope_froze_is_skipped() {
+    let sel: Signal<Option<i32>> = Signal::new(Some(1));
+    let scope = Scope::new();
+    let seen = log();
+    let s = Rc::clone(&seen);
+    scope.run(|| {
+        Effect::new(move || {
+            let v = sel.get().expect("never run without a value");
+            push(&s, &v.to_string());
+        });
+    });
+    take(&seen);
+    batch(|| {
+        sel.set(None);
+        scope.freeze();
+    });
+    assert!(take(&seen).is_empty());
+    sel.set(Some(5));
+    scope.thaw();
+    assert_eq!(take(&seen), ["5"]);
+    scope.dispose();
+}
+
+/// A part frozen on its own stays frozen through a thaw of what owns it,
+/// and is thawed by its own thaw only once its owner is live.
+#[test]
+fn a_freeze_inside_a_frozen_tree_is_kept_through_the_outer_thaw() {
+    let log = log();
+    let a = Signal::new(0_i32);
+    let outer = Scope::new();
+    let (l1, l2) = (Rc::clone(&log), Rc::clone(&log));
+    let inner = outer.run(|| {
+        Effect::new(move || push(&l1, &format!("outer {}", a.get())));
+        let inner = Scope::new();
+        inner.run(|| Effect::new(move || push(&l2, &format!("inner {}", a.get()))));
+        inner
+    });
+    take(&log);
+    inner.freeze();
+    outer.freeze();
+    a.set(1);
+    outer.thaw();
+    assert_eq!(take(&log), ["outer 1"], "the inner part stays frozen");
+    assert!(inner.is_frozen());
+    a.set(2);
+    assert_eq!(take(&log), ["outer 2"]);
+    inner.thaw();
+    assert_eq!(take(&log), ["inner 2"]);
+    // Inner thawed while the outer is frozen: frozen until the outer thaws.
+    outer.freeze();
+    inner.freeze();
+    inner.thaw();
+    assert!(inner.is_frozen(), "its owner is frozen");
+    a.set(3);
+    assert!(take(&log).is_empty());
+    outer.thaw();
+    assert_eq!(take(&log), ["outer 3", "inner 3"]);
+    outer.dispose();
+    assert_eq!(runtime::freezing(), (0, false, false, 0));
+}
+
+/// What is made under a frozen owner waits for the thaw; disposing a
+/// frozen scope runs its cleanups once and leaves nothing frozen.
+#[test]
+fn an_effect_made_under_a_frozen_owner_waits_and_a_frozen_scope_disposes_once() {
+    let log = log();
+    let a = Signal::new(0_i32);
+    let scope = Scope::new();
+    scope.freeze();
+    let l = Rc::clone(&log);
+    scope.run(|| {
+        Effect::new(move || {
+            push(&l, &format!("run {}", a.get()));
+            let lc = Rc::clone(&l);
+            on_cleanup(move || push(&lc, "cleanup"));
+        });
+    });
+    assert!(take(&log).is_empty(), "made frozen: no first run");
+    a.set(1);
+    scope.thaw();
+    assert_eq!(take(&log), ["run 1"]);
+    scope.freeze();
+    a.set(2);
+    scope.dispose();
+    assert_eq!(take(&log), ["cleanup"], "once, and no run");
+    assert_eq!(runtime::freezing(), (0, false, false, 0));
+}
+
+/// D045 (3), class 13: the pending walk runs only while a commit is
+/// pending, and costs one step per owner between the effect and the
+/// pending control node: linear in the nesting, nothing per effect beyond.
+#[test]
+fn the_pending_walk_is_linear_and_runs_only_while_pending() {
+    let walked = |depth: usize| -> (u64, u64) {
+        let sel = Signal::new(0_i32);
+        let top = Scope::new();
+        top.control();
+        let tracker = top.run(|| RenderNode::new(|| ()));
+        tracker.structure(top);
+        tracker.track(|| sel.get());
+        // `depth` scopes nested under the control node, each controlled.
+        let mut inner = top;
+        for _ in 0..depth {
+            inner = inner.run(Scope::new);
+        }
+        let reset = || runtime::with(|rt| rt.walked.set(0));
+        let steps = || runtime::with(|rt| rt.walked.get());
+        let a = Signal::new(0_i32);
+        reset();
+        inner.run(|| {
+            Effect::new(move || {
+                let _ = a.get();
+            })
+        });
+        a.set(1);
+        let idle = steps();
+        sel.set(1);
+        assert!(structure_pending());
+        reset();
+        a.set(2);
+        let pending = steps();
+        top.begin_structure();
+        tracker.track(|| sel.get());
+        top.end_structure();
+        top.dispose();
+        (idle, pending)
+    };
+    let (idle_10, pending_10) = walked(10);
+    let (idle_100, pending_100) = walked(100);
+    assert_eq!((idle_10, idle_100), (0, 0), "no walk while nothing is pending");
+    assert!(
+        pending_10 > 0 && pending_100 <= pending_10.saturating_mul(12),
+        "the walk grows with the nesting, linearly: 10 deep {pending_10}, 100 deep {pending_100}"
+    );
+    assert!(pending_100 >= 100, "it walks the owners between: {pending_100}");
+}
+
+/// D037: a control node's source tracker notified marks a structure
+/// commit pending; a controlled effect due meanwhile is parked, and runs
+/// when the commit is whole, unless the commit froze it. An effect not
+/// under a control node runs at the end of its batch as ever.
+#[test]
+fn controlled_effects_wait_for_a_pending_structure_commit() {
+    let sel: Signal<Option<i32>> = Signal::new(Some(1));
+    let marks = counter();
+    let m = Rc::clone(&marks);
+    let control = Scope::new();
+    control.control();
+    let tracker = control.run(|| RenderNode::new(move || bump(&m)));
+    tracker.structure(control);
+    tracker.track(|| sel.with(Option::is_some));
+    let (kept, leaving) = control.run(|| (Scope::new(), Scope::new()));
+    let seen = log();
+    let (s1, s2, s3) = (Rc::clone(&seen), Rc::clone(&seen), Rc::clone(&seen));
+    kept.run(|| Effect::new(move || push(&s1, &format!("kept {:?}", sel.get()))));
+    leaving.run(|| Effect::new(move || push(&s2, &format!("leaving {}", sel.get().expect("a value")))));
+    let free = Scope::new();
+    free.run(|| Effect::new(move || push(&s3, &format!("free {:?}", sel.get()))));
+    take(&seen);
+
+    sel.set(None);
+    assert_eq!(marks.get(), 1, "the control node is marked");
+    assert_eq!(take(&seen), ["free None"], "only what no control node holds ran");
+    let (_, pending, gate, parked) = runtime::freezing();
+    assert!(pending && gate && structure_pending());
+    assert_eq!(parked, 2);
+    // The commit: the branch whose value went leaves.
+    control.begin_structure();
+    leaving.freeze();
+    tracker.track(|| sel.with(Option::is_some));
+    control.end_structure();
+    assert_eq!(
+        take(&seen),
+        ["kept None"],
+        "the parked effects ran, the frozen one skipped"
+    );
+    assert!(!runtime::freezing().1);
+    // Nothing pending: controlled effects run at once again.
+    let shown = Signal::new(0_i32);
+    let s4 = Rc::clone(&seen);
+    kept.run(|| Effect::new(move || push(&s4, &format!("shown {}", shown.get()))));
+    take(&seen);
+    shown.set(1);
+    assert_eq!(take(&seen), ["shown 1"]);
+    leaving.dispose();
+    control.dispose();
+    free.dispose();
+    assert_eq!(runtime::freezing(), (0, false, false, 0));
+}
+
+/// D037: in a fork, freezing and thawing write the arena only through its
+/// logged steps; rolled back, the arena is exactly as it was.
+#[cfg(debug_assertions)]
+#[test]
+fn a_freeze_or_thaw_in_a_fork_rolls_back_whole() {
+    let a = Signal::new(0_i32);
+    let ran = counter();
+    let r = Rc::clone(&ran);
+    let scope = Scope::new();
+    scope.run(|| {
+        Effect::new(move || {
+            a.get();
+            bump(&r);
+            Effect::new(move || {
+                a.get();
+            });
+        });
+    });
+    let before = runtime::digest();
+    crate::engine::in_cold_frame(|| scope.freeze());
+    assert_eq!(runtime::digest(), before, "a freeze rolled back");
+    a.set(1);
+    assert_eq!(ran.get(), 2, "live, it still runs");
+    scope.freeze();
+    let frozen = runtime::digest();
+    crate::engine::in_cold_frame(|| scope.thaw());
+    assert_eq!(runtime::digest(), frozen, "a thaw rolled back");
+    assert!(scope.is_frozen());
+    a.set(2);
+    assert_eq!(ran.get(), 2);
+    scope.thaw();
+    assert_eq!(ran.get(), 3);
+    scope.dispose();
+}
+
+/// Watchers grouped under scopes that steps freeze, thaw, write and
+/// dispose, against the graph that recomputes everything: a frozen
+/// watcher never runs; one that becomes live runs once, on current state,
+/// if what it read changed while it was not (ADR-0036: freezing keeps its
+/// links, so the thaw knows), else not at all; a live one runs once per
+/// change of what it read.
+#[test]
+fn seeded_freezing_matches_a_full_recompute_after_every_step() {
+    crate::testing::run_seeded(GRAPHS, &[], seeded_freezing);
+}
+
+#[expect(clippy::too_many_lines, reason = "one graph, built, driven and checked in order")]
+fn seeded_freezing(seed: u64) {
+    struct Frozen {
+        spec: Spec,
+        group: usize,
+        scope: Scope,
+        own: bool,
+        alive: bool,
+    }
+    let mut rng = Rng(seed.wrapping_add(7).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let root = Scope::new();
+    let signals = 2_usize.saturating_add(rng.below(5));
+    let computeds = 1_usize.saturating_add(rng.below(10));
+    let mut values: Vec<i64> = (0..signals).map(|_| i64::try_from(rng.below(10)).unwrap()).collect();
+    let mut specs: Vec<Spec> = Vec::new();
+    let nodes: Rc<RefCell<Vec<Node>>> = Rc::new(RefCell::new(Vec::new()));
+    root.run(|| {
+        for &v in &values {
+            nodes.borrow_mut().push(Node::Signal(Signal::new(v)));
+        }
+        for k in 0..computeds {
+            let below = signals.saturating_add(k);
+            let spec = Spec {
+                deps: [rng.below(below), rng.below(below), rng.below(below)],
+                modulo: 3_i64.saturating_add(i64::try_from(rng.below(5)).unwrap()),
+            };
+            specs.push(spec.clone());
+            let all = Rc::clone(&nodes);
+            let c = Computed::new(move || {
+                let nodes: Vec<Node> = all.borrow().clone();
+                eval(&spec, &|i| nodes[i].get())
+            });
+            nodes.borrow_mut().push(Node::Computed(c));
+        }
+    });
+    let total = signals.saturating_add(computeds);
+    let oracle = |values: &[i64]| -> Vec<i64> {
+        let mut all: Vec<i64> = values.to_vec();
+        for spec in &specs {
+            let v = eval(spec, &|i| all[i]);
+            all.push(v);
+        }
+        all
+    };
+    // Two groups, each a scope holding three watchers, each in a scope.
+    let groups: Vec<Scope> = root.run(|| (0..2).map(|_| Scope::new()).collect());
+    let mut group_frozen = [false; 2];
+    let seen: Rc<RefCell<Vec<Vec<i64>>>> = Rc::new(RefCell::new(vec![Vec::new(); 6]));
+    let mut watchers: Vec<Frozen> = Vec::new();
+    for w in 0..6_usize {
+        let group = w / 3;
+        let spec = Spec {
+            deps: [rng.below(total), rng.below(total), rng.below(total)],
+            modulo: 3_i64.saturating_add(i64::try_from(rng.below(5)).unwrap()),
+        };
+        let (s, all, sp) = (Rc::clone(&seen), Rc::clone(&nodes), spec.clone());
+        let scope = groups[group].run(Scope::new);
+        scope.run(|| {
+            Effect::new(move || {
+                let nodes: Vec<Node> = all.borrow().clone();
+                let v = eval(&sp, &|i| nodes[i].get());
+                s.borrow_mut()[w].push(v);
+            });
+        });
+        watchers.push(Frozen {
+            spec,
+            group,
+            scope,
+            own: false,
+            alive: true,
+        });
+    }
+    let live = |w: &Frozen, gf: &[bool; 2]| w.alive && !w.own && !gf[w.group];
+    let mut expected = oracle(&values);
+    // Per watcher: something it read changed while it was not live.
+    let mut stale = [false; 6];
+    for step in 0..80 {
+        let was: Vec<bool> = watchers.iter().map(|w| live(w, &group_frozen)).collect();
+        let lens: Vec<usize> = seen.borrow().iter().map(Vec::len).collect();
+        let before = expected.clone();
+        let op = rng.below(10);
+        match op {
+            0 | 1 => {
+                let w = rng.below(watchers.len());
+                let x = &mut watchers[w];
+                if x.alive {
+                    if x.own {
+                        x.scope.thaw();
+                    } else {
+                        x.scope.freeze();
+                    }
+                    x.own = !x.own;
+                }
+            }
+            2 => {
+                let g = rng.below(2);
+                if group_frozen[g] {
+                    groups[g].thaw();
+                } else {
+                    groups[g].freeze();
+                }
+                group_frozen[g] = !group_frozen[g];
+            }
+            3 => {
+                let w = rng.below(watchers.len());
+                let x = &mut watchers[w];
+                if x.alive {
+                    x.scope.dispose();
+                    x.alive = false;
+                }
+            }
+            _ => {
+                let writes = 1_usize.saturating_add(rng.below(3));
+                batch(|| {
+                    for _ in 0..writes {
+                        let i = rng.below(signals);
+                        let v = i64::try_from(rng.below(10)).unwrap();
+                        values[i] = v;
+                        if let Node::Signal(s) = nodes.borrow()[i] {
+                            s.set(v);
+                        }
+                    }
+                });
+                expected = oracle(&values);
+            }
+        }
+        for (k, node) in nodes.borrow().iter().enumerate() {
+            assert_eq!(node.get(), expected[k], "seed {seed} step {step}: node {k}");
+        }
+        for (w, x) in watchers.iter().enumerate() {
+            let now = live(x, &group_frozen);
+            assert_eq!(
+                x.scope.is_alive() && x.scope.is_frozen(),
+                x.alive && !now,
+                "seed {seed} step {step}: watcher {w} frozen state"
+            );
+            let ran = seen.borrow()[w].len().saturating_sub(lens[w]);
+            let changed = reads(&x.spec, &before).iter().any(|&n| before[n] != expected[n]);
+            // ADR-0036 (Vue 3.5's pause): one that becomes live runs once
+            // if something it read changed while it was not (a sticky
+            // flag: changed and changed back still counts), else not.
+            let want = if now && !was[w] {
+                usize::from(stale[w] || changed)
+            } else if now {
+                usize::from(changed)
+            } else {
+                0
+            };
+            if now {
+                stale[w] = false;
+            } else if changed {
+                stale[w] = true;
+            }
+            assert_eq!(
+                ran, want,
+                "seed {seed} step {step} op {op}: watcher {w} (live {now}, was {}) ran {ran}",
+                was[w]
+            );
+            if now {
+                assert_eq!(
+                    seen.borrow()[w].last().copied(),
+                    Some(eval(&x.spec, &|i| expected[i])),
+                    "seed {seed} step {step}: watcher {w} saw a stale value"
+                );
+            }
+        }
+    }
+    root.dispose();
+    assert_eq!(graph(), Graph::default(), "seed {seed}: the scope took everything");
+    assert_eq!(runtime::freezing(), (0, false, false, 0), "seed {seed}");
+}
+
 // ── Allocation-free steady state ─────────────────────────────────────────
 
 #[test]
@@ -1589,6 +2041,64 @@ fn a_panicking_cleanup_leaves_none_after_it_unrun() {
     let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scope.dispose()));
     assert!(out.is_err(), "the panic goes on");
     assert_eq!(ran.get(), 1, "the cleanup after it ran");
+}
+
+/// The effect-run hot path, timed (D037's budget: freeze and parking add
+/// at most one predictable branch per run when nothing is frozen or
+/// pending). A measurement, run before and after in the build it runs in:
+/// `cargo test -p gui --release --lib -- --ignored effect_run_timing --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn effect_run_timing() {
+    let best = |f: &dyn Fn()| {
+        (0..7)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                f();
+                t.elapsed()
+            })
+            .min()
+            .unwrap_or_default()
+    };
+    // Fan-out: one signal, 10 000 effects, 100 writes.
+    let scope = Scope::new();
+    let hits = Rc::new(Cell::new(0_u64));
+    let src = Signal::new(0_u64);
+    scope.run(|| {
+        for _ in 0..10_000 {
+            let h = Rc::clone(&hits);
+            Effect::new(move || h.set(h.get().wrapping_add(src.get())));
+        }
+    });
+    let fan = best(&|| {
+        for _ in 0..100 {
+            src.update(|v| *v = v.wrapping_add(1));
+        }
+    });
+    // Chains: 1 000 signals, each read by an effect, written in one batch.
+    let sigs: Vec<Signal<u64>> = scope.run(|| (0..1_000_u64).map(Signal::new).collect());
+    scope.run(|| {
+        for &s in &sigs {
+            let h = Rc::clone(&hits);
+            Effect::new(move || h.set(h.get().wrapping_add(s.get())));
+        }
+    });
+    let batched = best(&|| {
+        for _ in 0..100 {
+            batch(|| {
+                for s in &sigs {
+                    s.update(|v| *v = v.wrapping_add(1));
+                }
+            });
+        }
+    });
+    eprintln!(
+        "effect runs: fan-out {:.1} ns/run, batched {:.1} ns/run ({})",
+        f64::from(u32::try_from(fan.as_nanos()).unwrap_or(u32::MAX)) / 1.0e6,
+        f64::from(u32::try_from(batched.as_nanos()).unwrap_or(u32::MAX)) / 1.0e5,
+        hits.get() % 2
+    );
+    scope.dispose();
 }
 
 /// Review r14 D: an engine commit step is one batch, its effects run once

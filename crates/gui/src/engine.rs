@@ -72,11 +72,16 @@ pub use release::shutdown;
 #[cfg(test)]
 pub(crate) use release::{pending as releases_pending, run_releases, when_live};
 mod turn;
+#[cfg(debug_assertions)]
+pub(crate) use turn::injected;
 pub(crate) use turn::{
-    Commit, Entering, Failed, Gather, Owned, Stored, ThisTurn, attempt, commit, commit_here, contained, dispatching,
-    drop_quietly, go_on, in_commit, in_turn, raise, said_of, stored_kind, turn, turn_own,
+    Commit, Entering, Failed, Gather, Hold, Kept, Owned, Stored, ThisTurn, attempt, call_out_of, commit, commit_here,
+    contained, dispatching, drop_quietly, go_on, hold, in_commit, in_turn, raise, ruled, said_of, stored_kind, turn,
+    turn_own,
 };
-pub use turn::{Site, Turn, call_out, stored_kinds};
+#[cfg(debug_assertions)]
+pub use turn::{GateFault, held_asks, inject};
+pub use turn::{HeldAs, Site, Turn, call_out, stored_kinds};
 
 /// What a cold frame does to one piece of state: `enter` gives what to put
 /// back; `drain` takes what the frame made out of the piece while the frame

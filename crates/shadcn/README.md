@@ -94,8 +94,8 @@ Every component has a gallery page, `examples/docs/pages/<name>.rs`:
 `script()` drives it (hover, click, type, press keys) and takes frames.
 
 ```sh
-cargo run -p shadcn --example docs -- --shots /tmp/shots <name>          # light
-cargo run -p shadcn --example docs -- --shots /tmp/shots-dark <name> --dark
+cargo run -p shadcn --example docs -- --shots target/shots <name>          # light
+cargo run -p shadcn --example docs -- --shots target/shots-dark <name> --dark
 ```
 
 Each step writes `NN-step.png` (2× scale), `NN-step.overlay.png` (boxes and
@@ -114,7 +114,7 @@ own when it has no module, so every page starts with one.
 
 ```sh
 cargo run -p shadcn --example docs                          # the docs, in a window
-cargo run -p shadcn --example docs -- --docs-trace /tmp/docs  # walked headless, a PNG per step
+cargo run -p shadcn --example docs -- --docs-trace target/docs  # walked headless, a PNG per step
 ```
 
 The window is ui.shadcn.com/docs for this crate: Getting Started (this
@@ -141,7 +141,8 @@ heap), and two pointer walks over its targets. A page `FAIL`s when its
 steady p95 passes the budget, or when the second walk leaves more than
 256 KB held past the first (a leak: the page shows what it showed).
 
-Each set of pages keeps its runs in `/tmp/shadcn-bench[-dark]/<pages>/`:
+Each set of pages keeps its runs in `target/shadcn-bench[-dark]/<pages>/`
+(under `$CARGO_TARGET_DIR` when set; never `/tmp`, which a reboot wipes):
 `bench.txt`, `bench.json` (one object per page) and `bench.prev.json`, the
 run before, which the new run is compared with (`--baseline`). A page whose
 fastest round moved more than 40% and 1 ms is named `SLOWER` or `FASTER`; a
@@ -170,7 +171,7 @@ Two more headless views of the same numbers:
   frame's report (`NN-step.txt`, `trace.txt`): its causes, signals, times,
   layout changes and what it holds (`holds`).
 - Where the time goes: `docs --bench <page> --frames=1500 &` then macOS
-  `sample <pid> 8 -file /tmp/page.sample` ("Sort by top of stack").
+  `sample <pid> 8 -file target/page.sample` ("Sort by top of stack").
 
 In a window, `cargo run --release -p shadcn --example docs -- --hud` (or F10
 in any `gui` window) shows a four-line HUD: the frame time, its p95, frames
@@ -200,7 +201,7 @@ Attached to a running app (`docs --serve`, or any `gui` app with
 ```sh
 $D --serve &                                # prints the socket it listens on
 $D --attach components                      # the newest app listening
-$D --attach -e 'click Button' -e 'screenshot /tmp/now.png' -e memory
+$D --attach -e 'click Button' -e 'screenshot target/now.png' -e memory
 ```
 
 | | Commands |
@@ -272,14 +273,14 @@ port scores ≥ 90 (`PASS`, no need to look); 75–90 is `WARN` (read its
 `side.png`); below 75 is `FAIL`, a port defect, and `run.sh` exits non-zero.
 A demo listed in `verdict/better.tsv` with why ours is better grades `BETTER`.
 The run ends with the mean score, the FAIL count and the tolerance it judged
-with, and writes `/tmp/shadcn-verdict/<style>/<pages>[-dark][@<theme>]/verdict.json` (page, demo,
+with, and writes `target/shadcn-verdict/<style>/<pages>[-dark][@<theme>]/verdict.json` (page, demo,
 score, grade, sizes) for tools. `side.png`, per demo under
 `<page>/<Demo>/` there, holds theirs, ours, ours at half opacity over
 theirs, and theirs faded with differing pixels magenta, top to bottom.
 `run.sh --style <name> --theme <spec>` judges a style (vega by default) in a theme
 (`baseColor=zinc,theme=blue,radius=large`: shadcn's picker choices); the reference
 renders the base components under `.style-<name>`, as shadcn-vue's previews do, and
-`/tmp/shadcn-verdict/index.html` sets every style's report side by side
+`target/shadcn-verdict/index.html` (under `$CARGO_TARGET_DIR` when set) sets every style's report side by side
 (`run.sh --help`).
 
 The tolerance forgives how the two rasterisers differ, never the port; each

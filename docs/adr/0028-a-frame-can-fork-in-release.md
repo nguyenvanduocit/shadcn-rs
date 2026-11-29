@@ -1164,6 +1164,33 @@ component; and each is also right on its own.
 - **At K4a the ports deliver at once and nothing forks.** F2 and F3 change no component code: F2 turns the fork on
   in release, F3 routes the same calls through the outbox while a fork is open.
 
+**As built (K4g).** `gui::port` (`crates/gui/src/port.rs`) and `gui::random` (`crates/gui/src/random.rs`):
+
+- A `Port` is `!Send` and `!Sync`: its `deliver` lives on the UI thread. Another thread uses a mailbox's `Sender`.
+- A `deliver` that panics does not lose the queue. Each delivery runs under its own catch, the posts it queued are
+  delivered in order, and then the first panic goes on.
+- A job's `Cancel` is the closed flag of its answer mailbox. Retiring that mailbox sets it at once, even while a
+  delivery holds the receiver; retiring happens as the owner ends or the window closes. From then on, `send` to it
+  answers `Closed`. A job that answered is not cancelled. `Task::cancel` inside a fork does nothing (rule 5).
+- A finished or cancelled job frees its mailbox and the window's record of it, also when it never sent a value and
+  when its answer was delivered by address (`deliver_one`). The last of a mailbox's senders rings its bell once as
+  it goes (an `engine::Ending`, so a live sender let go of in a check rings after the switch back); the delivery that
+  ring asks for finds every sender gone and lets the mailbox go. A mailbox that was retired or released first is
+  marked `gone` and wakes nothing. Each job still keeps one `on_release` closure, about 16–27 bytes, until its owner
+  ends: the reactive core has no way to take a release back.
+- `Port::is_open` reads the live port registry inside a check too (rule 5: a check reads live state; only effects
+  are held back).
+- A delivery runs no other handler inside it. A handler that delivers (a nested `deliver`, or `run_post` inside a
+  post) gets `false`, and the outer loop runs the next item after the current one returns. An idle delivery costs
+  one ordered-map step per mailbox (n log n; 8k mailboxes cost under 24× what 1k do, the test's bound, where they cost 72×): the drains sit in
+  place order and are lent out one at a time, with no copy of the list.
+- **Known cost: one OS thread per job.** There is no pool. Revisit when a workload starts jobs faster than threads
+  start (about 10 µs each), or when more than about 64 jobs run at once. The answer then is a bounded pool behind
+  the same `spawn`, which changes no caller.
+- With no seed set, the first draw makes the first seed once for the process (a `OnceLock`, listed in the process-state lint). It cannot be a
+  `Shared` engine-local, because a fork that touched one first would get a stand-in of its own. A check that draws first and the
+  live draw it stands for therefore start at the same state.
+
 ### Panics
 
 - **In a check:** the check is discarded and the panic is reported; the live root is untouched. In debug builds and
