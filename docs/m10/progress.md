@@ -317,3 +317,10 @@ Machine rebooted ~08:28; /tmp/m10 wiped. Restored from transcripts (Write/Edit/R
 - GATE done (cap 1, measurement): no-go on Lay (issue 145: a width-changing rename in 1 of 1,000 rows makes 1,005 layout calls). Go on run-once, typed parts, list window and cold check. PM: D120 lets PORT-base and PORT-rest start; the other families wait for LAY-OVERFLOW plus GATE-LAY (D122). The bench rise (issue 146) goes to perf-dx-lead and does not block (D121). Wave 4.
 - Started: PORT-rest (Codex astra engineer). S9B was stale (its runner had stopped, 290 lines uncommitted, overlapping PORT-base): a Codex engineer finishes it, and PORT-base starts after it is committed. The architect is designing LAY-OVERFLOW and the FIELD-REPLAY watchdog.
 - S9B done (355d34bd; Codex r1 FAIL on calendar chevron focus, r2 PASS): vega batch 2 finished within its diff; 116 of 117 demos at baseline. PORT-base started (Codex astra). Decisions: D123 (replay watchdog), D124 and D127 (overflow is not a layout answer; sibling scans go to a new LAY-DIRTY task), D125 (layout counts exact), D126 (GATE-LAY quiet bench), D128 (in-box rename budget 4/2, constant in N).
+- FIELD-REPLAY done (cf9f264b, r5): progress watchdog; class-25 load flakes in field_incidents and field_log are filed for F3.
+- POPFIX done (703ee926, r2). `Over` aligns by NodeRef, a caller-owned name (D132). Placement is tracked.
+- LAY-OVERFLOW done (1b473264, r2). In-box rename is 4/2 at any N; icons owned by the initial containing block take 1 call.
+- PORT-base and PORT-rest committed (945e382e). Base legacy is 0. PORT-rest is parked: its 112 legacy test sites go to K8, and the docs wrappers wait for the page contract (PORT-content).
+- PRESENCE-EXIT (D131, issue 160) and RELOCATE (D130, issue 154) done (6cc17ae8, r2 each).
+- GATE-LAY go (669f2714, D133). Counts and the budget pass. The instruction rise is engine-wide (the badge control is +61%) and is filed for RELEASE.
+- Started PORT-overlay and PORT-menu. Form, data and content overlap S9C's uncommitted style files from another session.
