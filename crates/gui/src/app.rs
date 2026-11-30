@@ -415,11 +415,11 @@ fn close_window(window: &Rc<crate::focus::FocusRoot>, close_root: impl FnOnce())
         match ran {
             Ok(()) | Err(None) => Ok(()),
             Err(Some(p)) => {
-                let said = crate::engine::said_of(&p);
+                let said = crate::engine::said_of(&p.payload);
                 if crate::engine::dispatching() {
-                    crate::engine::raise(p);
+                    p.report();
                 } else {
-                    crate::engine::drop_quietly(p);
+                    crate::engine::drop_quietly(p.payload);
                 }
                 Err(said)
             }
@@ -1685,12 +1685,14 @@ fn merge(scene: Option<Scene>, over: Option<&Scene>) -> Option<Scene> {
 }
 
 /// How the app runs in its window.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunOptions {
     pub debug: DebugTools,
     /// `prefers-reduced-motion: reduce`: transitions and animations take no
     /// time and loops stand still ([`Motion::set_reduced`]).
     pub reduced_motion: bool,
+    /// Local field recording, with user content redacted by default.
+    pub field: Option<crate::field::FieldConfig>,
 }
 
 /// The live window: a pipeline plus the debug switches.
@@ -1834,8 +1836,34 @@ fn short_causes(causes: &[String]) -> String {
 }
 
 impl WindowHandler for Live {
+    fn field_report(&self) -> Option<&FrameReport> {
+        Some(&self.report)
+    }
+
     fn frame(&mut self, target: &mut dyn Compose, begin: MainFrame, size: (u32, u32), scale: f32) {
-        self.pipeline.draw_with(target, begin, size, scale, &mut self.report);
+        self.frame_with_access(target, begin, size, scale, None);
+    }
+
+    fn frame_with_access(
+        &mut self,
+        target: &mut dyn Compose,
+        begin: MainFrame,
+        size: (u32, u32),
+        scale: f32,
+        title: Option<&str>,
+    ) -> Option<accesskit::TreeUpdate> {
+        let update = self
+            .pipeline
+            .turn(|pipeline| {
+                pipeline.draw_frame(target, begin, size, scale, &mut self.report);
+                crate::field::stage_frame(&self.report);
+                title.map(|title| {
+                    let update = pipeline.access_update_in(scale, title);
+                    crate::field::stage_access_nodes(update.nodes.len());
+                    update
+                })
+            })
+            .flatten();
         let report = &self.report;
         self.history.push(report);
         if self.log && report.changed() {
@@ -1854,6 +1882,7 @@ impl WindowHandler for Live {
             let overlay = self.pipeline.overlays(size, scale);
             target.overlay(overlay);
         }
+        update
     }
 
     fn take_scroll(&mut self, pulled: crate::compositor::Pulled) -> bool {
@@ -1918,7 +1947,13 @@ impl WindowHandler for Live {
     }
 
     fn focused(&mut self) -> bool {
-        self.pipeline.turn(Pipeline::reload_text_settings).unwrap_or(true)
+        self.pipeline
+            .turn(|pipeline| {
+                let changed = pipeline.reload_text_settings();
+                crate::field::told(crate::compositor::input_log::Told::Settings(*pipeline.text.settings()));
+                changed
+            })
+            .unwrap_or(true)
     }
 
     fn resized(&mut self, size: (f32, f32)) {
@@ -1996,11 +2031,12 @@ impl WindowHandler for Live {
 ///
 /// F12 toggles the debug overlay and F10 the frame HUD; `options.debug` sets
 /// what the debug tools do from the start.
-pub fn run<C>(title: &str, setup: impl FnOnce() -> C + Send + 'static, options: RunOptions) -> !
+pub fn run<C>(title: &str, setup: impl FnOnce() -> C + Send + 'static, mut options: RunOptions) -> !
 where
     C: Fn() -> Element + 'static,
 {
-    window::run(title, move || live(setup, options))
+    let field = crate::field::FieldConfig::configured(options.field.take());
+    window::run_field(title, move || live(setup, options), field)
 }
 
 /// The app as [`run`] runs it, on its UI and render threads with no window
@@ -2013,7 +2049,7 @@ where
 /// When there is no GPU or a thread cannot start.
 pub fn offscreen<C>(
     setup: impl FnOnce() -> C + Send + 'static,
-    options: RunOptions,
+    mut options: RunOptions,
     size: (u32, u32),
     scale: f32,
     interval: Duration,
@@ -2021,7 +2057,8 @@ pub fn offscreen<C>(
 where
     C: Fn() -> Element + 'static,
 {
-    window::Offscreen::start(move || live(setup, options), size, scale, interval)
+    let field = crate::field::FieldConfig::configured(options.field.take());
+    window::Offscreen::start_field(move || live(setup, options), size, scale, interval, field)
 }
 
 /// The window's handler, made on the UI thread: `setup` runs there first.
@@ -2061,6 +2098,11 @@ where
         actions,
         report: FrameReport::default(),
     })
+}
+
+pub(crate) fn measure_live_frames(frames: usize) -> Option<crate::heap::ThreadHeap> {
+    let mut handler = live(|| || crate::div().into_element(), RunOptions::default());
+    window::measure_live_frames(handler.as_mut(), frames)
 }
 
 /// Listen for devtools commands; `None` (and a line on stderr) when the
@@ -2538,7 +2580,8 @@ impl Scenario {
             }
             Told::Visible(v) => crate::environment::put_window_visible(t, *v),
             Told::Chrome(c) => self.pipeline.window_active_in(t, c.active),
-            Told::Access(_) | Told::Quit => {}
+            Told::Lost => self.pipeline.recommit(),
+            Told::Access(_) | Told::Quit | Told::Settings(_) | Told::Paste { .. } => {}
         }
         Ok(())
     }

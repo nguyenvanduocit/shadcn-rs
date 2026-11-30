@@ -93,6 +93,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "ID_BLOCKS_LEASED",
         "the blocks of ids leased, live and forks' apart: advanced once per 2^16 ids a thread hands out, never reclaimed; a fork never leases a live block (ADR-0028, rule 3)",
     ),
+    (
+        "crates/gui/src/field.rs",
+        "HOOK",
+        "Rust's process panic hook is chained once, only on opt-in, and looks up an existing per-thread recorder",
+    ),
     // Statics a `macro_rules!` makes, one per expansion.
     (
         "crates/gui/src/engine.rs",
@@ -1031,6 +1036,11 @@ fn advanced_by_hand(src: &str, f: &str) -> bool {
 /// immutable once made (ADR-0028), as a fork neither enters nor puts it
 /// back, so what one wrote there would stand live.
 const SHARED_CELLS: &[(&str, &str, &str)] = &[
+    (
+        "crates/gui/src/field.rs",
+        "LIVE",
+        "the recorder only observes live engine work; every borrow that could write uses field_world_is_live before accessing the state, including panic hooks",
+    ),
     (
         "crates/gui/src/focus.rs",
         "WINDOW_OF",

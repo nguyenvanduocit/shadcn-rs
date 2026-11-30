@@ -24,7 +24,7 @@ crate::engine::engine_local! {
 static ORIGIN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
 
 /// The seed a sequence with none set starts at ([`ORIGIN`]).
-fn origin() -> u64 {
+pub(crate) fn origin() -> u64 {
     *ORIGIN.get_or_init(fresh)
 }
 

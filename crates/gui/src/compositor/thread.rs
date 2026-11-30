@@ -196,6 +196,7 @@ pub(crate) enum FromRender {
     /// the UI routes it from there, and may consume it.
     Wheel {
         input: Input,
+        sent: Instant,
         shown: Seen,
         /// What the compositor scrolled since the last hand-off: the UI
         /// takes it in first (ADR-0033).
@@ -979,6 +980,9 @@ impl RenderThread {
         self.restore_due = false;
         // A main frame for the full commit.
         self.wants = true;
+        if let Some(f) = &self.forwarding {
+            f.send(|route| route.renderer_lost());
+        }
         (self.to_ui)(FromRender::Lost);
     }
 
@@ -1295,7 +1299,7 @@ impl RenderThread {
                 point,
                 delta,
                 at,
-                sent: _,
+                sent,
                 precise,
                 phase,
                 shown,
@@ -1314,7 +1318,12 @@ impl RenderThread {
                     super::Dispatched::Ui(input) => {
                         // Handed on as input is.
                         let pulled = self.compositor.pull();
-                        (self.to_ui)(FromRender::Wheel { input, shown, pulled });
+                        (self.to_ui)(FromRender::Wheel {
+                            input,
+                            sent,
+                            shown,
+                            pulled,
+                        });
                         return true;
                     }
                     super::Dispatched::Scrolled => {

@@ -279,3 +279,13 @@ Applying captured settings during app replay is FIELD-REPLAY work. The recorder'
 - `cargo test -p gui --test field_log` and `cargo test -p gui --test field_incidents` each passed 4 tests per mode. `cargo test -p gui --lib field` passed 45 per mode, including the stopped-consumer saturation check. The recorder's active send path uses `try_send`; the join is in platform/offscreen shutdown.
 - The redaction referee with `GUI_TEST_SKIP_FIELD_REDACTION=1` failed in both modes at `field_log.rs:92` with `a generated secret reached the file`. The live layout-write variant and its equal-run comparison passed in both modes. No production source was edited to run a mutation.
 - The temporary `crates/gui/tests/repro_fx2.rs` was deleted.
+
+## r2 verify
+
+**PASS** for C1, C2 and C3. Each temporary integration test ran once plain and once with `GUI_COLD_CHECK=1`.
+
+| Item | Verdict | Test output (plain / cold) | Implementation and engineer regression coverage |
+| --- | --- | --- | --- |
+| C1 | FIXED | `cleanup_preserves_primary_signature ... ok` / `ok` | The arbiter retrieves hook metadata matching the caught payload. The QA test observed the click-handler source file and the same signature with and without the caught cleanup overflow. The engineer’s `panic_signature_survives_a_line_shift` checks signature equality across those two cases. |
+| C2 | FIXED | `a_build_name_is_not_an_incident ... ok` / `ok` | Reconciliation requires a finite timestamp and a 16-digit hexadecimal incident signature. A clean app named `incident` left no retained log or phantom signature row. The engineer’s `header_tokens_cannot_create_an_incident` checks the retention outcome for that name. |
+| C3 | FIXED | `focus_settings_keep_their_place_in_the_input_order ... ok` / `ok` | The UI inbox orders input records with dispatch, and focus records settings during its turn. The QA test held setup through input forwarding and read focus, settings, then IME commit from disk. The engineer’s `queued_input_follows_the_focus_settings_read` checks that same order in the parsed log under backlog. |

@@ -22,6 +22,7 @@ pub mod element;
 pub mod engine;
 pub mod environment;
 pub mod events;
+pub mod field;
 pub mod figure;
 pub mod focus;
 pub mod geometry;

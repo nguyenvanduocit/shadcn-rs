@@ -19,7 +19,7 @@ pub const CAPACITY: usize = 256;
 pub type Slot = OnceCell<Box<dyn Any>>;
 
 thread_local! {
-    static SLOTS: Box<[Slot]> = (0..CAPACITY).map(|_| OnceCell::new()).collect();
+    static SLOTS: OnceCell<Box<[Slot]>> = const { OnceCell::new() };
     /// What uses of the slots are noted: [`WATCHING`], [`NOTING`] and
     /// [`NOTED`].
     static FLAGS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
@@ -153,20 +153,30 @@ pub fn noting<R>(f: impl FnOnce() -> R) -> (R, bool) {
 /// Run `f` on slot `index` of this thread, `None` past [`CAPACITY`].
 pub fn with<R>(index: usize, f: impl FnOnce(Option<&Slot>) -> R) -> R {
     touch(index);
-    SLOTS.with(|s| f(s.get(index)))
+    SLOTS.with(|s| f(s.get_or_init(new_slots).get(index)))
 }
 
 /// [`with`], unless the thread's slots are gone (it is ending).
 pub fn try_with<R>(index: usize, f: impl FnOnce(Option<&Slot>) -> R) -> Result<R, AccessError> {
     touch(index);
-    SLOTS.try_with(|s| f(s.get(index)))
+    SLOTS.try_with(|s| f(s.get_or_init(new_slots).get(index)))
 }
 
 /// [`try_with`], unnoted: the engine's own moves as a check switches back to
 /// the live world, so a [`watch`] over the switch sees only what other code
 /// reached (gui's ADR-0034, S1).
 pub fn try_with_quiet<R>(index: usize, f: impl FnOnce(Option<&Slot>) -> R) -> Result<R, AccessError> {
-    SLOTS.try_with(|s| f(s.get(index)))
+    SLOTS.try_with(|s| f(s.get_or_init(new_slots).get(index)))
+}
+
+/// Look for an already allocated slot without initializing TLS or noting
+/// an engine access. Diagnostics can ask this even while a thread unwinds.
+pub fn try_existing<R>(index: usize, f: impl FnOnce(&Slot) -> Option<R>) -> Option<R> {
+    SLOTS.try_with(|s| f(s.get()?.get(index)?)).ok().flatten()
+}
+
+fn new_slots() -> Box<[Slot]> {
+    (0..CAPACITY).map(|_| OnceCell::new()).collect()
 }
 
 /// A key's slot before it is given one.

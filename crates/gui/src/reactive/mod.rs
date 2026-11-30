@@ -43,6 +43,22 @@ pub(crate) fn phase() -> Phase {
     runtime::with(|rt| rt.phase)
 }
 
+pub(crate) fn field_phase() -> Phase {
+    runtime::try_with(|rt| rt.phase).unwrap_or_default()
+}
+
+pub(crate) fn field_owner() -> Option<OwnerId> {
+    runtime::try_with(|rt| rt.active_owner.filter(|&o| rt.live(o).is_some()))
+        .flatten()
+        .map(runtime::NodeId::owner_id)
+}
+
+pub(crate) fn field_owners(owner: OwnerId, visit: impl FnMut(OwnerId) -> bool) {
+    if let Some(node) = owner.node() {
+        runtime::try_with(|rt| rt.field_owners(node, visit));
+    }
+}
+
 /// Run `f` as `phase` of the running frame (the late-write check); `settles`
 /// for a layout pass that another follows when it dirties what was read.
 /// Run `f` as the render (or setup) of component `name`: it may write no

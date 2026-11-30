@@ -1172,6 +1172,20 @@ impl Runtime {
         (subs != NONE).then(|| self.l(subs).sub)
     }
 
+    pub(crate) fn field_owners(&self, node: NodeId, mut visit: impl FnMut(OwnerId) -> bool) {
+        if self.live(node).is_none() {
+            return;
+        }
+        let mut next = Some(node.index);
+        while let Some(i) = next {
+            let Some(id) = self.id_of(i) else { break };
+            if !visit(id.owner_id()) {
+                break;
+            }
+            next = self.owner_of(i);
+        }
+    }
+
     /// The nearest scope above node `i` marked [`state::PENDING`]: a
     /// control node whose structure commit has not run. O(depth), asked
     /// only while one is pending.
@@ -1695,6 +1709,11 @@ impl Runtime {
     pub(crate) fn dispose_index(&mut self, i: usize) {
         if !self.node(i).is_some_and(|n| n.alive) {
             return;
+        }
+        if crate::field::enabled()
+            && let Some(owner) = self.id_of(i)
+        {
+            crate::field::forget_owner(owner.owner_id());
         }
         self.set_flags(i, flag::NONE);
         // Mark it gone first so an unlink that reaches it again stops here.
@@ -2667,7 +2686,6 @@ pub(crate) fn in_phase<R>(phase: Phase, settles: bool, f: impl FnOnce() -> R) ->
 /// writes, one it did not make, panics in a debug build. The effects it
 /// makes run once it returns, before its children resolve and before
 /// layout; in a cold re-render they never run (they go with its scope).
-#[cfg_attr(not(debug_assertions), expect(unused_variables, reason = "the check is debug only"))]
 pub(crate) fn rendering<R>(name: &'static str, f: impl FnOnce() -> R) -> R {
     struct Leave(usize);
     impl Drop for Leave {
@@ -2687,6 +2705,7 @@ pub(crate) fn rendering<R>(name: &'static str, f: impl FnOnce() -> R) -> R {
     });
     // Marked for the render only (it has a `Drop` in debug builds only).
     let out = {
+        let _field = crate::field::context(crate::engine::Site::Render, None, Some(name));
         let _marked = Marked::enter(
             #[cfg(debug_assertions)]
             Some(Pure::Render(name)),

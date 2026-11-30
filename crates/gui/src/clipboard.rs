@@ -37,5 +37,7 @@ pub(crate) fn answered<C>(text: String, context: C, answer: impl FnOnce(Wrote, C
 /// The clipboard's text, if it holds any: an input read.
 #[must_use]
 pub fn paste() -> Option<String> {
-    arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok()
+    let text = arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok();
+    crate::field::paste(text.as_deref());
+    text
 }

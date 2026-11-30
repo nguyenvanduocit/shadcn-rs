@@ -109,6 +109,20 @@ pub(crate) enum Phase {
     Foreign,
 }
 
+impl Phase {
+    #[cfg(debug_assertions)]
+    pub(crate) const fn field_name(self) -> &'static str {
+        match self {
+            Self::Result => "result",
+            Self::Drain => "drain",
+            Self::Disposal => "disposal",
+            Self::Runaway => "runaway",
+            Self::Switch => "switch",
+            Self::Foreign => "foreign",
+        }
+    }
+}
+
 impl fmt::Display for Fault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // A runaway sets aside what it still held, live values among them,
@@ -300,6 +314,7 @@ impl ColdFrame {
         }
         if let Some(mut fault) = faults.first {
             fault.body = body_panic;
+            crate::field::fault("faulted", "check", fault.phase.field_name());
             eprintln!("{fault}");
             REGISTRY
                 .try_with(|r| r.borrow_mut().poisoned = Some(fault.to_string()))

@@ -101,7 +101,7 @@ pub(crate) fn cancel_window(window: &crate::focus::FocusRoot) -> usize {
 }
 
 /// When the process's clock started: every thread's times are from it.
-fn start() -> Instant {
+pub(crate) fn start() -> Instant {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     *START.get_or_init(Instant::now)
 }
@@ -405,13 +405,27 @@ pub fn end_frame() {
 
 /// The wall time when the clock reads `at`: the epoch, taken from the
 /// system's now the first time it is asked for.
-fn wall_at(at: Duration) -> SystemTime {
-    let epoch = WALL_EPOCH.with(Cell::get).unwrap_or_else(|| {
+fn wall_epoch() -> SystemTime {
+    WALL_EPOCH.with(Cell::get).unwrap_or_else(|| {
         let real = SystemTime::now();
         let epoch = real.checked_sub(current()).unwrap_or(real);
         WALL_EPOCH.with(|w| w.set(Some(epoch)));
         epoch
-    });
+    })
+}
+
+/// The wall epoch for a new live UI thread, even if its caller is scripted.
+pub(crate) fn real_epoch() -> SystemTime {
+    let now = SystemTime::now();
+    now.checked_sub(start().elapsed()).unwrap_or(now)
+}
+
+pub(crate) fn set_wall_epoch(epoch: SystemTime) {
+    WALL_EPOCH.with(|w| w.set(Some(epoch)));
+}
+
+fn wall_at(at: Duration) -> SystemTime {
+    let epoch = wall_epoch();
     epoch.checked_add(at).unwrap_or(epoch)
 }
 

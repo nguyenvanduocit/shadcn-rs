@@ -997,6 +997,7 @@ impl Synth {
             header: self.header,
             events: self.events,
             observed: Vec::new(),
+            field: None,
         }
     }
 }
@@ -1461,6 +1462,7 @@ fn replay_observed(s: &mut Scenario, log: &InputLog) -> std::collections::HashMa
                 }
             }
             Line::Observed(Observation::Seen(n)) => routed = Some(n),
+            Line::Observed(Observation::Frame(..)) => {}
             Line::Observed(Observation::Diverted) => {
                 // As the live render thread diverted: its gesture settled
                 // into what it hands on, then that and its latch to the UI.

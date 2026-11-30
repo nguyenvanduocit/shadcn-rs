@@ -101,6 +101,7 @@ use crate::window::Input;
 
 /// The log format's version, the header's first line.
 const MAGIC: &str = "gui-input-log 2";
+pub(crate) const FIELD_MAGIC: &str = "gui-input-log 3";
 
 /// A wheel phase's name in the log, and back.
 const WHEEL_PHASES: [(WheelPhase, &str); 9] = [
@@ -177,6 +178,12 @@ pub enum Told {
     Chrome(crate::window::Chrome),
     /// A screen reader asked for the whole tree (`true`), or went away.
     Access(bool),
+    /// Text settings read on focus.
+    Settings(crate::text::settings::TextSettings),
+    /// The renderer was rebuilt.
+    Lost,
+    /// A synchronous clipboard read. Length is in bytes.
+    Paste { len: Option<usize>, text: Option<String> },
     /// The window closes.
     Quit,
 }
@@ -318,6 +325,8 @@ pub enum Observation {
     /// the platform found it on screen as each came; `None`: before the
     /// first.
     Seen(Option<u64>),
+    /// The numbered main frame's count digest.
+    Frame(u64, u64),
 }
 
 /// An observation and when it was made, seconds since recording began,
@@ -337,6 +346,21 @@ pub struct InputLog {
     /// What the threads observed between the events, in order
     /// ([`Observation`]): none in a log synthesized by hand.
     pub observed: Vec<Observed>,
+    /// Field metadata and diagnostics in a v3 log.
+    pub field: Option<FieldFacts>,
+}
+
+/// Session status is separate from the boundary records a replay feeds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FieldFacts {
+    /// Header facts, in file order.
+    pub header: Vec<String>,
+    /// Incident and report lines, in file order.
+    pub diagnostics: Vec<String>,
+    pub lossy: bool,
+    pub truncated: bool,
+    pub cut: bool,
+    pub clean: bool,
 }
 
 impl InputLog {
@@ -351,10 +375,11 @@ impl InputLog {
             .enumerate()
             .map(|(i, l)| (i.saturating_add(1), l.trim()))
             .filter(|(_, l)| !l.is_empty() && !l.starts_with('#'));
-        match lines.next() {
-            Some((_, l)) if l == MAGIC => {}
-            _ => return Err(format!("not an input log: the first line is not {MAGIC:?}")),
-        }
+        let mut field = match lines.next() {
+            Some((_, MAGIC)) => None,
+            Some((_, FIELD_MAGIC)) => Some(FieldFacts::default()),
+            _ => return Err("not a version 2 or 3 input log".to_owned()),
+        };
         let mut header = Header {
             platform: Platform::Other,
             size: (800, 600),
@@ -367,6 +392,15 @@ impl InputLog {
             let fail = |why: &str| format!("line {n}: {why}: {line:?}");
             let (head, rest) = line.split_once(' ').unwrap_or((line, ""));
             if let Ok(ms) = head.parse::<f64>() {
+                // This view projects the recorded inputs and observations.
+                if let Some(facts) = &mut field
+                    && (rest.starts_with("incident ")
+                        || rest.starts_with("incident-count ")
+                        || rest.starts_with("report "))
+                {
+                    facts.diagnostics.push(line.to_owned());
+                    continue;
+                }
                 if let Some(what) = rest.strip_prefix("obs ") {
                     observed.push(Observed {
                         after: events.len(),
@@ -404,6 +438,33 @@ impl InputLog {
                     }
                     header.source.push_str(rest);
                 }
+                "build" | "gui" | "profile" | "seed" | "wall" | "content" | "env" if let Some(facts) = &mut field => {
+                    facts.header.push(line.to_owned());
+                }
+                "end"
+                    if rest == "clean"
+                        && let Some(facts) = &mut field =>
+                {
+                    facts.clean = true
+                }
+                "lossy"
+                    if rest.is_empty()
+                        && let Some(facts) = &mut field =>
+                {
+                    facts.lossy = true
+                }
+                "truncated"
+                    if rest.is_empty()
+                        && let Some(facts) = &mut field =>
+                {
+                    facts.truncated = true
+                }
+                "cut"
+                    if rest.is_empty()
+                        && let Some(facts) = &mut field =>
+                {
+                    facts.cut = true
+                }
                 _ => return Err(fail("neither a header line nor an event")),
             }
         }
@@ -411,13 +472,21 @@ impl InputLog {
             header,
             events,
             observed,
+            field,
         })
     }
 
     /// The log as text, which [`Self::parse`] reads back the same.
     #[must_use]
     pub fn write(&self) -> String {
-        let mut out = header_text(&self.header);
+        let magic = if self.field.is_some() { FIELD_MAGIC } else { MAGIC };
+        let mut out = header_text(&self.header, magic);
+        if let Some(field) = &self.field {
+            for fact in &field.header {
+                out.push_str(fact);
+                out.push('\n');
+            }
+        }
         let mut observed = self.observed.iter().peekable();
         for (i, e) in self.events.iter().enumerate() {
             while let Some(o) = observed.next_if(|o| o.after <= i) {
@@ -430,6 +499,24 @@ impl InputLog {
         for o in observed {
             out.push_str(&observation_line(o.at, o.what));
             out.push('\n');
+        }
+        if let Some(field) = &self.field {
+            for record in &field.diagnostics {
+                out.push_str(record);
+                out.push('\n');
+            }
+            if field.lossy {
+                out.push_str("lossy\n");
+            }
+            if field.truncated {
+                out.push_str("truncated\n");
+            }
+            if field.cut {
+                out.push_str("cut\n");
+            }
+            if field.clean {
+                out.push_str("end clean\n");
+            }
         }
         out
     }
@@ -451,6 +538,7 @@ fn observation_line(at: f64, what: Observation) -> String {
         Observation::Mail(site, nth) => format!("mail {site:016x} {nth}"),
         Observation::Seen(Some(n)) => format!("seen {n}"),
         Observation::Seen(None) => "seen none".to_owned(),
+        Observation::Frame(n, digest) => format!("frame {n} {digest:016x}"),
     };
     format!("{:.6} obs {what}", at * 1000.0)
 }
@@ -477,13 +565,17 @@ fn parse_observation(rest: &str) -> Result<Observation, String> {
         ),
         ["seen", "none"] => Observation::Seen(None),
         ["seen", n] => Observation::Seen(Some(frame(n)?)),
+        ["frame", n, digest] => Observation::Frame(
+            frame(n)?,
+            u64::from_str_radix(digest, 16).map_err(|_| format!("not a frame digest: {digest}"))?,
+        ),
         _ => return Err("not an observation".to_owned()),
     })
 }
 
-fn header_text(h: &Header) -> String {
+pub(crate) fn header_text(h: &Header, magic: &str) -> String {
     let mut out = format!(
-        "{MAGIC}\nplatform {}\nwindow {} {} {}\n",
+        "{magic}\nplatform {}\nwindow {} {} {}\n",
         h.platform.name(),
         h.size.0,
         h.size.1,
@@ -602,6 +694,34 @@ fn told_text(t: &Told) -> String {
         }
         Told::Access(true) => "access on".to_owned(),
         Told::Access(false) => "access off".to_owned(),
+        Told::Settings(s) => {
+            use crate::text::settings::Subpixel;
+            let subpixel = match s.subpixel {
+                None => "0",
+                Some(Subpixel::Rgb) => "rgb",
+                Some(Subpixel::Bgr) => "bgr",
+                Some(Subpixel::VRgb) => "vrgb",
+                Some(Subpixel::VBgr) => "vbgr",
+            };
+            let number = |v: Option<f32>| v.map_or_else(|| "-".to_owned(), |n| n.to_string());
+            format!(
+                "settings {} {subpixel} {} {} {}",
+                u8::from(s.antialias),
+                number(s.gamma),
+                number(s.contrast),
+                u8::from(s.stem_darkening)
+            )
+        }
+        Told::Lost => "lost".to_owned(),
+        Told::Paste { len: None, .. } => "paste -".to_owned(),
+        Told::Paste {
+            len: Some(len),
+            text: None,
+        } => format!("paste {len}"),
+        Told::Paste {
+            len: Some(len),
+            text: Some(text),
+        } => format!("paste {len} {}", quote(text)),
         Told::Quit => "quit".to_owned(),
     }
 }
@@ -640,6 +760,38 @@ fn parse_told(w: &[&str]) -> Result<Option<Told>, String> {
         }
         ["access", "on"] => Told::Access(true),
         ["access", "off"] => Told::Access(false),
+        ["lost"] => Told::Lost,
+        ["paste", "-"] => Told::Paste { len: None, text: None },
+        ["paste", len, tail @ ..] if tail.len() <= 1 => Told::Paste {
+            len: Some(len.parse().map_err(|_| format!("not a paste length: {len}"))?),
+            text: tail.first().map(|s| (*s).to_owned()),
+        },
+        ["settings", aa, subpixel, gamma, contrast, stem] => {
+            use crate::text::settings::{Subpixel, TextSettings};
+            let flag = |s: &str| match s {
+                "0" => Ok(false),
+                "1" => Ok(true),
+                _ => Err(format!("not a settings flag: {s}")),
+            };
+            let number = |s: &str| match s {
+                "-" => Ok(None),
+                _ => s.parse().map(Some).map_err(|_| format!("not a settings number: {s}")),
+            };
+            Told::Settings(TextSettings {
+                antialias: flag(aa)?,
+                subpixel: match *subpixel {
+                    "0" => None,
+                    "rgb" => Some(Subpixel::Rgb),
+                    "bgr" => Some(Subpixel::Bgr),
+                    "vrgb" => Some(Subpixel::VRgb),
+                    "vbgr" => Some(Subpixel::VBgr),
+                    _ => return Err(format!("not a subpixel order: {subpixel}")),
+                },
+                gamma: number(gamma)?,
+                contrast: number(contrast)?,
+                stem_darkening: flag(stem)?,
+            })
+        }
         ["quit"] => Told::Quit,
         _ => return Ok(None),
     }))
@@ -1247,7 +1399,7 @@ fn parse_key<'a, 'w>(words: &'a [&'w str]) -> Result<(Key, &'a [&'w str]), Strin
 }
 
 /// `s` quoted, as [`tokens`] reads it back.
-fn quote(s: &str) -> String {
+pub(crate) fn quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len().saturating_add(2));
     out.push('"');
     for c in s.chars() {
@@ -1538,17 +1690,98 @@ impl Router {
 /// it did between them ([`Observation`]). The render thread only sends each
 /// line down a channel; a thread of its own formats and writes it, line by
 /// line, so a crash loses at most the line being written.
-pub struct Recorder {
-    tx: Sender<(Instant, Line)>,
+pub struct Recorder(Output);
+
+enum Output {
+    Legacy(Sender<(Instant, Line)>),
+    Field(Sender<crate::window::ToUi>),
 }
 
 /// A line the recorder writes: an event, an observation, or a grant for a
 /// frame presented then.
-enum Line {
+pub(crate) enum Line {
     Event(Event),
     Observed(Observation),
     Grant(Instant),
     Drawn(u64, Instant),
+    Incident(crate::field::Incident),
+    IncidentBatch(Box<(crate::field::Incident, Vec<crate::field::Summary>)>),
+    Report(Box<crate::field::Summary>),
+    Finish,
+    Wake,
+}
+
+impl Line {
+    pub(crate) fn text(self, at: Instant, start: Instant, redacted: bool) -> String {
+        let since = |t: Instant| t.saturating_duration_since(start).as_secs_f64();
+        let t = since(at);
+        match self {
+            Self::Event(mut event) => {
+                if redacted {
+                    redact(&mut event);
+                }
+                event_line(t, &event)
+            }
+            Self::Observed(what) => observation_line(t, what),
+            Self::Grant(present) => observation_line(t, Observation::Grant(Some(since(present)))),
+            Self::Drawn(frame, present) => observation_line(t, Observation::Drawn(frame, Some(since(present)))),
+            Self::Incident(incident) => incident.text(t),
+            Self::Report(report) => report.text(t),
+            Self::Finish => "end clean".to_owned(),
+            Self::Wake | Self::IncidentBatch(_) => String::new(),
+        }
+    }
+}
+
+fn substitute(c: char) -> char {
+    if c.is_whitespace() {
+        ' '
+    } else if c.is_uppercase() {
+        'A'
+    } else if c.is_lowercase() {
+        'a'
+    } else if c.is_numeric() {
+        '0'
+    } else {
+        'x'
+    }
+}
+
+fn mask(s: &str) -> String {
+    s.chars().map(substitute).collect()
+}
+
+fn redact(event: &mut Event) {
+    match event {
+        Event::Key { key, text, .. } => {
+            match key {
+                Key::Character(chars) | Key::Unidentified(NativeKey::Web(chars)) => {
+                    *chars = mask(chars).as_str().into();
+                }
+                Key::Dead(Some(c)) => *c = substitute(*c),
+                _ => {}
+            }
+            if let Some(s) = text {
+                *s = mask(s);
+            }
+        }
+        Event::Preedit(p) => {
+            // The original offsets count UTF-8 bytes. Each replacement
+            // occupies one byte, so count the preceding characters.
+            let offset = |at| p.text.char_indices().take_while(|(i, _)| *i < at).count();
+            p.cursor = p.cursor.map(|(a, b)| (offset(a), offset(b)));
+            p.text = mask(&p.text);
+        }
+        Event::Commit(s) => *s = mask(s),
+        Event::Act(r) => match &mut r.data {
+            Some(accesskit::ActionData::Value(s)) => *s = mask(s).into(),
+            Some(accesskit::ActionData::NumericValue(v)) => *v = 0.0,
+            _ => {}
+        },
+        Event::Told(Told::Chrome(c)) => c.title = mask(&c.title),
+        Event::Told(Told::Paste { text, .. }) => *text = None,
+        _ => {}
+    }
 }
 
 impl Recorder {
@@ -1559,7 +1792,7 @@ impl Recorder {
     /// When the file cannot be made or the writing thread cannot start.
     pub fn start(path: &Path, header: &Header) -> std::io::Result<Self> {
         let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
-        file.write_all(header_text(header).as_bytes())?;
+        file.write_all(header_text(header, MAGIC).as_bytes())?;
         file.flush()?;
         let (tx, rx) = mpsc::channel::<(Instant, Line)>();
         let start = Instant::now();
@@ -1567,27 +1800,33 @@ impl Recorder {
             .name("gui input log".to_owned())
             .spawn(move || {
                 for (at, line) in rx {
-                    let since = |t: Instant| t.saturating_duration_since(start).as_secs_f64();
-                    let t = since(at);
-                    let line = match line {
-                        Line::Event(event) => event_line(t, &event),
-                        Line::Observed(what) => observation_line(t, what),
-                        Line::Grant(present) => observation_line(t, Observation::Grant(Some(since(present)))),
-                        Line::Drawn(frame, present) => {
-                            observation_line(t, Observation::Drawn(frame, Some(since(present))))
-                        }
-                    };
+                    let line = line.text(at, start, false);
                     if writeln!(file, "{line}").and_then(|()| file.flush()).is_err() {
                         return;
                     }
                 }
             })?;
-        Ok(Self { tx })
+        Ok(Self(Output::Legacy(tx)))
+    }
+
+    pub(crate) fn field(tx: Sender<crate::window::ToUi>) -> Self {
+        Self(Output::Field(tx))
+    }
+
+    fn send(&self, at: Instant, line: Line) {
+        match &self.0 {
+            Output::Legacy(tx) => {
+                tx.send((at, line)).ok();
+            }
+            Output::Field(tx) => {
+                tx.send(crate::window::ToUi::Record(at, line)).ok();
+            }
+        }
     }
 
     /// `event` arrived at `at`.
     pub fn record(&self, at: Instant, event: &Event) {
-        self.tx.send((at, Line::Event(event.clone()))).ok();
+        self.send(at, Line::Event(event.clone()));
     }
 
     /// The render thread did `what` now, after the events it recorded.
@@ -1598,19 +1837,19 @@ impl Recorder {
     /// The render thread did `what` at `at`: the time it did it by (a
     /// gesture settled to then), which a replay does it at.
     pub fn observe_at(&self, at: Instant, what: Observation) {
-        self.tx.send((at, Line::Observed(what))).ok();
+        self.send(at, Line::Observed(what));
     }
 
     /// The render thread granted a main frame now, to be presented at
     /// `present` ([`Observation::Grant`]).
     pub fn grant(&self, present: Instant) {
-        self.tx.send((Instant::now(), Line::Grant(present))).ok();
+        self.send(Instant::now(), Line::Grant(present));
     }
 
     /// The render thread drew frame `frame` now, for its display at
     /// `present` ([`Observation::Drawn`]).
     pub fn drawn(&self, frame: u64, present: Instant) {
-        self.tx.send((Instant::now(), Line::Drawn(frame, present))).ok();
+        self.send(Instant::now(), Line::Drawn(frame, present));
     }
 }
 
@@ -1672,6 +1911,14 @@ impl Route {
         }
         self.recorder = Some(recorder);
         self.seen = None;
+    }
+
+    pub(crate) fn renderer_lost(&self) {
+        if let Some(r) = &self.recorder
+            && matches!(r.0, Output::Field(_))
+        {
+            r.record(Instant::now(), &Event::Told(Told::Lost));
+        }
     }
 
     /// `event`, taken at `at`, routed in `seen`: logged, after the frame
@@ -1900,6 +2147,7 @@ mod tests {
             .into_iter()
             .map(|(after, what)| Observed { after, at: 0.05, what })
             .collect(),
+            field: None,
         };
         let text = log.write();
         assert_eq!(InputLog::parse(&text), Ok(log), "{text}");
@@ -1955,6 +2203,7 @@ mod tests {
             },
             events: vec![Stamped { at: 0.0, event }],
             observed: Vec::new(),
+            field: None,
         };
         let text = log.write();
         match InputLog::parse(&text) {

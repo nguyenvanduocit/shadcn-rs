@@ -156,6 +156,23 @@ pub trait WindowHandler {
     /// Run the frame `begin` grants, `size` physical pixels at `scale`
     /// (physical pixels per logical pixel), and commit it to `target`.
     fn frame(&mut self, target: &mut dyn Compose, begin: MainFrame, size: (u32, u32), scale: f32);
+    #[doc(hidden)]
+    fn frame_with_access(
+        &mut self,
+        target: &mut dyn Compose,
+        begin: MainFrame,
+        size: (u32, u32),
+        scale: f32,
+        title: Option<&str>,
+    ) -> Option<accesskit::TreeUpdate> {
+        self.frame(target, begin, size, scale);
+        title.map(|title| self.access_update(scale, title))
+    }
+    /// The report of the main frame just built, when available.
+    #[doc(hidden)]
+    fn field_report(&self) -> Option<&crate::inspect::FrameReport> {
+        None
+    }
     /// Take in what the compositor scrolled that the render thread handed
     /// on with the input or frame it rides with (ADR-0033): before that
     /// input is handled. Return `true` when a frame must follow.
@@ -239,6 +256,8 @@ pub(crate) enum ToUi {
     /// never logged, in no order with the input (the mailbox is let go of
     /// only once every value sent was delivered, whichever comes first).
     MailEnded(crate::mailbox::Address),
+    SlowInput(Duration),
+    Record(Instant, input_log::Line),
     /// The app stops (an offscreen window dropped, a test's end).
     Quit,
 }
@@ -653,10 +672,20 @@ pub(crate) fn ui_loop(
         let msg = as_handled(msg);
         // While its latch is on its way back, input waits for it.
         if returning
-            && matches!(
-                msg,
-                ToUi::Input(..) | ToUi::Told(..) | ToUi::Mail(..) | ToUi::Render(FromRender::Wheel { .. })
-            )
+            && match &msg {
+                // These records wait with the input they describe. Frame
+                // grants and renderer notifications continue through the latch.
+                ToUi::Record(_, input_log::Line::Event(event)) => !matches!(event, input_log::Event::Told(Said::Lost)),
+                ToUi::Record(
+                    _,
+                    input_log::Line::Observed(input_log::Observation::Seen(_) | input_log::Observation::Mail(..)),
+                )
+                | ToUi::Input(..)
+                | ToUi::Told(..)
+                | ToUi::Mail(..)
+                | ToUi::Render(FromRender::Wheel { .. }) => true,
+                _ => false,
+            }
         {
             held_back.push_back(msg);
             continue;
@@ -712,19 +741,39 @@ pub(crate) fn ui_loop(
                 asked = false;
                 wants = false;
                 interval = token.interval;
+                let field = crate::field::enabled();
+                if field {
+                    crate::field::begin_frame(own.as_ref().map(|_| clock::instant_of(token.present_at)));
+                }
                 if let Some(due) = held.sample(token.present_at) {
                     send_move(handler, due);
                 }
-                handler.frame(link, token, size, scale);
+                let update = if field {
+                    handler.frame_with_access(link, token, size, scale, access.then_some(title))
+                } else {
+                    handler.frame(link, token, size, scale);
+                    None
+                };
                 follow(handler, edge, &mut cursor, &mut ime);
-                if access {
-                    platform(ToPlatform::Access(Box::new(handler.access_update(scale, title))));
+                let mut access_nodes = 0;
+                let update = if access && !field {
+                    Some(handler.access_update(scale, title))
+                } else {
+                    update
+                };
+                if let Some(update) = update {
+                    access_nodes = update.nodes.len();
+                    platform(ToPlatform::Access(Box::new(update)));
+                }
+                if field {
+                    crate::field::finish_frame(access_nodes, handler.field_report());
                 }
             }
             ToUi::Render(FromRender::Wheel {
                 input,
                 shown: under,
                 pulled,
+                ..
             }) => {
                 if let Some(last) = held.flush() {
                     wants |= send_move(handler, last);
@@ -786,6 +835,7 @@ pub(crate) fn ui_loop(
             // any more either: it runs its own ([`OwnFrames`]), the one it
             // asked for and that never comes (moves held for it) first.
             ToUi::Render(FromRender::Failed(why)) => {
+                crate::field::fault("render-failed", "renderer", "render");
                 returning = false;
                 own = Some(OwnFrames {
                     interval,
@@ -831,6 +881,11 @@ pub(crate) fn ui_loop(
                         wants |= handler.chrome(c.clone());
                         chrome = c;
                     }
+                    Said::Lost => {
+                        handler.renderer_lost();
+                        wants = true;
+                    }
+                    Said::Settings(_) | Said::Paste { .. } => {}
                     Said::Quit => return,
                 }
             }
@@ -845,6 +900,8 @@ pub(crate) fn ui_loop(
             }
             // Runs no handler: no input around it to keep order with.
             ToUi::MailEnded(at) => wants |= handler.mail_ended(at),
+            ToUi::SlowInput(took) => crate::field::slow_input(took),
+            ToUi::Record(at, line) => crate::field::record(at, line),
             ToUi::Quit => return,
         }
     }
@@ -870,6 +927,38 @@ pub(crate) fn run_ui_loop(handler: &mut dyn WindowHandler, messages: Vec<ToUi>) 
     ui_loop(handler, &rx, &mut link, &|_| {}, "test");
 }
 
+pub(crate) fn measure_live_frames(handler: &mut dyn WindowHandler, frames: usize) -> Option<crate::heap::ThreadHeap> {
+    let (tx, render) = mpsc::channel();
+    let mut link = RenderLink {
+        tx,
+        feedback: Feedback::default(),
+        presented: crate::compositor::OnScreen::new(),
+        spare: None,
+        latency: None,
+    };
+    let queued = |frames| {
+        let (tx, rx) = mpsc::channel();
+        tx.send(ToUi::Told(
+            Said::Resized {
+                size: (32, 32),
+                scale: 1.0,
+            },
+            Pulled::default(),
+        ))
+        .ok();
+        for _ in 0..frames {
+            tx.send(ToUi::Render(FromRender::Begin(MainFrame::at(clock::current_nanos()))))
+                .ok();
+        }
+        tx.send(ToUi::Quit).ok();
+        rx
+    };
+    ui_loop(handler, &queued(160), &mut link, &|_| {}, "field probe");
+    for _ in render.try_iter() {}
+    let rx = queued(frames);
+    crate::heap::measure(|| ui_loop(handler, &rx, &mut link, &|_| {}, "field probe")).1
+}
+
 /// The threads of an app, and what links them.
 struct Threads {
     to_ui: Sender<ToUi>,
@@ -887,9 +976,24 @@ struct Threads {
     latency: Option<InputLatencies>,
     /// What input waited to be handed on by the render thread, there.
     forwarded: Option<InputLatencies>,
+    field: Option<(crate::field::Session, std::thread::JoinHandle<()>)>,
 }
 
 impl Threads {
+    /// Give normal queued input a short drain window. User callbacks
+    /// can outlive shutdown, including in thread-local destructors.
+    fn finish_field(&mut self) -> bool {
+        let Some((session, ui)) = self.field.take() else {
+            return false;
+        };
+        self.told(Said::Quit, Instant::now(), Seen::BeforeFirst, true);
+        let now = Instant::now();
+        let ui_deadline = now.checked_add(Duration::from_millis(45)).unwrap_or(now);
+        crate::field::wait_until(&ui, ui_deadline);
+        let cut = !ui.is_finished();
+        self.to_render.send(ToRender::Quit).ok();
+        session.finish_before(cut, now.checked_add(Duration::from_millis(80)).unwrap_or(now))
+    }
     /// Send `input`, which came at `at` with `shown` on screen and was made
     /// of `event`, through the render thread; straight to the UI while it
     /// cannot serve ([`Forwarding`]).
@@ -927,14 +1031,24 @@ impl Threads {
         self.forwarding.send(|route| {
             let event = logged.then(|| input_log::Event::Told(told.clone()));
             if route.through {
-                self.to_render
-                    .send(ToRender::Told {
-                        told,
-                        at,
-                        shown,
-                        event: event.map(Box::new),
-                    })
-                    .ok();
+                let message = ToRender::Told {
+                    told,
+                    at,
+                    shown,
+                    event: event.map(Box::new),
+                };
+                // A dead render thread cannot relay orderly shutdown.
+                if let Err(mpsc::SendError(ToRender::Told {
+                    told: Said::Quit,
+                    event,
+                    ..
+                })) = self.to_render.send(message)
+                {
+                    if let Some(event) = event {
+                        route.record(at, &event, shown);
+                    }
+                    self.to_ui.send(ToUi::Quit).ok();
+                }
             } else {
                 if let Some(e) = &event {
                     route.record(at, e, shown);
@@ -1032,6 +1146,12 @@ fn write_hops(path: std::path::PathBuf, hops: InputLatencies) {
 /// Start the render and UI threads: the render thread draws with `gpu`
 /// paced by `pace`; the UI thread runs `start`'s handler. `platform` takes
 /// what the UI thread tells the platform.
+#[derive(Default)]
+struct Diagnostics {
+    log: Option<Arc<Mutex<Vec<FrameStat>>>>,
+    field: Option<crate::field::Session>,
+}
+
 fn spawn(
     gpu: GpuRenderer,
     pace: Pace,
@@ -1039,13 +1159,19 @@ fn spawn(
     title: String,
     start: Box<dyn FnOnce() -> Box<dyn WindowHandler> + Send>,
     platform: Box<dyn Fn(ToPlatform) + Send>,
-    log: Option<Arc<Mutex<Vec<FrameStat>>>>,
+    diagnostics: Diagnostics,
 ) -> std::io::Result<Threads> {
+    let Diagnostics { log, field } = diagnostics;
     let (to_ui, ui_rx) = mpsc::channel::<ToUi>();
     let (to_render, render_rx) = mpsc::channel::<ToRender>();
     let compositor = Compositor::new(Glyphs::for_os());
     let presented = compositor.timeline();
     let forwarding = Forwarding::new();
+    let field_sender = field.as_ref().map(|s| s.sender.clone());
+    let render_exit = field_sender.as_ref().map(crate::field::Sender::track_thread_exit);
+    if field_sender.is_some() {
+        forwarding.send(|route| route.record_with(Recorder::field(to_ui.clone())));
+    }
     let priorities = Arc::new(Mutex::new(Vec::new()));
     // Measured where frames are logged (offscreen runs).
     let latency = log.is_some().then(InputLatencies::default);
@@ -1063,6 +1189,7 @@ fn spawn(
     }
     let hops = forwarded.clone();
     let ui = to_ui.clone();
+    let field_on = field.is_some();
     // A device lost while the render thread sleeps on its channel wakes
     // it, to be made again at once. Held weakly: the device does not keep
     // the channel open once the app has let go of it.
@@ -1078,6 +1205,12 @@ fn spawn(
         gpu,
         render_rx,
         Box::new(move |m| {
+            if field_on && let FromRender::Input { sent, .. } | FromRender::Wheel { sent, .. } = &m {
+                let hop = sent.elapsed();
+                if hop > crate::field::HOP_BUDGET {
+                    ui.send(ToUi::SlowInput(hop)).ok();
+                }
+            }
             if let (Some(h), FromRender::Input { input, sent, .. }) = (&hops, &m) {
                 let mut h = h.lock().unwrap_or_else(PoisonError::into_inner);
                 if h.len() < held {
@@ -1095,6 +1228,7 @@ fn spawn(
     std::thread::Builder::new()
         .name("gui render".to_owned())
         .spawn(move || {
+            let _exit = render_exit;
             note(&noted, "render", priority::set_current(ThreadType::Render));
             render.run();
         })?;
@@ -1112,11 +1246,13 @@ fn spawn(
     let (mail, mail_render, mail_route) = (to_ui.clone(), to_render.clone(), Arc::clone(&forwarding));
     let render_quit = to_render.clone();
     let noted = Arc::clone(&priorities);
-    std::thread::Builder::new()
+    let ui_thread = std::thread::Builder::new()
         .name("gui ui".to_owned())
         .stack_size(crate::layout::STACK)
         .spawn(move || {
+            let _exit = field_sender.as_ref().map(crate::field::Sender::track_thread_exit);
             note(&noted, "ui", priority::set_current(ThreadType::Ui));
+            crate::field::enter_ui(field_sender);
             crate::mailbox::wake_with(Arc::new(move |at, rung| {
                 // A last sender's going is no value: straight to the UI,
                 // unlogged (Codex K4g r3 h3 1).
@@ -1147,6 +1283,7 @@ fn spawn(
         forwarding,
         latency,
         forwarded,
+        field: field.map(|session| (session, ui_thread)),
     })
 }
 
@@ -1177,6 +1314,7 @@ struct Platform {
     /// writes it, each event in the order it takes them (ADR-0033), and
     /// each is sent to it with what it routes.
     recording: bool,
+    field: Option<crate::field::FieldConfig>,
     /// Where the input method was last told it may type.
     ime: Option<ImeTarget>,
     proxy: EventLoopProxy<UserEvent>,
@@ -1206,6 +1344,14 @@ struct Platform {
 /// the app's state holds (signals, components) is made on the thread that
 /// owns it.
 pub fn run(title: &str, start: impl FnOnce() -> Box<dyn WindowHandler> + Send + 'static) -> ! {
+    run_field(title, start, crate::field::FieldConfig::configured(None))
+}
+
+pub(crate) fn run_field(
+    title: &str,
+    start: impl FnOnce() -> Box<dyn WindowHandler> + Send + 'static,
+    field: Option<crate::field::FieldConfig>,
+) -> ! {
     let event_loop = match EventLoop::<UserEvent>::with_user_event().build() {
         Ok(el) => el,
         Err(e) => {
@@ -1219,6 +1365,7 @@ pub fn run(title: &str, start: impl FnOnce() -> Box<dyn WindowHandler> + Send + 
         state: None,
         router: Router::default(),
         recording: false,
+        field,
         ime: None,
         proxy: event_loop.create_proxy(),
         listening: false,
@@ -1238,9 +1385,13 @@ pub fn run(title: &str, start: impl FnOnce() -> Box<dyn WindowHandler> + Send + 
     if applied.degraded {
         eprintln!("platform thread: {applied}");
     }
-    if let Err(e) = event_loop.run_app(&mut platform) {
+    let result = event_loop.run_app(&mut platform);
+    if let Some(state) = &mut platform.state {
+        platform.failed |= state.threads.finish_field();
+    }
+    if let Err(e) = result {
         eprintln!("event loop error: {e}");
-        std::process::exit(1);
+        platform.failed = true;
     }
     std::process::exit(i32::from(platform.failed))
 }
@@ -1415,8 +1566,7 @@ fn interval_of(window: &Window) -> Option<Duration> {
 
 /// The input log `GUI_RECORD_INPUT` names, started for `window` (ADR-0015:
 /// a log of the platform's own events, replayed by the compositor's tests).
-fn record_input(window: &Window) -> Option<Recorder> {
-    let path = std::env::var_os("GUI_RECORD_INPUT")?;
+fn window_header(window: &Window) -> input_log::Header {
     let platform = if cfg!(target_os = "macos") {
         input_log::Platform::MacOs
     } else if cfg!(windows) {
@@ -1430,15 +1580,21 @@ fn record_input(window: &Window) -> Option<Recorder> {
     };
     let scale = f64_to_f32(window.scale_factor());
     let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-    let header = input_log::Header {
+    input_log::Header {
         platform,
         size: (
             u32::try_from(crate::convert::f64_to_u64(size.width.round())).unwrap_or(u32::MAX),
             u32::try_from(crate::convert::f64_to_u64(size.height.round())).unwrap_or(u32::MAX),
         ),
         scale,
-        source: format!("recorded with GUI_RECORD_INPUT, gui {}", env!("CARGO_PKG_VERSION")),
-    };
+        source: String::new(),
+    }
+}
+
+fn record_input(window: &Window) -> Option<Recorder> {
+    let path = std::env::var_os("GUI_RECORD_INPUT")?;
+    let mut header = window_header(window);
+    header.source = format!("recorded with GUI_RECORD_INPUT, gui {}", env!("CARGO_PKG_VERSION"));
     match Recorder::start(std::path::Path::new(&path), &header) {
         Ok(r) => {
             eprintln!("recording input to {}", std::path::Path::new(&path).display());
@@ -1641,7 +1797,9 @@ impl Platform {
     }
 
     fn close(&self, event_loop: &ActiveEventLoop) {
-        self.tell(Said::Quit);
+        if self.state.as_ref().is_none_or(|state| state.threads.field.is_none()) {
+            self.tell(Said::Quit);
+        }
         event_loop.exit();
     }
 
@@ -1747,6 +1905,17 @@ impl ApplicationHandler<UserEvent> for Platform {
         let pace = Pace::Surface { callbacks };
         // 60 Hz until the platform says (Wayland's frame callbacks then fit it).
         let reported = interval_of(&window);
+        let field =
+            self.field.take().and_then(
+                |config| match crate::field::Session::start(config, &window_header(&window)) {
+                    Ok(session) => Some(session),
+                    Err(e) => {
+                        eprintln!("field recording: {e}");
+                        None
+                    }
+                },
+            );
+        self.recording = field.is_some();
         let threads = match spawn(
             gpu,
             pace,
@@ -1756,7 +1925,10 @@ impl ApplicationHandler<UserEvent> for Platform {
             Box::new(move |m| {
                 proxy.send_event(UserEvent::Ui(m)).ok();
             }),
-            None,
+            Diagnostics {
+                field,
+                ..Diagnostics::default()
+            },
         ) {
             Ok(t) => t,
             Err(e) => {
@@ -1766,7 +1938,9 @@ impl ApplicationHandler<UserEvent> for Platform {
             }
         };
         window.set_visible(true);
-        if let Some(r) = record_input(&window) {
+        if !self.recording
+            && let Some(r) = record_input(&window)
+        {
             // Written where each event is taken, under the route's lock:
             // by the render thread, which also says where it granted
             // frames, drew them and took commits, or by this thread while
@@ -1946,8 +2120,37 @@ impl Offscreen {
         scale: f32,
         interval: Duration,
     ) -> Result<Self, String> {
+        Self::start_field(start, size, scale, interval, None)
+    }
+
+    pub(crate) fn start_field(
+        start: impl FnOnce() -> Box<dyn WindowHandler> + Send + 'static,
+        size: (u32, u32),
+        scale: f32,
+        interval: Duration,
+        field: Option<crate::field::FieldConfig>,
+    ) -> Result<Self, String> {
         let gpu = GpuRenderer::headless().map_err(|e| e.to_string())?;
         let log = Arc::new(Mutex::new(Vec::new()));
+        let field = field
+            .map(|config| {
+                let logical = |n| crate::convert::f64_to_u64(f64::from(u32_to_f32(n) / scale).round());
+                crate::field::Session::start(
+                    config,
+                    &input_log::Header {
+                        platform: input_log::Platform::Other,
+                        size: (
+                            u32::try_from(logical(size.0)).unwrap_or(u32::MAX),
+                            u32::try_from(logical(size.1)).unwrap_or(u32::MAX),
+                        ),
+                        scale,
+                        source: String::new(),
+                    },
+                )
+            })
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        let recording = field.is_some();
         let threads = spawn(
             gpu,
             Pace::Ticker(interval),
@@ -1955,16 +2158,24 @@ impl Offscreen {
             "offscreen".to_owned(),
             Box::new(start),
             Box::new(|_| {}),
-            Some(Arc::clone(&log)),
+            Diagnostics {
+                log: Some(Arc::clone(&log)),
+                field,
+            },
         )
         .map_err(|e| e.to_string())?;
-        threads.told(Said::Resized { size, scale }, Instant::now(), Seen::BeforeFirst, false);
+        threads.told(
+            Said::Resized { size, scale },
+            Instant::now(),
+            Seen::BeforeFirst,
+            recording,
+        );
         Ok(Self {
             threads,
             log,
             cursor: (0.0, 0.0),
             router: Router::default(),
-            recording: false,
+            recording,
         })
     }
 
@@ -1976,6 +2187,9 @@ impl Offscreen {
     ///
     /// When `path` cannot be written.
     pub fn record_input(&mut self, path: &std::path::Path, size: (u32, u32), scale: f32) -> std::io::Result<()> {
+        if self.threads.field.is_some() {
+            return Err(std::io::Error::other("field recording already owns the input log"));
+        }
         let header = input_log::Header {
             platform: input_log::Platform::Other,
             size,
@@ -2159,6 +2373,10 @@ impl Offscreen {
 
 impl Drop for Offscreen {
     fn drop(&mut self) {
+        if self.threads.field.is_some() {
+            self.threads.finish_field();
+            return;
+        }
         self.threads.to_ui.send(ToUi::Quit).ok();
         self.threads.to_render.send(ToRender::Quit).ok();
     }
@@ -2231,6 +2449,7 @@ mod tests {
             forwarding,
             latency: None,
             forwarded: None,
+            field: None,
         };
         let at = Instant::now();
         let (down, up) = (Input::MouseDown { x: 1.0, y: 2.0 }, Input::MouseUp { x: 1.0, y: 2.0 });
@@ -2880,6 +3099,7 @@ mod tests {
                     dy: 40.0,
                     target: None,
                 },
+                sent: now,
                 shown: shown(2),
                 pulled: none(),
             }),

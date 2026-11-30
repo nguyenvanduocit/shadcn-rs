@@ -29,10 +29,31 @@ use crate::focus::FocusRoot;
 /// What a panic carries.
 pub(crate) type Payload = Box<dyn Any + Send>;
 
+pub(crate) struct ToldPanic {
+    pub(crate) payload: Payload,
+    field: Option<crate::field::Panic>,
+}
+crate::engine::parts_whole!(ToldPanic);
+
+impl ToldPanic {
+    fn capture(payload: Payload) -> Self {
+        let field = if std::thread::panicking() {
+            None
+        } else {
+            crate::field::take_panic(payload.as_ref())
+        };
+        Self { payload, field }
+    }
+
+    pub(crate) fn report(self) {
+        raise_with(self);
+    }
+}
+
 crate::engine::engine_local! {
     /// The dispatch under way on this thread: `Some` while one runs,
     /// holding the first panic it was handed.
-    [Fresh] static TELLING: RefCell<Option<Option<Payload>>> = RefCell::new(None);
+    [Fresh] static TELLING: RefCell<Option<Option<ToldPanic>>> = RefCell::new(None);
     /// The dispatch under way, as an identity no other dispatch shares
     /// ([`ThisTurn`]): an id taken as it opens (no allocation: a turn of
     /// input allocates nothing), cleared as it closes.
@@ -87,7 +108,7 @@ pub(crate) fn turn<R>(window: &Rc<FocusRoot>, work: impl FnOnce(&Turn) -> R) -> 
 /// the outer arbiter in its place in time ([`raise`]). At the top, its
 /// effects are run first, as a turn's are. `Err` too, its work dropped
 /// unrun, for a closed window.
-pub(crate) fn turn_own<R>(window: &Rc<FocusRoot>, work: impl FnOnce(&Turn) -> R) -> Result<R, Option<Payload>> {
+pub(crate) fn turn_own<R>(window: &Rc<FocusRoot>, work: impl FnOnce(&Turn) -> R) -> Result<R, Option<ToldPanic>> {
     if window.is_closed() {
         drop(work);
         return Err(None);
@@ -169,7 +190,7 @@ fn dispatch<R>(work: impl FnOnce() -> R) -> Option<R> {
     }
     let (out, first) = dispatch_own(work);
     if let Some(p) = first {
-        resume_unwind(p);
+        resume_unwind(p.payload);
     }
     out
 }
@@ -178,7 +199,7 @@ fn dispatch<R>(work: impl FnOnce() -> R) -> Option<R> {
 /// nested, that of the work alone, kept by an arbiter of its own while it
 /// runs (the outer one's put back after, untouched), so the caller can
 /// hand it on ([`turn_own`]).
-fn dispatch_own<R>(work: impl FnOnce() -> R) -> (Option<R>, Option<Payload>) {
+fn dispatch_own<R>(work: impl FnOnce() -> R) -> (Option<R>, Option<ToldPanic>) {
     if dispatching() {
         let outer = TELLING.with(|t| t.borrow_mut().replace(None));
         let out = match catch_unwind(AssertUnwindSafe(work)) {
@@ -192,6 +213,9 @@ fn dispatch_own<R>(work: impl FnOnce() -> R) -> (Option<R>, Option<Payload>) {
             .with(|t| std::mem::replace(&mut *t.borrow_mut(), outer))
             .flatten();
         return (out, own);
+    }
+    if crate::field::enabled() {
+        crate::field::clear_panic();
     }
     TELLING.with(|t| *t.borrow_mut() = Some(None));
     THIS_TURN.with(|t| t.set(Some(crate::engine::unique_id(&TURNS))));
@@ -207,8 +231,11 @@ fn dispatch_own<R>(work: impl FnOnce() -> R) -> (Option<R>, Option<Payload>) {
     if let Err(p) = catch_unwind(crate::reactive::flush_unbatched) {
         raise(p);
     }
-    let first = TELLING.with(|t| t.borrow_mut().take()).flatten();
+    let mut first = TELLING.with(|t| t.borrow_mut().take()).flatten();
     THIS_TURN.with(|t| t.set(None));
+    if let Some(field) = first.as_mut().and_then(|p| p.field.take()) {
+        crate::field::panic(field);
+    }
     (out, first)
 }
 
@@ -239,6 +266,12 @@ macro_rules! sites {
         impl Site {
             /// Every kind, in the order declared.
             pub const ALL: &'static [Self] = &[$(Self::$site,)*];
+
+            pub(crate) const fn field_name(self) -> &'static str {
+                match self {
+                    $(Self::$site => stringify!($site),)*
+                }
+            }
         }
     };
 }
@@ -521,7 +554,7 @@ pub(crate) fn call_out_of<R>(site: Site, owner: Option<crate::reactive::OwnerId>
     if super::forking() || hold(site, owner).is_some() {
         return None;
     }
-    reach(site, f)
+    reach_owned(site, owner, f)
 }
 
 /// The gate for user code the reactive runtime runs of its own (an
@@ -533,7 +566,12 @@ pub(crate) fn call_out_of<R>(site: Site, owner: Option<crate::reactive::OwnerId>
 ///
 /// With no turn under way it opens one ([`in_turn`]): user code never runs
 /// bare, whatever path reached it.
-pub(crate) fn reach<R>(_site: Site, f: impl FnOnce() -> R) -> Option<R> {
+pub(crate) fn reach<R>(site: Site, f: impl FnOnce() -> R) -> Option<R> {
+    reach_owned(site, None, f)
+}
+
+fn reach_owned<R>(site: Site, owner: Option<crate::reactive::OwnerId>, f: impl FnOnce() -> R) -> Option<R> {
+    let _context = crate::field::context(site, owner, None);
     // User code runs: no check opens inside it (ADR-0035, D4).
     let f = move || super::lend(f);
     if !dispatching() {
@@ -569,13 +607,17 @@ fn reached<R>(f: impl FnOnce() -> R) -> Option<R> {
 /// leaves a destructor during an unwind; the first is the one that goes
 /// on, ADR-0015).
 pub(crate) fn raise(p: Payload) {
+    raise_with(ToldPanic::capture(p));
+}
+
+fn raise_with(p: ToldPanic) {
     enum Then {
         Kept,
         Lost(Payload),
         Again(Payload),
     }
     if std::thread::panicking() {
-        drop_quietly(p);
+        drop_quietly(p.payload);
         return;
     }
     let then = TELLING
@@ -584,8 +626,8 @@ pub(crate) fn raise(p: Payload) {
                 *first = Some(p);
                 Then::Kept
             }
-            Some(Some(_)) => Then::Lost(p),
-            None => Then::Again(p),
+            Some(Some(_)) => Then::Lost(p.payload),
+            None => Then::Again(p.payload),
         })
         .unwrap_or_else(|_| Then::Kept);
     match then {
@@ -681,30 +723,25 @@ impl Drop for Gather {
 
 /// A panic [`attempt`] caught, for its caller to act on (a render's: the
 /// root poisoned) before it goes to the arbiter.
-pub(crate) struct Failed(Payload);
+pub(crate) struct Failed(ToldPanic);
 
 impl Failed {
     /// To the arbiter ([`raise`]): inside a turn, kept or dropped by time;
     /// outside one, raised now.
     pub(crate) fn report(self) {
-        raise(self.0);
+        self.0.report();
     }
 
     /// Dropped quietly ([`drop_quietly`]): a teardown's panic while another
     /// unwinds, which came after it and so never goes on.
     pub(crate) fn dismiss(self) {
-        drop_quietly(self.0);
+        drop_quietly(self.0.payload);
     }
 
     /// What it said, for a reply (the devtools'), its payload dropped.
     pub(crate) fn message(self) -> String {
-        let said = self
-            .0
-            .downcast_ref::<&str>()
-            .map(|s| (*s).to_owned())
-            .or_else(|| self.0.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "a panic".to_owned());
-        drop_quietly(self.0);
+        let said = said_of(&self.0.payload);
+        drop_quietly(self.0.payload);
         said
     }
 }
@@ -713,7 +750,11 @@ impl Failed {
     /// Let it go on now, unwinding, as it was (a check's own failure, its
     /// cleanup done: the caller's turn catches it as one more panic).
     pub(crate) fn go_on(self) -> ! {
-        go_on(self.0)
+        let ToldPanic { payload, field } = self.0;
+        if let Some(field) = field {
+            crate::field::restore_panic(payload.as_ref(), field);
+        }
+        go_on(payload)
     }
 }
 
@@ -724,7 +765,7 @@ pub(crate) fn go_on(p: Payload) -> ! {
 
 /// Run `f`, its panic given back to act on before it is reported.
 pub(crate) fn attempt<R>(f: impl FnOnce() -> R) -> Result<R, Failed> {
-    catch_unwind(AssertUnwindSafe(f)).map_err(Failed)
+    catch_unwind(AssertUnwindSafe(f)).map_err(|p| Failed(ToldPanic::capture(p)))
 }
 
 /// Run `f`, a teardown that goes on whatever: inside a turn, its panic

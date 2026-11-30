@@ -643,6 +643,23 @@ impl<T: 'static> EngineKey<T> {
         self.try_access(false, f)
     }
 
+    /// Inspect an already initialized diagnostic piece. A fresh piece
+    /// made absent by a check stays absent. No engine state is created
+    /// when the diagnostic is disabled.
+    pub(crate) fn try_initialized<R>(&'static self, f: impl FnOnce(&T) -> R) -> Option<R> {
+        let slot = self.slot.load(std::sync::atomic::Ordering::Acquire);
+        if slot == gui_tls::UNSET {
+            return None;
+        }
+        gui_tls::try_existing(slot, |slot| {
+            let held = slot.get()?.downcast_ref::<Held<T>>()?;
+            #[cfg(debug_assertions)]
+            return held.value.try_borrow().ok()?.as_ref().map(f);
+            #[cfg(not(debug_assertions))]
+            Some(f(&held.value))
+        })
+    }
+
     fn try_access<R>(&'static self, check: bool, f: impl FnOnce(&T) -> R) -> Result<R, std::thread::AccessError> {
         gui_tls::try_with(gui_tls::slot_of(&self.slot), |slot| {
             #[cfg(debug_assertions)]
@@ -3555,6 +3572,17 @@ pub(crate) const fn is_cold() -> bool {
 #[cfg(debug_assertions)]
 pub(crate) fn is_cold() -> bool {
     REGISTRY.try_with(|r| r.borrow().cold.is_some()).unwrap_or(false)
+}
+
+/// The recorder must not write live diagnostics from a fork, including
+/// a panic hook running while the registry is already borrowed.
+pub(crate) fn field_world_is_live() -> bool {
+    #[cfg(debug_assertions)]
+    return REGISTRY
+        .try_initialized(|r| r.try_borrow().is_ok_and(|r| r.cold.is_none()))
+        .unwrap_or(true);
+    #[cfg(not(debug_assertions))]
+    true
 }
 
 /// The live world's id ([`world`]).
