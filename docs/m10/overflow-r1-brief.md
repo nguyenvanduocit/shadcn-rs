@@ -41,8 +41,11 @@ with `GUI_COLD_CHECK=1`. Each one compares every node's box **and** `scrollable_
 1. **`an_in_box_rename_costs_the_same_at_any_row_count`** (class 13).
    - Setup: a 300 px typed column of n `fixed(20)` rows. Each row is a typed row with one text label.
    - Run n in {100, 1,000, 10,000}. Rename row n/2 from "row 500" to "an edited row label", which stays inside 300 px.
-   - Assert `Stats.calls` and `Stats.misses` are equal across the three n, and calls are at most the equal-width
-     rename's count + 1. Today this fails at 1,005 calls for n = 1,000.
+   - Assert `Stats.calls` and `Stats.misses` are equal across the three n. Budget (D128, performance-dx-lead): the
+     width-changing in-box rename makes at most **4 calls and 2 misses** (label verify, row algorithm, the row's
+     lookup of the verified label, root hit), and the equal-width rename at most **2 calls and 1 miss**. Assert both
+     bounds at each n. Today this fails at 1,005 calls for n = 1,000. The fused verify-parent handoff that would
+     remove the third call is not part of this task; it is filed against LAY-DIRTY.
    - Also assert a steady frame afterwards makes 0 calls.
 2. **`a_shrinking_label_that_held_the_overflow_gives_the_next_one`** (shrink of the maximum).
    - Setup: a column with no clip of n `fixed(100 × 20)` rows. Row a's label is 250 px, row b's is 180 px, and the rest
@@ -105,15 +108,17 @@ cargo test -q --release --locked -p gui --test overflow_measure -- --ignored --n
 `crates/gui/tests/overflow_measure.rs` (`#[ignore]`) prints one line per case, for n in {100, 1,000, 10,000}:
 
 ```
-LAYOUT-MEASURE in-box rename n=1000: layout_calls 2 layout_misses 2 overflow_walk 0 alloc 0
+LAYOUT-MEASURE in-box rename n=1000: layout_calls 4 layout_misses 2 overflow_walk 0 alloc 0
 LAYOUT-MEASURE escaping shrink n=1000: layout_calls 2 layout_misses 2 overflow_walk 2 alloc 0
 LAYOUT-MEASURE same-width rename n=1000: layout_calls 2 layout_misses 1 overflow_walk 0 alloc 0
 ```
 
 `overflow_walk` is a new `Stats` counter: the nodes the overflow walk visited. `layout_scan` is a second new
 counter, `Stats.scanned`: the children that `relayout()` examined while finding jobs. It is expected to be about n
-(D127 parks it to LAY-DIRTY). Print it on every line, for example `... overflow_walk 2 layout_scan 1000 alloc 0`. The numbers above are illustrative.
-Record what the fix gives. The harness asserts that every count **except `layout_scan`** is equal across the three n. It asserts
+(D127 parks it to LAY-DIRTY). Print it on every line, for example `... overflow_walk 2 layout_scan 1000 alloc 0`.
+The in-box and same-width rename lines carry the D128 budget (4/2 and 2/1); the escaping-shrink numbers are
+illustrative. Record what the fix gives. The harness asserts that every count **except `layout_scan`** is equal
+across the three n, and that the two rename cases stay within the D128 budget. It asserts
 `layout_scan` only to be at most the parent's child count plus the ancestors' child counts. That stops the walk
 from adding a second scan.
 
@@ -141,16 +146,19 @@ Read ADR-0042's amendment D127 before coding. In short:
   overflow. Chrome includes it. That is filed as its own issue, and ADR-0042 "Revisit when" covers it.
 - Bridge-only defects follow the bridge rule (owner K8).
 - The dirty-child index (LAY-DIRTY, ADR-0042 amendment D127). It is filed. Do not build it here.
+- The fused verify-parent handoff (the row reusing its label's fresh verify result, 4 calls to 3). Filed against
+  LAY-DIRTY as minor (D128).
 
 ## Done when
 
 - Tests 1–6 are red before the change and green after, plain and cold. Test 3 covers both `Clip`/`Visible` and
   `Hidden`/`Visible`.
 - `layout_calls`, `layout_misses` and `overflow_walk` are equal at 100, 1,000 and 10,000 rows. `layout_scan` is
-  recorded at each n.
+  recorded at each n. The in-box rename is at most 4 calls / 2 misses and the equal-width rename at most 2 / 1 (D128).
 - The generator, with the overflow referee and the new steps, passes 300 debug seeds × 4 schedules, and both
   referee proofs fail as intended.
-- The `LAYOUT-MEASURE` rows are recorded and `score.py --measure` shows no REGRESS.
+- The `LAYOUT-MEASURE` rows are written to `docs/m10/measures.tsv` by `score.py --measure` (none exist yet, so this
+  run sets the ratchet at 4/2), and it shows no REGRESS.
 - `tools/check.sh` is green.
 - Review: Codex and Claude, one hunt in round 1, verify only after that.
 
