@@ -1,9 +1,6 @@
 use gui::prelude::*;
-use gui::{Modifiers, NamedKey, ScenarioError, Signal, div, text};
-use shadcn::{
-    SelectSize, select, select_content, select_group, select_item, select_label, select_multiple, select_separator,
-    select_value, theme,
-};
+use gui::{Bind, Div, Modifiers, NamedKey, ScenarioError, Signal, div, text};
+use shadcn::{ContentCx, SelectContent, SelectCx, SelectModel, SelectSize, select, theme};
 
 use crate::{MOTION_MS, Render, Shot, demo, motion_frames, page, section};
 
@@ -71,33 +68,55 @@ const ZONES: [(&str, &[(&str, &str)]); 5] = [
     ),
 ];
 
+/// The fruits' list: one group, labelled.
+fn fruits<M: SelectModel>(cx: SelectCx<M>) -> SelectContent<M> {
+    cx.content(|c| {
+        [c.group(|g| {
+            std::iter::once(g.label("Fruits").into_element())
+                .chain(FRUITS.map(|(v, l)| g.item(v, l).into_element()))
+                .collect::<Vec<_>>()
+        })]
+    })
+}
+
+/// A labelled group of `items` (value, label).
+fn zone_group<M: SelectModel>(c: ContentCx<M>, region: &str, items: &[(&str, &str)]) -> Div {
+    c.group(|g| {
+        std::iter::once(g.label(region).into_element())
+            .chain(items.iter().map(|(v, l)| g.item(*v, *l).into_element()))
+            .collect::<Vec<_>>()
+    })
+}
+
 pub fn render() -> Render {
     let fruit = Signal::labeled("fruit", None::<String>);
     let small = Signal::labeled("timezone", Some("est".to_owned()));
     Box::new(move || {
         let t = theme();
-        let fruits = || {
-            select_content().child(
-                select_group()
-                    .child(select_label("Fruits"))
-                    .children(FRUITS.map(|(v, l)| select_item(v, l))),
-            )
+        let zones = |cx: SelectCx<Option<String>>| {
+            cx.content(|c| {
+                [
+                    c.group(|g| {
+                        [
+                            g.label("North America").into_element(),
+                            g.item("est", "Eastern Standard Time (EST)").into_element(),
+                            g.item("cst", "Central Standard Time (CST)").into_element(),
+                            g.item("pst", "Pacific Standard Time (PST)")
+                                .disabled(true)
+                                .into_element(),
+                        ]
+                    }),
+                    c.separator(),
+                    c.group(|g| {
+                        [
+                            g.label("Europe & Africa").into_element(),
+                            g.item("gmt", "Greenwich Mean Time (GMT)").into_element(),
+                            g.item("cet", "Central European Time (CET)").into_element(),
+                        ]
+                    }),
+                ]
+            })
         };
-        let zones = select_content()
-            .child(
-                select_group()
-                    .child(select_label("North America"))
-                    .child(select_item("est", "Eastern Standard Time (EST)"))
-                    .child(select_item("cst", "Central Standard Time (CST)"))
-                    .child(select_item("pst", "Pacific Standard Time (PST)").disabled(true)),
-            )
-            .child(select_separator())
-            .child(
-                select_group()
-                    .child(select_label("Europe & Africa"))
-                    .child(select_item("gmt", "Greenwich Mean Time (GMT)"))
-                    .child(select_item("cet", "Central European Time (CET)")),
-            );
         page(
             "Select",
             div()
@@ -106,39 +125,37 @@ pub fn render() -> Render {
                 .gap(24.0)
                 .child(demo(
                     "SelectDemo.vue",
-                    select()
-                        .model(fruit)
-                        .width(180.0)
-                        .child(select_value("Select a fruit"))
-                        .child(fruits()),
+                    select(fruit, |cx| {
+                        [cx.value("Select a fruit").into_element(), fruits(cx).into_element()]
+                    })
+                    .width(180.0),
                 ))
                 .child(demo(
                     "SelectMultipleDemo.vue",
-                    select_multiple()
-                        .width(180.0)
-                        .child(select_value("Select a fruit"))
-                        .child(fruits()),
+                    select(Bind::<Vec<String>>::default(), |cx| {
+                        [cx.value("Select a fruit").into_element(), fruits(cx).into_element()]
+                    })
+                    .width(180.0),
                 ))
                 .child(demo(
                     "SelectScrollable.vue",
-                    select()
-                        .width(280.0)
-                        .child(select_value("Select a timezone"))
-                        .child(select_content().children(ZONES.map(|(region, zones)| {
-                            select_group()
-                                .child(select_label(region))
-                                .children(zones.iter().map(|(v, l)| select_item(*v, *l)))
-                        }))),
+                    select(Bind::<Option<String>>::default(), |cx| {
+                        [
+                            cx.value("Select a timezone").into_element(),
+                            cx.content(|c| ZONES.map(|(region, zones)| zone_group(c, region, zones)))
+                                .into_element(),
+                        ]
+                    })
+                    .width(280.0),
                 ))
                 .child(section(
                     "Small, groups, separator, disabled item",
                     div().display(Display::Flex).child(
-                        select()
-                            .model(small)
-                            .size(SelectSize::Sm)
-                            .width(280.0)
-                            .child(select_value("Select a timezone"))
-                            .child(zones),
+                        select(small, move |cx| {
+                            [cx.value("Select a timezone").into_element(), zones(cx).into_element()]
+                        })
+                        .size(SelectSize::Sm)
+                        .width(280.0),
                     ),
                 ))
                 .child(

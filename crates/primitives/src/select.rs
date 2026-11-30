@@ -538,9 +538,21 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
     /// focusing the trigger) when it holds one value.
     fn pick(self, index: usize, by_keyboard: bool) {
         let items = self.items();
-        let picked = items.with(|list| self.list.choose(list, index, Some(self.value)));
-        if matches!(picked, ListKey::Chose(_)) && !M::MULTIPLE {
+        items.with(|list| {
+            let picked = self.list.choose(list, index, M::MULTIPLE.then_some(self.value));
+            self.finish_choice(list, &picked, by_keyboard);
+        });
+    }
+
+    /// Close an accepted single pick before notifying the value's caller,
+    /// which may reopen the list in the same turn.
+    fn finish_choice(self, list: &[Item<T>], key: &ListKey, by_keyboard: bool) {
+        if !M::MULTIPLE
+            && let ListKey::Chose(i) = key
+            && let Some(item) = list.get(*i)
+        {
             self.close(true, by_keyboard);
+            self.value.update(|m| m.choose(&item.value, SelectionBehavior::Replace));
         }
     }
 
@@ -735,16 +747,11 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
             return true;
         }
         let items = self.items();
-        let key = items.with(|list| self.list.key(ev, list, Some(self.value)));
-        match key {
-            ListKey::Chose(_) => {
-                if !M::MULTIPLE {
-                    self.close(true, true);
-                }
-                true
-            }
-            other => other.consumed(),
-        }
+        items.with(|list| {
+            let key = self.list.key(ev, list, M::MULTIPLE.then_some(self.value));
+            self.finish_choice(list, &key, true);
+            key.consumed()
+        })
     }
 
     /// `d` as the scrolling viewport the options sit in (`SelectViewport`):
@@ -925,6 +932,223 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
                 self.pick(i, false);
             }
         })
+    }
+}
+
+/// The run-once parts (ADR-0026, ADR-0037): each is called once, as its
+/// node is described; what changes after is bindings, and the list's
+/// structure never changes as it opens or closes.
+impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
+    /// Keep the options the trigger and the look read ([`Self::options`])
+    /// as each layout pass lays them out: rebuilt once in a pass whose
+    /// options changed, in none other (no rebuild per option mounting).
+    /// Called once, in the select's body.
+    pub fn keep_known(self) {
+        self.items().on_laid_out(move |list| {
+            if !self.known.is_alive() {
+                return;
+            }
+            let same = self.known.with_untracked(|k| {
+                k.len() == list.len()
+                    && k.iter()
+                        .zip(list)
+                        .all(|(k, i)| k.value == i.value && *k.label == *i.label && k.availability == i.availability)
+            });
+            if !same {
+                let now: Vec<Known<T>> = list.iter().map(known_of).collect();
+                self.known.set(Rc::new(now));
+            }
+        });
+    }
+
+    /// `d` as the trigger, once (see [`Self::trigger`]): expanded, its
+    /// value, its availability and its relation to the list are bindings,
+    /// and its handlers are always there, asking its availability as they
+    /// run.
+    #[must_use]
+    pub fn trigger_bound(self, d: Div) -> Div {
+        let content = self.linked.content;
+        let actionable = move || gui::untracked(|| self.availability.get()).actionable();
+        d.node_ref(self.linked.trigger)
+            .controls(move || if self.open.get() { vec![content] } else { Vec::new() })
+            .disabled(move || self.availability.get() == Availability::Disabled)
+            .unavailable(move || self.availability.get() == Availability::Unavailable)
+            .role(gui::Role::ComboBox)
+            .aria_expanded(move || self.open.get())
+            .aria_required(move || self.required.get())
+            .aria_value(move || self.shown().unwrap_or_default())
+            .track_focus(self.trigger)
+            .on_key_down(move |ev| actionable() && self.trigger_key(ev))
+            .on_mouse_down(move |ev| {
+                if !actionable() || ev.modifiers.control || self.open.get_untracked() {
+                    return;
+                }
+                self.press.set(Some(Press {
+                    x: ev.x,
+                    y: ev.y,
+                    moved: false,
+                }));
+                self.open(false);
+            })
+            .on_drag(move |ev| {
+                if actionable() {
+                    self.drag(ev);
+                }
+            })
+            .on_click(move |_| {
+                if !actionable() {
+                    return;
+                }
+                if self.press.get_untracked().is_some() {
+                    self.press.set(None);
+                    return;
+                }
+                if !self.open.get_untracked() {
+                    self.open(false);
+                }
+            })
+    }
+
+    /// `d` as the list, once (ADR-0037, A1): always a held layer placed as
+    /// `positioning` gives, its root asleep while closed. Asleep it is laid
+    /// out, so its options are known and typeahead chooses among them, but
+    /// it is not painted, hit, focused or read and has no place in the
+    /// layer stack; awake it is the modal layer [`Self::content`] makes,
+    /// and takes its place above the layers opened while it slept. The
+    /// options are the same instances open and closed.
+    #[must_use]
+    pub fn content_bound(self, d: Div, positioning: impl Fn() -> gui::Positioning + 'static) -> gui::Deferred {
+        let layer = Layer::new()
+            .modal(true)
+            .dismiss(DismissPolicy::DEFAULT.focus_outside(false))
+            .focus_scope(FocusScope::new().trap(true).auto_focus(AutoFocus::Keep))
+            .on_dismiss(move |reason| {
+                let refocus = self.focus_inside();
+                self.close(refocus, matches!(reason, DismissReason::Escape));
+                Dismiss::Close
+            });
+        let parts = self.parts();
+        let root = self
+            .linked
+            .content(d, false)
+            .role(gui::Role::ListBox)
+            .aria_multiselectable(M::MULTIPLE)
+            .track_focus(self.content)
+            .tab_stop(false)
+            .dormant(move || !self.open.get())
+            .layer(layer)
+            .on_measured(move |b| parts.list_box.set(Some(*b)))
+            .on_key_down(move |ev| self.content_key(ev));
+        gui::deferred_at(positioning, root)
+    }
+
+    /// `d` as the option valued `value`, once (see [`Self::item`]): its
+    /// label and its availability are values or closures, read by the
+    /// option's bindings, so the trigger follows a label edit and a
+    /// disabled option comes back with nothing built again. Its handlers
+    /// ask its availability as they run.
+    #[must_use]
+    pub fn item_bound<L, A>(
+        self,
+        d: Div,
+        value: T,
+        label: impl gui::value::IntoValue<Rc<str>, L>,
+        focus: FocusHandle,
+        availability: impl gui::value::IntoValue<Availability, A>,
+    ) -> Div {
+        let label: Rc<dyn Fn() -> Rc<str>> = match label.into_value() {
+            gui::value::Value::Fixed(l) => Rc::new(move || Rc::clone(&l)),
+            gui::value::Value::Bound(f) => f,
+        };
+        let own: Rc<dyn Fn() -> Availability> = match availability.into_value() {
+            gui::value::Value::Fixed(a) => Rc::new(move || a),
+            gui::value::Value::Bound(f) => f,
+        };
+        // The select's being disabled disables its options.
+        let avail = move || match self.availability.get() {
+            Availability::Enabled => own(),
+            root => root,
+        };
+        let avail = Rc::new(avail);
+        let parts = self.parts();
+        let id = focus.id();
+        let measured = Rc::clone(&parts);
+        let (item_value, chosen_value) = (value.clone(), value);
+        let item_avail = Rc::clone(&avail);
+        let chosen = gui::Computed::new(move || self.value.get().holds(&chosen_value));
+        let d = parts
+            .items
+            .item_bound(d, focus, move || {
+                Item::new(item_value.clone(), focus)
+                    .label(label())
+                    .availability(item_avail())
+                    .active(chosen.get())
+            })
+            .role(gui::Role::ListBoxOption)
+            .aria_selected(move || chosen.get())
+            .tab_stop(false)
+            .on_measured(move |b| {
+                measured.boxes.with_mut(|boxes| {
+                    boxes.insert(id, *b);
+                    let laid = measured.items.len();
+                    if boxes.len() > laid.saturating_mul(2).saturating_add(8) {
+                        boxes.retain(|f, _| measured.items.index_of(*f).is_some());
+                    }
+                });
+            });
+        let (hover_avail, click_avail) = (Rc::clone(&avail), avail);
+        d.on_hover(move |inside| {
+            if !gui::untracked(|| hover_avail()).focusable() {
+                if inside {
+                    gui::focus::set_focus(Some(self.content.id()), false);
+                }
+                return;
+            }
+            if inside {
+                if !focus.is_focused() {
+                    gui::focus::set_focus(Some(id), false);
+                }
+            } else if focus.is_focused() {
+                gui::focus::set_focus(Some(self.content.id()), false);
+            }
+        })
+        .on_click(move |_| {
+            if !gui::untracked(|| click_avail()).focusable() {
+                return;
+            }
+            let items = self.items();
+            if let Some(i) = items.index_of(id) {
+                self.pick(i, false);
+            }
+        })
+    }
+
+    /// Where the list goes, as a closure for [`Self::content_bound`]: in
+    /// popper mode as `popper` says; item-aligned, with the anchor option's
+    /// text keyed by [`aligned_key`] of its value laid over `value_part`
+    /// inside the trigger (ADR-0037, A2: the anchor follows a binding,
+    /// never a moved key).
+    pub fn positioning(
+        self,
+        aligned: bool,
+        popper: gui::Positioning,
+        value_part: gui::ElementKey,
+        aligned_key: impl Fn(&T) -> gui::ElementKey + 'static,
+    ) -> impl Fn() -> gui::Positioning + 'static {
+        move || {
+            if !aligned {
+                return popper;
+            }
+            match self.anchor() {
+                Some(a) => gui::Positioning::Over {
+                    part: aligned_key(&a),
+                    anchor_part: value_part,
+                    direction: self.direction(),
+                    min_height: self.aligned_min_height(),
+                },
+                None => popper,
+            }
+        }
     }
 }
 

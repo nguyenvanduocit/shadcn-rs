@@ -1,15 +1,14 @@
 mod stream;
 
 use gui::prelude::*;
-use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon, span, text};
+use gui::{Bind, Div, Element, Icon, Model, ScenarioError, Signal, div, icon, span, text};
 use shadcn::focus::StateLook;
 use shadcn::{
     Button, ButtonSize, ButtonVariant, CodeBlockContentProps, CodeBlockLine, CodeBlockLineVariant, CodeBlockProps,
     CodeBlockSize, CodeBlockVariant, MessageProps, TraceStatus, button, code_block, code_block_actions,
     code_block_content, code_block_copy_button, code_block_floating_actions, code_block_footer, code_block_header,
-    code_block_lines, code_block_title, highlighted_lines, message, message_content, tabs, tabs_content, tabs_list,
-    tabs_trigger, theme, trace, trace_collapsible, trace_collapsible_content, trace_collapsible_trigger, trace_icon,
-    trace_line, trace_title,
+    code_block_lines, code_block_title, highlighted_lines, message, message_content, tabs, theme, trace,
+    trace_collapsible, trace_collapsible_content, trace_collapsible_trigger, trace_icon, trace_line, trace_title,
 };
 
 use super::thread::{user_turn, wait};
@@ -759,23 +758,31 @@ pub fn render() -> Render {
                 .child(demo("CodeBlockShowMoreScrollDemo.vue", show_more(&s.more_scroll, true)))
                 .child(demo(
                     "CodeBlockTabsDemo.vue",
-                    tabs()
-                        .default_value("route")
-                        .width(pct(100.0))
-                        .max_width(448.0)
-                        .child(tabs_list().children(FILES.map(|(value, title, _, _)| {
-                            tabs_trigger(value).child(title.rsplit('/').next().unwrap_or(title))
-                        })))
-                        .children(FILES.iter().map(|(value, title, language, code)| {
-                            tabs_content(*value).child(titled(
-                                d,
-                                None,
-                                title,
-                                Some(code),
-                                numbered(),
-                                highlighted_lines(code, language),
-                            ))
-                        })),
+                    tabs(Bind::default_value("route".to_owned()), move |cx| {
+                        std::iter::once(
+                            cx.list(|l| {
+                                FILES.map(|(value, title, _, _)| {
+                                    l.trigger(value).child(title.rsplit('/').next().unwrap_or(title))
+                                })
+                            })
+                            .into_element(),
+                        )
+                        .chain(FILES.iter().map(move |(value, title, language, code)| {
+                            cx.content(*value)
+                                .child(titled(
+                                    d,
+                                    None,
+                                    title,
+                                    Some(code),
+                                    numbered(),
+                                    highlighted_lines(code, language),
+                                ))
+                                .into_element()
+                        }))
+                        .collect::<Vec<_>>()
+                    })
+                    .width(pct(100.0))
+                    .max_width(448.0),
                 ))
                 .child(demo(
                     "CodeBlockTraceDemo.vue",

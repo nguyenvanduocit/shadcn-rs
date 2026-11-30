@@ -72,8 +72,8 @@ pub use edit::{Preedit, TextEdit, TextField};
 pub use element::{
     Announce, AriaCurrent, AutoComplete, Deferred, Div, Drawn, Element, ElementKey, Figures, HasPopup, IconElement,
     Image, InputMode, InputType, IntoElement, Live, Positioning, Relations, Role, Semantics, Side, SideAlign, Span,
-    Text, TextInput, Toggled, ValueRange, View, deferred, div, drawing, figures, icon, image, key_of, span, text,
-    text_bound, text_input,
+    Text, TextInput, Toggled, ValueRange, View, deferred, deferred_at, div, drawing, figures, icon, image, key_of,
+    span, text, text_bound, text_input,
 };
 pub use events::{
     CaptureGroup, ClickEvent, DragEvent, DragPhase, ImeEvent, Key, KeyEvent, Modifiers, NamedKey, PointerEvent,

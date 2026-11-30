@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use gui::prelude::*;
-use gui::{Element, Scenario, Signal, div, text};
+use gui::{Bind, Element, Scenario, Signal, div, text};
 use shadcn::{
     ButtonSize, ButtonVariant, CalendarDate, CommandItem, CommandSection, DateRange, DrawerDirection, MenuItem,
     Orientation, SheetSide, SnapPoint, ToggleSize, ToggleVariant, accordion, accordion_content, accordion_item,
@@ -26,12 +26,11 @@ use shadcn::{
     navigation_menu, navigation_menu_content, navigation_menu_item, navigation_menu_list, navigation_menu_trigger,
     number_field, number_field_content, number_field_decrement, number_field_increment, number_field_input, pagination,
     pagination_content, pagination_list, pagination_next, pagination_previous, pin_input, pin_input_slot, popover,
-    popover_content, popover_trigger, radio_group, radio_group_item, range_calendar, select, select_content,
-    select_item, select_value, sheet, sheet_content, sheet_description, sheet_title, sidebar, sidebar_content,
-    sidebar_inset, sidebar_provider, sidebar_trigger, slider, stepper, stepper_item, stepper_title, switch, tabs,
-    tabs_content, tabs_list, tabs_trigger, tags_input, tags_input_input, tags_input_item, tags_input_item_delete,
-    tags_input_item_text, toggle, toggle_group, toggle_group_item, toggle_group_multiple, tooltip, tooltip_content,
-    tooltip_trigger,
+    popover_content, popover_trigger, radio_group, radio_group_item, range_calendar, select, sheet, sheet_content,
+    sheet_description, sheet_title, sidebar, sidebar_content, sidebar_inset, sidebar_provider, sidebar_trigger, slider,
+    stepper, stepper_item, stepper_title, switch, tabs, tags_input, tags_input_input, tags_input_item,
+    tags_input_item_delete, tags_input_item_text, toggle, toggle_group, toggle_group_item, toggle_group_multiple,
+    tooltip, tooltip_content, tooltip_trigger,
 };
 
 /// `f` mounted under the cold check, settled, two frames drawn.
@@ -298,17 +297,16 @@ fn tooltip_open_from_the_start() {
 #[test]
 fn select_open_from_the_start_with_a_value() {
     let s = mounted(|| {
-        select()
-            .default_value(Some("banana".to_owned()))
-            .default_open(true)
-            .width(180.0)
-            .child(select_value("Select a fruit"))
-            .child(
-                select_content()
-                    .child(select_item("apple", "Apple"))
-                    .child(select_item("banana", "Banana")),
-            )
-            .into_element()
+        select(gui::Bind::default_value(Some("banana".to_owned())), |cx| {
+            [
+                cx.value("Select a fruit").into_element(),
+                cx.content(|c| [c.item("apple", "Apple"), c.item("banana", "Banana")])
+                    .into_element(),
+            ]
+        })
+        .default_open(true)
+        .width(180.0)
+        .into_element()
     });
     assert!(shows(&s, "Apple"), "the list is open");
 }
@@ -426,16 +424,20 @@ fn accordion_of_several_with_sections_open_from_the_start() {
 #[test]
 fn tabs_with_a_tab_active_from_the_start() {
     let s = mounted(|| {
-        tabs()
-            .default_value("password")
-            .child(
-                tabs_list()
-                    .child(tabs_trigger("account").child("Account"))
-                    .child(tabs_trigger("password").child("Password")),
-            )
-            .child(tabs_content("account").child(text("Account body")))
-            .child(tabs_content("password").child(text("Password body")))
-            .into_element()
+        tabs(Bind::default_value("password".to_owned()), |cx| {
+            [
+                cx.list(|l| {
+                    [
+                        l.trigger("account").child("Account"),
+                        l.trigger("password").child("Password"),
+                    ]
+                })
+                .into_element(),
+                cx.content("account").child(text("Account body")).into_element(),
+                cx.content("password").child(text("Password body")).into_element(),
+            ]
+        })
+        .into_element()
     });
     assert!(shows(&s, "Password body"));
 }

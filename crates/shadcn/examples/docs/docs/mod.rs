@@ -645,7 +645,7 @@ fn coverage() {
 /// leaves the page. Only it renders when what it shows changes.
 fn page_view(catalog: Rc<Catalog>, nav: Nav, verdicts: Signal<Rc<Verdicts>>, i: usize) -> Element {
     gui::component(i, move |_| {
-        let render = catalog.entries.get(i).map(|e| (e.page.render)());
+        let render: Option<Rc<dyn Fn() -> gui::Element>> = catalog.entries.get(i).map(|e| Rc::from((e.page.render)()));
         // Each demo's code, cut once here from the demos the page shows.
         let demos = match (catalog.entries.get(i), render.as_ref()) {
             (Some(entry), Some(render)) => component::demo_states(entry, &gui::untracked(|| lift::lift(render()))),
@@ -656,7 +656,7 @@ fn page_view(catalog: Rc<Catalog>, nav: Nav, verdicts: Signal<Rc<Verdicts>>, i: 
                 return gui::Element::Empty;
             };
             let lifted = lift::lift(render());
-            let mut parts = component::parts(entry, lifted, &demos, &verdicts.get());
+            let mut parts = component::parts(entry, lifted, Rc::clone(render), &demos, &verdicts.get());
             parts.push(Part::new("pager", None, pager(&catalog, &nav, Route::Page(i))));
             body(&nav, parts).into_element()
         }

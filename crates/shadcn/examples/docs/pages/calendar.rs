@@ -5,10 +5,9 @@ use gui::{
 };
 use shadcn::focus::StateLook;
 use shadcn::{
-    ButtonSize, ButtonVariant, CalendarDate, CalendarLayout, CalendarLocale, CalendarProps, CalendarSystem, MonthWidth,
-    Part, PopoverProps, SelectSize, WeekdayFormat, button, calendar, calendar_month_select, input, input_time, label,
-    popover, popover_content, popover_trigger, select, select_content, select_group, select_item, select_label,
-    select_separator, select_value, theme,
+    ButtonSize, ButtonVariant, CalendarDate, CalendarLayout, CalendarLocale, CalendarProps, CalendarSystem, ContentCx,
+    MonthWidth, Part, PopoverProps, SelectModel, SelectSize, WeekdayFormat, button, calendar, calendar_month_select,
+    input, input_time, label, popover, popover_content, popover_trigger, select, theme,
 };
 
 use crate::{Render, Shot, demo, page, section};
@@ -421,12 +420,6 @@ pub fn render() -> Render {
                     ))),
             );
 
-        let layouts = select_content().child(
-            select_group()
-                .child(select_item("month-and-year", "Month and Year"))
-                .child(select_item("month-only", "Month Only"))
-                .child(select_item("year-only", "Year Only")),
-        );
         let layout = match layout_select.get().as_deref() {
             Some("month-only") => CalendarLayout::MonthOnly,
             Some("year-only") => CalendarLayout::YearOnly,
@@ -444,67 +437,95 @@ pub fn render() -> Render {
             ))
             .child(labelled(
                 "Dropdown",
-                select()
-                    .model(layout_select)
-                    .size(SelectSize::Sm)
-                    .when(true, |s| {
-                        // Over the trigger's rest: its dark hover fill stays over it.
-                        let i = s.node_interaction();
-                        let s = s.background(t.background);
-                        match i {
-                            Some(i) if t.dark => s.background_while(move || i.hovered(), t.input.opacity(0.5)),
-                            _ => s,
-                        }
-                    })
-                    .width(pct(100.0))
-                    .child(select_value("Dropdown"))
-                    .child(layouts),
+                select(layout_select, |cx| {
+                    [
+                        cx.value("Dropdown").into_element(),
+                        cx.content(|c| {
+                            [c.group(|g| {
+                                [
+                                    g.item("month-and-year", "Month and Year"),
+                                    g.item("month-only", "Month Only"),
+                                    g.item("year-only", "Year Only"),
+                                ]
+                            })]
+                        })
+                        .into_element(),
+                    ]
+                })
+                .size(SelectSize::Sm)
+                .when(true, |s| {
+                    // Over the trigger's rest: its dark hover fill stays over it.
+                    let i = s.node_interaction();
+                    let s = s.background(t.background);
+                    match i {
+                        Some(i) if t.dark => s.background_while(move || i.hovered(), t.input.opacity(0.5)),
+                        _ => s,
+                    }
+                })
+                .width(pct(100.0)),
             ));
 
         let tag = locale_select.get().unwrap_or_default();
-        let first = preferred(&tag);
         let shown_system = system_select
             .get()
             .and_then(|id| CalendarSystem::from_identifier(&id))
             .unwrap_or_default();
-        let others: Vec<CalendarSystem> = CalendarSystem::ALL.into_iter().filter(|c| !first.contains(c)).collect();
-        let item = |value: &str, name: &str| {
-            select_item(value, name).class(|d| {
-                d.text_size(12.0)
-                    .line_height(16.0)
-                    .line_height(LineHeight::Relative(1.0))
-                    .radius(3.0)
-                    .height(25.0)
-                    .padding_right(35.0)
-                    .padding_left(25.0)
-            })
+        fn item<M: SelectModel>(c: ContentCx<M>, value: &str, name: &str) -> gui::Element {
+            c.item(value, name)
+                .class(|d| {
+                    d.text_size(12.0)
+                        .line_height(16.0)
+                        .line_height(LineHeight::Relative(1.0))
+                        .radius(3.0)
+                        .height(25.0)
+                        .padding_right(35.0)
+                        .padding_left(25.0)
+                })
+                .into_element()
+        }
+        // The calendars' list follows the locale: built again as it changes.
+        let calendars = move |c: ContentCx<Option<String>>| {
+            gui::component::dynamic_view(
+                move || locale_select.get().unwrap_or_default(),
+                move |tag: &String| {
+                    let first = preferred(tag);
+                    let others: Vec<CalendarSystem> =
+                        CalendarSystem::ALL.into_iter().filter(|s| !first.contains(s)).collect();
+                    div()
+                        .display(Display::Flex)
+                        .flex_direction(FlexDirection::Column)
+                        .child(c.label(""))
+                        .child(c.group(|g| first.iter().map(move |s| item(g, s.identifier(), calendar_name(*s)))))
+                        .child(c.separator())
+                        .child(c.label("Other"))
+                        .child(c.group(|g| others.iter().map(move |s| item(g, s.identifier(), calendar_name(*s)))))
+                },
+            )
         };
-        let locales = select_content().children(LOCALES.map(|(name, tag, _)| item(tag, name)));
-        let calendars = select_content()
-            .child(select_label(""))
-            .child(select_group().children(first.iter().map(|c| item(c.identifier(), calendar_name(*c)))))
-            .child(select_separator())
-            .child(select_label("Other"))
-            .child(select_group().children(others.iter().map(|c| item(c.identifier(), calendar_name(*c)))));
         let systems_demo = div()
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
             .gap(16.0)
             .child(label("Locale"))
             .child(
-                select()
-                    .model(locale_select)
-                    .width(pct(100.0))
-                    .child(select_value("Select a fruit"))
-                    .child(locales),
+                select(locale_select, |cx| {
+                    [
+                        cx.value("Select a fruit").into_element(),
+                        cx.content(|c| LOCALES.map(|(name, tag, _)| item(c, tag, name)))
+                            .into_element(),
+                    ]
+                })
+                .width(pct(100.0)),
             )
             .child(label("Calendar"))
             .child(
-                select()
-                    .model(system_select)
-                    .width(pct(100.0))
-                    .child(select_value("Select a calendar"))
-                    .child(calendars),
+                select(system_select, move |cx| {
+                    [
+                        cx.value("Select a calendar").into_element(),
+                        cx.content(move |c| [calendars(c)]).into_element(),
+                    ]
+                })
+                .width(pct(100.0)),
             )
             .child(framed(cal().default_value(Some(today())).calendar(
                 shown_system,

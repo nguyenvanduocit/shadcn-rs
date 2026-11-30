@@ -5,9 +5,8 @@ use gui::prelude::*;
 use gui::{InputType, Model, ScenarioError, Signal, TextField, div};
 use shadcn::{
     ButtonSize, ButtonVariant, FieldOrientation, FormEntry, FormField, Part, StepState, StepperItem, Unset, button,
-    field, field_error, field_group, field_label, form_control, form_submit, input, select, select_content,
-    select_group, select_item, select_value, stepper as stepper_root, stepper_description, stepper_item, stepper_title,
-    theme, toaster,
+    field, field_error, field_group, field_label, form_control, form_submit, input, select, stepper as stepper_root,
+    stepper_description, stepper_item, stepper_title, theme, toaster,
 };
 
 use super::form_cards::{Json, Library, Pre, failing, is_email, submitted};
@@ -185,24 +184,26 @@ pub fn render() -> Render {
                 .child(text_input("Password", &fields.password, InputType::Password))
                 .child(text_input("Confirm Password", &fields.confirm, InputType::Password)),
             _ => {
-                let invalid = fields.drink.invalid();
-                let drinks = select_content().child(
-                    select_group()
-                        .child(select_item("coffee", "Coffee"))
-                        .child(select_item("tea", "Tea"))
-                        .child(select_item("soda", "Soda")),
-                );
+                let drink = fields.drink;
+                let invalid = drink.invalid();
                 field_group().margin_top(16.0).child(
                     field(FieldOrientation::Vertical, invalid)
                         .child(field_label("Drink"))
-                        .child(form_control(
-                            select()
-                                .model(fields.drink_select)
-                                .width(pct(100.0))
-                                .child(select_value("Select a drink"))
-                                .child(drinks),
-                            invalid,
-                        ))
+                        .child(
+                            select(fields.drink_select, |cx| {
+                                [
+                                    cx.value("Select a drink").into_element(),
+                                    cx.content(|c| {
+                                        [c.group(|g| {
+                                            [g.item("coffee", "Coffee"), g.item("tea", "Tea"), g.item("soda", "Soda")]
+                                        })]
+                                    })
+                                    .into_element(),
+                                ]
+                            })
+                            .width(pct(100.0))
+                            .invalid(move || drink.invalid()),
+                        )
                         .child(field_error(fields.drink.errors())),
                 )
             }

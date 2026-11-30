@@ -1,0 +1,808 @@
+//! SLICE (M11, ADR-0026, ADR-0037): the acceptance scenarios and the
+//! failure-class tests of the run-once tabs, through shadcn. Every
+//! scenario runs with the cold check on: each step matches a cold build.
+//!
+//! Probes are run-once instances that count their body runs (mounts) and
+//! their cleanups (unmounts), until K4f's frame-report counts land.
+
+#![expect(
+    clippy::expect_used,
+    clippy::arithmetic_side_effects,
+    reason = "a scenario that cannot run is a failed test; counters are small"
+)]
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gui::app::Scenario;
+use gui::component::{each, once, show};
+use gui::events::{Modifiers, NamedKey};
+use gui::prelude::*;
+use gui::{Animation, Bind, Element, Signal, div, on_cleanup, text};
+use shadcn::{TabsCx, tabs};
+
+/// Body runs and cleanups of the probes made by one [`Probes`].
+#[derive(Clone, Default)]
+struct Probes {
+    runs: Rc<Cell<u32>>,
+    cleanups: Rc<Cell<u32>>,
+}
+
+impl Probes {
+    /// A run-once instance showing `label` that counts its mount and its
+    /// cleanup.
+    fn probe(&self, label: impl Into<String>) -> Element {
+        let (runs, cleanups) = (Rc::clone(&self.runs), Rc::clone(&self.cleanups));
+        let label = label.into();
+        once::component(move || {
+            runs.set(runs.get() + 1);
+            let cleanups = Rc::clone(&cleanups);
+            on_cleanup(move || cleanups.set(cleanups.get() + 1));
+            div().child(text(label))
+        })
+        .into_element()
+    }
+
+    fn counts(&self) -> (u32, u32) {
+        (self.runs.get(), self.cleanups.get())
+    }
+}
+
+fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+    let mut s = Scenario::measuring(f, 800, 400, 1.0).expect("a scenario");
+    s.check_cold(true);
+    s.settle().expect("settled");
+    s
+}
+
+fn act(s: &mut Scenario, what: &str, f: impl FnOnce()) {
+    s.act(what.to_owned(), f);
+    s.settle().expect("settled");
+}
+
+fn key(s: &mut Scenario, k: NamedKey) {
+    s.press(k, Modifiers::default());
+    s.settle().expect("settled");
+}
+
+fn shows(s: &Scenario, label: &str) -> bool {
+    s.last()
+        .nodes
+        .iter()
+        .any(|n| !n.look.invisible && gui::inspect::find_text(std::slice::from_ref(n), label).is_some())
+}
+
+/// Each tab's name and whether it is selected, as assistive technology is
+/// told, in tree order.
+fn tab_states(s: &mut Scenario) -> Vec<(String, bool)> {
+    let mut ts = gui::text::TextSystem::new();
+    let focus = s.read(gui::focus::focused);
+    let tree = gui::access::tree(s.last(), focus, 1.0, "w", &mut ts);
+    let nodes: std::collections::HashMap<_, _> = tree.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let mut out = Vec::new();
+    let mut stack = vec![accesskit::NodeId(0)];
+    while let Some(id) = stack.pop() {
+        let Some(n) = nodes.get(&id) else { continue };
+        if n.role() == accesskit::Role::Tab {
+            let label = n
+                .label()
+                .map(str::to_owned)
+                .or_else(|| {
+                    n.children().iter().find_map(|c| {
+                        nodes
+                            .get(c)
+                            .and_then(|k| k.label().or_else(|| k.value()))
+                            .map(str::to_owned)
+                    })
+                })
+                .unwrap_or_default();
+            out.push((label, n.is_selected().unwrap_or(false)));
+        }
+        stack.extend(n.children().iter().rev().copied());
+    }
+    out
+}
+
+fn tab(i: usize) -> String {
+    format!("t{i}")
+}
+
+/// `n` tabs on `value`, each panel holding a probe.
+fn probed_tabs(n: usize, value: impl Into<Bind<String>>, keep: bool, probes: &Probes) -> Element {
+    let probes = probes.clone();
+    let value = value.into();
+    tabs(value, move |cx| {
+        let probes = probes.clone();
+        std::iter::once(
+            cx.list(|l| (0..n).map(move |i| l.trigger(tab(i)).child(tab(i))))
+                .into_element(),
+        )
+        .chain((0..n).map(move |i| {
+            cx.content(tab(i))
+                .child(probes.probe(format!("panel {i}")))
+                .into_element()
+        }))
+    })
+    .keep_mounted(keep)
+    .into_element()
+}
+
+// ------------------------------------------------------------ acceptance
+
+/// Acceptance 1: a controlled change, panels kept: nothing mounts or
+/// unmounts; a11y and visibility follow; the bindings run stay bounded
+/// per touched node and flat in the number of tabs.
+#[test]
+fn a_controlled_tab_change_with_kept_panels_mounts_nothing() {
+    let mut bindings = Vec::new();
+    for n in [3, 30] {
+        let value = Signal::new(tab(0));
+        let probes = Probes::default();
+        let p = probes.clone();
+        let mut s = scenario(move || probed_tabs(n, value, true, &p));
+        // The binding count is the live frame's: a cold build runs every
+        // binding of its own tree.
+        s.check_cold(false);
+        assert_eq!(
+            probes.counts(),
+            (u32::try_from(n).unwrap_or(0), 0),
+            "every kept panel mounted once"
+        );
+        assert!(shows(&s, "panel 0") && !shows(&s, "panel 1"));
+        s.act("controlled change", || value.set(tab(1)));
+        let r = s.frame("controlled change").expect("a frame");
+        s.settle().expect("settled");
+        assert_eq!(
+            probes.counts(),
+            (u32::try_from(n).unwrap_or(0), 0),
+            "0 mounts, 0 unmounts"
+        );
+        assert!(
+            shows(&s, "panel 1") && !shows(&s, "panel 0"),
+            "panel 0 hidden, panel 1 shown"
+        );
+        let states = tab_states(&mut s);
+        assert_eq!(states[0], (tab(0), false));
+        assert_eq!(states[1], (tab(1), true));
+        assert!(states[2..].iter().all(|(_, sel)| !sel));
+        assert!(r.bindings <= 8 * 4, "{} bindings for 4 touched nodes", r.bindings);
+        bindings.push(r.bindings);
+    }
+    assert_eq!(bindings[0], bindings[1], "the same work at 3 and 30 tabs");
+}
+
+/// Acceptance 2: panels not kept: the opened panel mounts, the old one is
+/// disposed, nothing else mounts.
+#[test]
+fn a_controlled_tab_change_mounts_the_opened_panel_and_disposes_the_old() {
+    let value = Signal::new(tab(0));
+    let probes = Probes::default();
+    let p = probes.clone();
+    let mut s = scenario(move || probed_tabs(4, value, false, &p));
+    assert_eq!(probes.counts(), (1, 0), "only the selected panel is mounted");
+    act(&mut s, "controlled change", || value.set(tab(2)));
+    assert_eq!(probes.counts(), (2, 1), "one mount, one cleanup");
+    assert!(shows(&s, "panel 2") && !shows(&s, "panel 0"));
+}
+
+/// Acceptance 2, refused: a caller keeping the value as a plain value and
+/// refusing the change: nothing mounts and the old tab stays selected.
+#[test]
+fn a_refused_tab_change_mounts_nothing() {
+    let asked = Rc::new(Cell::new(0_u32));
+    let a = Rc::clone(&asked);
+    let probes = Probes::default();
+    let p = probes.clone();
+    let mut s = scenario(move || {
+        let a = Rc::clone(&a);
+        probed_tabs(3, Bind::value(tab(0)).on_change(move |_| a.set(a.get() + 1)), false, &p)
+    });
+    s.click_text("t1").expect("a press");
+    s.settle().expect("settled");
+    assert_eq!(asked.get(), 1, "the caller is asked");
+    assert_eq!(probes.counts(), (1, 0), "nothing mounts");
+    assert_eq!(tab_states(&mut s)[0], (tab(0), true), "the shown value is the caller's");
+}
+
+/// Acceptance 3: triggers in an `each`, reordered by key: no trigger
+/// mounts again, focus stays on its trigger, the roving order follows the
+/// source, and the arrows walk the new order.
+#[test]
+fn reordering_tabs_by_key_remounts_nothing_and_keeps_focus() {
+    let order = Signal::new(vec!["a", "b", "c"]);
+    let value = Signal::new("a".to_owned());
+    let probes = Probes::default();
+    let cx_held: Rc<Cell<Option<TabsCx>>> = Rc::default();
+    let (p, h) = (probes.clone(), Rc::clone(&cx_held));
+    let mut s = scenario(move || {
+        let (p, h) = (p.clone(), Rc::clone(&h));
+        tabs(value, move |cx| {
+            h.set(Some(cx));
+            let p = p.clone();
+            [cx.list(move |l| {
+                [each(
+                    move || order.get(),
+                    |v| *v,
+                    move |row| l.trigger(row.key()).child(p.probe(row.key().to_uppercase())),
+                )]
+            })]
+        })
+        .into_element()
+    });
+    let tabs = cx_held.get().expect("made").primitive();
+    key(&mut s, NamedKey::Tab);
+    key(&mut s, NamedKey::ArrowRight);
+    assert_eq!(value.get_untracked(), "b");
+    let focused = s.read(gui::focus::focused).expect("focus on b");
+    assert_eq!(probes.counts(), (3, 0));
+    act(&mut s, "reorder", || order.set(vec!["c", "a", "b"]));
+    assert_eq!(probes.counts(), (3, 0), "0 mounts, 0 unmounts");
+    assert_eq!(s.read(gui::focus::focused), Some(focused), "b keeps focus");
+    let names: Vec<String> = tab_states(&mut s).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, ["C", "A", "B"]);
+    let roving: Vec<String> = tabs
+        .roving()
+        .items()
+        .with(|items| items.iter().map(|i| i.value.clone()).collect());
+    assert_eq!(roving, ["c", "a", "b"], "the roving order is the source's");
+    key(&mut s, NamedKey::ArrowRight);
+    assert_eq!(
+        value.get_untracked(),
+        "c",
+        "ArrowRight from the last wraps to the first"
+    );
+}
+
+const EXIT_MS: f32 = 200.0;
+
+/// Acceptance 4, variant (b): a panel leaving with an exit, its tab chosen
+/// again at half the exit: the same instance comes back, its state kept.
+#[test]
+fn closing_then_reopening_a_tab_panel_mid_exit_revives_it() {
+    let value = Signal::new("a".to_owned());
+    let probes = Probes::default();
+    let count: Rc<Cell<Option<Signal<u32>>>> = Rc::default();
+    let (p, c) = (probes.clone(), Rc::clone(&count));
+    let mut s = Scenario::measuring(
+        move || {
+            let (p, c) = (p.clone(), Rc::clone(&c));
+            tabs(value, move |cx| {
+                let (p, c) = (p.clone(), Rc::clone(&c));
+                let inner = once::component(move || {
+                    let n = Signal::new(0_u32);
+                    c.set(Some(n));
+                    div()
+                        .child(p.probe("panel a"))
+                        .child(gui::text_bound(move || format!("typed {}", n.get())))
+                });
+                [
+                    cx.list(|l| [l.trigger("a").child("A"), l.trigger("b").child("B")])
+                        .into_element(),
+                    cx.content("a")
+                        .duration_ms(EXIT_MS)
+                        .exit_animation(Animation::exit().fade(0.0))
+                        .child(inner)
+                        .into_element(),
+                    cx.content("b").child("panel b").into_element(),
+                ]
+            })
+            .into_element()
+        },
+        800,
+        400,
+        1.0,
+    )
+    .expect("a scenario");
+    s.check_cold(true);
+    s.play_motion();
+    s.settle().expect("settled");
+    let n = count.get().expect("panel a mounted");
+    act(&mut s, "type", || n.set(7));
+    assert_eq!(probes.counts(), (1, 0));
+    act(&mut s, "to b", || value.set("b".to_owned()));
+    s.wait(Duration::from_millis(100));
+    s.settle().expect("settled");
+    assert!(shows(&s, "typed 7"), "still painted while it leaves");
+    act(&mut s, "back to a", || value.set("a".to_owned()));
+    assert_eq!(probes.counts(), (1, 0), "revived: no new mount, no cleanup");
+    assert_eq!(count.get(), Some(n), "the same state");
+    s.wait(Duration::from_millis(400));
+    s.settle().expect("settled");
+    assert!(shows(&s, "typed 7"), "the interrupted exit never ends it");
+    assert_eq!(probes.counts(), (1, 0));
+}
+
+// ------------------------------------------------------- failure classes
+
+/// Class 1 (panic part-way): `on_change` panics on "t1": the model is
+/// written before the callback, and the tabs stay consistent (the cold
+/// check compares every step).
+#[test]
+fn a_tab_change_whose_on_change_panics_leaves_the_tabs_consistent() {
+    let value = Signal::new(tab(0));
+    let p = Probes::default();
+    let mut s = scenario(move || {
+        probed_tabs(
+            3,
+            Bind::model(value).on_change(|v: String| assert!(v != "t1", "the caller's callback fails on t1")),
+            false,
+            &p,
+        )
+    });
+    s.act("press t1".to_owned(), || {});
+    let clicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.click_text("t1")));
+    assert!(clicked.is_err(), "the caller's callback panicked");
+    s.settle().expect("settled after the panic");
+    assert_eq!(
+        value.get_untracked(),
+        tab(1),
+        "the model was written before the callback"
+    );
+    act(&mut s, "on to t2", || value.set(tab(2)));
+    assert!(shows(&s, "panel 2"));
+    let states = tab_states(&mut s);
+    assert_eq!(
+        states.iter().filter(|(_, sel)| *sel).count(),
+        1,
+        "one tab selected: {states:?}"
+    );
+}
+
+/// Class 2 (re-entry): the tab's `on_change` moves the chosen tab first in
+/// the triggers' own source, in the same turn: one commit, no reentrant
+/// borrow, focus kept.
+#[test]
+fn on_change_that_reorders_the_tabs_it_came_from() {
+    let order = Signal::new(vec!["a", "b", "c"]);
+    let value = Signal::new("a".to_owned());
+    let mut s = scenario(move || {
+        let bind = Bind::model(value).on_change(move |v: String| {
+            order.update(|o| {
+                if let Some(at) = o.iter().position(|x| *x == v) {
+                    let x = o.remove(at);
+                    o.insert(0, x);
+                }
+            });
+        });
+        tabs(bind, move |cx| {
+            [cx.list(move |l| {
+                [each(
+                    move || order.get(),
+                    |v| *v,
+                    move |row| l.trigger(row.key()).child(row.key()),
+                )]
+            })]
+        })
+        .into_element()
+    });
+    key(&mut s, NamedKey::Tab);
+    let before = s.read(gui::focus::focused);
+    key(&mut s, NamedKey::ArrowRight);
+    assert_eq!(value.get_untracked(), "b");
+    assert_eq!(order.get_untracked(), ["b", "a", "c"], "moved first in the same turn");
+    let focused = s.read(gui::focus::focused);
+    assert!(focused.is_some() && focused != before, "focus on b, wherever it moved");
+}
+
+/// Class 3 (disposal mid-flight): the whole tabs leave while a panel's
+/// exit plays: nothing runs into them, each cleanup runs once.
+#[test]
+fn tabs_removed_while_a_panel_exit_plays() {
+    let value = Signal::new("a".to_owned());
+    let shown = Signal::new(true);
+    let probes = Probes::default();
+    let p = probes.clone();
+    let mut s = Scenario::measuring(
+        move || {
+            let p = p.clone();
+            div()
+                .child(show(
+                    move || shown.get(),
+                    move || {
+                        let p = p.clone();
+                        tabs(value, move |cx| {
+                            [
+                                cx.list(|l| [l.trigger("a").child("A"), l.trigger("b").child("B")])
+                                    .into_element(),
+                                cx.content("a")
+                                    .duration_ms(EXIT_MS)
+                                    .exit_animation(Animation::exit().fade(0.0))
+                                    .child(p.probe("panel a"))
+                                    .into_element(),
+                                cx.content("b").child(p.probe("panel b")).into_element(),
+                            ]
+                        })
+                    },
+                ))
+                .into_element()
+        },
+        800,
+        400,
+        1.0,
+    )
+    .expect("a scenario");
+    s.check_cold(true);
+    s.play_motion();
+    s.settle().expect("settled");
+    act(&mut s, "to b", || value.set("b".to_owned()));
+    s.wait(Duration::from_millis(50));
+    s.settle().expect("settled");
+    act(&mut s, "remove the tabs", || shown.set(false));
+    s.wait(Duration::from_millis(500));
+    s.settle().expect("settled");
+    assert_eq!(probes.counts(), (2, 2), "both panels torn down once");
+    act(&mut s, "a write after", || value.set("a".to_owned()));
+    assert_eq!(probes.counts(), (2, 2), "nothing of the gone tabs runs");
+}
+
+/// Class 7 (nesting): tabs inside a kept panel of tabs, as the docs
+/// wrapper nests them: the inner tabs keep their value and their state
+/// while the outer panel is hidden, and the arrows act on their own group.
+#[test]
+fn tabs_inside_a_kept_panel_of_tabs() {
+    let outer = Signal::new("preview".to_owned());
+    let inner = Signal::new("x".to_owned());
+    let probes = Probes::default();
+    let p = probes.clone();
+    let mut s = scenario(move || {
+        let p = p.clone();
+        tabs(outer, move |cx| {
+            let p = p.clone();
+            let nested = tabs(inner, move |c| {
+                [
+                    c.list(|l| [l.trigger("x").child("X"), l.trigger("y").child("Y")])
+                        .into_element(),
+                    c.content("x").child(p.probe("inner x")).into_element(),
+                    c.content("y").child(p.probe("inner y")).into_element(),
+                ]
+            });
+            [
+                cx.list(|l| [l.trigger("preview").child("Preview"), l.trigger("code").child("Code")])
+                    .into_element(),
+                cx.content("preview").child(nested).into_element(),
+                cx.content("code").child("code").into_element(),
+            ]
+        })
+        .keep_mounted(true)
+        .into_element()
+    });
+    s.click_text("Y").expect("a press");
+    s.settle().expect("settled");
+    assert_eq!(inner.get_untracked(), "y");
+    key(&mut s, NamedKey::ArrowLeft);
+    assert_eq!(inner.get_untracked(), "x", "the inner group's arrows");
+    assert_eq!(outer.get_untracked(), "preview", "not the outer's");
+    let mounted = probes.counts();
+    act(&mut s, "outer to code", || outer.set("code".to_owned()));
+    act(&mut s, "outer back", || outer.set("preview".to_owned()));
+    assert_eq!(probes.counts(), mounted, "the kept outer panel mounted nothing again");
+    assert_eq!(inner.get_untracked(), "x", "the inner value kept");
+    assert!(shows(&s, "inner x"));
+}
+
+/// The virtual-list page: a command of `n` items whose row closure counts
+/// the rows it builds.
+fn counted_command(n: usize, built: &Rc<Cell<u32>>, search: Signal<String>) -> Element {
+    let built = Rc::clone(built);
+    let sections = std::sync::Arc::new(vec![shadcn::CommandSection::group(
+        Some("Numbers"),
+        (0..n).map(|i| shadcn::CommandItem::new(format!("number {i}"))),
+    )]);
+    shadcn::command()
+        .search(search)
+        .width(400.0)
+        .child(shadcn::command_input("Search"))
+        .child(shadcn::command_list(sections, move |item, row| {
+            built.set(built.get() + 1);
+            row.child(text(item.value.clone()))
+        }))
+        .into_element()
+}
+
+/// Acceptance (the virtual-list page, ADR-0026): moving the highlight
+/// through a command of a million items builds again the two rows it
+/// touches, not the window, and scrolling the window builds only the rows
+/// coming into view.
+#[test]
+fn a_highlight_move_in_a_million_row_command_builds_two_rows() {
+    let built = Rc::new(Cell::new(0_u32));
+    let b = Rc::clone(&built);
+    let search = Signal::new(String::new());
+    let mut s = scenario(move || counted_command(1_000_000, &b, search));
+    let window = built.get();
+    assert!(window > 2 && window < 100, "only the window is built: {window}");
+    for step in 0..5 {
+        let before = built.get();
+        key(&mut s, NamedKey::ArrowDown);
+        let rebuilt = built.get() - before;
+        let mut ts = gui::text::TextSystem::new();
+        let focus = s.read(gui::focus::focused);
+        let tree = gui::access::tree(s.last(), focus, 1.0, "w", &mut ts);
+        let active = tree.nodes.iter().find_map(|(_, n)| n.active_descendant());
+        let option = tree.nodes.iter().find(|(id, _)| Some(*id) == active);
+        assert_eq!(option.and_then(|(_, n)| n.position_in_set()), Some(step + 2));
+        assert!(
+            rebuilt <= 2,
+            "step {step}: {rebuilt} rows built again for one highlight move"
+        );
+    }
+    assert!(shows(&s, "number 5"));
+}
+
+/// Class 8 (identity across change) on the virtual-list page: a search
+/// that keeps an item keeps its row, and clearing it brings the list back.
+#[test]
+fn a_search_keeps_the_rows_it_keeps() {
+    let built = Rc::new(Cell::new(0_u32));
+    let b = Rc::clone(&built);
+    let search = Signal::new(String::new());
+    let mut s = scenario(move || counted_command(1_000, &b, search));
+    act(&mut s, "search", || search.set("number 99".to_owned()));
+    assert!(shows(&s, "number 99"));
+    assert!(shows(&s, "number 990"));
+    assert!(!shows(&s, "number 1"), "filtered out");
+    act(&mut s, "clear", || search.set(String::new()));
+    assert!(shows(&s, "number 1"));
+}
+
+// ---------------------------------------------------------------- select
+
+#[path = "support/scheme.rs"]
+mod scheme;
+
+#[test]
+fn scheme_switch_reaches_the_select_trigger() {
+    fn fixture() -> Element {
+        let choice = Signal::new(Some(String::from("apple")));
+        div()
+            .child(tabs(Signal::new(String::from("a")), |cx| {
+                [cx.list(|l| [l.trigger("a").child("A")])]
+            }))
+            .child(
+                shadcn::select(choice, |cx| {
+                    [
+                        cx.value("Fruit").into_element(),
+                        cx.content(|c| [c.item("apple", "Apple")]).into_element(),
+                    ]
+                })
+                .default_open(true),
+            )
+            .into_element()
+    }
+    let names = [
+        "tabs-list",
+        "select-trigger",
+        "select-content",
+        "select-item",
+        "select-item-text",
+        "select-check",
+    ];
+    scheme::assert_scheme_switch(fixture, &names);
+}
+
+#[test]
+fn select_flags_follow_bindings_on_the_mounted_trigger() {
+    let flags = Signal::new(0_u8);
+    let mut s = scenario(move || {
+        shadcn::select(Bind::<Option<String>>::default(), |cx| [cx.value("Fruit")])
+            .disabled(true)
+            .disabled(move || flags.get() & 1 != 0)
+            .required(move || flags.get() & 2 != 0)
+            .invalid(move || flags.get() & 4 != 0)
+            .into_element()
+    });
+    for bits in [7, 2, 4, 1, 6, 3, 5, 0] {
+        act(&mut s, "change field flags", || flags.set(bits));
+        let mut ts = gui::text::TextSystem::new();
+        let focus = s.read(gui::focus::focused);
+        let tree = gui::access::tree(s.last(), focus, 1.0, "w", &mut ts);
+        let (_, trigger) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == accesskit::Role::ComboBox)
+            .expect("trigger");
+        assert_eq!(trigger.is_disabled(), bits & 1 != 0);
+        assert_eq!(trigger.is_required(), bits & 2 != 0);
+        assert_eq!(trigger.invalid().is_some(), bits & 4 != 0);
+    }
+}
+
+#[test]
+fn unmounted_tabs_and_select_drop_late_model_writes() {
+    use primitives::form::FormValue;
+    let tab = Signal::new("a".to_owned());
+    let fruit = Signal::new(None::<String>);
+    let mounted = Signal::new(true);
+    let handles = Rc::new(Cell::new(None));
+    let tab_handle = Rc::new(Cell::new(None));
+    let (a, b) = (tab_handle.clone(), handles.clone());
+    let mut s = scenario(move || {
+        let (a, b) = (a.clone(), b.clone());
+        div()
+            .child(show(
+                move || mounted.get(),
+                move || {
+                    let (a, b) = (a.clone(), b.clone());
+                    div()
+                        .child(tabs(tab, move |cx| {
+                            a.set(Some(cx.primitive()));
+                            [cx.list(|l| [l.trigger("a").child("A")])]
+                        }))
+                        .child(shadcn::select(fruit, move |cx| {
+                            b.set(Some(cx.primitive()));
+                            [cx.value("Fruit")]
+                        }))
+                },
+            ))
+            .into_element()
+    });
+    act(&mut s, "unmount", || mounted.set(false));
+    act(&mut s, "late writes", || {
+        tab_handle.get().expect("tabs").select("b".to_owned());
+        handles.get().expect("select").set_value(Some("apple".to_owned()));
+    });
+    assert_eq!(tab.get_untracked(), "a");
+    assert_eq!(fruit.get_untracked(), None);
+}
+
+/// Whether `label` is on screen: shown, and not in a sleeping list.
+fn on_screen(s: &Scenario, label: &str) -> bool {
+    s.last().nodes.iter().any(|n| {
+        !n.look.invisible && !n.look.dormant && gui::inspect::find_text(std::slice::from_ref(n), label).is_some()
+    })
+}
+
+/// A shadcn select of three fruits, each item holding a probe.
+fn probed_select(value: impl Into<Bind<Option<String>>>, open: Signal<bool>, probes: &Probes) -> Element {
+    let probes = probes.clone();
+    shadcn::select(value, move |cx| {
+        let probes = probes.clone();
+        [
+            cx.value("Pick a fruit").into_element(),
+            cx.content(move |c| {
+                [("apple", "Apple"), ("banana", "Banana"), ("cherry", "Cherry")]
+                    .map(|(v, l)| c.item(v, l).child(probes.probe(format!("probe {v}"))))
+            })
+            .into_element(),
+        ]
+    })
+    .open(open)
+    .width(180.0)
+    .into_element()
+}
+
+/// Acceptance (the slice's select): opening and closing the list mounts
+/// no option and disposes none; it is a layer only while open.
+#[test]
+fn opening_and_closing_a_select_mounts_no_option() {
+    let (value, open) = (Signal::new(None::<String>), Signal::new(false));
+    let probes = Probes::default();
+    let p = probes.clone();
+    let mut s = scenario(move || div().child(probed_select(value, open, &p)).into_element());
+    assert_eq!(probes.counts(), (3, 0), "the items are mounted once, closed");
+    for round in 0..3 {
+        s.click_text("Pick a fruit").expect("the trigger");
+        s.settle().expect("settled");
+        assert!(open.get_untracked(), "a press opens it, round {round}");
+        assert_eq!(s.open_layers().len(), 1);
+        assert!(on_screen(&s, "Cherry"));
+        key(&mut s, NamedKey::Escape);
+        assert!(!open.get_untracked(), "Escape closes it, round {round}");
+        assert!(s.open_layers().is_empty());
+        assert!(!on_screen(&s, "Cherry"), "asleep, not shown");
+    }
+    assert_eq!(
+        probes.counts(),
+        (3, 0),
+        "nothing mounted or disposed by opening and closing"
+    );
+}
+
+/// Acceptance: a click picks, closes the list and shows the pick on the
+/// trigger.
+#[test]
+fn a_click_picks_and_the_trigger_shows_it() {
+    let (value, open) = (Signal::new(None::<String>), Signal::new(false));
+    let probes = Probes::default();
+    let p = probes.clone();
+    let mut s = scenario(move || div().child(probed_select(value, open, &p)).into_element());
+    act(&mut s, "open", || open.set(true));
+    s.click_text("Banana").expect("banana on screen");
+    s.settle().expect("settled");
+    assert_eq!(value.get_untracked().as_deref(), Some("banana"));
+    assert!(!open.get_untracked(), "a single select closes as it picks");
+    assert!(on_screen(&s, "Banana"), "the trigger shows the pick");
+    assert!(!on_screen(&s, "Pick a fruit"));
+    assert_eq!(probes.counts(), (3, 0));
+}
+
+/// Acceptance: from the keyboard, the trigger opens on an arrow key, the
+/// arrows move the highlight, and Enter picks and closes.
+#[test]
+fn the_keyboard_opens_moves_and_picks() {
+    let (value, open) = (Signal::new(Some("apple".to_owned())), Signal::new(false));
+    let probes = Probes::default();
+    let p = probes.clone();
+    let mut s = scenario(move || div().child(probed_select(value, open, &p)).into_element());
+    key(&mut s, NamedKey::Tab);
+    key(&mut s, NamedKey::ArrowDown);
+    assert!(open.get_untracked(), "an arrow key opens it");
+    key(&mut s, NamedKey::ArrowDown);
+    key(&mut s, NamedKey::Enter);
+    assert_eq!(
+        value.get_untracked().as_deref(),
+        Some("banana"),
+        "the next item after the chosen one"
+    );
+    assert!(!open.get_untracked());
+    assert!(on_screen(&s, "Banana"));
+    assert_eq!(probes.counts(), (3, 0));
+}
+
+/// Class 7 (nesting): a select inside a kept tab panel: it picks, and
+/// leaving the panel and coming back mounts nothing and keeps the pick.
+#[test]
+fn a_select_inside_a_kept_tab_panel() {
+    let (tab_value, value, open) = (
+        Signal::new("a".to_owned()),
+        Signal::new(None::<String>),
+        Signal::new(false),
+    );
+    let probes = Probes::default();
+    let p = probes.clone();
+    let mut s = scenario(move || {
+        let p = p.clone();
+        tabs(tab_value, move |cx| {
+            [
+                cx.list(|l| [l.trigger("a").child("a"), l.trigger("b").child("b")])
+                    .into_element(),
+                cx.content("a").child("panel a").into_element(),
+                cx.content("b").child(probed_select(value, open, &p)).into_element(),
+            ]
+        })
+        .keep_mounted(true)
+        .into_element()
+    });
+    assert_eq!(probes.counts(), (3, 0), "the kept panel's select is mounted once");
+    act(&mut s, "to b", || tab_value.set("b".to_owned()));
+    act(&mut s, "open", || open.set(true));
+    s.click_text("Cherry").expect("cherry on screen");
+    s.settle().expect("settled");
+    assert_eq!(value.get_untracked().as_deref(), Some("cherry"));
+    act(&mut s, "to a", || tab_value.set("a".to_owned()));
+    assert!(!on_screen(&s, "Cherry"), "the hidden panel shows nothing");
+    act(&mut s, "back to b", || tab_value.set("b".to_owned()));
+    assert!(on_screen(&s, "Cherry"), "the trigger keeps the pick");
+    assert_eq!(probes.counts(), (3, 0), "nothing mounted again");
+}
+
+/// Class 8 (identity across change): a tab value removed and issued again
+/// is a new trigger: the panel shown is named by the live trigger, and
+/// the selection follows the value.
+#[test]
+fn a_removed_tab_value_reissued_names_the_new_trigger() {
+    let order = Signal::new(vec!["a", "b"]);
+    let value = Signal::new("b".to_owned());
+    let mut s = scenario(move || {
+        tabs(value, move |cx| {
+            [
+                cx.list(move |l| {
+                    [each(
+                        move || order.get(),
+                        |v| *v,
+                        move |row| l.trigger(row.key()).child(row.key()),
+                    )]
+                })
+                .into_element(),
+                cx.content("b").child("panel b").into_element(),
+            ]
+        })
+        .into_element()
+    });
+    act(&mut s, "remove b", || order.set(vec!["a"]));
+    act(&mut s, "b again", || order.set(vec!["a", "b"]));
+    let states = tab_states(&mut s);
+    assert_eq!(states, [("a".to_owned(), false), ("b".to_owned(), true)]);
+    assert!(shows(&s, "panel b"));
+}

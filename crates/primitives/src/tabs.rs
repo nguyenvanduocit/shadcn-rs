@@ -49,14 +49,15 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::rc::Rc;
 
+use gui::component::once::UseModel;
 use gui::prelude::*;
-use gui::{Axis, Bounds, Div, Element, FocusHandle, NamedKey, NodeRef, Signal, UseModel};
+use gui::value::{IntoValue, Value};
+use gui::{Axis, Bounds, Div, Element, FocusHandle, NamedKey, NodeRef, Signal};
 
 use crate::availability::Availability;
 use crate::collection::Item;
 use crate::direction::ReadDirection;
 use crate::keymap::{Arrows, Keymap, Wrap};
-use crate::presence::Presence;
 use crate::relation::{Linked, Points};
 use crate::roving::{Nav, Roving};
 
@@ -125,9 +126,9 @@ struct State {
     asked: gui::engine::WorldCell<Option<(gui::focus::FocusId, f32)>>,
 }
 
-/// A tabs' state: made once in its root's setup, `Copy`.
-pub struct Tabs<P: 'static, T: 'static> {
-    value: UseModel<P, T>,
+/// A tabs' state: made once in its root's body, `Copy`.
+pub struct Tabs<T: 'static> {
+    value: UseModel<T>,
     roving: Roving<T>,
     /// Each mounted tab's border box, as last laid out.
     tabs: Signal<HashMap<T, Bounds>>,
@@ -143,33 +144,34 @@ pub struct Tabs<P: 'static, T: 'static> {
     state: Signal<State>,
 }
 
-impl<P: 'static, T: 'static> Clone for Tabs<P, T> {
+impl<T: 'static> Clone for Tabs<T> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static, T: 'static> Copy for Tabs<P, T> {}
+impl<T: 'static> Copy for Tabs<T> {}
 
-impl<P: 'static, T: 'static> PartialEq for Tabs<P, T> {
+impl<T: 'static> PartialEq for Tabs<T> {
     fn eq(&self, other: &Self) -> bool {
         self.state == other.state
     }
 }
 
-impl<P: 'static, T: 'static> std::fmt::Debug for Tabs<P, T> {
+impl<T: 'static> std::fmt::Debug for Tabs<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Tabs").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static, T: Clone + Eq + Hash + 'static> Tabs<P, T> {
-    /// Tabs selecting `value` (the part's `v-model`), with the caller's
-    /// `options` read when used, navigated in `direction`. Called in setup.
+impl<T: Clone + Eq + Hash + 'static> Tabs<T> {
+    /// Tabs selecting `value` (the part's `v-model`, its form fixed at the
+    /// call), with the caller's `options` read when used, navigated in
+    /// `direction`. Called once, in the root's body.
     #[must_use]
     #[track_caller]
     pub fn new(
-        value: UseModel<P, T>,
+        value: UseModel<T>,
         options: impl Fn() -> TabsOptions + 'static,
         direction: impl Into<ReadDirection>,
     ) -> Self {
@@ -178,7 +180,7 @@ impl<P: 'static, T: Clone + Eq + Hash + 'static> Tabs<P, T> {
         let tabs_bounds: Signal<HashMap<T, Bounds>> = Signal::new(HashMap::new());
         let list: Signal<Option<Bounds>> = Signal::labeled("tabs list bounds", None);
         let placed = gui::Computed::new(move || {
-            list.with(Option::is_some) && value.with(|v| tabs_bounds.with(|b| b.contains_key(v)))
+            list.with(Option::is_some) && value.with(|v| tabs_bounds.with(|b| b.contains_key(v))).unwrap_or(false)
         });
         let tabs = Self {
             value,
@@ -251,7 +253,7 @@ impl<P: 'static, T: Clone + Eq + Hash + 'static> Tabs<P, T> {
 
     /// The selected value (tracked).
     #[must_use]
-    pub fn value(self) -> T {
+    pub fn value(self) -> Option<T> {
         self.value.get()
     }
 
@@ -259,7 +261,17 @@ impl<P: 'static, T: Clone + Eq + Hash + 'static> Tabs<P, T> {
     /// looks read (`data-state`).
     #[must_use]
     pub fn is_selected(self, value: &T) -> bool {
-        self.value.with(|v| v == value)
+        self.value.with(|v| v == value).unwrap_or(false)
+    }
+
+    /// Whether `value` is selected, as a memo made in the calling scope:
+    /// it recomputes on every change of the value, but wakes what reads it
+    /// only when it flips, so a change of tab runs the bindings of the two
+    /// tabs and panels it concerns, however many there are.
+    #[must_use]
+    pub fn selection(self, value: &T) -> gui::Computed<bool> {
+        let value = value.clone();
+        gui::Computed::new(move || self.is_selected(&value))
     }
 
     /// The tabs, one Tab stop among them.
@@ -300,8 +312,8 @@ impl<P: 'static, T: Clone + Eq + Hash + 'static> Tabs<P, T> {
         self.tabs.with_untracked(HashMap::len).max(self.links.len())
     }
 
-    /// The nodes of `value`'s tab and panel, held while the calling render's
-    /// output may be on screen.
+    /// The nodes of `value`'s tab and panel, held by the calling mount's
+    /// scope until it ends.
     fn link(self, value: &T) -> Linked {
         let (trigger, content) = self.links.hold(value, || (NodeRef::new(), NodeRef::new()));
         Linked {
@@ -317,7 +329,7 @@ impl<P: 'static, T: Clone + Eq + Hash + 'static> Tabs<P, T> {
     pub fn list(self, mut d: Div) -> Div {
         let border = d.style_mut().border_widths;
         d.role(gui::Role::TabList)
-            .aria_orientation(self.options().orientation)
+            .aria_orientation(move || self.options().orientation)
             .on_measured(move |b| {
                 let padding_box = Bounds {
                     x: b.x + border.left,
@@ -336,7 +348,7 @@ impl<P: 'static, T: Clone + Eq + Hash + 'static> Tabs<P, T> {
     #[must_use]
     pub fn indicator(self) -> Option<Indicator> {
         let list = self.list.get()?;
-        let tab = self.value.with(|v| self.tabs.with(|b| b.get(v).copied()))?;
+        let tab = self.value.with(|v| self.tabs.with(|b| b.get(v).copied()))??;
         Some(match self.options().orientation {
             Axis::Horizontal => Indicator {
                 position: tab.x - list.x,
@@ -354,43 +366,56 @@ impl<P: 'static, T: Clone + Eq + Hash + 'static> Tabs<P, T> {
     /// `d`, the look's bar, as the indicator: placed absolutely in the list
     /// (which the look positions) at the selected tab, its offset and length
     /// bound to the node, so a new selection or size moves it without a
-    /// render; none until the tab has been laid out. The look sets its
-    /// thickness, or reads [`Indicator::thickness`].
+    /// render; there while the tab has been laid out (a `show`). The look
+    /// sets its thickness, or reads [`Indicator::thickness`].
     #[must_use]
-    pub fn indicator_part(self, d: Div) -> Option<Div> {
-        if !self.placed.get() {
-            return None;
-        }
+    pub fn indicator_part(self, d: Div) -> Element {
         let at = move || self.indicator().unwrap_or_default();
         let d = d.position(Position::Absolute);
-        Some(match gui::untracked(|| self.options()).orientation {
+        let bar = match gui::untracked(|| self.options()).orientation {
             Axis::Horizontal => d
                 .left(move || Length::Px(at().position))
                 .width(move || Length::Px(at().size)),
             Axis::Vertical => d
                 .top(move || Length::Px(at().position))
                 .height(move || Length::Px(at().size)),
-        })
+        };
+        gui::component::show(move || self.placed.get(), move || bar.clone()).into_element()
     }
 
     /// `d`, the look's tab, as the tab of `value`, usable as
-    /// `availability` says, focused through `focus` (the trigger's own,
-    /// made in its setup). Sets `on_mouse_down`, `focus_on_press`,
-    /// `on_measured` and `on_key_down`.
+    /// `availability` says (a value or a closure), focused through `focus`
+    /// (the trigger's own, made in its body). Called once per mount: its
+    /// selection and availability are bindings. Sets `on_mouse_down`,
+    /// `focus_on_press`, `on_measured` and `on_key_down`.
     #[must_use]
-    pub fn trigger(self, d: Div, value: T, availability: Availability, focus: FocusHandle) -> Div {
-        let selected = self.is_selected(&value);
-        let d = d.role(gui::Role::Tab).aria_selected(selected);
+    pub fn trigger<M>(
+        self,
+        d: Div,
+        value: T,
+        availability: impl IntoValue<Availability, M>,
+        focus: FocusHandle,
+    ) -> Div {
+        let availability: Rc<dyn Fn() -> Availability> = match availability.into_value() {
+            Value::Fixed(a) => Rc::new(move || a),
+            Value::Bound(f) => f,
+        };
+        let selected = self.selection(&value);
+        let d = d.role(gui::Role::Tab).aria_selected(move || selected.get());
         let d = self.link(&value).trigger(d, true);
-        let item = Item::new(value.clone(), focus)
-            .active(selected)
-            .availability(availability);
+        let (item_value, item_avail) = (value.clone(), Rc::clone(&availability));
         let (pressed, measured) = (value.clone(), value.clone());
+        let (press_avail, key_avail) = (Rc::clone(&availability), availability);
         // Its own keys below, the group's included (handlers add up).
         self.roving
-            .member(d, item)
+            .member_bound(d, focus, move || {
+                Item::new(item_value.clone(), focus)
+                    .active(selected.get())
+                    .availability(item_avail())
+            })
             .on_mouse_down(move |ev| {
-                if availability.actionable() && !ev.modifiers.control && self.first_ask(focus.id()) {
+                let usable = gui::untracked(|| press_avail()).actionable();
+                if usable && !ev.modifiers.control && self.first_ask(focus.id()) {
                     self.select(pressed.clone());
                 }
             })
@@ -407,7 +432,7 @@ impl<P: 'static, T: Clone + Eq + Hash + 'static> Tabs<P, T> {
             .on_key_down(move |ev| match self.roving.key(focus, ev) {
                 Nav::Ignored => {
                     let activates = ev.is(NamedKey::Enter) || ev.is(NamedKey::Space);
-                    if activates && availability.actionable() {
+                    if activates && gui::untracked(|| key_avail()).actionable() {
                         self.select(value.clone());
                     }
                     activates
@@ -416,18 +441,25 @@ impl<P: 'static, T: Clone + Eq + Hash + 'static> Tabs<P, T> {
             })
     }
 
-    /// Where the panel of `value` is now (tracked).
-    #[must_use]
-    pub fn presence(self, value: &T) -> Presence {
-        Presence::of(self.is_selected(value), self.options().keep_mounted)
-    }
-
     /// `d`, the look's panel, as the panel of `value`: a tab panel named
-    /// by its tab and a Tab stop, there while its tab is selected, kept
-    /// hidden and inert otherwise when panels are kept mounted, else gone.
+    /// by its tab and a Tab stop, there while its tab is selected. Panels
+    /// kept mounted ([`TabsOptions::keep_mounted`], read once here: fixed
+    /// for the tabs' life) stay mounted, hidden and inert by bindings, so
+    /// a change mounts nothing; otherwise the panel is a `show`, mounted as
+    /// its tab is selected and disposed (after its exit) as another is.
     #[must_use]
     pub fn panel(self, d: Div, value: &T) -> Element {
         let d = d.role(gui::Role::TabPanel).focusable();
-        self.presence(value).render(self.link(value).content(d, true))
+        let selected = self.selection(value);
+        if gui::untracked(|| self.options()).keep_mounted {
+            return self
+                .link(value)
+                .content(d, true)
+                .invisible(move || !selected.get())
+                .inert(move || !selected.get())
+                .into_element();
+        }
+        let at = value.clone();
+        gui::component::show(move || selected.get(), move || self.link(&at).content(d.clone(), true)).into_element()
     }
 }

@@ -206,6 +206,22 @@ impl<T: Clone + 'static> Collection<T> {
         item.availability.apply(d).track_focus(focus).member(&self.0, item)
     }
 
+    /// `d` as the node of the item `item` gives, run as a binding of the
+    /// node (ADR-0037, A4): the item it gave last joins the list at each
+    /// pass, so its availability, label and `active` follow what the
+    /// closure reads with nothing built again. Focus goes through `focus`,
+    /// fixed for the node's life; the closure's item keeps it. The node's
+    /// own availability (disabled, unavailable) is bound to the item's.
+    #[must_use]
+    pub fn item_bound(&self, d: Div, focus: FocusHandle, item: impl Fn() -> Item<T> + 'static) -> Div {
+        let item = Rc::new(item);
+        let (a, b) = (Rc::clone(&item), Rc::clone(&item));
+        d.disabled(move || a().availability == Availability::Disabled)
+            .unavailable(move || b().availability == Availability::Unavailable)
+            .track_focus(focus)
+            .member(&self.0, move || item())
+    }
+
     /// The value of item `index`.
     #[must_use]
     pub fn value(&self, index: usize) -> Option<T> {

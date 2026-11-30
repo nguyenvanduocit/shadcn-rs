@@ -271,18 +271,88 @@ impl<T: Clone> Members<T> {
 }
 
 /// What a member node runs when it is laid out, by the tree laying it
-/// out: adds its value.
-pub(crate) type Join = Rc<dyn Fn(&Rc<Lists>)>;
+/// out: adds its value. The second argument finds what one of the node's
+/// bound attributes last gave, by its name: a bound member's value
+/// ([`bound_join`]).
+pub(crate) type Join = Rc<dyn Fn(&Rc<Lists>, ValueOf<'_>)>;
+
+/// Finds what the node's bound attribute of a name last gave and hands it
+/// to the closure, if it ever gave.
+pub(crate) type ValueOf<'a> = &'a dyn Fn(&'static str, &mut dyn FnMut(&dyn std::any::Any));
 
 pub(crate) fn join<T: Clone + 'static>(list: &Members<T>, value: T) -> Join {
     let list = list.clone();
-    Rc::new(move |lists| list.push(lists, value.clone()))
+    Rc::new(move |lists, _| list.push(lists, value.clone()))
+}
+
+/// The names a node's bound members are kept by among its bound
+/// attributes, by their place among its bound members.
+pub(crate) const BOUND_MEMBERS: [&str; 8] = [
+    "member 0", "member 1", "member 2", "member 3", "member 4", "member 5", "member 6", "member 7",
+];
+
+/// What a bound member's closure gave, as its binding keeps it: never equal
+/// to another, so `T` needs no `PartialEq` (the binding runs only when what
+/// it read changed, and the lists are filled each pass anyway).
+#[derive(Clone)]
+pub(crate) struct Given<T>(pub(crate) T);
+
+impl<T> PartialEq for Given<T> {
+    fn eq(&self, _: &Self) -> bool {
+        false
+    }
+}
+
+/// A member whose value a binding of the node gives (ADR-0037, A4): what
+/// the binding named `name` last gave joins the list; nothing before it
+/// ever gave (a closure that panicked on its first run).
+pub(crate) fn bound_join<T: Clone + 'static>(list: &Members<T>, name: &'static str) -> Join {
+    let list = list.clone();
+    Rc::new(move |lists, value_of| {
+        value_of(name, &mut |v| {
+            if let Some(Given(v)) = v.downcast_ref::<Given<T>>() {
+                list.push(lists, v.clone());
+            }
+        });
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+
+    /// A fixed member's join, run by a tree as it lays the member out.
+    fn join<T: Clone + 'static>(list: &Members<T>, value: T) -> impl Fn(&Rc<Lists>) {
+        let j = super::join(list, value);
+        move |lists| j(lists, &|_, _| {})
+    }
+
+    /// A bound member's join: what its binding last gave is `given`.
+    #[test]
+    fn a_bound_member_joins_with_what_its_binding_last_gave() {
+        let (list, lists) = (Members::new(), Rc::new(Lists::default()));
+        let j = bound_join::<i32>(&list, BOUND_MEMBERS[0]);
+        let given = Cell::new(Some(1));
+        let value_of = |name: &'static str, f: &mut dyn FnMut(&dyn std::any::Any)| {
+            if name == BOUND_MEMBERS[0]
+                && let Some(v) = given.get()
+            {
+                f(&Given(v));
+            }
+        };
+        lists.begin_pass();
+        j(&lists, &value_of);
+        assert_eq!(list.get(), [1]);
+        given.set(Some(2));
+        lists.begin_pass();
+        j(&lists, &value_of);
+        assert_eq!(list.get(), [2], "the next pass joins with what it gives now");
+        given.set(None);
+        lists.begin_pass();
+        j(&lists, &value_of);
+        assert!(list.is_empty(), "a binding that never gave joins nothing");
+    }
 
     #[test]
     fn a_pass_replaces_the_last_and_an_empty_pass_empties_it() {

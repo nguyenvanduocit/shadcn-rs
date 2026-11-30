@@ -832,6 +832,9 @@ pub enum Positioning {
 #[derive(Clone)]
 pub struct Deferred {
     pub(crate) positioning: Positioning,
+    /// Its positioning as a closure, read where it is placed
+    /// ([`deferred_at`]); `positioning` is then what it gave last.
+    pub(crate) bound: Option<Rc<dyn Fn() -> Positioning>>,
     pub(crate) child: Element,
     /// Where layout reports how the layer was placed.
     pub(crate) placed: Option<crate::reactive::Signal<Option<crate::placement::Placement>>>,
@@ -1237,9 +1240,44 @@ impl<K> Node<K> {
 
     /// Join `list` with `value` while laid out: the list holds its members'
     /// values in tree order as last laid out ([`crate::Members`]).
+    ///
+    /// A value or a closure (ADR-0037, A4). A closure is a binding of this
+    /// node, under a tracker of its own: what it last gave joins the list
+    /// at each pass, and a signal it reads changing runs it alone and
+    /// fills the lists again, laying out no geometry. A list stays a
+    /// snapshot of the frame laid out: a handler reads what the screen
+    /// shows. A closure that panics is contained as a binding is: the
+    /// node joins with what it gave before, nothing if it never gave. A
+    /// node joins at most eight lists by closures.
     #[must_use]
-    pub fn member<T: Clone + 'static>(mut self, list: &crate::Members<T>, value: T) -> Self {
-        self.common.joins.push(crate::members::join(list, value));
+    pub fn member<T: Clone + 'static, M>(
+        mut self,
+        list: &crate::Members<T>,
+        value: impl crate::value::IntoValue<T, M>,
+    ) -> Self {
+        match value.into_value() {
+            crate::value::Value::Fixed(v) => self.common.joins.push(crate::members::join(list, v)),
+            crate::value::Value::Bound(read) => {
+                let bound = self
+                    .common
+                    .bound_attrs
+                    .iter()
+                    .filter(|op| crate::members::BOUND_MEMBERS.contains(&op.name))
+                    .count();
+                let Some(&name) = crate::members::BOUND_MEMBERS.get(bound) else {
+                    #[expect(clippy::print_stderr, reason = "a misuse is reported, the node built on")]
+                    {
+                        eprintln!(
+                            "gui: a node joins more than eight lists by closures (`Div::member`); the ninth is dropped"
+                        );
+                    }
+                    return self;
+                };
+                let read: Rc<dyn Fn() -> crate::members::Given<T>> = Rc::new(move || crate::members::Given(read()));
+                self.common.bind(name, read, |_, _| {});
+                self.common.joins.push(crate::members::bound_join(list, name));
+            }
+        }
         self
     }
 
@@ -2240,10 +2278,31 @@ pub fn image(source: ImageSource) -> Image {
 pub fn deferred(positioning: Positioning, child: impl IntoElement) -> Deferred {
     Deferred {
         positioning,
+        bound: None,
         placed: None,
         anchor_part: None,
         tab_after: None,
         child: child.into_element(),
+    }
+}
+
+/// Lift `child` onto a layer placed as `positioning` gives: a value, or a
+/// closure read where the layer is placed (ADR-0037, A2), so a run-once
+/// description changes where its layer goes with nothing built again (an
+/// item-aligned select lines up the option chosen now).
+///
+/// The closure is read untracked as each layout pass places the layer: a
+/// change shows at the next pass that lays the layer out (its opening, a
+/// change inside it). A closure that panics fails the layer's placement
+/// in that pass, as a panic in its layout does.
+#[must_use]
+pub fn deferred_at<M>(positioning: impl crate::value::IntoValue<Positioning, M>, child: impl IntoElement) -> Deferred {
+    match positioning.into_value() {
+        crate::value::Value::Fixed(p) => deferred(p, child),
+        crate::value::Value::Bound(f) => Deferred {
+            bound: Some(f),
+            ..deferred(Positioning::Fill, child)
+        },
     }
 }
 

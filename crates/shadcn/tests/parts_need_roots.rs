@@ -25,10 +25,10 @@ use shadcn::{
     navigation_menu, navigation_menu_content, navigation_menu_item, navigation_menu_trigger, questionnaire,
     questionnaire_choice, questionnaire_error, questionnaire_error_with, questionnaire_input, questionnaire_item,
     questionnaire_next, questionnaire_previous, questionnaire_progress, questionnaire_reset, questionnaire_skip,
-    questionnaire_submit, resizable_handle, resizable_panel, select_content, select_item, select_value, sidebar,
-    sidebar_content, sidebar_group_action, sidebar_group_label, sidebar_inset, sidebar_menu_action, sidebar_menu_badge,
-    sidebar_menu_sub, sidebar_rail, sidebar_trigger, tags_input_input, tags_input_item, tags_input_item_delete,
-    toggle_group_item, trace_collapsible_content, trace_collapsible_trigger,
+    questionnaire_submit, resizable_handle, resizable_panel, sidebar, sidebar_content, sidebar_group_action,
+    sidebar_group_label, sidebar_inset, sidebar_menu_action, sidebar_menu_badge, sidebar_menu_sub, sidebar_rail,
+    sidebar_trigger, tags_input_input, tags_input_item, tags_input_item_delete, toggle_group_item,
+    trace_collapsible_content, trace_collapsible_trigger,
 };
 
 /// What `make` reported when mounted: drained before, so only this mount's.
@@ -105,10 +105,6 @@ needs_root! {
 
     a_resizable_panel_outside_a_group_reports_it: [("resizable_panel", "resizable_panel_group")] => resizable_panel(0);
     a_resizable_handle_outside_a_group_reports_it: [("resizable_handle", "resizable_panel_group")] => resizable_handle(0, false);
-
-    a_select_value_outside_a_select_reports_it: [("select_value", "select")] => select_value("a");
-    a_select_content_outside_a_select_reports_it: [("select_content", "select")] => select_content();
-    a_select_item_outside_a_select_reports_it: [("select_item", "select")] => select_item("a", "a");
 
     a_sidebar_outside_a_provider_reports_it: [("sidebar", "sidebar_provider")] => sidebar();
     a_sidebar_trigger_outside_a_provider_reports_it: [("sidebar_trigger", "sidebar_provider")] => sidebar_trigger();

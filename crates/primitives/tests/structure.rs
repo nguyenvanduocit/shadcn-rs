@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use accesskit::{Node, NodeId, TreeUpdate};
 use gui::app::{Scenario, ScenarioError};
+use gui::component::once;
 use gui::events::{Modifiers, NamedKey};
 use gui::list::ListState;
 use gui::prelude::*;
@@ -383,33 +384,27 @@ fn accordion_a11y() {
 
 // ----------------------------------------------------------------------- Tabs
 
-type TabsHeld = Held<(Tabs<Bind<&'static str>, &'static str>, [FocusHandle; 3])>;
+type TabsHeld = Held<(Tabs<&'static str>, [FocusHandle; 3])>;
 
 fn tabs(value: Bind<&'static str>, options: Signal<TabsOptions>, held: &TabsHeld) -> Element {
     let held = Rc::clone(held);
-    component(value, move |cx| {
-        let tabs = Tabs::new(
-            use_model(cx.props(), |b: &Bind<&'static str>| b),
-            move || options.get(),
-            Direction::Ltr,
-        );
+    once::component(move || {
+        let tabs = Tabs::new(once::use_model(value.clone()), move || options.get(), Direction::Ltr);
         let focus = [FocusHandle::new(), FocusHandle::new(), FocusHandle::new()];
         held.set(Some((tabs, focus)));
-        move || {
-            let tab =
-                |i: usize, v: &'static str, name: &'static str, a| tabs.trigger(label("tab", name), v, a, focus[i]);
-            div()
-                .child(
-                    tabs.list(div().display(Display::Flex))
-                        .child(tab(0, "a", "One", Availability::Enabled))
-                        .child(tab(1, "b", "Two", Availability::Disabled))
-                        .child(tab(2, "c", "Three", Availability::Enabled)),
-                )
-                .child(tabs.panel(label("panel", "Panel one"), &"a"))
-                .child(tabs.panel(label("panel", "Panel two"), &"b"))
-                .child(tabs.panel(label("panel", "Panel three"), &"c"))
-                .into_element()
-        }
+        let tab = |i: usize, v: &'static str, name: &'static str, a: Availability| {
+            tabs.trigger(label("tab", name), v, a, focus[i])
+        };
+        div()
+            .child(
+                tabs.list(div().display(Display::Flex))
+                    .child(tab(0, "a", "One", Availability::Enabled))
+                    .child(tab(1, "b", "Two", Availability::Disabled))
+                    .child(tab(2, "c", "Three", Availability::Enabled)),
+            )
+            .child(tabs.panel(label("panel", "Panel one"), &"a"))
+            .child(tabs.panel(label("panel", "Panel two"), &"b"))
+            .child(tabs.panel(label("panel", "Panel three"), &"c"))
     })
     .into_element()
 }
@@ -425,22 +420,22 @@ fn tabs_automatic_selects_as_focus_moves_and_skips_disabled() {
     assert!(focused(&mut s, f[0]), "Tab reaches the selected tab");
     plain(&mut s, NamedKey::ArrowRight);
     assert!(focused(&mut s, f[2]), "ArrowRight skips the disabled tab");
-    assert_eq!(t.value(), "c", "automatic: focus selects");
+    assert_eq!(t.value(), Some("c"), "automatic: focus selects");
     plain(&mut s, NamedKey::ArrowRight);
-    assert!(focused(&mut s, f[0]) && t.value() == "a", "and wraps");
+    assert!(focused(&mut s, f[0]) && t.value() == Some("a"), "and wraps");
     plain(&mut s, NamedKey::End);
-    assert!(focused(&mut s, f[2]) && t.value() == "c");
+    assert!(focused(&mut s, f[2]) && t.value() == Some("c"));
     plain(&mut s, NamedKey::Home);
-    assert!(focused(&mut s, f[0]) && t.value() == "a");
+    assert!(focused(&mut s, f[0]) && t.value() == Some("a"));
     plain(&mut s, NamedKey::Tab);
     assert!(
         !focused(&mut s, f[0]) && !focused(&mut s, f[2]),
         "Tab leaves the list for the panel"
     );
     press(&mut s, "Two");
-    assert_eq!(t.value(), "a", "a disabled tab is not selected by a press");
+    assert_eq!(t.value(), Some("a"), "a disabled tab is not selected by a press");
     click(&mut s, "Three");
-    assert_eq!(t.value(), "c", "a press selects");
+    assert_eq!(t.value(), Some("c"), "a press selects");
 }
 
 #[test]
@@ -456,12 +451,12 @@ fn tabs_manual_selects_on_enter_and_space_only() {
     focus(&mut s, f[0]);
     plain(&mut s, NamedKey::ArrowRight);
     assert!(focused(&mut s, f[2]));
-    assert_eq!(t.value(), "a", "manual: focus alone selects nothing");
+    assert_eq!(t.value(), Some("a"), "manual: focus alone selects nothing");
     plain(&mut s, NamedKey::Enter);
-    assert_eq!(t.value(), "c", "Enter selects");
+    assert_eq!(t.value(), Some("c"), "Enter selects");
     plain(&mut s, NamedKey::ArrowLeft);
     plain(&mut s, NamedKey::Space);
-    assert_eq!(t.value(), "a", "Space selects");
+    assert_eq!(t.value(), Some("a"), "Space selects");
     // Vertical: the arrows turn with the orientation, read as it changes.
     s.act("vertical", || {
         options.set(TabsOptions {
@@ -488,57 +483,41 @@ fn tabs_automatic_selects_on_focus_from_code_too() {
     assert_eq!(gui::focus::modality(), gui::Modality::Pointer);
     s.act("focus from code", || gui::focus::set_focus(Some(f[2].id()), false));
     s.settle().expect("settled");
-    assert_eq!(t.value(), "c", "focus from code selects, the pointer's modality or not");
+    assert_eq!(
+        t.value(),
+        Some("c"),
+        "focus from code selects, the pointer's modality or not"
+    );
     s.act("focus a disabled one", || gui::focus::set_focus(Some(f[1].id()), false));
     s.settle().expect("settled");
-    assert_eq!(t.value(), "c", "a disabled tab is not selected");
-}
-
-/// The indicator in its own instance, counting its renders.
-fn tabs_indicator(t: Tabs<Bind<&'static str>, &'static str>, renders: &Rc<Cell<usize>>) -> Element {
-    let renders = Rc::clone(renders);
-    component((), move |_| {
-        let renders = Rc::clone(&renders);
-        move || {
-            // The cold check's render of every instance is not one of its own.
-            if !gui::component::is_cold_render() {
-                renders.set(renders.get() + 1);
-            }
-            t.indicator_part(div().named("bar").height(2.0))
-                .map_or(Element::Empty, |d| d.into_element())
-        }
-    })
-    .into_element()
+    assert_eq!(t.value(), Some("c"), "a disabled tab is not selected");
 }
 
 #[test]
 fn tabs_indicator_follows_the_selection_with_no_render() {
-    let held: Held<Tabs<Bind<&'static str>, &'static str>> = Rc::default();
+    let held: Held<Tabs<&'static str>> = Rc::default();
     let renders: Rc<Cell<usize>> = Rc::default();
     let (h, r) = (Rc::clone(&held), Rc::clone(&renders));
     let mut s = scenario(move || {
         let (h, r) = (Rc::clone(&h), Rc::clone(&r));
-        component(Bind::default_value("a"), move |cx| {
+        once::component(move || {
+            r.set(r.get() + 1);
             let t = Tabs::new(
-                use_model(cx.props(), |b: &Bind<&'static str>| b),
+                once::use_model(Bind::default_value("a")),
                 TabsOptions::default,
                 Direction::Ltr,
             );
             h.set(Some(t));
             let focus = [FocusHandle::new(), FocusHandle::new()];
-            let r = Rc::clone(&r);
-            move || {
-                t.list(div().display(Display::Flex).position(Position::Relative))
-                    .child(t.trigger(label("tab-a", "One"), "a", Availability::Enabled, focus[0]))
-                    .child(t.trigger(
-                        div().named("tab-b").width(160.0).height(24.0).child(text("Two")),
-                        "b",
-                        Availability::Enabled,
-                        focus[1],
-                    ))
-                    .child(tabs_indicator(t, &r))
-                    .into_element()
-            }
+            t.list(div().display(Display::Flex).position(Position::Relative))
+                .child(t.trigger(label("tab-a", "One"), "a", Availability::Enabled, focus[0]))
+                .child(t.trigger(
+                    div().named("tab-b").width(160.0).height(24.0).child(text("Two")),
+                    "b",
+                    Availability::Enabled,
+                    focus[1],
+                ))
+                .child(t.indicator_part(div().named("bar").height(2.0)))
         })
         .into_element()
     });
@@ -2652,28 +2631,22 @@ fn tabs_indicator_follows_the_selected_tab_from_the_padding_box() {
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component(Bind::default_value("a"), move |cx| {
+        once::component(move || {
             let tabs = Tabs::new(
-                use_model(cx.props(), |b: &Bind<&'static str>| b),
+                once::use_model(Bind::default_value("a")),
                 TabsOptions::default,
                 Direction::Ltr,
             );
             let focus = [FocusHandle::new(), FocusHandle::new(), FocusHandle::new()];
             h.set(Some((tabs, focus)));
-            move || {
-                let tab = |i: usize, v: &'static str, name: &'static str| {
-                    tabs.trigger(label("tab", name), v, Availability::Enabled, focus[i])
-                };
-                let mut list = tabs
-                    .list(div().named("list").display(Display::Flex).padding(4.0).border(2.0))
-                    .child(tab(0, "a", "One"))
-                    .child(tab(1, "b", "Two"))
-                    .child(tab(2, "c", "Three"));
-                if let Some(bar) = tabs.indicator_part(div().named("indicator").height(2.0)) {
-                    list = list.child(bar);
-                }
-                list.into_element()
-            }
+            let tab = |i: usize, v: &'static str, name: &'static str| {
+                tabs.trigger(label("tab", name), v, Availability::Enabled, focus[i])
+            };
+            tabs.list(div().named("list").display(Display::Flex).padding(4.0).border(2.0))
+                .child(tab(0, "a", "One"))
+                .child(tab(1, "b", "Two"))
+                .child(tab(2, "c", "Three"))
+                .child(tabs.indicator_part(div().named("indicator").height(2.0)))
         })
         .into_element()
     });
@@ -2710,9 +2683,12 @@ fn tabs_keys_with_modifiers_pages_and_leaving_backwards() {
     let (t, f) = held.get().expect("made");
     focus(&mut s, f[0]);
     plain(&mut s, NamedKey::PageDown);
-    assert!(focused(&mut s, f[2]) && t.value() == "c", "PageDown: the last usable");
+    assert!(
+        focused(&mut s, f[2]) && t.value() == Some("c"),
+        "PageDown: the last usable"
+    );
     plain(&mut s, NamedKey::PageUp);
-    assert!(focused(&mut s, f[0]) && t.value() == "a", "PageUp: the first");
+    assert!(focused(&mut s, f[0]) && t.value() == Some("a"), "PageUp: the first");
     for m in [
         Modifiers {
             control: true,
@@ -2732,7 +2708,7 @@ fn tabs_keys_with_modifiers_pages_and_leaving_backwards() {
         },
     ] {
         key(&mut s, NamedKey::ArrowRight, m);
-        assert!(focused(&mut s, f[0]) && t.value() == "a", "{m:?}: not handled");
+        assert!(focused(&mut s, f[0]) && t.value() == Some("a"), "{m:?}: not handled");
     }
     shift(&mut s, NamedKey::Tab);
     assert!(
@@ -2758,11 +2734,15 @@ fn tabs_control_press_neither_selects_nor_focuses() {
     s.send(Input::MouseDown { x, y });
     s.send(Input::MouseUp { x, y });
     s.settle().expect("settled");
-    assert_eq!(t.value(), "a", "a Control press is a secondary click: no selection");
+    assert_eq!(
+        t.value(),
+        Some("a"),
+        "a Control press is a secondary click: no selection"
+    );
     assert!(!focused(&mut s, f[2]), "and no focus");
     s.send(Input::Modifiers(Modifiers::default()));
     click(&mut s, "Three");
-    assert!(focused(&mut s, f[2]) && t.value() == "c");
+    assert!(focused(&mut s, f[2]) && t.value() == Some("c"));
 }
 
 #[test]
@@ -2783,7 +2763,7 @@ fn tabs_controlled_by_a_value_only_asks() {
     let (t, _) = held.get().expect("made");
     click(&mut s, "Three");
     assert_eq!(*heard.borrow(), ["c"]);
-    assert_eq!(t.value(), "a", "the caller's value is shown");
+    assert_eq!(t.value(), Some("a"), "the caller's value is shown");
 }
 
 // ------------------------------------------------------- Avatar, AspectRatio
@@ -3562,32 +3542,37 @@ fn a_splitter_handle_whose_panel_never_mounts_leaves_no_entry() {
 #[test]
 fn a_tab_panel_whose_tab_never_mounts_leaves_nothing_behind() {
     let round = Signal::new(0_u32);
-    let held: Held<Tabs<Bind<u32>, u32>> = Rc::default();
+    let held: Held<Tabs<u32>> = Rc::default();
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component(Bind::default_value(0_u32), move |cx| {
+        once::component(move || {
             let tabs = Tabs::new(
-                use_model(cx.props(), |b: &Bind<u32>| b),
+                once::use_model(Bind::default_value(0_u32)),
                 TabsOptions::default,
                 Direction::Ltr,
             );
-            let focus = [FocusHandle::new(), FocusHandle::new()];
             h.set(Some(tabs));
-            move || {
-                // A tab whose value comes and goes now and then, and a
-                // panel whose tab never mounts, every round.
-                let n = round.get();
-                div()
-                    .child(
-                        tabs.list(div().display(Display::Flex))
-                            .child(tabs.trigger(label("tab", "One"), 0, Availability::Enabled, focus[0]))
-                            .child(tabs.trigger(label("tab", "Two"), 1 + n / 100 % 2, Availability::Enabled, focus[1])),
-                    )
-                    .child(tabs.panel(label("panel", "Panel one"), &0))
-                    .child(tabs.panel(label("panel", "Loose"), &(1_000 + n)))
-                    .into_element()
-            }
+            // A tab whose value comes and goes now and then, and a panel
+            // whose tab never mounts, every round: each round a new mount.
+            gui::component::dynamic_view(
+                move || round.get(),
+                move |&n| {
+                    div()
+                        .child(
+                            tabs.list(div().display(Display::Flex))
+                                .child(tabs.trigger(label("tab", "One"), 0, Availability::Enabled, FocusHandle::new()))
+                                .child(tabs.trigger(
+                                    label("tab", "Two"),
+                                    1 + n / 100 % 2,
+                                    Availability::Enabled,
+                                    FocusHandle::new(),
+                                )),
+                        )
+                        .child(tabs.panel(label("panel", "Panel one"), &0))
+                        .child(tabs.panel(label("panel", "Loose"), &(1_000 + n)))
+                },
+            )
         })
         .into_element()
     });
@@ -3607,48 +3592,38 @@ fn a_tab_panel_whose_tab_never_mounts_leaves_nothing_behind() {
     );
 }
 
-/// A panel of its own instance, rendered once: what names it is what it
-/// was given as it rendered.
-fn own_panel(tabs: Tabs<Bind<u32>, u32>) -> Element {
-    component((), move |_| {
-        move || tabs.panel(label("panel", "Panel one"), &0).into_element()
-    })
-    .into_element()
+/// A panel of its own instance, built once: what names it is what it was
+/// given as it mounted.
+fn own_panel(tabs: Tabs<u32>) -> Element {
+    once::component(move || tabs.panel(label("panel", "Panel one"), &0)).into_element()
 }
 
-/// Panel one stays mounted while its tab leaves for two renders (so no
-/// render that drew the tab is kept) and comes back: the pair they share
-/// lives while either does, so the tab controls the panel again and the
-/// panel is named by it.
+/// Panel one stays mounted while its tab leaves (its mount disposed) and
+/// comes back: the pair they share lives while either does, so the tab
+/// controls the panel again and the panel is named by it.
 #[test]
 fn a_tab_that_leaves_for_a_layout_finds_its_panel_again() {
     let shown = Signal::new(true);
-    let tick = Signal::new(0_u32);
     let mut s = scenario(move || {
-        component(Bind::default_value(0_u32), move |cx| {
+        once::component(move || {
             let tabs = Tabs::new(
-                use_model(cx.props(), |b: &Bind<u32>| b),
+                once::use_model(Bind::default_value(0_u32)),
                 TabsOptions::default,
                 Direction::Ltr,
             );
             let focus = FocusHandle::new();
-            move || {
-                tick.get();
-                let tab = shown
-                    .get()
-                    .then(|| tabs.trigger(label("tab", "One"), 0, Availability::Enabled, focus));
-                div()
-                    .child(tabs.list(div().display(Display::Flex)).children(tab))
-                    .child(own_panel(tabs))
-                    .into_element()
-            }
+            let tab = gui::component::show(
+                move || shown.get(),
+                move || tabs.trigger(label("tab", "One"), 0, Availability::Enabled, focus),
+            );
+            div()
+                .child(tabs.list(div().display(Display::Flex)).child(tab))
+                .child(own_panel(tabs))
         })
         .into_element()
     });
     s.settle().expect("settled");
     s.act("the tab leaves", || shown.set(false));
-    s.settle().expect("settled");
-    s.act("a render without it again", || tick.set(1));
     s.settle().expect("settled");
     s.act("the tab comes back", || shown.set(true));
     s.settle().expect("settled");
@@ -3684,26 +3659,29 @@ impl std::hash::Hash for Counted {
 #[test]
 fn tabs_let_go_of_a_thousand_values_in_linear_work() {
     let count = Signal::new(1000_usize);
-    let held: Held<Tabs<Bind<Counted>, Counted>> = Rc::default();
+    let held: Held<Tabs<Counted>> = Rc::default();
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component(Bind::default_value(Counted(0)), move |cx| {
+        once::component(move || {
             let tabs = Tabs::new(
-                use_model(cx.props(), |b: &Bind<Counted>| b),
+                once::use_model(Bind::default_value(Counted(0))),
                 TabsOptions::default,
                 Direction::Ltr,
             );
             h.set(Some(tabs));
-            let focus: Vec<FocusHandle> = (0..1000).map(|_| FocusHandle::new()).collect();
-            move || {
-                let n = count.get();
-                tabs.list(div().display(Display::Flex))
-                    .children(focus.iter().take(n).enumerate().map(|(i, f)| {
-                        tabs.trigger(div().width(1.0).height(1.0), Counted(i), Availability::Enabled, *f)
-                    }))
-                    .into_element()
-            }
+            tabs.list(div().display(Display::Flex)).child(gui::component::each(
+                move || (0..count.get()).collect(),
+                |i: &usize| *i,
+                move |row| {
+                    tabs.trigger(
+                        div().width(1.0).height(1.0),
+                        Counted(row.key()),
+                        Availability::Enabled,
+                        FocusHandle::new(),
+                    )
+                },
+            ))
         })
         .into_element()
     });
@@ -3988,23 +3966,20 @@ impl std::hash::Hash for Twin {
 #[test]
 fn tabs_whose_values_hash_alike_name_nodes_of_their_own() {
     let mut s = scenario(move || {
-        component(Bind::default_value(Twin(1)), move |cx| {
+        once::component(move || {
             let tabs = Tabs::new(
-                use_model(cx.props(), |b: &Bind<Twin>| b),
+                once::use_model(Bind::default_value(Twin(1))),
                 TabsOptions::default,
                 Direction::Ltr,
             );
             let focus = [FocusHandle::new(), FocusHandle::new()];
-            move || {
-                div()
-                    .child(
-                        tabs.list(div().display(Display::Flex))
-                            .child(tabs.trigger(label("tab", "One"), Twin(1), Availability::Enabled, focus[0]))
-                            .child(tabs.trigger(label("tab", "Two"), Twin(2), Availability::Enabled, focus[1])),
-                    )
-                    .child(tabs.panel(label("panel", "Panel one"), &Twin(1)))
-                    .into_element()
-            }
+            div()
+                .child(
+                    tabs.list(div().display(Display::Flex))
+                        .child(tabs.trigger(label("tab", "One"), Twin(1), Availability::Enabled, focus[0]))
+                        .child(tabs.trigger(label("tab", "Two"), Twin(2), Availability::Enabled, focus[1])),
+                )
+                .child(tabs.panel(label("panel", "Panel one"), &Twin(1)))
         })
         .into_element()
     });

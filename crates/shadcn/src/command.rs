@@ -16,18 +16,18 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gui::list::virtual_list_in;
+use gui::list::{ListRow, virtual_each_in};
 use gui::prelude::*;
 use gui::{
     Bind, Callback, Div, Icon, Model, Slot, Text, TextField, component, div, icon, provide, text, text_input, use_model,
 };
 
-use primitives::command::{Command, CommandList as ListModel, FlatRows, Row, options_of};
+use primitives::command::{Command, CommandList as ListModel, Row, options_of};
 pub use primitives::command::{CommandItem, CommandSection};
 
 use crate::focus::StateLook;
 use crate::part::{Part, PartProps, part_root};
-use crate::theme::theme;
+use crate::theme::{ColorRole, Tone, theme, use_theme};
 
 /// What the rows of a list are named (`command-item`, `combobox-item`, …).
 #[derive(Clone, Copy)]
@@ -349,6 +349,16 @@ impl CommandList {
     }
 }
 
+/// Each row's place among the options ([`options_of`]), compared by
+/// pointer: worked out again only with the rows.
+struct Places(Rc<Vec<Option<(usize, usize)>>>);
+
+impl PartialEq for Places {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// An item's row height before it is measured (`py-1.5` around a 20px line).
 const ROW: f32 = 32.0;
 
@@ -372,65 +382,112 @@ impl IntoElement for CommandList {
             if let Some(f) = &ctx.on_list {
                 f.call(model.clone());
             }
-            Box::new(move || {
-                let flat = model.flat.get();
-                let data = &*flat.0;
-                let FlatRows { rows, tail, .. } = data;
-                let (sections, footer, row, max_h, names) = props.with(|p| {
-                    (
-                        Arc::clone(&p.sections),
-                        Arc::clone(&p.footer),
-                        Rc::clone(&p.row.0),
-                        p.max_h,
-                        p.names,
-                    )
-                });
-                let state = &model.state;
-                state.fit_rows(Some(max_h.unwrap_or(f32::INFINITY)));
-                let on = cmd
-                    .highlighted_in(data)
-                    .and_then(|i| data.item(i).map(|n| n.value.clone()));
-                // Each option's place among the options (headings and separators are not).
-                let options = options_of(rows);
-                let look = Rows {
-                    cmd,
-                    list: &model,
-                    on: on.as_deref(),
-                    row: &*row,
-                    names,
-                };
-                let n = u64::try_from(rows.len()).unwrap_or(u64::MAX);
-                let body = virtual_list_in(
-                    state,
-                    n,
-                    |i| data.key(usize::try_from(i).unwrap_or(usize::MAX)),
-                    |i| {
-                        let i = usize::try_from(i).unwrap_or(usize::MAX);
-                        rows.get(i).map_or(gui::Element::Empty, |r| {
-                            look.build(&sections, r, options.get(i).copied().flatten())
-                                .into_element()
-                        })
+            // Built once (ADR-0026, the slice's virtual-list page): the rows
+            // are a windowed each keyed by their place in the data, each
+            // built as it comes into view; what changes in a row (its
+            // place in its group, its highlight, its place among the
+            // options) is read by its own `dynamic_view`, so a highlight
+            // moved rebuilds the two rows it touches and nothing else.
+            let flat = model.flat;
+            let state = model.state;
+            let (max_h, names) = props.with_untracked(|p| (p.max_h, p.names));
+            state.fit_rows(Some(max_h.unwrap_or(f32::INFINITY)));
+            let on = gui::Computed::new(move || {
+                let f = flat.get();
+                let data = &*f.0;
+                cmd.highlighted_in(data)
+                    .and_then(|i| data.item(i).map(|n| n.value.clone()))
+            });
+            // Each option's place among the options (headings and separators
+            // are not), worked out once per search.
+            let options = gui::Computed::new(move || Places(Rc::new(options_of(&flat.get().0.rows))));
+            let row_model = model.clone();
+            let view = move |row: ListRow| {
+                let model = row_model.clone();
+                gui::component::dynamic_view(
+                    move || {
+                        let i = usize::try_from(row.index()).unwrap_or(usize::MAX);
+                        let r = flat.with(|f| f.0.rows.get(i).copied());
+                        let set = options.with(|o| o.0.get(i).copied().flatten());
+                        let lit = match r {
+                            Some(Row::Item { section, item, .. }) => props.with_untracked(|p| {
+                                let value = p.sections.get(section).and_then(|s| s.items().get(item));
+                                value.is_some_and(|v| on.with(|o| o.as_deref() == Some(v.value.as_str())))
+                            }),
+                            _ => false,
+                        };
+                        (r, set, lit)
                     },
-                    |viewport| viewport.overflow_x(Overflow::Hidden),
+                    move |&(r, set, lit)| {
+                        let Some(r) = r else {
+                            return gui::Element::Empty;
+                        };
+                        let (sections, row) = props.with_untracked(|p| (Arc::clone(&p.sections), Rc::clone(&p.row.0)));
+                        let value = match r {
+                            Row::Item { section, item, .. } => sections
+                                .get(section)
+                                .and_then(|s| s.items().get(item))
+                                .map(|v| v.value.clone()),
+                            _ => None,
+                        };
+                        let look = Rows {
+                            cmd,
+                            list: &model,
+                            on: value.as_deref().filter(|_| lit),
+                            row: &*row,
+                            names,
+                        };
+                        look.build(&sections, &r, set).into_element()
+                    },
                 )
-                .named(names.list)
-                .width(pct(100.0));
-                let body = cmd.list_node(body, &model);
-                if tail.is_empty() {
-                    return body.into_element();
-                }
-                let tail_options = options_of(tail);
-                let tail_rows = tail
-                    .iter()
-                    .enumerate()
-                    .map(|(i, r)| look.build(&footer, r, tail_options.get(i).copied().flatten()));
-                div()
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .child(body)
-                    .children(tail_rows)
-                    .into_element()
-            })
+            };
+            let body = virtual_each_in(
+                &state,
+                move || flat.with(|f| u64::try_from(f.0.rows.len()).unwrap_or(u64::MAX)),
+                move |i| flat.with(|f| f.0.key(usize::try_from(i).unwrap_or(usize::MAX))),
+                view,
+                |viewport| viewport.overflow_x(Overflow::Hidden),
+            )
+            .named(names.list)
+            .width(pct(100.0));
+            let body = cmd.list_node(body, &model);
+            // The footer's rows (a combobox's "Create …"): few, built again
+            // as the search or the highlight changes them.
+            let tail_model = model;
+            let tail = gui::component::dynamic_view(
+                move || {
+                    let tail = flat.with(|f| f.0.tail.clone());
+                    (tail, on.get())
+                },
+                move |(tail, on): &(Vec<Row>, Option<String>)| {
+                    let (footer, row) = props.with_untracked(|p| (Arc::clone(&p.footer), Rc::clone(&p.row.0)));
+                    let look = Rows {
+                        cmd,
+                        list: &tail_model,
+                        on: on.as_deref(),
+                        row: &*row,
+                        names,
+                    };
+                    let places = options_of(tail);
+                    let rows: Vec<gui::Element> = tail
+                        .iter()
+                        .enumerate()
+                        .map(|(i, r)| look.build(&footer, r, places.get(i).copied().flatten()).into_element())
+                        .collect();
+                    div()
+                        .display(Display::Flex)
+                        .flex_direction(FlexDirection::Column)
+                        .children(rows)
+                        .into_element()
+                },
+            );
+            let built = div()
+                .display(Display::Flex)
+                .flex_direction(FlexDirection::Column)
+                .child(body)
+                .child(tail)
+                .into_element();
+            Box::new(move || built.clone())
         })
         .named("command-list")
         .into_element()
@@ -450,7 +507,7 @@ impl Rows<'_> {
     /// One row: a group's part (`text-foreground overflow-hidden p-1` spread
     /// over its rows), a separator or the empty state.
     fn build(&self, sections: &[CommandSection], r: &Row, set: Option<(usize, usize)>) -> Div {
-        let t = theme();
+        let th = use_theme();
         let names = self.names;
         let grouped = |section: usize| matches!(sections.get(section), Some(CommandSection::Group { .. }));
         // A group's part is no row of the listbox: its options are.
@@ -458,7 +515,7 @@ impl Rows<'_> {
             div()
                 .named(names.group)
                 .role(gui::Role::GenericContainer)
-                .text_color(t.foreground)
+                .text_color(th.bind_ink(Tone::role(ColorRole::Foreground)))
                 .overflow(Overflow::Hidden)
                 .padding_x(4.0)
                 .when(first, |d| d.padding_top(4.0))
@@ -479,7 +536,7 @@ impl Rows<'_> {
                         .text_size(12.0)
                         .line_height(16.0)
                         .font_weight(500)
-                        .text_color(t.muted_foreground)
+                        .text_color(th.bind_ink(Tone::role(ColorRole::MutedForeground)))
                         .child(heading.to_owned()),
                 )
             }
@@ -511,11 +568,14 @@ impl Rows<'_> {
     /// An item's row: the accent while highlighted, dimmed while disabled.
     fn item_row(&self, item: &CommandItem, group: Option<&str>, set: Option<(usize, usize)>) -> Div {
         let on = !item.disabled && self.on == Some(item.value.as_str());
-        let t = theme();
+        let th = use_theme();
         let d = command_item_row()
             .named(self.names.item)
             .when(item.disabled, |d| d.opacity(0.5))
-            .when(on, |d| d.background(t.accent).text_color(t.accent_foreground));
+            .when(on, |d| {
+                d.background(th.bind_ink(Tone::role(ColorRole::Accent)))
+                    .text_color(th.bind_ink(Tone::role(ColorRole::AccentForeground)))
+            });
         self.cmd.option(d, self.list, item, group, on, set)
     }
 }
@@ -548,10 +608,10 @@ pub(crate) fn command_item_row() -> Div {
 /// `bg-border -mx-1 h-px`.
 #[must_use]
 pub fn command_separator() -> Div {
-    let t = theme();
+    let th = use_theme();
     div()
         .named("command-separator")
-        .background(t.border)
+        .background(th.bind_ink(Tone::role(ColorRole::Border)))
         .margin_x(-4.0)
         .height(1.0)
 }
@@ -559,10 +619,10 @@ pub fn command_separator() -> Div {
 /// `text-muted-foreground ml-auto text-xs tracking-widest`.
 #[must_use]
 pub fn command_shortcut(keys: &str) -> Text {
-    let t = theme();
+    let th = use_theme();
     text(keys)
         .named("command-shortcut")
-        .text_color(t.muted_foreground)
+        .text_color(th.bind_ink(Tone::role(ColorRole::MutedForeground)))
         .margin_left(Length::Auto)
         .text_size(12.0)
         .line_height(16.0)

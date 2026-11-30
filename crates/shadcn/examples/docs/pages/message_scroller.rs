@@ -16,9 +16,8 @@ use shadcn::{
     dropdown_menu_trigger, empty, empty_description, empty_header, empty_media_icon, empty_title, hover_card,
     hover_card_content, hover_card_trigger, input_group_addon, input_group_button, input_group_content, marker,
     marker_content, message, message_content, message_header, message_scroller, message_scroller_button,
-    message_scroller_provider, message_scroller_viewport, select, select_content, select_group, select_item,
-    select_value, slider, tabs, tabs_list, tabs_trigger, theme, toast, toaster, toggle_group_item,
-    toggle_group_multiple, tooltip, tooltip_content, tooltip_trigger,
+    message_scroller_provider, message_scroller_viewport, select, slider, tabs, theme, toast, toaster,
+    toggle_group_item, toggle_group_multiple, tooltip, tooltip_content, tooltip_trigger,
 };
 
 use super::demo_chat::{DemoChat, DemoMessage, Role, Turns, animated};
@@ -527,8 +526,6 @@ impl Animation {
         } else {
             provider(MessageScrollerProps::default(), self.key.get(), turns(messages.clone()))
         };
-        let presets =
-            select_content().child(select_group().children(PRESETS.iter().map(|(id, name)| select_item(*id, *name))));
         div()
             .position(Position::Relative)
             .display(Display::Flex)
@@ -558,7 +555,13 @@ impl Animation {
                 body,
                 Some(
                     footer_ruled()
-                        .child(select().model(self.preset).child(select_value("")).child(presets))
+                        .child(select(self.preset, |cx| {
+                            [
+                                cx.value("").into_element(),
+                                cx.content(|c| [c.group(|g| PRESETS.iter().map(move |(id, name)| g.item(*id, *name)))])
+                                    .into_element(),
+                            ]
+                        }))
                         .child(send_button(self.chat.next_message().is_none() || busy, move || {
                             send.send()
                         })),
@@ -776,20 +779,22 @@ fn opening_tabs(position: Signal<String>) -> Element {
         if let Some(s) = &scroller {
             apply(s, &position.get_untracked());
         }
-        move || {
-            let s = scroller.clone();
-            let model = Model::bind(position).on_change(move |p: String| {
-                if let Some(s) = &s {
-                    apply(s, &p);
-                }
-            });
-            let triggers = ["start", "end", "last-anchor"].map(|p| tabs_trigger(p).child(p));
-            tabs()
-                .model(model)
-                .width(pct(100.0))
-                .child(tabs_list().width(pct(100.0)).children(triggers))
-                .into_element()
-        }
+        // Run-once tabs, built once here in setup (ADR-0037).
+        let s = scroller;
+        let model = Model::bind(cx.props().get_untracked()).on_change(move |p: String| {
+            if let Some(s) = &s {
+                apply(s, &p);
+            }
+        });
+        let shown = tabs(model, |cx| {
+            [
+                cx.list(|l| ["start", "end", "last-anchor"].map(|p| l.trigger(p).child(p)))
+                    .width(pct(100.0)),
+            ]
+        })
+        .width(pct(100.0))
+        .into_element();
+        move || shown.clone()
     })
     .into_element()
 }

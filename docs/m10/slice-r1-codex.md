@@ -57,3 +57,23 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
 The following passed both plain and with `GUI_COLD_CHECK=1`: shadcn `slice` (16), `initially_open` (32), `parts_need_roots` (77), primitives `slice` (7), `structure` filtered to `tabs_` (12), `laid_out_alloc` (1), and gui `component::slice_tests` (3) and `component::once` (3). The allocation target counts tabs watcher work. Idle open-select allocations, multi-select input, closed-trigger typeahead, and panic in the open-change callback have no independent runtime result in this review. Workspace-wide build, fmt and clippy were outside the narrow test run.
 
 The temporary repro file was deleted.
+
+## r2 verify
+
+**PASS.** All three round-one findings are fixed. Each targeted test exited 0 both plain and with `GUI_COLD_CHECK=1`.
+
+| Round-one finding | Verdict | Verified behavior |
+| --- | --- | --- |
+| IMPORTANT — late model write | FIXED | The original repro disposed the child and called `set(2)`. The call returned and the parent still held 1. The guard checks both the binding and its source at `crates/gui/src/component/once.rs:106`. |
+| NIT — command ArrowDown assertion | FIXED | Each of five keypresses advances the accessibility active descendant to the expected option, positions 2 through 6. Each step rebuilds at most two rows. See `crates/shadcn/tests/slice.rs:524`. |
+| NIT — select re-entry assertion | FIXED | The value callback observes the list closed and reopens it. After settlement the value is cherry, the model is open and exactly one layer remains. See `crates/primitives/tests/slice.rs:268` and line 278. |
+
+Both modes produced these test output lines. Each command ran one test.
+
+```text
+test a_late_model_write_after_unmount_is_dropped ... ok
+test a_highlight_move_in_a_million_row_command_builds_two_rows ... ok
+test an_on_change_that_reopens_the_list ... ok
+```
+
+The round-two copy of `crates/gui/tests/repro_cx1.rs` was deleted after both runs.

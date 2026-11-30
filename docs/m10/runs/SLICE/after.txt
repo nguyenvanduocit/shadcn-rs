@@ -1,0 +1,31 @@
+SLICE r1, after (2026-11-30). Working tree on master, not committed. macOS, Apple silicon, 10 CPUs.
+Load during the bench: 1-minute load 22 (above the CPU count), so the timings are NOT valid perf
+evidence (AGENTS.md). They are recorded for GATE, which must measure again on a quiet machine.
+
+== bench: crates/shadcn/bench.sh tabs select command (release, light)
+PASS command  steady p50 0.00ms p95 0.00ms  0.12M instr  script p95 16.00ms over 9   3 alloc 188 B/frame  holds 56 nodes
+PASS select   steady p50 0.01ms p95 0.01ms  0.18M instr  script p95 3.92ms over 31  47 alloc 832 B/frame holds 190 nodes
+PASS tabs     steady p50 0.00ms p95 0.00ms  0.07M instr  script p95 8.47ms over 4   3 alloc 111 B/frame  holds 27 nodes
+vs bench.baseline.json: SLOWER command instr 0.06M -> 0.12M; SLOWER tabs instr 0.05M -> 0.07M (steady idle frames,
+under load); select is within noise. 0 FAIL (budget 16 ms p95, no growth after the second walk).
+Note: shadcn select still runs the legacy select (crates/shadcn/src/select.rs is held by S9B), so the select page is
+not yet the run-once select; the run-once select parts exist in primitives (Select::{keep_known, trigger_bound,
+content_bound, item_bound, positioning}) and are tested in crates/primitives/tests/slice.rs.
+
+== verdict: crates/shadcn/verdict/run.sh tabs select (vega, light, default theme)
+PASS 98 SelectDemo.vue          (baseline vega.tsv 70.8)
+PASS 98 SelectMultipleDemo.vue  (baseline 70.8)
+PASS 99 SelectScrollable.vue    (baseline 72.8)
+PASS 97 TabsDemo.vue            (baseline 77.1)
+score 98/100 over 4 demos, 0 FAIL.
+
+== after the shadcn select port (D108), same session, load 16-20 (not valid perf evidence)
+bench select: PASS steady p50 0.01ms p95 0.01ms 0.21M instr, script p95 3.47ms over 31 steps (the page script runs
+  on the run-once select), 50 alloc 1.2 KB/frame; vs baseline SLOWER 0.17M -> 0.21M instr (idle frame, under load).
+verdict select (vega): SelectDemo 98, SelectMultipleDemo 98, SelectScrollable 99; score 99/100, 0 FAIL (unchanged).
+
+== behaviour counts (tests, debug, cold check on)
+tabs: a controlled tab change with kept panels mounts 0 panels, with bindings <= 32 at 3 and at 30 tabs
+  (crates/shadcn/tests/slice.rs; before the Tabs::selection memo: 27 at 3 tabs, 270 at 30).
+select (primitives run-once parts): open/close x3 mounts 0 options and disposes 0 (4 mounted once).
+command, 1,000,000 items: one highlight move rebuilds <= 2 rows (window-wide rebuild variant: 37 rows).

@@ -3,8 +3,8 @@ use gui::{ScenarioError, Signal, div, span};
 use shadcn::{
     ButtonSize, ButtonVariant, FieldLegendVariant, FieldOrientation, FieldStack, Orientation, button, checkbox, field,
     field_checkbox_group, field_choices, field_content, field_description, field_group, field_label, field_label_card,
-    field_legend, field_separator, field_set, field_title, input, radio_group, radio_group_item, select,
-    select_content, select_item, select_value, slider, switch, textarea,
+    field_legend, field_separator, field_set, field_title, input, radio_group, radio_group_item, select, slider,
+    switch, textarea,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -30,10 +30,16 @@ fn check(name: &str, checked: &Signal<bool>) -> FieldStack {
 
 /// A select of `values` (each its own label) with nothing chosen.
 fn pick(placeholder: &str, values: &[&str]) -> impl IntoElement {
-    let content = values
-        .iter()
-        .fold(select_content(), |c, v| c.child(select_item(*v, *v)));
-    select().child(select_value(placeholder)).child(content)
+    let placeholder = placeholder.to_owned();
+    let values: Vec<String> = values.iter().map(|v| (*v).to_owned()).collect();
+    select(gui::Bind::<Option<String>>::default(), move |cx| {
+        let values = values.clone();
+        [
+            cx.value(placeholder.clone()).into_element(),
+            cx.content(move |c| values.into_iter().map(move |v| c.item(v.clone(), v)))
+                .into_element(),
+        ]
+    })
 }
 
 pub fn render() -> Render {

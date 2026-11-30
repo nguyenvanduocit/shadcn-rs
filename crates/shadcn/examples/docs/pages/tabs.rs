@@ -1,8 +1,8 @@
 use gui::prelude::*;
-use gui::{Modifiers, NamedKey, ScenarioError, TextField, div};
+use gui::{Bind, Modifiers, NamedKey, ScenarioError, TextField, div};
 use shadcn::{
     ButtonSize, ButtonVariant, button, card, card_content, card_description, card_footer, card_header, card_title,
-    input, label, tabs, tabs_content, tabs_list, tabs_trigger,
+    input, label, tabs,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -31,16 +31,17 @@ pub fn render() -> Render {
                     .width(pct(100.0))
                     .max_width(384.0)
                     .gap(24.0)
-                    .child(
-                        tabs()
-                            .default_value("account")
-                            .child(
-                                tabs_list()
-                                    .child(tabs_trigger("account").child("Account"))
-                                    .child(tabs_trigger("password").child("Password")),
-                            )
-                            .child(
-                                tabs_content("account").child(
+                    .child(tabs(Bind::default_value("account".to_owned()), move |cx| {
+                        [
+                            cx.list(|l| {
+                                [
+                                    l.trigger("account").child("Account"),
+                                    l.trigger("password").child("Password"),
+                                ]
+                            })
+                            .into_element(),
+                            cx.content("account")
+                                .child(
                                     card()
                                         .child(card_header().child(card_title("Account")).child(card_description(
                                             "Make changes to your account here. Click save when you're done.",
@@ -55,10 +56,10 @@ pub fn render() -> Render {
                                         .child(card_footer().child(
                                             button(ButtonVariant::Default, ButtonSize::Default).child("Save changes"),
                                         )),
-                                ),
-                            )
-                            .child(
-                                tabs_content("password").child(
+                                )
+                                .into_element(),
+                            cx.content("password")
+                                .child(
                                     card()
                                         .child(card_header().child(card_title("Password")).child(card_description(
                                             "Change your password here. After saving, you'll be logged out.",
@@ -73,9 +74,10 @@ pub fn render() -> Render {
                                         .child(card_footer().child(
                                             button(ButtonVariant::Default, ButtonSize::Default).child("Save password"),
                                         )),
-                                ),
-                            ),
-                    ),
+                                )
+                                .into_element(),
+                        ]
+                    })),
             ),
         )
     })

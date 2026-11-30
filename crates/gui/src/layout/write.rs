@@ -327,6 +327,7 @@ impl LayoutTree {
             } else {
                 opened
             };
+            let mut awake = true;
             let laid = crate::engine::attempt(|| -> Option<LayerMemo> {
                 // The node it was declared in, as placed.
                 let owner = self.placed_at(&frame, t.declarer);
@@ -374,7 +375,13 @@ impl LayoutTree {
                     e.id
                 })?;
                 self.find_focus(state);
-                let placement = t.deferred.positioning;
+                // A bound positioning is read here, untracked, as the
+                // layer is placed; one that panics fails this layer's
+                // placement as any of its code does (below).
+                let placement = match &t.deferred.bound {
+                    Some(f) => crate::reactive::untracked(|| f()),
+                    None => t.deferred.positioning,
+                };
                 let part_at = match placement {
                     Positioning::Over { anchor_part, .. } => frame_bounds_by_key(&frame, owner, anchor_part),
                     _ => None,
@@ -439,6 +446,14 @@ impl LayoutTree {
                     }
                 }
                 self.place(&mut frame, node, origin, opened, moved, state, motion, text, write);
+                // A root that sleeps (dormant, hidden) holds no place in
+                // the stack: it takes one as it wakes, above the layers
+                // opened while it slept (ADR-0037, A1).
+                let root = frame.layers.get(layer.saturating_sub(1)).map_or(at.root, |l| l.root);
+                awake = frame
+                    .nodes
+                    .get(root)
+                    .is_none_or(|n| !n.look.dormant && !n.look.invisible);
                 self.join_lists(&frame);
                 // What a look in the layer reads: how it was placed.
                 if let Some(report) = t.deferred.placed.filter(|_| !self.detached) {
@@ -459,7 +474,7 @@ impl LayoutTree {
                 Some(h) => {
                     h.node = slot;
                     h.memo = memo;
-                    h.opened = opened;
+                    h.opened = if awake { opened } else { 0 };
                 }
                 None => {
                     if let Some(n) = slot {
@@ -569,8 +584,13 @@ impl LayoutTree {
             if !placed {
                 continue;
             }
+            let value_of = |name: &'static str, f: &mut dyn FnMut(&dyn std::any::Any)| {
+                if let Some(b) = e.attr_binding.as_deref() {
+                    b.value_of(name, f);
+                }
+            };
             for join in e.element.common().map_or(&[][..], |c| &c.joins[..]) {
-                join(&self.lists);
+                join(&self.lists, &value_of);
             }
         }
         self.joining = joining;

@@ -86,6 +86,10 @@ pub(crate) trait AttrRun {
     /// What it holds over a run that panicked in a turn, for a cold build
     /// to write in its place: `None` when it holds nothing.
     fn held(&self) -> Option<HeldWrite>;
+
+    /// What it last gave, untyped; nothing before it ever gave. What a
+    /// bound member joins its list with ([`crate::members::bound_join`]).
+    fn value_any(&self) -> Option<&dyn Any>;
 }
 
 struct Run<T> {
@@ -128,6 +132,11 @@ impl<T: Clone + PartialEq + 'static> AttrRun for Run<T> {
                 w
             })
         })
+    }
+
+    fn value_any(&self) -> Option<&dyn Any> {
+        let v: &dyn Any = self.tracked.value()?;
+        Some(v)
     }
 }
 
@@ -221,6 +230,19 @@ impl AttrBinding {
             }
         }
         changed
+    }
+
+    /// What its bound attribute `name` last gave, handed to `f`; nothing
+    /// when it is not bound or never gave.
+    pub(super) fn value_of(&self, name: &'static str, f: &mut dyn FnMut(&dyn Any)) {
+        if let Some(v) = self
+            .runs
+            .iter()
+            .find(|(at, _)| *at == name)
+            .and_then(|(_, r)| r.value_any())
+        {
+            f(v);
+        }
     }
 
     /// The node's attributes as last resolved.

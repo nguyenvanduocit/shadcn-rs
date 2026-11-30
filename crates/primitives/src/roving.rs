@@ -239,6 +239,19 @@ impl<T: Clone + 'static> Roving<T> {
             .tab_stop(move || self.state.is_alive() && self.tab_stop() == Some(id))
     }
 
+    /// `d` as the node of the item `item` gives, bound (run-once,
+    /// [`crate::collection::Collection::item_bound`]): it joins the group
+    /// with what the closure gave last, takes focus through `focus`, is the
+    /// group's Tab stop when it should be. Takes no keys, as
+    /// [`Self::member`].
+    #[must_use]
+    pub fn member_bound(self, d: Div, focus: FocusHandle, item: impl Fn() -> RovingItem<T> + 'static) -> Div {
+        let id = focus.id();
+        self.items()
+            .item_bound(d, focus, item)
+            .tab_stop(move || self.state.is_alive() && self.tab_stop() == Some(id))
+    }
+
     /// What `ev` does, reaching an ancestor of the group's items: as
     /// [`Self::key`] from the focused item, ignored while focus is on none
     /// of them (a field inside, a menu opened from an item).

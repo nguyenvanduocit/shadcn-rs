@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use gui::prelude::*;
 use gui::{Icon, ImageSource, Modifiers, NamedKey, ScenarioError, SideAlign, Signal, div, icon, text};
+use shadcn::theme::{ColorRole, Tone};
 use shadcn::{
     ButtonSize, ButtonVariant, CommandItem, CommandSection, avatar, avatar_fallback, avatar_image, button, combobox,
     combobox_input, combobox_item_indicator, combobox_items, combobox_list, combobox_trigger, command, command_input,
@@ -62,6 +63,58 @@ const TIMEZONES: [(&str, [&str; 6]); 3] = [
 /// ComboboxUserDemo's users, by GitHub login.
 const USERS: [&str; 3] = ["shadcn", "leerob", "evilrabbit"];
 
+#[cfg(test)]
+#[path = "../../../tests/support/scheme.rs"]
+mod scheme;
+
+#[cfg(test)]
+#[test]
+fn combobox_demo_row_follows_the_scheme() {
+    fn fixture() -> gui::Element {
+        let selected = Signal::new(vec![String::from("Next.js")]);
+        let data = Arc::new(vec![CommandSection::group(None, [CommandItem::new("Next.js")])]);
+        combobox::<Option<String>>()
+            .open(Signal::new(true))
+            .child(combobox_trigger(
+                button(ButtonVariant::Outline, ButtonSize::Default).child("Framework"),
+            ))
+            .child(
+                combobox_list()
+                    .child(combobox_input("Search"))
+                    .child(combobox_items(data, move |item, row| {
+                        row.child(framework_tick(selected, &item.value))
+                            .child(item.value.clone())
+                    })),
+            )
+            .into_element()
+    }
+    let names = ["framework-tick", "combobox-item"];
+    scheme::assert_scheme_switch(fixture, &names);
+}
+
+/// The checkbox on the multi-select demo's command row.
+fn framework_tick(selected: Signal<Vec<String>>, value: &str) -> gui::Div {
+    let value = value.to_owned();
+    let on = gui::Computed::new(move || selected.with(|v| v.contains(&value)));
+    let th = shadcn::theme::use_theme();
+    div()
+        .named("framework-tick")
+        .size(16.0)
+        .flex_shrink(0.0)
+        .radius(4.0)
+        .border(1.0)
+        .border_color(move || {
+            if on.get() {
+                th.color(ColorRole::Primary)
+            } else {
+                th.color(ColorRole::Input)
+            }
+        })
+        .background(move || on.get().then(|| th.color(ColorRole::Primary)))
+        .text_color(move || on.get().then(|| th.color(ColorRole::PrimaryForeground)))
+        .child(gui::component::show(move || on.get(), || icon(Icon::Check).size(14.0)))
+}
+
 pub fn render() -> Render {
     let framework = Signal::labeled("framework", None::<String>);
     let frameworks = Signal::labeled("frameworks", Vec::<String>::new());
@@ -96,6 +149,7 @@ pub fn render() -> Render {
     ]);
     Box::new(move || {
         let t = theme();
+        let th = shadcn::theme::use_theme();
         // `Avatar class="size-5"` with the user's photo, or their initial.
         let face = {
             let photos = Rc::clone(&photos);
@@ -129,20 +183,6 @@ pub fn render() -> Render {
             );
 
         let picked = frameworks.get();
-        // The demo's checkbox look: `size-4 rounded-[4px] border`, filled when selected.
-        let tick = move |on: bool| {
-            div()
-                .size(16.0)
-                .flex_shrink(0.0)
-                .radius(4.0)
-                .border(1.0)
-                .border_color(if on { t.primary } else { t.input })
-                .when(on, |d| {
-                    d.background(t.primary)
-                        .text_color(t.primary_foreground)
-                        .child(icon(Icon::Check).size(14.0))
-                })
-        };
         let many_combobox = combobox()
             .model(frameworks)
             .child(combobox_trigger(
@@ -168,7 +208,7 @@ pub fn render() -> Render {
                     .width(280.0)
                     .child(combobox_input("Search framework..."))
                     .child(combobox_items(Arc::clone(&frameworks_list), move |item, row| {
-                        row.child(tick(frameworks.with(|p| p.contains(&item.value))))
+                        row.child(framework_tick(frameworks, &item.value))
                             .child(item.value.clone())
                     })),
             );
@@ -211,7 +251,10 @@ pub fn render() -> Render {
                     combobox_items(Arc::clone(&timezones_list), move |item, row| {
                         if item.null {
                             return row
-                                .child(icon(Icon::PlusCircle).text_color(t.muted_foreground))
+                                .child(
+                                    icon(Icon::PlusCircle)
+                                        .text_color(th.bind_ink(Tone::role(ColorRole::MutedForeground))),
+                                )
                                 .child(item.value.clone());
                         }
                         row.child(item.value.clone())
@@ -244,7 +287,9 @@ pub fn render() -> Render {
                 .child(combobox_items(Arc::clone(&users_list), move |item, row| {
                     if item.null {
                         return row
-                            .child(icon(Icon::PlusCircle).text_color(t.muted_foreground))
+                            .child(
+                                icon(Icon::PlusCircle).text_color(th.bind_ink(Tone::role(ColorRole::MutedForeground))),
+                            )
                             .child(item.value.clone());
                     }
                     row.child(face(&item.value))

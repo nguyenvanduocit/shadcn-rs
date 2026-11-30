@@ -28,6 +28,7 @@ use crate::reactive::{RenderNode, Scope, Signal, SignalRef};
 
 mod children;
 mod control;
+pub mod once;
 mod presence;
 
 use children::Children;
@@ -420,6 +421,20 @@ impl<T: 'static> fmt::Debug for Bind<T> {
             Source::Value(_) => "Bind::Value",
             Source::Default(_) => "Bind::Default",
         })
+    }
+}
+
+/// Bound both ways to `model` ([`Bind::model`]).
+impl<T: Clone + PartialEq + 'static> From<Model<T>> for Bind<T> {
+    fn from(model: Model<T>) -> Self {
+        Self::model(model)
+    }
+}
+
+/// Bound both ways to `signal` ([`Bind::model`]).
+impl<T: Clone + PartialEq + 'static> From<Signal<T>> for Bind<T> {
+    fn from(signal: Signal<T>) -> Self {
+        Self::model(signal)
     }
 }
 
@@ -2676,6 +2691,7 @@ fn expand(
         Element::Deferred(r) => expand(parent, &r.child, path, chain, before, seen).map(|child| {
             Element::Deferred(Rc::new(crate::element::Deferred {
                 positioning: r.positioning,
+                bound: r.bound.clone(),
                 placed: r.placed,
                 anchor_part: r.anchor_part,
                 tab_after: r.tab_after,
@@ -2888,6 +2904,7 @@ fn marked(mut raw: Element, mark @ (key, place, slot): RootMark, owner: crate::r
     if let Element::Deferred(d) = &raw {
         return Element::Deferred(Rc::new(crate::element::Deferred {
             positioning: d.positioning,
+            bound: d.bound.clone(),
             placed: d.placed,
             anchor_part: d.anchor_part,
             tab_after: d.tab_after,
@@ -3373,3 +3390,6 @@ pub fn instances() -> Vec<InstanceInfo> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod slice_tests;

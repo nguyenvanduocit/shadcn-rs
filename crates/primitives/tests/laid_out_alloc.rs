@@ -5,8 +5,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gui::app::Scenario;
+use gui::component::once;
 use gui::prelude::*;
-use gui::{Bind, Color, Direction, FocusHandle, Interaction, component, div, text, use_model};
+use gui::{Bind, Color, Direction, FocusHandle, Interaction, div, text};
 use primitives::Availability;
 use primitives::tabs::{Tabs, TabsOptions};
 
@@ -25,9 +26,9 @@ fn tabs(pass: gui::testing::Pass) {
     let mut s = Scenario::measuring(
         move || {
             let t = Rc::clone(&t);
-            component(Bind::default_value(0_u32), move |cx| {
+            once::component(move || {
                 let tabs = Tabs::new(
-                    use_model(cx.props(), |b: &Bind<u32>| b),
+                    once::use_model(Bind::default_value(0_u32)),
                     TabsOptions::default,
                     Direction::Ltr,
                 );
@@ -35,25 +36,20 @@ fn tabs(pass: gui::testing::Pass) {
                 tabs.roving()
                     .items()
                     .on_laid_out(move |_| t.set(t.get().saturating_add(1)));
-                let focus: Vec<FocusHandle> = (0..5).map(|_| FocusHandle::new()).collect();
-                move || {
-                    tabs.list(div().display(Display::Flex))
-                        .children(focus.iter().zip(0_u32..).map(|(f, i)| {
-                            let hover = Interaction::new();
-                            tabs.trigger(
-                                div()
-                                    .interaction(hover)
-                                    .width(80.0)
-                                    .height(24.0)
-                                    .background(move || if hover.hovered() { Color::BLACK } else { Color::WHITE })
-                                    .child(text(format!("tab {i}"))),
-                                i,
-                                Availability::Enabled,
-                                *f,
-                            )
-                        }))
-                        .into_element()
-                }
+                tabs.list(div().display(Display::Flex)).children((0_u32..5).map(|i| {
+                    let hover = Interaction::new();
+                    tabs.trigger(
+                        div()
+                            .interaction(hover)
+                            .width(80.0)
+                            .height(24.0)
+                            .background(move || if hover.hovered() { Color::BLACK } else { Color::WHITE })
+                            .child(text(format!("tab {i}"))),
+                        i,
+                        Availability::Enabled,
+                        FocusHandle::new(),
+                    )
+                }))
             })
             .into_element()
         },

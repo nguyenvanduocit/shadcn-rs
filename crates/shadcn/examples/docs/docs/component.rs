@@ -4,13 +4,13 @@
 //! the rest of its gallery page.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gui::prelude::*;
-use gui::{Div, Element, Icon, div, icon, text};
+use gui::{Bind, Div, Element, Icon, div, icon, text};
 use shadcn::{
     BadgeVariant, CodeBlockContentProps, CodeBlockProps, badge, code_block, code_block_actions, code_block_content,
-    code_block_copy_button, code_block_header, code_block_title, highlighted_lines, tabs, tabs_content, tabs_list,
-    tabs_trigger, theme,
+    code_block_copy_button, code_block_header, code_block_title, highlighted_lines, tabs, theme,
 };
 
 use super::Part;
@@ -211,7 +211,13 @@ fn code_view(entry: &Entry, file: &str, state: &DemoState) -> Div {
 }
 
 /// A demo's block: its heading, file and verdict, then Preview | Code.
-fn demo_block(entry: &Entry, file: &'static str, demo: Element, state: &DemoState, verdicts: &Verdicts) -> Div {
+fn demo_block(
+    entry: &Entry,
+    file: &'static str,
+    page: Rc<dyn Fn() -> Element>,
+    state: &DemoState,
+    verdicts: &Verdicts,
+) -> Div {
     let t = theme();
     let (light, dark) = verdicts.of(entry.page.name, file);
     let heading = div()
@@ -234,15 +240,36 @@ fn demo_block(entry: &Entry, file: &'static str, demo: Element, state: &DemoStat
                 .when_some(light, |d, j| d.child(grade_badge(Some("Light"), j)))
                 .when_some(dark, |d, j| d.child(grade_badge(Some("Dark"), j))),
         );
-    let switch = tabs_list()
-        .child(tabs_trigger("preview").child(icon(Icon::Eye)).child("Preview"))
-        .child(tabs_trigger("code").child(icon(Icon::Code2)).child("Code"));
-    let shown = tabs()
-        .default_value("preview")
-        .gap(12.0)
-        .child(switch)
-        .child(tabs_content("preview").child(preview(demo)))
-        .child(tabs_content("code").child(code_view(entry, file, state)));
+    let code = code_view(entry, file, state);
+    // The tabs run once (ADR-0037): what they show is built once, here. The
+    // demo is an old instance of its own, rendering the page's demo `file`
+    // as the page's render gives it now, so it follows what the page reads.
+    let shown = tabs(Bind::default_value("preview".to_owned()), move |cx| {
+        let page = Rc::clone(&page);
+        let demo = gui::component(file, move |_| {
+            let page = Rc::clone(&page);
+            move || {
+                super::lift::lift(page())
+                    .demos
+                    .into_iter()
+                    .find_map(|(f, d)| (f == file).then_some(d))
+                    .unwrap_or_default()
+            }
+        })
+        .named("docs-demo");
+        [
+            cx.list(|l| {
+                [
+                    l.trigger("preview").child(icon(Icon::Eye)).child("Preview"),
+                    l.trigger("code").child(icon(Icon::Code2)).child("Code"),
+                ]
+            })
+            .into_element(),
+            cx.content("preview").child(preview(demo.into_element())).into_element(),
+            cx.content("code").child(code.clone()).into_element(),
+        ]
+    })
+    .gap(12.0);
     div()
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
@@ -252,10 +279,16 @@ fn demo_block(entry: &Entry, file: &'static str, demo: Element, state: &DemoStat
 }
 
 /// The page of `entry`, from its lifted gallery page.
-pub fn parts(entry: &Entry, lifted: Lifted, states: &DemoStates, verdicts: &Verdicts) -> Vec<Part> {
+pub fn parts(
+    entry: &Entry,
+    lifted: Lifted,
+    page: Rc<dyn Fn() -> Element>,
+    states: &DemoStates,
+    verdicts: &Verdicts,
+) -> Vec<Part> {
     let t = theme();
     let mut parts = vec![Part::new("top", None, header(entry))];
-    for (file, demo) in lifted.demos {
+    for (file, _) in lifted.demos {
         // A demo the setup did not see (shown only later) is cut now.
         let cut;
         let state = match states.get(&(entry.page.name, file)) {
@@ -268,7 +301,7 @@ pub fn parts(entry: &Entry, lifted: Lifted, states: &DemoStates, verdicts: &Verd
         parts.push(Part::keyed(
             gui::key_of(file),
             Some(demo_title(&entry.title, file)),
-            demo_block(entry, file, demo, state, verdicts),
+            demo_block(entry, file, Rc::clone(&page), state, verdicts),
         ));
     }
     if let Some(rest) = lifted.rest {

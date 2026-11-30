@@ -6,40 +6,43 @@
 //! pointer and the arrow keys highlight, Enter picks, typing jumps, Escape
 //! and a click outside close, and closing gives focus back to the trigger.
 //!
-//! [`select`] (or [`select_multiple`]) is reka's `SelectRoot` and its
-//! `SelectTrigger` in one box, since the list floats against the trigger: it
-//! keeps what is chosen, its own (`default_value`) or the caller's (`model`,
-//! `v-model`), and holds the [`select_value`] and the [`select_content`].
+//! [`select`] is reka's `SelectRoot` and its `SelectTrigger` in one box,
+//! since the list floats against the trigger. It keeps what is chosen (its
+//! [`Bind`]: a model, a value the caller keeps, or a default; one value
+//! with `Option<String>`, several with `Vec<String>`), and its body makes
+//! the trigger's value and the list, once (ADR-0026, the slice's select):
+//! the list is one held layer that sleeps while closed (ADR-0037, A1), so
+//! opening and closing it mounts nothing.
 //!
 //! ```ignore
-//! select()
-//!     .width(180.0)
-//!     .child(select_value("Select a fruit"))
-//!     .child(select_content().child(select_item("apple", "Apple")))
+//! select(fruit, |cx| {
+//!     [
+//!         cx.value("Select a fruit").into_element(),
+//!         cx.content(|c| [c.item("apple", "Apple")]).into_element(),
+//!     ]
+//! })
+//! .width(180.0)
 //! ```
 
 use std::rc::Rc;
 
 use gui::Color;
 use gui::Properties;
+use gui::component::{once, show};
 use gui::prelude::*;
-use gui::{
-    Bind, Div, Element, ElementKey, FocusHandle, Icon, Model, Positioning, Slot, component, div, icon, key_of, provide,
-    text, use_context, use_model,
-};
+use gui::value::{IntoValue, Value};
+use gui::{Bind, Div, Element, ElementKey, FocusHandle, Icon, Slot, Style, div, icon, key_of, text_bound};
 
 use crate::checkbox::Class;
 use primitives::Availability;
 use primitives::listbox::{Bound, Choice};
 use primitives::select::Select;
 
-use crate::dropdown_menu::{MenuItem, menu_row, menu_separator};
-use crate::part::{Part, PartProps, part_root};
-use gui::style::Origin;
+use crate::design::use_design;
+use crate::dropdown_menu::{MenuItem, menu_row};
 
 use crate::focus::StateLook;
-use crate::motion::popper;
-use crate::theme::theme;
+use crate::theme::{ColorRole, Tone, use_theme};
 
 /// What a select or a combobox holds: one value (`Option<String>`), or
 /// several (`Vec<String>`, reka's `multiple`); the default is none. The
@@ -63,125 +66,94 @@ fn value_key() -> ElementKey {
     key_of("select-value")
 }
 
-/// The key of the item text an item-aligned list lines up on the value.
-fn aligned_key() -> ElementKey {
-    key_of("select-aligned-item")
+/// The key of the text of the item choosing `value`, which an item-aligned
+/// list lines up on the value: each item's own, so the anchor follows a
+/// binding and no key moves (ADR-0037, A2).
+fn aligned_key(value: &str) -> ElementKey {
+    key_of(&format!("select-aligned-item/{value}"))
 }
 
-/// What the parts below a select read of its [`Select`], whatever it holds
-/// (the parts do not know the model's type).
-trait Parts {
-    fn is_open(&self) -> bool;
-    fn shown(&self) -> Option<String>;
-    fn anchor(&self) -> Option<String>;
-    fn holds(&self, value: &str) -> bool;
-    fn is_highlighted(&self, value: &str) -> bool;
-    fn can_scroll(&self) -> (bool, bool);
-    fn refresh(&self);
-    fn content(&self, d: Div, open: bool) -> Div;
-    fn viewport(&self, d: Div, aligned: bool) -> Div;
-    fn scroll_button(&self, d: Div, up: bool) -> Div;
-    fn direction(&self) -> gui::Direction;
-    fn aligned_min_height(&self) -> f32;
-    fn item(&self, d: Div, value: String, label: Rc<str>, focus: FocusHandle, availability: Availability) -> Div;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SelectSize {
+    #[default]
+    Default,
+    Sm,
 }
 
-impl<M: SelectModel> Parts for Select<String, M> {
-    fn is_open(&self) -> bool {
-        Select::is_open(*self)
-    }
-
-    fn shown(&self) -> Option<String> {
-        Select::shown(*self)
-    }
-
-    fn anchor(&self) -> Option<String> {
-        Select::anchor(*self)
-    }
-
-    fn holds(&self, value: &str) -> bool {
-        Select::holds(*self, &value.to_owned())
-    }
-
-    fn is_highlighted(&self, value: &str) -> bool {
-        Select::is_highlighted(*self, &value.to_owned())
-    }
-
-    fn can_scroll(&self) -> (bool, bool) {
-        Select::can_scroll(*self)
-    }
-
-    fn refresh(&self) {
-        Select::refresh(*self);
-    }
-
-    fn content(&self, d: Div, open: bool) -> Div {
-        Select::content(*self, d, open)
-    }
-
-    fn viewport(&self, d: Div, aligned: bool) -> Div {
-        Select::viewport(*self, d, aligned)
-    }
-
-    fn scroll_button(&self, d: Div, up: bool) -> Div {
-        Select::scroll_button(*self, d, up)
-    }
-
-    fn item(&self, d: Div, value: String, label: Rc<str>, focus: FocusHandle, availability: Availability) -> Div {
-        Select::item(*self, d, value, label, focus, availability)
-    }
-
-    fn direction(&self) -> gui::Direction {
-        Select::direction(*self)
-    }
-
-    fn aligned_min_height(&self) -> f32 {
-        Select::aligned_min_height(*self)
-    }
-}
-
-/// What the parts below a select read.
-#[derive(Clone)]
-struct SelectContext(Rc<dyn Parts>);
-
-/// What a select is given: what is chosen, whether it is open, whether it
-/// can be used, whether a form needs it filled.
-#[derive(Clone, PartialEq)]
-pub struct SelectProps<M: SelectModel> {
+/// The select as [`select`] returns it: style the trigger, set what it is
+/// given, and place it.
+#[must_use]
+pub struct SelectRoot<M: SelectModel> {
+    trigger: Div,
     value: Bind<M>,
     open: Bind<bool>,
-    disabled: bool,
-    required: bool,
+    disabled: Value<bool>,
+    required: Value<bool>,
+    body: Rc<dyn Fn(SelectCx<M>) -> Vec<Element>>,
 }
 
-/// The select of one value (`<Select>` and its `<SelectTrigger>`): a box
-/// showing what its children show ([`select_value`], usually) and a
+fn flag(value: &Value<bool>) -> bool {
+    match value {
+        Value::Fixed(v) => *v,
+        Value::Bound(read) => read(),
+    }
+}
+
+fn bind_flag(value: Value<bool>, apply: impl Fn(bool) + 'static) {
+    match value {
+        Value::Fixed(v) => apply(v),
+        Value::Bound(read) => {
+            gui::Effect::new(move || apply(read()));
+        }
+    }
+}
+
+/// What the body of [`select`] is given: the parts of this select. `Copy`.
+pub struct SelectCx<M: SelectModel> {
+    select: Select<String, M>,
+}
+
+impl<M: SelectModel> Clone for SelectCx<M> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<M: SelectModel> Copy for SelectCx<M> {}
+
+/// The select choosing by `value` (its form fixed here), its trigger's
+/// value and its list made by `body`, once, in the select's own scope: a
+/// box showing what `body` gives ([`SelectCx::value`], usually) and a
 /// chevron, muted while nothing is chosen. A press, Enter, Space or an
-/// arrow key opens its [`select_content`]; typing a letter while closed
+/// arrow key opens its [`SelectCx::content`]; typing a letter while closed
 /// chooses the item it reaches. Style it as the trigger.
-#[must_use]
-pub fn select() -> Part<SelectProps<Option<String>>> {
-    root()
-}
-
-/// The select of several values (`<Select multiple>`): picking an item
-/// toggles it and leaves the list open.
-#[must_use]
-pub fn select_multiple() -> Part<SelectProps<Vec<String>>> {
-    root()
-}
-
-fn root<M: SelectModel>() -> Part<SelectProps<M>> {
-    let t = theme();
+pub fn select<M, I, E>(value: impl Into<Bind<M>>, body: impl Fn(SelectCx<M>) -> I + 'static) -> SelectRoot<M>
+where
+    M: SelectModel,
+    I: IntoIterator<Item = E>,
+    E: IntoElement,
+{
+    let th = use_theme();
+    let design = use_design();
     let i = Interaction::new();
     let trigger = div()
         .named("select-trigger")
         .interaction(i)
         .transition(Properties::COLOR | Properties::SHADOW)
-        .border_color(t.input)
-        .when(t.dark, |d| {
-            d.background(t.input.opacity(0.3))
-                .background_while(move || i.hovered(), t.input.opacity(0.5))
+        .border_color(move || {
+            if i.focus_visible() {
+                th.color(ColorRole::Ring)
+            } else {
+                th.color(ColorRole::Input)
+            }
+        })
+        .ring(move || {
+            i.focus_visible()
+                .then(|| Ring::new(3.0, th.color(ColorRole::Ring).opacity(0.5)))
+        })
+        .background(move || {
+            let t = th.colors();
+            t.dark.then(|| t.input.opacity(if i.hovered() { 0.5 } else { 0.3 }))
         })
         .display(Display::Flex)
         .align_items(Align::Center)
@@ -189,7 +161,8 @@ fn root<M: SelectModel>() -> Part<SelectProps<M>> {
         .gap(8.0)
         .radius(8.0)
         .border(1.0)
-        .padding_x(12.0)
+        .padding_left(move || design.select().trigger_start(design.field().padding[0]))
+        .padding_right(move || design.select().trigger_end)
         .padding_y(8.0)
         .text_size(14.0)
         .line_height(20.0)
@@ -201,87 +174,40 @@ fn root<M: SelectModel>() -> Part<SelectProps<M>> {
             spread: 0.0,
             color: Color::BLACK.opacity(0.05),
         })
-        .focus_ring_on(i, &t)
         .cursor_disabled(i)
         .dim_disabled(i, 0.5)
         .height(36.0);
-    let props = SelectProps {
-        value: Bind::default(),
+    SelectRoot {
+        trigger,
+        value: value.into(),
         open: Bind::default(),
-        disabled: false,
-        required: false,
-    };
-    Part::new(props, trigger, |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let value = use_model(props, |p: &PartProps<SelectProps<M>>| &p.props.value);
-            let open = use_model(props, |p: &PartProps<SelectProps<M>>| &p.props.open);
-            let select: Select<String, M> =
-                Select::new(Bound::new(value), Bound::new(open), primitives::use_direction(None));
-            gui::watch(
-                move || props.with(|p| p.props.disabled),
-                move |disabled, _| select.set_availability(Availability::from_disabled(*disabled)),
-            );
-            select.set_availability(Availability::from_disabled(props.with_untracked(|p| p.props.disabled)));
-            gui::watch(
-                move || props.with(|p| p.props.required),
-                move |required, _| select.set_required(*required),
-            );
-            select.set_required(props.with_untracked(|p| p.props.required));
-            provide(SelectContext(Rc::new(select)));
-            move || {
-                let t = theme();
-                let open = select.is_open();
-                let empty = select.is_empty();
-                let root = props
-                    .with(|p| p.slot.0.clone())
-                    .when(empty, |d| d.text_color(t.muted_foreground))
-                    .child(icon(Icon::ChevronDown).opacity(0.5).text_color(t.muted_foreground));
-                select.trigger(root, open).into_element()
-            }
-        })
-    })
+        disabled: Value::Fixed(false),
+        required: Value::Fixed(false),
+        body: Rc::new(move |cx| body(cx).into_iter().map(IntoElement::into_element).collect()),
+    }
 }
 
-impl<M: SelectModel> Part<SelectProps<M>> {
-    /// What is chosen, kept by the caller (`v-model`).
-    #[must_use]
-    pub fn model(self, model: impl Into<Model<M>>) -> Self {
-        self.with_props(|p| p.value = p.value.clone().with_model(model))
-    }
-
-    /// What is chosen first, when no model is given (`default-value`).
-    #[must_use]
-    pub fn default_value(self, value: M) -> Self {
-        self.with_props(|p| p.value = p.value.clone().with_default(value))
-    }
-
-    /// Call `f` with what is chosen after each pick (`@update:model-value`).
-    #[must_use]
-    pub fn on_change(self, f: impl Into<gui::Callback<M>>) -> Self {
-        self.with_props(|p| p.value = p.value.clone().on_change(f))
-    }
-
-    /// Whether the list is open, kept by the caller (`v-model:open`).
-    #[must_use]
-    pub fn open(self, open: impl Into<Model<bool>>) -> Self {
-        self.with_props(|p| p.open = p.open.clone().with_model(open))
+impl<M: SelectModel> SelectRoot<M> {
+    /// Whether the list is open, kept by the caller (`v-model:open`), told
+    /// (`@update:open`) or opening from the start (`default-open`).
+    pub fn open(mut self, open: impl Into<Bind<bool>>) -> Self {
+        self.open = open.into();
+        self
     }
 
     /// Open from the start, when no open model is given (`default-open`).
-    #[must_use]
-    pub fn default_open(self, open: bool) -> Self {
-        self.with_props(|p| p.open = p.open.clone().with_default(open))
+    pub fn default_open(mut self, open: bool) -> Self {
+        self.open = self.open.with_default(open);
+        self
     }
 
     /// Call `f` each time the list opens or closes (`@update:open`).
-    #[must_use]
-    pub fn on_open_change(self, f: impl Into<gui::Callback<bool>>) -> Self {
-        self.with_props(|p| p.open = p.open.clone().on_change(f))
+    pub fn on_open_change(mut self, f: impl Into<gui::Callback<bool>>) -> Self {
+        self.open = self.open.on_change(f);
+        self
     }
 
     /// The trigger's height (`size="sm"`: 32px; 36px by default).
-    #[must_use]
     pub fn size(self, size: SelectSize) -> Self {
         match size {
             SelectSize::Default => self.height(36.0),
@@ -291,196 +217,262 @@ impl<M: SelectModel> Part<SelectProps<M>> {
 
     /// Not usable: it does not open, focus or choose, and its items are
     /// disabled with it.
-    #[must_use]
-    pub fn disabled(self, disabled: bool) -> Self {
-        self.with_props(|p| p.disabled = disabled)
+    pub fn disabled<K>(mut self, disabled: impl IntoValue<bool, K>) -> Self {
+        self.disabled = disabled.into_value();
+        self
     }
 
     /// A form needs something chosen (`required`): the trigger is told to
     /// assistive technology as a required combobox. No look of its own.
-    #[must_use]
-    pub fn required(self, required: bool) -> Self {
-        self.with_props(|p| p.required = required)
+    pub fn required<K>(mut self, required: impl IntoValue<bool, K>) -> Self {
+        self.required = required.into_value();
+        self
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum SelectSize {
-    #[default]
-    Default,
-    Sm,
-}
+impl<M: SelectModel> Fluent for SelectRoot<M> {}
 
-/// `<SelectValue placeholder>`: the chosen items' labels, joined by `, `, or
-/// `placeholder`.
-#[must_use]
-#[track_caller]
-pub fn select_value(placeholder: impl Into<String>) -> SelectValue {
-    SelectValue {
-        placeholder: placeholder.into(),
-        at: std::panic::Location::caller(),
+impl<M: SelectModel> Styled for SelectRoot<M> {
+    fn style_and_bindings(&mut self) -> (&mut Style, Option<&mut gui::value::Bindings>) {
+        self.trigger.style_and_bindings()
+    }
+
+    fn node_interaction(&self) -> Option<gui::Interaction> {
+        self.trigger.node_interaction()
     }
 }
 
-/// A [`select_value`] going into a tree.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SelectValue {
-    placeholder: String,
-    /// Where the caller's code made it (a report of a missing select names it).
-    at: &'static std::panic::Location<'static>,
+impl<M: SelectModel> crate::form::FormControl for SelectRoot<M> {
+    fn invalid(self, invalid: bool) -> Self {
+        self.invalid(invalid)
+    }
 }
 
-impl IntoElement for SelectValue {
+impl<M: SelectModel> SelectRoot<M> {
+    pub fn invalid<K>(mut self, invalid: impl IntoValue<bool, K>) -> Self {
+        let invalid = invalid.into_value();
+        let th = use_theme();
+        self.trigger = self.trigger.with_interaction(move |d, i| {
+            let border = invalid.clone();
+            let aria = invalid.clone();
+            d.aria_invalid(move || flag(&aria))
+                .border_color(move || {
+                    let t = th.colors();
+                    if flag(&border) {
+                        t.destructive
+                    } else if i.focus_visible() {
+                        t.ring
+                    } else {
+                        t.input
+                    }
+                })
+                .ring(move || {
+                    i.focus_visible().then(|| {
+                        let t = th.colors();
+                        Ring::new(
+                            3.0,
+                            if flag(&invalid) {
+                                t.destructive.opacity(if t.dark { 0.4 } else { 0.2 })
+                            } else {
+                                t.ring.opacity(0.5)
+                            },
+                        )
+                    })
+                })
+        });
+        self
+    }
+}
+
+impl<M: SelectModel> IntoElement for SelectRoot<M> {
     fn into_element(self) -> Element {
-        component(self, |cx| {
-            let props = cx.props();
-            let select = primitives::context::use_root_at::<SelectContext>(
-                "select_value",
-                "select",
-                props.with_untracked(|p| p.at),
-            );
-            move || {
-                let shown = select
-                    .as_ref()
-                    .and_then(|s| s.0.shown())
-                    .unwrap_or_else(|| props.with(|p| p.placeholder.clone()));
-                text(shown)
-                    .named("select-value")
-                    .key(value_key())
-                    .truncate(true)
-                    .nowrap(true)
-                    .overflow_x(Overflow::Hidden)
-                    .min_width(0.0)
-                    .into_element()
-            }
+        let Self {
+            trigger,
+            value,
+            open,
+            disabled,
+            required,
+            body,
+        } = self;
+        once::component(move || {
+            let value = once::use_model(value);
+            let open = once::use_model(open);
+            let select: Select<String, M> =
+                Select::new(Bound::new(value), Bound::new(open), primitives::use_direction(None));
+            bind_flag(disabled, move |v| {
+                select.set_availability(Availability::from_disabled(v))
+            });
+            bind_flag(required, move |v| select.set_required(v));
+            select.keep_known();
+            let th = use_theme();
+            let mut root = trigger;
+            let base = root.style_mut().content.color;
+            let root = root
+                .text_color(move || {
+                    if select.is_empty() {
+                        Some(th.color(ColorRole::MutedForeground))
+                    } else {
+                        base
+                    }
+                })
+                .children(body(SelectCx { select }))
+                .child(
+                    icon(Icon::ChevronDown)
+                        .opacity(0.5)
+                        .text_color(th.bind_ink(Tone::role(ColorRole::MutedForeground))),
+                );
+            select.trigger_bound(root)
         })
-        .named("select_value")
+        .named("select")
         .into_element()
     }
 }
 
-/// What [`select_content`] is given: where it opens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub struct SelectContentProps {
-    position: SelectPosition,
-}
-
-/// The floating list (`<SelectContent>`): `bg-popover text-popover-foreground
-/// relative max-h-(--reka-select-content-available-height) min-w-[8rem]
-/// overflow-x-hidden overflow-y-auto rounded-md border shadow-md`, holding
-/// the scroll-up chevron, the viewport (`p-1`) and the scroll-down chevron.
-/// Add groups, labels, items and separators with `.child`; they go in the
-/// viewport, and styles go on the list. Closed, its items stay laid out out
-/// of sight, as reka keeps them, so the trigger knows their labels; they
-/// are the same instances open and closed.
-#[must_use]
-#[track_caller]
-pub fn select_content() -> Part<SelectContentProps> {
-    let t = theme();
-    let root = div()
-        .named("select-content")
-        .background(t.popover)
-        .text_color(t.popover_foreground)
-        .position(Position::Relative)
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
-        .min_width(128.0)
-        .overflow(Overflow::Hidden)
-        .radius(8.0)
-        .border(1.0)
-        .border_color(t.border)
-        .shadow([
-            Shadow {
-                x: 0.0,
-                y: 4.0,
-                blur: 6.0,
-                spread: -1.0,
-                color: Color::BLACK.opacity(0.1),
-            },
-            Shadow {
-                x: 0.0,
-                y: 2.0,
-                blur: 4.0,
-                spread: -2.0,
-                color: Color::BLACK.opacity(0.1),
-            },
-        ]);
-    Part::new(SelectContentProps::default(), root, |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let select = part_root::<_, SelectContext>(props, "select_content", "select");
-            provide(props.with_untracked(|p| p.props.position));
-            move || {
-                let (position, root) = props.with(|p| (p.props.position, p.slot.0.clone()));
-                let Some(select) = select.clone() else {
-                    return root.into_element();
-                };
-                list(&select, position, root)
-            }
-        })
-    })
-}
-
-impl Part<SelectContentProps> {
-    /// Where the list opens (`position="…"`; below the trigger by default).
+impl<M: SelectModel> SelectCx<M> {
+    /// The select's primitive, for a look of its own.
     #[must_use]
-    pub fn position(self, position: SelectPosition) -> Self {
-        self.with_props(|p| p.position = position)
+    pub fn primitive(self) -> Select<String, M> {
+        self.select
+    }
+
+    /// `<SelectValue placeholder>`: the chosen items' labels, joined by
+    /// `, `, or `placeholder`.
+    pub fn value(self, placeholder: impl Into<String>) -> gui::Text {
+        let placeholder = placeholder.into();
+        let s = self.select;
+        text_bound(move || s.shown().unwrap_or_else(|| placeholder.clone()))
+            .named("select-value")
+            .key(value_key())
+            .truncate(true)
+            .nowrap(true)
+            .overflow_x(Overflow::Hidden)
+            .min_width(0.0)
+    }
+
+    /// The floating list (`<SelectContent>`): `bg-popover
+    /// text-popover-foreground relative
+    /// max-h-(--reka-select-content-available-height) min-w-[8rem]
+    /// overflow-x-hidden overflow-y-auto rounded-md border shadow-md`,
+    /// holding the scroll-up chevron, the viewport (`p-1`) with what
+    /// `items` makes, and the scroll-down chevron. Styles go on the list.
+    /// Closed, its items stay laid out out of sight, as reka keeps them, so
+    /// the trigger knows their labels; they are the same instances open
+    /// and closed.
+    pub fn content<I, E>(self, items: impl FnOnce(ContentCx<M>) -> I + 'static) -> SelectContent<M>
+    where
+        I: IntoIterator<Item = E>,
+        E: IntoElement,
+    {
+        let th = use_theme();
+        let root = div()
+            .named("select-content")
+            .background(th.bind_ink(Tone::role(ColorRole::Popover)))
+            .text_color(th.bind_ink(Tone::role(ColorRole::PopoverForeground)))
+            .position(Position::Relative)
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .min_width(128.0)
+            .overflow(Overflow::Hidden)
+            .radius(8.0)
+            .border(1.0)
+            .border_color(th.bind_ink(Tone::role(ColorRole::Border)))
+            .shadow([
+                Shadow {
+                    x: 0.0,
+                    y: 4.0,
+                    blur: 6.0,
+                    spread: -1.0,
+                    color: Color::BLACK.opacity(0.1),
+                },
+                Shadow {
+                    x: 0.0,
+                    y: 2.0,
+                    blur: 4.0,
+                    spread: -2.0,
+                    color: Color::BLACK.opacity(0.1),
+                },
+            ]);
+        SelectContent {
+            select: self.select,
+            root,
+            position: SelectPosition::default(),
+            items: Box::new(move |c| items(c).into_iter().map(IntoElement::into_element).collect()),
+        }
     }
 }
 
-/// The list `root`, its children moved into the viewport: open, floating at
-/// `position`; closed, laid out out of sight in its place. Both are one
-/// tree, so the items keep their instances as the list opens and closes (a
-/// layer is no step of an instance's identity).
-fn list(select: &SelectContext, position: SelectPosition, root: Div) -> Element {
-    let s = &select.0;
-    let open = s.is_open();
-    let (up, down) = if open { s.can_scroll() } else { (false, false) };
-    // The root's column stretches the viewport across it (`w-full`): a
-    // percentage would resolve before the root's min width applies.
-    let viewport = s.viewport(
-        div()
-            .named("select-viewport")
-            .min_height(0.0)
-            .overflow_y(Overflow::Scroll)
-            .overflow_x(Overflow::Hidden)
-            .scrollbar_hidden(true)
-            .padding(4.0),
-        position == SelectPosition::ItemAligned,
-    );
-    // The opening animation plays as the list opens: closed, the list is
-    // laid out with none, so none has played.
-    let root = if open { popper(root, Origin::CENTER) } else { root };
-    let mut root = s.content(root, open).into_element();
-    if let Some(kids) = root.children_mut() {
-        let items = std::mem::take(kids);
-        kids.push(up.then(|| scroll_button(select, Icon::ChevronUp, true)).into_element());
-        kids.push(viewport.children(items).into_element());
-        kids.push(
-            down.then(|| scroll_button(select, Icon::ChevronDown, false))
-                .into_element(),
+/// A list being built ([`SelectCx::content`]); it is an element.
+#[must_use]
+pub struct SelectContent<M: SelectModel> {
+    select: Select<String, M>,
+    root: Div,
+    position: SelectPosition,
+    items: Box<dyn FnOnce(ContentCx<M>) -> Vec<Element>>,
+}
+
+impl<M: SelectModel> SelectContent<M> {
+    /// Where the list opens (`position="…"`; below the trigger by default).
+    pub fn position(mut self, position: SelectPosition) -> Self {
+        self.position = position;
+        self
+    }
+}
+
+impl<M: SelectModel> Fluent for SelectContent<M> {}
+
+impl<M: SelectModel> Styled for SelectContent<M> {
+    fn style_and_bindings(&mut self) -> (&mut Style, Option<&mut gui::value::Bindings>) {
+        self.root.style_and_bindings()
+    }
+}
+
+impl<M: SelectModel> IntoElement for SelectContent<M> {
+    fn into_element(self) -> Element {
+        let Self {
+            select: s,
+            root,
+            position,
+            items,
+        } = self;
+        let aligned = position == SelectPosition::ItemAligned;
+        let items = items(ContentCx {
+            select: s,
+            position,
+            group: None,
+        });
+        // The root's column stretches the viewport across it (`w-full`): a
+        // percentage would resolve before the root's min width applies.
+        let viewport = s.viewport(
+            div()
+                .named("select-viewport")
+                .min_height(0.0)
+                .overflow_y(Overflow::Scroll)
+                .overflow_x(Overflow::Hidden)
+                .scrollbar_hidden(true)
+                .padding(4.0)
+                .children(items),
+            aligned,
         );
+        let button = move |up: bool| {
+            show(
+                move || s.is_open() && if up { s.can_scroll().0 } else { s.can_scroll().1 },
+                move || scroll_button(s, if up { Icon::ChevronUp } else { Icon::ChevronDown }, up),
+            )
+        };
+        let root = root.child(button(true)).child(viewport).child(button(false));
+        let popper = primitives::select::POPPER.side_offset(4.0).positioning();
+        s.content_bound(
+            root,
+            s.positioning(aligned, popper, value_key(), |v: &String| aligned_key(v)),
+        )
+        .into_element()
     }
-    if !open {
-        return root;
-    }
-    let placement = match position {
-        SelectPosition::Popper => primitives::select::POPPER.side_offset(4.0).positioning(),
-        SelectPosition::ItemAligned => Positioning::Over {
-            part: aligned_key(),
-            anchor_part: value_key(),
-            direction: s.direction(),
-            min_height: s.aligned_min_height(),
-        },
-    };
-    gui::deferred(placement, root).into_element()
 }
 
 /// `<SelectScrollUpButton>` (or down): `flex cursor-default items-center
 /// justify-center py-1` around a `size-4` chevron; while the pointer is on
 /// it the list scrolls an item at a time.
-fn scroll_button(select: &SelectContext, chevron: Icon, up: bool) -> Div {
+fn scroll_button<M: SelectModel>(s: Select<String, M>, chevron: Icon, up: bool) -> Div {
     let d = div()
         .named("select-scroll-button")
         .display(Display::Flex)
@@ -490,197 +482,200 @@ fn scroll_button(select: &SelectContext, chevron: Icon, up: bool) -> Div {
         .justify_content(Justify::Center)
         .padding_y(4.0)
         .child(icon(chevron));
-    select.0.scroll_button(d, up)
+    s.scroll_button(d, up)
 }
 
-/// The node a group's label gives itself, which names the group.
-#[derive(Clone, Copy)]
-struct GroupLabel(gui::NodeRef);
-
-/// A group of items (`<SelectGroup>`), named to assistive technology by
-/// the [`select_label`] inside it.
-#[must_use]
-pub fn select_group() -> Part<()> {
-    Part::new((), div().named("select-group"), |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let label = gui::NodeRef::new();
-            provide(GroupLabel(label));
-            move || primitives::select::group(props.with(|p| p.slot.0.clone()), label).into_element()
-        })
-        .named("select_group")
-    })
+/// What the closure of [`SelectCx::content`] is given: the list's items,
+/// groups, labels and separators. `Copy`, so an item can be made in an
+/// `each` row.
+pub struct ContentCx<M: SelectModel> {
+    select: Select<String, M>,
+    position: SelectPosition,
+    /// The label node of the group these parts are in.
+    group: Option<gui::NodeRef>,
 }
 
-/// A group's label (`<SelectLabel>`): `text-muted-foreground px-2 py-1.5
-/// text-xs`; inside a [`select_group`] it names the group.
-#[must_use]
-pub fn select_label(label: &str) -> Part<()> {
-    let t = theme();
-    let root = div()
-        .named("select-label")
-        .text_color(t.muted_foreground)
-        .padding_x(8.0)
-        .padding_y(6.0)
-        .text_size(12.0)
-        .line_height(16.0)
-        .child(label.to_owned());
-    Part::new((), root, |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let group = use_context::<GroupLabel>();
-            move || {
-                let d = props.with(|p| p.slot.0.clone());
-                match group {
-                    Some(GroupLabel(label)) => primitives::select::group_label(d, label),
-                    None => d,
-                }
-                .into_element()
-            }
-        })
-        .named("select_label")
-    })
-}
-
-/// An item choosing `value`, showing `label` (add more of its text with
-/// `.child`); a chosen one carries a check on the right (`absolute right-2
-/// size-3.5`, muted as the `[&_svg]` rule makes it).
-#[must_use]
-#[track_caller]
-pub fn select_item(value: impl Into<String>, label: impl Into<String>) -> SelectItem {
-    SelectItem {
-        value: value.into(),
-        label: label.into(),
-        disabled: false,
-        children: Slot(Vec::new()),
-        class: None,
-        at: std::panic::Location::caller(),
+impl<M: SelectModel> Clone for ContentCx<M> {
+    fn clone(&self) -> Self {
+        *self
     }
 }
 
-/// A [`select_item`] being built.
-#[derive(Clone, PartialEq)]
-pub struct SelectItem {
-    value: String,
-    label: String,
-    disabled: bool,
-    children: Slot<Vec<Element>>,
-    class: Option<Class>,
-    /// Where the caller's code made it (a report of a missing select names it).
-    at: &'static std::panic::Location<'static>,
+impl<M: SelectModel> Copy for ContentCx<M> {}
+
+impl<M: SelectModel> ContentCx<M> {
+    /// A group of items (`<SelectGroup>`) that `items` makes, named to
+    /// assistive technology by the [`Self::label`] inside it.
+    pub fn group<I, E>(self, items: impl FnOnce(Self) -> I) -> Div
+    where
+        I: IntoIterator<Item = E>,
+        E: IntoElement,
+    {
+        let label = gui::NodeRef::new();
+        let inner = Self {
+            group: Some(label),
+            ..self
+        };
+        primitives::select::group(div().named("select-group"), label).children(items(inner))
+    }
+
+    /// A label (`<SelectLabel>`): `text-muted-foreground px-2 py-1.5
+    /// text-xs`; inside a [`Self::group`] it names the group.
+    pub fn label(self, label: &str) -> Div {
+        let th = use_theme();
+        let d = div()
+            .named("select-label")
+            .text_color(th.bind_ink(Tone::role(ColorRole::MutedForeground)))
+            .padding_x(8.0)
+            .padding_y(6.0)
+            .text_size(12.0)
+            .line_height(16.0)
+            .child(label.to_owned());
+        match self.group {
+            Some(group) => primitives::select::group_label(d, group),
+            None => d,
+        }
+    }
+
+    /// `bg-border pointer-events-none -mx-1 my-1 h-px`.
+    pub fn separator(self) -> Div {
+        let th = use_theme();
+        primitives::select::separator(
+            div()
+                .background(th.bind_ink(Tone::role(ColorRole::Border)))
+                .margin_x(-4.0)
+                .margin_y(4.0)
+                .height(1.0)
+                .named("select-separator"),
+        )
+    }
+
+    /// An item choosing `value`, showing `label` (add more of its text with
+    /// `.child`); a chosen one carries a check on the right (`absolute
+    /// right-2 size-3.5`, muted as the `[&_svg]` rule makes it).
+    pub fn item(self, value: impl Into<String>, label: impl Into<String>) -> SelectItem<M> {
+        SelectItem {
+            cx: self,
+            value: value.into(),
+            label: label.into(),
+            disabled: Value::Fixed(false),
+            children: Vec::new(),
+            class: None,
+        }
+    }
 }
 
-impl SelectItem {
-    #[must_use]
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+/// An item being built ([`ContentCx::item`]); it is an element.
+#[must_use]
+pub struct SelectItem<M: SelectModel> {
+    cx: ContentCx<M>,
+    value: String,
+    label: String,
+    disabled: Value<bool>,
+    children: Vec<Element>,
+    class: Option<Class>,
+}
+
+impl<M: SelectModel> SelectItem<M> {
+    /// Not usable: a value, or a closure read by the item's bindings.
+    pub fn disabled<K>(mut self, disabled: impl IntoValue<bool, K>) -> Self {
+        self.disabled = disabled.into_value();
         self
     }
 
-    #[must_use]
     pub fn child(mut self, child: impl IntoElement) -> Self {
-        self.children.0.push(child.into_element());
+        self.children.push(child.into_element());
         self
     }
 
     /// Classes after the item's own, its highlight's included.
-    #[must_use]
     pub fn class(mut self, f: impl Fn(Div) -> Div + 'static) -> Self {
         self.class = Some(Slot(Rc::new(f)));
         self
     }
 }
 
-impl IntoElement for SelectItem {
+impl<M: SelectModel> IntoElement for SelectItem<M> {
     fn into_element(self) -> Element {
-        component(self, |cx| {
-            let props = cx.props();
-            let select = primitives::context::use_root_at::<SelectContext>(
-                "select_item",
-                "select",
-                props.with_untracked(|p| p.at),
-            );
-            let position = use_context::<SelectPosition>().unwrap_or_default();
-            let focus = FocusHandle::new();
-            if let Some(s) = select.clone() {
-                // The select reads its options as laid out: after this
-                // one mounts, changes and unmounts.
-                s.0.refresh();
-                let changed = s.clone();
-                gui::watch(
-                    move || props.with(|p| (p.value.clone(), p.label.clone(), p.disabled)),
-                    move |_, _| changed.0.refresh(),
-                );
-                gui::on_unmounted(move || s.0.refresh());
-            }
-            move || {
-                let Some(s) = select.clone() else {
-                    return Element::Empty;
-                };
-                props.with(|p| item(&s, position, p, focus).into_element())
-            }
-        })
-        .named("select_item")
-        .into_element()
-    }
-}
-
-/// The row of item `p`.
-fn item(select: &SelectContext, position: SelectPosition, p: &SelectItem, focus: FocusHandle) -> Div {
-    let t = theme();
-    let s = &select.0;
-    let menu_item = MenuItem {
-        disabled: p.disabled,
-        ..MenuItem::default()
-    };
-    let chosen = s.holds(&p.value);
-    // An item-aligned list lines up the anchor item (the chosen one, else
-    // the first usable one) on the trigger's value.
-    let aligned = position == SelectPosition::ItemAligned && s.anchor().as_deref() == Some(p.value.as_str());
-    let item_text = text(p.label.clone()).named("select-item-text");
-    let d = menu_row(&t, menu_item, s.is_highlighted(&p.value))
-        .named("select-item")
-        .width(pct(100.0))
-        .padding_left(8.0)
-        .padding_right(32.0)
-        .child(
-            div()
-                .position(Position::Absolute)
-                .right(8.0)
-                .display(Display::Flex)
-                .size(14.0)
-                .align_items(Align::Center)
-                .justify_content(Justify::Center)
-                .child(chosen.then(|| icon(Icon::Check).text_color(t.muted_foreground))),
-        )
-        .child(if aligned {
-            item_text.key(aligned_key())
+        let Self {
+            cx,
+            value,
+            label,
+            disabled,
+            children,
+            class,
+        } = self;
+        let th = use_theme();
+        let s = cx.select;
+        let fixed = match &disabled {
+            Value::Fixed(d) => Some(*d),
+            Value::Bound(_) => None,
+        };
+        let menu_item = MenuItem {
+            disabled: fixed.unwrap_or(false),
+            ..MenuItem::default()
+        };
+        let lit = {
+            let v = value.clone();
+            move || s.is_highlighted(&v)
+        };
+        let color_lit = lit.clone();
+        let mut d = menu_row(menu_item)
+            .background(move || lit().then(|| th.color(ColorRole::Accent)))
+            .text_color(move || color_lit().then(|| th.color(ColorRole::AccentForeground)));
+        if let Value::Bound(f) = &disabled {
+            let f = Rc::clone(f);
+            d = d.opacity(move || if f() { 0.5 } else { 1.0 });
+        }
+        let chosen = value.clone();
+        let item_text = gui::text(label.clone()).named("select-item-text");
+        let item_text = if cx.position == SelectPosition::ItemAligned {
+            item_text.key(aligned_key(&value))
         } else {
             item_text
-        })
-        .children(p.children.0.iter().cloned());
-    let d = match &p.class {
-        Some(f) => f(d),
-        None => d,
-    };
-    s.item(
-        d,
-        p.value.clone(),
-        Rc::from(p.label.as_str()),
-        focus,
-        Availability::from_disabled(p.disabled),
-    )
-}
-
-/// `bg-border pointer-events-none -mx-1 my-1 h-px`.
-#[must_use]
-pub fn select_separator() -> Div {
-    primitives::select::separator(menu_separator(&theme()).named("select-separator"))
-}
-
-impl<M: SelectModel> crate::form::FormControl for Part<SelectProps<M>> {
-    fn invalid(self, invalid: bool) -> Self {
-        self.map_root(|d| crate::form::FormControl::invalid(d, invalid))
+        };
+        let d = d
+            .named("select-item")
+            .width(pct(100.0))
+            .padding_left(8.0)
+            .padding_right(32.0)
+            .child(
+                div()
+                    .position(Position::Absolute)
+                    .right(8.0)
+                    .display(Display::Flex)
+                    .size(14.0)
+                    .align_items(Align::Center)
+                    .justify_content(Justify::Center)
+                    .child(show(
+                        move || s.holds(&chosen),
+                        move || {
+                            icon(Icon::Check)
+                                .named("select-check")
+                                .text_color(th.bind_ink(Tone::role(ColorRole::MutedForeground)))
+                        },
+                    )),
+            )
+            .child(item_text)
+            .children(children);
+        let d = match &class {
+            Some(f) => (f.0)(d),
+            None => d,
+        };
+        let availability = move || {
+            Availability::from_disabled(match &disabled {
+                Value::Fixed(d) => *d,
+                Value::Bound(f) => f(),
+            })
+        };
+        s.item_bound(
+            d,
+            value,
+            Rc::<str>::from(label.as_str()),
+            FocusHandle::new(),
+            availability,
+        )
+        .into_element()
     }
 }
 
@@ -689,7 +684,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use gui::{Scenario, Signal, component, on_unmounted};
+    use gui::{Scenario, Signal, component, on_unmounted, text};
 
     gui::engine_local! {
         /// The probes set up and unmounted so far.
@@ -714,10 +709,15 @@ mod tests {
             move || {
                 div()
                     .child(
-                        select().open(open).width(180.0).child(select_value("Pick")).child(
-                            select_content()
-                                .children(["a", "b", "c"].map(|v| select_item(v, v.to_uppercase()).child(probe()))),
-                        ),
+                        select(Bind::<Option<String>>::default(), |cx| {
+                            [
+                                cx.value("Pick").into_element(),
+                                cx.content(|c| ["a", "b", "c"].map(|v| c.item(v, v.to_uppercase()).child(probe())))
+                                    .into_element(),
+                            ]
+                        })
+                        .open(open)
+                        .width(180.0),
                     )
                     .into_element()
             },
@@ -736,7 +736,7 @@ mod tests {
                 .last()
                 .nodes
                 .iter()
-                .any(|n| n.name == Some("select-item") && !n.look.invisible);
+                .any(|n| n.name == Some("select-item") && !n.look.invisible && !n.look.dormant);
             assert_eq!(shown, up, "the list shows while open");
         }
         assert_eq!(PROBES.get(), (3, 0), "no item mounted again or unmounted");
@@ -753,16 +753,26 @@ mod tests {
             move || {
                 div()
                     .child(
-                        select().open(open).width(180.0).child(select_value("Pick")).child(
-                            select_content()
-                                .child(
-                                    select_group()
-                                        .child(select_label("Fruits"))
-                                        .child(select_item("apple", "Apple")),
-                                )
-                                .child(select_separator())
-                                .child(select_group().child(select_item("leek", "Leek"))),
-                        ),
+                        select(Bind::<Option<String>>::default(), |cx| {
+                            [
+                                cx.value("Pick").into_element(),
+                                cx.content(|c| {
+                                    [
+                                        c.group(|g| {
+                                            [
+                                                g.label("Fruits").into_element(),
+                                                g.item("apple", "Apple").into_element(),
+                                            ]
+                                        }),
+                                        c.separator(),
+                                        c.group(|g| [g.item("leek", "Leek")]),
+                                    ]
+                                })
+                                .into_element(),
+                            ]
+                        })
+                        .open(open)
+                        .width(180.0),
                     )
                     .into_element()
             },

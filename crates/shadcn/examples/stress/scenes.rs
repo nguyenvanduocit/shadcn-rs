@@ -15,13 +15,14 @@ use std::time::Duration;
 use gui::list::{Columns, ListState, Selection, View, Views, Width, virtual_list};
 use gui::prelude::*;
 use gui::testing::{RandomTree, Rng, Topology};
-use gui::{Computed, Div, Effect, Element, Signal, TextField, Track, batch, component, div, key_of, mailbox, text};
+use gui::{
+    Bind, Computed, Div, Effect, Element, Signal, TextField, Track, batch, component, div, key_of, mailbox, text,
+};
 use shadcn::{
     BadgeVariant, ButtonSize, ButtonVariant, badge, button, card, card_content, card_description, card_header,
     card_title, checkbox, dialog, dialog_close, dialog_content, dialog_description, dialog_footer, dialog_header,
     dialog_title, input, label, progress, switch, table, table_body, table_body_virtual, table_cell, table_head,
-    table_header, table_row, table_row_on, tabs, tabs_content, tabs_list, tabs_trigger, textarea, theme, toast,
-    toaster,
+    table_header, table_row, table_row_on, tabs, textarea, theme, toast, toaster,
 };
 
 use crate::Render;
@@ -1680,47 +1681,56 @@ fn overview(d: &Dashboard) -> Div {
             .background(t.primary)
             .opacity(0.4 + v / 200.0)
     });
+    let bars: Vec<Div> = bars.collect();
+    let saved = d.saved;
+    // The run-once tabs are built once; what changes inside a panel is an
+    // old instance of its own, rendering as what it reads changes.
+    let kpis = move || {
+        component((), move |_| {
+            move || {
+                div()
+                    .display(Display::Flex)
+                    .gap(16.0)
+                    .child(kpi(
+                        "Total Revenue",
+                        "$45,231.89".to_owned(),
+                        "+20.1% from last month",
+                        72.0,
+                    ))
+                    .child(kpi(
+                        "Subscriptions",
+                        "+2,350".to_owned(),
+                        "+180.1% from last month",
+                        55.0,
+                    ))
+                    .child(kpi("Sales", "+12,234".to_owned(), "+19% from last month", 64.0))
+                    .child(kpi(
+                        "Active Now",
+                        format!("+{}", 573_u32.saturating_add(saved.get())),
+                        "+201 since last hour",
+                        31.0,
+                    ))
+                    .into_element()
+            }
+        })
+    };
     div()
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .gap(16.0)
-        .child(
-            tabs()
-                .default_value("overview")
-                .child(
-                    tabs_list()
-                        .child(tabs_trigger("overview").child("Overview"))
-                        .child(tabs_trigger("analytics").child("Analytics"))
-                        .child(tabs_trigger("reports").child("Reports")),
-                )
-                .child(
-                    tabs_content("overview").child(
-                        div()
-                            .display(Display::Flex)
-                            .gap(16.0)
-                            .child(kpi(
-                                "Total Revenue",
-                                "$45,231.89".to_owned(),
-                                "+20.1% from last month",
-                                72.0,
-                            ))
-                            .child(kpi(
-                                "Subscriptions",
-                                "+2,350".to_owned(),
-                                "+180.1% from last month",
-                                55.0,
-                            ))
-                            .child(kpi("Sales", "+12,234".to_owned(), "+19% from last month", 64.0))
-                            .child(kpi(
-                                "Active Now",
-                                format!("+{}", 573_u32.saturating_add(d.saved.get())),
-                                "+201 since last hour",
-                                31.0,
-                            )),
-                    ),
-                )
-                .child(
-                    tabs_content("analytics").child(
+        .child(tabs(Bind::default_value("overview".to_owned()), move |cx| {
+            [
+                cx.list(|l| {
+                    [
+                        l.trigger("overview").child("Overview"),
+                        l.trigger("analytics").child("Analytics"),
+                        l.trigger("reports").child("Reports"),
+                    ]
+                })
+                .into_element(),
+                cx.content("overview").child(kpis()).into_element(),
+                cx.content("analytics")
+                    .child(
                         card()
                             .child(card_header().child(card_title("Visitors per hour")))
                             .child(
@@ -1730,13 +1740,16 @@ fn overview(d: &Dashboard) -> Div {
                                         .align_items(Align::End)
                                         .gap(4.0)
                                         .height(200.0)
-                                        .children(bars),
+                                        .children(bars.clone()),
                                 ),
                             ),
-                    ),
-                )
-                .child(tabs_content("reports").child(text("No reports yet.").text_size(14.0).line_height(20.0))),
-        )
+                    )
+                    .into_element(),
+                cx.content("reports")
+                    .child(text("No reports yet.").text_size(14.0).line_height(20.0))
+                    .into_element(),
+            ]
+        }))
 }
 
 fn customers(d: &Dashboard) -> Div {

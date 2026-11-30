@@ -83,15 +83,14 @@ impl MenuItem {
 
 /// The look every menu row shares: `relative flex cursor-default items-center
 /// gap-2 rounded-sm px-2 py-1.5 text-sm select-none data-[disabled]:opacity-50
-/// data-[inset]:pl-8`, highlighted as `focus:bg-accent focus:text-accent-foreground`
-/// (the destructive variant: `text-destructive focus:bg-destructive/10`, `/20` in dark).
-pub(crate) fn menu_row(t: &Colors, item: MenuItem, highlighted: bool) -> Div {
-    menu_highlight(menu_row_base(t, item), t, item, highlighted)
+/// data-[inset]:pl-8`, not highlighted; [`menu_lit`] adds the highlight.
+pub(crate) fn menu_row_base(t: &Colors, item: MenuItem) -> Div {
+    menu_row(item).when(item.variant == MenuItemVariant::Destructive, |d| {
+        d.text_color(t.destructive)
+    })
 }
 
-/// [`menu_row`] not highlighted, for a part to highlight.
-pub(crate) fn menu_row_base(t: &Colors, item: MenuItem) -> Div {
-    let destructive = item.variant == MenuItemVariant::Destructive;
+pub(crate) fn menu_row(item: MenuItem) -> Div {
     div()
         .position(Position::Relative)
         .display(Display::Flex)
@@ -105,23 +104,13 @@ pub(crate) fn menu_row_base(t: &Colors, item: MenuItem) -> Div {
         .line_height(20.0)
         .when(item.inset, |d| d.padding_left(32.0))
         .when(item.disabled, |d| d.opacity(0.5))
-        .when(destructive, |d| d.text_color(t.destructive))
-}
-
-/// A row's highlight, on top of [`menu_row_base`], decided in render.
-pub(crate) fn menu_highlight(d: Div, t: &Colors, item: MenuItem, highlighted: bool) -> Div {
-    let destructive = item.variant == MenuItemVariant::Destructive;
-    d.when(highlighted && !destructive, |d| {
-        d.background(t.accent).text_color(t.accent_foreground)
-    })
-    .when(highlighted && destructive, |d| {
-        d.background(t.destructive.opacity(if t.dark { 0.2 } else { 0.1 }))
-    })
 }
 
 /// A row's highlight bound to `lit` (read where the node resolves, so a
-/// highlight moving renders nothing), on top of [`menu_row_base`].
-fn menu_lit(d: Div, t: &Colors, item: MenuItem, lit: impl Fn() -> bool + Clone + 'static) -> Div {
+/// highlight moving renders nothing), on top of [`menu_row_base`]:
+/// `focus:bg-accent focus:text-accent-foreground` (the destructive variant:
+/// `text-destructive focus:bg-destructive/10`, `/20` in dark).
+pub(crate) fn menu_lit(d: Div, t: &Colors, item: MenuItem, lit: impl Fn() -> bool + Clone + 'static) -> Div {
     if item.variant == MenuItemVariant::Destructive {
         d.background_while(lit, t.destructive.opacity(if t.dark { 0.2 } else { 0.1 }))
     } else {

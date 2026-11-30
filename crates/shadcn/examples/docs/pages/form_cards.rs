@@ -14,7 +14,7 @@ use shadcn::{
     field_choices, field_content, field_description, field_error, field_group, field_label, field_label_card,
     field_legend, field_separator, field_set, field_title, form_control, form_reset, form_submit, input, input_group,
     input_group_addon, input_group_button, input_group_input, input_group_text, input_group_textarea, radio_group,
-    radio_group_item, select, select_content, select_item, select_separator, select_value, switch, textarea, theme,
+    radio_group_item, select, switch, textarea, theme,
 };
 
 const V: FieldOrientation = FieldOrientation::Vertical;
@@ -521,16 +521,9 @@ impl SelectCard {
     }
 
     pub fn view(&self) -> Div {
-        let f = &self.language;
+        let f = self.language;
         let invalid = f.invalid();
-        let content = LANGUAGES.iter().fold(
-            select_content()
-                .position(SelectPosition::ItemAligned)
-                .child(select_item("auto", "Auto"))
-                .child(select_separator()),
-            |c, (value, label)| c.child(select_item(*value, *label)),
-        );
-        let (reset, submit) = (*f, *f);
+        let (reset, submit) = (f, f);
         // `orientation="responsive"` lays the field out in a row once its
         // group is `@md` (28rem) wide; this card's content is 29rem.
         shell(
@@ -545,14 +538,27 @@ impl SelectCard {
                             .child(field_description("For best results, select the language you speak."))
                             .child(field_error(f.errors())),
                     )
-                    .child(form_control(
-                        select()
-                            .model(f.control())
-                            .min_width(120.0)
-                            .child(select_value("Select"))
-                            .child(content),
-                        invalid,
-                    )),
+                    .child(
+                        select(f.control(), |cx| {
+                            [
+                                cx.value("Select").into_element(),
+                                cx.content(|c| {
+                                    [c.item("auto", "Auto").into_element(), c.separator().into_element()]
+                                        .into_iter()
+                                        .chain(
+                                            LANGUAGES
+                                                .iter()
+                                                .map(|(value, label)| c.item(*value, *label).into_element()),
+                                        )
+                                        .collect::<Vec<_>>()
+                                })
+                                .position(SelectPosition::ItemAligned)
+                                .into_element(),
+                            ]
+                        })
+                        .min_width(120.0)
+                        .invalid(move || f.invalid()),
+                    ),
             ),
             reset_then(
                 "Save",
@@ -951,9 +957,6 @@ impl ComplexCard {
         let tanstack = self.library == Library::TanStack;
         let (billing, addons) = (self.billing, self.addons);
         let (billing_invalid, addons_invalid) = (billing.invalid(), addons.invalid());
-        let periods = select_content()
-            .child(select_item("monthly", "Monthly"))
-            .child(select_item("yearly", "Yearly"));
         let list = addons.control();
         let addon_rows = ADDONS.iter().filter_map(|(id, title, description)| {
             list.of(id).map(|on| {
@@ -996,13 +999,16 @@ impl ComplexCard {
                 field(V, billing_invalid)
                     .child(field_label("Billing Period"))
                     // TanStack's demo marks the select's root, not its trigger.
-                    .child(form_control(
-                        select()
-                            .model(billing.control())
-                            .child(select_value("Select"))
-                            .child(periods),
-                        billing_invalid && !tanstack,
-                    ))
+                    .child(
+                        select(billing.control(), |cx| {
+                            [
+                                cx.value("Select").into_element(),
+                                cx.content(|c| [c.item("monthly", "Monthly"), c.item("yearly", "Yearly")])
+                                    .into_element(),
+                            ]
+                        })
+                        .invalid(move || billing.invalid() && !tanstack),
+                    )
                     .child(field_description("Choose how often you want to be billed."))
                     .child(field_error(billing.errors())),
             )

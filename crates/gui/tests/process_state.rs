@@ -377,11 +377,6 @@ const HANDLES: &[(&str, &str, &str)] = &[
         "Shared: the provider's parts (a primitives combobox), whose state is signals and listed handles; given by context, never written through",
     ),
     (
-        "crates/shadcn/src/select.rs",
-        "SelectContext",
-        "Shared: the provider's parts (`Select`, listed); an item's setup, watcher and unmount call `refresh`, which queues work after layout that writes `known`, a signal the reactive arena forks, so a fork's write goes with its rollback",
-    ),
-    (
         "crates/shadcn/src/toggle_group.rs",
         "ToggleGroupContext",
         "Shared: the provider's group (a primitives toggle group), whose state is signals; an item's setup and unmount queue `refresh` after layout, which writes `order`, a signal the reactive arena forks",
@@ -1733,6 +1728,11 @@ fn unlisted_handles(found: &[(String, String)]) -> Vec<String> {
 /// only through `engine::call_out`). A new one fails until it is reviewed
 /// and listed here (Codex 1, Opus nit 3, F1 review 6).
 const CLOSURES: &[&str] = &[
+    "crates/gui/src/element.rs | Deferred.bound | pure positioning read by the retained layer's layout binding",
+    "crates/gui/src/members.rs | ValueOf | borrows a member's resolved value during registration, for the duration of the join only",
+    "crates/shadcn/src/select.rs | SelectRoot.body | builds the select parts in the root's setup, once per mount",
+    "crates/shadcn/src/select.rs | SelectContent.items | consumed while building the held viewport's children in setup",
+    "crates/shadcn/src/tabs.rs | TabsRoot.body | builds tabs in their owner's setup, once per mount",
     // gui: handlers and hooks, each gated where it is called.
     "crates/gui/src/element.rs | Handler | event handler: built only by `in_owner`, which calls through `call_out`",
     // K4a control nodes (ADR-0026): sources run tracked by their node in the structure commit, views

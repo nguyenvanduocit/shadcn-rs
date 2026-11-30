@@ -233,6 +233,25 @@ impl<P: 'static, T: Clone + PartialEq + 'static> Held<T> for UseModel<P, T> {
     }
 }
 
+impl<T: Clone + Default + PartialEq + 'static> Held<T> for gui::component::once::UseModel<T> {
+    /// A run-once body's value: signals, as [`UseModel`]'s are.
+    fn fork_policy(&self) -> HeldFork {
+        HeldFork::Signals
+    }
+
+    fn get(&self) -> T {
+        Self::get(self).unwrap_or_default()
+    }
+
+    fn get_untracked(&self) -> T {
+        Self::get_untracked(self).unwrap_or_default()
+    }
+
+    fn set(&self, value: T) {
+        Self::set(self, value);
+    }
+}
+
 impl<T: Clone + PartialEq + 'static> Held<T> for Signal<T> {
     fn fork_policy(&self) -> HeldFork {
         HeldFork::Signals
