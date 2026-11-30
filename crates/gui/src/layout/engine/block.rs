@@ -25,7 +25,7 @@ use taffy::{
 };
 
 use super::axes::{rect_add, size_sub, zip_size};
-use super::grid::{alignment_fallback, child_first_baseline, overflow_contribution};
+use super::grid::{alignment_fallback, child_first_baseline};
 use super::row::alignment_offset;
 use super::sizing::{Keyword, Laid, Ratio, Reports, keyword, ratio_of, transfer, with_ratio};
 use super::{Measure, NodeStyle, View};
@@ -382,6 +382,9 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
                 ratio,
                 Reports::Content { rerun_last: joins },
                 |view, inputs, last| {
+                    if inputs.run_mode == RunMode::PerformLayout {
+                        view.node.overflow_union = super::overflow::Union::default();
+                    }
                     let (output, content) = in_context(
                         view,
                         inputs,
@@ -672,28 +675,18 @@ fn compute_inner<S: NodeStyle, L: Measure>(
             }
         }
         let any_in_flow = items.iter().any(|item| item.final_layout.is_some());
-        if any_in_flow {
+        if any_in_flow && run_mode == RunMode::PerformLayout {
             inflow_overflow_rect = Rect::ZERO;
+            view.node.overflow_union = super::overflow::Union::default();
             for item in &items {
                 if let Some(layout) = item.final_layout.as_ref() {
-                    let contribution_location = if direction.is_rtl() {
-                        Point {
-                            x: container_outer_width - (layout.location.x + layout.size.width) - resolved_border.right,
-                            y: layout.location.y - resolved_border.top,
-                        }
-                    } else {
-                        Point {
-                            x: layout.location.x - resolved_border.left,
-                            y: layout.location.y - resolved_border.top,
-                        }
-                    };
-                    inflow_overflow_rect = inflow_overflow_rect.union(overflow_contribution(
-                        contribution_location,
+                    inflow_overflow_rect = inflow_overflow_rect.union(contribution(
+                        view,
+                        &flow,
+                        layout.location,
                         layout.size,
                         layout.scrollable_overflow_rect,
-                        item.overflow,
-                        item.contain,
-                        is_scroll_container,
+                        item,
                     ));
                 }
             }
@@ -792,12 +785,16 @@ fn compute_inner<S: NodeStyle, L: Measure>(
     });
 
     if is_scroll_container {
-        inflow_overflow_rect.right += if direction.is_rtl() {
-            resolved_padding.left
-        } else {
-            resolved_padding.right
+        view.node.overflow_union.padding = Size {
+            width: if direction.is_rtl() {
+                resolved_padding.left
+            } else {
+                resolved_padding.right
+            },
+            height: resolved_padding.bottom,
         };
-        inflow_overflow_rect.bottom += resolved_padding.bottom;
+        inflow_overflow_rect.right += view.node.overflow_union.padding.width;
+        inflow_overflow_rect.bottom += view.node.overflow_union.padding.height;
     }
     output.scrollable_overflow_rect = inflow_overflow_rect;
 
@@ -1021,7 +1018,14 @@ struct Flow {
 
 /// The overflow a box placed at `location` contributes, in its container's
 /// coordinates from the padding box's start (Taffy's in-flow overflow).
-fn contribution(f: &Flow, location: Point<f32>, size: Size<f32>, rect: Rect<f32>, item: &Item) -> Rect<f32> {
+fn contribution<S: NodeStyle, L: Measure>(
+    view: &mut View<'_, S, L>,
+    f: &Flow,
+    location: Point<f32>,
+    size: Size<f32>,
+    rect: Rect<f32>,
+    item: &Item,
+) -> Rect<f32> {
     let contribution_location = if f.direction.is_rtl() {
         Point {
             x: f.container_outer_width - (location.x + size.width) - f.resolved_border.right,
@@ -1033,14 +1037,18 @@ fn contribution(f: &Flow, location: Point<f32>, size: Size<f32>, rect: Rect<f32>
             y: location.y - f.resolved_border.top,
         }
     };
-    overflow_contribution(
-        contribution_location,
+    let frame = super::overflow::Frame {
+        origin: contribution_location,
         size,
-        rect,
-        item.overflow,
-        item.contain,
-        f.is_scroll_container,
-    )
+        overflow: item.overflow,
+        contain: item.contain,
+        scroll: f.is_scroll_container,
+    };
+    if f.run_mode == RunMode::PerformLayout {
+        view.node.record_overflow(item.child, frame, rect)
+    } else {
+        frame.contribution(rect)
+    }
 }
 
 /// Taffy's `perform_final_layout_on_in_flow_children`.
@@ -1187,6 +1195,7 @@ fn perform_final_layout_on_in_flow_children<S: NodeStyle, L: Measure>(
                 margin: item_non_auto_margin,
             });
             inflow_overflow_rect = inflow_overflow_rect.union(contribution(
+                view,
                 f,
                 location,
                 item_layout.size,
@@ -1543,6 +1552,7 @@ fn perform_final_layout_on_in_flow_children<S: NodeStyle, L: Measure>(
             margin: resolved_margin,
         });
         inflow_overflow_rect = inflow_overflow_rect.union(contribution(
+            view,
             f,
             location,
             final_size,

@@ -668,6 +668,16 @@ fn width_key(width: AvailableSpace) -> u64 {
 }
 
 impl NodeCache {
+    pub(super) fn patch_overflow(&mut self, rect: taffy::Rect<f32>) {
+        #[cfg(test)]
+        if super::overflow::SKIP_CACHE_PATCH.get() {
+            return;
+        }
+        if let Some((_, answer)) = self.layout.as_mut() {
+            answer.output.scrollable_overflow_rect = rect;
+        }
+    }
+
     /// Whether it holds a final layout its subtree is placed for.
     pub fn has_layout(&self) -> bool {
         self.placed && self.layout.is_some()

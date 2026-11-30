@@ -410,54 +410,6 @@ pub(super) fn child_first_baseline(first: Option<f32>, height: f32, overflow_y: 
     }
 }
 
-/// Taffy's `compute_scrollable_overflow_contribution`.
-pub(super) fn overflow_contribution(
-    location: Point<f32>,
-    size: Size<f32>,
-    rect: Rect<f32>,
-    overflow: Point<Overflow>,
-    contain: Contain,
-    parent_is_scroll_container: bool,
-) -> Rect<f32> {
-    let is_scroll_container = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
-    let contained = contain.contains_scrollable_overflow();
-    let propagates = Point {
-        x: !is_scroll_container && !contained && overflow.x == Overflow::Visible,
-        y: !is_scroll_container && !contained && overflow.y == Overflow::Visible,
-    };
-    let end = Size {
-        width: if propagates.x {
-            size.width.max(rect.right)
-        } else {
-            size.width
-        },
-        height: if propagates.y {
-            size.height.max(rect.bottom)
-        } else {
-            size.height
-        },
-    };
-    if end.width <= 0.0 || end.height <= 0.0 {
-        return Rect::ZERO;
-    }
-    let start = Point {
-        x: if propagates.x { 0.0_f32.min(rect.left) } else { 0.0 },
-        y: if propagates.y { 0.0_f32.min(rect.top) } else { 0.0 },
-    };
-    let contribution = Rect {
-        left: location.x + start.x,
-        right: location.x + end.width,
-        top: location.y + start.y,
-        bottom: location.y + end.height,
-    };
-    let unreachable = contribution.right <= 0.0 || contribution.bottom <= 0.0;
-    if parent_is_scroll_container && unreachable {
-        Rect::ZERO
-    } else {
-        contribution
-    }
-}
-
 /// The container's resolved box and available space (Taffy's `compute_container_constants`).
 struct Constants {
     contain: Contain,
@@ -1599,16 +1551,19 @@ fn place<S: NodeStyle, L: Measure>(
     item.y = y;
     item.height = height;
     item.baseline = child_first_baseline(out.baselines.first, height, overflow.y);
-    Some(overflow_contribution(
-        Point {
-            x: location.x - c.border.left,
-            y: location.y - c.border.top,
+    Some(view.node.record_overflow(
+        item.child,
+        super::overflow::Frame {
+            origin: Point {
+                x: location.x - c.border.left,
+                y: location.y - c.border.top,
+            },
+            size: Size { width, height },
+            overflow,
+            contain,
+            scroll: c.is_scroll_container,
         },
-        Size { width, height },
         out.scrollable_overflow_rect,
-        overflow,
-        contain,
-        c.is_scroll_container,
     ))
 }
 
@@ -1770,8 +1725,12 @@ fn run<S: NodeStyle, L: Measure>(
         Some(first.y + first.baseline.unwrap_or(first.height))
     };
     if c.is_scroll_container {
-        overflow_rect.right += c.padding.right;
-        overflow_rect.bottom += c.padding.bottom;
+        view.node.overflow_union.padding = Size {
+            width: c.padding.right,
+            height: c.padding.bottom,
+        };
+        overflow_rect.right += view.node.overflow_union.padding.width;
+        overflow_rect.bottom += view.node.overflow_union.padding.height;
     }
     let mut output = LayoutOutput::from_sizes_and_baselines(border_box, overflow_rect, Baselines::from_first(baseline));
     output.oof_candidates = OofCandidates::new();
@@ -1792,6 +1751,52 @@ fn run<S: NodeStyle, L: Measure>(
 /// the preferred size the ratio is carried from), and then laid out at the
 /// larger.
 pub(super) fn fallback<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: LayoutInput) -> LayoutOutput {
+    let out = fallback_layout(view, inputs);
+    if inputs.run_mode == RunMode::PerformLayout {
+        // Taffy owns the general grid algorithm. Read its final placements in
+        // the same padding-box coordinates as grid/alignment.rs.
+        let style = view.node.style.view();
+        let rtl = style.direction().is_rtl();
+        let overflow = style.overflow();
+        let scroll = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
+        let border = style.border().resolve_or_zero(inputs.parent_size.width, S::calc);
+        let padding = style.padding().resolve_or_zero(inputs.parent_size.width, S::calc);
+        drop(style);
+        if scroll {
+            view.node.overflow_union.padding = Size {
+                width: if rtl { padding.left } else { padding.right },
+                height: padding.bottom,
+            };
+        }
+        for (i, c) in view.node.children.iter_mut().enumerate() {
+            if c.style.display() == taffy::Display::None || c.out_of_flow() {
+                continue;
+            }
+            let l = c.layout;
+            let style = c.style.view();
+            let origin = Point {
+                x: if rtl {
+                    out.size.width - (l.location.x + l.size.width) - border.right
+                } else {
+                    l.location.x - border.left
+                },
+                y: l.location.y - border.top,
+            };
+            let frame = super::overflow::Frame {
+                origin,
+                size: l.size,
+                overflow: style.overflow(),
+                contain: style.contain(),
+                scroll,
+            };
+            c.overflow_frame = Some((view.node.run, frame));
+            view.node.overflow_union.record(i, frame, l.scrollable_overflow_rect);
+        }
+    }
+    out
+}
+
+fn fallback_layout<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: LayoutInput) -> LayoutOutput {
     let me = NodeId::new(super::SELF);
     let calc = S::calc;
     let (styled, ratio) = {

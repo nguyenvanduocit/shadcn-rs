@@ -37,7 +37,7 @@ use super::axes::{
     main_axis, main_sum, point_cross, point_main, rect_add, size_add, size_sub, zip_size,
 };
 use super::balance::balanced_line_item_counts;
-use super::grid::{alignment_fallback, child_first_baseline, overflow_contribution};
+use super::grid::{alignment_fallback, child_first_baseline};
 use super::row::{Plan, alignment_offset, give_plans, resolve_normal_alignment, sum_axis_gaps, take_plans};
 use super::sizing::{Keyword, Laid, Ratio, Reports, keyword, ratio_of, transfer, with_ratio};
 use super::{Measure, NodeStyle, View};
@@ -327,6 +327,9 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
             ratio,
             Reports::Content { rerun_last: false },
             |view, inputs, _| {
+                if inputs.run_mode == RunMode::PerformLayout {
+                    view.node.overflow_union = super::overflow::Union::default();
+                }
                 let (output, content) = preliminary(view, inputs, ratio.axis == AbsoluteAxis::Vertical);
                 Laid { output, content }
             },
@@ -2209,13 +2212,16 @@ fn calculate_flex_item<S: NodeStyle, L: Measure>(
             y: location.y - border.top,
         }
     };
-    *total_overflow_rect = total_overflow_rect.union(overflow_contribution(
-        contribution_location,
-        size,
+    *total_overflow_rect = total_overflow_rect.union(view.node.record_overflow(
+        item.child,
+        super::overflow::Frame {
+            origin: contribution_location,
+            size,
+            overflow: item.overflow,
+            contain: item.contain,
+            scroll: constants.is_scroll_container,
+        },
         scrollable_overflow_rect,
-        item.overflow,
-        item.contain,
-        constants.is_scroll_container,
     ));
 }
 
@@ -2352,13 +2358,16 @@ fn final_layout_pass<S: NodeStyle, L: Measure>(
     }
     give_plans(plans);
     if constants.is_scroll_container {
-        overflow_rect.right += if constants.layout_direction.is_rtl() {
-            constants.content_box_inset.left - constants.border.left - constants.scrollbar_gutter.x
-        } else {
-            constants.content_box_inset.right - constants.border.right - constants.scrollbar_gutter.x
+        view.node.overflow_union.padding = Size {
+            width: if constants.layout_direction.is_rtl() {
+                constants.content_box_inset.left - constants.border.left - constants.scrollbar_gutter.x
+            } else {
+                constants.content_box_inset.right - constants.border.right - constants.scrollbar_gutter.x
+            },
+            height: constants.content_box_inset.bottom - constants.border.bottom - constants.scrollbar_gutter.y,
         };
-        overflow_rect.bottom +=
-            constants.content_box_inset.bottom - constants.border.bottom - constants.scrollbar_gutter.y;
+        overflow_rect.right += view.node.overflow_union.padding.width;
+        overflow_rect.bottom += view.node.overflow_union.padding.height;
     }
     overflow_rect
 }

@@ -24,7 +24,7 @@ use taffy::{
     ResolveOrZero, RunMode, Size, SizingMode,
 };
 
-use super::grid::{child_first_baseline, overflow_contribution};
+use super::grid::child_first_baseline;
 use super::{
     InlineBox, Measure, Node, NodeStyle, Schedule, Stats, View, compute as compute_node, compute_missed, leaf,
 };
@@ -37,6 +37,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
         cx,
         schedule,
         stats,
+        ..
     } = view;
     let schedule = *schedule;
     let Node {
@@ -45,6 +46,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
         children,
         run,
         inline,
+        overflow_union,
         ..
     } = &mut **node;
     let run = *run;
@@ -82,6 +84,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     let places = leaf.place_inline(&mut **cx, width, &boxed);
     let scroll_container = style.overflow().x.is_scroll_container() || style.overflow().y.is_scroll_container();
     let mut overflow = out.scrollable_overflow_rect;
+    overflow_union.base = overflow;
     for (i, c) in children.iter_mut().enumerate() {
         let order = u32::try_from(i).unwrap_or(u32::MAX);
         if c.style.display() == Display::None {
@@ -136,14 +139,15 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
                 margin,
             },
         );
-        overflow = overflow.union(overflow_contribution(
-            location,
+        let frame = super::overflow::Frame {
+            origin: location,
             size,
-            scrollable,
-            c_overflow,
-            c_contain,
-            scroll_container,
-        ));
+            overflow: c_overflow,
+            contain: c_contain,
+            scroll: scroll_container,
+        };
+        c.overflow_frame = Some((run, frame));
+        overflow = overflow.union(overflow_union.record(i, frame, scrollable));
     }
     out.scrollable_overflow_rect = overflow;
     if *inline != boxed {

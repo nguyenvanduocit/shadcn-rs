@@ -212,6 +212,476 @@ fn xs(n: &N) -> Vec<f32> {
     n.children.iter().map(|c| c.layout().location.x).collect()
 }
 
+fn overflow_geometry(n: &N) -> Vec<Rect<f32>> {
+    fn visit(n: &N, rects: &mut Vec<Rect<f32>>) {
+        rects.push(n.layout().scrollable_overflow_rect);
+        for child in &n.children {
+            visit(child, rects);
+        }
+    }
+    let mut out = Vec::new();
+    visit(n, &mut out);
+    out
+}
+
+#[test]
+fn an_in_box_rename_costs_the_same_at_any_row_count() {
+    let mut counts = Vec::new();
+    for rows in [100, 1_000, 10_000] {
+        let build = |label: &str| {
+            let mut tree = N::column(Style::default(), |column| {
+                for i in 0..rows {
+                    column.fixed(
+                        20.0,
+                        N::row(Style::default(), |row| {
+                            row.hug(text(if i == rows / 2 { label } else { "row 500" }));
+                        }),
+                    );
+                }
+            });
+            tree.style.size.width = length(300.0);
+            tree.recount();
+            tree
+        };
+        let space = Size {
+            width: AvailableSpace::Definite(300.0),
+            height: AvailableSpace::MaxContent,
+        };
+        let mut live = build("row 500");
+        live.compute_root(space, &mut Count::default(), SEQUENTIAL);
+        let mut edits = Vec::new();
+        for label in ["row 501", "an edited row label"] {
+            let row = &mut live.children[rows / 2];
+            row.children[0].leaf = Some(Leaf::Text(label.into()));
+            let change = row.children[0].settle(false, true, Change::None);
+            let change = row.settle(false, false, change);
+            live.settle(false, false, change);
+            let stats = live.compute_root(space, &mut Count::default(), SEQUENTIAL);
+            edits.push((stats.calls, stats.misses));
+            let mut cold = build(label);
+            cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
+            assert_eq!(boxes(&live), boxes(&cold));
+            assert_eq!(overflow_geometry(&live), overflow_geometry(&cold));
+            assert_eq!(live.compute_root(space, &mut Count::default(), SEQUENTIAL).calls, 0);
+        }
+        counts.push(edits);
+    }
+    assert!(counts.windows(2).all(|w| w[0] == w[1]), "{counts:?}");
+    assert!(counts[0][0].0 <= 2 && counts[0][0].1 <= 1, "{counts:?}");
+    assert!(counts[0][1].0 <= 4 && counts[0][1].1 <= 2, "{counts:?}");
+}
+
+#[test]
+fn one_axis_clip_in_a_cold_layout() {
+    use taffy::Overflow;
+    for (clip, bottom) in [(Overflow::Clip, 90.0), (Overflow::Hidden, 20.0)] {
+        let build = |height| {
+            N::column(Style::default(), |column| {
+                column.fixed(
+                    20.0,
+                    N::column(
+                        Style {
+                            overflow: Point {
+                                x: clip,
+                                y: Overflow::Visible,
+                            },
+                            ..Style::default()
+                        },
+                        |inner| {
+                            inner.fixed(height, sized(250.0, 90.0));
+                        },
+                    ),
+                );
+            })
+        };
+        let mut tree = build(90.0);
+        exact(&mut tree, 100.0, 20.0);
+        assert_eq!(tree.children[0].layout().scrollable_overflow_rect.bottom, 90.0);
+        assert_eq!(tree.layout().scrollable_overflow_rect.bottom, bottom, "{clip:?}");
+        let inner = &mut tree.children[0];
+        inner.children[0].item = Item::of(Slot::Fixed(120.0));
+        let change = inner.children[0].settle(true, false, Change::None);
+        let change = inner.settle(false, false, change);
+        tree.settle(false, false, change);
+        let stats = tree.compute_root(
+            Size {
+                width: AvailableSpace::Definite(100.0),
+                height: AvailableSpace::Definite(20.0),
+            },
+            &mut Count::default(),
+            SEQUENTIAL,
+        );
+        let mut cold = build(120.0);
+        exact(&mut cold, 100.0, 20.0);
+        assert_eq!(boxes(&tree), boxes(&cold));
+        assert_eq!(overflow_geometry(&tree), overflow_geometry(&cold));
+        assert_eq!(stats.overflow_walk, u64::from(clip == Overflow::Clip));
+    }
+}
+
+fn escaping_rows(rows: usize, labels: &[usize; 2]) -> N {
+    let mut tree = N::column(Style::default(), |column| {
+        for i in 0..rows {
+            column.fixed(
+                20.0,
+                N::row(Style::default(), |row| {
+                    row.hug(text(&"w".repeat(labels.get(i).copied().unwrap_or(1))));
+                }),
+            );
+        }
+    });
+    tree.style.size.width = length(100.0);
+    tree.recount();
+    tree
+}
+
+fn edit_row(tree: &mut N, index: usize, label: String) -> Change {
+    let row = &mut tree.children[index];
+    row.children[0].leaf = Some(Leaf::Text(label));
+    let change = row.children[0].settle(false, true, Change::None);
+    let change = row.settle(false, false, change);
+    tree.settle(false, false, change)
+}
+
+#[test]
+fn a_shrinking_label_that_held_the_overflow_gives_the_next_one() {
+    let space = Size {
+        width: AvailableSpace::Definite(100.0),
+        height: AvailableSpace::MaxContent,
+    };
+    let mut all_counts = Vec::new();
+    for rows in [100, 1_000, 10_000] {
+        let mut labels = [36, 26];
+        let mut live = escaping_rows(rows, &labels);
+        live.compute_root(space, &mut Count::default(), SEQUENTIAL);
+        let mut counts = Vec::new();
+        for (index, len) in [(0, 6), (0, 26), (1, 6), (0, 6)] {
+            labels[index] = len;
+            edit_row(&mut live, index, "w".repeat(len));
+            let stats = live.compute_root(space, &mut Count::default(), SEQUENTIAL);
+            counts.push((stats.calls, stats.misses));
+            let mut cold = escaping_rows(rows, &labels);
+            cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
+            assert_eq!(
+                live.layout().scrollable_overflow_rect.right,
+                (7 * labels[0].max(labels[1])).max(100) as f32
+            );
+            assert_eq!(boxes(&live), boxes(&cold));
+            assert_eq!(overflow_geometry(&live), overflow_geometry(&cold));
+        }
+        all_counts.push(counts);
+    }
+    assert!(all_counts.windows(2).all(|w| w[0] == w[1]), "{all_counts:?}");
+}
+
+#[test]
+fn an_overflow_change_survives_the_next_cache_hit() {
+    let build = |labels, sibling| {
+        // Cross the stack memo threshold so a later sibling edit can reuse Final.
+        let mut children = vec![escaping_rows(3, &labels), text(sibling)];
+        children.extend((0..36).map(|_| sized(10.0, 10.0)));
+        let mut outer = flex_column(children);
+        outer.recount();
+        outer
+    };
+    let mut tree = build([36, 26], "end");
+    let space = Size {
+        width: AvailableSpace::Definite(100.0),
+        height: AvailableSpace::MaxContent,
+    };
+    tree.compute_root(space, &mut Count::default(), SEQUENTIAL);
+    let change = edit_row(&mut tree.children[0], 0, "w".repeat(6));
+    tree.settle(false, false, change);
+    tree.compute_root(space, &mut Count::default(), SEQUENTIAL);
+    let resized = Size {
+        width: AvailableSpace::Definite(120.0),
+        ..space
+    };
+    for sibling in ["end", "a taller sibling that wraps onto another line"] {
+        if sibling != "end" {
+            tree.children[1].leaf = Some(Leaf::Text(sibling.into()));
+            let change = tree.children[1].settle(false, true, Change::None);
+            tree.settle(false, false, change);
+        }
+        tree.compute_root(resized, &mut Count::default(), SEQUENTIAL);
+        let mut cold = build([6, 26], sibling);
+        cold.compute_root(resized, &mut Count::default(), SEQUENTIAL);
+        assert_eq!(boxes(&tree), boxes(&cold));
+        assert_eq!(overflow_geometry(&tree), overflow_geometry(&cold));
+    }
+}
+
+#[test]
+fn a_verified_child_whose_overflow_moved_does_not_rerun_its_parent() {
+    let mut counts = Vec::new();
+    for rows in [100, 1_000, 10_000] {
+        let build = |label: &str| {
+            let children = (0..rows)
+                .map(|i| {
+                    let mut row = N::row(Style::default(), |slots| {
+                        slots.hug(text(if i == rows / 2 { label } else { "row 500" }));
+                    });
+                    row.style.size.width = length(300.0);
+                    row.style.size.height = length(20.0);
+                    row
+                })
+                .collect();
+            flex_column(children)
+        };
+        let space = Size {
+            width: AvailableSpace::Definite(300.0),
+            height: AvailableSpace::MaxContent,
+        };
+        let mut tree = build("row 500");
+        tree.compute_root(space, &mut Count::default(), SEQUENTIAL);
+        assert!(!tree.children[rows / 2].is_boundary());
+        edit_row(&mut tree, rows / 2, "an edited row label".into());
+        let stats = tree.compute_root(space, &mut Count::default(), SEQUENTIAL);
+        counts.push((stats.calls, stats.misses, stats.placements));
+        let mut cold = build("an edited row label");
+        cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
+        assert_eq!(boxes(&tree), boxes(&cold));
+        assert_eq!(overflow_geometry(&tree), overflow_geometry(&cold));
+    }
+    assert!(counts.windows(2).all(|w| w[0] == w[1]), "{counts:?}");
+    assert_eq!(counts[0].2, 1, "only the edited row places its children");
+}
+
+#[test]
+fn an_escaping_label_in_a_hoisted_box_updates_its_containing_block() {
+    let build = |labels| {
+        let mut positioned = escaping_rows(3, &labels);
+        positioned.style.position = Position::Absolute;
+        let mut wrapper = flex_column(vec![positioned]);
+        wrapper.style.position = Position::Static;
+        let mut root = flex_column(vec![wrapper]);
+        root.style.position = Position::Relative;
+        root.style.size.width = length(100.0);
+        root.recount();
+        root
+    };
+    let space = Size {
+        width: AvailableSpace::Definite(100.0),
+        height: AvailableSpace::MaxContent,
+    };
+    let mut live = build([36, 26]);
+    live.compute_root(space, &mut Count::default(), SEQUENTIAL);
+    let before = live.layout().scrollable_overflow_rect.right;
+    let wrapper = &mut live.children[0];
+    let change = edit_row(&mut wrapper.children[0], 0, "w".repeat(6));
+    let change = wrapper.settle(false, false, change);
+    live.settle(false, false, change);
+    let stats = live.compute_root(space, &mut Count::default(), SEQUENTIAL);
+    let mut cold = build([6, 26]);
+    cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
+    assert!(before > cold.layout().scrollable_overflow_rect.right);
+    assert_eq!(overflow_geometry(&live), overflow_geometry(&cold));
+    assert_eq!(
+        stats.placements, 1,
+        "only the row with the edited label needs layout: {stats:?}"
+    );
+}
+
+#[derive(Clone, Copy)]
+struct PositionedColumn {
+    absolute: bool,
+    chars: usize,
+}
+
+fn positioned_tree(root_position: Position, relative: bool, columns: &[PositionedColumn; 2]) -> N {
+    let mut wrapper = flex_column(
+        columns
+            .iter()
+            .map(|d| {
+                let mut n = escaping_rows(2, &[d.chars, 1]);
+                n.style.position = if d.absolute {
+                    Position::Absolute
+                } else {
+                    Position::Static
+                };
+                n
+            })
+            .collect(),
+    );
+    wrapper.style.position = if relative { Position::Relative } else { Position::Static };
+    let mut root = flex_column(vec![wrapper]);
+    root.style.position = root_position;
+    root.style.size.width = length(100.0);
+    root.recount();
+    root
+}
+
+/// The owner comes from the description. All boxes here are visible, LTR,
+/// unpadded and in the same border/padding coordinate system.
+fn positioned_model(root: &N, root_position: Position, relative: bool, columns: &[PositionedColumn; 2]) {
+    fn add(rect: &mut Rect<f32>, node: &N, inner: Rect<f32>) {
+        let l = node.layout();
+        let right = l.size.width.max(inner.right);
+        let bottom = l.size.height.max(inner.bottom);
+        if right > 0.0 && bottom > 0.0 {
+            rect.left = rect.left.min(l.location.x + inner.left.min(0.0));
+            rect.top = rect.top.min(l.location.y + inner.top.min(0.0));
+            rect.right = rect.right.max(l.location.x + right);
+            rect.bottom = rect.bottom.max(l.location.y + bottom);
+        }
+    }
+    let wrapper = &root.children[0];
+    let mut root_rect = Rect::ZERO;
+    let mut wrapper_rect = Rect::ZERO;
+    for (d, col) in columns.iter().zip(&wrapper.children) {
+        let mut col_rect = Rect::ZERO;
+        for (row, chars) in col.children.iter().zip([d.chars, 1]) {
+            let leaf = &row.children[0];
+            let content = Rect {
+                right: chars as f32 * 7.0,
+                bottom: 20.0,
+                ..Rect::ZERO
+            };
+            assert_eq!(content, leaf.layout().scrollable_overflow_rect);
+            let mut row_rect = Rect::ZERO;
+            add(&mut row_rect, leaf, content);
+            assert_eq!(row_rect, row.layout().scrollable_overflow_rect);
+            add(&mut col_rect, row, row_rect);
+        }
+        assert_eq!(col_rect, col.layout().scrollable_overflow_rect);
+        if d.absolute && !relative && root_position == Position::Static {
+            // The viewport owns this column. The root element itself only
+            // includes boxes claimed by its own layout.
+            continue;
+        }
+        add(
+            if d.absolute && !relative {
+                &mut root_rect
+            } else {
+                &mut wrapper_rect
+            },
+            col,
+            col_rect,
+        );
+    }
+    assert_eq!(wrapper_rect, wrapper.layout().scrollable_overflow_rect);
+    add(&mut root_rect, wrapper, wrapper_rect);
+    assert_eq!(root_rect, root.layout().scrollable_overflow_rect);
+}
+
+#[test]
+fn positioned_overflow_follows_its_owner_after_reorders_and_edits() {
+    let space = Size {
+        width: AvailableSpace::Definite(100.0),
+        height: AvailableSpace::MaxContent,
+    };
+    for schedule in FOUR {
+        for seed in 1..=64 {
+            let mut rng = Rng(seed);
+            let mut relative = false;
+            let mut root_position = if seed % 2 == 0 {
+                Position::Static
+            } else {
+                Position::Relative
+            };
+            let mut columns = [
+                PositionedColumn {
+                    absolute: true,
+                    chars: 36,
+                },
+                PositionedColumn {
+                    absolute: true,
+                    chars: 26,
+                },
+            ];
+            let mut live = positioned_tree(root_position, relative, &columns);
+            live.compute_root(space, &mut Count::default(), schedule);
+            for _ in 0..24 {
+                let wrapper = &mut live.children[0];
+                let i = rng.below(2);
+                let step = rng.below(5);
+                let reach = match step {
+                    0 => {
+                        relative = !relative;
+                        wrapper.style.position = if relative { Position::Relative } else { Position::Static };
+                        wrapper.settle(true, false, Change::None)
+                    }
+                    1 => {
+                        columns[i].absolute = !columns[i].absolute;
+                        wrapper.children[i].style.position = if columns[i].absolute {
+                            Position::Absolute
+                        } else {
+                            Position::Static
+                        };
+                        let reach = wrapper.children[i].settle(true, false, Change::None);
+                        wrapper.settle(false, false, reach)
+                    }
+                    2 => {
+                        columns.swap(0, 1);
+                        wrapper.children.swap(0, 1);
+                        wrapper.settle(false, true, Change::None)
+                    }
+                    3 => {
+                        root_position = if root_position == Position::Static {
+                            Position::Relative
+                        } else {
+                            Position::Static
+                        };
+                        live.style.position = root_position;
+                        Change::None
+                    }
+                    _ => {
+                        columns[i].chars = rng.pick(&[6, 26, 36]);
+                        let reach = edit_row(&mut wrapper.children[i], 0, "w".repeat(columns[i].chars));
+                        wrapper.settle(false, false, reach)
+                    }
+                };
+                live.settle(step == 3, false, reach);
+                live.compute_root(space, &mut Count::default(), schedule);
+                let mut cold = positioned_tree(root_position, relative, &columns);
+                cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
+                positioned_model(&cold, root_position, relative, &columns);
+                assert_eq!(live.hoisted(), cold.hoisted(), "seed {seed}");
+                assert_eq!(boxes(&live), boxes(&cold), "seed {seed}");
+                assert_eq!(overflow_geometry(&live), overflow_geometry(&cold), "seed {seed}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_changed_static_position_replaces_the_hoisted_box() {
+    let build = |height| {
+        let mut badge = sized(10.0, 10.0);
+        badge.style.position = Position::Absolute;
+        let mut block = css_box(
+            Style {
+                display: Display::Block,
+                ..Style::default()
+            },
+            vec![sized(20.0, height), badge],
+        );
+        block.style.size.height = length(100.0);
+        let mut root = flex_column(vec![block]);
+        root.style.position = Position::Relative;
+        root.recount();
+        root
+    };
+    let space = Size {
+        width: AvailableSpace::Definite(100.0),
+        height: AvailableSpace::MaxContent,
+    };
+    let mut live = build(20.0);
+    live.compute_root(space, &mut Count::default(), SEQUENTIAL);
+    let old = live.children[0].children[1].layout().location;
+    let block = &mut live.children[0];
+    block.children[0].style.size.height = length(35.0);
+    let change = block.children[0].settle(true, false, Change::None);
+    let change = block.settle(false, false, change);
+    live.settle(false, false, change);
+    live.compute_root(space, &mut Count::default(), SEQUENTIAL);
+    let mut cold = build(35.0);
+    cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
+    assert_ne!(old, cold.children[0].children[1].layout().location);
+    assert_eq!(boxes(&live), boxes(&cold));
+    assert_eq!(overflow_geometry(&live), overflow_geometry(&cold));
+}
+
 fn close(a: &[f32], b: &[f32]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.01)
 }
@@ -1311,6 +1781,41 @@ fn a_panic_in_a_measure_leaves_the_next_pass_whole() {
     }
 }
 
+#[test]
+fn a_panic_part_way_through_the_overflow_walk_leaves_the_next_pass_whole() {
+    let _one = PANICKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let build = |width| {
+        let mut tree = N::column(Style::default(), |col| {
+            col.fixed(60.0, escaping_rows(3, &[width, 26]));
+            col.fixed(20.0, N::new(Style::default(), Some(Leaf::Panic)));
+        });
+        tree.style.size.width = length(100.0);
+        tree.recount();
+        tree
+    };
+    let space = Size {
+        width: AvailableSpace::Definite(100.0),
+        height: AvailableSpace::MaxContent,
+    };
+    let mut live = build(36);
+    live.compute_root(space, &mut Count::default(), SEQUENTIAL);
+    let first = edit_row(&mut live.children[0], 0, "w".repeat(6));
+    let second = live.children[1].settle(false, true, Change::None);
+    live.settle(false, false, first.max(second));
+    PANIC.store(true, Ordering::Relaxed);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        live.compute_root(space, &mut Count::default(), SEQUENTIAL)
+    }));
+    PANIC.store(false, Ordering::Relaxed);
+    assert!(result.is_err());
+    assert_eq!(live.children[0].layout().scrollable_overflow_rect.right, 182.0);
+    live.compute_root(space, &mut Count::default(), SEQUENTIAL);
+    let mut cold = build(6);
+    cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
+    assert_eq!(boxes(&live), boxes(&cold));
+    assert_eq!(overflow_geometry(&live), overflow_geometry(&cold));
+}
+
 /// `n` and its subtree as CSS flex boxes instead of typed lines.
 fn as_css(n: &mut N) {
     if let Some(t) = n.typed.take() {
@@ -1367,6 +1872,7 @@ fn panic_part_way(css: bool) {
     cold.recount();
     lay_out(&mut cold, AvailableSpace::Definite(200.0), AvailableSpace::MaxContent);
     assert_eq!(boxes(&live), boxes(&cold), "css {css}");
+    assert_eq!(overflow_geometry(&live), overflow_geometry(&cold), "css {css}");
 }
 
 fn boxes(n: &N) -> Vec<[f32; 4]> {
@@ -1437,6 +1943,7 @@ fn layout_allocates_nothing_steady_and_a_constant_on_change() {
 /// A typed tree both sides are built from.
 #[derive(Clone, Debug)]
 struct Desc {
+    overflow: Point<taffy::Overflow>,
     kind: Option<Kind>,
     reverse: bool,
     rtl: bool,
@@ -1651,6 +2158,10 @@ fn leaf(r: &mut Rng, item: Item) -> Desc {
         _ => (Some(words(r)), None),
     };
     Desc {
+        overflow: Point {
+            x: taffy::Overflow::Visible,
+            y: taffy::Overflow::Visible,
+        },
         kind: None,
         reverse: false,
         rtl: false,
@@ -1790,6 +2301,7 @@ fn restyle(r: &mut Rng, d: &mut Desc) {
 fn style_of(d: &Desc) -> Style {
     let p = LengthPercentage::length(d.padding);
     Style {
+        overflow: d.overflow,
         size: match d.size {
             Some((w, h)) => Size {
                 width: length(w),
@@ -2505,6 +3017,80 @@ fn engine_boxes(n: &N) -> Vec<[f32; 4]> {
     out
 }
 
+/// CSS Overflow 3, using only the fixture's intrinsic content and cold boxes.
+fn model_overflow(n: &N, d: &Desc) -> Result<Rect<f32>, String> {
+    use taffy::Overflow::{Clip, Visible};
+    let mut rect = Rect::ZERO;
+    if d.hidden {
+        return Ok(rect);
+    }
+    let layout = n.layout();
+    if n.children.is_empty() {
+        if let Some(s) = d.text.as_deref() {
+            let width = AvailableSpace::Definite(layout.size.width);
+            let size = if d.tall {
+                tall_size(
+                    s,
+                    Size::NONE,
+                    Size {
+                        width,
+                        height: AvailableSpace::Definite(layout.size.height),
+                    },
+                )
+            } else {
+                text_size(s, width)
+            };
+            rect.right = size.width;
+            rect.bottom = size.height;
+        }
+    } else {
+        for (child, desc) in n.children.iter().zip(&d.children) {
+            if desc.hidden {
+                continue;
+            }
+            let inner = model_overflow(child, desc)?;
+            let l = child.layout();
+            let passes = matches!(desc.overflow.x, Visible | Clip) && matches!(desc.overflow.y, Visible | Clip);
+            let pass_x = passes && desc.overflow.x == Visible;
+            let pass_y = passes && desc.overflow.y == Visible;
+            let width = if pass_x {
+                l.size.width.max(inner.right)
+            } else {
+                l.size.width
+            };
+            let height = if pass_y {
+                l.size.height.max(inner.bottom)
+            } else {
+                l.size.height
+            };
+            if width <= 0.0 || height <= 0.0 {
+                continue;
+            }
+            let right = l.location.x + width;
+            let bottom = l.location.y + height;
+            let scroll = !matches!(d.overflow.x, Visible | Clip) || !matches!(d.overflow.y, Visible | Clip);
+            if scroll && (right <= 0.0 || bottom <= 0.0) {
+                continue;
+            }
+            rect.left = rect
+                .left
+                .min(l.location.x + if pass_x { inner.left.min(0.0) } else { 0.0 });
+            rect.top = rect
+                .top
+                .min(l.location.y + if pass_y { inner.top.min(0.0) } else { 0.0 });
+            rect.right = rect.right.max(right);
+            rect.bottom = rect.bottom.max(bottom);
+        }
+    }
+    if rect != layout.scrollable_overflow_rect {
+        return Err(format!(
+            "overflow model {rect:?}, cold {:?}, box {:?}, desc {d:?}",
+            layout.scrollable_overflow_rect, layout.size
+        ));
+    }
+    Ok(rect)
+}
+
 fn differ(a: &[[f32; 4]], b: &[[f32; 4]]) -> Option<usize> {
     if a.len() != b.len() {
         return Some(usize::MAX);
@@ -2771,6 +3357,14 @@ fn run_with(seed: u64, schedule: Schedule, steps: usize, broken: bool, extended:
         let mut cold = build(desc);
         cold.recount();
         cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
+        if overflow_geometry(ours) != overflow_geometry(&cold) {
+            return Some(format!("seed {seed} {what}: scrollable overflow differs from cold"));
+        }
+        if !has_css(desc)
+            && let Err(error) = model_overflow(&cold, desc)
+        {
+            return Some(format!("seed {seed} {what}: {error}"));
+        }
         if let Some(i) = differ(&live, &engine_boxes(&cold)) {
             let path = node_paths(ours).get(i).cloned().unwrap_or_default();
             return Some(format!(
@@ -2837,7 +3431,7 @@ fn run_with(seed: u64, schedule: Schedule, steps: usize, broken: bool, extended:
         .filter(|p| p.len() >= 2 && desc_at(&mut desc, p).text.is_some())
         .collect();
     for step in 0..steps {
-        let what = match r.below(if extended { 9 } else { 8 }) {
+        let what = match r.below(if extended { 12 } else { 8 }) {
             0 => {
                 space = self::space(&mut r);
                 format!("step {step} (space {space:?})")
@@ -2884,6 +3478,54 @@ fn run_with(seed: u64, schedule: Schedule, steps: usize, broken: bool, extended:
                     change(&mut ours, p, &desc, true);
                 }
                 format!("step {step} (label at {path:?} and parent invalidation)")
+            }
+            kind @ (9 | 10) if !labels.is_empty() => {
+                // Shrink the furthest-reaching label, including ties.
+                let grow = kind == 9;
+                let path = if grow {
+                    labels[r.below(labels.len())]
+                } else {
+                    labels
+                        .iter()
+                        .copied()
+                        .max_by(|a, b| {
+                            let edge = |path: &[usize]| {
+                                let n = path.iter().fold(&ours, |n, &i| &n.children[i]);
+                                let d = path.iter().fold(&desc, |d, &i| &d.children[i]);
+                                let l = n.layout();
+                                let text = d.text.as_deref().unwrap_or_default();
+                                let size = if d.tall {
+                                    tall_size(
+                                        text,
+                                        Size::NONE,
+                                        Size {
+                                            width: AvailableSpace::Definite(l.size.width),
+                                            height: AvailableSpace::Definite(l.size.height),
+                                        },
+                                    )
+                                } else {
+                                    text_size(text, AvailableSpace::Definite(l.size.width))
+                                };
+                                l.location.x + l.size.width.max(size.width)
+                            };
+                            edge(a).total_cmp(&edge(b))
+                        })
+                        .expect("at least one label")
+                };
+                desc_at(&mut desc, path).text = Some(if grow { "w".repeat(90) } else { "i".into() });
+                change(&mut ours, path, &desc, false);
+                format!("step {step} (escaping label at {path:?}, grow={grow})")
+            }
+            11 => {
+                use taffy::Overflow::{Clip, Hidden, Visible};
+                let path = &boxes[r.below(boxes.len())];
+                let choices = [Visible, Clip, Hidden];
+                desc_at(&mut desc, path).overflow = Point {
+                    x: r.pick(&choices),
+                    y: r.pick(&choices),
+                };
+                change(&mut ours, path, &desc, true);
+                format!("step {step} (clip at {path:?})")
             }
             _ if !leaves.is_empty() => {
                 let path = leaves[r.below(leaves.len())].clone();

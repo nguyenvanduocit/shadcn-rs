@@ -106,8 +106,8 @@ def scan() -> tuple[dict[str, list[str]], int, int]:
     once = tests = 0
     for path in sorted((ROOT / "crates").rglob("*.rs")):
         rel = str(path.relative_to(ROOT))
-        if "/target/" in rel:
-            continue
+        if "/target/" in rel or path.name.startswith(("qa_", "poc_", "repro_")):
+            continue  # reviewers' temporary check files (deleted after a review) do not count
         for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
             if TEST_ATTR.match(line):
                 tests += 1

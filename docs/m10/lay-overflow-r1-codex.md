@@ -90,3 +90,9 @@ thread 'static_rows_with_absolute_icons' (14719249) panicked at crates/gui/tests
 (rows, calls, misses, placements) [(100, 102, 1, 0), (1000, 1002, 1, 0), (10000, 10002, 1, 0)]
 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
 ```
+
+## r2 verify
+
+**FIXED · PASS.** At 100, 1,000 and 10,000 static rows, the original check measured exactly one layout call, one miss and zero placements at each size, plain and with `GUI_COLD_CHECK=1`. Every box and scrollable overflow rect matched a fresh tree. The temporary QA file was deleted after both runs.
+
+The permanent tests passed in both modes for absolute and fixed icons. Widening the edited icon from 8 to 24 px put its left edge at 276 px in a 300 px viewport and 376 px in a 400 px viewport. Every layout and the root’s hoisted list matched cold. The positioned generator also passed in both modes across 64 seeds, 24 edits per seed and four schedules, including switches between static and relative roots.

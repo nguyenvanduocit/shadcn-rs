@@ -47,7 +47,6 @@ use taffy::{
 };
 
 use super::cache::{Bound, Passes};
-use super::grid::overflow_contribution;
 use super::{Measure, Node, NodeStyle, View};
 use crate::convert::usize_to_f32;
 
@@ -1329,6 +1328,15 @@ fn line<S: NodeStyle, L: Measure>(
         _ => line_sum(x, cells, gaps),
     };
     let outer_main = outer(om, inner_main, pbm, min_m, max_m);
+    // A size probe has no children to place. Once the main extent is
+    // settled, an exact cross extent leaves no answer to read from them.
+    // In particular, measuring the auto height of a positioned column of
+    // fixed rows must not make their parents depend on a redundant probe.
+    if q == Q::Both
+        && let Limit::Exact(v) = cross
+    {
+        return done(outer_main, outer(oc, v, pbc, min_c, max_c));
+    }
     if x && q == Q::Width {
         return Size {
             width: outer_main,
@@ -1854,16 +1862,19 @@ fn finish<S: NodeStyle, L: Measure>(
         if first.is_none() && c.in_line() && !c.is_spacer() {
             first = c.baseline.map(|b| b + c.pos.y);
         }
-        overflow = overflow.union(overflow_contribution(
-            Point {
-                x: c.pos.x - f.border.left,
-                y: c.pos.y - f.border.top,
+        overflow = overflow.union(view.node.record_overflow(
+            i,
+            super::overflow::Frame {
+                origin: Point {
+                    x: c.pos.x - f.border.left,
+                    y: c.pos.y - f.border.top,
+                },
+                size: c.size,
+                overflow: c.overflow,
+                contain: c.contain,
+                scroll: f.scroll,
             },
-            c.size,
             c.out_overflow,
-            c.overflow,
-            c.contain,
-            f.scroll,
         ));
         if !c.oof.is_empty() {
             c.oof.translate(c.pos);

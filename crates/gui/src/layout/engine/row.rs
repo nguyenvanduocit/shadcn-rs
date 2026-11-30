@@ -34,7 +34,7 @@ use taffy::{
     ResolveOrZero, RunMode, Size, SizingMode,
 };
 
-use super::grid::{alignment_fallback, child_first_baseline, overflow_contribution, rect_add, size_sub};
+use super::grid::{alignment_fallback, child_first_baseline, rect_add, size_sub};
 use super::{Measure, NodeStyle, View};
 use crate::convert::usize_to_f32;
 
@@ -1514,22 +1514,29 @@ fn preliminary<S: NodeStyle, L: Measure>(
                 y: location.y - c.border.top,
             }
         };
-        overflow_rect = overflow_rect.union(overflow_contribution(
-            contribution_location,
-            size,
+        overflow_rect = overflow_rect.union(view.node.record_overflow(
+            item.child,
+            super::overflow::Frame {
+                origin: contribution_location,
+                size,
+                overflow: item.overflow,
+                contain: item.contain,
+                scroll: c.is_scroll_container,
+            },
             out.scrollable_overflow_rect,
-            item.overflow,
-            item.contain,
-            c.is_scroll_container,
         ));
     }
     if c.is_scroll_container {
-        overflow_rect.right += if c.rtl {
-            c.content_box_inset.left - c.border.left - c.scrollbar_gutter.x
-        } else {
-            c.content_box_inset.right - c.border.right - c.scrollbar_gutter.x
+        view.node.overflow_union.padding = Size {
+            width: if c.rtl {
+                c.content_box_inset.left - c.border.left - c.scrollbar_gutter.x
+            } else {
+                c.content_box_inset.right - c.border.right - c.scrollbar_gutter.x
+            },
+            height: c.content_box_inset.bottom - c.border.bottom - c.scrollbar_gutter.y,
         };
-        overflow_rect.bottom += c.content_box_inset.bottom - c.border.bottom - c.scrollbar_gutter.y;
+        overflow_rect.right += view.node.overflow_union.padding.width;
+        overflow_rect.bottom += view.node.overflow_union.padding.height;
     }
 
     // The out-of-flow boxes inside the items, in document order.

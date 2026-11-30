@@ -105,7 +105,6 @@ struct Final {
     /// The item's cache serial once it answered: it is still placed for it.
     serial: u32,
     size: Size<f32>,
-    overflow: Rect<f32>,
     first_baseline: Option<f32>,
 }
 
@@ -259,54 +258,6 @@ fn child_first_baseline(first: Option<f32>, height: f32, overflow_y: Overflow) -
         Some(first.unwrap_or(height).min(height).max(0.0))
     } else {
         first
-    }
-}
-
-/// Taffy's `compute_scrollable_overflow_contribution`.
-fn overflow_contribution(
-    location: Point<f32>,
-    size: Size<f32>,
-    rect: Rect<f32>,
-    overflow: Point<Overflow>,
-    contain: Contain,
-    parent_is_scroll_container: bool,
-) -> Rect<f32> {
-    let is_scroll_container = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
-    let contained = contain.contains_scrollable_overflow();
-    let propagates = Point {
-        x: !is_scroll_container && !contained && overflow.x == Overflow::Visible,
-        y: !is_scroll_container && !contained && overflow.y == Overflow::Visible,
-    };
-    let end = Size {
-        width: if propagates.x {
-            size.width.max(rect.right)
-        } else {
-            size.width
-        },
-        height: if propagates.y {
-            size.height.max(rect.bottom)
-        } else {
-            size.height
-        },
-    };
-    if end.width <= 0.0 || end.height <= 0.0 {
-        return Rect::ZERO;
-    }
-    let start = Point {
-        x: if propagates.x { 0.0_f32.min(rect.left) } else { 0.0 },
-        y: if propagates.y { 0.0_f32.min(rect.top) } else { 0.0 },
-    };
-    let contribution = Rect {
-        left: location.x + start.x,
-        right: location.x + end.width,
-        top: location.y + start.y,
-        bottom: location.y + end.height,
-    };
-    let unreachable = contribution.right <= 0.0 || contribution.bottom <= 0.0;
-    if parent_is_scroll_container && unreachable {
-        Rect::ZERO
-    } else {
-        contribution
     }
 }
 
@@ -1095,7 +1046,12 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: Layo
                     child.placed_in = run;
                     child.in_flow = false;
                 }
-                (last.size, last.overflow, last.first_baseline, OofCandidates::NONE)
+                let rect = view
+                    .node
+                    .children
+                    .get(i)
+                    .map_or(Rect::ZERO, |child| child.layout.scrollable_overflow_rect);
+                (last.size, rect, last.first_baseline, OofCandidates::NONE)
             }
             None => {
                 let mut out = view.child_layout(taffy::NodeId::new(u64::try_from(i).unwrap_or(u64::MAX)), input, None);
@@ -1105,7 +1061,6 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: Layo
                     input,
                     serial,
                     size: out.size,
-                    overflow: out.scrollable_overflow_rect,
                     first_baseline: out.baselines.first,
                 });
                 (out.size, out.scrollable_overflow_rect, out.baselines.first, oof)
@@ -1155,18 +1110,25 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: Layo
             x: location.x - c.border.left,
             y: location.y - c.border.top,
         };
-        overflow_rect = overflow_rect.union(overflow_contribution(
-            at,
-            size,
+        overflow_rect = overflow_rect.union(view.node.record_overflow(
+            i,
+            super::overflow::Frame {
+                origin: at,
+                size,
+                overflow: item.overflow,
+                contain: item.contain,
+                scroll: c.is_scroll_container,
+            },
             scrollable,
-            item.overflow,
-            item.contain,
-            c.is_scroll_container,
         ));
     }
     if c.is_scroll_container {
-        overflow_rect.right += c.content_box_inset.right - c.border.right - c.scrollbar_gutter.x;
-        overflow_rect.bottom += c.content_box_inset.bottom - c.border.bottom - c.scrollbar_gutter.y;
+        view.node.overflow_union.padding = Size {
+            width: c.content_box_inset.right - c.border.right - c.scrollbar_gutter.x,
+            height: c.content_box_inset.bottom - c.border.bottom - c.scrollbar_gutter.y,
+        };
+        overflow_rect.right += view.node.overflow_union.padding.width;
+        overflow_rect.bottom += view.node.overflow_union.padding.height;
     }
     let inset = rect_add(
         c.border,
