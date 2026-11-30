@@ -330,6 +330,7 @@ pub fn render() -> Render {
                             input_group(
                                 input_group_textarea(&f[28])
                                     .placeholder("Autoresize textarea...")
+                                    .padding_x(12.0)
                                     .padding_y(10.0),
                             )
                             .addon(

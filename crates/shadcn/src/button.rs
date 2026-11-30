@@ -1,6 +1,7 @@
 //! Button (`ui/button`): a pressable control in six variants and eight sizes.
 
 use gui::prelude::*;
+use gui::style::BackgroundClip;
 use gui::{Div, Element, div};
 
 use crate::design::{DesignHandle, HoverOn, Size, use_design};
@@ -51,7 +52,7 @@ pub fn button(variant: ButtonVariant, size: ButtonSize) -> Button {
         .nowrap(true)
         .flex_shrink(0.0)
         .border(1.0)
-        .background_clip_padding(true)
+        .background_clip(BackgroundClip::PaddingBox)
         .focusable()
         .dim_disabled(i, 0.5);
     Button {

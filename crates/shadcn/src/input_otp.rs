@@ -239,9 +239,8 @@ pub(crate) fn fake_caret(t: &Colors, active: impl Fn() -> bool + 'static) -> Div
 /// The mark between two groups.
 #[must_use]
 pub fn input_otp_separator() -> Div {
-    // No `size-*` on it in shadcn: lucide's own 24px.
     div()
         .named("input-otp-separator")
         .display(Display::Flex)
-        .child(icon(Icon::Minus).size(24.0))
+        .child(icon(Icon::Minus).size(crate::design::use_design().otp().separator_glyph))
 }

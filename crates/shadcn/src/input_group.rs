@@ -471,11 +471,14 @@ pub fn input_group_button(variant: ButtonVariant, size: InputGroupButtonSize) ->
             .gap(xs.gap)
             .padding_x(xs.padding_x)
             .radius(th.corner(xs.corner)),
-        InputGroupButtonSize::Sm => b
-            .height(sm.height)
-            .padding_x(sm.padding_x)
-            .gap(sm.gap)
-            .radius(th.corner(sm.corner)),
+        InputGroupButtonSize::Sm => match sm {
+            Some(sm) => b
+                .height(sm.height)
+                .padding_x(sm.padding_x)
+                .gap(sm.gap)
+                .radius(th.corner(sm.corner)),
+            None => b,
+        },
         InputGroupButtonSize::IconXs => b.size(xs.height).radius(th.corner(xs.corner)).padding(0.0),
         InputGroupButtonSize::IconSm => b.size(32.0).padding(0.0),
     }

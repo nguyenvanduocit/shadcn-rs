@@ -600,9 +600,11 @@ pub fn calendar_year_select() -> Element {
 }
 
 /// A select whose own text is hidden under `shown` in the header's size: the
-/// Vue calendar's month and year templates. Right to left, `shown` sits at
-/// the right and the chevron at the left (the Persian demo's
-/// `**:data-[slot=native-select-icon]:left-3.5`).
+/// Vue calendar's month and year templates. Their `text-xs h-8 pr-6 pl-2
+/// text-transparent` leaves the styled box inset within the focusable field.
+/// The chevron (`right-1`) sits inside the field's end padding.
+/// Right to left, `shown` sits at the right and the chevron at the left (the
+/// Persian demo's `**:data-[slot=native-select-icon]:left-3.5`).
 fn heading_select(
     rtl: bool,
     shown: &str,
@@ -613,6 +615,7 @@ fn heading_select(
 ) -> Div {
     div()
         .position(Position::Relative)
+        .height(32.0)
         .child(
             div()
                 .position(Position::Absolute)
@@ -632,13 +635,10 @@ fn heading_select(
                 .on_change(on_change)
                 .focus(focus)
                 .class(move |field, chevron| {
-                    let field = field
-                        .text_size(12.0)
-                        .line_height(16.0)
-                        .height(32.0)
-                        .padding_right(24.0)
+                    let field = div()
                         .padding_left(8.0)
-                        .text_color(gui::Color::TRANSPARENT);
+                        .padding_right(24.0)
+                        .child(field.text_color(gui::Color::TRANSPARENT));
                     let chevron = if rtl {
                         chevron.right(Length::Auto).left(14.0)
                     } else {

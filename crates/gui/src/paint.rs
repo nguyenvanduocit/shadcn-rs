@@ -34,7 +34,7 @@ use crate::layout::{Changed, Content, Frame, FrameNode, Look, ReadAt, Since, inp
 use crate::scene::{
     Chunk, ChunkId, Clip, ClipNode, Display, EffectNode, GroupTransform, Item, Properties, Scene, State, TransformNode,
 };
-use crate::style::{Corners, Edges, ResolvedText};
+use crate::style::{BackgroundClip, Corners, Edges, ResolvedText};
 use crate::text::{Paragraph, Target, TextSystem, physical, physical_pos};
 
 /// Paint's reader of laid-out geometry ([`crate::layout::Sight`]).
@@ -2536,14 +2536,14 @@ fn record_box(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSystem) 
     // Where the whole background shows, its colour and its image alike: the
     // border box, or inside the border along its inner corners
     // (`bg-clip-padding`).
-    let clip = if decoration.background_clip_padding {
+    let clip = if decoration.background_clip == BackgroundClip::PaddingBox {
         border_inner(b, radius, *border).unwrap_or((b, radius))
     } else {
         (b, radius)
     };
     // A background clipped to the text is painted with the text.
     if let Some(bg) = background.filter(|c| !c.is_transparent())
-        && effects::text_background(node).is_none()
+        && decoration.background_clip != BackgroundClip::Text
     {
         fill(target, clip.0, clip.1, k, bg);
     }
@@ -2750,8 +2750,8 @@ fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSyst
         } => {
             let area = &node.content_box(SIGHT);
             let p = Paragraph { content, runs, boxes };
-            if let Some(img) = effects::text_background(node) {
-                effects::record_text_through(target, node, img, text, p, t, text_width(t, area));
+            if node.look.decoration.background_clip == BackgroundClip::Text {
+                effects::record_text_through(target, node, text, p, t, text_width(t, area));
             } else {
                 text.draw(target, p, t, text_width(t, area), (area.x, area.y), 1.0);
             }

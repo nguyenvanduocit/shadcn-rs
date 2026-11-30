@@ -75,4 +75,42 @@ test("a run that left demos unjudged, missed a row, or was not light and default
   refused(ratchet({ txt: summary(88, 3).replace("--color=48", "--color=96") }), "a looser tolerance")
 })
 
+test("a run that did not complete is refused", () => {
+  // Review N1: a demo listed but never shot.
+  refused(ratchet({ run: { ...RUN, shot: 2 } }), "a demo not shot")
+  refused(ratchet({ run: { ...RUN, demos: 4, shot: 4 } }), "run.json lists more demos than were judged")
+})
+
+test("a baseline row with an empty score is refused", () => {
+  // Review N2: `Number("")` read an empty cell as 0 and raised it.
+  const dir = join(root, "empty-cell")
+  mkdirSync(dir, { recursive: true })
+  const files = ["verdict.json", "verdict.txt", "vega.tsv", "floor.tsv"].map(f => join(dir, f))
+  const empty = BASELINE.replace("card\tC.vue\t10.0", "card\tC.vue\t")
+  writeFileSync(files[0], JSON.stringify(FULL))
+  writeFileSync(files[1], summary(88, 3))
+  writeFileSync(files[2], empty)
+  writeFileSync(files[3], FLOOR)
+  writeFileSync(join(dir, "run.json"), JSON.stringify(RUN))
+  const p = spawnSync(process.execPath, [script, ...files], { encoding: "utf8" })
+  assert.notEqual(p.status, 0, "an empty cell must be refused")
+  assert.equal(readFileSync(files[2], "utf8"), empty, "the baseline must be untouched")
+})
+
+test("the log names the floor written, kept when the run scores below it", () => {
+  // Review N3: it printed the run's score as the floor even when the floor was kept.
+  const dir = join(root, "kept-floor")
+  mkdirSync(dir, { recursive: true })
+  const files = ["verdict.json", "verdict.txt", "vega.tsv", "floor.tsv"].map(f => join(dir, f))
+  writeFileSync(files[0], JSON.stringify(FULL))
+  writeFileSync(files[1], summary(40, 3))
+  writeFileSync(files[2], BASELINE)
+  writeFileSync(files[3], FLOOR)
+  writeFileSync(join(dir, "run.json"), JSON.stringify(RUN))
+  const p = spawnSync(process.execPath, [script, ...files], { encoding: "utf8" })
+  assert.equal(p.status, 0, p.stderr)
+  assert.match(p.stdout, /score 40, floor 64$/m)
+  assert.equal(readFileSync(files[3], "utf8"), FLOOR)
+})
+
 test.after(() => rmSync(root, { recursive: true, force: true }))

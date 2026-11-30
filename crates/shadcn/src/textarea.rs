@@ -7,6 +7,7 @@
 use gui::prelude::*;
 use gui::{Color, Properties, Style, Styled};
 
+use crate::design::use_design;
 use crate::input::Input;
 use crate::theme::theme;
 
@@ -29,8 +30,8 @@ pub fn textarea() -> Input {
         } else {
             Color::TRANSPARENT
         })
-        .padding_x(12.0)
-        .padding_y(8.0)
+        .padding_x(use_design().field().multiline_padding[0])
+        .padding_y(use_design().field().multiline_padding[1])
         // `text-base md:text-sm`: a desktop window is taken to be past `md`.
         .text_size(14.0)
         .line_height(20.0)

@@ -16,6 +16,8 @@ pub struct Parts {
     /// Calendar padding.
     pub calendar: f32,
     pub card: CardParts,
+    /// A label that is a card around a field (`cn-field-label` holding a `field`).
+    pub choice_card: ChoiceCardParts,
     pub chart_tooltip: Corner,
     /// Checkbox and radio.
     pub check: CheckParts,
@@ -26,6 +28,8 @@ pub struct Parts {
     pub dialog: DialogParts,
     pub drawer: DrawerParts,
     pub empty: EmptyParts,
+    /// Between a field content's title and description (`cn-field-content`'s `gap-*`).
+    pub field_content: f32,
     pub hover_card: OverlayParts,
     pub input_group: InputGroupParts,
     /// The `Item` component.
@@ -110,10 +114,20 @@ pub enum Footer {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CardParts {
     pub corner: Corner,
+    /// The text the card sets for what it holds (`cn-card`'s `text-sm`), or none: it inherits.
+    pub body: Option<TextRole>,
     pub title: TextRole,
     /// Between the header's title and description (`cn-card-header`'s `gap-*`).
     pub header_gap: f32,
     pub footer: Footer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChoiceCardParts {
+    /// Around the field inside (`*:data-[slot=field]:p-*`).
+    pub padding: f32,
+    /// The border while its choice is checked (`has-data-checked:border-*`).
+    pub checked_border: Tone,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -123,6 +137,18 @@ pub struct CheckParts {
     pub corner: Corner,
     /// Unchecked boxes are filled, not outlined.
     pub filled: bool,
+    /// A checked radio's look.
+    pub radio_checked: RadioChecked,
+}
+
+/// How a checked radio shows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RadioChecked {
+    /// The ring stays; a `primary` dot of this diameter sits inside (lucide's circle at `size-2`).
+    Dot(f32),
+    /// The whole radio fills with `primary` and a `primary-foreground` dot of this diameter sits inside
+    /// (`data-checked:bg-primary`, the indicator icon `bg-primary-foreground size-2`).
+    Filled(f32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -194,8 +220,9 @@ pub struct ControlBox {
 pub struct InputGroupParts {
     /// `size="xs"`; `icon-xs` is a square of its height, with its corner.
     pub button_xs: ControlBox,
-    /// `size="sm"`.
-    pub button_sm: ControlBox,
+    /// `size="sm"`; `None` keeps the button's own default size (its height,
+    /// padding and corner), so a change to the button moves it too.
+    pub button_sm: Option<ControlBox>,
     /// A block addon's inline padding (`cn-input-group-addon-align-block-*`'s `px-*`).
     pub block_x: f32,
     /// A block addon's padding away from the control, and toward it past a border (`pb-*`/`pt-*`, `[.border-t]:pt-*`).
@@ -265,6 +292,8 @@ pub enum OtpSlots {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OtpParts {
     pub slots: OtpSlots,
+    /// The separator's icon (`cn-input-otp-separator`'s svg `size-*`; lucide's own 24 when it has none).
+    pub separator_glyph: f32,
 }
 
 /// The select trigger's horizontal padding.
@@ -278,6 +307,25 @@ pub enum SelectPadding {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SelectParts {
     pub trigger_x: SelectPadding,
+    /// The trigger's end padding, before its chevron (`cn-select-trigger`'s `pr-*`).
+    pub trigger_end: f32,
+    /// The native select's end padding, which leaves room for its chevron (`cn-native-select`'s `pr-*`).
+    pub native_end: f32,
+    /// The native select's chevron, from the end edge (`cn-native-select-icon`'s `right-*`).
+    pub native_icon_end: f32,
+    /// The native select's chevron opacity (`opacity-50` in some styles, none in others).
+    pub native_icon_opacity: f32,
+}
+
+impl SelectParts {
+    /// The trigger's start padding: `field_x` when it is the field's.
+    #[must_use]
+    pub fn trigger_start(self, field_x: f32) -> f32 {
+        match self.trigger_x {
+            SelectPadding::AsField => field_x,
+            SelectPadding::Px(px) => px,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -161,7 +161,6 @@ impl Shimmer {
                 Calc::fraction(1.0),
             ],
             position: [Calc::default(), Calc::default()],
-            clip: BackgroundClip::Text,
         }
     }
 }
@@ -170,7 +169,9 @@ impl Shimmer {
 pub trait ShimmerExt: Styled {
     #[must_use]
     fn shimmer(self, shimmer: Shimmer) -> Self {
-        self.background_image(shimmer.image()).animation(shimmer.sweep())
+        self.background_image(shimmer.image())
+            .background_clip(BackgroundClip::Text)
+            .animation(shimmer.sweep())
     }
 }
 

@@ -497,11 +497,16 @@ pub struct LinearGradient {
     pub stops: Stops,
 }
 
-/// Where a background image shows.
+/// Where a node's whole background shows, its colour and its image alike
+/// (CSS `background-clip`): one value per node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum BackgroundClip {
     #[default]
     BorderBox,
+    /// Inside the border, along its inner corners (`bg-clip-padding`): a
+    /// transparent border shows what lies behind, so a filled control's ink
+    /// is its border's width smaller on each side than its box.
+    PaddingBox,
     /// Only through the node's own text, which then paints no colour of its
     /// own (`bg-clip-text text-transparent`, `-webkit-text-fill-color: transparent`).
     Text,
@@ -516,18 +521,16 @@ pub struct BackgroundImage {
     /// The tile's offset (`background-position`); as in CSS, the percentage is
     /// of the room left, padding box less tile.
     pub position: [Calc; 2],
-    pub clip: BackgroundClip,
 }
 
 impl From<LinearGradient> for BackgroundImage {
     /// `gradient` over the whole box (`background-size: 100% 100%`), at its
-    /// top-left, through the border box.
+    /// top-left.
     fn from(gradient: LinearGradient) -> Self {
         Self {
             gradient,
             size: [Calc::fraction(1.0); 2],
             position: [Calc::default(); 2],
-            clip: BackgroundClip::BorderBox,
         }
     }
 }

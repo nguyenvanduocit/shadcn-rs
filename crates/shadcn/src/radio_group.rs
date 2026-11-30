@@ -12,6 +12,7 @@ use gui::{Bind, Color, FocusHandle, Model, component, div, provide, use_model};
 use primitives::radio_group::RadioGroup;
 use primitives::{Availability, use_direction};
 
+use crate::design::RadioChecked;
 use crate::focus::StateLook;
 use crate::part::{Part, PartProps};
 use crate::theme::theme;
@@ -149,17 +150,28 @@ pub fn radio_group_item(value: impl Into<String>) -> Part<RadioGroupItemProps> {
                 let t = theme();
                 let checked = g.group.checked(&value);
                 let availability = Availability::from_disabled(g.disabled());
+                let (dot, fill) = match crate::design::use_design().check().radio_checked {
+                    RadioChecked::Dot(size) => (size, None),
+                    RadioChecked::Filled(size) => (size, Some(t.primary)),
+                };
                 g.group
                     .item(root, value, focus, availability)
                     .when(checked, |d| {
-                        // lucide's circle (r=10 in 24) filled and stroked at `size-2`: a 22/3px disc.
+                        let d = match fill {
+                            Some(c) => d.background(c).border_color(c),
+                            None => d,
+                        };
                         d.child(
                             div()
                                 .named("radio-group-indicator")
                                 .pass_through()
-                                .size(22.0 / 3.0)
+                                .size(dot)
                                 .radius(9999.0)
-                                .background(t.primary),
+                                .background(if fill.is_some() {
+                                    t.primary_foreground
+                                } else {
+                                    t.primary
+                                }),
                         )
                     })
                     .into_element()

@@ -75,13 +75,7 @@ fn tile(img: &BackgroundImage, node: &FrameNode, ch: f32) -> Bounds {
 /// The background image of `node` when it paints its box (not its text).
 pub(crate) fn box_background(node: &FrameNode) -> Option<&BackgroundImage> {
     let img = node.look.effects.background_image.as_ref()?;
-    (img.clip == BackgroundClip::BorderBox).then_some(img)
-}
-
-/// The background image of `node` when it shows through the node's text.
-pub(crate) fn text_background(node: &FrameNode) -> Option<&BackgroundImage> {
-    let img = node.look.effects.background_image.as_ref()?;
-    (img.clip == BackgroundClip::Text).then_some(img)
+    (node.look.decoration.background_clip != BackgroundClip::Text).then_some(img)
 }
 
 /// Record `img` over `node`, inside `clip`: the box and corners the whole
@@ -151,12 +145,11 @@ fn pixel_cover(rect: Bounds, scale: f32) -> Option<PixelRect> {
     })
 }
 
-/// Record `node`'s text with `img` showing through its glyphs, in place of
+/// Record `node`'s text with its background showing through its glyphs, in place of
 /// the text's own colour.
 pub(crate) fn record_text_through(
     target: &mut Target<'_>,
     node: &FrameNode,
-    img: &BackgroundImage,
     text: &mut TextSystem,
     p: Paragraph<'_>,
     t: &ResolvedText,
@@ -188,9 +181,11 @@ pub(crate) fn record_text_through(
         (area.x, area.y),
         1.0,
     );
-    let ch = ch(text, t);
-    let tile = tile(img, node, ch);
-    let shown = node.bounds(SIGHT).intersect(&tile);
+    let fill = node.look.effects.background_image.as_ref().and_then(|img| {
+        let ch = ch(text, t);
+        let tile = tile(img, node, ch);
+        gradient(&img.gradient, tile, t.color, ch).map(|g| (g, node.bounds(SIGHT).intersect(&tile)))
+    });
     target.items.push(Item::TextThrough {
         region,
         mask,
@@ -199,7 +194,7 @@ pub(crate) fn record_text_through(
             .background
             .filter(|c| !c.is_transparent())
             .map(|c| (node.bounds(SIGHT), c)),
-        fill: gradient(&img.gradient, tile, t.color, ch).map(|g| (g, shown)),
+        fill,
     });
 }
 

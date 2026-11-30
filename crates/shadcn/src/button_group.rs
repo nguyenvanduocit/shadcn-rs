@@ -62,7 +62,8 @@ pub fn button_group_text() -> Div {
         .radius(8.0)
         .border(1.0)
         .border_color(t.border)
-        .padding_x(16.0)
+        // `cn-button-group-text`: a button's inset (`px-2.5` in vega).
+        .padding_x(crate::design::use_design().spacing().control_x.default)
         .text_size(14.0)
         .line_height(20.0)
         .font_weight(500)

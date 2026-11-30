@@ -11,6 +11,7 @@ use gui::Properties;
 use gui::prelude::*;
 use gui::{Bind, Div, Element, FocusHandle, Icon, Model, NamedKey, Slot, component, div, icon, text, use_model};
 
+use crate::design::use_design;
 use crate::focus::StateLook;
 use crate::focus::{destructive_ring, focus_ring};
 use crate::theme::theme;
@@ -205,8 +206,6 @@ fn render(p: &NativeSelect, value: &str, on_change: impl Fn(String) + 'static) -
     });
     let i = Interaction::new();
     let field = div()
-        .named("native-select")
-        .interaction(i)
         .transition(Properties::COLOR | Properties::SHADOW)
         .display(Display::Grid)
         .border_color(if invalid { t.destructive } else { t.input })
@@ -223,9 +222,9 @@ fn render(p: &NativeSelect, value: &str, on_change: impl Fn(String) + 'static) -
         .when(t.dark && !disabled, |d| {
             d.background_while(move || i.hovered(), t.input.opacity(0.5))
         })
-        .padding_x(12.0)
-        .padding_y(8.0)
-        .padding_right(36.0)
+        .padding_left(use_design().field().padding[0])
+        .padding_y(use_design().field().padding[1])
+        .padding_right(use_design().select().native_end)
         .text_size(14.0)
         .line_height(20.0)
         .shadow(Shadow {
@@ -244,6 +243,31 @@ fn render(p: &NativeSelect, value: &str, on_change: impl Fn(String) + 'static) -
                 focus_ring(gui::Style::default(), &t)
             },
         )
+        .children(labels);
+    // Vue's `top-1/2 -translate-y-1/2`: centred on the box whatever its height.
+    let chevron = div()
+        .position(Position::Absolute)
+        .top(0.0)
+        .bottom(0.0)
+        .right(use_design().select().native_icon_end)
+        .display(Display::Flex)
+        .align_items(Align::Center)
+        .pass_through()
+        .child(
+            icon(Icon::ChevronDown)
+                .named("native-select-icon")
+                .text_color(t.muted_foreground)
+                .opacity(use_design().select().native_icon_opacity)
+                .pass_through(),
+        );
+    let (field, chevron) = match &p.class {
+        Some(f) => f(field, chevron),
+        None => (field, chevron),
+    };
+    // A class may wrap the visible box with padding. The whole field owns input.
+    let field = field
+        .named("native-select")
+        .interaction(i)
         .disabled(disabled)
         .cursor_disabled(i)
         .focusable()
@@ -263,28 +287,7 @@ fn render(p: &NativeSelect, value: &str, on_change: impl Fn(String) + 'static) -
                 on_change(v.clone());
             }
             true
-        })
-        .children(labels);
-    // Vue's `top-1/2 -translate-y-1/2`: centred on the box whatever its height.
-    let chevron = div()
-        .position(Position::Absolute)
-        .top(0.0)
-        .bottom(0.0)
-        .right(14.0)
-        .display(Display::Flex)
-        .align_items(Align::Center)
-        .pass_through()
-        .child(
-            icon(Icon::ChevronDown)
-                .named("native-select-icon")
-                .text_color(t.muted_foreground)
-                .opacity(0.5)
-                .pass_through(),
-        );
-    let (field, chevron) = match &p.class {
-        Some(f) => f(field, chevron),
-        None => (field, chevron),
-    };
+        });
     div()
         .named("native-select-wrapper")
         .position(Position::Relative)

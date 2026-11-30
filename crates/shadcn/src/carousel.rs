@@ -325,14 +325,14 @@ fn carousel_arrow(next: bool) -> ComponentElement {
             let orientation = orientation(carousel.options().orientation);
             let enabled = carousel.step_availability(next).actionable();
             if next {
-                let d = arrow(orientation, enabled, Icon::ArrowRight).named("carousel-next");
+                let d = arrow(orientation, enabled, Icon::ChevronRight).named("carousel-next");
                 let d = carousel.step_button(d, true);
                 match orientation {
                     Orientation::Horizontal => d.right(-48.0),
                     Orientation::Vertical => d.bottom(-48.0),
                 }
             } else {
-                let d = arrow(orientation, enabled, Icon::ArrowLeft).named("carousel-previous");
+                let d = arrow(orientation, enabled, Icon::ChevronLeft).named("carousel-previous");
                 let d = carousel.step_button(d, false);
                 match orientation {
                     Orientation::Horizontal => d.left(-48.0),

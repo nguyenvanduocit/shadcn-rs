@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use gui::app::Scenario;
 use gui::prelude::*;
-use gui::style::Style;
+use gui::style::{BackgroundClip, Style};
 use gui::{Color, Positioning, Side, SideAlign, Signal, deferred, div};
 
 #[global_allocator]
@@ -157,6 +157,53 @@ fn an_edge_bar_covers_its_side_over_the_border() {
     assert_eq!(at(59, 15), [0, 0, 255]);
 }
 
+/// The padding box when `on`, else the border box.
+fn padding(on: bool) -> BackgroundClip {
+    if on {
+        BackgroundClip::PaddingBox
+    } else {
+        BackgroundClip::BorderBox
+    }
+}
+
+#[test]
+fn a_background_clipped_to_the_text_paints_no_box() {
+    let solid = paint(
+        div().size(40.0).background(BLUE).background_clip(BackgroundClip::Text),
+        40,
+        40,
+    );
+    assert_eq!(solid(20, 20), WHITE);
+    // One owner for the clip (review B1): under `Text` neither the colour
+    // nor the image fills the box, so a box without text shows nothing.
+    let at = paint(
+        div()
+            .size(40.0)
+            .border(2.0)
+            .background(BLUE)
+            .background_image(gui::style::LinearGradient {
+                angle: 90.0,
+                stops: [
+                    gui::style::Stop {
+                        at: gui::style::Calc::px(0.0),
+                        color: gui::style::StopColor::Color(RED),
+                    },
+                    gui::style::Stop {
+                        at: gui::style::Calc::px(40.0),
+                        color: gui::style::StopColor::Color(RED),
+                    },
+                ]
+                .into(),
+            })
+            .background_clip(BackgroundClip::Text),
+        40,
+        40,
+    );
+    for (x, y) in [(1, 20), (20, 20), (38, 38)] {
+        assert_eq!(at(x, y), WHITE, "no box fill at ({x}, {y})");
+    }
+}
+
 #[test]
 fn a_background_clipped_to_the_padding_box_leaves_a_clear_border() {
     // `border border-transparent bg-clip-padding`: the fill stops at the
@@ -168,7 +215,7 @@ fn a_background_clipped_to_the_padding_box_leaves_a_clear_border() {
                 .height(30.0)
                 .border(2.0)
                 .background(BLUE)
-                .background_clip_padding(clip),
+                .background_clip(padding(clip)),
             60,
             30,
         )
@@ -534,7 +581,7 @@ fn a_padding_clip_bounds_a_gradient_tile_that_runs_past_the_padding_edge() {
                 .size(64.0)
                 .border(8.0)
                 .background_image(img)
-                .background_clip_padding(clip),
+                .background_clip(padding(clip)),
             64,
             64,
         )
@@ -559,7 +606,7 @@ fn unequal_borders_inset_each_corner_axis_on_its_own() {
             .border_top(20.0)
             .border_left(2.0)
             .background(Color::BLACK)
-            .background_clip_padding(true),
+            .background_clip(BackgroundClip::PaddingBox),
         64,
         64,
     );
@@ -579,8 +626,8 @@ fn a_background_clip_coming_and_going_records_as_a_cold_frame_does() {
                 .border(4.0)
                 .radius(12.0)
                 .background(BLUE)
-                .background_clip_padding(true)
-                .background_clip_padding(move || on.get())
+                .background_clip(BackgroundClip::PaddingBox)
+                .background_clip(move || padding(on.get()))
                 .into_element()
         },
         100,
@@ -642,7 +689,7 @@ fn writing_shape_and_decoration_allocates_nothing() {
         })
         .backdrop(move || Some(Backdrop::blur(if hovered.get() { 40.0 } else { 8.0 })))
         .hit_slop(move || Edges::all(if hovered.get() { 8.0 } else { 0.0 }))
-        .background_clip_padding(move || hovered.get());
+        .background_clip(move || padding(hovered.get()));
     let (style, bindings) = node.style_and_bindings();
     let base: Style = style.clone();
     let bindings = bindings.expect("an element keeps its bindings");

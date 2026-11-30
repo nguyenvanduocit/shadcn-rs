@@ -146,6 +146,8 @@ pub fn number_field_input() -> Part<()> {
                     .border(1.0)
                     .border_color(t.input)
                     .background(Color::TRANSPARENT)
+                    // `cn-input`'s inset: Chrome's input keeps its `size=20` width inside it.
+                    .padding_x(crate::design::use_design().field().padding[0])
                     .padding_y(4.0)
                     .text_size(14.0)
                     .line_height(20.0)

@@ -14,8 +14,8 @@ use crate::color::Color;
 use crate::motion::{Animation, Easing, MotionStyle, Properties};
 use crate::shape::{Backdrop, EdgeBar, InsetLayer, OverlayBorder, Shape};
 use crate::style::{
-    Align, BackgroundImage, Calc, ContentStyle, Corners, Cursor, Direction, Display, Edges, Filters, Flex,
-    FlexDirection, FontFamily, GridAutoFlow, GridSpan, Justify, Length, LineHeight, MaskImage, Origin, Overflow,
+    Align, BackgroundClip, BackgroundImage, Calc, ContentStyle, Corners, Cursor, Direction, Display, Edges, Filters,
+    Flex, FlexDirection, FontFamily, GridAutoFlow, GridSpan, Justify, Length, LineHeight, MaskImage, Origin, Overflow,
     Position, Ring, Shadows, Style, TextAlign, Tracks, WrapStyle,
 };
 use crate::value::{Bindings, Field, Fields, IntoValue, set};
@@ -191,9 +191,9 @@ pub trait Styled: Sized {
         /// A gradient tile over the background; a [`crate::style::LinearGradient`]
         /// covers the whole box.
         background_image: Option<BackgroundImage> [BackgroundImage] => |s, v| s.effects.background_image = v;
-        /// The background fills the padding box, inside the border
-        /// (`bg-clip-padding`), not the border box.
-        background_clip_padding: bool [BackgroundClip] => |s, v| s.decoration.background_clip_padding = v;
+        /// Where the background, colour and image, shows (`background-clip`):
+        /// the border box, the padding box (`bg-clip-padding`) or the text.
+        background_clip: BackgroundClip [BackgroundClip] => |s, v| s.decoration.background_clip = v;
         /// Border widths in pixels: one for every side, or [`Edges`].
         border: Edges<f32> [BorderTop, BorderRight, BorderBottom, BorderLeft] => |s, v| s.border_widths = v;
         border_top: f32 [BorderTop] => |s, v| s.border_widths.top = v;

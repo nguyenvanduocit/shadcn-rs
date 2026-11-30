@@ -2,7 +2,7 @@
 //! action, content and footer slots.
 
 use gui::prelude::*;
-use gui::{Color, Div, IntoElement, Track, div, text};
+use gui::{Div, IntoElement, Track, div, text};
 
 use crate::design::use_design;
 use crate::theme::{theme, use_theme};
@@ -10,33 +10,24 @@ use crate::theme::{theme, use_theme};
 #[must_use]
 pub fn card() -> Div {
     let t = theme();
+    let (th, d) = (use_theme(), use_design());
+    let (level, pad) = (d.elevation().card, d.density().card);
+    // `cn-card`: the edge is a ring (`ring-1`), drawn outside the box, so it takes no room.
     div()
         .named("card")
         .background(t.card)
         .text_color(t.card_foreground)
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
-        .gap(24.0)
-        .radius(14.0)
-        .border(1.0)
-        .border_color(t.border)
-        .padding_y(24.0)
-        .shadow([
-            Shadow {
-                x: 0.0,
-                y: 1.0,
-                blur: 3.0,
-                spread: 0.0,
-                color: Color::BLACK.opacity(0.1),
-            },
-            Shadow {
-                x: 0.0,
-                y: 1.0,
-                blur: 2.0,
-                spread: -1.0,
-                color: Color::BLACK.opacity(0.1),
-            },
-        ])
+        .gap(pad.gap)
+        .radius(th.corner(d.card().corner))
+        .ring(Ring::new(1.0, th.ink(level.ring)))
+        .padding_y(pad.padding)
+        .shadow(th.shadow(level.shadow))
+        .when_some(d.card().body, |c, role| {
+            let text = th.text(role);
+            c.text_size(text.size).line_height(text.line_height)
+        })
 }
 
 /// The header grid: title and description on the left, an optional
@@ -50,7 +41,7 @@ pub fn card_header() -> Div {
         .grid_columns(vec![Track::Fr(1.0), Track::Auto])
         .align_items(Align::Start)
         .gap(use_design().card().header_gap)
-        .padding_x(24.0)
+        .padding_x(use_design().density().card.padding)
 }
 
 #[must_use]
@@ -89,7 +80,9 @@ pub fn card_action() -> Div {
 
 #[must_use]
 pub fn card_content() -> Div {
-    div().named("card-content").padding_x(24.0)
+    div()
+        .named("card-content")
+        .padding_x(use_design().density().card.padding)
 }
 
 #[must_use]
@@ -98,5 +91,5 @@ pub fn card_footer() -> Div {
         .named("card-footer")
         .display(Display::Flex)
         .align_items(Align::Center)
-        .padding_x(24.0)
+        .padding_x(use_design().density().card.padding)
 }

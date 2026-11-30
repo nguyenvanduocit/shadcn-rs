@@ -26,6 +26,10 @@ export function ratchet({ json, txt, run, tsv, floor, style = "vega" }) {
   if (meta.pages !== "all") throw new Error(`run.json: pages ${meta.pages}, not a full run`)
   if (meta.dark !== false) throw new Error("run.json: a dark run; the baseline holds for light")
   if (meta.chosen !== "") throw new Error(`run.json: theme choices ${meta.chosen}; the baseline holds for the style's defaults`)
+  // A run that did not complete: a demo listed but not shot. (`status` alone cannot tell: run.sh also sets it to 1
+  // for a complete run with a demo below the last run or the baseline, which the max below already keeps.)
+  if (!Number.isInteger(meta.demos) || meta.demos < 1) throw new Error(`run.json: demos ${meta.demos}`)
+  if (meta.shot !== meta.demos) throw new Error(`run.json: ${meta.shot} of ${meta.demos} demos shot, the run did not complete`)
 
   const summary = txt.match(/^score (\d+)\/100 over (\d+) demos: .*?, (\d+) not judged;/m)
   if (!summary) throw new Error("verdict.txt: no full score line (score N/100 over M demos: …, K not judged;)")
@@ -39,6 +43,7 @@ export function ratchet({ json, txt, run, tsv, floor, style = "vega" }) {
   const runScores = new Map(scored.map(d => [d.page + "\t" + d.demo, d.score]))
   if (runScores.size !== scored.length) throw new Error("verdict.json: a demo scored twice")
   if (scored.length !== judged) throw new Error(`verdict.json has ${scored.length} demos, verdict.txt ${judged}`)
+  if (judged !== meta.demos) throw new Error(`verdict.txt judged ${judged} demos, run.json lists ${meta.demos}`)
 
   let raised = 0, rows = 0
   const seen = new Set()
@@ -50,7 +55,8 @@ export function ratchet({ json, txt, run, tsv, floor, style = "vega" }) {
     seen.add(key)
     const now = runScores.get(key)
     if (typeof now !== "number" || !Number.isFinite(now)) throw new Error("not scored: " + page + "/" + demo)
-    const old = Number(committed)
+    // `Number("")` is 0: an empty or missing cell is refused, not read as a score.
+    const old = committed === undefined || committed.trim() === "" ? NaN : Number(committed)
     if (!Number.isFinite(old)) throw new Error("baseline: no score for " + page + "/" + demo)
     if (Number(now.toFixed(1)) > old) { raised++; return [page, demo, now.toFixed(1)].join("\t") }
     return line
@@ -58,15 +64,17 @@ export function ratchet({ json, txt, run, tsv, floor, style = "vega" }) {
   if (rows !== judged) throw new Error(`the baseline has ${rows} rows, the run ${judged} demos`)
   for (const key of runScores.keys()) if (!seen.has(key)) throw new Error("no baseline row for " + key.replace("\t", "/"))
 
-  let styled = false
+  let floored
   const floorLines = floor.split("\n").map(l => {
     const [s, v] = l.split("\t")
     if (s !== style) return l
-    styled = true
-    return score > Number(v) ? style + "\t" + score : l
+    const was = v === undefined || v.trim() === "" ? NaN : Number(v)
+    if (!Number.isFinite(was)) throw new Error(`floor.tsv: no score on the ${style} line`)
+    floored = Math.max(was, score)
+    return score > was ? style + "\t" + score : l
   })
-  if (!styled) throw new Error(`floor.tsv: no ${style} line`)
-  return { tsv: lines.join("\n"), floor: floorLines.join("\n"), rows, raised, score }
+  if (floored === undefined) throw new Error(`floor.tsv: no ${style} line`)
+  return { tsv: lines.join("\n"), floor: floorLines.join("\n"), rows, raised, score, floored }
 }
 
 /// Read the four files and run.json, ratchet, and only then write the baseline and the floor.
@@ -87,5 +95,5 @@ export function main(argv, fs = nodeFs) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const out = main(process.argv.slice(2))
-  console.log("rows " + out.rows + ", raised " + out.raised + ", floor " + out.score)
+  console.log("rows " + out.rows + ", raised " + out.raised + ", score " + out.score + ", floor " + out.floored)
 }

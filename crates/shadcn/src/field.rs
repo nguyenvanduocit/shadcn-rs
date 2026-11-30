@@ -179,7 +179,7 @@ pub fn field_content() -> FieldContent {
             .flex(Flex::grow(1.0))
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
-            .gap(6.0)
+            .gap(crate::design::use_design().field_content())
             .line_height(LineHeight::Relative(1.375)),
     ))
 }
@@ -285,10 +285,11 @@ pub fn field_legend(title: impl Into<String>, variant: Option<FieldLegendVariant
         .margin_bottom(12.0)
         .font_weight(500)
         .child(text(title));
+    // Vue's `variant` defaults to `legend` (`text-base`): with none given the legend is that size too, not the
+    // size of what holds it (a card's `text-sm`).
     let d = match variant {
-        Some(FieldLegendVariant::Legend) => d.text_size(16.0).line_height(24.0),
+        Some(FieldLegendVariant::Legend) | None => d.text_size(16.0).line_height(24.0),
         Some(FieldLegendVariant::Label) => d.text_size(14.0).line_height(20.0),
-        None => d,
     };
     FieldLegend {
         pulls_up: variant == Some(FieldLegendVariant::Legend),
@@ -391,6 +392,8 @@ pub fn field_label(name: impl Into<String>) -> Div {
 pub fn field_label_card(field: FieldStack, checked: bool) -> Div {
     let t = theme();
     let tint = if t.dark { 0.1 } else { 0.05 };
+    let card = crate::design::use_design().choice_card();
+    let checked_border = crate::theme::use_theme().ink(card.checked_border);
     div()
         .named("field-label")
         .display(Display::Flex)
@@ -406,9 +409,9 @@ pub fn field_label_card(field: FieldStack, checked: bool) -> Div {
         .border(1.0)
         .border_color(t.border)
         .when(checked, |d| {
-            d.background(t.primary.opacity(tint)).border_color(t.primary)
+            d.background(t.primary.opacity(tint)).border_color(checked_border)
         })
-        .child(field.padding(16.0))
+        .child(field.padding(card.padding))
 }
 
 /// A title inside a [`field_content`], for a label that is not a `<label>`.

@@ -22,6 +22,7 @@ use primitives::date_field::{HourCycle, Piece, Precision};
 use primitives::direction::ReadDirection;
 use primitives::time_field::{Time, TimeField, TimeFieldOptions};
 
+use crate::design::use_design;
 use crate::focus::StateLook;
 use crate::focus::focus_ring;
 use crate::theme::{Colors, theme};
@@ -283,8 +284,8 @@ fn frame<S: Styled>(el: S, t: &Colors) -> S {
         } else {
             Color::TRANSPARENT
         })
-        .padding_x(12.0)
-        .padding_y(4.0)
+        .padding_x(use_design().field().padding[0])
+        .padding_y(use_design().field().padding[1])
         .text_size(14.0)
         .line_height(20.0)
         .shadow(Shadow {

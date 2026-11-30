@@ -7,13 +7,14 @@ use gui::Color;
 
 use super::{
     AccordionFrame, AccordionParts, AlertKind, AlertParts, Backdrop, BadgeKind, BadgeParts, BySize, CardParts,
-    CheckParts, CloseParts, CodeBlockParts, ColorUse, CommandParts, ControlBox, Corner, Corners, Density, Design,
-    DialogParts, DrawerFrame, DrawerParts, Elevation, EmptyParts, Field, FieldKind, FieldTransition, Focus, Footer,
-    HoverOn, InputGroupParts, KbdParts, Leading, Level, MenuDensity, MenuFrame, MenuParts, MenubarParts, Motion,
-    OtpParts, OtpSlots, OverlayParts, Pad, Parts, SelectPadding, SelectParts, SidebarParts, SliderParts, Spacing,
-    SwitchParts, TableDensity, TableParts, TabsParts, TextRole, TextRoles, TextSize, TooltipParts,
+    CheckParts, ChoiceCardParts, CloseParts, CodeBlockParts, ColorUse, CommandParts, ControlBox, Corner, Corners,
+    Density, Design, DialogParts, DrawerFrame, DrawerParts, Elevation, EmptyParts, Field, FieldKind, FieldTransition,
+    Focus, Footer, HoverOn, InputGroupParts, KbdParts, Leading, Level, MenuDensity, MenuFrame, MenuParts, MenubarParts,
+    Motion, OtpParts, OtpSlots, OverlayParts, Pad, Parts, RadioChecked, SelectPadding, SelectParts, SidebarParts,
+    SliderParts, Spacing, SwitchParts, TableDensity, TableParts, TabsParts, TextRole, TextRoles, TextSize,
+    TooltipParts,
 };
-use crate::theme::ColorRole::{Border, Foreground, Input, Muted, Secondary};
+use crate::theme::ColorRole::{Border, Foreground, Input, Muted, Primary, Secondary};
 use crate::theme::RadiusStep::{Lg, Md, Sm, Xl, Xl2, Xl4};
 use crate::theme::{Ink, ShadowStep, StateTones, TextStep, Tone};
 
@@ -239,6 +240,8 @@ pub const VEGA: Design = Design {
         calendar: 12.0,
         card: CardParts {
             corner: Corner::Step(Xl),
+            // `cn-card`: `text-sm`.
+            body: Some(TextRole::step(TextStep::Sm, NORMAL)),
             // `cn-card-title`: `text-base leading-normal font-medium`.
             title: TextRole::step(TextStep::Base, MEDIUM),
             // `cn-card-header`: `gap-1`.
@@ -246,10 +249,21 @@ pub const VEGA: Design = Design {
             footer: Footer::Plain,
         },
         chart_tooltip: Corner::Step(Lg),
+        // `cn-field-label`: `*:data-[slot=field]:p-3`, `has-data-checked:border-primary/30
+        // dark:has-data-checked:border-primary/20`.
+        choice_card: ChoiceCardParts {
+            padding: 12.0,
+            checked_border: Tone {
+                light: Ink::Alpha(Primary, 0.3),
+                dark: Ink::Alpha(Primary, 0.2),
+            },
+        },
         check: CheckParts {
             size: 16.0,
             corner: Corner::Px(4.0),
             filled: false,
+            // `cn-radio-group-item`: `data-checked:bg-primary`; its indicator icon `size-2`.
+            radio_checked: RadioChecked::Filled(8.0),
         },
         close: CloseParts {
             dialog: 16.0,
@@ -285,12 +299,14 @@ pub const VEGA: Design = Design {
             media: 40.0,
             glyph: 24.0,
         },
+        // `cn-field-content`: `gap-1`.
+        field_content: 4.0,
         hover_card: OverlayParts {
             corner: Corner::Step(Lg),
             width: 256.0,
         },
         // `cn-input-group-button-size-xs`: `h-6 gap-1 rounded-[calc(var(--radius)-5px)] px-1.5`. Vega writes no
-        // `size-sm`: the button's own default size (`h-9 px-2.5 rounded-md`), at `cn-input-group-button`'s `gap-2`.
+        // `size-sm`: the button's own default size, at `cn-input-group-button`'s `gap-2`.
         input_group: InputGroupParts {
             button_xs: ControlBox {
                 height: 24.0,
@@ -298,12 +314,7 @@ pub const VEGA: Design = Design {
                 gap: 4.0,
                 corner: Corner::Plus(Lg, -5.0),
             },
-            button_sm: ControlBox {
-                height: 36.0,
-                padding_x: 10.0,
-                gap: 8.0,
-                corner: Corner::Step(Md),
-            },
+            button_sm: None,
             // `cn-input-group-addon-align-block-end`: `px-2.5 pb-2 [.border-t]:pt-2` (block-start alike).
             block_x: 10.0,
             block_y: 8.0,
@@ -330,6 +341,8 @@ pub const VEGA: Design = Design {
         menubar: MenubarParts { height: 36.0 },
         otp: OtpParts {
             slots: OtpSlots::Joined,
+            // `cn-input-otp-separator`: `[&_svg:not([class*=size-])]:size-4`.
+            separator_glyph: 16.0,
         },
         popover: OverlayParts {
             corner: Corner::Step(Md),
@@ -339,6 +352,11 @@ pub const VEGA: Design = Design {
         questionnaire: Corner::Step(Md),
         select: SelectParts {
             trigger_x: SelectPadding::AsField,
+            // `cn-select-trigger`: `pl-2.5 pr-2`; `cn-native-select`: `pr-8`, its icon `right-2.5`.
+            trigger_end: 8.0,
+            native_end: 32.0,
+            native_icon_end: 10.0,
+            native_icon_opacity: 1.0,
         },
         sidebar: SidebarParts {
             radius_scale: 1.0,
