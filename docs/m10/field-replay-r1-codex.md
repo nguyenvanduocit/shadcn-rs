@@ -43,3 +43,17 @@ In `crates/gui/src/compositor/input_log.rs:396` the parser preserves an incident
 | Damaged incident line | FIXED | Public replay of `5 incident panic deadbeef` returned `Diverged`. The diagnostic starts with `line 6: want incident <kind> <16-digit hex signature> frame <number>`. The outer line field is 0 for this parse error. | Yes. The permanent test asserts that the parser rejects this exact record and names line 6. The independent probe verified that the diagnostic reaches the public replay caller. |
 | Triage build order | FIXED | A v1 session after a recorded v2 fix gave `seen-again`. A v2 session 500 ms after v1 gave `regressed` with v1 recorded as the fixed build and `seen-again` without that evidence. Last seen retained `.500000000+00:00`. | Yes. The self-test checks an older version, a proven later version, missing fix evidence, and fractional timestamp precision. |
 | All retained reports unreplayable | FIXED | One truncated and one lossy report for the same signature produced `unreplayable`. | Yes. The self-test merges both flags for one signature and asserts the resulting status. |
+
+## r3 verify
+
+**PASS.** All four round-one fixes held. The full `field_replay` suite passed at default parallelism in both runs, including the queued replay deadline, the final digest after the last presentation, and capture directory cleanup on unwind.
+
+| Check | Verdict | Observed result |
+|---|---|---|
+| Timed incident and later-input attribution, plain and cold | FIXED | At 51 ms, EOF reproduced the 50 ms timer’s control signature `5c41201b679215c9` on line 8. Moving the expectation to 5 ms returned `Diverged` at frame 1, line 8, before the 51 ms move. |
+| Damaged incident, plain and cold | FIXED | Public replay returned `Diverged` for `5 incident panic deadbeef`. Its parse diagnostic named line 6. |
+| Triage build order | FIXED | A later v1 sighting after a v2 fix gave `seen-again`. A v2 sighting 500 ms after v1 gave `regressed` with v1 fix evidence and `seen-again` without it. Last seen retained `.500000000+00:00`. |
+| All retained reports unreplayable | FIXED | One truncated and one lossy report for the same signature produced `unreplayable`. |
+| `cargo test -p gui --test field_replay` | PASS | Plain 18/18 in 19.78 s. With `GUI_COLD_CHECK=1`, 18/18 in 20.57 s. |
+
+The independent Rust probes passed 2/2 in each mode and were removed. The Python probes called production `rows()`.
