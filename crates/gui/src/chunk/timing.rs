@@ -83,6 +83,45 @@ impl Set {
     }
 }
 
+/// Runtimes that may time their passes at once, per process (issue 114).
+/// A timestamp query set is a Metal counter sample buffer, of which a
+/// process gets about 32; failing to make one is no error wgpu reports but
+/// a lost device. Every renderer took two, so the seventeenth renderer
+/// alive at once, or the ninth checking cold (its cold runtime took two
+/// more), lost its device. Eight leases take half of them; a renderer
+/// past them draws as one on an adapter without timestamps does
+/// ([`crate::scene::Drawn::gpu`] is `None`).
+pub(crate) const TIMED_AT_ONCE: usize = 8;
+
+/// Leases taken from [`TIMED_AT_ONCE`].
+static TIMED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One runtime's right to hold timestamp queries; given back as it drops.
+struct Lease;
+
+impl Lease {
+    fn take() -> Option<Self> {
+        TIMED
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < TIMED_AT_ONCE).then(|| n.saturating_add(1))
+            })
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        TIMED.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Leases held now (tests).
+#[cfg(test)]
+pub(crate) fn leased() -> usize {
+    TIMED.load(Ordering::Acquire)
+}
+
 /// The frame's timestamp queries and the last times read back.
 pub(crate) struct Timing {
     sets: [Set; 2],
@@ -93,21 +132,27 @@ pub(crate) struct Timing {
     /// last, and each kind of pass's share.
     pub(crate) frame: Option<Duration>,
     pub(crate) passes: Option<GpuPasses>,
+    /// Last, so it drops after the sets (fields drop in order): the
+    /// queries are let go of before the lease is given back.
+    _lease: Lease,
 }
 
 impl Timing {
-    /// Timing, when the adapter has timestamp queries.
+    /// Timing, when the adapter has timestamp queries and the process a
+    /// lease left ([`TIMED_AT_ONCE`]).
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
-        device
-            .features()
-            .contains(wgpu::Features::TIMESTAMP_QUERY)
-            .then(|| Self {
-                sets: [Set::new(device), Set::new(device)],
-                cur: 0,
-                period: queue.get_timestamp_period(),
-                frame: None,
-                passes: None,
-            })
+        if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+            return None;
+        }
+        let lease = Lease::take()?;
+        Some(Self {
+            sets: [Set::new(device), Set::new(device)],
+            cur: 0,
+            period: queue.get_timestamp_period(),
+            frame: None,
+            passes: None,
+            _lease: lease,
+        })
     }
 
     /// A pair of queries for a pass of kind `tag` to write its start and end

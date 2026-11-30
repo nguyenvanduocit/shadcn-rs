@@ -97,6 +97,19 @@ of its Tab stops.
 - Escape is never sent to a layer while an input method is composing (`InputState::composing_now`): the input method
   owns it then.
 
+### Keys no focused node takes (ENGFIX, issue 113, 2026-11-30)
+
+- A key that the focused chain and Escape did not consume goes next to the **floor**: the page's root, or the root of
+  the top modal layer's subtree when a modal is open. In the DOM a key goes on to `document`, and everything below a
+  modal is inert. It goes there whether nothing is focused or a node inside some layer is focused, as a key from a
+  portal bubbles to `document`. A chain that already climbed through the floor does not ask it again. Window
+  listeners come after.
+- A layer that is not modal and holds no focus (a toaster, a tooltip, a hover card, a popover that focus has left)
+  takes no key. Its root is never the target. A layer that wants a hotkey listens on the window, as reka's
+  `ToastViewport` listens on `document`. This replaces the earlier rule, under which the top deferred subtree's
+  root took the key. That rule let a shown toaster swallow app shortcuts.
+- Research: `docs/research-2026-11-30-engfix.md`.
+
 ### Pointer outside
 
 - A mouse or pen dismisses as the button goes down, on any button, as reka's `pointerdownoutside` does: primary,

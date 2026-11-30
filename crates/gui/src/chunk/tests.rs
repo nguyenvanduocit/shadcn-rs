@@ -23,6 +23,21 @@ fn gpu() -> GpuRenderer {
     GpuRenderer::headless().expect("a GPU (CI paints on lavapipe)")
 }
 
+/// Issue 114 (failure class 17, a scarce process-wide resource): twenty
+/// renderers alive at once in one process, as parallel tests or many
+/// windows hold them, each with its own device. A Metal process gets
+/// about 32 timestamp query sets, and a set it cannot make loses the
+/// device that asked; at most [`super::timing::TIMED_AT_ONCE`] runtimes
+/// take theirs, so every device stays.
+#[test]
+fn renderers_alive_at_once_keep_their_devices() {
+    let all: Vec<GpuRenderer> = (0..20).map(|_| gpu()).collect();
+    for (k, g) in all.iter().enumerate() {
+        assert!(!g.lost(), "renderer {k} of 20 lost its device");
+    }
+    assert!(super::timing::leased() <= super::timing::TIMED_AT_ONCE);
+}
+
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds {
     Bounds { x, y, width, height }
 }
@@ -691,9 +706,10 @@ mod plots {
         }
     }
 
-    #[test]
+    /// A plot of two lines, checked cold through an append, a pan, a zoom
+    /// in and one out past the data: the data chunks checked cold.
     #[cfg(debug_assertions)]
-    fn chunks_drawn_after_changes_equal_ones_built_cold() {
+    fn chart_steps_checked_cold() -> usize {
         let s = series();
         ramp(s, 2000);
         let below = series();
@@ -746,11 +762,30 @@ mod plots {
             sc.settle().unwrap();
         }
         let (_, headless) = sc.parts();
-        assert!(
-            headless.gpu.chunks_checked_cold() >= 2 * 5,
-            "both lines checked at every step: {}",
-            headless.gpu.chunks_checked_cold()
-        );
+        // The cold copy measures nothing: it takes no timestamp queries
+        // from the process's few (issue 114).
+        assert_eq!(headless.gpu.cold_runtime_timed(), Some(false));
+        headless.gpu.chunks_checked_cold()
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn chunks_drawn_after_changes_equal_ones_built_cold() {
+        let checked = chart_steps_checked_cold();
+        assert!(checked >= 2 * 5, "both lines checked at every step: {checked}");
+    }
+
+    /// Issue 114: scenarios whose frames hold data chunks, checked cold on
+    /// eight threads at once (as `cargo test` runs them), each on its own
+    /// renderer: no GPU state one of them makes is another's.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn chunks_checked_cold_on_eight_threads_at_once() {
+        let runs: Vec<_> = (0..8).map(|_| std::thread::spawn(chart_steps_checked_cold)).collect();
+        for run in runs {
+            let checked = run.join().expect("a scenario checked cold beside seven others");
+            assert!(checked >= 2 * 5, "both lines checked at every step: {checked}");
+        }
     }
 }
 

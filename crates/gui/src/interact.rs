@@ -3641,7 +3641,8 @@ impl InputState {
     }
 
     /// A key went down: to the focused node and its ancestors, then
-    /// Escape to the top layer that takes it, then the top layer's root.
+    /// Escape to the top layer that takes it, then the floor's root (the
+    /// page's, or the top modal layer's), then the window's listeners.
     pub fn key(&mut self, frame: &Frame, text: &mut TextSystem, ev: &KeyEvent) -> Outcome {
         self.take_in(frame);
         acts_by(Modality::Keyboard);
@@ -3704,22 +3705,20 @@ impl InputState {
         {
             return out;
         }
-        // The top layer shown, and the floor if shown: a root not shown
-        // takes no key, nor keeps one from the roots below it.
-        let top_root = frame
-            .layers
-            .iter()
-            .rev()
-            .map(|l| l.root)
-            .find(|&r| frame.shown(r) && !self.layers.blocked(r));
+        // Then the floor, as a browser's key goes on to the document: the
+        // page's root, or the top modal layer's, everything below that
+        // being inert (issue 113). A layer that is not modal and holds no
+        // focus (a toaster, a tooltip, a popover focus left) takes no key;
+        // reka's toast viewport listens on the document for its hotkey
+        // only. A chain that climbed through the floor already asked it;
+        // a floor not shown takes no key.
+        let floor = self.layers.floor;
+        let floor_layer = frame.nodes.get(floor).map(|n| n.layer);
         let focused_layer = focused.and_then(|i| frame.nodes.get(i)).map(|n| n.layer);
-        let floor = Some(self.layers.floor).filter(|&f| frame.shown(f));
-        let start = match top_root {
-            Some(root) if frame.nodes.get(root).map(|n| n.layer) != focused_layer => Some(root),
-            _ if focused.is_none() => floor,
-            _ => None,
-        };
-        if let Some(out) = start.and_then(chain) {
+        if frame.shown(floor)
+            && (focused_layer.is_none() || focused_layer != floor_layer)
+            && let Some(out) = chain(floor)
+        {
             return out;
         }
         // A key no one on the way took goes to the window's listeners.
@@ -8108,5 +8107,99 @@ mod tests {
             "the area {target:?} maps back to ({hx}, {hy}), the caret at ({cx}, {cy})"
         );
         assert!(target.area.height > target.area.width, "turned: {target:?}");
+    }
+
+    /// A node that logs `who` for every key it is asked and takes it.
+    fn takes_keys(d: crate::element::Div, who: &'static str, log: &Log) -> crate::element::Div {
+        let log = log.clone();
+        d.on_key_down(move |_| {
+            log.borrow_mut().push(who.to_owned());
+            true
+        })
+    }
+
+    /// A page whose root takes every key (an app shortcut), with a
+    /// non-modal popover holding `field` (taking no key), a toaster (a non-modal layer,
+    /// a branch, holding no focus) above it, and a modal dialog when asked.
+    fn shortcut_page(log: &Log, field: crate::focus::FocusHandle, modal: bool) -> crate::element::Element {
+        let layer = |x: f32, spec: crate::layer::Layer, d: crate::element::Div| {
+            crate::element::deferred(
+                crate::element::Positioning::At { x, y: 0.0 },
+                d.layer(spec).width(50.0).height(50.0),
+            )
+        };
+        let page = takes_keys(crate::element::div(), "app", log)
+            .width(400.0)
+            .height(100.0)
+            .child(layer(
+                0.0,
+                crate::layer::Layer::new(),
+                crate::element::div().child(crate::element::div().track_focus(field).width(10.0).height(10.0)),
+            ));
+        let page = if modal {
+            page.child(layer(
+                100.0,
+                crate::layer::Layer::new().modal(true),
+                takes_keys(crate::element::div(), "dialog", log),
+            ))
+        } else {
+            page
+        };
+        page.child(layer(
+            300.0,
+            crate::layer::Layer::new()
+                .branch()
+                .dismiss(crate::layer::DismissPolicy::NONE),
+            takes_keys(crate::element::div(), "toaster", log),
+        ))
+        .into_element()
+    }
+
+    /// Issue 113 (failure class 7, a rule inside a layer): a key no focused
+    /// node takes goes where a browser sends it, the document, which here
+    /// is the floor (the page's root, or the top modal layer's): a layer
+    /// that is not modal and holds no focus (a toaster, as reka's toast
+    /// viewport takes only its hotkey, on the document) never takes it.
+    #[test]
+    fn a_key_no_focused_node_takes_skips_a_layer_holding_no_focus() {
+        let log = Log::default();
+        let mut text = TextSystem::new();
+        let mut ui = InputState::default();
+        let field = crate::focus::FocusHandle::new();
+        let frame = laid_out(&shortcut_page(&log, field, false), &ui, &mut text);
+        assert_eq!(frame.layers.len(), 2, "the popover and the toaster");
+
+        // Nothing focused: the app's shortcut, not the toaster.
+        focus::set_focus(None, false);
+        ui.sync_focus(&crate::layout::LayoutTree::default());
+        let out = ui.key(&frame, &mut text, &key("k", true));
+        assert_eq!(taken(&log), ["app"], "{out:?}");
+
+        // Focus in the popover, whose chain does not take it: on to the
+        // document (the floor), as a key from a portal bubbles to it, and
+        // still not to the toaster.
+        field.focus();
+        ui.sync_focus(&crate::layout::LayoutTree::default());
+        assert!(focus::focused().is_some_and(|id| focused_node(&frame, id).is_some()));
+        ui.key(&frame, &mut text, &key("k", true));
+        assert_eq!(taken(&log), ["app"], "past the popover's chain to the floor");
+        focus::set_focus(None, false);
+    }
+
+    /// The same page under a modal dialog: a key with nothing focused goes
+    /// to the dialog's root (the floor), never to the page below it, nor to
+    /// the toaster above it.
+    #[test]
+    fn a_key_no_focused_node_takes_goes_to_the_top_modal_layer() {
+        let log = Log::default();
+        let mut text = TextSystem::new();
+        let mut ui = InputState::default();
+        let field = crate::focus::FocusHandle::new();
+        let frame = laid_out(&shortcut_page(&log, field, true), &ui, &mut text);
+        assert_eq!(frame.layers.len(), 3, "the popover, the dialog and the toaster");
+        focus::set_focus(None, false);
+        ui.sync_focus(&crate::layout::LayoutTree::default());
+        ui.key(&frame, &mut text, &key("k", true));
+        assert_eq!(taken(&log), ["dialog"]);
     }
 }

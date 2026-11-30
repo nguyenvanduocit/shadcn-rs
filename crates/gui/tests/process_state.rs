@@ -82,6 +82,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "REGISTERED",
         "chunk kinds an app registers before its renderers are made, never from a frame",
     ),
+    (
+        "crates/gui/src/chunk/timing.rs",
+        "TIMED",
+        "leases of the process's few timestamp query sets (Metal grants about 32 counter buffers; running out loses the device): at most 8 runtimes time their passes, given back on drop; only whether a renderer reports GPU times depends on it, never what it draws (issue 114)",
+    ),
     // Identities, each taken once.
     (
         "crates/gui/src/engine.rs",

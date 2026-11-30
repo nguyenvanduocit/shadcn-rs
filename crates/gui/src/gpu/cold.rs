@@ -45,4 +45,11 @@ impl GpuRenderer {
     pub(crate) fn chunks_checked_cold(&self) -> usize {
         self.data.checked
     }
+
+    /// Whether the runtime chunks are built cold in holds timestamp
+    /// queries; `None` before one was made (tests).
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn cold_runtime_timed(&self) -> Option<bool> {
+        self.data.cold_timed()
+    }
 }

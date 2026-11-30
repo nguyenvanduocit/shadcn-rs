@@ -693,11 +693,30 @@ pub(crate) struct Runtime {
 }
 
 impl Runtime {
+    /// A renderer's runtime: it times its passes when the adapter has
+    /// timestamp queries and the process has a lease left ([`Timing::new`]).
     pub(crate) fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
         uniform_alignment: u32,
+    ) -> Self {
+        Self::made(device, queue, format, uniform_alignment, true)
+    }
+
+    /// A runtime that builds chunks cold to check them (issue 114): it
+    /// measures nothing, so it holds no timestamp queries, a resource the
+    /// driver keeps few of for the whole process.
+    fn cold(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, uniform_alignment: u32) -> Self {
+        Self::made(device, queue, format, uniform_alignment, false)
+    }
+
+    fn made(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        uniform_alignment: u32,
+        timed: bool,
     ) -> Self {
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let uniform = |binding: u32| wgpu::BindGroupLayoutEntry {
@@ -787,7 +806,7 @@ impl Runtime {
             let (id, k) = m(&mut builder);
             kinds.insert(id, k);
         }
-        let timing = Timing::new(device, queue);
+        let timing = if timed { Timing::new(device, queue) } else { None };
         let cold_check = crate::app::cold_check_asked();
         Self {
             kinds,
@@ -861,7 +880,7 @@ impl Runtime {
         let mut cold = self
             .cold
             .take()
-            .unwrap_or_else(|| Box::new(Self::new(device, queue, format, alignment)));
+            .unwrap_or_else(|| Box::new(Self::cold(device, queue, format, alignment)));
         let mut out = Vec::new();
         for (item, scale, off) in &noted {
             cold.forget();
@@ -875,6 +894,13 @@ impl Runtime {
         }
         self.cold = Some(cold);
         out
+    }
+
+    /// Whether the cold runtime holds timestamp queries; `None` before one
+    /// was made (tests).
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn cold_timed(&self) -> Option<bool> {
+        self.cold.as_ref().map(|c| c.timing.is_some())
     }
 
     /// Forget every chunk and every byte uploaded: what comes next is built cold.
