@@ -836,8 +836,8 @@ impl Pipeline {
                 self.stale |= out.redraw;
                 out
             }
-            Input::Key(ev) => self.input_state.key(f, t, &ev),
-            Input::KeyRepeat(ev) => self.input_state.key_repeated(f, t, &ev),
+            Input::Key(ev) => self.route_key(&ev, false),
+            Input::KeyRepeat(ev) => self.route_key(&ev, true),
             Input::Touch(ev) => self.input_state.touch(f, t, &ev),
             Input::Ime(ev) => self.input_state.ime(f, &ev),
             Input::Act(request) => self.input_state.act(f, t, &request),
@@ -856,6 +856,19 @@ impl Pipeline {
         out
     }
 
+    fn route_key(&mut self, ev: &KeyEvent, repeating: bool) -> Outcome {
+        let target = match self.input_state.begin_key(self.tree.frame(), ev) {
+            Ok(target) => target,
+            Err(handled) => return handled,
+        };
+        let refreshed = target.handler_ran && self.refresh();
+        let mut out = self
+            .input_state
+            .finish_key(self.tree.frame(), &mut self.text, ev, target, repeating);
+        out.redraw |= refreshed;
+        out
+    }
+
     /// Lay the frame out again when what it is built from changed since it
     /// was laid out, so the next input reaches what the screen holds now (a
     /// list the last click closed is gone, a scrolled list has moved), as a
@@ -867,16 +880,17 @@ impl Pipeline {
     /// and one whose root a panic left poisoned (down, empty, for the rest
     /// of the turn it failed in, [`Root::resolve`]) leaves it stale too, so
     /// the next turn mounts the tree again before its input is routed.
-    fn refresh(&mut self) {
+    fn refresh(&mut self) -> bool {
         self.stale |= crate::component::take_due();
         if !self.stale {
-            return;
+            return false;
         }
         self.dirty = true;
         self.input_state.sync_focus(&self.tree);
         reactive::begin_frame();
         self.lay_out();
         self.stale = self.root.is_poisoned();
+        true
     }
 
     /// Build the component and lay it out at the window's size, again while

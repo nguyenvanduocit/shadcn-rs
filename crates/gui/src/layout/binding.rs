@@ -175,6 +175,128 @@ pub(super) type PositionBinding = PhaseBinding<crate::Positioning>;
 pub(super) type TabBinding = PhaseBinding<Option<crate::NodeRef>>;
 pub(super) type LayerBinding = PhaseBinding<Rc<crate::Layer>>;
 
+#[derive(Default)]
+pub(super) struct InputBindings {
+    readonly: Option<Box<PhaseBinding<bool>>>,
+    kind: Option<Box<PhaseBinding<crate::InputType>>>,
+    placeholder: Option<Box<PhaseBinding<String>>>,
+    multiline: Option<Box<PhaseBinding<bool>>>,
+}
+
+#[derive(Default)]
+pub(super) struct HeldInput {
+    readonly: Option<Option<bool>>,
+    kind: Option<Option<crate::InputType>>,
+    placeholder: Option<Option<String>>,
+    multiline: Option<Option<bool>>,
+}
+
+impl InputBindings {
+    pub(super) fn held(&self) -> Option<HeldInput> {
+        fn value<T: Clone>(slot: &Option<Box<PhaseBinding<T>>>) -> Option<Option<T>> {
+            slot.as_ref().filter(|b| b.failed || b.frozen).map(|b| b.value.clone())
+        }
+        let h = HeldInput {
+            readonly: value(&self.readonly),
+            kind: value(&self.kind),
+            placeholder: value(&self.placeholder),
+            multiline: value(&self.multiline),
+        };
+        (h.readonly.is_some() || h.kind.is_some() || h.placeholder.is_some() || h.multiline.is_some()).then_some(h)
+    }
+
+    pub(super) fn resolve(
+        slot: &mut Option<Box<Self>>,
+        spec: &crate::element::InputSpec,
+        held: Option<&HeldInput>,
+        owner: Option<crate::reactive::OwnerId>,
+        probe: crate::reactive::RenderNode,
+        marks: &Marks,
+        u: u32,
+    ) -> (crate::InputMode, String, bool) {
+        let r = &spec.bindings;
+        if r.readonly.is_none() && r.kind.is_none() && r.placeholder.is_none() && r.multiline.is_none() {
+            *slot = None;
+            return (spec.mode, spec.placeholder.clone(), spec.multiline);
+        }
+        let bindings = slot.get_or_insert_with(Default::default);
+        let ctx = InputPhase { owner, probe, marks, u };
+        let read_only = ctx.get(
+            &mut bindings.readonly,
+            &r.readonly,
+            held.and_then(|h| h.readonly.as_ref()),
+            &spec.mode.read_only,
+        );
+        let input_type = ctx.get(
+            &mut bindings.kind,
+            &r.kind,
+            held.and_then(|h| h.kind.as_ref()),
+            &spec.mode.input_type,
+        );
+        let placeholder = ctx.get(
+            &mut bindings.placeholder,
+            &r.placeholder,
+            held.and_then(|h| h.placeholder.as_ref()),
+            &spec.placeholder,
+        );
+        let multiline = ctx.get(
+            &mut bindings.multiline,
+            &r.multiline,
+            held.and_then(|h| h.multiline.as_ref()),
+            &spec.multiline,
+        );
+        (crate::InputMode { input_type, read_only }, placeholder, multiline)
+    }
+}
+
+struct InputPhase<'a> {
+    owner: Option<crate::reactive::OwnerId>,
+    probe: crate::reactive::RenderNode,
+    marks: &'a Marks,
+    u: u32,
+}
+
+impl InputPhase<'_> {
+    fn get<T: Clone>(
+        &self,
+        slot: &mut Option<Box<PhaseBinding<T>>>,
+        read: &Option<crate::element::InputRead<T>>,
+        held: Option<&Option<T>>,
+        fixed: &T,
+    ) -> T {
+        let Some(read) = read else {
+            *slot = None;
+            return fixed.clone();
+        };
+        if let Some(held) = held {
+            return held.as_ref().unwrap_or(fixed).clone();
+        }
+        let hold = |o| crate::engine::hold(crate::engine::Site::Binding, o);
+        match hold(read.owner).or_else(|| hold(self.owner)) {
+            Some(crate::engine::Hold::Gone) => {
+                *slot = None;
+                None
+            }
+            Some(_) => slot.as_mut().and_then(|b| b.hold()),
+            None => crate::reactive::run_owned(read.owner, || {
+                // Resolve is already using the tree's probe. Give the nested
+                // field phase its own tracker before its first read.
+                slot.get_or_insert_with(|| {
+                    Box::new(PhaseBinding {
+                        tracker: Tracker(Some(tracker(&resolve_mark(self.marks, self.u)))),
+                        read: Rc::clone(&read.read),
+                        value: None,
+                        failed: false,
+                        frozen: false,
+                    })
+                });
+                PhaseBinding::evaluate(slot, &read.read, self.probe, self.marks, self.u, need::RESOLVE)
+            }),
+        }
+        .unwrap_or_else(|| fixed.clone())
+    }
+}
+
 impl TabBinding {
     pub(super) fn held_target(&self) -> Option<Option<crate::NodeRef>> {
         (self.failed || self.frozen).then_some(self.value.flatten())
@@ -317,6 +439,7 @@ pub(super) type HeldWrite = (usize, Option<Box<dyn crate::value::Mounted>>);
 /// empty or `None` when that binding holds nothing.
 #[derive(Default)]
 pub(super) struct HeldNode {
+    pub(super) input: Option<HeldInput>,
     pub(super) layer: Option<Option<Rc<crate::Layer>>>,
     pub(super) positioning: Option<Option<crate::Positioning>>,
     pub(super) tab_after: Option<Option<crate::NodeRef>>,
@@ -344,6 +467,7 @@ impl HeldNode {
         layer: Option<&LayerBinding>,
     ) -> Option<Self> {
         let held = Self {
+            input: None,
             layer: layer.filter(|b| b.failed || b.frozen).map(|b| b.value.clone()),
             positioning: positioning.filter(|b| b.failed).map(|b| b.value),
             tab_after: None,

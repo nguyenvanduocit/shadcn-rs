@@ -593,7 +593,7 @@ impl<P: 'static> NumberField<P> {
         };
         // Focusable and not to be written: typing is refused by the input.
         let input = if c.availability.focusable() && !c.writable() {
-            input.read_only()
+            input.read_only(true)
         } else {
             input
         };

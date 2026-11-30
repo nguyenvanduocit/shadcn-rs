@@ -10,3 +10,4 @@ cargo test -q --release --locked -p gui --test relocate flip_preserves_sibling_w
 cargo test -q --release --locked -p shadcn --test overlay_measure -- --ignored --nocapture --test-threads=1
 cargo test -q --release --locked -p gui --test layer_policy classes_8_10_11_four_policy_edits -- --nocapture --test-threads=1
 cargo test -q --release --locked -p shadcn --test menu_measure -- --ignored --nocapture --test-threads=1
+cargo test -q --release --locked -p gui --test text_input_mode classes_2_6_8_11_13_toggle_at_the_next_event -- --nocapture --test-threads=1

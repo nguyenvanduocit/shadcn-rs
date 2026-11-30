@@ -594,6 +594,9 @@ pub type Text = Node<TextSpec>;
 /// A lucide icon, drawn in the content colour provided to it.
 pub type IconElement = Node<IconSpec>;
 /// An editable text box.
+/// A bound mode, multiline setting or placeholder keeps its last successful
+/// value if its closure panics. Before its first success it uses the last
+/// fixed setting, or the default (editable, single-line text with no placeholder).
 pub type TextInput = Node<InputSpec>;
 /// Vector figures drawn in the node's box.
 pub type Figures = Node<Vec<Figure>>;
@@ -724,6 +727,34 @@ pub struct InputSpec {
     pub(crate) placeholder: String,
     pub(crate) multiline: bool,
     pub(crate) mode: InputMode,
+    pub(crate) bindings: InputReads,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct InputReads {
+    pub(crate) readonly: Option<InputRead<bool>>,
+    pub(crate) kind: Option<InputRead<InputType>>,
+    pub(crate) placeholder: Option<InputRead<String>>,
+    pub(crate) multiline: Option<InputRead<bool>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct InputRead<T> {
+    pub(crate) owner: Option<crate::reactive::OwnerId>,
+    pub(crate) read: Rc<dyn Fn() -> T>,
+}
+
+fn input_setting<T, M>(fixed: &mut T, bound: &mut Option<InputRead<T>>, value: impl crate::value::IntoValue<T, M>) {
+    *bound = match value.into_value() {
+        crate::value::Value::Fixed(value) => {
+            *fixed = value;
+            None
+        }
+        crate::value::Value::Bound(read) => Some(InputRead {
+            read,
+            owner: crate::component::handler_owner(),
+        }),
+    };
 }
 
 /// What a text input holds (`<input type>`), which decides how its value shows.
@@ -1598,7 +1629,15 @@ impl<K> Node<K> {
 
     /// Its value is not changed by its user (`aria-readonly`).
     #[must_use]
-    pub fn aria_readonly<M>(self, read_only: impl crate::value::IntoValue<bool, M>) -> Self {
+    pub fn aria_readonly<M>(mut self, read_only: impl crate::value::IntoValue<bool, M>) -> Self
+    where
+        K: 'static,
+    {
+        let kind: &mut dyn std::any::Any = &mut self.kind;
+        if let Some(input) = kind.downcast_mut::<InputSpec>() {
+            input_setting(&mut input.mode.read_only, &mut input.bindings.readonly, read_only);
+            return self;
+        }
         self.attr("aria_readonly", read_only, |a, v| a.semantics.announce.read_only = v)
     }
 
@@ -2189,8 +2228,8 @@ impl IconElement {
 
 impl TextInput {
     #[must_use]
-    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
-        self.kind.placeholder = text.into();
+    pub fn placeholder<M>(mut self, text: impl crate::value::IntoValue<String, M>) -> Self {
+        input_setting(&mut self.kind.placeholder, &mut self.kind.bindings.placeholder, text);
         self
     }
 
@@ -2226,23 +2265,28 @@ impl TextInput {
 
     /// Wrap lines and take Enter as a newline (a textarea).
     #[must_use]
-    pub fn multiline(mut self) -> Self {
-        self.kind.multiline = true;
+    pub fn multiline(self) -> Self {
+        self.multiline_when(true)
+    }
+
+    /// Bind wrapping and Enter handling on a mounted field.
+    #[must_use]
+    pub fn multiline_when<M>(mut self, multiline: impl crate::value::IntoValue<bool, M>) -> Self {
+        input_setting(&mut self.kind.multiline, &mut self.kind.bindings.multiline, multiline);
         self
     }
 
     /// What the input holds (`type`); a [`InputType::Password`] shows bullets.
     #[must_use]
-    pub fn input_type(mut self, input_type: InputType) -> Self {
-        self.kind.mode.input_type = input_type;
+    pub fn input_type<M>(mut self, input_type: impl crate::value::IntoValue<InputType, M>) -> Self {
+        input_setting(&mut self.kind.mode.input_type, &mut self.kind.bindings.kind, input_type);
         self
     }
 
     /// Let the value be selected and copied but not edited (`readonly`).
     #[must_use]
-    pub fn read_only(mut self) -> Self {
-        self.kind.mode.read_only = true;
-        self
+    pub fn read_only<M>(self, read_only: impl crate::value::IntoValue<bool, M>) -> Self {
+        self.aria_readonly(read_only)
     }
 }
 
@@ -2302,6 +2346,7 @@ pub fn text_input(field: &TextField) -> TextInput {
             placeholder: String::new(),
             multiline: false,
             mode: InputMode::default(),
+            bindings: InputReads::default(),
         },
         Style::default(),
     )

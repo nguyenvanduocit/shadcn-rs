@@ -271,6 +271,7 @@ struct Extra {
     attr_binding: Option<Box<attrs::AttrBinding>>,
     layer_binding: Option<Box<binding::LayerBinding>>,
     tab_binding: Option<Box<binding::TabBinding>>,
+    input_bindings: Option<Box<binding::InputBindings>>,
     /// For a root: its layout style before layout's overrides.
     base: Option<Box<BoxStyle>>,
     /// The element it was last patched from (shared, so an element a clean
@@ -362,6 +363,7 @@ impl Extra {
             style_binding: None,
             layer_binding: None,
             tab_binding: None,
+            input_bindings: None,
             text_binding: None,
             draw_binding: None,
             attr_binding: None,
@@ -927,11 +929,13 @@ impl LayoutTree {
                     ex.layer_binding.as_deref(),
                 );
                 let tab_after = ex.tab_binding.as_deref().and_then(binding::TabBinding::held_target);
-                if held.is_none() && tab_after.is_none() {
+                let input = ex.input_bindings.as_deref().and_then(binding::InputBindings::held);
+                if held.is_none() && tab_after.is_none() && input.is_none() {
                     return None;
                 }
                 let mut held = held.unwrap_or_default();
                 held.tab_after = tab_after;
+                held.input = input;
                 Some((ex.path.clone(), held))
             })
             .collect();

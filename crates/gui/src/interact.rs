@@ -958,12 +958,29 @@ fn claiming(f: impl FnOnce()) -> bool {
 /// A node's hover handler, told whether the pointer is over it.
 type HoverHandler = std::rc::Rc<dyn Fn(bool)>;
 
+/// The focused target at keydown, retained across its handler and the
+/// pipeline's refresh before the default action.
+pub(crate) struct KeyTarget {
+    focus: Option<FocusId>,
+    path: smallvec::SmallVec<[(Option<usize>, NodeId); 8]>,
+    pub(crate) handler_ran: bool,
+}
+
 /// The window's input state that lives between frames: hover, the pointers
 /// down, focus.
+///
+/// Send keys and repeats through the window so a handler's changes are
+/// resolved before its default edit. A frame snapshot alone cannot do this.
+///
+/// ```compile_fail
+/// let _ = gui::interact::InputState::key;
+/// ```
+///
+/// ```compile_fail
+/// let _ = gui::interact::InputState::key_repeated;
+/// ```
 #[derive(Default)]
 pub struct InputState {
-    /// The key being handled is the platform's repeat of a held key.
-    repeating: bool,
     pub(crate) state: UiState,
     /// Where the mouse is, while over the window.
     pointer: Option<(f32, f32)>,
@@ -3631,45 +3648,78 @@ impl InputState {
         });
     }
 
-    /// A held key the platform sent again: as [`Self::key`], but Space
-    /// presses the focused control no more.
-    pub fn key_repeated(&mut self, frame: &Frame, text: &mut TextSystem, ev: &KeyEvent) -> Outcome {
-        self.repeating = true;
-        let out = self.key(frame, text, ev);
-        self.repeating = false;
-        out
+    // For unit fixtures with an already laid-out frame. Production keys
+    // go through Pipeline::route_key, which owns the layout refresh.
+    #[cfg(test)]
+    fn key(&mut self, frame: &Frame, text: &mut TextSystem, ev: &KeyEvent) -> Outcome {
+        match self.begin_key(frame, ev) {
+            Ok(target) => self.finish_key(frame, text, ev, target, false),
+            Err(handled) => handled,
+        }
     }
 
-    /// A key went down: to the focused node and its ancestors, then
-    /// Escape to the top layer that takes it, then the floor's root (the
-    /// page's, or the top modal layer's), then the window's listeners.
-    pub fn key(&mut self, frame: &Frame, text: &mut TextSystem, ev: &KeyEvent) -> Outcome {
+    pub(crate) fn begin_key(&mut self, frame: &Frame, ev: &KeyEvent) -> Result<KeyTarget, Outcome> {
         self.take_in(frame);
         acts_by(Modality::Keyboard);
         self.modifiers = ev.modifiers;
-        let focused = focus::focused()
-            .and_then(|id| focused_node(frame, id))
-            .filter(|&i| !self.layers.blocked(i));
-        let own = focused.and_then(|i| frame.behaviour(i)?.handlers.key_down.clone().map(|f| (i, f)));
-        if ev.is(NamedKey::Tab) {
-            // The focused node's own handler may take Tab before focus
-            // moves, as a DOM `keydown` listener may prevent it (a tags
-            // input adding its draft on Tab keeps focus); its ancestors
-            // never see it.
-            if let Some((i, f)) = &own
-                && f(ev)
-            {
-                return Outcome::by(format!("key {:?} -> {}", ev.key, label(frame, *i)));
-            }
-            return self.tab(frame, ev.modifiers.shift);
-        }
-        // The focused node's own handler sees the key before its input edits
-        // with it, as a DOM `keydown` listener does before the default action
-        // (Enter sends from a textarea rather than breaking the line).
-        if let Some((i, f)) = &own
+        let focused = focus::focused().and_then(|id| {
+            let i = focused_node(frame, id).filter(|&i| !self.layers.blocked(i))?;
+            Some((i, frame.nodes.get(i)?.id, id))
+        });
+        let path = focused
+            .into_iter()
+            .flat_map(|(i, _, _)| frame.ancestors(i))
+            .filter_map(|i| Some((Some(i), frame.nodes.get(i)?.id)))
+            .collect();
+        let own = focused.and_then(|(i, _, _)| Some((i, frame.behaviour(i)?.handlers.key_down.as_ref()?)));
+        if let Some((i, f)) = own
             && f(ev)
         {
-            return Outcome::by(format!("key {:?} -> {}", ev.key, label(frame, *i)));
+            return Err(Outcome::by(format!("key {:?} -> {}", ev.key, label(frame, i))));
+        }
+        Ok(KeyTarget {
+            focus: focused.map(|(_, _, id)| id),
+            path,
+            handler_ran: own.is_some(),
+        })
+    }
+
+    pub(crate) fn finish_key(
+        &mut self,
+        frame: &Frame,
+        text: &mut TextSystem,
+        ev: &KeyEvent,
+        mut target: KeyTarget,
+        repeating: bool,
+    ) -> Outcome {
+        if target.handler_ran {
+            self.take_in(frame);
+            let mut missing = foldhash::HashMap::default();
+            for (at, id) in &mut target.path {
+                if !at.and_then(|i| frame.nodes.get(i)).is_some_and(|n| n.id == *id) {
+                    *at = None;
+                    missing.insert(*id, at);
+                }
+            }
+            if !missing.is_empty() {
+                for (i, n) in frame.nodes.iter().enumerate() {
+                    if let Some(at) = missing.remove(&n.id) {
+                        *at = Some(i);
+                        if missing.is_empty() {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let live = |layers: &Stack, i| frame.shown(i) && !disabled(frame, i) && !layers.blocked(i);
+        let focused = target.path.first().and_then(|(at, _)| *at).filter(|&i| {
+            live(&self.layers, i)
+                && target.focus == focus::focused()
+                && frame.behaviour(i).and_then(|b| b.focus).map(|h| h.id()) == target.focus
+        });
+        if ev.is(NamedKey::Tab) {
+            return self.tab(frame, ev.modifiers.shift);
         }
         if let Some(i) = focused
             && let Some(out) = self.edit(frame, text, i, ev)
@@ -3679,24 +3729,20 @@ impl InputState {
             }
             return out;
         }
-        let asked = own.map(|(i, _)| i);
-        let chain = |start: usize| -> Option<Outcome> {
-            // A disabled node's handler does not run, nor one not shown.
-            for i in frame
-                .ancestors(start)
-                .filter(|&i| Some(i) != asked && !disabled(frame, i) && frame.shown(i))
-            {
-                if let Some(f) = frame.behaviour(i).and_then(|b| b.handlers.key_down.clone())
-                    && f(ev)
-                {
-                    return Some(Outcome::by(format!("key {:?} -> {}", ev.key, label(frame, i))));
-                }
-            }
-            None
+        let ask = |i| -> Option<Outcome> {
+            let handler = frame.behaviour(i)?.handlers.key_down.as_ref()?;
+            handler(ev).then(|| Outcome::by(format!("key {:?} -> {}", ev.key, label(frame, i))))
         };
         // A control inside that takes Escape (a filter clearing its text)
         // keeps it from the layer.
-        if let Some(out) = focused.and_then(chain) {
+        if let Some(out) = target
+            .path
+            .iter()
+            .skip(1)
+            .filter_map(|(at, _)| *at)
+            .filter(|&i| live(&self.layers, i))
+            .find_map(ask)
+        {
             return out;
         }
         if ev.is(NamedKey::Escape)
@@ -3713,11 +3759,11 @@ impl InputState {
         // only. A chain that climbed through the floor already asked it;
         // a floor not shown takes no key.
         let floor = self.layers.floor;
-        let floor_layer = frame.nodes.get(floor).map(|n| n.layer);
-        let focused_layer = focused.and_then(|i| frame.nodes.get(i)).map(|n| n.layer);
-        if frame.shown(floor)
-            && (focused_layer.is_none() || focused_layer != floor_layer)
-            && let Some(out) = chain(floor)
+        if let Some(out) = frame
+            .ancestors(floor)
+            .filter(|&i| live(&self.layers, i))
+            .filter(|&i| !target.path.iter().any(|(at, _)| *at == Some(i)))
+            .find_map(ask)
         {
             return out;
         }
@@ -3735,7 +3781,7 @@ impl InputState {
         // Enter and Space press the focused control; a held Space only
         // once (a browser presses a button on Space's release).
         let space = ev.is(NamedKey::Space) || ev.text.as_deref() == Some(" ");
-        let activates = ev.is(NamedKey::Enter) || (space && !self.repeating);
+        let activates = ev.is(NamedKey::Enter) || (space && !repeating);
         if activates
             && let Some(i) = focused
             && self.press(frame, i, ev.modifiers)
@@ -3810,6 +3856,9 @@ impl InputState {
                 })
             }
             (Action::SetValue, Some(ActionData::Value(v))) => b.field.as_ref().is_some_and(|f| {
+                if Self::input_mode(frame, i).is_none_or(|(mode, _)| mode.read_only) {
+                    return false;
+                }
                 f.set_text(v.as_ref());
                 f.reveal();
                 true

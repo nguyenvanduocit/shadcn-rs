@@ -1186,6 +1186,18 @@ impl LayoutTree {
                 None,
             ),
             Element::Input(n) => {
+                let (mode, placeholder, multiline) = super::binding::InputBindings::resolve(
+                    &mut ex.input_bindings,
+                    &n.kind,
+                    self.held.get(&ex.path).and_then(|h| h.input.as_ref()),
+                    common.held_by,
+                    *self.probe,
+                    &self.marks,
+                    u,
+                );
+                if focused && !mode.composes() && n.kind.field.edit.with_untracked(|e| e.preedit().is_some()) {
+                    n.kind.field.edit.update(crate::edit::TextEdit::end_composition);
+                }
                 // Its value read (not its scroll, which placing reads), and
                 // what it shows made once, shared with what places it: the
                 // text it showed before kept when the same (a caret moved).
@@ -1193,23 +1205,23 @@ impl LayoutTree {
                     Pending::Input(p) => Some(&p.shown),
                     _ => None,
                 };
-                let (shown, preedit) = n.kind.field.edit.with(|e| n.kind.mode.shown(e, last));
+                let (shown, preedit) = n.kind.field.edit.with(|e| mode.shown(e, last));
                 let content = Arc::clone(&shown.text);
                 (
                     Pending::Input(Box::new(PendingInput {
                         field: n.kind.field,
                         shown,
                         preedit,
-                        placeholder: n.kind.placeholder.clone(),
+                        placeholder,
                         placeholder_color: style.placeholder_color,
                         selection_color: style.selection_color,
-                        multiline: n.kind.multiline,
-                        mode: n.kind.mode,
+                        multiline,
+                        mode,
                     })),
                     Some(Leaf::Input {
                         content,
                         text: text.clone(),
-                        multiline: n.kind.multiline,
+                        multiline,
                     }),
                 )
             }

@@ -110,6 +110,16 @@ of its Tab stops.
   root took the key. That rule let a shown toaster swallow app shortcuts.
 - Research: `docs/research-2026-11-30-engfix.md`.
 
+### A key whose focused handler changed the tree or focus (D141, 2026-11-30)
+
+- The focused node and its ancestors are captured by `NodeId` before any user code runs. That is the key's path, as
+  the DOM fixes `event.path` at dispatch. After the single refresh, an ancestor on the path is asked only if it is
+  live: its `NodeId` is in the refreshed frame, and it is shown, enabled and not below a modal. A removed node's
+  handler never runs.
+- The target's default actions (text edit, paste, Enter/Space press) run only if the target is still the same,
+  focused and reachable node. Escape to the layer, the floor (minus nodes already on the path), window listeners and
+  Tab read the refreshed frame and the current focus, as a browser's default actions read the focused area.
+
 ### Pointer outside
 
 - A mouse or pen dismisses as the button goes down, on any button, as reka's `pointerdownoutside` does: primary,
