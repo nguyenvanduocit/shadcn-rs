@@ -3,8 +3,7 @@ use gui::{Div, Icon, ScenarioError, Signal, div, icon, text};
 use shadcn::focus::StateLook;
 use shadcn::{
     BubbleAlign, BubbleProps, BubbleReactionsSide, BubbleVariant, ButtonSize, ButtonVariant, CollapsibleOptions,
-    bubble, bubble_content, bubble_content_button, bubble_group, bubble_reactions, bubble_reactions_button, button,
-    collapsible, popover, theme, toast, toaster, tooltip,
+    bubble, bubble_button, bubble_group, button, collapsible, popover, theme, toast, toaster, tooltip,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -23,13 +22,9 @@ fn column(gap: f32) -> Div {
         .padding_y(48.0)
 }
 
-fn said(variant: BubbleVariant, align: BubbleAlign, words: &str) -> Div {
+fn said(variant: BubbleVariant, align: BubbleAlign, words: &str) -> shadcn::Bubble {
     let p = BubbleProps { variant, align };
-    bubble(p).child(bubble_content(p).child(words.to_owned()))
-}
-
-fn reactions(side: BubbleReactionsSide, at: BubbleAlign, emoji: &[&str]) -> Div {
-    bubble_reactions(side, at).children(emoji.iter().map(|&e| e.to_owned()))
+    bubble(p, words.to_owned())
 }
 
 /// BubbleCollapsibleDemo's long reply.
@@ -88,14 +83,15 @@ fn collapsed(open: &Signal<bool>) -> Div {
     };
     column(32.0)
         .child(said(V::Muted, Start, "How can I help you today?"))
-        .child(bubble(p).child(
-            bubble_content(p).child(collapsible(open, CollapsibleOptions::default(), move |cx| {
+        .child(bubble(
+            p,
+            collapsible(open, CollapsibleOptions::default(), move |cx| {
                 let mut parts = vec![cx.child(gui::text_bound(body))];
                 if long {
                     parts.push(cx.trigger_in(toggle(), |button| div().child(button)));
                 }
                 cx.column(parts)
-            })),
+            }),
         ))
 }
 
@@ -106,11 +102,11 @@ fn grouped() -> Div {
             bubble_group()
                 .child(said(V::Default, End, "You tell me!"))
                 .child(said(V::Default, End, "It worked yesterday. You broke it!"))
-                .child(said(V::Default, End, "Find the bug and fix it.").child(reactions(
+                .child(said(V::Default, End, "Find the bug and fix it.").reactions(
                     BubbleReactionsSide::Bottom,
                     Start,
-                    &["👀"],
-                ))),
+                    ["👀"],
+                )),
         )
         .child(said(
             V::Muted,
@@ -125,9 +121,9 @@ fn choices() -> Div {
         align: End,
     };
     let choice = |words: &str, said: &'static str| {
-        bubble(p).child(bubble_content_button(p).child(words.to_owned()).on_click(move |_| {
+        bubble_button(p, words.to_owned(), move |_| {
             toast(said);
-        }))
+        })
     };
     column(32.0)
         .child(said(V::Muted, Start, "How can I help you today?"))
@@ -160,25 +156,25 @@ fn failed(details: Signal<bool>) -> Div {
     column(16.0)
         .child(said(V::Default, End, "Run the build script."))
         .child(
-            said(V::Destructive, Start, "Failed to run the command.").child(
-                bubble_reactions_button(BubbleReactionsSide::Bottom, End).child(
-                    popover(info, |panel| {
-                        panel.child(
-                            div()
-                                .display(Display::Flex)
-                                .flex_direction(FlexDirection::Column)
-                                .gap(4.0)
-                                .text_size(14.0)
-                                .line_height(20.0)
-                                .child(text("Command failed with exit code 1").font_weight(500))
-                                .child(
-                                    text("ENOENT: no such file or directory, open pnpm-lock.yaml")
-                                        .text_color(t.muted_foreground),
-                                ),
-                        )
-                    })
-                    .open(details),
-                ),
+            said(V::Destructive, Start, "Failed to run the command.").reaction_button(
+                BubbleReactionsSide::Bottom,
+                End,
+                popover(info, |panel| {
+                    panel.child(
+                        div()
+                            .display(Display::Flex)
+                            .flex_direction(FlexDirection::Column)
+                            .gap(4.0)
+                            .text_size(14.0)
+                            .line_height(20.0)
+                            .child(text("Command failed with exit code 1").font_weight(500))
+                            .child(
+                                text("ENOENT: no such file or directory, open pnpm-lock.yaml")
+                                    .text_color(t.muted_foreground),
+                            ),
+                    )
+                })
+                .open(details),
             ),
         )
 }
@@ -187,13 +183,15 @@ fn read_receipt() -> Div {
     column(16.0)
         .child(said(V::Secondary, Start, "Did you remove the stale route?"))
         .child(
-            said(V::Default, End, "Yes, removed it from the registry.").child(
-                bubble_reactions_button(BubbleReactionsSide::Bottom, End).child(tooltip(
+            said(V::Default, End, "Yes, removed it from the registry.").reaction_button(
+                BubbleReactionsSide::Bottom,
+                End,
+                tooltip(
                     button(ButtonVariant::Ghost, ButtonSize::IconSm)
                         .radius(9999.0)
                         .child(icon(Icon::Check)),
                     text("Read on Jan 5, 2026 at 4:32 PM"),
-                )),
+                ),
             ),
         )
 }
@@ -217,7 +215,7 @@ pub fn render() -> Render {
                                 Start,
                                 "I can group messages, switch sides, and keep the whole thread easy to scan.",
                             )
-                            .child(reactions(bottom, End, &["👍"])),
+                            .reactions(bottom, End, ["👍"]),
                         ),
                 )
                 .child(said(V::Default, End, "Sure. Hit me with your best demo."))
@@ -227,7 +225,7 @@ pub fn render() -> Render {
                         Start,
                         "Yes. You are reading a demo that is demoing itself. Very meta. Very on-brand.",
                     )
-                    .child(reactions(bottom, End, &["👍", "🔥", "👀", "+2"])),
+                    .reactions(bottom, End, ["👍", "🔥", "👀", "+2"]),
                 ),
         );
         let variants = demo(
@@ -241,7 +239,7 @@ pub fn render() -> Render {
                         Start,
                         "This one is muted. It uses a lower emphasis color for the chat bubble.",
                     )
-                    .child(reactions(bottom, End, &["👍"])),
+                    .reactions(bottom, End, ["👍"]),
                 )
                 .child(said(
                     V::Tinted,
@@ -250,11 +248,11 @@ pub fn render() -> Render {
                 ))
                 .child(said(V::Outline, Start, "We can also use an outlined variant."))
                 .child(
-                    said(V::Destructive, End, "Or a destructive variant with a reaction.").child(reactions(
+                    said(V::Destructive, End, "Or a destructive variant with a reaction.").reactions(
                         bottom,
                         End,
-                        &["🔥"],
-                    )),
+                        ["🔥"],
+                    ),
                 )
                 // One text run: gui draws neither the <b> nor the <code> inline.
                 .child(said(
@@ -271,11 +269,11 @@ pub fn render() -> Render {
             "BubbleReactionsDemo.vue",
             column(48.0)
                 .child(
-                    said(V::Muted, End, "I don't need tests, I know my code works.").child(reactions(
+                    said(V::Muted, End, "I don't need tests, I know my code works.").reactions(
                         bottom,
                         Start,
-                        &["👍", "😮"],
-                    )),
+                        ["👍", "😮"],
+                    ),
                 )
                 .child(
                     said(
@@ -283,7 +281,7 @@ pub fn render() -> Render {
                         Start,
                         "Bold. Fine I'll add some tests. I'll let you know when they're done.",
                     )
-                    .child(reactions(bottom, End, &["👀", "🚀", "+2"])),
+                    .reactions(bottom, End, ["👀", "🚀", "+2"]),
                 )
                 .child(
                     said(
@@ -291,15 +289,15 @@ pub fn render() -> Render {
                         End,
                         "Tests passed on the first try. All 142 of them. Looking good!",
                     )
-                    .child(reactions(BubbleReactionsSide::Top, Start, &["🎉", "👏"])),
+                    .reactions(BubbleReactionsSide::Top, Start, ["🎉", "👏"]),
                 )
                 .child(
-                    said(V::Destructive, Start, "Are you sure I can run this command?").child(
-                        bubble_reactions_button(bottom, End).child(
-                            button(ButtonVariant::Ghost, ButtonSize::Sm)
-                                .child("Yes, run it")
-                                .on_click(move |_| r.set(true)),
-                        ),
+                    said(V::Destructive, Start, "Are you sure I can run this command?").reaction_button(
+                        bottom,
+                        End,
+                        button(ButtonVariant::Ghost, ButtonSize::Sm)
+                            .child("Yes, run it")
+                            .on_click(move |_| r.set(true)),
                     ),
                 ),
         );

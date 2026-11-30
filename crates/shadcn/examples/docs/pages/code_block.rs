@@ -1,14 +1,13 @@
 mod stream;
 
 use gui::prelude::*;
-use gui::{Bind, Div, Element, Icon, Model, ScenarioError, Signal, div, icon, span, text};
+use gui::{Bind, Div, Icon, Model, ScenarioError, Signal, div, icon, span, text};
 use shadcn::focus::StateLook;
 use shadcn::{
     Button, ButtonSize, ButtonVariant, CodeBlockContentProps, CodeBlockLine, CodeBlockLineVariant, CodeBlockProps,
-    CodeBlockSize, CodeBlockVariant, MessageProps, TraceStatus, button, code_block, code_block_actions,
-    code_block_content, code_block_copy_button, code_block_floating_actions, code_block_footer, code_block_header,
-    code_block_lines, code_block_title, highlighted_lines, message, message_content, tabs, theme, trace,
-    trace_collapsible, trace_collapsible_content, trace_collapsible_trigger, trace_icon, trace_line, trace_title,
+    CodeBlockSize, CodeBlockVariant, MessageProps, TraceStatus, button, code_block, code_block_copy_button,
+    code_block_lines, highlighted_lines, message, tabs, theme, trace, trace_collapsible, trace_icon, trace_line,
+    trace_title,
 };
 
 use super::thread::{user_turn, wait};
@@ -217,10 +216,6 @@ fn frame() -> Div {
     div().width(pct(100.0)).max_width(448.0)
 }
 
-fn with_header(p: CodeBlockProps) -> CodeBlockProps {
-    CodeBlockProps { header: true, ..p }
-}
-
 fn plain() -> CodeBlockContentProps {
     CodeBlockContentProps::default()
 }
@@ -245,14 +240,9 @@ fn titled(
     c: CodeBlockContentProps,
     lines: Vec<CodeBlockLine>,
 ) -> Div {
-    let p = with_header(p);
-    code_block(p)
-        .child(
-            code_block_header(p)
-                .child(code_block_title(p, glyph, title))
-                .child(copy.map(|value| code_block_actions().child(code_block_copy_button(value)))),
-        )
-        .child(code_block_content(p, c, lines))
+    code_block(p, c, lines)
+        .header(glyph, title, copy.map(code_block_copy_button))
+        .build()
 }
 
 /// `code` highlighted in `language`, each line marked by `variant(index)`.
@@ -265,13 +255,6 @@ fn marked(code: &str, language: &str, variant: impl Fn(usize) -> CodeBlockLineVa
             line
         })
         .collect()
-}
-
-/// A header holding a title and `actions`.
-fn header(p: CodeBlockProps, glyph: Option<Icon>, title: &str, actions: Vec<Element>) -> Div {
-    code_block_header(p)
-        .child(code_block_title(p, glyph, title))
-        .child(code_block_actions().children(actions))
 }
 
 /// The wrap toggle: `aria-pressed:text-foreground`.
@@ -332,50 +315,41 @@ fn logs() -> String {
 /// the Vue file folded to `max-h-64`; expanded it shows in full, or scrolls
 /// inside `max-h-96`.
 fn show_more(expanded: &Signal<bool>, scroll: bool) -> Div {
-    let p = CodeBlockProps {
-        header: true,
-        footer: true,
-        ..CodeBlockProps::default()
-    };
+    let p = CodeBlockProps::default();
     let open = expanded.get();
-    let content = code_block_content(p, numbered(), highlighted_lines(CHAT_COMPONENT, "vue"));
-    let content = match (open, scroll) {
-        (false, _) => {
-            let mut c = content.max_height(256.0).mask(ScrollFade {
+    let block = code_block(p, numbered(), highlighted_lines(CHAT_COMPONENT, "vue")).content_style(|content| {
+        match (open, scroll) {
+            (false, _) => {
+                let mut c = content.max_height(256.0).mask(ScrollFade {
+                    axis: Axis::Vertical,
+                    start: true,
+                    end: true,
+                    size: None,
+                });
+                c.style_mut().overflow_y = gui::style::Overflow::Hidden;
+                c
+            }
+            (true, true) => content.max_height(384.0).mask(ScrollFade {
                 axis: Axis::Vertical,
                 start: true,
                 end: true,
                 size: None,
-            });
-            c.style_mut().overflow_y = gui::style::Overflow::Hidden;
-            c
+            }),
+            (true, false) => content,
         }
-        (true, true) => content.max_height(384.0).mask(ScrollFade {
-            axis: Axis::Vertical,
-            start: true,
-            end: true,
-            size: None,
-        }),
-        (true, false) => content,
-    };
+    });
     let toggle = *expanded;
     frame().child(
-        code_block(p)
-            .child(header(
-                p,
-                None,
-                "components/Chat.vue",
-                vec![code_block_copy_button(CHAT_COMPONENT).into_element()],
-            ))
-            .child(content)
-            .child(
-                code_block_footer(p).justify_content(Justify::Center).child(
+        block
+            .header(None, "components/Chat.vue", [code_block_copy_button(CHAT_COMPONENT)])
+            .footer(|footer| {
+                footer.justify_content(Justify::Center).child(
                     button(ButtonVariant::Ghost, ButtonSize::Xs)
                         .child(icon(Icon::ChevronDown).rotate(if open { 180.0 } else { 0.0 }))
                         .child(if open { "Show less" } else { "Show more" })
                         .on_click(move |_| toggle.update(|o| *o = !*o)),
-                ),
-            ),
+                )
+            }),
     )
 }
 
@@ -388,17 +362,20 @@ fn ran(open: &Signal<bool>, failed: bool, title: &str, output: &str) -> gui::Ele
         } else {
             CodeBlockVariant::Default
         },
-        ..CodeBlockProps::default()
     };
     let line = trace_line(failed.then_some(TraceStatus::Error))
         .child(trace_icon(icon(Icon::Terminal)))
         .child(trace_title(title));
     trace_collapsible()
         .model(Model::bind(*open))
-        .child(trace_collapsible_trigger(failed, line))
-        .child(trace_collapsible_content().map_root(|c| {
-            c.child(code_block(p).child(code_block_content(p, wrapped(), code_block_lines(output)).max_height(256.0)))
-        }))
+        .trigger(failed, line)
+        .content(|c| {
+            c.child(
+                code_block(p, wrapped(), code_block_lines(output))
+                    .content_style(|c| c.max_height(256.0))
+                    .build(),
+            )
+        })
         .into_element()
 }
 
@@ -421,7 +398,7 @@ fn typeset_code(code: &str, size: f32) -> gui::Span {
 fn typeset() -> Div {
     const SIZE: f32 = 16.0;
     let flow = 1.25 * SIZE;
-    let p = with_header(CodeBlockProps::default());
+    let p = CodeBlockProps::default();
     let prose = |d: gui::Text| d.line_height(1.75 * SIZE);
     frame()
         .text_size(SIZE)
@@ -440,20 +417,15 @@ fn typeset() -> Div {
                 .margin_top(SIZE),
         )
         .child(
-            code_block(p)
+            code_block(p, numbered(), highlighted_lines(CHAT_ROUTE_ONE_LINE, "ts"))
                 // A component in the flow takes the flow above it, in its own `text-sm`.
                 .margin_top(1.25 * 14.0)
-                .child(header(
-                    p,
+                .header(
                     Some(Icon::FileCode),
                     "server/api/chat.post.ts",
                     vec![code_block_copy_button(CHAT_ROUTE_ONE_LINE).into_element()],
-                ))
-                .child(code_block_content(
-                    p,
-                    numbered(),
-                    highlighted_lines(CHAT_ROUTE_ONE_LINE, "ts"),
-                )),
+                )
+                .build(),
         )
         .child(
             prose(text("The "))
@@ -542,11 +514,11 @@ pub fn render() -> Render {
                 ))
                 .child(demo(
                     "CodeBlockBasicDemo.vue",
-                    frame().child(code_block(d).child(code_block_content(d, plain(), code_block_lines(BUILD)))),
+                    frame().child(code_block(d, plain(), code_block_lines(BUILD)).build()),
                 ))
                 .child(demo(
                     "CodeBlockLineNumbersDemo.vue",
-                    frame().child(code_block(d).child(code_block_content(d, numbered(), code_block_lines(PACKAGE)))),
+                    frame().child(code_block(d, numbered(), code_block_lines(PACKAGE)).build()),
                 ))
                 .child(demo(
                     "CodeBlockDiffDemo.vue",
@@ -555,9 +527,9 @@ pub fn render() -> Render {
                 .child(demo(
                     "CodeBlockFloatingActionsDemo.vue",
                     frame().child(
-                        code_block(d)
-                            .child(code_block_content(d, plain(), code_block_lines(DEPENDENCIES)))
-                            .child(code_block_floating_actions(d, [code_block_copy_button(DEPENDENCIES)])),
+                        code_block(d, plain(), code_block_lines(DEPENDENCIES))
+                            .floating_actions(|actions| [actions.copy_button(DEPENDENCIES)])
+                            .build(),
                     ),
                 ))
                 .child(demo(
@@ -600,12 +572,12 @@ pub fn render() -> Render {
                         .display(Display::Flex)
                         .flex_direction(FlexDirection::Column)
                         .gap(16.0)
-                        .child(code_block(d).child(code_block_content(d, plain(), code_block_lines(TOO_LARGE))))
-                        .child(code_block(d).child(code_block_content(d, wrapped(), code_block_lines(TOO_LARGE)))),
+                        .child(code_block(d, plain(), code_block_lines(TOO_LARGE)).build())
+                        .child(code_block(d, wrapped(), code_block_lines(TOO_LARGE)).build()),
                 ))
                 .child(demo(
                     "CodeBlockHighlightedLinesDemo.vue",
-                    frame().child(code_block(d).child(code_block_content(d, numbered(), highlighted))),
+                    frame().child(code_block(d, numbered(), highlighted).build()),
                 ))
                 .child(demo(
                     "CodeBlockStartLineDemo.vue",
@@ -622,55 +594,53 @@ pub fn render() -> Render {
                     )),
                 ))
                 .child(demo("CodeBlockDemo.vue", {
-                    let p = with_header(d);
+                    let p = d;
                     let wrap = s.wrap.get();
                     div().width(pct(100.0)).max_width(512.0).child(
-                        code_block(p)
-                            .child(header(
-                                p,
-                                Some(Icon::FileCode),
-                                "server/api/chat.post.ts",
-                                vec![
-                                    wrap_button(&s.wrap).into_element(),
-                                    download_button().into_element(),
-                                    code_block_copy_button(CHAT_ROUTE).into_element(),
-                                ],
-                            ))
-                            .child(code_block_content(
-                                p,
-                                CodeBlockContentProps { wrap, ..numbered() },
-                                marked(CHAT_ROUTE, "ts", |i| {
-                                    if (5..=9).contains(&i) {
-                                        CodeBlockLineVariant::Highlighted
-                                    } else {
-                                        CodeBlockLineVariant::Default
-                                    }
-                                }),
-                            )),
+                        code_block(
+                            p,
+                            CodeBlockContentProps { wrap, ..numbered() },
+                            marked(CHAT_ROUTE, "ts", |i| {
+                                if (5..=9).contains(&i) {
+                                    CodeBlockLineVariant::Highlighted
+                                } else {
+                                    CodeBlockLineVariant::Default
+                                }
+                            }),
+                        )
+                        .header(
+                            Some(Icon::FileCode),
+                            "server/api/chat.post.ts",
+                            vec![
+                                wrap_button(&s.wrap).into_element(),
+                                download_button().into_element(),
+                                code_block_copy_button(CHAT_ROUTE).into_element(),
+                            ],
+                        )
+                        .build(),
                     )
                 }))
                 .child(demo("CodeBlockActionsDemo.vue", {
-                    let p = with_header(d);
+                    let p = d;
                     frame().child(
-                        code_block(p)
-                            .child(header(
-                                p,
-                                Some(Icon::Terminal),
-                                "Terminal",
-                                vec![
-                                    wrap_button(&s.wrap_lint).into_element(),
-                                    download_button().into_element(),
-                                    code_block_copy_button(LINT).into_element(),
-                                ],
-                            ))
-                            .child(code_block_content(
-                                p,
-                                CodeBlockContentProps {
-                                    wrap: s.wrap_lint.get(),
-                                    ..plain()
-                                },
-                                code_block_lines(LINT),
-                            )),
+                        code_block(
+                            p,
+                            CodeBlockContentProps {
+                                wrap: s.wrap_lint.get(),
+                                ..plain()
+                            },
+                            code_block_lines(LINT),
+                        )
+                        .header(
+                            Some(Icon::Terminal),
+                            "Terminal",
+                            vec![
+                                wrap_button(&s.wrap_lint).into_element(),
+                                download_button().into_element(),
+                                code_block_copy_button(LINT).into_element(),
+                            ],
+                        )
+                        .build(),
                     )
                 }))
                 .child(demo(
@@ -685,26 +655,20 @@ pub fn render() -> Render {
                     )),
                 ))
                 .child(demo("CodeBlockHeightDemo.vue", {
-                    let p = with_header(d);
+                    let p = d;
                     let logs = logs();
                     frame().child(
-                        code_block(p)
-                            .child(header(
-                                p,
-                                None,
-                                "Logs",
-                                vec![code_block_copy_button(logs.clone()).into_element()],
-                            ))
-                            .child(
-                                code_block_content(p, plain(), code_block_lines(&logs))
-                                    .max_height(192.0)
-                                    .mask(ScrollFade {
-                                        axis: Axis::Vertical,
-                                        start: true,
-                                        end: true,
-                                        size: None,
-                                    }),
-                            ),
+                        code_block(p, plain(), code_block_lines(&logs))
+                            .header(None, "Logs", vec![code_block_copy_button(logs.clone()).into_element()])
+                            .content_style(|c| {
+                                c.max_height(192.0).mask(ScrollFade {
+                                    axis: Axis::Vertical,
+                                    start: true,
+                                    end: true,
+                                    size: None,
+                                })
+                            })
+                            .build(),
                     )
                 }))
                 .child(demo(
@@ -737,9 +701,9 @@ pub fn render() -> Render {
                         .text_size(14.0)
                         .line_height(20.0)
                         .child(user_turn("How do I stream a response?"))
-                        .child(
-                            message(p).child(
-                                message_content(p)
+                        .child(message(p, |root| {
+                            root.content(|content| {
+                                content
                                     .gap(12.0)
                                     .child(text("Create a server route that returns the stream:"))
                                     .child(titled(
@@ -750,9 +714,9 @@ pub fn render() -> Render {
                                         plain(),
                                         highlighted_lines(CHAT_ROUTE_SHORT, "ts"),
                                     ))
-                                    .child(text("The client reads it with Chat from @ai-sdk/vue.")),
-                            ),
-                        )
+                                    .child(text("The client reads it with Chat from @ai-sdk/vue."))
+                            })
+                        }))
                 }))
                 .child(demo("CodeBlockShowMoreDemo.vue", show_more(&s.more, false)))
                 .child(demo("CodeBlockShowMoreScrollDemo.vue", show_more(&s.more_scroll, true)))

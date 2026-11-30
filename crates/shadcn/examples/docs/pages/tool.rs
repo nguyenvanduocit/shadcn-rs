@@ -2,12 +2,11 @@
 //! reader's approval, and a file read that opens in a sheet.
 
 use gui::prelude::*;
-use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon, text};
+use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon};
 use shadcn::{
     ButtonSize, ButtonVariant, CodeBlockContentProps, CodeBlockProps, ItemMediaVariant, ItemSize, ItemVariant,
-    SheetSide, TraceStatus, button, code_block, code_block_content, code_block_lines, sheet, spinner, trace,
-    trace_action, trace_collapsible, trace_collapsible_content, trace_collapsible_trigger, trace_end_icon, trace_icon,
-    trace_line, trace_title,
+    SheetSide, TraceStatus, button, code_block, code_block_lines, sheet, spinner, trace, trace_action,
+    trace_collapsible, trace_end_icon, trace_icon, trace_line, trace_title,
 };
 
 use super::thread::{Follow, Script, Step, after, assistant_turn, output, said, stream, thread, user_turn, wait};
@@ -24,8 +23,8 @@ fn ran(open: &Signal<bool>, failed: bool, title: &str, out: &str) -> Element {
     let status = failed.then_some(TraceStatus::Error);
     trace_collapsible()
         .model(Model::bind(*open))
-        .child(trace_collapsible_trigger(failed, line(status, Icon::Terminal, title)))
-        .child(trace_collapsible_content().map_root(|c| c.child(output(out))))
+        .trigger(failed, line(status, Icon::Terminal, title))
+        .content(|c| c.child(output(out)))
         .into_element()
 }
 
@@ -262,25 +261,27 @@ impl Cleanup {
 
     fn view(&self) -> Div {
         const COMMAND: &str = "rm -rf dist";
-        let thinking = self.thinking.get();
-        let status = thinking.then_some(TraceStatus::Running);
-        let mark: Element = if thinking {
-            spinner().into_element()
-        } else {
-            icon(Icon::CircleCheck).into_element()
-        };
-        let open = &self.open.open;
+        let thinking = self.thinking;
+        let thought = self.thought;
+        let head = gui::component::dynamic_view(
+            move || thinking.get(),
+            |&live| {
+                let mark = if live {
+                    spinner().into_element()
+                } else {
+                    icon(Icon::CircleCheck).into_element()
+                };
+                trace_line(live.then_some(TraceStatus::Running))
+                    .child(trace_icon(mark))
+                    .child(trace_title(if live { "Thinking" } else { "Thought" }))
+            },
+        );
         let reasoning = trace()
             .child(
                 trace_collapsible()
-                    .model(Model::bind(*open))
-                    .child(trace_collapsible_trigger(
-                        false,
-                        trace_line(status)
-                            .child(trace_icon(mark))
-                            .child(trace_title(if thinking { "Thinking" } else { "Thought" })),
-                    ))
-                    .child(trace_collapsible_content().map_root(|c| c.child(text(self.thought.get())))),
+                    .model(Model::bind(self.open.open))
+                    .trigger(false, head)
+                    .content(|c| c.child(gui::text_bound(move || thought.get()))),
             )
             .into_element();
         let tool: Element = match self.approval.get() {
@@ -382,11 +383,11 @@ impl FileRead {
                     .title_style(|t| t.font_family(FontFamily::GEIST_MONO))
                     .description(format!("{lines} lines"))
                     .child(
-                        code_block(p)
+                        code_block(p, content, code_block_lines(PACKAGE_JSON))
                             .margin_x(24.0)
                             .margin_bottom(24.0)
                             .width(Length::Auto)
-                            .child(code_block_content(p, content, code_block_lines(PACKAGE_JSON))),
+                            .build(),
                     )
             })
             .trigger(trace_action(

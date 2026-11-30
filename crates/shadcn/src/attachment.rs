@@ -8,8 +8,7 @@ use gui::prelude::*;
 use gui::{Div, Icon, IconElement, Image, ImageSource, Text, div, icon, image, text};
 
 use crate::button::{ButtonSize, ButtonVariant, button};
-use crate::focus::StateLook;
-use crate::theme::theme;
+use crate::theme::{ColorRole, use_theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum AttachmentSize {
@@ -56,28 +55,109 @@ pub struct AttachmentProps {
 /// Which parts an attachment holds: Vue's `has-data-[slot=…]` selectors,
 /// which set the card's padding and a vertical card's width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AttachmentSlots {
+struct AttachmentSlots {
     /// It holds an [`attachment_media`]: even padding all round.
     pub media: bool,
     /// It holds an [`attachment_content`]: wider side padding, a wider vertical card.
     pub content: bool,
 }
 
-impl Default for AttachmentSlots {
-    /// Media and content, as most attachments are.
-    fn default() -> Self {
-        Self {
-            media: true,
-            content: true,
-        }
+/// The attachment's actions can only be added through its actions row.
+pub struct AttachmentActions;
+
+/// A file card. Its media and content determine its padding and width.
+#[must_use]
+pub struct Attachment {
+    props: AttachmentProps,
+    slots: AttachmentSlots,
+    children: Vec<gui::Element>,
+    trigger: bool,
+}
+
+pub fn attachment(props: AttachmentProps) -> Attachment {
+    Attachment {
+        props,
+        slots: AttachmentSlots {
+            media: false,
+            content: false,
+        },
+        children: Vec::new(),
+        trigger: false,
+    }
+}
+
+impl Attachment {
+    pub fn media(mut self, variant: AttachmentMediaVariant, content: impl IntoElement) -> Self {
+        self.slots.media = true;
+        self.children
+            .push(attachment_media(self.props, variant).child(content).into_element());
+        self
+    }
+
+    pub fn icon(self, icon: Icon) -> Self {
+        let glyph = attachment_icon(self.props, icon);
+        self.media(AttachmentMediaVariant::Icon, glyph)
+    }
+
+    pub fn image(self, source: Option<ImageSource>) -> Self {
+        self.media(AttachmentMediaVariant::Image, source.map(attachment_image))
+    }
+
+    /// The file name and optional details share one content column.
+    pub fn content(mut self, title: impl Into<String>, description: Option<&str>) -> Self {
+        self.slots.content = true;
+        self.children.push(
+            attachment_content(self.props)
+                .child(attachment_title(title))
+                .child(description.map(|s| attachment_description(self.props, s)))
+                .into_element(),
+        );
+        self
+    }
+
+    pub fn actions(
+        mut self,
+        fill: impl for<'s> FnOnce(
+            crate::base_parts::Parts<'s, AttachmentActions>,
+        ) -> crate::base_parts::Parts<'s, AttachmentActions>,
+    ) -> Self {
+        self.children
+            .push(crate::base_parts::build(attachment_actions(self.props), AttachmentActions, fill).into_element());
+        self
+    }
+
+    pub fn build(self) -> Div {
+        attachment_root(self.props, self.slots)
+            .when(self.trigger, trigger_node)
+            .children(self.children)
+    }
+}
+
+impl crate::base_parts::Parts<'_, AttachmentActions> {
+    pub fn action(self, icon: Icon) -> Self {
+        self.child(attachment_action(icon))
+    }
+
+    pub fn action_with(
+        self,
+        icon: Icon,
+        fill: impl for<'s> FnOnce(
+            crate::base_parts::Parts<'s, crate::base_parts::Content>,
+        ) -> crate::base_parts::Parts<'s, crate::base_parts::Content>,
+    ) -> Self {
+        self.child(crate::base_parts::build(
+            attachment_action(icon),
+            crate::base_parts::Content,
+            fill,
+        ))
     }
 }
 
 /// The attachment card; its children are [`attachment_media`],
 /// [`attachment_content`] and [`attachment_actions`], as `slots` says.
 #[must_use]
-pub fn attachment(p: AttachmentProps, slots: AttachmentSlots) -> Div {
-    let t = theme();
+fn attachment_root(p: AttachmentProps, slots: AttachmentSlots) -> Div {
+    let t = use_theme();
     let d = div()
         .named("attachment")
         .transition(Properties::COLORS)
@@ -90,12 +170,12 @@ pub fn attachment(p: AttachmentProps, slots: AttachmentSlots) -> Div {
         .flex_shrink(0.0)
         .radius(14.0)
         .border(1.0)
-        .border_color(match p.state {
-            AttachmentState::Error => t.destructive.opacity(0.3),
-            _ => t.border,
+        .border_color(move || match p.state {
+            AttachmentState::Error => t.color(ColorRole::Destructive).opacity(0.3),
+            _ => t.color(ColorRole::Border),
         })
-        .background(t.card)
-        .text_color(t.card_foreground);
+        .background(move || t.color(ColorRole::Card))
+        .text_color(move || t.color(ColorRole::CardForeground));
     // (gap, padding with media, side and top padding with content only)
     let (gap, even, (x, y)) = match p.size {
         AttachmentSize::Default => (8.0, 8.0, (10.0, 8.0)),
@@ -125,8 +205,8 @@ pub fn attachment(p: AttachmentProps, slots: AttachmentSlots) -> Div {
 
 /// The square that holds the file's icon, spinner or preview image.
 #[must_use]
-pub fn attachment_media(p: AttachmentProps, variant: AttachmentMediaVariant) -> Div {
-    let t = theme();
+fn attachment_media(p: AttachmentProps, variant: AttachmentMediaVariant) -> Div {
+    let t = use_theme();
     let error = p.state == AttachmentState::Error;
     let d = div()
         .named("attachment-media")
@@ -138,8 +218,20 @@ pub fn attachment_media(p: AttachmentProps, variant: AttachmentMediaVariant) -> 
         .justify_content(Justify::Center)
         .overflow(Overflow::Hidden)
         .radius(10.0)
-        .background(if error { t.destructive.opacity(0.1) } else { t.muted })
-        .text_color(if error { t.destructive } else { t.foreground });
+        .background(move || {
+            if error {
+                t.color(ColorRole::Destructive).opacity(0.1)
+            } else {
+                t.color(ColorRole::Muted)
+            }
+        })
+        .text_color(move || {
+            t.color(if error {
+                ColorRole::Destructive
+            } else {
+                ColorRole::Foreground
+            })
+        });
     let d = match p.size {
         AttachmentSize::Default => d.width(40.0),
         AttachmentSize::Sm => d.width(32.0),
@@ -155,7 +247,7 @@ pub fn attachment_media(p: AttachmentProps, variant: AttachmentMediaVariant) -> 
 /// An icon at the size the media gives it (`size-4`, `size-3.5` when extra
 /// small, `size-6` when vertical).
 #[must_use]
-pub fn attachment_icon(p: AttachmentProps, which: Icon) -> IconElement {
+fn attachment_icon(p: AttachmentProps, which: Icon) -> IconElement {
     let size = match (p.orientation, p.size) {
         (AttachmentOrientation::Vertical, _) => 24.0,
         (AttachmentOrientation::Horizontal, AttachmentSize::Xs) => 14.0,
@@ -166,13 +258,13 @@ pub fn attachment_icon(p: AttachmentProps, which: Icon) -> IconElement {
 
 /// A preview filling the media square.
 #[must_use]
-pub fn attachment_image(source: ImageSource) -> Image {
+fn attachment_image(source: ImageSource) -> Image {
     image(source).width(pct(100.0)).aspect_ratio(1.0)
 }
 
 /// The name and details column.
 #[must_use]
-pub fn attachment_content(p: AttachmentProps) -> Div {
+fn attachment_content(p: AttachmentProps) -> Div {
     div()
         .named("attachment-content")
         .line_height(LineHeight::Relative(1.25))
@@ -184,7 +276,7 @@ pub fn attachment_content(p: AttachmentProps) -> Div {
 
 /// The file name, cut to one line.
 #[must_use]
-pub fn attachment_title(title: impl Into<String>) -> Text {
+fn attachment_title(title: impl Into<String>) -> Text {
     text(title)
         .named("attachment-title")
         .font_weight(500)
@@ -197,8 +289,8 @@ pub fn attachment_title(title: impl Into<String>) -> Text {
 
 /// Size, type or progress under the name; red when the upload failed.
 #[must_use]
-pub fn attachment_description(p: AttachmentProps, description: impl Into<String>) -> Text {
-    let t = theme();
+fn attachment_description(p: AttachmentProps, description: impl Into<String>) -> Text {
+    let t = use_theme();
     text(description)
         .named("attachment-description")
         .margin_top(2.0)
@@ -209,17 +301,19 @@ pub fn attachment_description(p: AttachmentProps, description: impl Into<String>
         .nowrap(true)
         .overflow_x(Overflow::Hidden)
         .min_width(0.0)
-        .text_color(if p.state == AttachmentState::Error {
-            t.destructive.opacity(0.8)
-        } else {
-            t.muted_foreground
+        .text_color(move || {
+            if p.state == AttachmentState::Error {
+                t.color(ColorRole::Destructive).opacity(0.8)
+            } else {
+                t.color(ColorRole::MutedForeground)
+            }
         })
 }
 
 /// The row of [`attachment_action`] buttons; on a vertical attachment it
 /// floats over the media's top-right corner.
 #[must_use]
-pub fn attachment_actions(p: AttachmentProps) -> Div {
+fn attachment_actions(p: AttachmentProps) -> Div {
     let d = div()
         .named("attachment-actions")
         .position(Position::Relative)
@@ -235,7 +329,7 @@ pub fn attachment_actions(p: AttachmentProps) -> Div {
 /// A ghost icon button (remove, retry, cancel) showing `which` at `size-3`;
 /// give it an `.on_click`.
 #[must_use]
-pub fn attachment_action(which: Icon) -> Div {
+fn attachment_action(which: Icon) -> Div {
     button(ButtonVariant::Ghost, ButtonSize::IconXs)
         .named("attachment-action")
         .child(icon(which).size(12.0))
@@ -246,18 +340,28 @@ pub fn attachment_action(which: Icon) -> Div {
 /// transparent button over the card because HTML cannot nest buttons; here
 /// the card takes the press itself, and the [`attachment_action`] buttons
 /// inside keep theirs, as the innermost handler wins.
-#[must_use]
-pub fn attachment_trigger(attachment: Div) -> Div {
-    let t = theme();
-    attachment
-        .focusable()
-        .cursor(Cursor::Pointer)
-        .with_interaction(|mut d, i| {
-            let ring = d.style_mut().ring;
-            let shown = Ring::new(1.0, t.ring.opacity(0.5));
-            d.background_while(move || i.hovered(), t.muted.opacity(0.5))
-                .ring(move || if i.focus_visible() { Some(shown) } else { ring })
+pub fn attachment_trigger(props: AttachmentProps) -> Attachment {
+    Attachment {
+        trigger: true,
+        ..attachment(props)
+    }
+}
+
+fn trigger_node(root: Div) -> Div {
+    let t = use_theme();
+    root.focusable().cursor(Cursor::Pointer).with_interaction(|d, i| {
+        d.ring(move || {
+            i.focus_visible()
+                .then(|| Ring::new(1.0, t.color(ColorRole::Ring).opacity(0.5)))
         })
+        .background(move || {
+            if i.hovered() {
+                t.color(ColorRole::Muted).opacity(0.5)
+            } else {
+                t.color(ColorRole::Card)
+            }
+        })
+    })
 }
 
 /// A row of attachments that scrolls sideways when it overflows, its

@@ -1,0 +1,567 @@
+//! Deterministic work when content grows in place.
+
+#[test]
+fn a_mounted_tinted_bubble_follows_the_accent_across_schemes() -> Result<(), gui::ScenarioError> {
+    use shadcn::theme::{Accent, Scheme};
+    let handle = shadcn::use_theme();
+    let original = handle.get();
+    let mut scene = Scenario::measuring(
+        || {
+            once::component(|| {
+                bubble(
+                    BubbleProps {
+                        variant: shadcn::BubbleVariant::Tinted,
+                        ..Default::default()
+                    },
+                    "Reply",
+                )
+            })
+            .into_element()
+        },
+        180,
+        64,
+        1.0,
+    )?;
+    for (scheme, lightness) in [(Scheme::Light, 0.93), (Scheme::Dark, 0.3)] {
+        scene.act("switch scheme", || {
+            handle.update(|t| {
+                *t = t.clone().accent(Accent::Blue);
+                t.scheme = scheme;
+            })
+        });
+        scene.settle()?;
+        let token = handle.palette().primary;
+        let expected = gui::Color::from(token.with_lightness(lightness).with_chroma(|c| c * 0.4));
+        let background = scene
+            .last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some("bubble-content"))
+            .and_then(|n| n.look.background);
+        assert_eq!(background, Some(expected));
+        assert!(token.chroma() > 0.0);
+    }
+    scene.act("restore theme", || handle.set(original));
+    Ok(())
+}
+
+use gui::component::once;
+use gui::prelude::*;
+use gui::{Scenario, ScenarioError, Signal, text_bound};
+use shadcn::{BubbleProps, MessageProps, bubble, message, message_scroller, message_scroller_provider};
+
+fn resting_chart_pointer(resize: bool) -> Result<(), ScenarioError> {
+    use shadcn::{ChartCrosshair, ChartMark, ChartRow, ChartSeries, ChartXy, chart_xy};
+    let width = Signal::new(if resize { 180_u16 } else { 420 });
+    let count = Signal::new(2_u16);
+    let chart = move || ChartXy {
+        mark: if resize {
+            ChartMark::Bar {
+                group_padding: 0.0,
+                bar_padding: 0.0,
+            }
+        } else {
+            ChartMark::Line
+        },
+        config: vec![ChartSeries {
+            label: "Series".into(),
+            color: gui::Color::BLACK,
+        }],
+        rows: (0..count.get())
+            .map(|i| ChartRow {
+                x: f32::from(i),
+                tick: i.to_string(),
+                label: format!("Group {i}"),
+                values: vec![1.0],
+            })
+            .collect(),
+        axes: false,
+        y_ticks: None,
+        crosshair: Some(ChartCrosshair::default()),
+    };
+    let make = move || {
+        gui::div()
+            .child(gui::div().width(move || f32::from(width.get())).child(chart_xy(chart)))
+            .into_element()
+    };
+    let hovered = |s: &Scenario| {
+        s.last().nodes.iter().find_map(|n| match &n.content {
+            gui::layout::Content::Text { content, .. } if content.starts_with("Group ") => Some(content.to_string()),
+            _ => None,
+        })
+    };
+    let mut scene = Scenario::measuring(make, 460, 260, 1.0)?;
+    let x = if resize { 130.0 } else { 160.0 };
+    scene.settle()?;
+    scene.hover(x, 50.0);
+    scene.settle()?;
+    assert_eq!(
+        hovered(&scene).as_deref(),
+        Some(if resize { "Group 1" } else { "Group 0" })
+    );
+    scene.act("change plot under the resting pointer", || {
+        if resize {
+            width.set(420);
+        } else {
+            count.set(3);
+        }
+    });
+    scene.settle()?;
+    let stationary = hovered(&scene);
+    let mut fresh = Scenario::measuring(make, 460, 260, 1.0)?;
+    fresh.settle()?;
+    fresh.hover(x, 50.0);
+    fresh.settle()?;
+    assert_eq!(
+        hovered(&fresh).as_deref(),
+        Some(if resize { "Group 0" } else { "Group 1" })
+    );
+    assert_eq!(stationary, hovered(&fresh));
+    Ok(())
+}
+
+#[test]
+#[ignore = "issue 220: PLOT-HOVER re-hits a mounted plot under a resting pointer"]
+fn resting_pointer_tracks_chart_resize() -> Result<(), ScenarioError> {
+    resting_chart_pointer(true)
+}
+
+#[test]
+#[ignore = "issue 220: PLOT-HOVER re-hits a mounted plot under a resting pointer"]
+fn resting_pointer_tracks_chart_append() -> Result<(), ScenarioError> {
+    resting_chart_pointer(false)
+}
+
+#[test]
+fn code_block_body_padding_survives_header_and_footer() -> Result<(), ScenarioError> {
+    use shadcn::{code_block, code_block_lines};
+    let bottom = Signal::new(32_u16);
+    let mut scene = Scenario::measuring(
+        move || {
+            let mut root = gui::div();
+            for order in 0..3 {
+                let block = code_block(Default::default(), Default::default(), code_block_lines("one"));
+                fn parts(b: shadcn::CodeBlock<'_>) -> shadcn::CodeBlock<'_> {
+                    b.header(None, "Title", Vec::<gui::Div>::new())
+                        .footer(|p| p.child("Footer"))
+                }
+                let style = |d: gui::Div| d.padding_top(40.0).padding_bottom(move || f32::from(bottom.get()));
+                let block = match order {
+                    0 => parts(block),
+                    1 => parts(block.content_style(style)),
+                    _ => parts(block).content_style(style),
+                };
+                root = root.child(block);
+            }
+            root.into_element()
+        },
+        240,
+        600,
+        1.0,
+    )?;
+    for pad in [32, 36] {
+        scene.act("update caller padding", || bottom.set(pad));
+        scene.settle()?;
+        let pads: Vec<_> = scene
+            .last()
+            .nodes
+            .iter()
+            .filter(|n| n.name == Some("code-block-content"))
+            .map(|n| {
+                let b = n.bounds(gui::inspect::OUTSIDE);
+                let c = n.content_box(gui::inspect::OUTSIDE);
+                (c.y - b.y, (b.y + b.height) - (c.y + c.height))
+            })
+            .collect();
+        assert_eq!(pads, [(8.0, 8.0), (40.0, f32::from(pad)), (40.0, f32::from(pad))]);
+    }
+    Ok(())
+}
+
+#[test]
+fn floating_code_actions_keep_the_callers_fill_and_ring() -> Result<(), ScenarioError> {
+    let ink = Signal::new(gui::Color::hex(0x123456));
+    let mut scene = Scenario::measuring(
+        move || {
+            shadcn::code_block(Default::default(), Default::default(), shadcn::code_block_lines("one"))
+                .floating_actions(|actions| {
+                    [actions
+                        .copy_button("one")
+                        .background(move || ink.get())
+                        .ring(gui::Ring::new(4.0, gui::Color::BLACK))]
+                })
+                .into_element()
+        },
+        220,
+        100,
+        1.0,
+    )?;
+    for color in [gui::Color::hex(0x123456), gui::Color::hex(0xabcdef)] {
+        scene.act("recolor action", || ink.set(color));
+        scene.settle()?;
+        let action = scene
+            .last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some("code-block-copy-button"))
+            .unwrap();
+        assert_eq!(action.look.background, Some(color));
+        assert_eq!(action.look.ring, Some(gui::Ring::new(4.0, gui::Color::BLACK)));
+    }
+    Ok(())
+}
+
+#[test]
+fn attachment_trigger_keeps_the_callers_fill_and_ring() -> Result<(), ScenarioError> {
+    let ink = Signal::new(gui::Color::hex(0x123456));
+    let mut scene = Scenario::measuring(
+        move || {
+            shadcn::attachment_trigger(Default::default())
+                .content("File", None)
+                .build()
+                .background(move || ink.get())
+                .ring(move || gui::Ring::new(4.0, ink.get()))
+                .into_element()
+        },
+        220,
+        100,
+        1.0,
+    )?;
+    for color in [gui::Color::hex(0x123456), gui::Color::hex(0xabcdef)] {
+        scene.act("recolor file card", || ink.set(color));
+        scene.settle()?;
+        let card = scene
+            .last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some("attachment"))
+            .expect("file card");
+        assert_eq!(card.look.background, Some(color));
+        assert_eq!(card.look.ring, Some(gui::Ring::new(4.0, color)));
+    }
+    Ok(())
+}
+
+#[test]
+fn active_question_keeps_its_callers_display() -> Result<(), ScenarioError> {
+    use shadcn::{QuestionnaireItem, questionnaire};
+    let hide = Signal::new(true);
+    let active = Signal::new("first".to_owned());
+    let mut scene = Scenario::measuring(
+        move || {
+            questionnaire(vec![
+                QuestionnaireItem::new("first", &[]),
+                QuestionnaireItem::new("second", &[]),
+            ])
+            .item(active.into())
+            .compose(|root, form| {
+                root.child(form.item("first").compose(|item, parts| {
+                    item.display(move || if hide.get() { Display::None } else { Display::Grid })
+                        .child(parts.title("First question"))
+                }))
+                .child(
+                    form.item("second")
+                        .compose(|item, parts| item.child(parts.title("Second question"))),
+                )
+            })
+            .into_element()
+        },
+        220,
+        120,
+        1.0,
+    )?;
+    for (which, hidden, shows_first, shows_second) in [
+        ("first", true, false, false),
+        ("first", false, true, false),
+        ("second", false, false, true),
+        ("first", false, true, false),
+    ] {
+        scene.act("change item or caller display", || {
+            active.set(which.to_owned());
+            hide.set(hidden);
+        });
+        scene.settle()?;
+        let visible = |label: &str| {
+            scene.last().nodes.iter().any(|n| {
+                matches!(&n.content, gui::layout::Content::Text { content, .. } if content.as_ref() == label)
+                    && n.bounds(gui::inspect::OUTSIDE).height > 0.0
+            })
+        };
+        assert_eq!(
+            (visible("First question"), visible("Second question")),
+            (shows_first, shows_second)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn grouped_bars_fill_their_slot_and_keep_the_plot_when_data_changes() -> Result<(), ScenarioError> {
+    use shadcn::{ChartCrosshair, ChartMark, ChartRow, ChartSeries, ChartXy, chart_xy};
+    let width = Signal::new(180_u16);
+    let count = Signal::new(2_u16);
+    let first_color = Signal::new(gui::Color::hex(0xff0000));
+    let chart = move || ChartXy {
+        mark: ChartMark::Bar {
+            group_padding: 0.0,
+            bar_padding: 0.0,
+        },
+        config: [("Left", first_color.get()), ("Right", gui::Color::BLACK)]
+            .map(|(label, color)| ChartSeries {
+                label: label.into(),
+                color,
+            })
+            .to_vec(),
+        rows: (0..count.get())
+            .map(|i| ChartRow {
+                x: f32::from(i),
+                tick: i.to_string(),
+                label: format!("Group {i}"),
+                values: vec![1.0, 1.0],
+            })
+            .collect(),
+        axes: false,
+        y_ticks: None,
+        crosshair: Some(ChartCrosshair::default()),
+    };
+    let make = move || {
+        gui::div()
+            .child(gui::div().width(move || f32::from(width.get())).child(chart_xy(chart)))
+            .into_element()
+    };
+    let mut scene = Scenario::measuring(make, 360, 200, 1.0)?;
+    scene.settle()?;
+    let plot = |s: &Scenario| {
+        s.last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some("chart-plot"))
+            .map(|n| n.id)
+    };
+    let original = plot(&scene).expect("mounted plot");
+    for (w, n) in [(180_u16, 2_u16), (300, 2), (300, 3)] {
+        scene.hover(350.0, 190.0);
+        scene.act("resize the card or append a group", || {
+            width.set(w);
+            count.set(n);
+        });
+        scene.settle()?;
+        assert_eq!(plot(&scene), Some(original));
+        let picture = scene.shot(false)?;
+        let mut fresh = Scenario::measuring(make, 360, 200, 1.0)?;
+        fresh.settle()?;
+        let reference = fresh.shot(false)?;
+        let first_difference = picture.data().iter().zip(reference.data()).position(|(a, b)| a != b);
+        let edges = |picture: &gui::Pixels| {
+            (1..360)
+                .filter(|&x| picture.pixel(x, 50) != picture.pixel(x - 1, 50))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            first_difference,
+            None,
+            "slot {w}, groups {n}, painted edges {:?} and {:?}",
+            edges(&picture),
+            edges(&reference)
+        );
+        let group = w / (n + 1);
+        let left = w - group * 3 / 4;
+        let right = w - group / 4;
+        assert_eq!(picture.pixel(left.into(), 50), Some([255, 0, 0, 255]));
+        assert_eq!(picture.pixel(right.into(), 50), Some([0, 0, 0, 255]));
+        scene.hover(f32::from(right), 50.0);
+        scene.settle()?;
+        let expected = format!("Group {}", n - 1);
+        assert!(scene.last().nodes.iter().any(|node| matches!(&node.content,
+            gui::layout::Content::Text {content, ..} if content.as_ref() == expected)));
+    }
+    scene.hover(350.0, 190.0);
+    scene.act("change the series palette", || {
+        first_color.set(gui::Color::hex(0x0000ff))
+    });
+    scene.settle()?;
+    assert_eq!(plot(&scene), Some(original));
+    assert_eq!(scene.shot(false)?.pixel(240, 50), Some([0, 0, 255, 255]));
+    Ok(())
+}
+
+#[test]
+fn chart_ticks_keep_their_data_positions_through_resize() -> Result<(), ScenarioError> {
+    use shadcn::{ChartMark, ChartRow, ChartSeries, ChartXy, chart_xy};
+    let width = Signal::new(300_u16);
+    let mut scene = Scenario::measuring(
+        move || {
+            gui::div()
+                .child(
+                    chart_xy(ChartXy {
+                        mark: ChartMark::Line,
+                        config: vec![ChartSeries {
+                            label: "Series".into(),
+                            color: gui::Color::BLACK,
+                        }],
+                        rows: [(0.0, "A"), (1.0, "B"), (4.0, "C")]
+                            .map(|(x, tick)| ChartRow {
+                                x,
+                                tick: tick.into(),
+                                label: tick.into(),
+                                values: vec![1.0],
+                            })
+                            .to_vec(),
+                        axes: true,
+                        y_ticks: Some(3.0),
+                        crosshair: None,
+                    })
+                    .width(move || f32::from(width.get()))
+                    .height(100.0),
+                )
+                .into_element()
+        },
+        320,
+        140,
+        1.0,
+    )?;
+    for w in [300_u16, 20, 200] {
+        scene.act("resize the axis", || width.set(w));
+        scene.settle()?;
+        for (label, fraction) in [("A", 0.0), ("B", 0.25), ("C", 1.0)] {
+            let node = scene
+                .last()
+                .nodes
+                .iter()
+                .find(|n| {
+                    matches!(&n.content,
+                gui::layout::Content::Text {content, ..} if content.as_ref() == label)
+                })
+                .expect("tick label");
+            let bounds = node.bounds(gui::inspect::OUTSIDE);
+            let center = bounds.x + bounds.width / 2.0;
+            let expected = 22.5 + fraction * (f32::from(w) - 16.0 - 22.5);
+            assert!(
+                (center - expected).abs() <= 1.5,
+                "{label} at {center}, expected {expected} at width {w}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "score.py --measure"]
+#[expect(clippy::print_stdout, reason = "score.py records the frame counts")]
+fn streaming_one_token_updates_one_visible_bubble() -> Result<(), ScenarioError> {
+    let token = Signal::new(String::new());
+    let mut scene = Scenario::measuring(
+        move || {
+            message_scroller_provider(shadcn::MessageScrollerProps::default(), move |state| {
+                let list = state.viewport(
+                    (0..32).map(|i| i.to_string()).collect::<Vec<_>>(),
+                    |key: &String| (key.as_str(), false),
+                    move |i, key| {
+                        let i = i.index_untracked();
+                        let label = key;
+                        let text = text_bound(move || if i == 31 { token.get() } else { label.get() });
+                        let props = BubbleProps::default();
+                        message(MessageProps::default(), |root| {
+                            root.height(40.0).child(bubble(props, text))
+                        })
+                    },
+                );
+                message_scroller().child(list)
+            })
+            .into_element()
+        },
+        360,
+        320,
+        1.0,
+    )?;
+    scene.settle()?;
+    let before = gui::component::stats();
+    scene.act("stream one token", || token.set("hello".into()));
+    let frame = scene.frame("stream")?;
+    let after = gui::component::stats();
+    let setups = after.setups - before.setups;
+    let unmounts = after.unmounts - before.unmounts;
+    let bindings = frame.bindings;
+    println!("\nCONTENT-MEASURE stream: setups {setups} unmounts {unmounts} bindings {bindings}");
+    assert_eq!((setups, unmounts, bindings), (0, 0, 1));
+    Ok(())
+}
+
+#[test]
+#[ignore = "score.py --measure"]
+#[expect(clippy::print_stdout, reason = "score.py records the frame counts")]
+fn adding_a_chart_point() -> Result<(), ScenarioError> {
+    use shadcn::{ChartMark, ChartRow, ChartSeries, ChartXy, chart_xy};
+    let point = |x: f32| ChartRow {
+        x,
+        tick: x.to_string(),
+        label: x.to_string(),
+        values: vec![x + 1.0],
+    };
+    let rows = Signal::new(vec![point(0.0), point(1.0)]);
+    let mut scene = Scenario::measuring(
+        move || {
+            chart_xy(move || ChartXy {
+                mark: ChartMark::Line,
+                config: vec![ChartSeries {
+                    label: "Sales".into(),
+                    color: shadcn::theme().primary,
+                }],
+                rows: rows.get(),
+                axes: true,
+                y_ticks: Some(3.0),
+                crosshair: None,
+            })
+            .height(180.0)
+            .into_element()
+        },
+        300,
+        180,
+        1.0,
+    )?;
+    scene.settle()?;
+    let ticks = |scene: &Scenario| {
+        scene
+            .last()
+            .nodes
+            .iter()
+            .filter(|n| n.name == Some("chart-tick"))
+            .map(|n| {
+                let b = n.bounds(gui::inspect::OUTSIDE);
+                (n.id, b.x + b.width / 2.0)
+            })
+            .collect::<Vec<_>>()
+    };
+    let previous = ticks(&scene);
+    let has_rule =
+        |pixels: &gui::Pixels, y: u32| (y - 1..=y + 1).any(|row| pixels.pixel(10, row) != pixels.pixel(10, 10));
+    let initial = scene.shot(false)?;
+    assert!(has_rule(&initial, 38));
+    assert!(!has_rule(&initial, 51));
+    let before = gui::component::stats();
+    scene.act("append a point", || rows.update(|r| r.push(point(2.0))));
+    let frame = scene.frame("point")?;
+    let after = gui::component::stats();
+    let setups = after.setups - before.setups;
+    let unmounts = after.unmounts - before.unmounts;
+    let bindings = frame.bindings;
+    println!("\nCONTENT-MEASURE point: setups {setups} unmounts {unmounts} bindings {bindings}");
+    // This append moves the existing x ticks and y grid and adds the third x label.
+    assert_eq!((setups, unmounts, bindings), (0, 0, 1));
+    let now = ticks(&scene);
+    assert_eq!(previous.len(), 2);
+    assert_eq!(now.len(), 3);
+    assert!(
+        previous.iter().zip(&now).all(|(a, b)| a.0 == b.0),
+        "existing tick identities"
+    );
+    for ((_, x), expected) in now.iter().zip([22.5, 153.25, 284.0]) {
+        assert!((x - expected).abs() <= 1.0, "tick at {x}, expected {expected}");
+    }
+    let updated = scene.shot(false)?;
+    assert!(has_rule(&updated, 51));
+    assert!(!has_rule(&updated, 38));
+    assert!(scene.last().nodes.iter().any(|node| matches!(&node.content,
+        gui::layout::Content::Text {content, ..} if content.as_ref() == "2")));
+    Ok(())
+}

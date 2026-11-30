@@ -3,53 +3,24 @@
 //! Preview | Code block (the live demo, and the Rust that renders it), then
 //! the rest of its gallery page.
 
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use gui::prelude::*;
-use gui::{Bind, Div, Element, Icon, div, icon, text};
+use gui::{Bind, Div, Element, Icon, Signal, div, icon, text};
 use shadcn::{
-    BadgeVariant, CodeBlockContentProps, CodeBlockProps, badge, code_block, code_block_actions, code_block_content,
-    code_block_copy_button, code_block_header, code_block_title, highlighted_lines, tabs, theme,
+    BadgeVariant, CodeBlockContentProps, CodeBlockProps, badge, code_block, code_block_copy_button, highlighted_lines,
+    tabs, theme,
 };
 
 use super::Part;
-use super::catalog::Entry;
+use super::catalog::{Catalog, Entry};
 use super::fidelity::{Verdicts, grade_badge};
 use super::lift::Lifted;
 use super::prose::{h1, h2, h3, inline, lead};
-use super::source::{self, DemoCode};
+use super::source;
 
 /// The name of the box holding the rest of the gallery page.
 pub const PLAYGROUND: &str = "docs-playground";
-
-/// What a demo's block keeps between frames: the code its Code tab shows,
-/// cut from the page's source once.
-pub struct DemoState {
-    code: Option<DemoCode>,
-}
-
-impl DemoState {
-    fn new(entry: &Entry, file: &str) -> Self {
-        Self {
-            code: source::demo_code(&entry.source, file),
-        }
-    }
-}
-
-/// Demo states by page and demo file.
-pub type DemoStates = HashMap<(&'static str, &'static str), DemoState>;
-
-/// The states of the demos `lifted` holds, each cut from the page's source
-/// once: what a page's setup keeps for its render, which keeps nothing of
-/// its own (a render is `Fn`).
-pub fn demo_states(entry: &Entry, lifted: &Lifted) -> DemoStates {
-    lifted
-        .demos
-        .iter()
-        .map(|&(file, _)| ((entry.page.name, file), DemoState::new(entry, file)))
-        .collect()
-}
 
 /// The doc's first paragraph split as the module docs open, `Badge
 /// (`ui/badge`): a small label…`: the registry item, and the sentence after
@@ -162,9 +133,9 @@ fn preview(demo: Element) -> Div {
         .child(demo)
 }
 
-fn code_view(entry: &Entry, file: &str, state: &DemoState) -> Div {
+fn code_view(entry: &Entry, file: &str) -> Div {
     let t = theme();
-    let Some(found) = &state.code else {
+    let Some(found) = source::demo_code(&entry.source, file) else {
         return div().child(
             inline(&format!(
                 "`{file}` reaches `demo()` from outside `{}`, so there is no call here to show.",
@@ -175,24 +146,19 @@ fn code_view(entry: &Entry, file: &str, state: &DemoState) -> Div {
             .text_color(t.muted_foreground),
         );
     };
-    let p = CodeBlockProps {
-        header: true,
-        ..CodeBlockProps::default()
-    };
-    let block = code_block(p)
-        .child(
-            code_block_header(p)
-                .child(code_block_title(p, Some(Icon::FileCode), entry.path.clone()))
-                .child(code_block_actions().child(code_block_copy_button(found.code.clone()))),
-        )
-        .child(
-            code_block_content(
-                p,
-                CodeBlockContentProps::default(),
-                highlighted_lines(&found.code, "rust"),
-            )
-            .max_height(520.0),
-        );
+    let p = CodeBlockProps::default();
+    let block = code_block(
+        p,
+        CodeBlockContentProps::default(),
+        highlighted_lines(&found.code, "rust"),
+    )
+    .header(
+        Some(Icon::FileCode),
+        entry.path.clone(),
+        [code_block_copy_button(found.code.clone())],
+    )
+    .content_style(|c| c.max_height(520.0))
+    .build();
     div()
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
@@ -214,12 +180,31 @@ fn code_view(entry: &Entry, file: &str, state: &DemoState) -> Div {
 fn demo_block(
     entry: &Entry,
     file: &'static str,
-    page: Rc<dyn Fn() -> Element>,
-    state: &DemoState,
-    verdicts: &Verdicts,
+    demo: Element,
+    code: impl Clone + FnOnce() -> Div + 'static,
+    verdicts: Signal<Rc<Verdicts>>,
 ) -> Div {
     let t = theme();
-    let (light, dark) = verdicts.of(entry.page.name, file);
+    let page = entry.page.name;
+    let grades = gui::component::dynamic_view(
+        move || {
+            verdicts.with(|v| {
+                let (light, dark) = v.of(page, file);
+                [light, dark].map(|j| j.map(|j| (j.grade, j.score.to_bits())))
+            })
+        },
+        move |_| {
+            verdicts.with_untracked(|v| {
+                let (light, dark) = v.of(page, file);
+                div()
+                    .margin_left(Length::Auto)
+                    .display(Display::Flex)
+                    .gap(6.0)
+                    .when_some(light, |d, j| d.child(grade_badge(Some("Light"), j)))
+                    .when_some(dark, |d, j| d.child(grade_badge(Some("Dark"), j)))
+            })
+        },
+    );
     let heading = div()
         .display(Display::Flex)
         .align_items(Align::Center)
@@ -232,43 +217,29 @@ fn demo_block(
                 .line_height(16.0)
                 .text_color(t.muted_foreground),
         )
-        .child(
-            div()
-                .margin_left(Length::Auto)
-                .display(Display::Flex)
-                .gap(6.0)
-                .when_some(light, |d, j| d.child(grade_badge(Some("Light"), j)))
-                .when_some(dark, |d, j| d.child(grade_badge(Some("Dark"), j))),
-        );
-    let code = code_view(entry, file, state);
-    // The tabs run once (ADR-0037): what they show is built once, here. The
-    // demo is an old instance of its own, rendering the page's demo `file`
-    // as the page's render gives it now, so it follows what the page reads.
-    let shown = tabs(Bind::default_value("preview".to_owned()), move |cx| {
-        let page = Rc::clone(&page);
-        let demo = gui::component(file, move |_| {
-            let page = Rc::clone(&page);
-            move || {
-                super::lift::lift(page())
-                    .demos
-                    .into_iter()
-                    .find_map(|(f, d)| (f == file).then_some(d))
-                    .unwrap_or_default()
-            }
+        .child(grades);
+    // The page supplies a new description when it renders. Keep the tabs
+    // mounted and deliver that description to the preview through its slot.
+    let shown = gui::component(gui::Slot(demo), move |outer| {
+        let slot = outer.props();
+        let code = code();
+        let shown = tabs(Bind::default_value("preview".to_owned()), move |cx| {
+            let demo = gui::component((), move |_| move || slot.with(|s| s.0.clone())).named("docs-demo");
+            vec![
+                cx.list(|l| {
+                    vec![
+                        l.trigger_with("preview", "Preview", icon(Icon::Eye)).child("Preview"),
+                        l.trigger_with("code", "Code", icon(Icon::Code2)).child("Code"),
+                    ]
+                }),
+                cx.content("preview").child(preview(demo.into_element())).finish(),
+                cx.content("code").child(code.clone()).finish(),
+            ]
         })
-        .named("docs-demo");
-        vec![
-            cx.list(|l| {
-                vec![
-                    l.trigger_with("preview", "Preview", icon(Icon::Eye)).child("Preview"),
-                    l.trigger_with("code", "Code", icon(Icon::Code2)).child("Code"),
-                ]
-            }),
-            cx.content("preview").child(preview(demo.into_element())).finish(),
-            cx.content("code").child(code.clone()).finish(),
-        ]
-    })
-    .gap(12.0);
+        .gap(12.0)
+        .into_element();
+        move || shown.clone()
+    });
     div()
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
@@ -278,29 +249,24 @@ fn demo_block(
 }
 
 /// The page of `entry`, from its lifted gallery page.
-pub fn parts(
-    entry: &Entry,
-    lifted: Lifted,
-    page: Rc<dyn Fn() -> Element>,
-    states: &DemoStates,
-    verdicts: &Verdicts,
-) -> Vec<Part> {
+pub fn parts(catalog: &Rc<Catalog>, index: usize, lifted: Lifted, verdicts: Signal<Rc<Verdicts>>) -> Vec<Part> {
+    let Some(entry) = catalog.entries.get(index) else {
+        return Vec::new();
+    };
     let t = theme();
     let mut parts = vec![Part::new("top", None, header(entry))];
-    for (file, _) in lifted.demos {
-        // A demo the setup did not see (shown only later) is cut now.
-        let cut;
-        let state = match states.get(&(entry.page.name, file)) {
-            Some(state) => state,
-            None => {
-                cut = DemoState::new(entry, file);
-                &cut
-            }
+    for (file, demo) in lifted.demos {
+        let catalog = Rc::clone(catalog);
+        let code = move || {
+            catalog
+                .entries
+                .get(index)
+                .map_or_else(div, |entry| code_view(entry, file))
         };
         parts.push(Part::keyed(
             gui::key_of(file),
             Some(demo_title(&entry.title, file)),
-            demo_block(entry, file, Rc::clone(&page), state, verdicts),
+            demo_block(entry, file, demo, code, verdicts),
         ));
     }
     if let Some(rest) = lifted.rest {

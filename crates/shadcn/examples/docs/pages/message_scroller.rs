@@ -3,9 +3,8 @@
 //! a message, keep the reader's place as history loads, and say what is in view.
 
 use gui::prelude::*;
-use std::rc::Rc;
 
-use gui::{Div, Element, Icon, Model, ScenarioError, Side, SideAlign, Signal, Text, component, div, icon, text};
+use gui::{Div, Element, Icon, Model, ScenarioError, Side, SideAlign, Signal, Text, div, icon, text};
 use shadcn::base_parts::{Content, Parts};
 use shadcn::{CardHeaderScope, CardScope};
 type CardHeader<'s> = Parts<'s, CardHeaderScope>;
@@ -16,16 +15,16 @@ use shadcn::{
     BubbleAlign, BubbleProps, BubbleVariant, Button, ButtonSize, ButtonVariant, InputGroupAlign, InputGroupButtonSize,
     MarkerVariant, MenuItem, MessageProps, MessageScroller, MessageScrollerDefaultScrollPosition,
     MessageScrollerDirection, MessageScrollerProps, MessageScrollerScrollAlign, MessageScrollerScrollOptions,
-    MessageScrollerScrollable, Orientation, Toast, ToastKind, ToggleGroupItem, bubble, bubble_content, button,
-    dropdown_menu, dropdown_menu_content, dropdown_menu_group, dropdown_menu_item, dropdown_menu_label,
-    dropdown_menu_separator, dropdown_menu_trigger, hover_card, input_group_addon, input_group_button, input_group_content, marker, message, message_content, message_header,
-    message_scroller, message_scroller_button, message_scroller_provider, message_scroller_viewport, select, slider,
-    tabs, theme, toast, toaster, toggle_group_item, toggle_group_multiple, tooltip, };
+    MessageScrollerScrollable, Orientation, Toast, ToastKind, ToggleGroupItem, bubble, button, dropdown_menu,
+    dropdown_menu_content, dropdown_menu_group, dropdown_menu_item, dropdown_menu_label, dropdown_menu_separator,
+    dropdown_menu_trigger, hover_card, input_group_addon, input_group_button, input_group_content, marker, message,
+    message_scroller, message_scroller_provider, select, slider, tabs, theme, toast, toaster, toggle_group_item,
+    toggle_group_multiple, tooltip,
+};
 
 use super::demo_chat::{DemoChat, DemoMessage, Role, Turns, animated};
 use super::thread::{click_named, wait};
 use crate::{Render, Shot, demo, page};
-use shadcn::focus::StateLook;
 
 /// A saved conversation: id, role and text of each message.
 type Transcript = &'static [(&'static str, Role, &'static str)];
@@ -35,36 +34,19 @@ fn transcript(t: Transcript) -> Vec<DemoMessage> {
         .map(|(id, role, words)| DemoMessage {
             id: (*id).to_owned(),
             role: *role,
-            text: (*words).to_owned(),
+            text: Signal::new((*words).to_owned()),
         })
         .collect()
 }
 
 /// `child` under a provider with `props` (Vue's `MessageScrollerProvider`),
 /// keyed by the demo's resets (Vue's `:key="demoKey"`).
-fn provider(props: MessageScrollerProps, key: u32, child: impl IntoElement) -> Element {
-    message_scroller_provider(props, child).key(key).into_element()
-}
-
-/// A control inside a provider, rendered by `f` with its scroller (a Vue
-/// child component calling `useMessageScroller`).
-fn scrolled(f: impl Fn(&MessageScroller) -> Element + 'static) -> Element {
-    #[derive(Clone)]
-    struct View(Rc<dyn Fn(&MessageScroller) -> Element>);
-    impl PartialEq for View {
-        fn eq(&self, _: &Self) -> bool {
-            false
-        }
-    }
-    component(View(Rc::new(f)), |cx| {
-        let view = cx.props();
-        let scroller = shadcn::use_message_scroller();
-        move || match &scroller {
-            Some(s) => view.with(|v| (v.0)(s)),
-            None => Element::Empty,
-        }
-    })
-    .into_element()
+fn provider<M, E: IntoElement>(
+    props: impl gui::value::IntoValue<MessageScrollerProps, M>,
+    key: u32,
+    body: impl FnOnce(&MessageScroller) -> E + Clone + 'static,
+) -> Element {
+    message_scroller_provider(props, body).key(key).into_element()
 }
 
 /// Bump a demo's reset key.
@@ -130,11 +112,14 @@ fn caption(words: &str) -> Text {
 }
 
 /// An outline icon button resetting the demo, with a "Reset" tooltip.
-fn reset_button(disabled: bool, on: impl Fn() + 'static) -> impl IntoElement {
-    tooltip(button(ButtonVariant::Outline, ButtonSize::Icon)
-                .disabled(disabled)
-                .child(icon(Icon::RotateCw))
-                .on_click(move |_| on()), text("Reset"))
+fn reset_button<M>(disabled: impl gui::value::IntoValue<bool, M>, on: impl Fn() + 'static) -> impl IntoElement {
+    tooltip(
+        button(ButtonVariant::Outline, ButtonSize::Icon)
+            .disabled(disabled)
+            .child(icon(Icon::RotateCw))
+            .on_click(move |_| on()),
+        text("Reset"),
+    )
 }
 
 /// What a thread shows before its first message.
@@ -151,14 +136,15 @@ fn empty_thread(title: &str, description: &str) -> Div {
 
 /// `MessageScroller` holding `items` (`meta`: id and anchor, `row`: the
 /// message) and the button back to the end.
-fn thread<T: 'static>(
-    items: impl Into<Rc<[T]>>,
+fn thread<T: Clone + PartialEq + 'static, M>(
+    state: &MessageScroller,
+    items: impl gui::value::IntoValue<Vec<T>, M>,
     meta: impl for<'a> Fn(&'a T) -> (&'a str, bool) + 'static,
-    row: impl Fn(usize, &T) -> Div + 'static,
+    row: impl Fn(gui::list::ListRow, gui::Computed<T>) -> Div + 'static,
 ) -> Div {
     message_scroller()
-        .child(message_scroller_viewport(items, meta, row))
-        .child(message_scroller_button(MessageScrollerDirection::End))
+        .child(state.viewport(items, meta, row))
+        .child(state.button(MessageScrollerDirection::End))
 }
 
 /// A message's id, and whether it anchors (a user turn, as Vue's default).
@@ -167,13 +153,13 @@ fn turn_meta(m: &DemoMessage) -> (&str, bool) {
 }
 
 /// A message as `MessageAnimated` with Vue's default bubbles.
-fn turn_row(_: usize, m: &DemoMessage) -> Div {
-    animated(m, BubbleVariant::Muted, BubbleVariant::Ghost)
+fn turn_row(_: gui::list::ListRow, m: gui::Computed<DemoMessage>) -> Div {
+    animated(&m.get_untracked(), BubbleVariant::Muted, BubbleVariant::Ghost)
 }
 
 /// The thread of `messages` as `MessageAnimated` turns.
-fn turns(messages: Vec<DemoMessage>) -> Div {
-    thread(messages, turn_meta, turn_row)
+fn turns<M>(state: &MessageScroller, messages: impl gui::value::IntoValue<Vec<DemoMessage>, M>) -> Div {
+    thread(state, messages, turn_meta, turn_row)
 }
 
 /// The send button of a footer: `size="icon" class="ml-auto"`.
@@ -188,53 +174,54 @@ fn send_button(disabled: bool, on: impl Fn() + 'static) -> Button {
 /// The read-only composer: the next scripted turn (or `idle` when none is
 /// left), a menu of attachments that does nothing, `extra`, and send.
 fn composer<'s>(footer: CardFooter<'s>, chat: &DemoChat, idle: &str, extra: Option<Div>) -> CardFooter<'s> {
-    let t = theme();
-    let next = chat.next_message();
-    let busy = chat.streaming.get();
-    let line = match next {
-        Some(words) => text(words),
-        None => text(idle).text_color(t.muted_foreground),
-    }
-    .line_clamp(2)
-    .when(busy, |l| l.opacity(0.6));
-    let attach = |glyph: Icon, label: &str| {
-        dropdown_menu_item(label, MenuItem::default())
-            .child(icon(glyph))
-            .child(label.to_owned())
-    };
-    let files = dropdown_menu_content()
-        .side(Side::Top)
-        .align(SideAlign::Start)
-        .width(176.0)
-        .child(attach(Icon::Paperclip, "Add Photos & Files"))
-        .child(dropdown_menu_separator())
-        .child(attach(Icon::Image, "Create Image"))
-        .child(attach(Icon::Telescope, "Deep Research"))
-        .child(attach(Icon::Globe, "Web Search"));
-    let addon = input_group_addon(InputGroupAlign::BlockEnd).padding_top(4.0).button(
-        dropdown_menu()
-            .child(dropdown_menu_trigger(
-                input_group_button(ButtonVariant::Outline, InputGroupButtonSize::IconSm).child(icon(Icon::Plus)),
-            ))
-            .child(files),
-    );
-    let addon = match extra {
-        Some(e) => addon.child(e),
-        None => addon,
-    };
-    let send = chat.clone();
-    let addon = addon.button(
-        input_group_button(ButtonVariant::Default, InputGroupButtonSize::IconSm)
-            .margin_left(Length::Auto)
-            .disabled(next.is_none() || busy)
-            .child(icon(Icon::ArrowUp))
-            .on_click(move |_| send.send()),
-    );
+    let chat = chat.clone();
+    let idle = idle.to_owned();
     footer
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .gap(8.0)
-        .child(
+        .child(gui::component::once::component(move || {
+            let source = chat.clone();
+            let ink = chat.clone();
+            let busy = chat.streaming;
+            let line = gui::text_bound(move || source.next_message().unwrap_or(&idle).to_owned())
+                .text_color(move || ink.next_message().is_none().then(|| theme().muted_foreground))
+                .line_clamp(2)
+                .opacity(move || if busy.get() { 0.6 } else { 1.0 });
+            let attach = |glyph: Icon, label: &str| {
+                dropdown_menu_item(label, MenuItem::default())
+                    .child(icon(glyph))
+                    .child(label.to_owned())
+            };
+            let files = dropdown_menu_content()
+                .side(Side::Top)
+                .align(SideAlign::Start)
+                .width(176.0)
+                .child(attach(Icon::Paperclip, "Add Photos & Files"))
+                .child(dropdown_menu_separator())
+                .child(attach(Icon::Image, "Create Image"))
+                .child(attach(Icon::Telescope, "Deep Research"))
+                .child(attach(Icon::Globe, "Web Search"));
+            let addon = input_group_addon(InputGroupAlign::BlockEnd).padding_top(4.0).button(
+                dropdown_menu()
+                    .child(dropdown_menu_trigger(
+                        input_group_button(ButtonVariant::Outline, InputGroupButtonSize::IconSm)
+                            .child(icon(Icon::Plus)),
+                    ))
+                    .child(files),
+            );
+            let addon = match extra {
+                Some(e) => addon.child(e),
+                None => addon,
+            };
+            let send = chat.clone();
+            let addon = addon.button(
+                input_group_button(ButtonVariant::Default, InputGroupButtonSize::IconSm)
+                    .margin_left(Length::Auto)
+                    .disabled(move || chat.next_message().is_none() || busy.get())
+                    .child(icon(Icon::ArrowUp))
+                    .on_click(move |_| send.send()),
+            );
             div().width(pct(100.0)).child(
                 input_group_content(
                     div()
@@ -245,13 +232,14 @@ fn composer<'s>(footer: CardFooter<'s>, chat: &DemoChat, idle: &str, extra: Opti
                         .child(line),
                 )
                 .addon(addon),
-            ),
-        )
+            )
+        }))
 }
 
 // ── MessageScrollerDemo, MessageScrollerStreamingDemo ──────────────────────
 
 /// What tells the two scripted chats apart.
+#[derive(Clone, Copy)]
 struct Copy {
     title: &'static str,
     description: &'static str,
@@ -272,36 +260,36 @@ struct Chat {
 
 impl Chat {
     fn view(&self) -> Div {
-        let messages = self.chat.messages.get();
-        let busy = self.chat.streaming.get();
-        let c = &self.copy;
+        let messages = self.chat.messages;
+        let busy = self.chat.streaming;
+        let c = self.copy;
         let chat = self.chat.clone();
-        let body = if messages.is_empty() {
-            empty_thread(c.empty_title, c.empty_description)
-        } else {
-            turns(messages.clone())
-        };
         div()
             .position(Position::Relative)
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
             .gap(16.0)
-            .child(provider(
-                self.props,
-                0,
+            .child(provider(self.props, 0, move |state| {
+                let state = state.clone();
+                let reset = chat.clone();
+                let body = gui::component::show(
+                    move || messages.with(Vec::is_empty),
+                    move || empty_thread(c.empty_title, c.empty_description),
+                )
+                .or_else(move || turns(&state, messages));
                 centred(shell(
                     |part| {
                         header(part, c.title, c.description, true).action(|action| {
                             action.child(reset_button(
-                                busy || (c.reset_when_empty && messages.is_empty()),
-                                move || chat.reset(),
+                                move || busy.get() || (c.reset_when_empty && messages.with(Vec::is_empty)),
+                                move || reset.reset(),
                             ))
                         })
                     },
                     body,
-                    |card| card.footer(|footer| composer(footer, &self.chat, c.idle, None)),
-                )),
-            ))
+                    |card| card.footer(|footer| composer(footer, &chat, c.idle, None)),
+                ))
+            }))
             .child(caption(c.caption))
     }
 }
@@ -310,8 +298,45 @@ impl Chat {
 
 const DEFAULT_PEEK: f32 = 64.0;
 
+#[cfg(test)]
+#[test]
+fn send_streams_into_the_mounted_scroller_bubble() -> Result<(), ScenarioError> {
+    let chat = Chat {
+        chat: DemoChat::new(&[(Role::User, "Ask"), (Role::Assistant, "onetwothree")], 0, 20),
+        props: MessageScrollerProps {
+            auto_scroll: true,
+            ..Default::default()
+        },
+        copy: Copy {
+            title: "Chat",
+            description: "",
+            empty_title: "Empty",
+            empty_description: "",
+            idle: "Done",
+            caption: "",
+            reset_when_empty: true,
+        },
+    };
+    let mut scene = Shot::measuring(move || demo("Stream.vue", chat.view()), 800, 650, 1.0)?;
+    click_named(&mut scene, "Stream.vue", "input-group-button")?;
+    wait(&mut scene, 20);
+    scene.settle()?;
+    scene.locate("one")?;
+    let before = gui::component::stats();
+    wait(&mut scene, 20);
+    let bindings = scene.frame("second token")?.bindings;
+    scene.locate("onetwo")?;
+    let after = gui::component::stats();
+    assert_eq!(
+        (after.setups - before.setups, after.unmounts - before.unmounts, bindings),
+        (0, 0, 1)
+    );
+    Ok(())
+}
+
 /// A chat that opens on its first exchange, with a slider for how much of the
 /// previous reply stays in view above a new turn.
+#[derive(Clone)]
 struct Context {
     chat: DemoChat,
     /// The provider's key, bumped by the demo's reset.
@@ -335,46 +360,42 @@ impl Context {
     }
 
     fn view(&self) -> Div {
-        let messages = self.chat.messages.get();
-        let busy = self.chat.streaming.get();
+        let messages = self.chat.messages;
+        let busy = self.chat.streaming;
+        let values = self.peek;
         #[expect(clippy::as_conversions, reason = "a peek of 64 to 128 px; `as` rounds to nearest")]
-        let peek = self.peek.get().first().map_or(DEFAULT_PEEK, |p| *p as f32);
-        let props = MessageScrollerProps {
+        let peek = move || values.get().first().map_or(DEFAULT_PEEK, |p| *p as f32);
+        let props = move || MessageScrollerProps {
             scroll_margin: 24.0,
-            scroll_previous_item_peek: peek,
+            scroll_previous_item_peek: peek(),
             ..MessageScrollerProps::default()
         };
-        let me = Self {
-            chat: self.chat.clone(),
-            key: self.key,
-            peek: self.peek,
-        };
-        let amount = div()
-            .display(Display::Flex)
-            .width(112.0)
-            .align_items(Align::Center)
-            .gap(8.0)
-            .child(
-                text(format!("{peek:.0}px"))
-                    .text_size(12.0)
-                    .line_height(16.0)
-                    .text_color(theme().muted_foreground),
-            )
-            .child(
-                slider(Orientation::Horizontal)
-                    .model(self.peek)
-                    .min(64.0)
-                    .max(128.0)
-                    .disabled(busy),
-            );
+        let me = self.clone();
+        let chat = self.chat.clone();
         div()
             .position(Position::Relative)
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
             .gap(16.0)
-            .child(provider(
-                props,
-                self.key.get(),
+            .child(provider(props, self.key.get(), move |state| {
+                let amount = div()
+                    .display(Display::Flex)
+                    .width(112.0)
+                    .align_items(Align::Center)
+                    .gap(8.0)
+                    .child(
+                        gui::text_bound(move || format!("{:.0}px", peek()))
+                            .text_size(12.0)
+                            .line_height(16.0)
+                            .text_color(theme().muted_foreground),
+                    )
+                    .child(
+                        slider(Orientation::Horizontal)
+                            .model(values)
+                            .min(64.0)
+                            .max(128.0)
+                            .disabled(busy),
+                    );
                 centred(shell(
                     |part| {
                         header(
@@ -385,19 +406,14 @@ impl Context {
                         )
                         .action(|action| action.child(reset_button(busy, move || me.reset())))
                     },
-                    turns(messages),
+                    turns(state, messages),
                     |card| {
                         card.footer(|footer| {
-                            composer(
-                                footer,
-                                &self.chat,
-                                "No messages queued. Reset the context.",
-                                Some(amount),
-                            )
+                            composer(footer, &chat, "No messages queued. Reset the context.", Some(amount))
                         })
                     },
-                )),
-            ))
+                ))
+            }))
             .child(caption("Adjust the slider and send. Observe the previous message peek"))
     }
 }
@@ -407,6 +423,7 @@ impl Context {
 /// Turns appended one message at a time, the chosen role anchoring.
 #[derive(Clone)]
 struct Anchoring {
+    script: Vec<DemoMessage>,
     messages: Signal<Vec<DemoMessage>>,
     role: Signal<Role>,
     /// The provider's key, bumped by the demo's reset.
@@ -416,6 +433,7 @@ struct Anchoring {
 impl Anchoring {
     fn new() -> Self {
         Self {
+            script: transcript(ANCHORING),
             messages: Signal::new(Vec::new()),
             role: Signal::new(Role::User),
             key: Signal::new(0),
@@ -423,7 +441,7 @@ impl Anchoring {
     }
 
     fn next(&self) -> Option<DemoMessage> {
-        transcript(ANCHORING).into_iter().nth(self.messages.get().len())
+        self.script.get(self.messages.with(Vec::len)).cloned()
     }
 
     fn reset(&self) {
@@ -463,15 +481,15 @@ impl Anchoring {
             .into_element()
         } else {
             // Mounted with the first message, as Vue's `v-else` provider.
-            provider(
-                MessageScrollerProps::default(),
-                self.key.get(),
+            let source = self.messages;
+            provider(MessageScrollerProps::default(), self.key.get(), move |state| {
                 thread(
-                    messages.clone(),
+                    state,
+                    source,
                     move |m: &DemoMessage| (m.id.as_str(), m.role == role),
                     turn_row,
-                ),
-            )
+                )
+            })
         };
         div()
             .position(Position::Relative)
@@ -546,7 +564,12 @@ impl Animation {
         let body = if messages.is_empty() {
             empty_thread("No Messages Yet", "Click the button below to send the first message.").into_element()
         } else {
-            provider(MessageScrollerProps::default(), self.key.get(), turns(messages.clone()))
+            {
+                let messages = self.chat.messages;
+                provider(MessageScrollerProps::default(), self.key.get(), move |state| {
+                    turns(state, messages)
+                })
+            }
         };
         div()
             .position(Position::Relative)
@@ -627,10 +650,9 @@ fn user_turns(t: Transcript) -> impl Iterator<Item = (usize, &'static str, &'sta
 struct Commands;
 
 impl Commands {
-    fn view(&self) -> Div {
-        let messages = transcript(COMMANDS);
+    fn view(&self, messages: Vec<DemoMessage>) -> Div {
         // `CommandMenu`, a child of the provider driving it.
-        let menu = scrolled(move |scroller| {
+        let menu = move |scroller: &MessageScroller| {
             let jumps = dropdown_menu_content().align(SideAlign::End).width(256.0).child(
                 dropdown_menu_group()
                     .child(dropdown_menu_label("Conversations", false))
@@ -649,7 +671,7 @@ impl Commands {
                 ))
                 .child(jumps)
                 .into_element()
-        });
+        };
         let props = MessageScrollerProps {
             default_scroll_position: MessageScrollerDefaultScrollPosition::End,
             ..MessageScrollerProps::default()
@@ -659,18 +681,16 @@ impl Commands {
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
             .gap(16.0)
-            .child(provider(
-                props,
-                0,
+            .child(provider(props, 0, move |state| {
                 centred(shell(
                     |part| {
                         header(part, "Commands", "Drive the transcript from outside.", true)
-                            .action(|action| action.child(menu))
+                            .action(|action| action.child(menu(state)))
                     },
-                    turns(messages),
+                    turns(state, messages),
                     |card| card,
-                )),
-            ))
+                ))
+            }))
             .child(
                 caption("Use the controls to jump to any message in the conversation.")
                     .margin_x(Length::Auto)
@@ -691,13 +711,12 @@ fn history() -> Vec<DemoMessage> {
         .map(|(i, (role, words))| DemoMessage {
             id: format!("history-{i}"),
             role: *role,
-            text: (*words).to_owned(),
+            text: Signal::new((*words).to_owned()),
         })
         .collect()
 }
 
-fn recent() -> Vec<DemoMessage> {
-    let all = history();
+fn recent(all: &[DemoMessage]) -> Vec<DemoMessage> {
     all.get(all.len().saturating_sub(INITIAL_VISIBLE_COUNT)..)
         .map(<[DemoMessage]>::to_vec)
         .unwrap_or_default()
@@ -706,6 +725,7 @@ fn recent() -> Vec<DemoMessage> {
 /// The last turns of a conversation, the earlier ones loaded above on demand.
 #[derive(Clone)]
 struct History {
+    all: Vec<DemoMessage>,
     messages: Signal<Vec<DemoMessage>>,
     /// The provider's key, bumped by the demo's reset.
     key: Signal<u32>,
@@ -713,7 +733,7 @@ struct History {
 
 impl History {
     fn load(&self) {
-        self.messages.set(history());
+        self.messages.set(self.all.clone());
         toast(Toast::new(ToastKind::Default, "History loaded").description("Scroll up to see earlier messages."));
     }
 
@@ -722,7 +742,8 @@ impl History {
         let messages = self.messages.get();
         let can_load = messages.len() < HISTORY.len();
         let (reset, load) = (self.clone(), self.clone());
-        let rows: Vec<Option<DemoMessage>> = messages.iter().cloned().map(Some).chain([None]).collect();
+        let data = self.messages;
+        let rows = move || data.with(|v| v.iter().cloned().map(Some).chain([None]).collect::<Vec<_>>());
         div()
             .position(Position::Relative)
             .display(Display::Flex)
@@ -732,25 +753,24 @@ impl History {
                 |part| {
                     header(part, "Load History", "Prepended messages keep your place.", true).action(|action| {
                         action.child(reset_button(messages.len() <= INITIAL_VISIBLE_COUNT, move || {
-                            reset.messages.set(recent());
+                            reset.messages.set(recent(&reset.all));
                             bump(reset.key);
                         }))
                     })
                 },
-                provider(
-                    MessageScrollerProps::default(),
-                    self.key.get(),
+                provider(MessageScrollerProps::default(), self.key.get(), move |state| {
                     thread(
+                        state,
                         rows,
                         |r: &Option<DemoMessage>| r.as_ref().map_or(("end-of-conversation", false), turn_meta),
-                        |i, r| match r {
-                            Some(m) => turn_row(i, m),
+                        |_, r| match r.get_untracked() {
+                            Some(m) => animated(&m, BubbleVariant::Muted, BubbleVariant::Ghost),
                             None => marker(MarkerVariant::Separator, Element::Empty, |content| {
                                 content.child("End of Conversation")
                             }),
                         },
-                    ),
-                ),
+                    )
+                }),
                 |card| {
                     card.footer(|footer| {
                         footer_ruled(footer)
@@ -804,21 +824,16 @@ fn apply(scroller: &MessageScroller, position: &str) {
 /// The position tabs, a child of the provider: they open the transcript at
 /// the last anchor as they mount (Vue's `onMounted(applyPosition)`) and move
 /// it as the reader picks another.
-fn opening_tabs(position: Signal<String>) -> Element {
-    component(position, |cx| {
-        let position = cx.props().get_untracked();
-        let scroller = shadcn::use_message_scroller();
-        if let Some(s) = &scroller {
-            apply(s, &position.get_untracked());
-        }
+fn opening_tabs(scroller: &MessageScroller, position: Signal<String>) -> Element {
+    let scroller = scroller.clone();
+    gui::component::once::component(move || {
+        apply(&scroller, &position.get_untracked());
         // Run-once tabs, built once here in setup (ADR-0037).
         let s = scroller;
-        let model = Model::bind(cx.props().get_untracked()).on_change(move |p: String| {
-            if let Some(s) = &s {
-                apply(s, &p);
-            }
+        let model = Model::bind(position).on_change(move |p: String| {
+            apply(&s, &p);
         });
-        let shown = tabs(model, |cx| {
+        tabs(model, |cx| {
             vec![cx.list(|l| {
                 ["start", "end", "last-anchor"]
                     .map(|p| l.trigger(p, p))
@@ -828,35 +843,31 @@ fn opening_tabs(position: Signal<String>) -> Element {
         })
         .full_width_list()
         .width(pct(100.0))
-        .into_element();
-        move || shown.clone()
+        .into_element()
     })
     .into_element()
 }
 
 /// A saved transcript opened at the start, the end or its last anchored turn.
-fn opening(position: Signal<String>) -> Div {
-    let messages = transcript(OPENING);
+fn opening(position: Signal<String>, messages: Vec<DemoMessage>) -> Div {
     div()
         .position(Position::Relative)
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .gap(16.0)
-        .child(provider(
-            MessageScrollerProps::default(),
-            0,
+        .child(provider(MessageScrollerProps::default(), 0, move |state| {
             centred(shell(
                 |part| header(part, "Opening Position", "Choose where a saved transcript opens.", true),
-                turns(messages),
+                turns(state, messages),
                 |card| {
                     card.footer(|footer| {
                         footer_ruled(footer)
                             .justify_content(Justify::Center)
-                            .child(opening_tabs(position))
+                            .child(opening_tabs(state, position))
                     })
                 },
-            )),
-        ))
+            ))
+        }))
         .child(
             caption("Toggle the defaultScrollPosition to see where the transcript starts when you open the thread")
                 .margin_x(Length::Auto)
@@ -873,13 +884,13 @@ fn checkpoints() -> Vec<DemoMessage> {
             DemoMessage {
                 id: format!("scrollable-{n}"),
                 role: if user { Role::User } else { Role::Assistant },
-                text: if user {
+                text: Signal::new(if user {
                     format!("Review scroll checkpoint {n}.")
                 } else {
                     format!(
                         "Checkpoint {n} is synced. The scrollable hook updates as the viewport moves.\n\nWhen the reader is at the first message, the footer should only point them down. Once they move into the middle of the transcript, it should explain that both directions are available.\n\nAt the latest message, the footer should switch again and only point them back up."
                     )
-                },
+                }),
             }
         })
         .collect()
@@ -894,38 +905,40 @@ fn scroll_status(s: MessageScrollerScrollable) -> &'static str {
     }
 }
 
-fn scrollable() -> Div {
+fn scrollable(messages: Vec<DemoMessage>) -> Div {
     let t = theme();
-    let messages = checkpoints();
     let props = MessageScrollerProps {
         default_scroll_position: MessageScrollerDefaultScrollPosition::Start,
         ..MessageScrollerProps::default()
     };
-    let card = shell(
-        |part| {
-            header(
-                part,
-                "Scroll Status",
-                "Where the reader can scroll to based on current scroll position.",
-                true,
-            )
-        },
-        message_scroller()
-            .child(message_scroller_viewport(messages, turn_meta, turn_row).gap(16.0))
-            .child(message_scroller_button(MessageScrollerDirection::End)),
-        |card| {
-            card.footer(|footer| {
-                footer_ruled(footer)
-                    .justify_content(Justify::Center)
-                    .text_align(TextAlign::Center)
-                    .text_size(14.0)
-                    .line_height(20.0)
-                    .text_color(t.muted_foreground)
-                    .child(scrolled(|s| text(scroll_status(s.scrollable())).into_element()))
-            })
-        },
-    )
-    .overflow(Overflow::Hidden);
+    let card = move |state: &MessageScroller| {
+        let scroller = state.clone();
+        shell(
+            |part| {
+                header(
+                    part,
+                    "Scroll Status",
+                    "Where the reader can scroll to based on current scroll position.",
+                    true,
+                )
+            },
+            message_scroller()
+                .child(state.viewport(messages, turn_meta, turn_row).gap(16.0))
+                .child(state.button(MessageScrollerDirection::End)),
+            |card| {
+                card.footer(|footer| {
+                    footer_ruled(footer)
+                        .justify_content(Justify::Center)
+                        .text_align(TextAlign::Center)
+                        .text_size(14.0)
+                        .line_height(20.0)
+                        .text_color(t.muted_foreground)
+                        .child(gui::text_bound(move || scroll_status(scroller.scrollable()).to_owned()))
+                })
+            },
+        )
+        .overflow(Overflow::Hidden)
+    };
     div()
         .margin_x(Length::Auto)
         .display(Display::Flex)
@@ -947,8 +960,8 @@ impl Visibility {
     /// a card listing them to jump to.
     fn outline(&self, scroller: &MessageScroller) -> gui::Element {
         let t = theme();
-        let current = scroller.visibility().current_anchor;
-        let is_current = |index: usize| current == Some(index);
+        let visibility = scroller.clone();
+        let current = gui::Computed::new(move || visibility.visibility().current_anchor);
         let bars = div()
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
@@ -958,66 +971,62 @@ impl Visibility {
             .gap(4.0)
             .radius(8.0)
             .children(user_turns(VISIBILITY).map(|(index, _, _)| {
-                div()
-                    .height(2.0)
-                    .width(16.0)
-                    .radius(9999.0)
-                    .background(if is_current(index) {
+                div().height(2.0).width(16.0).radius(9999.0).background(move || {
+                    if current.get() == Some(index) {
                         t.foreground
                     } else {
                         t.muted_foreground.opacity(0.4)
-                    })
+                    }
+                })
             }));
-        hover_card(bars, |panel| panel
-            .side(Side::Left)
-            .align(SideAlign::Center)
-            .side_offset(-28.0)
-            .display(Display::Flex)
-            .flex_direction(FlexDirection::Column)
-            .width(256.0)
-            .gap(4.0)
-            .radius(18.0)
-            .padding(4.0)
-            .children(user_turns(VISIBILITY).map(|(index, _, words)| {
-                let s = scroller.clone();
-                div()
-                    .display(Display::Flex)
-                    .min_height(28.0)
-                    .align_items(Align::Center)
-                    .radius(14.0)
-                    .padding_x(8.0)
-                    .padding_y(6.0)
-                    .text_size(14.0)
-                    .line_height(20.0)
-                    .when(is_current(index), |d| {
-                        d.background(t.accent).text_color(t.accent_foreground)
-                    })
-                    .with_interaction(|d, i| {
-                        d.background_while(move || i.hovered(), t.accent)
-                            .text_color_while(move || i.hovered(), t.accent_foreground)
-                    })
-                    .child(text(trimmed(words)).line_clamp(1).min_width(0.0))
-                    .on_click(move |_| {
-                        s.scroll_to_message(index, MessageScrollerScrollOptions::default());
-                    })
-            }))).into_element()
+        hover_card(bars, |panel| {
+            panel
+                .side(Side::Left)
+                .align(SideAlign::Center)
+                .side_offset(-28.0)
+                .display(Display::Flex)
+                .flex_direction(FlexDirection::Column)
+                .width(256.0)
+                .gap(4.0)
+                .radius(18.0)
+                .padding(4.0)
+                .children(user_turns(VISIBILITY).map(|(index, _, words)| {
+                    let s = scroller.clone();
+                    div()
+                        .display(Display::Flex)
+                        .min_height(28.0)
+                        .align_items(Align::Center)
+                        .radius(14.0)
+                        .padding_x(8.0)
+                        .padding_y(6.0)
+                        .text_size(14.0)
+                        .line_height(20.0)
+                        .with_interaction(|d, i| {
+                            d.background(move || (i.hovered() || current.get() == Some(index)).then(|| theme().accent))
+                                .text_color(move || {
+                                    (i.hovered() || current.get() == Some(index)).then(|| theme().accent_foreground)
+                                })
+                        })
+                        .child(text(trimmed(words)).line_clamp(1).min_width(0.0))
+                        .on_click(move |_| {
+                            s.scroll_to_message(index, MessageScrollerScrollOptions::default());
+                        })
+                }))
+        })
+        .into_element()
     }
 
-    fn view(&self) -> Div {
-        let messages = transcript(VISIBILITY);
+    fn view(&self, messages: Vec<DemoMessage>) -> Div {
         let props = MessageScrollerProps {
             scroll_margin: 12.0,
             ..MessageScrollerProps::default()
         };
-        let me = Self;
         div()
             .position(Position::Relative)
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
             .gap(16.0)
-            .child(provider(
-                props,
-                0,
+            .child(provider(props, 0, move |state| {
                 div()
                     .position(Position::Relative)
                     .margin_x(Length::Auto)
@@ -1025,7 +1034,7 @@ impl Visibility {
                     .max_width(384.0)
                     .child(shell(
                         |part| header(part, "Transcript Outline", "Track the current anchored turn.", true),
-                        turns(messages),
+                        turns(state, messages),
                         |card| card,
                     ))
                     // `absolute top-1/2 -right-12 -translate-y-1/2` around the 36px trigger.
@@ -1035,9 +1044,9 @@ impl Visibility {
                             .top(gui::Length::Fraction(0.5))
                             .right(-48.0)
                             .margin_top(-18.0)
-                            .child(scrolled(move |s| me.outline(s).into_element())),
-                    ),
-            ))
+                            .child(Self.outline(state)),
+                    )
+            }))
             .child(
                 caption("Open the outline to jump between anchored turns as you read.")
                     .margin_x(Length::Auto)
@@ -1051,6 +1060,7 @@ impl Visibility {
 const ME: &str = "Grace";
 
 /// Who said what, or a line in the thread.
+#[derive(PartialEq)]
 enum Item {
     Said {
         id: &'static str,
@@ -1130,11 +1140,13 @@ fn group_row(item: &Item) -> Div {
                 ..MessageProps::default()
             };
             let b = BubbleProps { variant, align };
-            message(p).child(
-                message_content(p)
-                    .child((!mine).then(|| message_header(p).child(sender)))
-                    .child(bubble(b).child(bubble_content(b).child(words))),
-            )
+            message(p, |root| {
+                root.content(|content| {
+                    content
+                        .when(!mine, |c| c.header(|h| h.child(sender)))
+                        .child(bubble(b, words))
+                })
+            })
         }
     }
 }
@@ -1152,11 +1164,15 @@ impl GroupChat {
     fn view(&self) -> Div {
         let t = theme();
         let step = self.turn.get();
-        let items: Vec<&'static Item> = OPENING_GROUP
-            .iter()
-            .chain((step >= 1).then_some(&JOINED))
-            .chain((step >= 2).then_some(&ROCKY))
-            .collect();
+        let turn = self.turn;
+        let items = move || {
+            let step = turn.get();
+            OPENING_GROUP
+                .iter()
+                .chain((step >= 1).then_some(&JOINED))
+                .chain((step >= 2).then_some(&ROCKY))
+                .collect::<Vec<_>>()
+        };
         let (advance, reset) = (self.clone(), self.clone());
         div()
             .position(Position::Relative)
@@ -1178,11 +1194,9 @@ impl GroupChat {
                         }))
                     })
                 },
-                provider(
-                    MessageScrollerProps::default(),
-                    self.key.get(),
-                    thread(items, group_meta, |_, i| group_row(i)),
-                ),
+                provider(MessageScrollerProps::default(), self.key.get(), move |state| {
+                    thread(state, items, group_meta, |_, i| group_row(i.get_untracked()))
+                }),
                 |card| {
                     card.footer(|footer| {
                         footer_ruled(footer)
@@ -1263,8 +1277,14 @@ pub fn render() -> Render {
         preset: Signal::new(Some("fade".to_owned())),
     };
     let commands = Commands;
+    let command_messages = transcript(COMMANDS);
+    let opening_messages = transcript(OPENING);
+    let visible_messages = transcript(VISIBILITY);
+    let scrollable_messages = checkpoints();
+    let all = history();
     let history = History {
-        messages: Signal::new(recent()),
+        messages: Signal::new(recent(&all)),
+        all,
         key: Signal::new(0),
     };
     let position = Signal::labeled("opening position", "last-anchor".to_owned());
@@ -1285,11 +1305,23 @@ pub fn render() -> Render {
                 .child(demo("MessageScrollerPreviousContextDemo.vue", context.view()))
                 .child(demo("MessageScrollerAnchoringDemo.vue", anchoring.view()))
                 .child(demo("MessageScrollerAnimationDemo.vue", animation.view()))
-                .child(demo("MessageScrollerCommandsDemo.vue", commands.view()))
+                .child(demo(
+                    "MessageScrollerCommandsDemo.vue",
+                    commands.view(command_messages.clone()),
+                ))
                 .child(demo("MessageScrollerLoadHistoryDemo.vue", history.view()))
-                .child(demo("MessageScrollerOpeningPositionDemo.vue", opening(position)))
-                .child(demo("MessageScrollerScrollableDemo.vue", scrollable()))
-                .child(demo("MessageScrollerVisibilityDemo.vue", visibility.view()))
+                .child(demo(
+                    "MessageScrollerOpeningPositionDemo.vue",
+                    opening(position, opening_messages.clone()),
+                ))
+                .child(demo(
+                    "MessageScrollerScrollableDemo.vue",
+                    scrollable(scrollable_messages.clone()),
+                ))
+                .child(demo(
+                    "MessageScrollerVisibilityDemo.vue",
+                    visibility.view(visible_messages.clone()),
+                ))
                 .child(demo("MessageScrollerGroupChatDemo.vue", group.view()))
                 .child(toaster()),
         )

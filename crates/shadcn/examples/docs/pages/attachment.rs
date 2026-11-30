@@ -1,9 +1,8 @@
 use gui::prelude::*;
 use gui::{Div, Icon, ScenarioError, Signal, div, text};
 use shadcn::{
-    AttachmentMediaVariant, AttachmentOrientation, AttachmentProps, AttachmentSize, AttachmentSlots, AttachmentState,
-    attachment, attachment_action, attachment_actions, attachment_content, attachment_description, attachment_group,
-    attachment_icon, attachment_image, attachment_media, attachment_title, attachment_trigger, spinner,
+    AttachmentMediaVariant, AttachmentOrientation, AttachmentProps, AttachmentSize, AttachmentState, attachment,
+    attachment_group, attachment_trigger, spinner,
 };
 
 use crate::{Render, Shot, demo, page, photo};
@@ -21,18 +20,18 @@ fn column(gap: f32) -> Div {
 }
 
 /// A horizontal file attachment, `class="w-full"`, with media, name, details and actions.
-fn file(p: AttachmentProps, media: impl IntoElement, name: &str, meta: Option<&str>, actions: &[Icon]) -> Div {
-    attachment(p, AttachmentSlots::default())
-        .width(pct(100.0))
-        .child(attachment_media(p, AttachmentMediaVariant::Icon).child(media))
-        .child(
-            attachment_content(p)
-                .child(attachment_title(name))
-                .child(meta.map(|m| attachment_description(p, m))),
-        )
-        .when(!actions.is_empty(), |d| {
-            d.child(attachment_actions(p).children(actions.iter().map(|&a| attachment_action(a))))
-        })
+fn file(card: shadcn::Attachment, icon: Option<Icon>, name: &str, meta: Option<&str>, actions: &[Icon]) -> Div {
+    let card = match icon {
+        Some(icon) => card.icon(icon),
+        None => card.media(AttachmentMediaVariant::Icon, spinner()),
+    }
+    .content(name, meta);
+    let card = if actions.is_empty() {
+        card
+    } else {
+        card.actions(|row| actions.iter().fold(row, |row, &icon| row.action(icon)))
+    };
+    card.build().width(pct(100.0))
 }
 
 fn with_state(state: AttachmentState) -> AttachmentProps {
@@ -70,13 +69,13 @@ pub fn render() -> Render {
                 .max_width(384.0)
                 .padding_y(48.0)
                 .child(
-                    attachment_trigger(file(
-                        plain,
-                        attachment_icon(plain, Icon::FileSearch),
+                    file(
+                        attachment_trigger(plain),
+                        Some(Icon::FileSearch),
                         "research-summary.pdf",
                         Some("Open preview dialog"),
                         &[Icon::Copy, Icon::X],
-                    ))
+                    )
                     .on_click(move |_| o.update(|n| *n = n.saturating_add(1))),
                 ),
         );
@@ -84,28 +83,22 @@ pub fn render() -> Render {
             "AttachmentDemo.vue",
             column(12.0)
                 .child(attachment_group().children(photos.iter().map(|(name, meta, img)| {
-                    attachment(vertical, AttachmentSlots::default())
+                    attachment(vertical)
+                        .image(img.clone())
+                        .content(*name, Some(*meta))
+                        .build()
                         .flex(Flex::NONE)
-                        .child(
-                            attachment_media(vertical, AttachmentMediaVariant::Image)
-                                .child(img.clone().map(attachment_image)),
-                        )
-                        .child(
-                            attachment_content(vertical)
-                                .child(attachment_title(*name))
-                                .child(attachment_description(vertical, *meta)),
-                        )
                 })))
                 .child(file(
-                    uploading,
-                    spinner(),
+                    attachment(uploading),
+                    None,
                     "sales-dashboard.pdf",
                     Some("Uploading · 64%"),
                     &[Icon::X],
                 ))
                 .child(file(
-                    plain,
-                    attachment_icon(plain, Icon::FileCode),
+                    attachment(plain),
+                    Some(Icon::FileCode),
                     "message-renderer.vue",
                     Some("TypeScript · 12 KB"),
                     &[Icon::X],
@@ -147,8 +140,7 @@ pub fn render() -> Render {
                 } else {
                     &[Icon::X]
                 };
-                let media = which.map_or_else(|| spinner().into_element(), |i| attachment_icon(p, i).into_element());
-                file(p, media, name, Some(meta), actions)
+                file(attachment(p), which, name, Some(meta), actions)
             })),
         );
         let sizes = [
@@ -160,7 +152,7 @@ pub fn render() -> Render {
             "AttachmentSizesDemo.vue",
             column(12.0).children(sizes.map(|(size, name, meta)| {
                 let p = AttachmentProps { size, ..plain };
-                file(p, attachment_icon(p, Icon::FileText), name, meta, &[])
+                file(attachment(p), Some(Icon::FileText), name, meta, &[])
             })),
         );
         let workspace = photos.first().and_then(|(_, _, img)| img.clone());
@@ -181,22 +173,16 @@ pub fn render() -> Render {
                     attachment_group()
                         .width(pct(100.0))
                         .children(files.map(|(name, meta, which)| {
-                            let media = match which {
-                                Some(i) => attachment_media(plain, AttachmentMediaVariant::Icon)
-                                    .child(attachment_icon(plain, i)),
-                                None => attachment_media(plain, AttachmentMediaVariant::Image)
-                                    .child(workspace.clone().map(attachment_image)),
+                            let card = attachment(plain);
+                            let card = match which {
+                                Some(i) => card.icon(i),
+                                None => card.image(workspace.clone()),
                             };
-                            attachment(plain, AttachmentSlots::default())
+                            card.content(name, Some(meta))
+                                .actions(|a| a.action(Icon::X))
+                                .build()
                                 .flex(Flex::NONE)
                                 .width(256.0)
-                                .child(media)
-                                .child(
-                                    attachment_content(plain)
-                                        .child(attachment_title(name))
-                                        .child(attachment_description(plain, meta)),
-                                )
-                                .child(attachment_actions(plain).child(attachment_action(Icon::X)))
                         })),
                 ),
         );
@@ -212,21 +198,13 @@ pub fn render() -> Render {
                     attachment_group()
                         .width(pct(100.0))
                         .children(photos.iter().map(|(name, meta, img)| {
-                            attachment_trigger(
-                                attachment(vertical, AttachmentSlots::default())
-                                    .flex(Flex::NONE)
-                                    .child(
-                                        attachment_media(vertical, AttachmentMediaVariant::Image)
-                                            .child(img.clone().map(attachment_image)),
-                                    )
-                                    .child(
-                                        attachment_content(vertical)
-                                            .child(attachment_title(*name))
-                                            .child(attachment_description(vertical, *meta)),
-                                    )
-                                    .child(attachment_actions(vertical).child(attachment_action(Icon::X))),
-                            )
-                            .on_click(move |_| o.update(|n| *n = n.saturating_add(1)))
+                            attachment_trigger(vertical)
+                                .image(img.clone())
+                                .content(*name, Some(*meta))
+                                .actions(|a| a.action(Icon::X))
+                                .build()
+                                .flex(Flex::NONE)
+                                .on_click(move |_| o.update(|n| *n = n.saturating_add(1)))
                         })),
                 ),
         );

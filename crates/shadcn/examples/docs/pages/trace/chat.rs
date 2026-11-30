@@ -10,8 +10,7 @@ use gui::prelude::*;
 use gui::{Div, Element, Icon, Signal, div, icon, text};
 use shadcn::{
     BubbleAlign, BubbleProps, BubbleVariant, Button, ButtonSize, ButtonVariant, CodeBlockVariant, MessageProps,
-    TraceStatus, bubble, bubble_content, button, message, message_content, spinner, trace, trace_collapsible,
-    trace_collapsible_content, trace_collapsible_trigger, trace_icon, trace_line, trace_title,
+    TraceStatus, bubble, button, message, spinner, trace, trace_collapsible, trace_icon, trace_line, trace_title,
 };
 
 use super::{output, sources_trace, step};
@@ -99,7 +98,7 @@ impl Chat {
     }
 
     /// A collapsible row whose open state the chat keeps under `key`.
-    fn row(&self, key: &str, default: bool) -> shadcn::Part<shadcn::TraceCollapsibleProps> {
+    fn row(&self, key: &str, default: bool) -> shadcn::TraceCollapsible {
         let (chat, key_owned) = (self.clone(), key.to_owned());
         let (reader, read_key) = (chat.clone(), key_owned.clone());
         trace_collapsible()
@@ -200,13 +199,15 @@ fn user_message(m: &Msg) -> Div {
         variant: BubbleVariant::Muted,
         align: BubbleAlign::End,
     };
-    message(p).child(message_content(p).child(bubble(b).child(bubble_content(b).child(text(m.text())))))
+    message(p, |root| {
+        root.content(|content| content.child(bubble(b, text(m.text()))))
+    })
 }
 
 /// The assistant's turn: `MessageContent class="gap-4"` around `body`.
 fn assistant_message(body: impl IntoIterator<Item = Element>) -> Div {
     let p = MessageProps::default();
-    message(p).child(message_content(p).gap(16.0).children(body))
+    message(p, |root| root.content(|content| content.gap(16.0).children(body)))
 }
 
 /// The outline button under the thread (`mt-auto self-start`).
@@ -242,11 +243,8 @@ fn tool_row(chat: &Chat, key: &str, look: ToolLook, command: &str, call: Call) -
     let glyph = glyph.unwrap_or(if failed { Icon::CircleAlert } else { Icon::CircleCheck });
     let title = format!("{} {command}", if failed { "Failed to run" } else { "Ran" });
     chat.row(key, default_open)
-        .child(trace_collapsible_trigger(
-            failed,
-            step(failed.then_some(TraceStatus::Error), icon(glyph), &title),
-        ))
-        .child(trace_collapsible_content().map_root(|c| c.child(output(out, variant))))
+        .trigger(failed, step(failed.then_some(TraceStatus::Error), icon(glyph), &title))
+        .content(|c| c.child(output(out, variant)))
         .into_element()
 }
 
@@ -284,8 +282,8 @@ fn reasoning_row(chat: &Chat, key: &str, text_so_far: &str, line: Div) -> Elemen
         return line.into_element();
     }
     chat.row(key, false)
-        .child(trace_collapsible_trigger(false, line))
-        .child(trace_collapsible_content().map_root(|c| c.child(text(text_so_far.to_owned()))))
+        .trigger(false, line)
+        .content(|c| c.child(text(text_so_far.to_owned())))
         .into_element()
 }
 
@@ -444,13 +442,13 @@ impl TraceDemo {
             let title = format!("{} {} sources", if using { "Using" } else { "Used" }, sources.len());
             rows.push(
                 chat.row(&format!("{}-sources", m.id), false)
-                    .child(trace_collapsible_trigger(
+                    .trigger(
                         false,
                         trace_line(using.then_some(TraceStatus::Running))
                             .child(trace_icon(mark))
                             .child(trace_title(title)),
-                    ))
-                    .child(trace_collapsible_content().map_root(|c| c.child(sources_trace(&sources))))
+                    )
+                    .content(|c| c.child(sources_trace(&sources)))
                     .into_element(),
             );
         }

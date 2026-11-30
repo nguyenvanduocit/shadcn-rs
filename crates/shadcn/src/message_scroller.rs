@@ -27,17 +27,16 @@ use std::ops::Range;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use gui::list::{Anchor, ListLayout, ListState, virtual_list_in};
+use gui::list::{Anchor, ListLayout, ListState, virtual_each_in};
 use gui::prelude::*;
 use gui::style::Calc;
 use gui::{
-    ComponentElement, Div, Easing, Effect, Element, ElementKey, Icon, Properties, Signal, clock, component, div, icon,
-    key_of, provide, use_context, watch,
+    ComponentElement, Div, Effect, Element, ElementKey, Icon, Properties, Signal, clock, div, icon, key_of, watch,
 };
 
 use crate::button::{ButtonSize, ButtonVariant, button};
 use crate::focus::StateLook;
-use crate::theme::theme;
+use crate::theme::{ColorRole, use_theme};
 
 /// Whether a message of the thread, by index, is an anchor.
 type IsAnchor = Rc<dyn Fn(u64) -> bool>;
@@ -723,7 +722,7 @@ impl Engine {
 }
 
 /// A thread's scroll state and commands, as the parts below a
-/// [`message_scroller_provider`] read it ([`use_message_scroller`], Vue's
+/// [`message_scroller_provider`] read it (Vue's
 /// `useMessageScroller`). It is the provider's: it lives while the provider
 /// is mounted.
 ///
@@ -808,22 +807,36 @@ impl MessageScroller {
     /// Whether there is more of the thread above and below (reactive).
     #[must_use]
     pub fn scrollable(&self) -> MessageScrollerScrollable {
-        self.scrollable.get()
+        if self.scrollable.is_alive() {
+            self.scrollable.get()
+        } else {
+            Default::default()
+        }
     }
 
     /// The messages in view and the anchored turn the reader is in (reactive).
     #[must_use]
     pub fn visibility(&self) -> MessageScrollerVisibility {
-        self.visibility.get()
+        if self.visibility.is_alive() {
+            self.visibility.get()
+        } else {
+            Default::default()
+        }
     }
 
     /// Jump to the start of the thread.
     pub fn scroll_to_start(&self) -> bool {
+        if !self.scrollable.is_alive() {
+            return false;
+        }
         self.engine.try_with_mut(|e| e.scroll_to_start()).unwrap_or(false)
     }
 
     /// Jump to the end of the thread, following it from there with `auto_scroll`.
     pub fn scroll_to_end(&self) -> bool {
+        if !self.scrollable.is_alive() {
+            return false;
+        }
         self.engine.try_with_mut(|e| e.scroll_to_end()).unwrap_or(false)
     }
 
@@ -831,6 +844,9 @@ impl MessageScroller {
     /// into view; before the thread has a message, once it has. False when
     /// the thread has messages and none at `index`.
     pub fn scroll_to_message(&self, index: usize, options: MessageScrollerScrollOptions) -> bool {
+        if !self.scrollable.is_alive() {
+            return false;
+        }
         let row = u64::try_from(index).unwrap_or(u64::MAX);
         self.engine
             .try_with_mut(|e| e.scroll_to_message(row, options))
@@ -845,45 +861,30 @@ impl MessageScroller {
     }
 }
 
-/// The scroller of the [`message_scroller_provider`] above this instance
-/// (Vue's `useMessageScroller`); call it in a component's setup.
+/// Mount a thread and build its parts in its scope. A change to the peek or
+/// follow policy updates the existing thread. A new key opens a fresh one.
 #[must_use]
-pub fn use_message_scroller() -> Option<MessageScroller> {
-    use_context::<MessageScroller>()
+pub fn message_scroller_provider<M, E: IntoElement>(
+    props: impl gui::value::IntoValue<MessageScrollerProps, M>,
+    body: impl FnOnce(&MessageScroller) -> E + Clone + 'static,
+) -> ComponentElement {
+    let props = props.into_value();
+    gui::component::once::component(move || {
+        let scroller = match props {
+            gui::value::Value::Fixed(p) => MessageScroller::new(p),
+            gui::value::Value::Bound(read) => {
+                let state = MessageScroller::new(gui::untracked(|| read()));
+                let target = state.clone();
+                watch(move || read(), move |new, _| target.set_props(*new));
+                state
+            }
+        };
+        body(&scroller)
+    })
 }
 
-/// The provider (Vue's `MessageScrollerProvider`), around `child`: it keeps
-/// the thread's scroll state for the frame, viewport, button and any control
-/// inside it, which read it through [`use_message_scroller`]. It draws
-/// nothing of its own. Its props are read as they change; give it a new key
-/// to start afresh (Vue's `:key`).
-#[must_use]
-pub fn message_scroller_provider(props: MessageScrollerProps, child: impl IntoElement) -> ComponentElement {
-    component(
-        ProviderProps {
-            props,
-            child: gui::Slot(child.into_element()),
-        },
-        |cx| {
-            let props = cx.props();
-            let scroller = MessageScroller::new(props.with_untracked(|p| p.props));
-            provide(scroller.clone());
-            let _props = watch(move || props.with(|p| p.props), move |_, new| scroller.set_props(*new));
-            move || props.with(|p| p.child.0.clone())
-        },
-    )
-}
-
-/// What [`message_scroller_provider`] is given.
-/// Its child is the parent's slot, so it never compares equal.
-#[derive(Clone, PartialEq)]
-struct ProviderProps {
-    props: MessageScrollerProps,
-    child: gui::Slot<Element>,
-}
-
-/// The frame: it clips the [`message_scroller_viewport`] and holds the
-/// [`message_scroller_button`] over it.
+/// The frame: it clips the [`MessageScroller::viewport`] and holds the
+/// [`MessageScroller::button`] over it.
 #[must_use]
 pub fn message_scroller() -> Div {
     div()
@@ -897,186 +898,162 @@ pub fn message_scroller() -> Div {
 }
 
 type Meta<T> = Rc<dyn for<'a> Fn(&'a T) -> (&'a str, bool)>;
-type Row<T> = Rc<dyn Fn(usize, &T) -> Div>;
+type Row<T> = Rc<dyn Fn(gui::list::ListRow, gui::Computed<T>) -> Div>;
 
-/// What [`message_scroller_viewport`] is given.
-pub struct MessageScrollerViewportProps<T: 'static> {
-    items: Rc<[T]>,
-    meta: Meta<T>,
-    row: Row<T>,
-    gap: f32,
-    viewport: Rc<dyn Fn(Div) -> Div>,
-    /// Where the caller's code made it (a report of a missing provider names it).
-    at: &'static std::panic::Location<'static>,
-}
-
-impl<T: 'static> Clone for MessageScrollerViewportProps<T> {
-    fn clone(&self) -> Self {
-        Self {
-            items: Rc::clone(&self.items),
-            meta: Rc::clone(&self.meta),
-            row: Rc::clone(&self.row),
-            gap: self.gap,
-            viewport: Rc::clone(&self.viewport),
-            at: self.at,
+/// A window of keyed messages. The source changes when messages are inserted,
+/// removed or reordered. A retained message binds its contents to its own data.
+/// The row's computed value tracks replacements under the same key. Its handle
+/// gives its live index after insertion or reordering.
+impl MessageScroller {
+    #[must_use]
+    #[track_caller]
+    pub fn viewport<T: Clone + PartialEq + 'static, M>(
+        &self,
+        items: impl gui::value::IntoValue<Vec<T>, M>,
+        meta: impl for<'a> Fn(&'a T) -> (&'a str, bool) + 'static,
+        row: impl Fn(gui::list::ListRow, gui::Computed<T>) -> Div + 'static,
+    ) -> MessageScrollerViewport<T> {
+        MessageScrollerViewport {
+            state: self.clone(),
+            items: items.into_value(),
+            meta: Rc::new(meta),
+            row: Rc::new(row),
+            gap: DEFAULT_GAP,
+            viewport: Rc::new(|v| v),
         }
     }
 }
 
-impl<T: 'static> PartialEq for MessageScrollerViewportProps<T> {
-    fn eq(&self, _: &Self) -> bool {
-        // Its row builder is the parent's slot: made anew by each render.
-        false
-    }
+#[derive(Clone)]
+pub struct MessageScrollerViewport<T: 'static> {
+    items: gui::value::Value<Vec<T>>,
+    meta: Meta<T>,
+    row: Row<T>,
+    gap: f32,
+    viewport: Rc<dyn Fn(Div) -> Div>,
+    state: MessageScroller,
 }
-
-/// The scrolling thread of `items` (Vue's viewport, content and items),
-/// laid out by a virtual list: only the messages in view and a prefetch
-/// margin are built. `meta` gives each message its id (unique in the
-/// thread) and whether it is an anchor, a turn the thread settles near the
-/// top when it comes in; `row(index, item)` builds a message, set in a
-/// `message-scroller-item` row. The thread's gap is 32 px; change it with
-/// [`MessageScrollerViewport::gap`].
-#[must_use]
-#[track_caller]
-pub fn message_scroller_viewport<T: 'static>(
-    items: impl Into<Rc<[T]>>,
-    meta: impl for<'a> Fn(&'a T) -> (&'a str, bool) + 'static,
-    row: impl Fn(usize, &T) -> Div + 'static,
-) -> MessageScrollerViewport<T> {
-    MessageScrollerViewport(MessageScrollerViewportProps {
-        items: items.into(),
-        meta: Rc::new(meta),
-        row: Rc::new(row),
-        gap: DEFAULT_GAP,
-        viewport: Rc::new(|v| v),
-        at: std::panic::Location::caller(),
-    })
-}
-
-/// A [`message_scroller_viewport`] being built.
-pub struct MessageScrollerViewport<T: 'static>(MessageScrollerViewportProps<T>);
 
 impl<T: 'static> MessageScrollerViewport<T> {
-    /// The gap between messages, in pixels.
     #[must_use]
     pub fn gap(mut self, gap: f32) -> Self {
-        self.0.gap = gap;
+        self.gap = gap;
         self
     }
 
-    /// Style the scroll container (horizontal padding: its rows' offsets are
-    /// its messages' boxes, so the thread takes no vertical padding).
     #[must_use]
     pub fn viewport(mut self, f: impl Fn(Div) -> Div + 'static) -> Self {
-        self.0.viewport = Rc::new(f);
+        self.viewport = Rc::new(f);
         self
     }
 }
 
-impl<T: 'static> IntoElement for MessageScrollerViewport<T> {
+impl<T: Clone + PartialEq + 'static> IntoElement for MessageScrollerViewport<T> {
     fn into_element(self) -> Element {
-        component(self.0, |cx| {
-            let props = cx.props();
-            let scroller = primitives::context::use_root_at::<MessageScroller>(
-                "message_scroller_viewport",
-                "message_scroller_provider",
-                props.with_untracked(|p| p.at),
-            );
-            if let Some(state) = &scroller {
-                watch_data(state, props);
-            }
-            move || {
-                let Some(state) = &scroller else {
-                    return Element::Empty;
-                };
-                props.with(|p| viewport(state, p)).into_element()
-            }
-        })
-        .into_element()
+        gui::component::once::component(move || self.mount().into_element()).into_element()
     }
 }
 
-/// Message `i` of the data `p` gives.
-fn item_at<T>(p: &MessageScrollerViewportProps<T>, i: u64) -> Option<&T> {
-    usize::try_from(i).ok().and_then(|i| p.items.get(i))
-}
-
-/// Whether message `i` of the data `p` gives is an anchor.
-fn is_anchor_in<T>(p: &MessageScrollerViewportProps<T>, i: u64) -> bool {
-    item_at(p, i).is_some_and(|t| (p.meta)(t).1)
-}
-
-/// The engine follows the data the viewport is given (Vue's watcher on its
-/// items): an effect on the viewport's props, run as they change and before
-/// the viewport renders again, so the list hears of rows inserted above
-/// before it builds and the render itself writes nothing. The layout hook
-/// reads which of the rows laid out are anchors through the props too.
-fn watch_data<T: 'static>(state: &MessageScroller, props: Signal<MessageScrollerViewportProps<T>>) {
-    let mine: IsAnchor = Rc::new(move |i| props.with_untracked(|p| is_anchor_in(p, i)));
-    // The props go with the viewport; the engine is the provider's. Held
-    // from the viewport's mount to its unmount, by its registration: a
-    // viewport that replaced this one holds it after this one left.
-    let holder = state.engine.with(|e| e.anchor_of);
-    holder.hold(mine);
-    let engine = Rc::downgrade(&state.engine);
-    Effect::new(move || {
-        props.with(|p| {
-            let len = u64::try_from(p.items.len()).unwrap_or(u64::MAX);
-            let key = |i: u64| item_at(p, i).map_or(ElementKey::default(), |t| key_of((p.meta)(t).0));
-            let anchor = |i: u64| is_anchor_in(p, i);
+impl<T: Clone + PartialEq + 'static> MessageScrollerViewport<T> {
+    fn mount(self) -> Div {
+        let Self {
+            items,
+            meta,
+            row,
+            viewport,
+            gap,
+            state,
+        } = self;
+        let items = gui::Computed::new(move || match &items {
+            gui::value::Value::Fixed(rows) => rows.clone(),
+            gui::value::Value::Bound(f) => f(),
+        });
+        let count = gui::Computed::new(move || items.with(|rows| u64::try_from(rows.len()).unwrap_or(u64::MAX)));
+        let lookup = move |i| {
+            items.with(|rows| {
+                usize::try_from(i)
+                    .ok()
+                    .and_then(|i| rows.get(i))
+                    .map_or((ElementKey::default(), false), |item| {
+                        let (id, anchor) = meta(item);
+                        (key_of(id), anchor)
+                    })
+            })
+        };
+        let anchor_of = lookup.clone();
+        state
+            .engine
+            .with(|e| e.anchor_of)
+            .hold(Rc::new(move |i| gui::untracked(|| anchor_of(i).1)));
+        let engine = Rc::downgrade(&state.engine);
+        let data = lookup.clone();
+        Effect::new(move || {
+            items.with(|_| ());
+            let len = count.get();
             gui::untracked(|| {
                 if let Some(engine) = engine.upgrade() {
-                    engine.try_with_mut(|e| e.data(len, p.gap, &key, &anchor));
+                    engine.try_with_mut(|e| e.data(len, gap, &|i| data(i).0, &|i| data(i).1));
                 }
             });
         });
-    });
-}
-
-fn viewport<T>(state: &MessageScroller, p: &MessageScrollerViewportProps<T>) -> Div {
-    let items = &*p.items;
-    let (meta, row, gap) = (&*p.meta, &*p.row, p.gap);
-    let len = u64::try_from(items.len()).unwrap_or(u64::MAX);
-    let at = |i: u64| usize::try_from(i).ok().and_then(|i| items.get(i));
-    let key = |i: u64| at(i).map_or(ElementKey::default(), |t| key_of(meta(t).0));
-    let list = virtual_list_in(
-        &state.list,
-        len,
-        key,
-        |i| {
-            let Some(t) = at(i) else { return Element::Empty };
-            div()
-                .named("message-scroller-item")
-                .width(pct(100.0))
-                .min_width(0.0)
-                .flex_shrink(0.0)
-                .when(i.saturating_add(1) < len, |d| d.padding_bottom(gap))
-                .child(row(usize::try_from(i).unwrap_or(usize::MAX), t))
-                .into_element()
-        },
-        // In flow, not over the list: the messages built give the thread its
-        // width, as Vue's do (a card sized by its content is as wide as them).
-        |v| {
-            (p.viewport)(
-                v.position(Position::Relative)
-                    .flex(Flex::grow(1.0))
-                    .min_height(0.0)
-                    .mask(ScrollFade {
-                        axis: Axis::Vertical,
-                        start: false,
-                        end: true,
-                        size: None,
-                    }),
-            )
-        },
-    );
-    list.named("message-scroller-viewport")
+        virtual_each_in(
+            &state.list,
+            move || count.get(),
+            move |i| lookup(i).0,
+            move |handle| {
+                let initial = items.with(|rows| {
+                    usize::try_from(handle.index_untracked())
+                        .ok()
+                        .and_then(|i| rows.get(i))
+                        .cloned()
+                });
+                let content = initial.map(|initial| {
+                    let item = gui::Computed::new(move || {
+                        items.with(|rows| {
+                            usize::try_from(handle.index())
+                                .ok()
+                                .and_then(|i| rows.get(i))
+                                .unwrap_or(&initial)
+                                .clone()
+                        })
+                    });
+                    row(handle, item)
+                });
+                div()
+                    .named("message-scroller-item")
+                    .width(pct(100.0))
+                    .min_width(0.0)
+                    .flex_shrink(0.0)
+                    .padding_bottom(move || {
+                        if handle.index().saturating_add(1) < count.get() {
+                            gap
+                        } else {
+                            0.0
+                        }
+                    })
+                    .child(content)
+            },
+            move |v| {
+                viewport(
+                    v.position(Position::Relative)
+                        .flex(Flex::grow(1.0))
+                        .min_height(0.0)
+                        .mask(ScrollFade {
+                            axis: Axis::Vertical,
+                            start: false,
+                            end: true,
+                            size: None,
+                        }),
+                )
+            },
+        )
+        .named("message-scroller-viewport")
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .size(pct(100.0))
         .min_height(0.0)
         .min_width(0.0)
+    }
 }
 
 /// Which end of the thread the button jumps to.
@@ -1090,31 +1067,20 @@ pub enum MessageScrollerDirection {
 /// A round arrow button centred over the bottom (or top) edge, shown while
 /// there is more of the thread that way, jumping there. Vue centres it with
 /// `-translate-x-1/2`; here a full-width row that lets clicks through centres it.
-#[must_use]
-#[track_caller]
-pub fn message_scroller_button(direction: MessageScrollerDirection) -> ComponentElement {
-    component((direction, std::panic::Location::caller()), |cx| {
-        let props = cx.props();
-        let scroller = primitives::context::use_root_at::<MessageScroller>(
-            "message_scroller_button",
-            "message_scroller_provider",
-            props.with_untracked(|p| p.1),
-        );
-        move || {
-            let Some(state) = scroller.clone() else {
-                return Element::Empty;
-            };
-            scroll_button(state, props.with(|p| p.0)).into_element()
-        }
-    })
+impl MessageScroller {
+    #[must_use]
+    pub fn button(&self, direction: MessageScrollerDirection) -> ComponentElement {
+        let state = self.clone();
+        gui::component::once::component(move || scroll_button(state, direction))
+    }
 }
 
 fn scroll_button(state: MessageScroller, direction: MessageScrollerDirection) -> Div {
-    let t = theme();
-    let scrollable = state.scrollable();
-    let active = match direction {
-        MessageScrollerDirection::Start => scrollable.start,
-        MessageScrollerDirection::End => scrollable.end,
+    let t = use_theme();
+    let scrollable = state.scrollable;
+    let active = move || match direction {
+        MessageScrollerDirection::Start => scrollable.get().start,
+        MessageScrollerDirection::End => scrollable.get().end,
     };
     let arrow = icon(Icon::ArrowDown).when(direction == MessageScrollerDirection::Start, |i| i.rotate(180.0));
     let control = button(ButtonVariant::Secondary, ButtonSize::IconSm);
@@ -1122,31 +1088,31 @@ fn scroll_button(state: MessageScroller, direction: MessageScrollerDirection) ->
     let control = control
         .named("message-scroller-button")
         .border(1.0)
-        .border_color(t.border)
-        .background(t.background)
-        .text_color(t.foreground)
-        .background_while(move || i.hovered(), t.muted)
-        .focus_ring_on(i, &t)
+        .background(move || {
+            t.color(if i.hovered() {
+                ColorRole::Muted
+            } else {
+                ColorRole::Background
+            })
+        })
+        .text_color(move || t.color(ColorRole::Foreground))
+        .bound_focus_ring(i, move || t.color(ColorRole::Border))
         .transition(Properties::TRANSFORM | Properties::OPACITY)
-        .when(active, |b| {
-            b.duration_ms(200.0).ease(Easing::CubicBezier(0.23, 1.0, 0.32, 1.0))
+        .duration_ms(move || crate::design::Motion::scroller_button(active()).0)
+        .ease(move || crate::design::Motion::scroller_button(active()).1)
+        .scale(move || if active() { 1.0 } else { 0.95 })
+        .opacity(move || if active() { 1.0 } else { 0.0 })
+        .translate_y(move || {
+            Calc::fraction(if active() {
+                0.0
+            } else {
+                match direction {
+                    MessageScrollerDirection::End => 1.0,
+                    MessageScrollerDirection::Start => -1.0,
+                }
+            })
         })
-        .when(!active, |b| {
-            // Out of the way, past the edge it points at.
-            let off = match direction {
-                MessageScrollerDirection::End => 1.0,
-                MessageScrollerDirection::Start => -1.0,
-            };
-            b.duration_ms(400.0)
-                .ease(Easing::CubicBezier(0.7, 0.0, 0.84, 0.0))
-                .scale(0.95)
-                .opacity(0.0)
-                .translate_y(Calc::fraction(off))
-                .pass_through()
-                // `inert`, not `disabled`: hidden, not dimmed.
-                .dim_disabled(i, 0.0)
-        })
-        .disabled(!active)
+        .disabled(move || !active())
         .child(arrow)
         .on_click(move |_| {
             match direction {
@@ -1175,8 +1141,8 @@ fn scroll_button(state: MessageScroller, direction: MessageScrollerDirection) ->
 )]
 mod tests {
     use super::*;
+    use gui::Scenario;
     use gui::layout::Content;
-    use gui::{Scenario, text};
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -1204,6 +1170,18 @@ mod tests {
         (0..n).map(msg).collect()
     }
 
+    fn test_viewport(state: &MessageScroller, msgs: Signal<Vec<Msg>>) -> MessageScrollerViewport<Msg> {
+        state.viewport(
+            msgs,
+            |m: &Msg| (m.id.as_str(), m.user),
+            move |_, m| {
+                div()
+                    .height(move || m.with(|m| m.height))
+                    .child(gui::text_bound(move || m.with(|m| m.id.clone())))
+            },
+        )
+    }
+
     /// A 400×600 thread of `msgs` under a provider with `props`, settled,
     /// and the provider's scroller (as a control inside it reads it).
     fn scenario(props: MessageScrollerProps, msgs: Signal<Vec<Msg>>) -> (Scenario, MessageScroller) {
@@ -1212,23 +1190,13 @@ mod tests {
         let mut s = Scenario::measuring(
             move || {
                 let into = Rc::clone(&into);
-                let capture = component((), move |_| {
-                    *into.borrow_mut() = use_message_scroller();
-                    || Element::Empty
-                });
                 div()
                     .width(400.0)
                     .height(HEIGHT)
-                    .child(message_scroller_provider(
-                        props,
-                        message_scroller()
-                            .child(message_scroller_viewport(
-                                msgs.get(),
-                                |m: &Msg| (m.id.as_str(), m.user),
-                                |_, m: &Msg| div().height(m.height).child(text(m.id.clone())),
-                            ))
-                            .child(capture),
-                    ))
+                    .child(message_scroller_provider(props, move |s| {
+                        *into.borrow_mut() = Some(s.clone());
+                        message_scroller().child(test_viewport(s, msgs))
+                    }))
                     .into_element()
             },
             WIDTH,
@@ -1286,28 +1254,17 @@ mod tests {
         let mut s = Scenario::measuring(
             move || {
                 let into = Rc::clone(&into);
-                let capture = component((), move |_| {
-                    *into.borrow_mut() = use_message_scroller();
-                    || Element::Empty
-                });
                 div()
                     .width(400.0)
                     .height(HEIGHT)
-                    .child(message_scroller_provider(
-                        MessageScrollerProps::default(),
-                        message_scroller()
-                            .child(
-                                div()
-                                    .key(key_of(if which.get() { "second" } else { "first" }))
-                                    .size(pct(100.0))
-                                    .child(message_scroller_viewport(
-                                        msgs.get(),
-                                        |m: &Msg| (m.id.as_str(), m.user),
-                                        |_, m: &Msg| div().height(m.height).child(text(m.id.clone())),
-                                    )),
-                            )
-                            .child(capture),
-                    ))
+                    .child(message_scroller_provider(MessageScrollerProps::default(), move |s| {
+                        *into.borrow_mut() = Some(s.clone());
+                        let state = s.clone();
+                        message_scroller().child(gui::component::dynamic_view(
+                            move || which.get(),
+                            move |_| test_viewport(&state, msgs),
+                        ))
+                    }))
                     .into_element()
             },
             WIDTH,

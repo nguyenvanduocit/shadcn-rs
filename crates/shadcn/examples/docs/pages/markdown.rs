@@ -6,10 +6,7 @@
 use gui::prelude::*;
 use gui::{Div, Element, Span, Text, div, span, text};
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
-use shadcn::{
-    CodeBlockContentProps, CodeBlockProps, code_block, code_block_actions, code_block_content, code_block_copy_button,
-    code_block_header, code_block_title, highlighted_lines, theme,
-};
+use shadcn::{CodeBlockContentProps, CodeBlockProps, code_block, code_block_copy_button, highlighted_lines, theme};
 
 /// typeset's `--typeset-leading`.
 const LEADING: f32 = 1.75;
@@ -230,20 +227,13 @@ fn list(ordered: Option<u64>, items: Vec<Element>, size: f32) -> Div {
 
 /// MarkdownCodeBlock.vue: the language as title, a copy button, numbered lines.
 fn fence(language: &str, code: &str) -> Div {
-    let p = CodeBlockProps {
-        header: true,
-        ..CodeBlockProps::default()
-    };
+    let p = CodeBlockProps::default();
     let content = CodeBlockContentProps {
         line_numbers: true,
         ..CodeBlockContentProps::default()
     };
     let title = if language.is_empty() { "text" } else { language };
-    code_block(p)
-        .child(
-            code_block_header(p)
-                .child(code_block_title(p, None, title))
-                .child(code_block_actions().child(code_block_copy_button(code))),
-        )
-        .child(code_block_content(p, content, highlighted_lines(code, language)))
+    code_block(p, content, highlighted_lines(code, language))
+        .header(None, title, [code_block_copy_button(code)])
+        .build()
 }

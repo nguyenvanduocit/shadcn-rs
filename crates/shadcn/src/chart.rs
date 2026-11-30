@@ -9,14 +9,16 @@
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
+use gui::Computed;
 use gui::chunk::plot::{Series, area, bars, line, plot, series};
+use gui::component::{dynamic_view, each, once};
 use gui::prelude::*;
+use gui::value::{IntoValue, Value};
 use gui::{
-    Color, ComponentElement, Div, Element, Figure, Path, PathBuilder, Positioning, Side, SideAlign, Signal, component,
-    deferred, div, figures, px, text, watch,
+    Color, Div, Element, Figure, Path, PathBuilder, Positioning, Side, SideAlign, Signal, deferred, div, figures, px,
+    text, watch,
 };
-
-use crate::theme::theme;
+use std::rc::Rc;
 
 /// One entry of shadcn's `ChartConfig`: a series' name and colour. A chart's
 /// config lists its series in the order of each row's values.
@@ -62,14 +64,12 @@ pub enum ChartIndicator {
     Hidden,
 }
 
-/// An x-y chart: its marks, data and size (logical pixels).
+/// An x-y chart's marks, data and axes. Its layout slot supplies the size.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChartXy {
     pub mark: ChartMark,
     pub config: Vec<ChartSeries>,
     pub rows: Vec<ChartRow>,
-    pub width: f32,
-    pub height: f32,
     /// `VisAxis` x and y: the rows' ticks under the plot and a y grid. Without
     /// them the marks fill the box.
     pub axes: bool,
@@ -125,12 +125,10 @@ const DOT: f32 = 4.0;
 
 /// The chart's frame (`ChartContainer`): a column, centred, in `text-xs`.
 #[must_use]
-pub fn chart_container() -> Div {
-    div()
+pub fn chart_container(items: impl FnOnce(&mut gui::Lay<gui::layout::lay::kind::Column>)) -> Div {
+    gui::column(items)
         .named("chart")
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
-        .justify_content(Justify::Center)
+        .width(pct(100.0))
         .text_size(12.0)
         .line_height(16.0)
 }
@@ -141,28 +139,53 @@ const X_UNIT: f32 = 65_536.0;
 
 /// An area, bar or line chart, with a y grid and x ticks when it has axes, and a
 /// tooltip for the hovered category when it has a crosshair. Its series are
-/// made when it mounts, one per config entry (give it a new key to change
-/// how many it has); new rows replace their points.
+/// retained across data, palette and size changes. A different mark kind or
+/// series count rebuilds the plot with the corresponding marks.
 #[must_use]
-pub fn chart_xy(chart: ChartXy) -> ComponentElement {
-    component(chart, |ctx| {
-        let props = ctx.props();
-        let active: Signal<Option<usize>> = Signal::labeled("chart active", None);
-        let n = props.with_untracked(|c| c.config.len());
-        let data: Vec<Series> = (0..n).map(|_| series()).collect();
-        let fill = data.clone();
-        // The rows into the series, now and whenever they change.
-        let rows = move || props.with(|c| (c.mark, c.rows.clone()));
-        let load = move |(mark, rows): &(ChartMark, Vec<ChartRow>)| {
-            let xs: Vec<i64> = rows.iter().map(|r| data_x(r.x)).collect();
-            for (s, values) in fill.iter().zip(stacked(*mark, rows, fill.len())) {
-                s.set(&xs, &values);
-            }
-        };
-        load(&rows());
-        let _rows = watch(rows, move |_, new| load(new));
-        move || props.with(|chart| xy(chart, props, &data, active))
-    })
+pub fn chart_xy<M>(chart: impl IntoValue<ChartXy, M>) -> Div {
+    let source = chart.into_value();
+    div()
+        .named("chart-xy")
+        .position(Position::Relative)
+        .width(pct(100.0))
+        .aspect_ratio(16.0 / 9.0)
+        .child(once::component(move || {
+            let slot = Signal::labeled("chart slot", (0.0, 0.0));
+            let props = Computed::new(move || {
+                Rc::new(match &source {
+                    Value::Fixed(c) => c.clone(),
+                    Value::Bound(f) => f(),
+                })
+            });
+            let geometry = Computed::new(move || Geometry::new(props.get(), slot.get()));
+            let shape =
+                move || props.with(|c| (std::mem::discriminant(&c.mark), c.config.len(), c.crosshair.is_some()));
+            let layers = dynamic_view(shape, move |&(_, n, _)| {
+                once::component(move || {
+                    let active: Signal<Option<usize>> = Signal::labeled("chart active", None);
+                    let data: Vec<Series> = (0..n).map(|_| series()).collect();
+                    let fill = data.clone();
+                    // The rows into the series, now and whenever they change.
+                    let rows = move || props.with(|c| (c.mark, c.rows.clone()));
+                    let load = move |(mark, rows): &(ChartMark, Vec<ChartRow>)| {
+                        let xs: Vec<i64> = rows.iter().map(|r| data_x(r.x)).collect();
+                        for (s, values) in fill.iter().zip(stacked(*mark, rows, fill.len())) {
+                            s.set(&xs, &values);
+                        }
+                    };
+                    load(&rows());
+                    let _rows = watch(rows, move |new, _| load(new));
+                    xy(geometry, props, &data, active)
+                })
+            });
+            div()
+                .position(Position::Absolute)
+                .left(0.0)
+                .top(0.0)
+                .size(pct(100.0))
+                .on_measured(move |bounds| slot.set((bounds.width, bounds.height)))
+                .child(layers)
+        }))
 }
 
 /// Each series' value per row, stacked for areas (each the sum of those
@@ -208,108 +231,213 @@ fn units(px: f32, per: f64) -> i64 {
 /// The chart's frame, grid, plot and ticks. What hovering shows (the dots
 /// and the tooltip) are instances of their own that read `active`, so
 /// hovering renders them, not the plot.
-fn xy(chart: &ChartXy, props: Signal<ChartXy>, data: &[Series], active: Signal<Option<usize>>) -> Element {
-    let t = theme();
-    let g = Geometry::new(chart);
-    let grid: Vec<Figure> = g
-        .grid()
-        .into_iter()
-        .map(|y| {
-            Path::builder()
-                .move_to(g.left, y)
-                .line_to(chart.width, y)
-                .stroke(t.border, 1.0)
+fn xy(g: Computed<Geometry>, chart: Computed<Rc<ChartXy>>, data: &[Series], active: Signal<Option<usize>>) -> Div {
+    let t = crate::theme::use_theme();
+    let marks = g.with(|geometry| geometry.marks(data, active, g));
+    let left = Computed::new(move || g.with(|g| g.left));
+    let base = Computed::new(move || g.with(|g| g.base));
+    let width = Computed::new(move || g.with(|g| g.slot.0));
+    let height = Computed::new(move || g.with(|g| g.slot.1));
+    let plot_height = Computed::new(move || g.with(|g| g.height));
+    let grid = grid_lines(g, t);
+    let ticks = tick_labels(g, chart, t);
+    let hovered = move || {
+        active.get().and_then(|i| {
+            g.with(|g| {
+                let row = g.chart.rows.get(i)?;
+                let crosshair = g.chart.crosshair?;
+                let colors: Vec<_> = g
+                    .chart
+                    .config
+                    .iter()
+                    .map(|s| {
+                        (
+                            s.label.clone(),
+                            [s.color.r, s.color.g, s.color.b, s.color.a].map(f32::to_bits),
+                        )
+                    })
+                    .collect();
+                Some((
+                    i,
+                    row.label.clone(),
+                    row.values.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                    colors,
+                    g.xs.get(i)?.to_bits(),
+                    g.column(i)?.0.to_bits(),
+                    g.column(i)?.1.to_bits(),
+                    g.slot.1.to_bits(),
+                    g.base.to_bits(),
+                    g.unit.to_bits(),
+                    crosshair,
+                ))
+            })
         })
-        .collect();
-    let width = (chart.width - g.left).max(0.0);
-    let top = g.base - g.height;
-    let hovers = chart.crosshair.is_some();
-    div()
-        .named("chart-xy")
-        .position(Position::Relative)
-        .width(chart.width)
-        .height(chart.height)
-        .child(
-            figures(grid)
-                .position(Position::Absolute)
-                .top(0.0)
-                .left(0.0)
-                .width(chart.width)
-                .height(chart.height),
-        )
-        .when(hovers && !matches!(chart.mark, ChartMark::Bar { .. }), |d| {
-            d.child(chart_dots(props, active))
-        })
-        .child(
-            g.marks(data, active)
-                .build()
-                .named("chart-plot")
-                .position(Position::Absolute)
-                .left(px(g.left))
-                .top(px(top))
-                .width(width)
-                .height(g.height),
-        )
-        .children(chart.rows.iter().zip(g.xs()).filter(|_| chart.axes).map(|(row, x)| {
-            div()
-                .named("chart-tick")
-                .position(Position::Absolute)
-                .left(px(x - g.band / 2.0))
-                .top(px(g.base + TICK_TOP))
-                .width(g.band)
-                .display(Display::Flex)
-                .justify_content(Justify::Center)
-                .nowrap(true)
-                .text_color(t.muted_foreground)
-                .child(row.tick.clone())
-        }))
-        .when(hovers, |d| d.child(chart_category(props, active)))
-        .into_element()
-}
-
-/// The crosshair's dot on each series at the hovered row, under the marks.
-fn chart_dots(chart: Signal<ChartXy>, active: Signal<Option<usize>>) -> ComponentElement {
-    component((chart, active), |cx| {
-        let props = cx.props();
-        move || {
-            let (chart, active) = props.get();
-            let Some(i) = active.get() else {
-                return Element::Empty;
-            };
-            chart.with(|chart| {
-                let g = Geometry::new(chart);
-                figures(g.dots(i))
+    };
+    let dots = dynamic_view(hovered, move |hit| {
+        hit.as_ref().map(|(i, ..)| {
+            g.with(|g| {
+                figures(g.dots(*i))
                     .position(Position::Absolute)
                     .top(0.0)
                     .left(0.0)
-                    .width(chart.width)
-                    .height(chart.height)
-                    .into_element()
+                    .width(g.slot.0)
+                    .height(g.slot.1)
             })
-        }
-    })
+        })
+    });
+    let tooltip = dynamic_view(hovered, move |hit| {
+        hit.as_ref().and_then(|(i, ..)| g.with(|g| category(g, *i)))
+    });
+    div()
+        .position(Position::Absolute)
+        .left(0.0)
+        .top(0.0)
+        .width(move || width.get())
+        .height(move || height.get())
+        .child(grid)
+        .when(g.with(|g| !matches!(g.chart.mark, ChartMark::Bar { .. })), |d| {
+            d.child(dots)
+        })
+        .child(
+            marks
+                .build()
+                .named("chart-plot")
+                .position(Position::Absolute)
+                .left(move || left.get())
+                .top(move || base.get() - plot_height.get())
+                .width(move || (width.get() - left.get()).max(0.0))
+                .height(move || plot_height.get()),
+        )
+        .child(ticks)
+        .child(tooltip)
 }
 
-/// The hovered row's column, which the tooltip of its values stands beside;
-/// the pointer passes through it to the plot.
-fn chart_category(chart: Signal<ChartXy>, active: Signal<Option<usize>>) -> ComponentElement {
-    component((chart, active), |cx| {
-        let props = cx.props();
-        move || {
-            let (chart, active) = props.get();
-            let Some(i) = active.get() else {
-                return Element::Empty;
+/// Grid rules share one colour and are equally spaced from zero to the last
+/// visible d3 tick. Layout places the rules when their count changes.
+fn grid_lines(g: Computed<Geometry>, theme: crate::ThemeHandle) -> Div {
+    use gui::style::{Calc, LinearGradient, Stop, StopColor};
+    let values = Computed::new(move || g.with(Geometry::grid_values));
+    let left = Computed::new(move || g.with(|g| g.left));
+    let top = Computed::new(move || {
+        g.with(|g| values.with(|v| v.last().map_or(g.base, |&v| g.base - g.height * (v / g.max))))
+    });
+    let bottom = Computed::new(move || g.with(|g| g.slot.1 - g.base));
+    let lines = each(
+        move || values.with(|values| values.iter().map(|v| v.to_bits()).collect()),
+        |bits| *bits,
+        |_| {
+            // A single currentColor stop resolves to a solid fill. Newly visible
+            // rules inherit the grid's ink just as tick labels inherit theirs.
+            let ink = LinearGradient {
+                angle: 0.0,
+                stops: [Stop {
+                    color: StopColor::CURRENT,
+                    at: Calc::px(0.0),
+                }]
+                .into(),
             };
-            chart.with(|chart| category(chart, i)).unwrap_or_default()
-        }
-    })
+            div()
+                .height(0.0)
+                .flex_shrink(0.0)
+                .child(div().height(1.0).background_image(ink))
+        },
+    );
+    div()
+        .position(Position::Absolute)
+        .left(move || left.get())
+        .right(0.0)
+        .top(move || top.get() - 0.5)
+        .bottom(move || bottom.get() + 0.5)
+        .display(Display::Flex)
+        .flex_direction(FlexDirection::ColumnReverse)
+        .justify_content(Justify::Between)
+        .text_color(move || theme.color(crate::theme::ColorRole::Border))
+        .child(lines)
 }
 
-fn category(chart: &ChartXy, i: usize) -> Option<Element> {
+/// A label sits at a point on the continuous axis. Each space between
+/// labels receives a share of the row in proportion to its data interval.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum TickSlot {
+    Label(usize, String),
+    Interval(usize, u32),
+}
+
+impl ChartXy {
+    fn tick_slots(&self) -> Vec<TickSlot> {
+        if !self.axes {
+            return Vec::new();
+        }
+        let intervals = self.rows.iter().zip(self.rows.iter().skip(1));
+        let largest = intervals.clone().map(|(a, b)| b.x - a.x).fold(0.0, f32::max);
+        // Ordinary intervals keep the same slot when a longer interval arrives.
+        // Rescale only when the largest weight would exceed Lay's supported range.
+        let scale = (largest / gui::layout::engine::typed::MAX_WEIGHT).max(1.0);
+        let mut slots = Vec::with_capacity(self.rows.len().saturating_mul(2));
+        if let Some(first) = self.rows.first() {
+            slots.push(TickSlot::Label(0, first.tick.clone()));
+        }
+        for (index, (previous, row)) in intervals.enumerate() {
+            slots.push(TickSlot::Interval(index, ((row.x - previous.x) / scale).to_bits()));
+            slots.push(TickSlot::Label(index.saturating_add(1), row.tick.clone()));
+        }
+        slots
+    }
+}
+
+fn tick_labels(g: Computed<Geometry>, chart: Computed<Rc<ChartXy>>, theme: crate::ThemeHandle) -> Div {
+    let ends = Computed::new(move || {
+        g.with(|g| {
+            let first = g.xs.first().copied().unwrap_or(g.left);
+            let last = g.xs.last().copied().unwrap_or(g.left);
+            (first.min(last), g.slot.0 - first.max(last), first > last)
+        })
+    });
+    let left = Computed::new(move || ends.with(|e| e.0));
+    let right = Computed::new(move || ends.with(|e| e.1));
+    let reversed = Computed::new(move || ends.with(|e| e.2));
+    let top = Computed::new(move || g.with(|g| g.base + TICK_TOP));
+    gui::row(|axis| {
+        axis.each(
+            move || {
+                let mut slots = chart.with(|c| c.tick_slots());
+                if reversed.get() {
+                    slots.reverse();
+                }
+                slots
+            },
+            Clone::clone,
+            |axis, row| match row.key() {
+                TickSlot::Interval(_, weight) => {
+                    axis.fill(f32::from_bits(weight), div());
+                }
+                TickSlot::Label(_, label) => {
+                    axis.fixed(
+                        0.0,
+                        div()
+                            .named("chart-tick")
+                            .width(0.0)
+                            .display(Display::Flex)
+                            .justify_content(Justify::Center)
+                            .nowrap(true)
+                            .child(text(label)),
+                    );
+                }
+            },
+        );
+    })
+    .position(Position::Absolute)
+    .left(move || left.get())
+    .right(move || right.get())
+    .top(move || top.get())
+    .text_color(move || theme.color(crate::theme::ColorRole::MutedForeground))
+}
+
+fn category(g: &Geometry, i: usize) -> Option<Element> {
+    let chart = &g.chart;
     let crosshair = chart.crosshair?;
-    let g = Geometry::new(chart);
     let row = chart.rows.get(i)?;
-    let (left, right) = g.columns().nth(i)?;
+    let (left, right) = g.column(i)?;
     let items: Vec<ChartTooltipItem> = chart
         .config
         .iter()
@@ -391,7 +519,7 @@ pub fn chart_pie(pie: &ChartPie<'_>) -> Div {
 /// row per series with its swatch, name and value.
 #[must_use]
 pub fn chart_tooltip_content(label: Option<&str>, items: &[ChartTooltipItem], indicator: ChartIndicator) -> Div {
-    let t = theme();
+    let t = crate::use_theme();
     let nest_label = items.len() == 1 && indicator != ChartIndicator::Dot;
     div()
         .named("chart-tooltip")
@@ -401,9 +529,9 @@ pub fn chart_tooltip_content(label: Option<&str>, items: &[ChartTooltipItem], in
         .gap(6.0)
         .radius(10.0)
         .border(1.0)
-        .border_color(t.border.opacity(0.5))
-        .background(t.background)
-        .text_color(t.foreground)
+        .border_color(move || t.colors().border.opacity(0.5))
+        .background(move || t.colors().background)
+        .text_color(move || t.colors().foreground)
         .padding_x(10.0)
         .padding_y(6.0)
         .text_size(12.0)
@@ -454,13 +582,13 @@ pub fn chart_tooltip_content(label: Option<&str>, items: &[ChartTooltipItem], in
                                 .display(Display::Grid)
                                 .gap(6.0)
                                 .when_some(label.filter(|_| nest_label), |d, l| d.child(text(l).font_weight(500)))
-                                .child(text(item.label.clone()).text_color(t.muted_foreground)),
+                                .child(text(item.label.clone()).text_color(move || t.colors().muted_foreground)),
                         )
                         .child(
                             text(item.value.clone())
                                 .font_family(FontFamily::GEIST_MONO)
                                 .font_weight(500)
-                                .text_color(t.foreground),
+                                .text_color(move || t.colors().foreground),
                         ),
                 )
         })))
@@ -469,21 +597,24 @@ pub fn chart_tooltip_content(label: Option<&str>, items: &[ChartTooltipItem], in
 /// The legend (`ChartLegendContent`): each series' swatch and name, centred under the chart.
 #[must_use]
 pub fn chart_legend_content(config: &[ChartSeries]) -> Div {
-    div()
-        .named("chart-legend")
-        .display(Display::Flex)
-        .align_items(Align::Center)
-        .justify_content(Justify::Center)
-        .gap(16.0)
-        .padding_top(12.0)
-        .children(config.iter().map(|s| {
-            div()
-                .display(Display::Flex)
+    gui::row(|legend| {
+        legend.spacer();
+        for s in config {
+            legend.hug(
+                gui::row(|item| {
+                    item.fixed(8.0, div().size(8.0).radius(2.0).background(s.color));
+                    item.hug(text(s.label.clone()));
+                })
                 .align_items(Align::Center)
-                .gap(6.0)
-                .child(div().size(8.0).flex_shrink(0.0).radius(2.0).background(s.color))
-                .child(s.label.clone())
-        }))
+                .gap(6.0),
+            );
+        }
+        legend.spacer();
+    })
+    .named("chart-legend")
+    .align_items(Align::Center)
+    .gap(16.0)
+    .padding_top(12.0)
 }
 
 /// What the chart shows, in words: one sentence per row.
@@ -524,8 +655,10 @@ pub fn chart_value(v: f32) -> String {
 
 /// An x-y chart's geometry as unovis' `VisXYContainer` lays it out: where
 /// each row and value lands. Rows are in x order.
-struct Geometry<'a> {
-    chart: &'a ChartXy,
+#[derive(PartialEq)]
+struct Geometry {
+    slot: (f32, f32),
+    chart: Rc<ChartXy>,
     /// Where the plot starts, right of the y axis.
     left: f32,
     /// The y of value 0.
@@ -540,19 +673,17 @@ struct Geometry<'a> {
     group: f32,
     /// The x of each row.
     xs: Vec<f32>,
-    /// Each tick label's box: as wide as the two closest rows are apart.
-    band: f32,
 }
 
-impl<'a> Geometry<'a> {
-    fn new(chart: &'a ChartXy) -> Self {
+impl Geometry {
+    fn new(chart: Rc<ChartXy>, slot: (f32, f32)) -> Self {
         let left = if chart.axes { Y_AXIS } else { 0.0 };
-        let base = chart.height - if chart.axes { X_AXIS } else { 0.0 };
+        let base = slot.1 - if chart.axes { X_AXIS } else { 0.0 };
         let bars = matches!(chart.mark, ChartMark::Bar { .. });
         // The crosshair's bleed: room for its dot past the axes' margins.
         let dot = if chart.crosshair.is_some() { DOT } else { 0.0 };
         let height = (base - dot).max(0.0);
-        let width = (chart.width - left).max(0.0);
+        let width = (slot.0 - left).max(0.0);
         let max = chart
             .rows
             .iter()
@@ -586,13 +717,9 @@ impl<'a> Geometry<'a> {
                 }
             })
             .collect();
-        let band = xs.windows(2).map(|w| match *w {
-            [a, b] => b - a,
-            _ => width,
-        });
-        let band = band.fold(width, f32::min);
         Self {
             chart,
+            slot,
             left,
             base,
             height,
@@ -600,7 +727,6 @@ impl<'a> Geometry<'a> {
             max,
             group,
             xs,
-            band,
         }
     }
 
@@ -608,30 +734,20 @@ impl<'a> Geometry<'a> {
         self.base - value.max(0.0) * self.unit
     }
 
-    /// The x of each row.
-    fn xs(&self) -> impl Iterator<Item = f32> + '_ {
-        self.xs.iter().copied()
+    /// Hit bounds for a single category, halfway to its neighbours.
+    fn column(&self, i: usize) -> Option<(f32, f32)> {
+        let x = *self.xs.get(i)?;
+        let left = i
+            .checked_sub(1)
+            .and_then(|j| self.xs.get(j))
+            .map_or(self.left, |&v| x.midpoint(v));
+        let right = self.xs.get(i.saturating_add(1)).map_or(self.slot.0, |&v| x.midpoint(v));
+        Some((left, right))
     }
 
-    /// The span the pointer picks each row in: halfway to its neighbours, as
-    /// the crosshair snaps to the nearest row.
-    fn columns(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
-        let mids: Vec<f32> = self
-            .xs
-            .windows(2)
-            .filter_map(|w| match *w {
-                [a, b] => Some(f32::midpoint(a, b)),
-                _ => None,
-            })
-            .collect();
-        let lefts = std::iter::once(self.left).chain(mids.clone());
-        let rights = mids.into_iter().chain(std::iter::once(self.chart.width));
-        lefts.zip(rights)
-    }
-
-    /// The y of each grid line: d3's ticks from 0 to the top value, twice the
+    /// The data value of each grid line: d3's ticks from 0 to the top value, twice the
     /// y axis' `num-ticks` (unovis' default: `height^0.85 / 25`, at least 1).
-    fn grid(&self) -> Vec<f32> {
+    fn grid_values(&self) -> Vec<f32> {
         if !self.chart.axes {
             return Vec::new();
         }
@@ -654,16 +770,15 @@ impl<'a> Geometry<'a> {
         let step = power * factor;
         std::iter::successors(Some(0.0_f32), |v| Some(v + step))
             .take_while(|v| *v <= self.max * 1.000_001)
-            .map(|v| self.y(v))
             .collect()
     }
 
     /// The plot of the series: its view the rows' x as [`Self::xs`] places
     /// them (`left` its left edge) and y from 0 at `base` to `max`, its
     /// marks the chart's, the hovered row into `active`.
-    fn marks(&self, data: &[Series], active: Signal<Option<usize>>) -> gui::chunk::plot::Plot {
-        let chart = self.chart;
-        let width = (chart.width - self.left).max(0.0);
+    fn x_range(&self) -> (i64, i64) {
+        let chart = &self.chart;
+        let width = (self.slot.0 - self.left).max(0.0);
         let first = chart.rows.first().map_or(0, |r| data_x(r.x));
         let last = chart.rows.last().map_or(0, |r| data_x(r.x));
         let (from, to) = (
@@ -679,21 +794,40 @@ impl<'a> Geometry<'a> {
             (1.0, first.saturating_sub(units(from - self.left, 1.0)))
         };
         let x1 = x0.saturating_add(units(width, per).max(1));
-        let mut p = plot().x(x0, x1).y(0.0, f64::from(self.max)).base(0.0);
-        for (j, (s, cfg)) in data.iter().zip(&chart.config).enumerate() {
+        (x0, x1)
+    }
+    fn marks(
+        &self,
+        data: &[Series],
+        active: Signal<Option<usize>>,
+        geometry: Computed<Self>,
+    ) -> gui::chunk::plot::Plot {
+        let chart = &self.chart;
+        let mut p = plot()
+            .x_with(move || geometry.with(Self::x_range))
+            .y_with(move || geometry.with(|g| (0.0, f64::from(g.max))))
+            .base(0.0);
+        for (j, s) in data.iter().enumerate() {
+            let ink =
+                Computed::new(move || geometry.with(|g| g.chart.config.get(j).map_or(Color::TRANSPARENT, |s| s.color)));
+            let color = move || ink.get();
             p = p.mark(match chart.mark {
                 ChartMark::Area => {
-                    let a = area(*s).natural().color(cfg.color.opacity(0.4)).stroke(cfg.color, 1.0);
+                    let a = area(*s)
+                        .natural()
+                        .color(move || color().opacity(0.4))
+                        .stroke(color, 1.0);
                     match j.checked_sub(1).and_then(|b| data.get(b)) {
                         Some(below) => a.on(*below),
                         None => a,
                     }
                 }
-                ChartMark::Line => line(*s).natural().color(cfg.color).width(2.0),
-                ChartMark::Bar { bar_padding, .. } => {
-                    let (left, width) = self.bar(j, bar_padding);
-                    bars(*s).width(width).offset(left).radius(BAR_RADIUS).color(cfg.color)
-                }
+                ChartMark::Line => line(*s).natural().color(color).width(2.0),
+                ChartMark::Bar { .. } => bars(*s)
+                    .width(move || geometry.with(|g| g.bar(j).1))
+                    .offset(move || geometry.with(|g| g.bar(j).0))
+                    .radius(BAR_RADIUS)
+                    .color(color),
             });
         }
         if chart.crosshair.is_some() {
@@ -704,7 +838,13 @@ impl<'a> Geometry<'a> {
 
     /// Bar `j` of a group: its left edge from the group's x and its width,
     /// on a d3 band scale whose inner and outer padding are both `padding`.
-    fn bar(&self, j: usize, padding: f32) -> (f32, f32) {
+    fn bar(&self, j: usize) -> (f32, f32) {
+        let ChartMark::Bar {
+            bar_padding: padding, ..
+        } = self.chart.mark
+        else {
+            return (0.0, 0.0);
+        };
         let n = count(self.chart.config.len());
         let step = self.group / (n - padding + 2.0 * padding).max(1.0);
         let width = step * (1.0 - padding);
@@ -714,24 +854,32 @@ impl<'a> Geometry<'a> {
 
     /// The crosshair's dots at row `i`.
     fn dots(&self, i: usize) -> Vec<Figure> {
-        let x = self.xs().nth(i).unwrap_or(0.0);
-        let values = stacked(self.chart.mark, &self.chart.rows, self.chart.config.len());
+        let (Some(&x), Some(row)) = (self.xs.get(i), self.chart.rows.get(i)) else {
+            return Vec::new();
+        };
+        let mut below = 0.0;
         self.chart
             .config
             .iter()
-            .zip(values)
-            .filter_map(|(s, v)| {
-                #[expect(clippy::as_conversions, reason = "a value back to the f32 it was")]
-                let v = *v.get(i)? as f32;
-                Some(Path::circle(x, self.y(v), DOT).fill(s.color))
+            .enumerate()
+            .map(|(j, series)| {
+                let value = row.values.get(j).copied().unwrap_or(0.0).max(0.0);
+                let y = if self.chart.mark == ChartMark::Area {
+                    below += value;
+                    below
+                } else {
+                    value
+                };
+                Path::circle(x, self.y(y), DOT).fill(series.color)
             })
             .collect()
     }
 }
 
-/// A count as a coordinate; past 65535 it stops growing, far beyond any chart's rows.
+/// Convert a count to the plot's pixel-coordinate precision.
+#[expect(clippy::as_conversions, reason = "plot dimensions are f32")]
 fn count(n: usize) -> f32 {
-    u16::try_from(n).map_or(f32::from(u16::MAX), f32::from)
+    n as f32
 }
 
 /// `shape` continued along the circle of radius `r` about `(c, c)` from angle

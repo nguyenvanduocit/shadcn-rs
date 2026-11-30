@@ -142,13 +142,14 @@ impl<'s> CardSection<'s> {
         FilledCardSection::new(build(node, CardScope, parts))
     }
 
-    /// Fill a behaviour part's own root, preserving its component and slot.
-    pub fn fill_part<P: 'static>(
+    /// Fill the section's root, then install the behaviour that owns its visibility.
+    pub fn wrap<E: IntoElement>(
         self,
-        part: crate::Part<P>,
+        node: Div,
         parts: impl for<'p> FnOnce(Parts<'p, CardScope>) -> Parts<'p, CardScope>,
+        wrap: impl FnOnce(Div) -> E,
     ) -> FilledCardSection<'s> {
-        FilledCardSection::new(part.map_root(|root| build(root, CardScope, parts)))
+        FilledCardSection::new(wrap(build(node, CardScope, parts)))
     }
 }
 

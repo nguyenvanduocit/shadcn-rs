@@ -5,8 +5,8 @@ use gui::prelude::*;
 use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon, text};
 use shadcn::{
     BadgeVariant, CodeBlockContentProps, CodeBlockProps, CodeBlockSize, TraceStatus, badge, code_block,
-    code_block_content, code_block_lines, spinner, trace, trace_action, trace_collapsible, trace_collapsible_content,
-    trace_collapsible_trigger, trace_description, trace_end_icon, trace_icon, trace_line, trace_title,
+    code_block_lines, spinner, trace, trace_action, trace_collapsible, trace_description, trace_end_icon, trace_icon,
+    trace_line, trace_title,
 };
 
 use super::thread::{Follow, Script, Step, after, assistant_turn, replay, said, stream, thread, user_turn, wait};
@@ -68,32 +68,49 @@ impl Reasoning {
     }
 
     fn view(&self) -> Div {
-        let live = self.script.busy() && self.thinking.get();
-        let status = live.then_some(TraceStatus::Running);
-        let title = if live { "Thinking" } else { "Thought for 5s" };
-        let thought = self.thought.get();
-        let row = if thought.is_empty() {
-            trace_line(status).child(trace_title(title)).into_element()
-        } else {
-            let open = &self.open.open;
-            trace_collapsible()
-                .model(Model::bind(*open))
-                .child(trace_collapsible_trigger(
-                    false,
-                    trace_line(status).child(trace_title(title)),
-                ))
-                .child(trace_collapsible_content().map_root(|c| c.child(text(thought))))
-                .into_element()
+        let thought = self.thought;
+        let thinking = self.thinking;
+        let open = self.open.open;
+        let replied = self.replied;
+        let answer = self.answer;
+        let line = move || {
+            gui::component::dynamic_view(
+                move || thinking.get(),
+                |&live| {
+                    trace_line(live.then_some(TraceStatus::Running)).child(trace_title(if live {
+                        "Thinking"
+                    } else {
+                        "Thought for 5s"
+                    }))
+                },
+            )
         };
         let me = self.clone();
         thread()
             .child(user_turn(QUESTION))
-            .when(self.replied.get(), |t| {
-                t.child(assistant_turn([
-                    trace().child(row).into_element(),
-                    said(&self.answer.get()),
-                ]))
-            })
+            .child(gui::component::show(
+                move || replied.get(),
+                move || {
+                    let row = gui::component::show(
+                        move || thought.with(|t| !t.is_empty()),
+                        move || {
+                            trace_collapsible()
+                                .model(Model::bind(open))
+                                .trigger(false, line())
+                                .content(|c| c.child(gui::text_bound(move || thought.get())))
+                        },
+                    )
+                    .or_else(line);
+                    assistant_turn([
+                        trace().child(row).into_element(),
+                        gui::component::show(
+                            move || answer.with(|s| !s.is_empty()),
+                            move || gui::text_bound(move || answer.get()),
+                        )
+                        .into_element(),
+                    ])
+                },
+            ))
             .child(replay(&self.script, move || me.replay()))
     }
 }
@@ -104,13 +121,11 @@ fn duration() -> Div {
         .child(trace_title("Thought"))
         .child(trace_description("12s"));
     trace().max_width(384.0).child(
-        trace_collapsible().child(trace_collapsible_trigger(false, line)).child(
-            trace_collapsible_content().map_root(|c| {
+        trace_collapsible().trigger(false, line).content(|c| {
                 c.child(text(
                     "The build log shows install and compile finish in under a minute. Image optimization takes almost four, and it reruns on every deploy because the cache key includes the commit hash.",
                 ))
             }),
-        ),
     )
 }
 
@@ -190,7 +205,9 @@ impl Research {
                     wrap: true,
                     ..CodeBlockContentProps::default()
                 };
-                code_block(p).child(code_block_content(p, c, code_block_lines(log)).max_height(256.0))
+                code_block(p, c, code_block_lines(log))
+                    .content_style(|c| c.max_height(256.0))
+                    .build()
             }
             Self::SearchWeb { results, .. } => trace().children(results.iter().map(|title| {
                 trace_action(
@@ -288,45 +305,66 @@ impl ChainOfThought {
     }
 
     fn view(&self) -> Div {
-        let streaming = self.script.busy();
-        let answer = self.answer.get();
-        let running = streaming && answer.is_empty();
-        let started = self.started.get();
-        let finished = self.finished.get();
-        let summary_status = running.then_some(TraceStatus::Running);
-        let title = if running {
-            "Researching".to_owned()
-        } else {
-            format!("Researched in {started} steps")
-        };
-        let rows = RESEARCH
-            .iter()
-            .zip(&self.steps)
-            .take(started)
-            .enumerate()
-            .map(|(i, (r, open))| {
-                if i >= finished {
-                    let status = if streaming {
-                        TraceStatus::Running
+        let answer = self.answer;
+        let started = self.started;
+        let finished = self.finished;
+        let script = self.script.clone();
+        let summary = gui::component::dynamic_view(
+            move || (script.busy() && answer.with(String::is_empty), started.get()),
+            |&(running, n)| {
+                status_line(
+                    running.then_some(TraceStatus::Running),
+                    if running {
+                        "Researching".to_owned()
                     } else {
-                        TraceStatus::Error
-                    };
-                    return status_line(Some(status), r.title(Some(status))).into_element();
-                }
-                trace_collapsible()
-                    .model(Model::bind(*open))
-                    .child(trace_collapsible_trigger(false, status_line(None, r.title(None))))
-                    .child(trace_collapsible_content().map_root(|c| c.child(r.output())))
-                    .into_element()
+                        format!("Researched in {n} steps")
+                    },
+                )
+            },
+        );
+        let rows = RESEARCH
+            .into_iter()
+            .zip(&self.steps)
+            .enumerate()
+            .map(|(i, (r, &open))| {
+                let script = self.script.clone();
+                gui::component::show(
+                    move || started.get() > i,
+                    move || {
+                        let script = script.clone();
+                        gui::component::dynamic_view(
+                            move || {
+                                if i < finished.get() {
+                                    None
+                                } else if script.busy() {
+                                    Some(TraceStatus::Running)
+                                } else {
+                                    Some(TraceStatus::Error)
+                                }
+                            },
+                            move |&status| {
+                                let head = status_line(status, r.title(status));
+                                if status.is_some() {
+                                    head.into_element()
+                                } else {
+                                    trace_collapsible()
+                                        .model(Model::bind(open))
+                                        .trigger(false, head)
+                                        .content(|c| c.child(r.output()))
+                                        .into_element()
+                                }
+                            },
+                        )
+                    },
+                )
             });
-        let open = &self.summary.open;
-        let body = (started > 0).then(|| {
+        let body = (started.get() > 0).then(|| {
             trace()
                 .child(
                     trace_collapsible()
-                        .model(Model::bind(*open))
-                        .child(trace_collapsible_trigger(false, status_line(summary_status, title)))
-                        .child(trace_collapsible_content().map_root(|c| c.child(trace().children(rows)))),
+                        .model(Model::bind(self.summary.open))
+                        .trigger(false, summary)
+                        .content(|c| c.child(trace().children(rows))),
                 )
                 .into_element()
         });
@@ -334,7 +372,7 @@ impl ChainOfThought {
         thread()
             .child(user_turn(QUESTION))
             .when(self.replied.get(), |t| {
-                t.child(assistant_turn([body.unwrap_or(Element::Empty), said(&answer)]))
+                t.child(assistant_turn([body.unwrap_or(Element::Empty), said(&answer.get())]))
             })
             .child(replay(&self.script, move || me.replay()))
     }
@@ -369,6 +407,13 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("thinking")?;
     wait(s, 1200);
     s.frame("thought streaming")?;
+    s.locate("Thinking")?;
+    let growing = s.last().nodes.iter().any(|node| matches!(&node.content,
+        gui::layout::Content::Text { content, .. } if content.starts_with("The deploy log") && content.len() < REASONING.len()
+    ));
+    if !growing {
+        return Err(ScenarioError::TextNotFound("partial reasoning text".to_owned()));
+    }
     wait(s, 3500);
     s.frame("answered")?;
     Ok(())

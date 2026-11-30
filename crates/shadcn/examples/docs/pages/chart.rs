@@ -1,23 +1,13 @@
 use gui::prelude::*;
 use gui::{Icon, ScenarioError, div, icon, text};
 use shadcn::{
-    ChartCrosshair, ChartIndicator, ChartMark, ChartPie, ChartRow, ChartSeries, ChartXy, card, card_content,
-    card_description, card_footer, card_header, card_title, chart_container, chart_legend_content, chart_pie,
-    chart_summary, chart_xy, theme,
+    ChartCrosshair, ChartIndicator, ChartMark, ChartPie, ChartRow, ChartSeries, ChartXy, chart_container,
+    chart_legend_content, chart_pie, chart_summary, chart_xy, theme,
 };
 
-use crate::{Render, Shot, demo, page, section};
+use shadcn::theme::ColorRole::{Chart1, Chart2};
 
-/// Inside a card of half the page beside the scrollbar: (896 - 12 - 16) / 2 wide, less its
-/// border and `px-6` each side.
-const CHART_W: f32 = 384.0;
-/// `aspect-video`.
-const CHART_H: f32 = CHART_W * 9.0 / 16.0;
-/// A demo's `ChartContainer` at `w-full aspect-video` in the specimen.
-const SPECIMEN_W: f32 = crate::verdict::SPECIMEN_WIDTH;
-const SPECIMEN_H: f32 = SPECIMEN_W * 9.0 / 16.0;
-/// `ChartDemo`'s chart: a `max-w-md` card less its border and `px-6` each side.
-const CARD_CHART_W: f32 = 448.0 - 2.0 - 48.0;
+use crate::{Render, Shot, demo, page, section};
 
 /// The demos' `chartData`: each month's first day (days since 2024-01-01), tick, label and values.
 const MONTHS: [(f32, &str, &str, f32, f32); 6] = [
@@ -53,34 +43,43 @@ fn series(label: &str, color: gui::Color) -> ChartSeries {
     }
 }
 
+/// Resolve the configured series' palette tokens when a mounted plot reads its data.
+fn themed_chart(chart: ChartXy, roles: &'static [shadcn::theme::ColorRole]) -> gui::Div {
+    let theme = shadcn::use_theme();
+    chart_xy(move || {
+        let mut chart = chart.clone();
+        for (series, &role) in chart.config.iter_mut().zip(roles) {
+            series.color = theme.color(role);
+        }
+        chart
+    })
+}
+
 fn chart_card(title: &str, description: &str, chart: impl IntoElement, footer: &str) -> gui::Div {
     let t = theme();
-    card()
-        .child(
-            card_header()
-                .child(card_title(title))
-                .child(card_description(description)),
-        )
-        .child(card_content().child(chart))
-        .child(
-            card_footer()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .align_items(Align::Start)
-                .gap(8.0)
-                .text_size(14.0)
-                .line_height(20.0)
-                .child(
-                    text("Trending up by 5.2% this month")
-                        .font_weight(500)
-                        .line_height(LineHeight::Relative(1.0)),
-                )
-                .child(
-                    text(footer)
-                        .line_height(LineHeight::Relative(1.0))
-                        .text_color(t.muted_foreground),
-                ),
-        )
+    shadcn::card(|card| {
+        card.header(|header| header.title(title).description(description))
+            .content(|content| content.child(chart))
+            .footer(|section| {
+                section
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .align_items(Align::Start)
+                    .gap(8.0)
+                    .text_size(14.0)
+                    .line_height(20.0)
+                    .child(
+                        text("Trending up by 5.2% this month")
+                            .font_weight(500)
+                            .line_height(LineHeight::Relative(1.0)),
+                    )
+                    .child(
+                        text(footer)
+                            .line_height(LineHeight::Relative(1.0))
+                            .text_color(t.muted_foreground),
+                    )
+            })
+    })
 }
 
 pub fn render() -> Render {
@@ -109,8 +108,7 @@ pub fn render() -> Render {
             mark,
             config: config.to_vec(),
             rows: rows.to_vec(),
-            width: CHART_W,
-            height: CHART_H,
+
             axes: true,
             y_ticks: Some(3.0),
             crosshair: Some(ChartCrosshair { indicator, hide_label }),
@@ -154,35 +152,41 @@ pub fn render() -> Render {
                                 .child(chart_card(
                                     "Area Chart - Stacked",
                                     "Showing total visitors for the last 6 months",
-                                    chart_container().child(chart_xy(area_chart)),
+                                    chart_container(|lay| {
+                                        lay.hug(themed_chart(area_chart, &[Chart2, Chart1]));
+                                    }),
                                     "January - June 2024",
                                 ))
                                 .child(chart_card(
                                     "Bar Chart - Multiple",
                                     "January - June 2024",
-                                    chart_container()
-                                        .child(chart_xy(bar_chart))
-                                        .child(chart_legend_content(&desktop_mobile)),
+                                    chart_container(|lay| {
+                                        lay.hug(themed_chart(bar_chart, &[Chart1, Chart2]));
+                                        lay.hug(chart_legend_content(&desktop_mobile));
+                                    }),
                                     "Showing total visitors for the last 6 months",
                                 ))
                                 .child(chart_card(
                                     "Line Chart",
                                     "January - June 2024",
-                                    chart_container().child(chart_xy(line_chart)),
+                                    chart_container(|lay| {
+                                        lay.hug(themed_chart(line_chart, &[Chart1]));
+                                    }),
                                     "Showing total visitors for the last 6 months",
                                 ))
                                 .child(chart_card(
                                     "Pie Chart - Donut",
                                     "January - June 2024",
-                                    chart_container()
-                                        .align_items(Align::Center)
-                                        .child(chart_pie(&pie))
-                                        .child(chart_legend_content(&browsers))
-                                        .child(
+                                    chart_container(|lay| {
+                                        lay.hug(chart_pie(&pie));
+                                        lay.hug(chart_legend_content(&browsers));
+                                        lay.hug(
                                             text(chart_summary(&browsers, std::slice::from_ref(&visitors)))
                                                 .padding_top(12.0)
                                                 .text_color(t.muted_foreground),
-                                        ),
+                                        );
+                                    })
+                                    .align_items(Align::Center),
                                     "Showing total visitors for the last 6 months",
                                 )),
                         )
@@ -203,15 +207,14 @@ fn demos() -> gui::Div {
         series("Mobile", gui::Color::hex(0x60_a5_fa)),
     ];
     // `bar-padding="0.1" group-padding="0"`, with or without the axes and the crosshair.
-    let full = |height, axes, crosshair: bool| ChartXy {
+    let full = |axes, crosshair: bool| ChartXy {
         mark: ChartMark::Bar {
             group_padding: 0.0,
             bar_padding: 0.1,
         },
         config: fixed.to_vec(),
         rows: months.clone(),
-        width: SPECIMEN_W,
-        height,
+
         axes,
         y_ticks: None,
         crosshair: crosshair.then(ChartCrosshair::default),
@@ -223,65 +226,89 @@ fn demos() -> gui::Div {
             bar_padding: 0.0,
         },
         config: themed.to_vec(),
-        width: CARD_CHART_W,
-        height: CARD_CHART_W * 9.0 / 16.0,
-        ..full(0.0, true, true)
+
+        ..full(true, true)
     };
-    let plain = full(SPECIMEN_H, false, false);
-    let axes = full(SPECIMEN_H, true, false);
-    let tooltip = full(SPECIMEN_H, true, true);
+    let plain = full(false, false);
+    let axes = full(true, false);
+    let tooltip = full(true, true);
     // The legend's `pt-3` and 16px line come out of the container's height.
-    let legend = full(SPECIMEN_H - 28.0, true, true);
+    let legend = full(true, true);
     div()
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .gap(32.0)
         .child(demo(
             "ChartDemo.vue",
-            card()
-                .width(pct(100.0))
-                .max_width(448.0)
-                .child(
-                    card_header()
-                        .child(card_title("Bar Chart - Multiple"))
-                        .child(card_description("January - June 2024")),
-                )
-                .child(card_content().child(chart_container().child(chart_xy(in_card))))
-                .child(
-                    card_footer()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .align_items(Align::Start)
-                        .gap(8.0)
-                        .text_size(14.0)
-                        .line_height(20.0)
-                        .child(
-                            div()
-                                .display(Display::Flex)
-                                .gap(8.0)
-                                .font_weight(500)
-                                .line_height(LineHeight::Relative(1.0))
-                                .child("Trending up by 5.2% this month")
-                                .child(icon(Icon::TrendingUp).size(16.0)),
-                        )
-                        .child(
-                            text("Showing total visitors for the last 6 months")
-                                .line_height(LineHeight::Relative(1.0))
-                                .text_color(t.muted_foreground),
-                        ),
-                ),
+            shadcn::card(|card| {
+                card.width(pct(100.0))
+                    .max_width(448.0)
+                    .header(|header| header.title("Bar Chart - Multiple").description("January - June 2024"))
+                    .content(|content| {
+                        content.child(chart_container(|lay| {
+                            lay.hug(themed_chart(in_card, &[Chart1, Chart2]));
+                        }))
+                    })
+                    .footer(|section| {
+                        section
+                            .display(Display::Flex)
+                            .flex_direction(FlexDirection::Column)
+                            .align_items(Align::Start)
+                            .gap(8.0)
+                            .text_size(14.0)
+                            .line_height(20.0)
+                            .child(
+                                div()
+                                    .display(Display::Flex)
+                                    .gap(8.0)
+                                    .font_weight(500)
+                                    .line_height(LineHeight::Relative(1.0))
+                                    .child("Trending up by 5.2% this month")
+                                    .child(icon(Icon::TrendingUp).size(16.0)),
+                            )
+                            .child(
+                                text("Showing total visitors for the last 6 months")
+                                    .line_height(LineHeight::Relative(1.0))
+                                    .text_color(t.muted_foreground),
+                            )
+                    })
+            }),
         ))
-        .child(demo("ChartBarDemo.vue", chart_container().child(chart_xy(plain))))
-        .child(demo("ChartBarDemoAxis.vue", chart_container().child(chart_xy(axes))))
+        .child(demo(
+            "ChartBarDemo.vue",
+            chart_container(|lay| {
+                lay.hug(chart_xy(plain));
+            }),
+        ))
+        .child(demo(
+            "ChartBarDemoAxis.vue",
+            chart_container(|lay| {
+                lay.hug(chart_xy(axes));
+            }),
+        ))
         .child(demo(
             "ChartBarDemoLegend.vue",
-            chart_container()
-                .child(chart_xy(legend))
-                .child(chart_legend_content(&fixed)),
+            // The plot and legend share one aspect-ratio box. The plot takes its remaining height.
+            div()
+                .width(pct(100.0))
+                .aspect_ratio(16.0 / 9.0)
+                .position(Position::Relative)
+                .child(
+                    chart_container(|lay| {
+                        lay.fill(1.0, chart_xy(legend));
+                        lay.hug(chart_legend_content(&fixed));
+                    })
+                    .position(Position::Absolute)
+                    .left(0.0)
+                    .top(0.0)
+                    .height(pct(100.0)),
+                ),
         ))
         .child(demo(
             "ChartBarDemoTooltip.vue",
-            chart_container().child(chart_xy(tooltip)),
+            chart_container(|lay| {
+                lay.hug(chart_xy(tooltip));
+            }),
         ))
 }
 

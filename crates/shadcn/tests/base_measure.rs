@@ -24,18 +24,20 @@ fn a_card_installs_each_filled_section_on_its_own_root() {
     let mut s = Scenario::measuring(
         || {
             shadcn::questionnaire(vec![shadcn::QuestionnaireItem::new("task", &["a"])])
-                .child(shadcn::card(|card| {
-                    card.section(|section| {
-                        section.fill(gui::div().named("plain-section"), |parts| {
-                            parts.header(|header| header.title("Task"))
+                .compose(|root, form| {
+                    root.child(form.card(|card| {
+                        card.section(|section| {
+                            section.fill(gui::div().named("plain-section"), |parts| {
+                                parts.header(|header| header.title("Task"))
+                            })
                         })
-                    })
-                    .section(|section| {
-                        section.fill_part(shadcn::questionnaire_item("task"), |parts| {
-                            parts.content(|body| body.child("First question"))
+                        .section(|section| {
+                            form.item("task").card_section(section, |parts, _| {
+                                parts.content(|body| body.content_child("First question"))
+                            })
                         })
-                    })
-                }))
+                    }))
+                })
                 .into_element()
         },
         320,

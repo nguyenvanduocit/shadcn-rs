@@ -3,17 +3,15 @@
 //! that open to show their output.
 //!
 //! A line takes its muted colour from [`trace`] or the
-//! [`trace_collapsible_trigger`] it sits in, so hovering the trigger
+//! [`TraceCollapsible::trigger`] it sits in, so hovering the trigger
 //! brightens the line, as Vue's `in-[button:hover]:text-foreground` does.
 
 use gui::prelude::*;
-use gui::{Animation, Div, Element, Icon, Text, component, div, icon, text};
+use gui::{Animation, Div, Element, Icon, Text, div, icon, text};
 
 use crate::focus::StateLook;
-use crate::part::Part;
-use crate::part::{PartProps, part_root};
-use crate::theme::theme;
-use gui::{Bind, Derive, Signal};
+use crate::theme::{ColorRole, use_theme};
+use gui::Bind;
 use primitives::collapsible::Collapsible;
 use primitives::listbox::{Held, HeldFork};
 
@@ -32,6 +30,7 @@ pub enum TraceStatus {
 /// A column of steps.
 #[must_use]
 pub fn trace() -> Div {
+    let t = use_theme();
     div()
         .named("trace")
         .display(Display::Flex)
@@ -39,13 +38,13 @@ pub fn trace() -> Div {
         .width(pct(100.0))
         .min_width(0.0)
         .gap(8.0)
-        .text_color(theme().muted_foreground)
+        .text_color(move || t.color(ColorRole::MutedForeground))
 }
 
 /// One step: a [`trace_icon`], a [`trace_title`] and maybe a [`trace_description`].
 #[must_use]
 pub fn trace_line(status: Option<TraceStatus>) -> Div {
-    let t = theme();
+    let t = use_theme();
     div()
         .named("trace-line")
         .display(Display::Flex)
@@ -57,7 +56,9 @@ pub fn trace_line(status: Option<TraceStatus>) -> Div {
         .text_size(14.0)
         .line_height(20.0)
         .transition(Properties::COLORS)
-        .when(status == Some(TraceStatus::Error), |d| d.text_color(t.destructive))
+        .when(status == Some(TraceStatus::Error), |d| {
+            d.text_color(move || t.color(ColorRole::Destructive))
+        })
         .when(status == Some(TraceStatus::Pending), |d| d.opacity(0.6))
 }
 
@@ -67,7 +68,7 @@ pub fn trace_line(status: Option<TraceStatus>) -> Div {
 /// Give it `.on_click`.
 #[must_use]
 pub fn trace_action(failed: bool, line: impl IntoElement) -> Div {
-    let t = theme();
+    let t = use_theme();
     div()
         .named("trace-action")
         .display(Display::Flex)
@@ -79,8 +80,10 @@ pub fn trace_action(failed: bool, line: impl IntoElement) -> Div {
         .focusable()
         .cursor(Cursor::Pointer)
         .with_interaction(|d, i| {
-            d.when(!failed, |d| d.text_color_while(move || i.hovered(), t.foreground))
-                .focus_ring_on(i, &t)
+            d.when(!failed, |d| {
+                d.text_color(move || i.hovered().then(|| t.color(ColorRole::Foreground)))
+            })
+            .bound_focus_ring(i, || gui::Color::TRANSPARENT)
         })
         .child(line)
 }
@@ -88,14 +91,19 @@ pub fn trace_action(failed: bool, line: impl IntoElement) -> Div {
 /// The 16px slot an icon or spinner sits in.
 #[must_use]
 pub fn trace_icon(child: impl IntoElement) -> Div {
-    div()
-        .named("trace-icon")
-        .display(Display::Flex)
-        .size(16.0)
-        .flex_shrink(0.0)
-        .align_items(Align::Center)
-        .justify_content(Justify::Center)
-        .child(child)
+    use gui::layout::engine::typed::{Align as StackAlign, Place};
+    gui::stack(|lay| {
+        lay.child(
+            Place {
+                x: StackAlign::Center,
+                y: StackAlign::Center,
+            },
+            child,
+        );
+    })
+    .named("trace-icon")
+    .size(16.0)
+    .flex_shrink(0.0)
 }
 
 /// A [`trace_icon`] after the title (a chevron, an external-link arrow):
@@ -119,24 +127,60 @@ pub fn trace_title(title: impl Into<String>) -> Text {
 /// A detail after the title (a duration, a count), fainter.
 #[must_use]
 pub fn trace_description(description: impl Into<String>) -> Text {
+    let t = use_theme();
     text(description)
         .named("trace-description")
         .flex(Flex::NONE)
         .tabular_nums(true)
-        .text_color(theme().muted_foreground.opacity(0.7))
+        .text_color(move || t.color(ColorRole::MutedForeground).opacity(0.7))
 }
 
-/// The trace root's legacy slot follows the caller while the disclosure
-/// reads the current chat state at its point of use.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TraceCollapsibleProps {
+/// The model for a collapsible trace step, before its required trigger is supplied.
+///
+/// ```compile_fail
+/// shadcn::trace_collapsible().content(|body| body.child("Missing trigger"));
+/// ```
+#[derive(Clone, Default)]
+pub struct TraceCollapsible {
     bind: Bind<bool>,
-    shown: Option<Derive<(), bool>>,
+    shown: Option<gui::Derive<(), bool>>,
+}
+
+#[must_use]
+pub fn trace_collapsible() -> TraceCollapsible {
+    TraceCollapsible::default()
+}
+
+impl TraceCollapsible {
+    #[must_use]
+    pub fn model(mut self, model: impl Into<gui::Model<bool>>) -> Self {
+        self.bind = self.bind.with_model(model);
+        self.shown = None;
+        self
+    }
+    #[must_use]
+    pub fn open(mut self, read: impl Fn() -> bool + 'static) -> Self {
+        self.shown = Some(gui::Derive::new(move |()| read()));
+        self
+    }
+    #[must_use]
+    pub fn on_change(mut self, write: impl Into<gui::Callback<bool>>) -> Self {
+        self.bind = self.bind.on_change(write);
+        self
+    }
+    #[must_use]
+    pub fn trigger<M>(self, failed: impl gui::value::IntoValue<bool, M>, line: impl IntoElement) -> TraceTrigger {
+        TraceTrigger {
+            root: self,
+            failed: failed.into_value(),
+            line: line.into_element(),
+        }
+    }
 }
 
 struct TraceOpen {
-    props: Signal<PartProps<TraceCollapsibleProps>>,
-    model: gui::UseModel<PartProps<TraceCollapsibleProps>, bool>,
+    model: gui::component::once::UseModel<bool>,
+    controlled: TraceCollapsible,
 }
 
 impl Held<bool> for TraceOpen {
@@ -144,19 +188,18 @@ impl Held<bool> for TraceOpen {
         HeldFork::Signals
     }
     fn get(&self) -> bool {
-        let shown = self.props.with(|p| p.props.shown.clone());
-        shown.map_or_else(|| self.model.get(), |f| f.call(()))
+        self.controlled
+            .shown
+            .as_ref()
+            .map_or_else(|| self.model.get().unwrap_or(false), |read| read.call(()))
     }
     fn get_untracked(&self) -> bool {
         gui::untracked(|| self.get())
     }
     fn set(&self, value: bool) {
-        let (shown, bind) = self
-            .props
-            .with_untracked(|p| (p.props.shown.is_some(), p.props.bind.clone()));
-        if shown {
-            if self.get_untracked() != value {
-                bind.emit(value);
+        if self.controlled.shown.is_some() {
+            if value != self.get_untracked() {
+                self.controlled.bind.emit(value);
             }
         } else {
             self.model.set(value);
@@ -164,159 +207,95 @@ impl Held<bool> for TraceOpen {
     }
 }
 
-#[derive(Clone, Copy)]
-struct CollapsibleContext(Collapsible);
-
-impl CollapsibleContext {
-    fn is_open(&self) -> bool {
-        self.0.is_open()
-    }
-    fn find<P: 'static>(props: Signal<PartProps<P>>, part: &'static str) -> Option<Self> {
-        part_root(props, part, "collapsible")
-    }
+/// A trigger belongs to its step. Supplying its content finishes the disclosure.
+///
+/// ```compile_fail
+/// gui::div().child(shadcn::trace_collapsible().trigger(false, "Missing content"));
+/// ```
+pub struct TraceTrigger {
+    root: TraceCollapsible,
+    failed: gui::value::Value<bool>,
+    line: Element,
 }
 
-impl Part<TraceCollapsibleProps> {
-    pub fn model(self, open: impl Into<gui::Model<bool>>) -> Self {
-        self.with_props(|p| {
-            p.shown = None;
-            p.bind = std::mem::take(&mut p.bind).with_model(open);
-        })
-    }
-    pub fn default_open(self, open: bool) -> Self {
-        self.with_props(|p| {
-            p.shown = None;
-            p.bind = std::mem::take(&mut p.bind).with_default(open);
-        })
-    }
-    pub fn open<M>(self, open: impl gui::value::IntoValue<bool, M>) -> Self {
-        let open = open.into_value();
-        self.with_props(|p| {
-            p.shown = Some(Derive::new(move |()| match &open {
-                gui::value::Value::Fixed(v) => *v,
-                gui::value::Value::Bound(f) => f(),
-            }))
-        })
-    }
-    pub fn on_change(self, f: impl Into<gui::Callback<bool>>) -> Self {
-        self.with_props(|p| p.bind = std::mem::take(&mut p.bind).on_change(f))
-    }
-}
-
-/// A step that opens; holds a [`trace_collapsible_trigger`] and its
-/// [`trace_collapsible_content`]. Closed at first; `.default_open(true)` or
-/// `.model(…)` as any disclosure.
-#[must_use]
-pub fn trace_collapsible() -> Part<TraceCollapsibleProps> {
-    Part::new(
-        TraceCollapsibleProps::default(),
-        div().named("trace-collapsible"),
-        |p| {
-            component(p, |cx| {
-                let props = cx.props();
-                let model = gui::use_model(props, |p| &p.props.bind);
-                gui::provide(CollapsibleContext(Collapsible::new(
-                    TraceOpen { props, model },
-                    || primitives::Availability::Enabled,
-                    || false,
-                )));
-                move || props.with(|p| p.slot.0.clone()).into_element()
+impl TraceTrigger {
+    pub fn content(self, body: impl FnOnce(Div) -> Div) -> gui::ComponentElement {
+        let t = crate::theme::use_theme();
+        let ruled = body(
+            div()
+                .min_width(0.0)
+                .margin_top(8.0)
+                .margin_bottom(4.0)
+                .margin_left(7.0)
+                .border_left(1.0)
+                .border_color(move || t.color(ColorRole::Border))
+                .padding_right(4.0)
+                .padding_left(16.0)
+                .line_height(LineHeight::Relative(1.625))
+                .text_color(move || t.color(ColorRole::MutedForeground)),
+        );
+        let Self { root, failed, line } = self;
+        gui::component::once::component(move || {
+            let state = Collapsible::new(
+                TraceOpen {
+                    model: gui::component::once::use_model(root.bind.clone()),
+                    controlled: root,
+                },
+                || primitives::Availability::Enabled,
+                || false,
+            );
+            let control = div()
+                .named("trace-collapsible-trigger")
+                .display(Display::Flex)
+                .align_self(Align::Start)
+                .max_width(pct(100.0))
+                .min_width(0.0)
+                .align_items(Align::Center)
+                .gap(4.0)
+                .radius(8.0)
+                .cursor(Cursor::Pointer)
+                .text_align(TextAlign::Left)
+                .transition(Properties::COLORS)
+                .with_interaction(|d, i| {
+                    d.text_color(move || {
+                        let failed = match &failed {
+                            gui::value::Value::Fixed(v) => *v,
+                            gui::value::Value::Bound(f) => f(),
+                        };
+                        t.color(if failed {
+                            ColorRole::Destructive
+                        } else if i.hovered() {
+                            ColorRole::Foreground
+                        } else {
+                            ColorRole::MutedForeground
+                        })
+                    })
+                    .bound_focus_ring(i, || gui::Color::TRANSPARENT)
+                })
+                .child(line)
+                .child(
+                    trace_icon(icon(Icon::ChevronRight))
+                        .transition(Properties::TRANSFORM)
+                        .rotate(move || if state.is_open() { 90.0 } else { 0.0 }),
+                );
+            gui::column(|lay| {
+                lay.hug(state.trigger(control));
+                lay.hug(
+                    state.content(
+                        div()
+                            .named("trace-collapsible-content")
+                            .min_width(0.0)
+                            .overflow(Overflow::Hidden)
+                            .animation(Animation::accordion_down().after_mount())
+                            .exit_animation(Animation::accordion_up())
+                            .duration_ms(200.0)
+                            .child(ruled),
+                    ),
+                );
             })
-        },
-    )
-    .display(Display::Flex)
-    .flex_direction(FlexDirection::Column)
-    .width(pct(100.0))
-    .min_width(0.0)
-}
-
-/// The step's `line` and a chevron that turns down while open; pressing it
-/// opens and closes the step. Red when the line's step failed (`failed`).
-#[must_use]
-#[track_caller]
-pub fn trace_collapsible_trigger(failed: bool, line: impl IntoElement) -> Part<()> {
-    let t = theme();
-    let control = div()
-        .named("trace-collapsible-trigger")
-        .focusable()
-        .display(Display::Flex)
-        .align_self(Align::Start)
-        .max_width(pct(100.0))
-        .min_width(0.0)
-        .align_items(Align::Center)
-        .gap(4.0)
-        .radius(8.0)
-        .cursor(Cursor::Pointer)
-        .text_align(TextAlign::Left)
-        .transition(Properties::COLORS)
-        .text_color(if failed { t.destructive } else { t.muted_foreground })
-        .with_interaction(|d, i| {
-            d.when(!failed, |d| d.text_color_while(move || i.hovered(), t.foreground))
-                .focus_ring_on(i, &t)
+            .named("trace-collapsible")
+            .width(pct(100.0))
+            .min_width(0.0)
         })
-        .child(line);
-    Part::new((), control, |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let ctx = CollapsibleContext::find(props, "trace_collapsible_trigger");
-            move || {
-                let control = props.with(|p| p.slot.0.clone());
-                let Some(ctx) = ctx else {
-                    return control.into_element();
-                };
-                let open = ctx.is_open();
-                ctx.0
-                    .trigger(control)
-                    .child(
-                        trace_icon(icon(Icon::ChevronRight))
-                            .transition(Properties::TRANSFORM)
-                            .rotate(if open { 90.0 } else { 0.0 }),
-                    )
-                    .into_element()
-            }
-        })
-    })
-}
-
-/// What the step produced, indented under a rule, shown while open: what
-/// goes in fills the ruled box; the box around it rolls down from no height
-/// as it opens and back up as it closes, 200ms (`animate-collapsible-*`).
-#[must_use]
-#[track_caller]
-pub fn trace_collapsible_content() -> Part<()> {
-    let t = theme();
-    let ruled = div()
-        .min_width(0.0)
-        .margin_top(8.0)
-        .margin_bottom(4.0)
-        // `ml-[calc(--spacing(2)-1px)]`: the rule under the icon's centre.
-        .margin_left(7.0)
-        .border_left(1.0)
-        .border_color(t.border)
-        .padding_right(4.0)
-        .padding_left(16.0)
-        .line_height(LineHeight::Relative(1.625))
-        .text_color(t.muted_foreground);
-    Part::new((), ruled, |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let ctx = CollapsibleContext::find(props, "trace_collapsible_content");
-            move || {
-                // Outside a collapsible (reported): its box, shown, as
-                // `collapsible_content` does: the look without the behaviour.
-                if !ctx.as_ref().is_none_or(CollapsibleContext::is_open) {
-                    return Element::Empty;
-                }
-                div()
-                    .named("trace-collapsible-content")
-                    .min_width(0.0)
-                    .overflow(Overflow::Hidden)
-                    .animation(Animation::accordion_down().after_mount())
-                    .exit_animation(Animation::accordion_up())
-                    .duration_ms(200.0)
-                    .child(props.with(|p| p.slot.0.clone()))
-                    .into_element()
-            }
-        })
-    })
+    }
 }

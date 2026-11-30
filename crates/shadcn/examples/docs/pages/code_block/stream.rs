@@ -7,8 +7,7 @@ use gui::{Div, Element, Icon, Signal, Span, div, icon, span, text};
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use shadcn::{
     ButtonSize, ButtonVariant, CodeBlockContentProps, CodeBlockLineVariant, CodeBlockProps, MessageProps, button,
-    code_block, code_block_actions, code_block_content, code_block_copy_button, code_block_header, code_block_title,
-    highlighted_lines, message, message_content, theme,
+    code_block, code_block_copy_button, highlighted_lines, message, theme,
 };
 
 use super::super::thread::{Script, frames, replay, user_turn};
@@ -136,7 +135,7 @@ impl Streaming {
             let start = offset;
             offset = offset.saturating_add(block.code.len());
             if length > start {
-                blocks.push(streamed(block, length.saturating_sub(start)));
+                blocks.push(streamed(block, length.saturating_sub(start), self.length, offset));
             }
         }
         let me = self.clone();
@@ -159,7 +158,7 @@ impl Streaming {
 }
 
 /// `block` with its first `written` bytes.
-fn streamed(block: &Block, written: usize) -> Div {
+fn streamed(block: &Block, written: usize, length: Signal<usize>, end: usize) -> Div {
     let code = block.code.get(..written).unwrap_or(block.code);
     let rows: Vec<&str> = code.split('\n').collect();
     let source = if block.diff {
@@ -187,22 +186,30 @@ fn streamed(block: &Block, written: usize) -> Div {
             };
             line
         });
-    let p = CodeBlockProps {
-        header: block.title.is_some(),
-        ..CodeBlockProps::default()
-    };
+    let p = CodeBlockProps::default();
     let c = CodeBlockContentProps {
         line_numbers: block.line_numbers,
         ..CodeBlockContentProps::default()
     };
-    code_block(p)
-        .child(block.title.map(|title| {
-            code_block_header(p).child(code_block_title(p, None, title)).child(
-                code_block_actions()
-                    .child(code_block_copy_button(source.clone()).disabled(code.len() < block.code.len())),
+    code_block(p, c, lines)
+        .when_some(block.title, |b, title| {
+            b.header(
+                None,
+                title,
+                [code_block_copy_button(if block.diff {
+                    block
+                        .code
+                        .lines()
+                        .map(|r| r.get(1..).unwrap_or_default())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                } else {
+                    block.code.to_owned()
+                })
+                .disabled(move || length.get() < end)],
             )
-        }))
-        .child(code_block_content(p, c, lines))
+        })
+        .build()
 }
 
 const QUESTION: &str = "How do I debounce a search input in Vue?";
@@ -264,7 +271,6 @@ impl MarkdownChat {
     }
 
     pub fn view(&self) -> Div {
-        let busy = self.script.busy();
         let me = self.clone();
         div()
             .display(Display::Flex)
@@ -279,7 +285,9 @@ impl MarkdownChat {
             .child(user_turn(QUESTION))
             .child(self.answer.get().map(|answer| {
                 let p = MessageProps::default();
-                message(p).child(message_content(p).child(typeset(&answer, busy)))
+                message(p, |root| {
+                    root.content(|content| content.child(typeset(&answer, self.answer)))
+                })
             }))
             .child(replay(&self.script, move || me.replay()).map(|b| b.named("markdown-replay")))
     }
@@ -288,10 +296,7 @@ impl MarkdownChat {
 /// `source` as the demo's comark renders it inside `.typeset`: paragraphs
 /// with inline code, and each fence as a code block whose copy button waits
 /// for the closing fence while the answer streams.
-fn typeset(source: &str, streaming: bool) -> Div {
-    // The trailing fence is still open when an odd number of lines start with ```.
-    let fences = source.trim().lines().filter(|l| l.starts_with("```")).count();
-    let open_fence = streaming && fences % 2 == 1;
+fn typeset(source: &str, answer: Signal<Option<String>>) -> Div {
     let mut blocks: Vec<Element> = Vec::new();
     let mut runs: Vec<Span> = Vec::new();
     let mut fence: Option<(String, String)> = None;
@@ -315,7 +320,7 @@ fn typeset(source: &str, streaming: bool) -> Div {
             }
             Event::End(TagEnd::CodeBlock) => {
                 if let Some((language, code)) = fence.take() {
-                    blocks.push(code_block_of(&language, &code, false).into_element());
+                    blocks.push(code_block_of(&language, &code, answer).into_element());
                 }
             }
             _ => {}
@@ -323,7 +328,7 @@ fn typeset(source: &str, streaming: bool) -> Div {
     }
     // A stream cut mid-block shows what has arrived.
     if let Some((language, code)) = fence.take() {
-        blocks.push(code_block_of(&language, &code, open_fence).into_element());
+        blocks.push(code_block_of(&language, &code, answer).into_element());
     }
     if !runs.is_empty() {
         blocks.push(text("").spans(runs).into_element());
@@ -360,22 +365,38 @@ fn inline_code(code: &str) -> Span {
 
 /// The demo's `MarkdownCodeBlock`: the language as its title, a copy button
 /// that waits for the closing fence (`incomplete`), the highlighted lines.
-fn code_block_of(language: &str, code: &str, incomplete: bool) -> Div {
-    let p = CodeBlockProps {
-        header: true,
-        ..CodeBlockProps::default()
-    };
+fn code_block_of(language: &str, code: &str, answer: Signal<Option<String>>) -> Div {
+    let p = CodeBlockProps::default();
     let code = code.strip_suffix('\n').unwrap_or(code);
     let title = if language.is_empty() { "text" } else { language };
-    code_block(p)
-        .child(
-            code_block_header(p)
-                .child(code_block_title(p, None, title))
-                .child(code_block_actions().child(code_block_copy_button(code).disabled(incomplete))),
+    code_block(p, CodeBlockContentProps::default(), highlighted_lines(code, language))
+        .header(
+            None,
+            title,
+            [code_block_copy_button(move || {
+                answer.with_untracked(|answer| {
+                    answer
+                        .as_deref()
+                        .unwrap_or_default()
+                        .lines()
+                        .skip_while(|l| !l.starts_with("```"))
+                        .skip(1)
+                        .take_while(|l| !l.starts_with("```"))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+            })
+            .disabled(move || {
+                answer.with(|answer| {
+                    answer
+                        .as_deref()
+                        .unwrap_or_default()
+                        .lines()
+                        .filter(|l| l.starts_with("```"))
+                        .count()
+                        < 2
+                })
+            })],
         )
-        .child(code_block_content(
-            p,
-            CodeBlockContentProps::default(),
-            highlighted_lines(code, language),
-        ))
+        .build()
 }

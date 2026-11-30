@@ -4,7 +4,6 @@
 //! script that replays one in place of a model (Vue's `sleep` and
 //! `streamInto` over a `run` counter).
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -12,8 +11,7 @@ use gui::prelude::*;
 use gui::{Div, Element, Signal, div, text};
 use shadcn::{
     BubbleAlign, BubbleProps, BubbleVariant, ButtonSize, ButtonVariant, CodeBlockContentProps, CodeBlockProps,
-    CodeBlockSize, MessageProps, bubble, bubble_content, button, code_block, code_block_content, code_block_lines,
-    message, message_content,
+    CodeBlockSize, MessageProps, bubble, button, code_block, code_block_lines, message,
 };
 
 /// One step of a script: wait `ms`, then act.
@@ -86,14 +84,14 @@ pub fn stream(into: &Signal<String>, text: &'static str, ms: u64) -> Vec<Step> {
 #[derive(Clone)]
 pub struct Script {
     busy: Signal<bool>,
-    run: Rc<Cell<u64>>,
+    run: Signal<u64>,
 }
 
 impl Script {
     pub fn new(label: &'static str) -> Self {
         Self {
             busy: Signal::labeled(label, false),
-            run: Rc::new(Cell::new(0)),
+            run: Signal::new(0),
         }
     }
 
@@ -126,7 +124,7 @@ fn next(script: Script, id: u64, steps: Rc<Vec<Step>>, i: usize) {
     };
     let (act, ms) = (step.act.clone(), step.ms);
     let run = move || {
-        if script.run.get() != id {
+        if !script.run.is_alive() || script.run.get_untracked() != id {
             return;
         }
         act();
@@ -146,14 +144,14 @@ pub struct Follow {
     pub open: Signal<bool>,
     /// What [`Follow::follow`] last set; `open` differing from it means the
     /// reader has chosen.
-    set: Rc<Cell<bool>>,
+    set: Signal<bool>,
 }
 
 impl Follow {
     pub fn new(open: bool) -> Self {
         Self {
             open: Signal::new(open),
-            set: Rc::new(Cell::new(open)),
+            set: Signal::new(open),
         }
     }
 
@@ -197,13 +195,13 @@ pub fn user_turn(words: &str) -> Div {
         variant: BubbleVariant::Muted,
         align: BubbleAlign::End,
     };
-    message(p).child(message_content(p).child(bubble(b).child(bubble_content(b).child(text(words)))))
+    message(p, |root| root.content(|content| content.child(bubble(b, text(words)))))
 }
 
 /// The agent's turn: `<MessageContent class="gap-4">` around `body`.
 pub fn assistant_turn(body: impl IntoIterator<Item = Element>) -> Div {
     let p = MessageProps::default();
-    message(p).child(message_content(p).gap(16.0).children(body))
+    message(p, |root| root.content(|content| content.gap(16.0).children(body)))
 }
 
 /// The agent's prose: a paragraph, nothing while it is empty.
@@ -225,7 +223,9 @@ pub fn output(code: &str) -> Div {
         wrap: true,
         ..CodeBlockContentProps::default()
     };
-    code_block(p).child(code_block_content(p, c, code_block_lines(code)).max_height(256.0))
+    code_block(p, c, code_block_lines(code))
+        .content_style(|c| c.max_height(256.0))
+        .build()
 }
 
 /// The outline button under the thread (`mt-auto self-start`), hidden while

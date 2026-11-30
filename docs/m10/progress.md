@@ -342,3 +342,9 @@ Machine rebooted ~08:28; /tmp/m10 wiped. Restored from transcripts (Write/Edit/R
 - GUI-ATTR-LABEL r1 failed: label activation (4 IMPORTANT) needs to reuse the direct-click path. Presence passed. r2 is running.
 - GUI-ATTR-LABEL done (26431064, r2). Accessibility attributes can become absent. A label click equals a direct click on its control. The port callers land with PORT-form and PORT-data.
 - GUI-RESTYLE started (issues 208 and 209, D143): a parent restyle is a tracked write. PORT-form is at 0 form legacy; its flow test is blocked on GUI-RESTYLE.
+- GUI-RESTYLE done (fd94a3d3, r2; D143–D145).
+- PORT-form and PORT-data done (3f1c4f67). Form and data legacy are 0. Issues 106, 107, 169, 200 and 201 are resolved, and 29 goes to PORT-content. The full Vega ratchet is filed for RELEASE. Score row written: legacy 181 (slice 13, content 33, tests 112, gui-internal 18, docs-app 5).
+- PORT-content r1 started (Codex engineer). It folds in issues 29, 116 and 175.
+- PLOT-MARKS started (engine lane, issue 214). A mounted plot's bar width and offset will be tracked in place, which unblocks issue 116 for PORT-content. Issue 151 is resolved by POPFIX.
+- PLOT-MARKS done (c2449457, r2). A mounted plot's mark colour and bar width and offset are tracked in place. Paint and hover share one geometry. A pixel referee is independent of the hit code. Issues 214 and 216 are resolved. PORT-content applies the chart caller change.
+- The road to RELEASE after PORT-content: K8 (tests 112, gui-internal 18, slice 13 and docs-app 5, plus 18 K8 issues), then a full Vega run (R5 floor 96; the 85 on record is stale), API, and RELEASE (R7: the open issues on the path).

@@ -2,8 +2,7 @@ use gui::prelude::*;
 use gui::{Div, Icon, ScenarioError, Signal, div, icon, text};
 use shadcn::{
     BubbleAlign, BubbleProps, BubbleReactionsSide, BubbleVariant, Button, ButtonSize, ButtonVariant, MarkerVariant,
-    MessageProps, avatar, bubble, bubble_content, bubble_group, bubble_reactions, button, marker, message,
-    message_avatar, message_content, message_footer, message_group, message_header, theme, tooltip,
+    MessageProps, avatar, bubble, bubble_group, button, marker, message, message_group, theme, tooltip,
 };
 
 use super::markdown::markdown;
@@ -22,18 +21,18 @@ fn column(gap: f32) -> Div {
         .padding_y(48.0)
 }
 
-fn said(p: MessageProps, variant: BubbleVariant, words: &str) -> Div {
+fn said(p: MessageProps, variant: BubbleVariant, words: &str) -> shadcn::Bubble {
     let b = BubbleProps {
         variant,
         align: p.align,
     };
-    bubble(b).child(bubble_content(b).child(words.to_owned()))
+    bubble(b, words.to_owned())
 }
 
 /// The demos' avatars have no picture here (`/avatars/*.png` are the docs
 /// site's), so their initials show, as reka shows them until a picture loads.
-fn face(p: MessageProps, initials: &str) -> Div {
-    message_avatar(p).child(avatar(|a| a.fallback(initials)))
+fn face(initials: &str) -> shadcn::AvatarRoot {
+    avatar(|a| a.fallback(initials))
 }
 
 fn turn(align: BubbleAlign, footer: bool, initials: &str, body: impl IntoElement) -> Div {
@@ -42,9 +41,10 @@ fn turn(align: BubbleAlign, footer: bool, initials: &str, body: impl IntoElement
         footer,
         ..MessageProps::default()
     };
-    message(p)
-        .child(face(p, initials))
-        .child(message_content(p).child(body))
+    message(p, |root| {
+        root.avatar(|a| a.child(face(initials)))
+            .content(|content| content.child(body))
+    })
 }
 
 fn mine(footer: bool) -> MessageProps {
@@ -67,55 +67,57 @@ fn actions() -> Div {
     let theirs = theirs();
     let failed = mine(true);
     column(32.0)
-        .child(
-            message(theirs).child(
-                message_content(theirs)
+        .child(message(theirs, |root| {
+            root.content(|content| {
+                content
                     .child(said(
                         theirs,
                         BubbleVariant::Muted,
                         "The install failure is coming from the workspace package.",
                     ))
-                    .child(
-                        message_footer(theirs)
+                    .footer(|footer| {
+                        footer
                             .child(ghost_icon(ButtonSize::Icon, Icon::Copy))
                             .child(ghost_icon(ButtonSize::Icon, Icon::ThumbsUp))
-                            .child(ghost_icon(ButtonSize::Icon, Icon::ThumbsDown)),
-                    ),
-            ),
-        )
-        .child(
-            message(failed).child(
-                message_content(failed)
+                            .child(ghost_icon(ButtonSize::Icon, Icon::ThumbsDown))
+                    })
+            })
+        }))
+        .child(message(failed, |root| {
+            root.content(|content| {
+                content
                     .child(said(
                         failed,
                         BubbleVariant::Default,
                         "Okay drop me a link. Taking a look...",
                     ))
-                    .child(
-                        message_footer(failed)
+                    .footer(|footer| {
+                        footer
                             .gap(8.0)
                             .child(text("Failed to send").font_weight(400).text_color(theme().destructive))
-                            .child(ghost_icon(ButtonSize::IconSm, Icon::RefreshCcw)),
-                    ),
-            ),
-        )
+                            .child(ghost_icon(ButtonSize::IconSm, Icon::RefreshCcw))
+                    })
+            })
+        }))
 }
 
 fn grouped() -> Div {
     let p = theirs();
-    column(24.0).child(
-        message_group()
-            .child(message(p).child(message_avatar(p)).child(message_content(p).child(said(
-                p,
-                BubbleVariant::Muted,
-                "I checked the registry addresses.",
-            ))))
-            .child(message(p).child(face(p, "CN")).child(message_content(p).child(said(
-                p,
-                BubbleVariant::Muted,
-                "The component and example JSON now live under the UI registry.",
-            )))),
-    )
+    column(24.0).child(message_group(|lay| {
+        lay.hug(message(p, |root| {
+            root.avatar(|avatar| avatar)
+                .content(|content| content.child(said(p, BubbleVariant::Muted, "I checked the registry addresses.")))
+        }));
+        lay.hug(message(p, |root| {
+            root.avatar(|a| a.child(face("CN"))).content(|content| {
+                content.child(said(
+                    p,
+                    BubbleVariant::Muted,
+                    "The component and example JSON now live under the UI registry.",
+                ))
+            })
+        }));
+    }))
 }
 
 /// MessagePatternDemo's reply, in Markdown.
@@ -177,7 +179,7 @@ impl Pattern {
             bubble: BubbleVariant::Ghost,
             ..MessageProps::default()
         };
-        let copied = self.copied.get();
+        let copied = self.copied;
         let (answer, feedback) = (self.copy_answer, self.feedback);
         let copy = move || gui::clipboard::write(REPLY.to_owned(), (), answer);
         let (up, down) = (feedback, feedback);
@@ -192,44 +194,52 @@ impl Pattern {
             .padding_y(24.0)
             .text_size(14.0)
             .line_height(20.0)
-            .child(
-                message(ask).child(
-                    message_content(ask)
+            .child(message(ask, |root| {
+                root.content(|content| {
+                    content
                         .gap(8.0)
-                        .child(bubble(b).child(
-                            bubble_content(b).child(
-                                "How do I add a settings dialog? It should open from the gear icon in the header.",
-                            ),
+                        .child(bubble(
+                            b,
+                            "How do I add a settings dialog? It should open from the gear icon in the header.",
                         ))
-                        .child(
-                            message_footer(ask)
+                        .footer(|footer| {
+                            footer
                                 .child(Self::action("Copy", Icon::Copy, || {}))
-                                .child(Self::action("Edit", Icon::Pencil, || {})),
-                        ),
-                ),
-            )
-            .child(
-                message(reply).child(
-                    message_content(reply).gap(8.0).child(markdown(REPLY, 14.0)).child(
-                        message_footer(reply)
-                            .child(Self::action(
-                                if copied { "Copied" } else { "Copy" },
-                                if copied { Icon::Check } else { Icon::Copy },
-                                copy,
+                                .child(Self::action("Edit", Icon::Pencil, || {}))
+                        })
+                })
+            }))
+            .child(message(reply, |root| {
+                root.content(|content| {
+                    content.gap(8.0).child(markdown(REPLY, 14.0)).footer(|footer| {
+                        footer
+                            .child(tooltip(
+                                button(ButtonVariant::Ghost, ButtonSize::IconSm)
+                                    .child(gui::component::dynamic_view(
+                                        move || copied.get(),
+                                        |&done| icon(if done { Icon::Check } else { Icon::Copy }).into_element(),
+                                    ))
+                                    .on_click(move |_| copy()),
+                                gui::text_bound(move || {
+                                    if copied.get() {
+                                        "Copied".to_owned()
+                                    } else {
+                                        "Copy".to_owned()
+                                    }
+                                }),
                             ))
                             .child(Self::action("Good response", Icon::ThumbsUp, move || vote(&up, true)))
                             .child(Self::action("Bad response", Icon::ThumbsDown, move || {
                                 vote(&down, false);
                             }))
-                            .child(Self::action("Retry", Icon::RefreshCcw, || {})),
-                    ),
-                ),
-            )
+                            .child(Self::action("Retry", Icon::RefreshCcw, || {}))
+                    })
+                })
+            }))
     }
 }
 
 pub fn render() -> Render {
-    let pattern = Pattern::new();
     Box::new(move || {
         let delivered = mine(true);
         let main = demo(
@@ -247,13 +257,13 @@ pub fn render() -> Render {
                     "R",
                     said(theirs(), BubbleVariant::Muted, "It's 4:55 PM. On a Friday."),
                 ))
-                .child(
-                    message(delivered).child(face(delivered, "ME")).child(
-                        message_content(delivered)
+                .child(message(delivered, |root| {
+                    root.avatar(|a| a.child(face("ME"))).content(|content| {
+                        content
                             .child(said(delivered, BubbleVariant::Default, "It's a one-line change."))
-                            .child(message_footer(delivered).child("Delivered")),
-                    ),
-                )
+                            .footer(|footer| footer.child("Delivered"))
+                    })
+                }))
                 .child(turn(
                     Start,
                     false,
@@ -265,8 +275,11 @@ pub fn render() -> Render {
                             "It's always a one-line change 😭.",
                         ))
                         .child(
-                            said(theirs(), BubbleVariant::Muted, "Alright, let me take a look.")
-                                .child(bubble_reactions(BubbleReactionsSide::Bottom, End).child("👍")),
+                            said(theirs(), BubbleVariant::Muted, "Alright, let me take a look.").reactions(
+                                BubbleReactionsSide::Bottom,
+                                End,
+                                ["👍"],
+                            ),
                         ),
                 ))
                 .child(marker(MarkerVariant::Default, gui::Element::Empty, |content| {
@@ -303,28 +316,30 @@ pub fn render() -> Render {
         let captions = demo(
             "MessageHeaderAndFooterDemo.vue",
             column(32.0)
-                .child(
-                    message(theirs()).child(
-                        message_content(theirs())
-                            .child(message_header(theirs()).child("Olivia"))
-                            .child(said(theirs(), BubbleVariant::Muted, "I already checked the logs.")),
-                    ),
-                )
-                .child(
-                    message(read).child(
-                        message_content(read)
+                .child(message(theirs(), |root| {
+                    root.content(|content| {
+                        content.header(|header| header.child("Olivia")).child(said(
+                            theirs(),
+                            BubbleVariant::Muted,
+                            "I already checked the logs.",
+                        ))
+                    })
+                }))
+                .child(message(read, |root| {
+                    root.content(|content| {
+                        content
                             .child(said(
                                 read,
                                 BubbleVariant::Default,
                                 "Send the report to the team. Ping @shadcn if you need help.",
                             ))
-                            .child(
-                                message_footer(read)
+                            .footer(|footer| {
+                                footer
                                     .child(text("Read\u{a0}"))
-                                    .child(text("Yesterday").font_weight(400)),
-                            ),
-                    ),
-                ),
+                                    .child(text("Yesterday").font_weight(400))
+                            })
+                    })
+                })),
         );
         page(
             "Message",
@@ -336,7 +351,10 @@ pub fn render() -> Render {
                 .child(captions)
                 .child(demo("MessageActionsDemo.vue", actions()))
                 .child(demo("MessageGroupDemo.vue", grouped()))
-                .child(demo("MessagePatternDemo.vue", pattern.view())),
+                .child(demo(
+                    "MessagePatternDemo.vue",
+                    gui::component::once::component(|| Pattern::new().view()),
+                )),
         )
     })
 }

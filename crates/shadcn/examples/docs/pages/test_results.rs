@@ -3,10 +3,7 @@
 
 use gui::prelude::*;
 use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon};
-use shadcn::{
-    TraceStatus, trace, trace_collapsible, trace_collapsible_content, trace_collapsible_trigger, trace_icon,
-    trace_line, trace_title,
-};
+use shadcn::{TraceStatus, trace, trace_collapsible, trace_icon, trace_line, trace_title};
 
 use super::thread::{Script, assistant_turn, chunks, frames, output, replay, said, thread, user_turn};
 use crate::{Render, Shot, demo, page};
@@ -182,11 +179,8 @@ fn test_row(test: &Test, open: &Signal<bool>) -> Element {
     match test.status {
         Status::Failed(error) => trace_collapsible()
             .model(Model::bind(*open))
-            .child(trace_collapsible_trigger(
-                true,
-                line(Some(TraceStatus::Error), Icon::X, test.name),
-            ))
-            .child(trace_collapsible_content().map_root(|c| c.child(output(error))))
+            .trigger(true, line(Some(TraceStatus::Error), Icon::X, test.name))
+            .content(|c| c.child(output(error)))
             .into_element(),
         Status::Skipped => line(None, Icon::CircleDashed, format!("Skipped {}", test.name)).into_element(),
         Status::Passed => line(None, Icon::Check, test.name).into_element(),
@@ -198,11 +192,11 @@ fn results(suites: &[Suite], folds: &Folds) -> Element {
     let summary = Counts::of(suites.iter().flat_map(|s| s.tests));
     trace_collapsible()
         .model(Model::bind(folds.run))
-        .child(trace_collapsible_trigger(
+        .trigger(
             summary.failed > 0,
             line(summary.status(), Icon::FlaskConical, format!("Ran {}", summary.label())),
-        ))
-        .child(trace_collapsible_content().map_root(|c| {
+        )
+        .content(|c| {
             c.child(
                 trace().children(
                     suites
@@ -213,23 +207,23 @@ fn results(suites: &[Suite], folds: &Folds) -> Element {
                             let counts = Counts::of(suite.tests);
                             trace_collapsible()
                                 .model(Model::bind(*open))
-                                .child(trace_collapsible_trigger(
+                                .trigger(
                                     counts.failed > 0,
                                     line(
                                         counts.status(),
                                         Icon::FileCode,
                                         format!("{}, {}", suite.name, counts.label()),
                                     ),
-                                ))
-                                .child(trace_collapsible_content().map_root(|c| {
+                                )
+                                .content(|c| {
                                     c.child(
                                         trace().children(suite.tests.iter().zip(tests).map(|(t, o)| test_row(t, o))),
                                     )
-                                }))
+                                })
                         }),
                 ),
             )
-        }))
+        })
         .into_element()
 }
 

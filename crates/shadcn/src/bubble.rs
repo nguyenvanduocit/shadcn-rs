@@ -2,13 +2,13 @@
 //! side, with reactions pinned to its edge.
 //!
 //! Vue styles `bubble-content` from its bubble's `data-variant` and
-//! `data-align`; here [`bubble_content`] takes the same [`BubbleProps`].
+//! `data-align`; [`bubble`] gives its required content the enclosing [`BubbleProps`].
 
 use gui::prelude::*;
 use gui::{Color, Div, div, px};
 
 use crate::focus::StateLook;
-use crate::theme::{Colors, theme};
+use crate::theme::{ColorRole, ThemeHandle, use_theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum BubbleVariant {
@@ -41,11 +41,53 @@ pub struct BubbleProps {
     pub align: BubbleAlign,
 }
 
-/// The bubble: a column holding one [`bubble_content`] and, optionally,
-/// [`bubble_reactions`]. At most 80% of the thread's width (a ghost bubble
-/// takes it all).
+/// A message bubble with its required content. A reaction belongs to this bubble.
+///
+/// ```compile_fail
+/// let _ = shadcn::bubble(shadcn::BubbleProps::default());
+/// ```
+pub fn bubble(p: BubbleProps, content: impl IntoElement) -> Bubble {
+    Bubble(bubble_node(p).child(bubble_content(p).child(content)))
+}
+
+/// A focusable bubble that activates a suggestion or command.
+pub fn bubble_button(p: BubbleProps, content: impl IntoElement, click: impl Fn(&gui::ClickEvent) + 'static) -> Bubble {
+    Bubble(bubble_node(p).child(bubble_content_button(p).child(content).on_click(click)))
+}
+
 #[must_use]
-pub fn bubble(p: BubbleProps) -> Div {
+pub struct Bubble(Div);
+
+impl IntoElement for Bubble {
+    fn into_element(self) -> gui::Element {
+        self.0.into_element()
+    }
+}
+
+impl Bubble {
+    /// Attach a row of reactions at one corner.
+    pub fn reactions(
+        self,
+        side: BubbleReactionsSide,
+        align: BubbleAlign,
+        items: impl IntoIterator<Item = impl IntoElement>,
+    ) -> Self {
+        Self(self.0.child(reactions(side, align, REACTIONS_HEIGHT).children(items)))
+    }
+
+    /// Attach a small button in the reaction pill.
+    pub fn reaction_button(self, side: BubbleReactionsSide, align: BubbleAlign, control: impl IntoElement) -> Self {
+        Self(
+            self.0.child(
+                reactions(side, align, REACTIONS_BUTTON_HEIGHT)
+                    .padding(0.0)
+                    .child(control),
+            ),
+        )
+    }
+}
+
+fn bubble_node(p: BubbleProps) -> Div {
     let mut d = div()
         .named("bubble")
         .position(Position::Relative)
@@ -62,8 +104,8 @@ pub fn bubble(p: BubbleProps) -> Div {
 
 /// The bubble's body; add its text with `.child`.
 #[must_use]
-pub fn bubble_content(p: BubbleProps) -> Div {
-    let t = theme();
+fn bubble_content(p: BubbleProps) -> Div {
+    let t = use_theme();
     let d = div()
         .named("bubble-content")
         .transition(Properties::COLORS)
@@ -82,57 +124,87 @@ pub fn bubble_content(p: BubbleProps) -> Div {
         BubbleAlign::Start => d.align_self(Align::Start),
         BubbleAlign::End => d.align_self(Align::End),
     };
-    variant(d, p.variant, &t)
+    let variant = p.variant;
+    d.background(move || background(variant, t))
+        .when(variant == BubbleVariant::Outline, |d| {
+            d.border_color(move || t.color(ColorRole::Border))
+        })
+        .when(variant == BubbleVariant::Ghost, |d| d.radius(0.0).padding(0.0))
+        .when_some(
+            match variant {
+                BubbleVariant::Default => Some(ColorRole::PrimaryForeground),
+                BubbleVariant::Secondary => Some(ColorRole::SecondaryForeground),
+                BubbleVariant::Tinted => Some(ColorRole::Foreground),
+                BubbleVariant::Destructive => Some(ColorRole::Destructive),
+                _ => None,
+            },
+            |d, role| d.text_color(move || t.color(role)),
+        )
 }
 
 /// A [`bubble_content`] that is a button (a suggestion, "show more"): it
 /// takes focus and darkens on hover; give it `.on_click`.
 #[must_use]
-pub fn bubble_content_button(p: BubbleProps) -> Div {
-    let t = theme();
-    let hover = hover_bg(p.variant, &t);
-    let hover_text = matches!(p.variant, BubbleVariant::Outline | BubbleVariant::Ghost).then_some(t.foreground);
+fn bubble_content_button(p: BubbleProps) -> Div {
+    let t = use_theme();
     bubble_content(p)
         .focusable()
         .cursor(Cursor::Pointer)
         .text_align(TextAlign::Left)
         .with_interaction(|d, i| {
-            d.background_while(move || i.hovered(), hover)
-                .when_some(hover_text, |d, c| d.text_color_while(move || i.hovered(), c))
-                .focus_ring_on(i, &t)
+            d.background(move || {
+                if i.hovered() {
+                    hover_bg(p.variant, t)
+                } else {
+                    background(p.variant, t)
+                }
+            })
+            .when(
+                matches!(p.variant, BubbleVariant::Outline | BubbleVariant::Ghost),
+                |d| d.text_color(move || i.hovered().then(|| t.color(ColorRole::Foreground))),
+            )
+            .bound_focus_ring(i, move || {
+                if p.variant == BubbleVariant::Outline {
+                    t.color(ColorRole::Border)
+                } else {
+                    Color::TRANSPARENT
+                }
+            })
         })
 }
 
-/// Vue's `oklch(from var(--primary) l calc(c*k) h)`. `gui::Color` does not
-/// expose a colour's oklch parts, so the hue and chroma of the primary
-/// cannot be read; the neutral theme's primary has none, which this is.
-fn primary_tint(lightness: f32) -> Color {
-    Color::oklch(lightness, 0.0, 0.0)
-}
-
-fn variant(d: Div, v: BubbleVariant, t: &Colors) -> Div {
+fn background(v: BubbleVariant, handle: ThemeHandle) -> Color {
+    let t = handle.colors();
     match v {
-        BubbleVariant::Default => d.background(t.primary).text_color(t.primary_foreground),
-        BubbleVariant::Secondary => d.background(t.secondary).text_color(t.secondary_foreground),
-        BubbleVariant::Muted => d.background(t.muted),
-        BubbleVariant::Tinted => d
-            .background(primary_tint(if t.dark { 0.3 } else { 0.93 }))
-            .text_color(t.foreground),
-        BubbleVariant::Outline => d.background(t.background).border_color(t.border),
-        BubbleVariant::Ghost => d.radius(0.0).background(Color::TRANSPARENT).padding(0.0),
-        BubbleVariant::Destructive => d
-            .background(t.destructive.opacity(if t.dark { 0.2 } else { 0.1 }))
-            .text_color(t.destructive),
+        BubbleVariant::Default => t.primary,
+        BubbleVariant::Secondary => t.secondary,
+        BubbleVariant::Muted => t.muted,
+        BubbleVariant::Tinted => Color::from(
+            handle
+                .palette()
+                .primary
+                .with_lightness(if t.dark { 0.3 } else { 0.93 })
+                .with_chroma(|c| c * 0.4),
+        ),
+        BubbleVariant::Outline => t.background,
+        BubbleVariant::Ghost => Color::TRANSPARENT,
+        BubbleVariant::Destructive => t.destructive.opacity(if t.dark { 0.2 } else { 0.1 }),
     }
 }
 
 /// The hover background of a pressable bubble's content.
-fn hover_bg(v: BubbleVariant, t: &Colors) -> Color {
+fn hover_bg(v: BubbleVariant, handle: ThemeHandle) -> Color {
+    let t = handle.colors();
     match v {
         BubbleVariant::Default => t.primary.opacity(0.8),
         BubbleVariant::Secondary => t.foreground.opacity(0.05).over(t.secondary),
         BubbleVariant::Muted => t.foreground.opacity(0.05).over(t.muted),
-        BubbleVariant::Tinted => primary_tint(if t.dark { 0.35 } else { 0.88 }),
+        BubbleVariant::Tinted => handle
+            .palette()
+            .primary
+            .with_lightness(if t.dark { 0.35 } else { 0.88 })
+            .with_chroma(|c| c * 0.5)
+            .into(),
         BubbleVariant::Outline => {
             if t.dark {
                 t.input.opacity(0.3)
@@ -173,26 +245,11 @@ pub enum BubbleReactionsSide {
 /// The height of a reactions pill holding text: `text-sm` (20px) and `py-0.5`.
 const REACTIONS_HEIGHT: f32 = 24.0;
 
-/// A pill of reactions overlapping the bubble's top or bottom edge by three
-/// quarters of its height (Vue's `translate-y-3/4`), inset from one side.
-/// Add emoji or a count as text, or a small button.
-#[must_use]
-pub fn bubble_reactions(side: BubbleReactionsSide, align: BubbleAlign) -> Div {
-    reactions(side, align, REACTIONS_HEIGHT)
-}
-
 /// The height of a small button (`size="sm"` or `"icon-sm"`): 32px.
 const REACTIONS_BUTTON_HEIGHT: f32 = 32.0;
 
-/// [`bubble_reactions`] holding a small button (`sm` or `icon-sm`), which
-/// fills it edge to edge (Vue's `has-[button]:p-0`).
-#[must_use]
-pub fn bubble_reactions_button(side: BubbleReactionsSide, align: BubbleAlign) -> Div {
-    reactions(side, align, REACTIONS_BUTTON_HEIGHT).padding(0.0)
-}
-
 fn reactions(side: BubbleReactionsSide, align: BubbleAlign, height: f32) -> Div {
-    let t = theme();
+    let t = use_theme();
     let overhang = px(-0.75 * height);
     let d = div()
         .named("bubble-reactions")
@@ -205,8 +262,8 @@ fn reactions(side: BubbleReactionsSide, align: BubbleAlign, height: f32) -> Div 
         .padding_x(6.0)
         .padding_y(2.0)
         .radius(9999.0)
-        .ring(Ring::new(3.0, t.card))
-        .background(t.muted)
+        .ring(move || Ring::new(3.0, t.color(ColorRole::Card)))
+        .background(move || t.color(ColorRole::Muted))
         .text_size(14.0)
         .line_height(20.0);
     let d = match side {

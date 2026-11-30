@@ -1,13 +1,10 @@
 use gui::prelude::*;
 use gui::{Div, FocusHandle, Model, NamedKey, ScenarioError, Signal, div, text};
 use shadcn::{
-    ButtonSize, ButtonVariant, DialogProps, Part, Questionnaire, QuestionnaireAnswer, QuestionnaireItem,
-    QuestionnaireItemProps, QuestionnaireProgressState, QuestionnaireProps, QuestionnaireShortcuts,
-    QuestionnaireStatus, Toast, ToastKind, button, dialog, native_select, native_select_option, questionnaire,
-    questionnaire_actions, questionnaire_choice, questionnaire_choices, questionnaire_description, questionnaire_error,
-    questionnaire_error_with, questionnaire_input, questionnaire_item, questionnaire_next, questionnaire_previous,
-    questionnaire_progress, questionnaire_progress_with, questionnaire_reset, questionnaire_skip, questionnaire_submit,
-    questionnaire_title, theme, toaster,
+    ButtonSize, ButtonVariant, DialogProps, QuestionParts, Questionnaire, QuestionnaireAnswer, QuestionnaireItem,
+    QuestionnaireItemView, QuestionnaireNode, QuestionnaireParts, QuestionnaireProgressState, QuestionnaireRoot,
+    QuestionnaireShortcuts, QuestionnaireStatus, Toast, ToastKind, button, dialog, native_select, native_select_option,
+    questionnaire, theme, toaster,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -37,41 +34,40 @@ fn toast(title: &str, description: String) {
 }
 
 /// A question's choices, each `(value, label)`.
-fn choices(entries: &[(&str, &str)]) -> Div {
-    questionnaire_choices().children(
+fn choices<'s>(part: QuestionParts<'s>, entries: &[(&str, &str)]) -> QuestionnaireNode<'s> {
+    part.choices().children(
         entries
             .iter()
-            .map(|(value, label)| questionnaire_choice(value, text((*label).to_owned()), None)),
+            .map(|(value, label)| part.choice(value, text((*label).to_owned()), None)),
     )
 }
 
 /// The common item: title, an optional description, choices and the error.
-fn simple_item(
+fn simple_item<'s>(
+    form: QuestionnaireParts<'s>,
     name: &str,
     title: &str,
     description: Option<&str>,
     entries: &[(&str, &str)],
-) -> Part<QuestionnaireItemProps> {
-    questionnaire_item(name)
-        .child(questionnaire_title(title.to_owned()))
-        .child(description.map(|d| questionnaire_description(d.to_owned())))
-        .child(choices(entries))
-        .child(questionnaire_error())
+) -> QuestionnaireNode<'s, QuestionnaireItemView> {
+    form.item(name).compose(|item, part| {
+        item.child(part.title(title.to_owned()))
+            .when_some(description, |item, d| item.child(part.description(d.to_owned())))
+            .child(choices(part, entries))
+            .child(part.error())
+    })
 }
 
 /// Previous, next and submit.
-fn actions(submit: &str) -> Div {
-    questionnaire_actions()
-        .child(questionnaire_previous("Previous"))
-        .child(questionnaire_next("Next"))
-        .child(questionnaire_submit(submit))
+fn actions<'s>(form: QuestionnaireParts<'s>, submit: &str) -> QuestionnaireNode<'s> {
+    form.actions(|row| row.previous("Previous").next("Next").submit(submit))
 }
 
 fn item(name: &str, choices: &[&str]) -> QuestionnaireItem {
     QuestionnaireItem::new(name, choices).required()
 }
 
-fn the_demo(saved: &Signal<String>) -> Part<QuestionnaireProps> {
+fn the_demo(saved: &Signal<String>) -> QuestionnaireRoot {
     let s = *saved;
     questionnaire(vec![
         QuestionnaireItem::new("direction", &["tool-calls", "approvals", "handoffs"])
@@ -91,87 +87,78 @@ fn the_demo(saved: &Signal<String>) -> Part<QuestionnaireProps> {
     })
 }
 
-fn questionnaire_demo(root: Part<QuestionnaireProps>) -> Part<QuestionnaireProps> {
-    let choice = |name: &str, value: &str, label: &str, description: Option<&str>| {
-        let _ = name;
-        questionnaire_choice(
+fn questionnaire_demo(root: QuestionnaireRoot) -> QuestionnaireRoot {
+    fn choice<'s>(
+        part: QuestionParts<'s>,
+        value: &str,
+        label: &str,
+        description: Option<&str>,
+    ) -> QuestionnaireNode<'s, gui::ComponentElement> {
+        part.choice(
             value,
             text(label.to_owned()).when(description.is_some(), |t| t.font_weight(500)),
             description,
         )
-    };
-    root.margin_x(Length::Auto)
-        .max_width(448.0)
-        .child(questionnaire_progress())
-        .child(
-            questionnaire_item("direction")
-                .child(questionnaire_title("What should the agent build next?"))
-                .child(questionnaire_description(
-                    "Choose a direction or describe another task.",
-                ))
-                .child(
-                    questionnaire_choices()
-                        .child(choice(
-                            "direction",
-                            "tool-calls",
-                            "Tool call timeline",
-                            Some("Show what the agent ran and what came back."),
-                        ))
-                        .child(choice(
-                            "direction",
-                            "approvals",
-                            "Approval checkpoints",
-                            Some("Ask before sensitive or destructive actions."),
-                        ))
-                        .child(choice(
-                            "direction",
-                            "handoffs",
-                            "Sub-agent handoffs",
-                            Some("Make delegated work and results easier to follow."),
-                        ))
-                        .child(questionnaire_input().placeholder("Describe another feature…")),
-                )
-                .child(questionnaire_error()),
-        )
-        .child(
-            questionnaire_item("signals")
-                .child(questionnaire_title("What should every progress update include?"))
-                .child(questionnaire_description(
-                    "Select all that apply, or skip this question.",
-                ))
-                .child(
-                    questionnaire_choices()
-                        .child(choice("signals", "progress", "Progress", None))
-                        .child(choice("signals", "decisions", "Decisions", None))
-                        .child(choice("signals", "risks", "Risks", None))
-                        .child(choice("signals", "next-step", "Next step", None)),
-                )
-                .child(questionnaire_error()),
-        )
-        .child(
-            questionnaire_item("timing")
-                .child(questionnaire_title("When should work begin?"))
-                .child(questionnaire_description(
-                    "Choose when the agent should begin the work.",
-                ))
-                .child(
-                    questionnaire_choices()
-                        .child(choice("timing", "now", "Start now", None))
-                        .child(choice("timing", "next-cycle", "Next development cycle", None))
-                        .child(choice("timing", "backlog", "Add it to the backlog", None)),
-                )
-                .child(questionnaire_error()),
-        )
-        .child(
-            questionnaire_actions()
-                .child(questionnaire_previous("Previous"))
-                .child(questionnaire_skip("Skip"))
-                .child(questionnaire_next("Next"))
-                .child(questionnaire_submit("Save plan")),
-        )
+    }
+    root.compose(|root, form| {
+        root.margin_x(Length::Auto)
+            .max_width(448.0)
+            .child(form.progress())
+            .child(form.item("direction").compose(|item, part| {
+                item.child(part.title("What should the agent build next?"))
+                    .child(part.description("Choose a direction or describe another task."))
+                    .child(
+                        part.choices()
+                            .child(choice(
+                                part,
+                                "tool-calls",
+                                "Tool call timeline",
+                                Some("Show what the agent ran and what came back."),
+                            ))
+                            .child(choice(
+                                part,
+                                "approvals",
+                                "Approval checkpoints",
+                                Some("Ask before sensitive or destructive actions."),
+                            ))
+                            .child(choice(
+                                part,
+                                "handoffs",
+                                "Sub-agent handoffs",
+                                Some("Make delegated work and results easier to follow."),
+                            ))
+                            .child(part.input().placeholder("Describe another feature…")),
+                    )
+                    .child(part.error())
+            }))
+            .child(form.item("signals").compose(|item, part| {
+                item.child(part.title("What should every progress update include?"))
+                    .child(part.description("Select all that apply, or skip this question."))
+                    .child(
+                        part.choices()
+                            .child(choice(part, "progress", "Progress", None))
+                            .child(choice(part, "decisions", "Decisions", None))
+                            .child(choice(part, "risks", "Risks", None))
+                            .child(choice(part, "next-step", "Next step", None)),
+                    )
+                    .child(part.error())
+            }))
+            .child(form.item("timing").compose(|item, part| {
+                item.child(part.title("When should work begin?"))
+                    .child(part.description("Choose when the agent should begin the work."))
+                    .child(
+                        part.choices()
+                            .child(choice(part, "now", "Start now", None))
+                            .child(choice(part, "next-cycle", "Next development cycle", None))
+                            .child(choice(part, "backlog", "Add it to the backlog", None)),
+                    )
+                    .child(part.error())
+            }))
+            .child(form.actions(|row| row.previous("Previous").skip("Skip").next("Next").submit("Save plan")))
+    })
 }
 
-fn animated() -> Part<QuestionnaireProps> {
+fn animated() -> QuestionnaireRoot {
     questionnaire(vec![
         item("task", &["implement", "debug", "review"]),
         item("review", &["targeted", "complete", "manual"]),
@@ -193,44 +180,49 @@ fn animated() -> Part<QuestionnaireProps> {
 
 /// Vue fades and slides each item in as it opens; `gui` draws no entrance
 /// animations, so an item shows at once, as Vue does under `motion-reduce`.
-fn animated_demo(root: Part<QuestionnaireProps>) -> Part<QuestionnaireProps> {
-    root.margin_x(Length::Auto)
-        .max_width(448.0)
-        .child(questionnaire_progress())
-        .child(simple_item(
-            "task",
-            "What should the agent do?",
-            Some("Choose the task for this run."),
-            &[
-                ("implement", "Implement the requested change"),
-                ("debug", "Debug the current behavior"),
-                ("review", "Review the implementation"),
-            ],
-        ))
-        .child(simple_item(
-            "review",
-            "How should the work be reviewed?",
-            Some("Select the verification depth."),
-            &[
-                ("targeted", "Targeted checks"),
-                ("complete", "Complete test suite"),
-                ("manual", "Tests and manual QA"),
-            ],
-        ))
-        .child(simple_item(
-            "delivery",
-            "How should the result be delivered?",
-            Some("Choose the final handoff format."),
-            &[
-                ("summary", "Concise summary"),
-                ("diff", "Summary and changed files"),
-                ("handoff", "Detailed review handoff"),
-            ],
-        ))
-        .child(actions("Save workflow"))
+fn animated_demo(root: QuestionnaireRoot) -> QuestionnaireRoot {
+    root.compose(|root, form| {
+        root.margin_x(Length::Auto)
+            .max_width(448.0)
+            .child(form.progress())
+            .child(simple_item(
+                form,
+                "task",
+                "What should the agent do?",
+                Some("Choose the task for this run."),
+                &[
+                    ("implement", "Implement the requested change"),
+                    ("debug", "Debug the current behavior"),
+                    ("review", "Review the implementation"),
+                ],
+            ))
+            .child(simple_item(
+                form,
+                "review",
+                "How should the work be reviewed?",
+                Some("Select the verification depth."),
+                &[
+                    ("targeted", "Targeted checks"),
+                    ("complete", "Complete test suite"),
+                    ("manual", "Tests and manual QA"),
+                ],
+            ))
+            .child(simple_item(
+                form,
+                "delivery",
+                "How should the result be delivered?",
+                Some("Choose the final handoff format."),
+                &[
+                    ("summary", "Concise summary"),
+                    ("diff", "Summary and changed files"),
+                    ("handoff", "Detailed review handoff"),
+                ],
+            ))
+            .child(actions(form, "Save workflow"))
+    })
 }
 
-fn card_questionnaire() -> Part<QuestionnaireProps> {
+fn card_questionnaire() -> QuestionnaireRoot {
     questionnaire(vec![
         item("task", &["fix", "refactor", "docs"]),
         item("output", &["summary", "files", "review"]),
@@ -251,58 +243,63 @@ fn card_questionnaire() -> Part<QuestionnaireProps> {
 
 /// An item laid out as a card's header and content (`QuestionnaireTitle
 /// as-child` on `CardTitle`, and so on).
-fn card_item<'s>(
-    section: shadcn::CardSection<'s>,
+fn card_item<'s, 'c>(
+    form: QuestionnaireParts<'s>,
+    section: shadcn::QuestionnaireCardSection<'s, 'c>,
     name: &str,
     title: &str,
     description: &str,
     entries: &[(&str, &str)],
-) -> shadcn::FilledCardSection<'s> {
-    section.fill_part(questionnaire_item(name), |card| {
+) -> shadcn::FilledCardSection<'c> {
+    form.item(name).card_section(section, |card, part| {
         card.header(|header| {
             header // `as-child` merges the title's `text-base` into `CardTitle`'s
                 // `leading-none`, and `text-base`'s 24px line wins (Chrome).
-                .child(questionnaire_title(title.to_owned()).grid_column_start(1))
+                .child(part.title(title.to_owned()).grid_column_start(1))
                 .description(description.to_owned())
-                .action(|action| action.child(questionnaire_progress()))
+                .action(|action| action.child(part.progress()))
         })
-        .content(|content| content.child(choices(entries)).child(questionnaire_error()))
+        .content(|content| content.child(choices(part, entries)).child(part.error()))
     })
 }
 
-fn card_demo(root: Part<QuestionnaireProps>) -> Part<QuestionnaireProps> {
-    root.margin_x(Length::Auto).max_width(448.0).child(shadcn::card(|card| {
-        card.section(|section| {
-            card_item(
-                section,
-                "task",
-                "What should the agent work on?",
-                "Choose the task that should be handled next.",
-                &[
-                    ("fix", "Fix the failing tests"),
-                    ("refactor", "Refactor the data layer"),
-                    ("docs", "Update the integration guide"),
-                ],
-            )
-        })
-        .section(|section| {
-            card_item(
-                section,
-                "output",
-                "What should the final handoff include?",
-                "Pick the level of detail needed for review.",
-                &[
-                    ("summary", "Summary only"),
-                    ("files", "Summary and changed files"),
-                    ("review", "Full review handoff"),
-                ],
-            )
-        })
-        .footer(|footer| footer.child(actions("Create task").width(pct(100.0))))
-    }))
+fn card_demo(root: QuestionnaireRoot) -> QuestionnaireRoot {
+    root.compose(|root, form| {
+        root.margin_x(Length::Auto).max_width(448.0).child(form.card(|card| {
+            card.section(|section| {
+                card_item(
+                    form,
+                    section,
+                    "task",
+                    "What should the agent work on?",
+                    "Choose the task that should be handled next.",
+                    &[
+                        ("fix", "Fix the failing tests"),
+                        ("refactor", "Refactor the data layer"),
+                        ("docs", "Update the integration guide"),
+                    ],
+                )
+            })
+            .section(|section| {
+                card_item(
+                    form,
+                    section,
+                    "output",
+                    "What should the final handoff include?",
+                    "Pick the level of detail needed for review.",
+                    &[
+                        ("summary", "Summary only"),
+                        ("files", "Summary and changed files"),
+                        ("review", "Full review handoff"),
+                    ],
+                )
+            })
+            .footer(|footer| footer.child(actions(form, "Create task").width(pct(100.0))))
+        }))
+    })
 }
 
-fn conditional() -> Part<QuestionnaireProps> {
+fn conditional() -> QuestionnaireRoot {
     questionnaire(vec![
         item("runtime", &["local", "cloud"]).checked(&["local"]),
         item("environment", &["preview", "staging", "isolated"]).disabled(),
@@ -328,40 +325,45 @@ fn conditional() -> Part<QuestionnaireProps> {
     })
 }
 
-fn conditional_demo(root: Part<QuestionnaireProps>) -> Part<QuestionnaireProps> {
-    root.margin_x(Length::Auto)
-        .max_width(448.0)
-        .child(questionnaire_progress())
-        .child(simple_item(
-            "runtime",
-            "Where should the agent run?",
-            Some("Cloud runs add an environment question to this flow."),
-            &[("local", "Local workspace"), ("cloud", "Cloud workspace")],
-        ))
-        .child(simple_item(
-            "environment",
-            "Which cloud environment should it use?",
-            None,
-            &[
-                ("preview", "Preview"),
-                ("staging", "Staging"),
-                ("isolated", "Isolated sandbox"),
-            ],
-        ))
-        .child(simple_item(
-            "approval",
-            "When should the agent request approval?",
-            None,
-            &[
-                ("writes", "Before writing files"),
-                ("commands", "Before running commands"),
-                ("sensitive", "Only for sensitive actions"),
-            ],
-        ))
-        .child(actions("Save execution plan"))
+fn conditional_demo(root: QuestionnaireRoot) -> QuestionnaireRoot {
+    root.compose(|root, form| {
+        root.margin_x(Length::Auto)
+            .max_width(448.0)
+            .child(form.progress())
+            .child(simple_item(
+                form,
+                "runtime",
+                "Where should the agent run?",
+                Some("Cloud runs add an environment question to this flow."),
+                &[("local", "Local workspace"), ("cloud", "Cloud workspace")],
+            ))
+            .child(simple_item(
+                form,
+                "environment",
+                "Which cloud environment should it use?",
+                None,
+                &[
+                    ("preview", "Preview"),
+                    ("staging", "Staging"),
+                    ("isolated", "Isolated sandbox"),
+                ],
+            ))
+            .child(simple_item(
+                form,
+                "approval",
+                "When should the agent request approval?",
+                None,
+                &[
+                    ("writes", "Before writing files"),
+                    ("commands", "Before running commands"),
+                    ("sensitive", "Only for sensitive actions"),
+                ],
+            ))
+            .child(actions(form, "Save execution plan"))
+    })
 }
 
-fn controlled() -> Part<QuestionnaireProps> {
+fn controlled() -> QuestionnaireRoot {
     questionnaire(vec![
         item("scope", &["component", "tests", "feature"]),
         item("checks", &["targeted", "package", "full"]),
@@ -381,7 +383,7 @@ fn controlled() -> Part<QuestionnaireProps> {
     })
 }
 
-fn controlled_demo(root: Part<QuestionnaireProps>, current: Signal<String>) -> Div {
+fn controlled_demo(root: QuestionnaireRoot, current: Signal<String>) -> Div {
     let t = theme();
     let label = match current.get().as_str() {
         "scope" => "Change scope",
@@ -405,10 +407,11 @@ fn controlled_demo(root: Part<QuestionnaireProps>, current: Signal<String>) -> D
                 .line_height(20.0)
                 .text_color(t.muted_foreground),
         )
-        .child(
+        .child(root.compose(|root, form| {
             root.margin_top(Length::Auto)
-                .child(questionnaire_progress())
+                .child(form.progress())
                 .child(simple_item(
+                    form,
                     "scope",
                     "What may the agent change?",
                     Some("The host stores the active checkpoint while Questionnaire navigates."),
@@ -419,6 +422,7 @@ fn controlled_demo(root: Part<QuestionnaireProps>, current: Signal<String>) -> D
                     ],
                 ))
                 .child(simple_item(
+                    form,
                     "checks",
                     "Which verification level should it use?",
                     None,
@@ -429,6 +433,7 @@ fn controlled_demo(root: Part<QuestionnaireProps>, current: Signal<String>) -> D
                     ],
                 ))
                 .child(simple_item(
+                    form,
                     "output",
                     "What should the agent return when finished?",
                     None,
@@ -438,11 +443,11 @@ fn controlled_demo(root: Part<QuestionnaireProps>, current: Signal<String>) -> D
                         ("handoff", "Detailed implementation handoff"),
                     ],
                 ))
-                .child(actions("Save workflow")),
-        )
+                .child(actions(form, "Save workflow"))
+        }))
 }
 
-fn dialog_questionnaire(open: Signal<bool>) -> Part<QuestionnaireProps> {
+fn dialog_questionnaire(open: Signal<bool>) -> QuestionnaireRoot {
     questionnaire(vec![
         item("scope", &["component", "feature", "workspace"]),
         item("tests", &["targeted", "package", "full"]),
@@ -461,11 +466,16 @@ fn dialog_questionnaire(open: Signal<bool>) -> Part<QuestionnaireProps> {
     })
 }
 
-fn dialog_item(name: &str, entries: &[(&str, &str)]) -> Part<QuestionnaireItemProps> {
-    questionnaire_item(name)
-        .child(questionnaire_progress())
-        .child(choices(entries))
-        .child(questionnaire_error())
+fn dialog_item<'s>(
+    form: QuestionnaireParts<'s>,
+    name: &str,
+    entries: &[(&str, &str)],
+) -> QuestionnaireNode<'s, QuestionnaireItemView> {
+    form.item(name).compose(|item, part| {
+        item.child(part.progress())
+            .child(choices(part, entries))
+            .child(part.error())
+    })
 }
 
 fn dialog_demo(open: Signal<bool>, step: Signal<String>) -> shadcn::ModalRoot<DialogProps> {
@@ -492,8 +502,9 @@ fn dialog_demo(open: Signal<bool>, step: Signal<String>) -> shadcn::ModalRoot<Di
         .to_owned()
     });
     dialog(title, |panel| {
-        panel.description(description).child(
+        panel.description(description).child(root.compose(|root, form| {
             root.child(dialog_item(
+                form,
                 "scope",
                 &[
                     ("component", "Component only"),
@@ -502,6 +513,7 @@ fn dialog_demo(open: Signal<bool>, step: Signal<String>) -> shadcn::ModalRoot<Di
                 ],
             ))
             .child(dialog_item(
+                form,
                 "tests",
                 &[
                     ("targeted", "Targeted tests"),
@@ -510,20 +522,20 @@ fn dialog_demo(open: Signal<bool>, step: Signal<String>) -> shadcn::ModalRoot<Di
                 ],
             ))
             .child(
-                gui::row(|row| {
-                    row.hug(outline("Cancel").on_click(move |_| open.set(false)));
-                    row.hug(actions("Send answer"));
-                })
+                form.row([
+                    form.content(outline("Cancel").on_click(move |_| open.set(false))),
+                    actions(form, "Send answer").erased(),
+                ])
                 .justify_content(Justify::End)
                 .gap(8.0),
-            ),
-        )
+            )
+        }))
     })
     .open(open)
     .trigger(outline("Open clarification"))
 }
 
-fn freeform() -> Part<QuestionnaireProps> {
+fn freeform() -> QuestionnaireRoot {
     questionnaire(vec![
         item("approach", &["incremental", "module", "rewrite"]).with_input(),
     ])
@@ -536,29 +548,31 @@ fn freeform() -> Part<QuestionnaireProps> {
     })
 }
 
-fn freeform_demo(root: Part<QuestionnaireProps>) -> Part<QuestionnaireProps> {
-    root.margin_x(Length::Auto)
-        .max_width(448.0)
-        .child(
-            questionnaire_item("approach")
-                .child(questionnaire_title("How should the agent approach this refactor?"))
-                .child(questionnaire_description(
-                    "Choose a strategy or write a more specific instruction.",
-                ))
-                .child(
-                    choices(&[
-                        ("incremental", "Make the smallest safe change"),
-                        ("module", "Refactor one module at a time"),
-                        ("rewrite", "Replace the implementation completely"),
-                    ])
-                    .child(questionnaire_input().placeholder("Describe another approach…")),
-                )
-                .child(questionnaire_error()),
-        )
-        .child(questionnaire_actions().child(questionnaire_submit("Use this approach")))
+fn freeform_demo(root: QuestionnaireRoot) -> QuestionnaireRoot {
+    root.compose(|root, form| {
+        root.margin_x(Length::Auto)
+            .max_width(448.0)
+            .child(form.item("approach").compose(|item, part| {
+                item.child(part.title("How should the agent approach this refactor?"))
+                    .child(part.description("Choose a strategy or write a more specific instruction."))
+                    .child(
+                        choices(
+                            part,
+                            &[
+                                ("incremental", "Make the smallest safe change"),
+                                ("module", "Refactor one module at a time"),
+                                ("rewrite", "Replace the implementation completely"),
+                            ],
+                        )
+                        .child(part.input().placeholder("Describe another approach…")),
+                    )
+                    .child(part.error())
+            }))
+            .child(form.actions(|row| row.submit("Use this approach")))
+    })
 }
 
-fn multiple() -> Part<QuestionnaireProps> {
+fn multiple() -> QuestionnaireRoot {
     questionnaire(vec![
         item("context", &["source", "tests", "docs", "history"]).multiple(),
     ])
@@ -568,24 +582,27 @@ fn multiple() -> Part<QuestionnaireProps> {
     })
 }
 
-fn multiple_demo(root: Part<QuestionnaireProps>) -> Part<QuestionnaireProps> {
-    root.margin_x(Length::Auto)
-        .max_width(448.0)
-        .child(simple_item(
-            "context",
-            "What context should the agent inspect?",
-            Some("Select every source that may affect the implementation."),
-            &[
-                ("source", "Relevant source files"),
-                ("tests", "Existing tests"),
-                ("docs", "Architecture documentation"),
-                ("history", "Recent commit history"),
-            ],
-        ))
-        .child(questionnaire_actions().child(questionnaire_submit("Share context")))
+fn multiple_demo(root: QuestionnaireRoot) -> QuestionnaireRoot {
+    root.compose(|root, form| {
+        root.margin_x(Length::Auto)
+            .max_width(448.0)
+            .child(simple_item(
+                form,
+                "context",
+                "What context should the agent inspect?",
+                Some("Select every source that may affect the implementation."),
+                &[
+                    ("source", "Relevant source files"),
+                    ("tests", "Existing tests"),
+                    ("docs", "Architecture documentation"),
+                    ("history", "Recent commit history"),
+                ],
+            ))
+            .child(form.actions(|row| row.submit("Share context")))
+    })
 }
 
-fn navigation_state() -> Part<QuestionnaireProps> {
+fn navigation_state() -> QuestionnaireRoot {
     questionnaire(vec![
         item("permission", &["files", "tests", "config"]),
         item("verification", &["tests", "types", "all"]),
@@ -603,44 +620,45 @@ fn navigation_state() -> Part<QuestionnaireProps> {
     })
 }
 
-fn navigation_state_demo(root: Part<QuestionnaireProps>) -> Part<QuestionnaireProps> {
+fn navigation_state_demo(root: QuestionnaireRoot) -> QuestionnaireRoot {
     let unanswered = |s: Option<QuestionnaireStatus>| s == Some(QuestionnaireStatus::Unanswered);
-    root.margin_x(Length::Auto)
-        .max_width(448.0)
-        .child(questionnaire_progress())
-        .child(simple_item(
-            "permission",
-            "What may the agent modify?",
-            Some("Next is intentionally disabled until an answer is selected."),
-            &[
-                ("files", "Project files"),
-                ("tests", "Project files and tests"),
-                ("config", "Files, tests, and configuration"),
-            ],
-        ))
-        .child(simple_item(
-            "verification",
-            "What must pass before completion?",
-            None,
-            &[
-                ("tests", "Tests"),
-                ("types", "Tests and types"),
-                ("all", "Tests, types, and visual QA"),
-            ],
-        ))
-        .child(
-            questionnaire_actions()
-                .child(questionnaire_previous("Previous"))
-                .child(
-                    questionnaire_next("Next")
-                        .variant(ButtonVariant::Secondary)
-                        .disabled_when(unanswered),
-                )
-                .child(questionnaire_submit("Save permissions").disabled_when(unanswered)),
-        )
+    root.compose(|root, form| {
+        root.margin_x(Length::Auto)
+            .max_width(448.0)
+            .child(form.progress())
+            .child(simple_item(
+                form,
+                "permission",
+                "What may the agent modify?",
+                Some("Next is intentionally disabled until an answer is selected."),
+                &[
+                    ("files", "Project files"),
+                    ("tests", "Project files and tests"),
+                    ("config", "Files, tests, and configuration"),
+                ],
+            ))
+            .child(simple_item(
+                form,
+                "verification",
+                "What must pass before completion?",
+                None,
+                &[
+                    ("tests", "Tests"),
+                    ("types", "Tests and types"),
+                    ("all", "Tests, types, and visual QA"),
+                ],
+            ))
+            .child(form.actions(|row| {
+                row.previous("Previous")
+                    .next_with("Next", |b| {
+                        b.variant(ButtonVariant::Secondary).disabled_when(unanswered)
+                    })
+                    .submit_with("Save permissions", |b| b.disabled_when(unanswered))
+            }))
+    })
 }
 
-fn progress() -> Part<QuestionnaireProps> {
+fn progress() -> QuestionnaireRoot {
     questionnaire(vec![
         item("scope", &["small", "medium", "large"]),
         item("strategy", &["single", "logical", "squash"]),
@@ -662,7 +680,7 @@ fn progress() -> Part<QuestionnaireProps> {
     })
 }
 
-fn progress_demo(root: Part<QuestionnaireProps>) -> Part<QuestionnaireProps> {
+fn progress_demo(root: QuestionnaireRoot) -> QuestionnaireRoot {
     let progress = |p: QuestionnaireProgressState| {
         let t = theme();
         let bar = div()
@@ -681,53 +699,59 @@ fn progress_demo(root: Part<QuestionnaireProps>) -> Part<QuestionnaireProps> {
             .child(text(format!("Checkpoint {} of {}", p.current, p.total)))
             .into_element()
     };
-    root.margin_x(Length::Auto)
-        .max_width(448.0)
-        .child(questionnaire_progress_with(progress).width(pct(100.0)))
-        .child(simple_item(
-            "scope",
-            "How large is the change?",
-            None,
-            &[
-                ("small", "Small patch"),
-                ("medium", "Feature-sized change"),
-                ("large", "Cross-package change"),
-            ],
-        ))
-        .child(simple_item(
-            "strategy",
-            "How should commits be organized?",
-            None,
-            &[
-                ("single", "Single commit"),
-                ("logical", "Logical commits"),
-                ("squash", "Squash before review"),
-            ],
-        ))
-        .child(simple_item(
-            "tests",
-            "Which tests should run?",
-            None,
-            &[
-                ("targeted", "Targeted tests"),
-                ("package", "Package suite"),
-                ("workspace", "Full workspace"),
-            ],
-        ))
-        .child(simple_item(
-            "delivery",
-            "How should the work be delivered?",
-            None,
-            &[
-                ("patch", "Patch only"),
-                ("commit", "Committed locally"),
-                ("branch", "Push a review branch"),
-            ],
-        ))
-        .child(actions("Finish plan"))
+    root.compose(|root, form| {
+        root.margin_x(Length::Auto)
+            .max_width(448.0)
+            .child(form.progress_with(progress).width(pct(100.0)))
+            .child(simple_item(
+                form,
+                "scope",
+                "How large is the change?",
+                None,
+                &[
+                    ("small", "Small patch"),
+                    ("medium", "Feature-sized change"),
+                    ("large", "Cross-package change"),
+                ],
+            ))
+            .child(simple_item(
+                form,
+                "strategy",
+                "How should commits be organized?",
+                None,
+                &[
+                    ("single", "Single commit"),
+                    ("logical", "Logical commits"),
+                    ("squash", "Squash before review"),
+                ],
+            ))
+            .child(simple_item(
+                form,
+                "tests",
+                "Which tests should run?",
+                None,
+                &[
+                    ("targeted", "Targeted tests"),
+                    ("package", "Package suite"),
+                    ("workspace", "Full workspace"),
+                ],
+            ))
+            .child(simple_item(
+                form,
+                "delivery",
+                "How should the work be delivered?",
+                None,
+                &[
+                    ("patch", "Patch only"),
+                    ("commit", "Committed locally"),
+                    ("branch", "Push a review branch"),
+                ],
+            ))
+            .child(actions(form, "Finish plan"))
+    })
 }
 
-fn resume() -> Part<QuestionnaireProps> {
+fn resume() -> QuestionnaireRoot {
     questionnaire(vec![
         item("change", &["incremental", "cutover"]).checked(&["incremental"]),
         item("verification", &["tests", "typecheck", "manual"])
@@ -749,48 +773,49 @@ fn resume() -> Part<QuestionnaireProps> {
     })
 }
 
-fn resume_demo(root: Part<QuestionnaireProps>) -> Part<QuestionnaireProps> {
+fn resume_demo(root: QuestionnaireRoot) -> QuestionnaireRoot {
     root.on_reset(move |_: Questionnaire| {
         shadcn::toast("Saved answers restored");
     })
-    .margin_x(Length::Auto)
-    .max_width(448.0)
-    .child(questionnaire_progress())
-    .child(simple_item(
-        "change",
-        "What kind of migration is this?",
-        Some("This answer was saved during the previous session."),
-        &[("incremental", "Incremental migration"), ("cutover", "Single cutover")],
-    ))
-    .child(simple_item(
-        "verification",
-        "How should the migration be verified?",
-        Some("These checks were selected during the previous session."),
-        &[
-            ("tests", "Run migration tests"),
-            ("typecheck", "Run the typecheck"),
-            ("manual", "Perform a manual smoke test"),
-        ],
-    ))
-    .child(
-        questionnaire_item("notes")
-            .child(questionnaire_title("Anything else the agent should remember?"))
-            .child(questionnaire_description("This note was saved with the draft."))
-            .child(questionnaire_input()),
-    )
-    .child(
-        questionnaire_actions()
-            // `type="reset"`: no column of its own, so the grid puts it in the free middle one.
-            .child(questionnaire_reset(
-                button(ButtonVariant::Outline, ButtonSize::Default).child("Reset changes"),
+    .compose(|root, form| {
+        root.margin_x(Length::Auto)
+            .max_width(448.0)
+            .child(form.progress())
+            .child(simple_item(
+                form,
+                "change",
+                "What kind of migration is this?",
+                Some("This answer was saved during the previous session."),
+                &[("incremental", "Incremental migration"), ("cutover", "Single cutover")],
             ))
-            .child(questionnaire_previous("Previous"))
-            .child(questionnaire_next("Next"))
-            .child(questionnaire_submit("Update draft")),
-    )
+            .child(simple_item(
+                form,
+                "verification",
+                "How should the migration be verified?",
+                Some("These checks were selected during the previous session."),
+                &[
+                    ("tests", "Run migration tests"),
+                    ("typecheck", "Run the typecheck"),
+                    ("manual", "Perform a manual smoke test"),
+                ],
+            ))
+            .child(form.item("notes").compose(|item, part| {
+                item.child(part.title("Anything else the agent should remember?"))
+                    .child(part.description("This note was saved with the draft."))
+                    .child(part.input())
+            }))
+            .child(form.actions(|row| {
+                row
+                    // `type="reset"`: no column of its own, so the grid puts it in the free middle one.
+                    .reset(button(ButtonVariant::Outline, ButtonSize::Default).child("Reset changes"))
+                    .previous("Previous")
+                    .next("Next")
+                    .submit("Update draft")
+            }))
+    })
 }
 
-fn shortcuts() -> Part<QuestionnaireProps> {
+fn shortcuts() -> QuestionnaireRoot {
     questionnaire(vec![item("action", &["inspect", "tests", "patch"])])
         .shortcuts(Some(QuestionnaireShortcuts::Letters))
         .on_submit(move |(_, a): (Questionnaire, Vec<QuestionnaireAnswer>)| {
@@ -801,9 +826,9 @@ fn shortcuts() -> Part<QuestionnaireProps> {
         })
 }
 
-fn shortcuts_demo(root: Part<QuestionnaireProps>, mode: &Signal<String>, focus: FocusHandle) -> Div {
+fn shortcuts_demo(root: QuestionnaireRoot, mode: &Signal<String>, focus: FocusHandle) -> Div {
     let mode2 = *mode;
-    let shortcuts = match mode.get().as_str() {
+    let shortcuts = move || match mode2.get().as_str() {
         "letters" => Some(QuestionnaireShortcuts::Letters),
         "numbers" => Some(QuestionnaireShortcuts::Numbers),
         _ => None,
@@ -814,12 +839,8 @@ fn shortcuts_demo(root: Part<QuestionnaireProps>, mode: &Signal<String>, focus: 
         native_select_option("letters", "Letters"),
         native_select_option("numbers", "Numbers"),
     ])
-    .value(mode.get())
-    .on_change(move |v| mode2.set(v))
-    .focus(focus)
-    // The demo's `class` lands on the `<select>`, not its wrapper: the
-    // wrapper keeps no width and the box hangs off its left edge, as in Vue.
-    .class(|field, chevron| (field.position(Position::Absolute).right(0.0).top(0.0), chevron));
+    .model(*mode)
+    .focus(focus);
     div()
         .position(Position::Relative)
         .margin_x(Length::Auto)
@@ -827,11 +848,10 @@ fn shortcuts_demo(root: Part<QuestionnaireProps>, mode: &Signal<String>, focus: 
         .flex_direction(FlexDirection::Column)
         .width(pct(100.0))
         .max_width(448.0)
-        // The wrapper's `w-fit`: with the select out of flow it has no width.
-        .child(div().align_self(Align::Start).child(select))
-        .child(
+        .child(root.compose(|root, form| {
             root.margin_top(Length::Auto)
                 .child(simple_item(
+                    form,
                     "action",
                     "What should the agent do next?",
                     Some("Use the displayed shortcut or navigate with the keyboard."),
@@ -841,11 +861,12 @@ fn shortcuts_demo(root: Part<QuestionnaireProps>, mode: &Signal<String>, focus: 
                         ("patch", "Prepare the patch"),
                     ],
                 ))
-                .child(questionnaire_actions().child(questionnaire_submit("Confirm action"))),
-        )
+                .child(form.actions(|row| row.submit("Confirm action")))
+        }))
+        .child(div().position(Position::Absolute).top(0.0).right(0.0).child(select))
 }
 
-fn skip() -> Part<QuestionnaireProps> {
+fn skip() -> QuestionnaireRoot {
     questionnaire(vec![
         item("task", &["feature", "fix", "refactor"]),
         QuestionnaireItem::new("constraints", &["no-dependencies", "no-migrations", "preserve-api"]).with_input(),
@@ -869,54 +890,57 @@ fn skip() -> Part<QuestionnaireProps> {
     })
 }
 
-fn skip_demo(root: Part<QuestionnaireProps>) -> Part<QuestionnaireProps> {
-    root.margin_x(Length::Auto)
-        .max_width(448.0)
-        .child(questionnaire_progress())
-        .child(simple_item(
-            "task",
-            "What kind of change is this?",
-            Some("Choose the category that best describes the work."),
-            &[("feature", "New feature"), ("fix", "Bug fix"), ("refactor", "Refactor")],
-        ))
-        .child(
-            questionnaire_item("constraints")
-                .child(questionnaire_title("Are there any implementation constraints?"))
-                .child(questionnaire_description(
-                    "Answer if needed, or intentionally skip this question.",
-                ))
-                .child(
-                    choices(&[
-                        ("no-dependencies", "Do not add dependencies"),
-                        ("no-migrations", "Do not change the database"),
-                        ("preserve-api", "Preserve the public API"),
-                    ])
-                    .child(questionnaire_input().placeholder("Describe another constraint…")),
-                ),
-        )
-        .child(simple_item(
-            "review",
-            "How should the work be reviewed?",
-            Some("Choose the checks the agent should complete before handoff."),
-            &[
-                ("tests", "Run the test suite"),
-                ("diff", "Review the final diff"),
-                ("both", "Tests and diff review"),
-            ],
-        ))
-        .child(
-            questionnaire_actions()
-                .child(questionnaire_previous("Previous"))
-                .child(questionnaire_skip("Skip"))
-                .child(questionnaire_next("Next"))
-                .child(questionnaire_submit("Submit brief")),
-        )
+fn skip_demo(root: QuestionnaireRoot) -> QuestionnaireRoot {
+    root.compose(|root, form| {
+        root.margin_x(Length::Auto)
+            .max_width(448.0)
+            .child(form.progress())
+            .child(simple_item(
+                form,
+                "task",
+                "What kind of change is this?",
+                Some("Choose the category that best describes the work."),
+                &[("feature", "New feature"), ("fix", "Bug fix"), ("refactor", "Refactor")],
+            ))
+            .child(form.item("constraints").compose(|item, part| {
+                item.child(part.title("Are there any implementation constraints?"))
+                    .child(part.description("Answer if needed, or intentionally skip this question."))
+                    .child(
+                        choices(
+                            part,
+                            &[
+                                ("no-dependencies", "Do not add dependencies"),
+                                ("no-migrations", "Do not change the database"),
+                                ("preserve-api", "Preserve the public API"),
+                            ],
+                        )
+                        .child(part.input().placeholder("Describe another constraint…")),
+                    )
+            }))
+            .child(simple_item(
+                form,
+                "review",
+                "How should the work be reviewed?",
+                Some("Choose the checks the agent should complete before handoff."),
+                &[
+                    ("tests", "Run the test suite"),
+                    ("diff", "Review the final diff"),
+                    ("both", "Tests and diff review"),
+                ],
+            ))
+            .child(form.actions(|row| {
+                row.previous("Previous")
+                    .skip("Skip")
+                    .next("Next")
+                    .submit("Submit brief")
+            }))
+    })
 }
 
 /// The message zod's `superRefine` adds to `detail`.
 const PUBLIC_NEEDS_DETAIL: &str = "Public answers need enough context. Choose a complete answer.";
 
-fn validation(error: &Signal<Option<String>>) -> Part<QuestionnaireProps> {
+fn validation(error: &Signal<Option<String>>) -> QuestionnaireRoot {
     let (error, cleared) = (*error, *error);
     questionnaire(vec![
         item("detail", &["summary", "complete"]),
@@ -947,64 +971,69 @@ fn validation(error: &Signal<Option<String>>) -> Part<QuestionnaireProps> {
 
 /// An item as a card's header and content, its title and description the
 /// questionnaire's own (not `as-child`), its progress `{current} / {total}`.
-fn validation_item<'s>(
-    section: shadcn::CardSection<'s>,
+fn validation_item<'s, 'c>(
+    form: QuestionnaireParts<'s>,
+    section: shadcn::QuestionnaireCardSection<'s, 'c>,
     name: &str,
     title: &str,
     description: &str,
     entries: &[(&str, &str)],
-    error: Option<String>,
-) -> shadcn::FilledCardSection<'s> {
-    section.fill_part(questionnaire_item(name), |card| {
+    error: Option<Signal<Option<String>>>,
+) -> shadcn::FilledCardSection<'c> {
+    form.item(name).card_section(section, |card, part| {
         card.header(|header| {
             header
-                .child(questionnaire_title(title.to_owned()).grid_column_start(1))
+                .child(part.title(title.to_owned()).grid_column_start(1))
                 // Not the item's legend here, so it keeps its place under the title.
                 .child(
-                    questionnaire_description(description.to_owned())
+                    part.description(description.to_owned())
                         .margin_top(0.0)
                         .grid_column_start(1),
                 )
                 .action(|action| {
                     action.child(
-                        questionnaire_progress_with(|p| text(format!("{} / {}", p.current, p.total)).into_element())
+                        part.progress_with(|p| text(format!("{} / {}", p.current, p.total)).into_element())
                             .min_width(0.0),
                     )
                 })
         })
         .content(|content| {
             content
-                .child(choices(entries))
-                .child(questionnaire_error_with(error.unwrap_or_default()))
+                .child(choices(part, entries))
+                .child(part.error_with(move || error.and_then(|s| s.get()).unwrap_or_default()))
         })
     })
 }
 
-fn validation_demo(root: Part<QuestionnaireProps>, error: &Signal<Option<String>>) -> Part<QuestionnaireProps> {
-    root.margin_x(Length::Auto).max_width(448.0).child(shadcn::card(|card| {
-        card.width(pct(100.0))
-            .section(|section| {
-                validation_item(
-                    section,
-                    "detail",
-                    "How much detail should the answer include?",
-                    "Choose the response depth.",
-                    &[("summary", "Concise summary"), ("complete", "Complete answer")],
-                    error.get(),
-                )
-            })
-            .section(|section| {
-                validation_item(
-                    section,
-                    "audience",
-                    "Who will read the answer?",
-                    "Public answers require complete context.",
-                    &[("team", "My team"), ("public", "Public audience")],
-                    None,
-                )
-            })
-            .footer(|footer| footer.child(actions("Validate answers")))
-    }))
+fn validation_demo(root: QuestionnaireRoot, error: &Signal<Option<String>>) -> QuestionnaireRoot {
+    root.compose(|root, form| {
+        root.margin_x(Length::Auto).max_width(448.0).child(form.card(|card| {
+            card.width(pct(100.0))
+                .section(|section| {
+                    validation_item(
+                        form,
+                        section,
+                        "detail",
+                        "How much detail should the answer include?",
+                        "Choose the response depth.",
+                        &[("summary", "Concise summary"), ("complete", "Complete answer")],
+                        Some(*error),
+                    )
+                })
+                .section(|section| {
+                    validation_item(
+                        form,
+                        section,
+                        "audience",
+                        "Who will read the answer?",
+                        "Public answers require complete context.",
+                        &[("team", "My team"), ("public", "Public audience")],
+                        None,
+                    )
+                })
+                .footer(|footer| footer.child(actions(form, "Validate answers")))
+        }))
+    })
 }
 
 pub fn render() -> Render {

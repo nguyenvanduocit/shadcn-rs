@@ -4,8 +4,7 @@
 use gui::prelude::*;
 use gui::{Div, Icon, Modifiers, NamedKey, ScenarioError, SideAlign, Signal, TextField, div, icon, text, text_bound};
 use shadcn::{
-    AttachmentProps, AttachmentSize, AttachmentSlots, ButtonVariant, InputGroupAlign, InputGroupButtonSize, attachment,
-    attachment_action, attachment_actions, attachment_content, attachment_media, attachment_title, dropdown_menu,
+    AttachmentProps, AttachmentSize, ButtonVariant, InputGroupAlign, InputGroupButtonSize, attachment, dropdown_menu,
     dropdown_menu_content, dropdown_menu_group, dropdown_menu_label, dropdown_menu_radio_group,
     dropdown_menu_radio_item, dropdown_menu_separator, dropdown_menu_trigger, input_group, input_group_addon,
     input_group_button, input_group_textarea, theme,
@@ -117,39 +116,53 @@ impl Composer {
             .child(content)
     }
 
-    /// The files picked, above the textarea; `None` while there are none.
-    fn attachments(&self) -> Option<shadcn::InputGroupAddon> {
-        let files = self.files.get();
-        if files.is_empty() {
-            return None;
-        }
-        let p = AttachmentProps {
+    /// Keep the file row and the editor mounted while attachments change.
+    fn attachments(&self) -> shadcn::InputGroupAddon {
+        let files = self.files;
+        let props = AttachmentProps {
             size: AttachmentSize::Sm,
             ..AttachmentProps::default()
         };
-        let row = input_group_addon(InputGroupAlign::BlockStart).flex_wrap(true);
-        Some(files.into_iter().enumerate().fold(row, |row, (i, name)| {
-            let files = self.files;
-            row.child(
-                attachment(p, AttachmentSlots::default())
-                    .child(attachment_media(p, shadcn::AttachmentMediaVariant::Icon).child(icon(Icon::FileText)))
-                    .child(attachment_content(p).child(attachment_title(name)))
-                    .child(
-                        attachment_actions(p).child(attachment_action(Icon::X).on_click(move |_| {
-                            files.update(|f| {
-                                if i < f.len() {
-                                    f.remove(i);
-                                }
-                            });
-                        })),
-                    ),
-            )
-        }))
+        input_group_addon(InputGroupAlign::BlockStart)
+            .flex_wrap(true)
+            .display(move || {
+                if files.with(Vec::is_empty) {
+                    Display::None
+                } else {
+                    Display::Flex
+                }
+            })
+            .child(gui::component::each(
+                move || files.with(|names| names.iter().cloned().enumerate().collect()),
+                |file| file.clone(),
+                move |row| {
+                    let (index, name) = row.key();
+                    attachment(props)
+                        .media(shadcn::AttachmentMediaVariant::Icon, icon(Icon::FileText))
+                        .content(name.clone(), None)
+                        .actions(|a| {
+                            a.action_with(Icon::X, |button| {
+                                button.on_click(move |_| {
+                                    files.update(|names| {
+                                        if names.get(index) == Some(&name) {
+                                            names.remove(index);
+                                        }
+                                    });
+                                })
+                            })
+                        })
+                        .build()
+                },
+            ))
     }
 
-    /// The composer; with `files`, the row of picked files above it.
-    fn view(&self, files: bool) -> Div {
-        let can_send = !self.draft.text().trim().is_empty();
+    fn view(&self, with_files: bool) -> gui::Element {
+        let composer = self.clone();
+        gui::component::once::component(move || composer.form(with_files)).into_element()
+    }
+
+    fn form(&self, with_files: bool) -> Div {
+        let draft = self.draft;
         let send = self.clone();
         let group = input_group(
             input_group_textarea(&self.draft)
@@ -160,9 +173,10 @@ impl Composer {
                     move |()| send.submit()
                 }),
         );
-        let group = match self.attachments().filter(|_| files) {
-            Some(row) => group.addon(row),
-            None => group,
+        let group = if with_files {
+            group.addon(self.attachments())
+        } else {
+            group
         };
         // `gui` opens no file dialog, so the attach button picks nothing.
         let group = group.addon(
@@ -177,7 +191,7 @@ impl Composer {
                 .button(
                     input_group_button(ButtonVariant::Default, InputGroupButtonSize::IconSm)
                         .radius(9999.0)
-                        .disabled(!can_send)
+                        .disabled(move || draft.text().trim().is_empty())
                         .child(icon(Icon::ArrowUp))
                         .on_click(move |_| send.submit()),
                 ),
@@ -246,6 +260,36 @@ mod tests {
         assert!(s.locate(menu_only).is_err(), "menu closed after selection");
         assert!(s.locate(choice).is_ok(), "closed trigger shows {choice}");
         assert!(s.locate(initial).is_err(), "closed trigger replaced {initial}");
+        Ok(())
+    }
+
+    #[test]
+    fn changing_attachments_keeps_the_draft_editor_mounted() -> Result<(), ScenarioError> {
+        let composer = Composer::new();
+        let (draft, files) = (composer.draft, composer.files);
+        let mut scene = gui::Scenario::measuring(move || composer.view(true), 800, 600, 1.0)?;
+        scene.settle()?;
+        let editor = |scene: &gui::Scenario| {
+            scene
+                .last()
+                .nodes
+                .iter()
+                .find(|n| n.name == Some("input-group-control"))
+                .map(|n| n.id)
+        };
+        let original = editor(&scene).expect("draft editor");
+        scene.act("attach", || {
+            draft.set_text("Review the notes");
+            files.set(vec!["notes.md".to_owned()]);
+        });
+        scene.settle()?;
+        assert!(scene.locate("notes.md").is_ok());
+        assert_eq!(editor(&scene), Some(original));
+        scene.act("remove attachment", || files.set(Vec::new()));
+        scene.settle()?;
+        assert!(scene.locate("notes.md").is_err());
+        assert_eq!(draft.text(), "Review the notes");
+        assert_eq!(editor(&scene), Some(original));
         Ok(())
     }
 

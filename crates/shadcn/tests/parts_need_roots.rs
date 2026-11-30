@@ -11,13 +11,7 @@
 use gui::prelude::*;
 use gui::{Element, Scenario, div};
 use primitives::context::{MissingRoot, take_missing_roots};
-use shadcn::{
-    MessageScrollerDirection, QuestionnaireItem, command_input, command_list, message_scroller_button,
-    message_scroller_viewport, questionnaire, questionnaire_choice, questionnaire_error, questionnaire_error_with,
-    questionnaire_input, questionnaire_item, questionnaire_next, questionnaire_previous, questionnaire_progress,
-    questionnaire_reset, questionnaire_skip, questionnaire_submit, trace_collapsible_content,
-    trace_collapsible_trigger,
-};
+use shadcn::{command_input, command_list};
 
 /// What `make` reported when mounted: drained before, so only this mount's.
 fn reports(make: impl Fn() -> Element + 'static) -> Vec<MissingRoot> {
@@ -51,51 +45,17 @@ needs_root! {
 
 
 
-    a_questionnaire_error_with_alone_reports_its_own_name: [("questionnaire_error_with", "questionnaire"), ("questionnaire_error_with", "questionnaire_item")] => questionnaire_error_with("x");
 
     a_command_input_outside_a_command_reports_it: [("command_input", "command")] => command_input("");
     a_command_list_outside_a_command_reports_it: [("command_list", "command")] => command_list(Vec::<shadcn::CommandSection>::new(), |_, d| d);
 
-    a_trace_trigger_outside_a_collapsible_reports_it: [("trace_collapsible_trigger", "collapsible")] => trace_collapsible_trigger(false, div());
-    a_trace_content_outside_a_collapsible_reports_it: [("trace_collapsible_content", "collapsible")] => trace_collapsible_content();
-
-    a_message_scroller_viewport_outside_a_provider_reports_it: [("message_scroller_viewport", "message_scroller_provider")] => message_scroller_viewport(Vec::<u32>::new(), |_| ("", false), |_, _| div());
-    a_message_scroller_button_outside_a_provider_reports_it: [("message_scroller_button", "message_scroller_provider")] => message_scroller_button(MessageScrollerDirection::End);
-
-
-    a_questionnaire_progress_outside_a_questionnaire_reports_it: [("questionnaire_progress", "questionnaire")] => questionnaire_progress();
-    a_questionnaire_item_outside_a_questionnaire_reports_it: [("questionnaire_item", "questionnaire")] => questionnaire_item("a");
-    a_questionnaire_choice_alone_reports_both_roots: [("questionnaire_choice", "questionnaire"), ("questionnaire_choice", "questionnaire_item")] => questionnaire_choice("a", div(), None);
-    a_questionnaire_input_alone_reports_both_roots: [("questionnaire_input", "questionnaire"), ("questionnaire_input", "questionnaire_item")] => questionnaire_input();
-    a_questionnaire_error_alone_reports_both_roots: [("questionnaire_error", "questionnaire"), ("questionnaire_error", "questionnaire_item")] => questionnaire_error();
-    a_questionnaire_previous_outside_a_questionnaire_reports_it: [("questionnaire_previous", "questionnaire")] => questionnaire_previous("a");
-    a_questionnaire_skip_outside_a_questionnaire_reports_it: [("questionnaire_skip", "questionnaire")] => questionnaire_skip("a");
-    a_questionnaire_next_outside_a_questionnaire_reports_it: [("questionnaire_next", "questionnaire")] => questionnaire_next("a");
-    a_questionnaire_submit_outside_a_questionnaire_reports_it: [("questionnaire_submit", "questionnaire")] => questionnaire_submit("a");
-    a_questionnaire_reset_outside_a_questionnaire_reports_it: [("questionnaire_reset", "questionnaire")] => questionnaire_reset(div());
 
 
 
 
-}
 
-#[test]
-fn questionnaire_parts_in_a_questionnaire_without_an_item_report_the_item() {
-    let got = reports(|| {
-        questionnaire(vec![QuestionnaireItem::new("q", &["a"])])
-            .child(questionnaire_choice("a", div(), None))
-            .child(questionnaire_input())
-            .child(questionnaire_error())
-            .into_element()
-    });
-    assert_eq!(
-        pairs(&got),
-        vec![
-            ("questionnaire_choice", "questionnaire_item"),
-            ("questionnaire_input", "questionnaire_item"),
-            ("questionnaire_error", "questionnaire_item"),
-        ]
-    );
+
+
 }
 
 /// Two different orphans on one thread are two reports (one per part), and

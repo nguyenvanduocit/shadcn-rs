@@ -3,16 +3,13 @@
 
 use gui::prelude::*;
 use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon, text};
-use shadcn::{
-    TraceStatus, spinner, trace, trace_collapsible, trace_collapsible_content, trace_collapsible_trigger,
-    trace_description, trace_icon, trace_line, trace_title,
-};
+use shadcn::{TraceStatus, spinner, trace, trace_collapsible, trace_description, trace_icon, trace_line, trace_title};
 
 use super::thread::{Follow, Script, after, assistant_turn, replay, said, stream, thread, user_turn, wait};
 use crate::{Render, Shot, demo, page};
 
 /// How far a step of a plan or a to-do has come.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Progress {
     Done,
     Running,
@@ -39,11 +36,11 @@ impl Progress {
 }
 
 /// A collapsible row: `line` and, while `open`, `content`.
-fn fold(open: &Signal<bool>, line: Div, content: impl FnOnce(Div) -> Div) -> Element {
+fn fold(open: &Signal<bool>, line: impl IntoElement, content: impl FnOnce(Div) -> Div) -> Element {
     trace_collapsible()
         .model(Model::bind(*open))
-        .child(trace_collapsible_trigger(false, line))
-        .child(trace_collapsible_content().map_root(content))
+        .trigger(false, line)
+        .content(content)
         .into_element()
 }
 
@@ -101,19 +98,30 @@ impl Plan {
     }
 
     fn view(&self) -> Div {
-        let streaming = self.script.busy();
-        let body = self.done.get().map(|done| {
-            let status = (streaming && done < PLAN_STEPS.len()).then_some(TraceStatus::Running);
-            let head = line(status, icon(Icon::Route), "Plan: migrate to Base UI")
-                .child(trace_description(format!("{done} of {} done", PLAN_STEPS.len())));
+        let done = self.done;
+        let body = done.get().map(|_| {
+            let script = self.script.clone();
+            let head = gui::component::dynamic_view(
+                move || (done.get().unwrap_or_default(), script.busy()),
+                |&(n, live)| {
+                    let status = (live && n < PLAN_STEPS.len()).then_some(TraceStatus::Running);
+                    line(status, icon(Icon::Route), "Plan: migrate to Base UI")
+                        .child(trace_description(format!("{n} of {} done", PLAN_STEPS.len())))
+                },
+            );
             let rows = PLAN_STEPS.iter().enumerate().map(|(i, title)| {
-                let p = Progress::of(i, done);
-                let status = match p {
-                    Progress::Pending => Some(TraceStatus::Pending),
-                    Progress::Running if streaming => Some(TraceStatus::Running),
-                    _ => None,
-                };
-                line(status, icon(p.glyph()), title)
+                let script = self.script.clone();
+                gui::component::dynamic_view(
+                    move || (Progress::of(i, done.get().unwrap_or_default()), script.busy()),
+                    move |&(p, live)| {
+                        let status = match p {
+                            Progress::Pending => Some(TraceStatus::Pending),
+                            Progress::Running if live => Some(TraceStatus::Running),
+                            _ => None,
+                        };
+                        line(status, icon(p.glyph()), title)
+                    },
+                )
             });
             trace()
                 .child(fold(&self.open, head, |c| c.child(trace().children(rows))))
@@ -206,37 +214,60 @@ impl Queue {
     }
 
     fn view(&self) -> Div {
-        let busy = self.script.busy();
         let answer = self.answer.get();
-        let body = self.done.get().map(|done| {
-            let todos: Vec<(&str, Progress)> = TODOS
-                .iter()
-                .enumerate()
-                .map(|(i, t)| (*t, Progress::of(i, done)))
-                .collect();
-            let pending: Vec<_> = todos.iter().filter(|(_, p)| *p != Progress::Done).copied().collect();
-            let completed: Vec<_> = todos.iter().filter(|(_, p)| *p == Progress::Done).copied().collect();
-            let sections = [
-                (Icon::ListTodo, format!("{} to do", pending.len()), pending),
-                (Icon::ListChecks, format!("{} completed", completed.len()), completed),
-            ];
-            trace()
-                .children(
-                    sections
-                        .into_iter()
-                        .zip(&self.open)
-                        .filter(|((_, _, l), _)| !l.is_empty())
-                        .map(|((glyph, title, list), open)| {
-                            let rows = list.into_iter().map(|(todo, p)| {
-                                let status = (busy && p == Progress::Running).then_some(TraceStatus::Running);
-                                line(status, icon(p.glyph()), todo)
-                            });
-                            fold(open, line(None, icon(glyph), &title), |c| {
-                                c.child(trace().children(rows))
+        let done = self.done;
+        let body = done.get().map(|_| {
+            let sections = [(false, Icon::ListTodo), (true, Icon::ListChecks)]
+                .into_iter()
+                .zip(self.open)
+                .map(|((complete, glyph), open)| {
+                    let list = move || {
+                        TODOS
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, &todo)| {
+                                let p = Progress::of(i, done.get().unwrap_or_default());
+                                ((p == Progress::Done) == complete).then_some((todo, p))
                             })
-                        }),
-                )
-                .into_element()
+                            .collect::<Vec<_>>()
+                    };
+                    let script = self.script.clone();
+                    gui::component::show(
+                        move || !list().is_empty(),
+                        move || {
+                            let head = gui::component::dynamic_view(
+                                move || list().len(),
+                                move |n| {
+                                    line(
+                                        None,
+                                        icon(glyph),
+                                        &format!("{n} {}", if complete { "completed" } else { "to do" }),
+                                    )
+                                },
+                            );
+                            let script = script.clone();
+                            let rows = gui::component::each(
+                                list,
+                                |(todo, _)| *todo,
+                                move |row| {
+                                    let script = script.clone();
+                                    gui::component::dynamic_view(
+                                        move || (row.with_item(|(_, p)| *p), script.busy()),
+                                        move |&(p, busy)| {
+                                            line(
+                                                (busy && p == Progress::Running).then_some(TraceStatus::Running),
+                                                icon(p.glyph()),
+                                                row.key(),
+                                            )
+                                        },
+                                    )
+                                },
+                            );
+                            fold(&open, head, |c| c.child(trace().child(rows)))
+                        },
+                    )
+                });
+            trace().children(sections).into_element()
         });
         let replied = body.is_some() || !answer.is_empty();
         let me = self.clone();
@@ -383,55 +414,67 @@ impl Tasks {
     }
 
     fn view(&self) -> Div {
-        let busy = self.script.busy();
         let answer = self.answer.get();
-        let rows: Vec<Element> = TASKS
+        let rows: Vec<_> = TASKS
             .iter()
-            .zip(&self.done)
+            .zip(self.done)
             .zip(&self.open)
             .filter_map(|((task, done), open)| {
-                let done = done.get()?;
-                let finished = done >= task.steps.len();
-                let title = task.title.get(usize::from(finished)).copied().unwrap_or_default();
-                let steps: Vec<(&str, Option<TraceStatus>)> = task
-                    .steps
-                    .iter()
-                    .take(done.saturating_add(1))
-                    .enumerate()
-                    .map(|(i, [running, ended])| {
-                        if i < done {
-                            (*ended, None)
-                        } else {
-                            (
-                                *running,
-                                Some(if busy { TraceStatus::Running } else { TraceStatus::Error }),
+                done.get()?;
+                let script = self.script.clone();
+                let status = move || {
+                    if done.get().is_some_and(|n| n >= task.steps.len()) {
+                        None
+                    } else if script.busy() {
+                        Some(TraceStatus::Running)
+                    } else {
+                        Some(TraceStatus::Error)
+                    }
+                };
+                let failed = status.clone();
+                let head = gui::component::dynamic_view(status, move |&status| {
+                    let mark = match status {
+                        Some(TraceStatus::Running) => spinner().into_element(),
+                        Some(TraceStatus::Error) => icon(Icon::CircleAlert).into_element(),
+                        _ => icon(Icon::CircleCheck).into_element(),
+                    };
+                    let [running, ended] = task.title;
+                    trace_line(status)
+                        .child(trace_icon(mark))
+                        .child(trace_title(if status.is_none() { ended } else { running }))
+                });
+                let steps = task.steps.iter().enumerate().map(|(i, &[running, ended])| {
+                    let script = self.script.clone();
+                    gui::component::show(
+                        move || done.get().is_some_and(|n| i <= n),
+                        move || {
+                            let script = script.clone();
+                            gui::component::dynamic_view(
+                                move || {
+                                    if done.get().is_some_and(|n| i < n) {
+                                        None
+                                    } else if script.busy() {
+                                        Some(TraceStatus::Running)
+                                    } else {
+                                        Some(TraceStatus::Error)
+                                    }
+                                },
+                                move |&status| {
+                                    trace_line(status).child(trace_title(if status.is_none() {
+                                        ended
+                                    } else {
+                                        running
+                                    }))
+                                },
                             )
-                        }
-                    })
-                    .collect();
-                let status = if steps.iter().any(|(_, s)| *s == Some(TraceStatus::Error)) {
-                    Some(TraceStatus::Error)
-                } else if steps.iter().any(|(_, s)| *s == Some(TraceStatus::Running)) {
-                    Some(TraceStatus::Running)
-                } else {
-                    None
-                };
-                let mark: Element = match status {
-                    Some(TraceStatus::Running) => spinner().into_element(),
-                    Some(TraceStatus::Error) => icon(Icon::CircleAlert).into_element(),
-                    _ => icon(Icon::CircleCheck).into_element(),
-                };
-                let head = trace_line(status).child(trace_icon(mark)).child(trace_title(title));
-                let failed = status == Some(TraceStatus::Error);
+                        },
+                    )
+                });
                 Some(
                     trace_collapsible()
                         .model(Model::bind(open.open))
-                        .child(trace_collapsible_trigger(failed, head))
-                        .child(trace_collapsible_content().map_root(|c| {
-                            c.child(
-                                trace().children(steps.into_iter().map(|(t, s)| trace_line(s).child(trace_title(t)))),
-                            )
-                        }))
+                        .trigger(move || failed() == Some(TraceStatus::Error), head)
+                        .content(|c| c.child(trace().children(steps)))
                         .into_element(),
                 )
             })

@@ -3,10 +3,7 @@
 
 use gui::prelude::*;
 use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon};
-use shadcn::{
-    TraceStatus, trace, trace_collapsible, trace_collapsible_content, trace_collapsible_trigger, trace_icon,
-    trace_line, trace_title,
-};
+use shadcn::{TraceStatus, trace, trace_collapsible, trace_icon, trace_line, trace_title};
 
 use super::thread::{Follow, Script, assistant_turn, chunks, frames, output, replay, said, thread, user_turn};
 use crate::{Render, Shot, demo, page};
@@ -147,44 +144,49 @@ impl Turn {
 
 /// A command's row, open while it runs and prints until the user opens or
 /// closes it (Vue's `openState`).
-fn command_row(c: &Command, busy: bool, fold: &Follow) -> Element {
-    let running = busy && !c.done;
-    let failed = !running && !c.done;
-    let title = if c.done {
-        format!("Ran {}", c.command)
-    } else if running {
-        format!("Running {}", c.command)
-    } else {
-        format!("Failed to run {}", c.command)
+fn command_row(turn: Signal<Turn>, index: usize, command: &'static str, script: Script, fold: &Follow) -> Element {
+    let status = move || {
+        let done = turn.with(|t| t.commands.get(index).is_some_and(|c| c.done));
+        if done {
+            None
+        } else if script.busy() {
+            Some(TraceStatus::Running)
+        } else {
+            Some(TraceStatus::Error)
+        }
     };
-    let status = if running {
-        Some(TraceStatus::Running)
-    } else if failed {
-        Some(TraceStatus::Error)
-    } else {
-        None
-    };
+    let failed = status.clone();
+    let line = gui::component::dynamic_view(status, move |&state| {
+        let verb = match state {
+            None => "Ran",
+            Some(TraceStatus::Error) => "Failed to run",
+            _ => "Running",
+        };
+        trace_line(state)
+            .child(trace_icon(icon(Icon::Terminal)))
+            .child(trace_title(format!("{verb} {command}")))
+    });
     trace_collapsible()
         .model(Model::bind(fold.open))
-        .child(trace_collapsible_trigger(
-            failed,
-            trace_line(status)
-                .child(trace_icon(icon(Icon::Terminal)))
-                .child(trace_title(title)),
-        ))
-        .child(trace_collapsible_content().map_root(|c2| c2.child(output(&c.output))))
+        .trigger(move || failed() == Some(TraceStatus::Error), line)
+        .content(|body| {
+            body.child(gui::component::dynamic_view(
+                move || turn.with(|t| t.commands.get(index).map(|c| c.output.clone()).unwrap_or_default()),
+                |s| output(s),
+            ))
+        })
         .into_element()
 }
 
 fn terminal_demo(turn: &Signal<Turn>, folds: &[Follow], script: &Script) -> Div {
     let now = turn.get();
-    let busy = script.busy();
     let rows = (!now.commands.is_empty()).then(|| {
         trace().children(
             now.commands
                 .iter()
                 .zip(folds)
-                .map(|(c, fold)| command_row(c, busy, fold)),
+                .enumerate()
+                .map(|(i, (c, fold))| command_row(*turn, i, c.command, script.clone(), fold)),
         )
     });
     let (turn, folds, play) = (*turn, folds.to_vec(), script.clone());
@@ -216,13 +218,13 @@ fn error_demo(open: &Signal<bool>) -> Div {
         .child(
             trace_collapsible()
                 .model(Model::bind(*open))
-                .child(trace_collapsible_trigger(
+                .trigger(
                     true,
                     trace_line(Some(TraceStatus::Error))
                         .child(trace_icon(icon(Icon::Terminal)))
                         .child(trace_title("pnpm lint exited with code 1")),
-                ))
-                .child(trace_collapsible_content().map_root(|c| c.child(output(LINT_OUTPUT)))),
+                )
+                .content(|c| c.child(output(LINT_OUTPUT))),
         )
 }
 

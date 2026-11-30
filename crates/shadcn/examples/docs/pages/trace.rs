@@ -7,9 +7,8 @@ use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon, text};
 use shadcn::{
     BadgeVariant, ButtonSize, ButtonVariant, CodeBlockContentProps, CodeBlockLine, CodeBlockLineVariant,
     CodeBlockProps, CodeBlockSize, CodeBlockVariant, SheetSide, TraceStatus, badge, button, code_block,
-    code_block_content, code_block_lines, dialog, sheet, spinner, trace, trace_action, trace_collapsible,
-    trace_collapsible_content, trace_collapsible_trigger, trace_description, trace_end_icon, trace_icon, trace_line,
-    trace_title,
+    code_block_lines, dialog, sheet, spinner, trace, trace_action, trace_collapsible, trace_description,
+    trace_end_icon, trace_icon, trace_line, trace_title,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -23,23 +22,21 @@ fn output(code: &str, variant: CodeBlockVariant) -> Div {
     let p = CodeBlockProps {
         size: CodeBlockSize::Sm,
         variant,
-        ..CodeBlockProps::default()
     };
     let c = CodeBlockContentProps {
         wrap: true,
         ..CodeBlockContentProps::default()
     };
-    code_block(p).child(code_block_content(p, c, code_block_lines(code)).max_height(256.0))
+    code_block(p, c, code_block_lines(code))
+        .content_style(|c| c.max_height(256.0))
+        .build()
 }
 
 fn ran(open: &Signal<bool>, title: &str, code: &str) -> Element {
     trace_collapsible()
         .model(Model::bind(*open))
-        .child(trace_collapsible_trigger(
-            false,
-            step(None, icon(Icon::Terminal), title),
-        ))
-        .child(trace_collapsible_content().map_root(|c| c.child(output(code, CodeBlockVariant::Default))))
+        .trigger(false, step(None, icon(Icon::Terminal), title))
+        .content(|c| c.child(output(code, CodeBlockVariant::Default)))
         .into_element()
 }
 
@@ -65,8 +62,8 @@ fn link_to(glyph: Icon, title: &str) -> Div {
 fn folding(open: &Signal<bool>, status: Option<TraceStatus>, line: Div, content: impl FnOnce(Div) -> Div) -> Element {
     trace_collapsible()
         .model(Model::bind(*open))
-        .child(trace_collapsible_trigger(status == Some(TraceStatus::Error), line))
-        .child(trace_collapsible_content().map_root(content))
+        .trigger(status == Some(TraceStatus::Error), line)
+        .content(content)
         .into_element()
 }
 
@@ -274,15 +271,11 @@ fn commit(open: &Signal<bool>) -> Div {
                 .title_style(|t| t.font_family(FontFamily::GEIST_MONO))
                 .description(format!("{} additions, {} deletions", f.additions, f.deletions))
                 .child(
-                    code_block(p)
+                    code_block(p, CodeBlockContentProps::default(), diff_lines(f.diff))
                         .margin_x(24.0)
                         .margin_bottom(24.0)
                         .width(Length::Auto)
-                        .child(code_block_content(
-                            p,
-                            CodeBlockContentProps::default(),
-                            diff_lines(f.diff),
-                        )),
+                        .build(),
                 )
         })
         .trigger(opener(line))
@@ -290,15 +283,15 @@ fn commit(open: &Signal<bool>) -> Div {
     trace().max_width(384.0).child(
         trace_collapsible()
             .model(Model::bind(*open))
-            .child(trace_collapsible_trigger(
+            .trigger(
                 false,
                 step(
                     None,
                     icon(Icon::GitCommitHorizontal),
                     "Committed a1b2c3: Fix the login redirect",
                 ),
-            ))
-            .child(trace_collapsible_content().map_root(|c| c.child(trace().children(files)))),
+            )
+            .content(|c| c.child(trace().children(files))),
     )
 }
 
@@ -357,11 +350,11 @@ fn sources(open: &Signal<bool>) -> Div {
     div().width(pct(100.0)).max_width(384.0).child(
         trace_collapsible()
             .model(Model::bind(*open))
-            .child(trace_collapsible_trigger(
+            .trigger(
                 false,
                 step(None, icon(Icon::Globe), &format!("Used {} sources", titles.len())),
-            ))
-            .child(trace_collapsible_content().map_root(|c| c.child(sources_trace(&titles)))),
+            )
+            .content(|c| c.child(sources_trace(&titles))),
     )
 }
 

@@ -35,7 +35,6 @@ use shadcn::{
 };
 
 use self::catalog::{Catalog, Route};
-use self::component::DemoStates;
 use self::fidelity::Verdicts;
 use crate::{Host, Render};
 use shadcn::focus::StateLook;
@@ -673,18 +672,13 @@ fn coverage() {
 /// leaves the page. Only it renders when what it shows changes.
 fn page_view(catalog: Rc<Catalog>, nav: Nav, verdicts: Signal<Rc<Verdicts>>, i: usize) -> Element {
     gui::component(i, move |_| {
-        let render: Option<Rc<dyn Fn() -> gui::Element>> = catalog.entries.get(i).map(|e| Rc::from((e.page.render)()));
-        // Each demo's code, cut once here from the demos the page shows.
-        let demos = match (catalog.entries.get(i), render.as_ref()) {
-            (Some(entry), Some(render)) => component::demo_states(entry, &gui::untracked(|| lift::lift(render()))),
-            _ => DemoStates::new(),
-        };
+        let render = catalog.entries.get(i).map(|e| (e.page.render)());
         move || {
-            let (Some(entry), Some(render)) = (catalog.entries.get(i), render.as_ref()) else {
+            let Some(render) = render.as_ref() else {
                 return gui::Element::Empty;
             };
             let lifted = lift::lift(render());
-            let mut parts = component::parts(entry, lifted, Rc::clone(render), &demos, &verdicts.get());
+            let mut parts = component::parts(&catalog, i, lifted, verdicts);
             parts.push(Part::new("pager", None, pager(&catalog, &nav, Route::Page(i))));
             body(&nav, parts).into_element()
         }
@@ -797,4 +791,89 @@ fn body(nav: &Nav, parts: Vec<Part>) -> Div {
         .min_height(0.0)
         .child(column)
         .child(toc)
+}
+
+#[cfg(test)]
+mod gallery_tests {
+    use super::*;
+
+    #[test]
+    fn previews_follow_the_page_without_running_its_render() -> Result<(), gui::ScenarioError> {
+        static PAGE: crate::Page = crate::Page {
+            name: "two-demos",
+            render: || {
+                let owner = gui::component::Owner::current();
+                let value = gui::use_context::<Signal<String>>().expect("test page value");
+                Box::new(move || {
+                    assert_eq!(gui::component::Owner::current(), owner, "a preview ran the page render");
+                    div()
+                        .child(crate::demo("First.vue", text(value.get())))
+                        .child(crate::demo("Second.vue", text("second preview")))
+                        .when(value.with(|s| s.starts_with("changed")), |p| {
+                            p.child(crate::demo("Third.vue", text("new demo")))
+                                .child(text("updated playground"))
+                        })
+                        .into_element()
+                })
+            },
+            script: |_| Ok(()),
+        };
+        let value = Signal::new("first preview".to_owned());
+        let verdicts = Signal::new(Rc::new(Verdicts::default()));
+        let mut scene = gui::Scenario::measuring(
+            move || {
+                gui::component::once::component(move || {
+                    gui::provide(value);
+                    let entry = catalog::Entry {
+                        page: &PAGE,
+                        title: "Both demos".into(),
+                        path: String::new(),
+                        source: String::new(),
+                        doc: String::new(),
+                    };
+                    let catalog = Rc::new(Catalog {
+                        entries: vec![entry],
+                        getting_started: vec![],
+                        components: vec![Route::Page(0)],
+                    });
+                    let nav = Nav {
+                        route: Signal::new(Route::Page(0)),
+                        scroll: ScrollHandle::new(),
+                    };
+                    page_view(catalog, nav, verdicts, 0)
+                })
+                .into_element()
+            },
+            800,
+            600,
+            1.0,
+        )?;
+        scene.settle()?;
+        scene.act("edit the first demo", || value.set("changed preview".into()));
+        scene.settle()?;
+        scene.act("reload verdicts", || {
+            verdicts.set(Rc::new(Verdicts {
+                light: Some(vec![crate::verdict::Judged {
+                    page: "two-demos".into(),
+                    demo: "Third.vue".into(),
+                    score: 99.0,
+                    grade: crate::verdict::Grade::Pass,
+                }]),
+                dark: None,
+            }))
+        });
+        scene.settle()?;
+        for expected in [
+            "changed preview",
+            "second preview",
+            "new demo",
+            "updated playground",
+            "Light PASS 99",
+        ] {
+            assert!(scene.last().nodes.iter().any(
+                |n| matches!(&n.content, gui::layout::Content::Text {content, ..} if content.as_ref() == expected)
+            ));
+        }
+        Ok(())
+    }
 }

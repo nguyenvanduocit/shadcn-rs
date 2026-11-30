@@ -4,8 +4,8 @@
 use gui::prelude::*;
 use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon, text};
 use shadcn::{
-    BadgeVariant, TraceStatus, badge, spinner, trace, trace_collapsible, trace_collapsible_content,
-    trace_collapsible_trigger, trace_description, trace_icon, trace_line, trace_title,
+    BadgeVariant, TraceStatus, badge, spinner, trace, trace_collapsible, trace_description, trace_icon, trace_line,
+    trace_title,
 };
 
 use super::thread::{Script, after, assistant_turn, output, replay, said, stream, thread, user_turn, wait};
@@ -24,8 +24,8 @@ fn details(open: &Signal<bool>) -> Div {
     trace().max_width(384.0).child(
         trace_collapsible()
             .model(Model::bind(*open))
-            .child(trace_collapsible_trigger(false, head))
-            .child(trace_collapsible_content().map_root(|c| {
+            .trigger(false, head)
+            .content(|c| {
                 c.display(Display::Flex)
                     .flex_direction(FlexDirection::Column)
                     .gap(12.0)
@@ -48,7 +48,7 @@ fn details(open: &Signal<bool>) -> Div {
                             .child(done("Ran sed -n 13,15p scripts/optimize-images.ts")),
                     )
                     .child(text("The cache is keyed on the commit SHA."))
-            })),
+            }),
     )
 }
 
@@ -57,14 +57,14 @@ fn running(open: &Signal<bool>) -> Div {
     trace().max_width(384.0).child(
         trace_collapsible()
             .model(Model::bind(*open))
-            .child(trace_collapsible_trigger(false, head))
-            .child(trace_collapsible_content().map_root(|c| {
+            .trigger(false, head)
+            .content(|c| {
                 c.child(trace().child(done("Ran grep -rn cacheKey scripts")).child(line(
                     Some(TraceStatus::Running),
                     spinner(),
                     "Running sed -n 13,15p scripts/optimize-images.ts",
                 )))
-            })),
+            }),
     )
 }
 
@@ -139,66 +139,97 @@ impl Research {
     }
 
     fn row(&self, agent: Agent) -> Div {
-        let busy = self.script.busy();
-        let finished = agent == Agent::Reported;
-        let live = !finished && busy;
-        let status = if finished {
-            None
-        } else if live {
-            Some(TraceStatus::Running)
-        } else {
-            Some(TraceStatus::Error)
-        };
-        let mark = |status: Option<TraceStatus>| -> Element {
-            match status {
-                None => icon(Icon::CircleCheck).into_element(),
-                Some(TraceStatus::Running) => spinner().into_element(),
-                _ => icon(Icon::CircleAlert).into_element(),
+        let current = self.agent;
+        let script = self.script.clone();
+        let status = move || {
+            if current.get() == Some(Agent::Reported) {
+                None
+            } else if script.busy() {
+                Some(TraceStatus::Running)
+            } else {
+                Some(TraceStatus::Error)
             }
         };
-        let verb = if finished {
-            "Ran"
-        } else if live {
-            "Running"
-        } else {
-            "Failed to run"
+        let mark = |status| match status {
+            None => icon(Icon::CircleCheck).into_element(),
+            Some(TraceStatus::Running) => spinner().into_element(),
+            _ => icon(Icon::CircleAlert).into_element(),
         };
-        let head = line(status, mark(status), &format!("{verb} the research subagent"));
-        let ran = match agent {
-            Agent::Started => return trace().child(head),
-            Agent::Working(n) => n,
-            Agent::Reported => STEPS.len(),
+        let failed = status.clone();
+        let head = gui::component::dynamic_view(status, move |&state| {
+            let verb = match state {
+                None => "Ran",
+                Some(TraceStatus::Running) => "Running",
+                _ => "Failed to run",
+            };
+            line(state, mark(state), &format!("{verb} the research subagent"))
+        });
+        if agent == Agent::Started {
+            return trace().child(head);
+        }
+        let ran = move || match current.get() {
+            Some(Agent::Working(n)) => n,
+            Some(Agent::Reported) => STEPS.len(),
+            _ => 0,
         };
         let rows = STEPS
             .iter()
             .zip(&self.steps)
-            .take(ran.saturating_add(1))
             .enumerate()
-            .map(|(i, ((command, out), open))| {
-                if i < ran {
-                    trace_collapsible()
-                        .model(Model::bind(*open))
-                        .child(trace_collapsible_trigger(false, done(&format!("Ran {command}"))))
-                        .child(trace_collapsible_content().map_root(|c| c.child(output(out))))
-                        .into_element()
-                } else {
-                    let s = if live { TraceStatus::Running } else { TraceStatus::Error };
-                    let verb = if live { "Running" } else { "Failed to run" };
-                    line(Some(s), mark(Some(s)), &format!("{verb} {command}")).into_element()
-                }
+            .map(|(i, (&(command, out), &open))| {
+                let script = self.script.clone();
+                gui::component::show(
+                    move || i <= ran(),
+                    move || {
+                        let script = script.clone();
+                        gui::component::dynamic_view(
+                            move || {
+                                if i < ran() {
+                                    None
+                                } else if script.busy() {
+                                    Some(TraceStatus::Running)
+                                } else {
+                                    Some(TraceStatus::Error)
+                                }
+                            },
+                            move |&state| match state {
+                                None => trace_collapsible()
+                                    .model(Model::bind(open))
+                                    .trigger(false, done(&format!("Ran {command}")))
+                                    .content(|c| c.child(output(out)))
+                                    .into_element(),
+                                Some(s) => line(
+                                    Some(s),
+                                    mark(Some(s)),
+                                    &format!(
+                                        "{} {command}",
+                                        if s == TraceStatus::Running {
+                                            "Running"
+                                        } else {
+                                            "Failed to run"
+                                        }
+                                    ),
+                                )
+                                .into_element(),
+                            },
+                        )
+                    },
+                )
             });
-        let failed = status == Some(TraceStatus::Error);
         trace().child(
             trace_collapsible()
                 .model(Model::bind(self.open))
-                .child(trace_collapsible_trigger(failed, head))
-                .child(trace_collapsible_content().map_root(|c| {
+                .trigger(move || failed() == Some(TraceStatus::Error), head)
+                .content(|c| {
                     c.display(Display::Flex)
                         .flex_direction(FlexDirection::Column)
                         .gap(12.0)
                         .child(trace().children(rows))
-                        .when(finished, |c| c.child(text(REPORT)))
-                })),
+                        .child(gui::component::show(
+                            move || current.get() == Some(Agent::Reported),
+                            || text(REPORT),
+                        ))
+                }),
         )
     }
 

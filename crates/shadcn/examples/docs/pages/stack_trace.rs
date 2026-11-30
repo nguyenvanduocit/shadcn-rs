@@ -3,10 +3,7 @@
 
 use gui::prelude::*;
 use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon, text};
-use shadcn::{
-    TraceStatus, trace, trace_collapsible, trace_collapsible_content, trace_collapsible_trigger, trace_icon,
-    trace_line, trace_title,
-};
+use shadcn::{TraceStatus, trace, trace_collapsible, trace_icon, trace_line, trace_title};
 
 use super::thread::{Script, assistant_turn, chunks, frames, output, replay, said, thread, user_turn};
 use crate::{Render, Shot, demo, page};
@@ -110,13 +107,13 @@ fn failure(content: Div, stack: &Stack, frames: &Signal<bool>) -> Div {
                 .child(
                     trace_collapsible()
                         .model(Model::bind(*frames))
-                        .child(trace_collapsible_trigger(
+                        .trigger(
                             false,
                             trace_line(None)
                                 .child(trace_icon(icon(Icon::Layers)))
                                 .child(trace_title(format!("{} framework frames", stack.internal.len()))),
-                        ))
-                        .child(trace_collapsible_content().map_root(|c| {
+                        )
+                        .content(|c| {
                             c.child(
                                 div()
                                     .display(Display::Flex)
@@ -132,7 +129,7 @@ fn failure(content: Div, stack: &Stack, frames: &Signal<bool>) -> Div {
                                     .line_height(16.0)
                                     .children(stack.internal.iter().map(|f| text(f.line.clone()).nowrap(true))),
                             )
-                        })),
+                        }),
                 ),
         )
 }
@@ -219,26 +216,26 @@ fn called(command: &str, busy: bool) -> Div {
 fn ran(open: &Signal<bool>, command: &str, out: &str) -> Element {
     trace_collapsible()
         .model(Model::bind(*open))
-        .child(trace_collapsible_trigger(
+        .trigger(
             false,
             trace_line(None)
                 .child(trace_icon(icon(Icon::Terminal)))
                 .child(trace_title(format!("Ran {command}"))),
-        ))
-        .child(trace_collapsible_content().map_root(|c| c.child(output(out))))
+        )
+        .content(|c| c.child(output(out)))
         .into_element()
 }
 
 fn failed(open: &Signal<bool>, frames: &Signal<bool>, stack: &Stack, glyph: Icon) -> Element {
     trace_collapsible()
         .model(Model::bind(*open))
-        .child(trace_collapsible_trigger(
+        .trigger(
             true,
             trace_line(Some(TraceStatus::Error))
                 .child(trace_icon(icon(glyph)))
                 .child(trace_title(format!("Failed: {}", stack.error))),
-        ))
-        .child(trace_collapsible_content().map_root(|c| failure(c, stack, frames)))
+        )
+        .content(|c| failure(c, stack, frames))
         .into_element()
 }
 

@@ -1,9 +1,6 @@
 use gui::prelude::*;
 use gui::{Bind, Modifiers, NamedKey, ScenarioError, TextField, div};
-use shadcn::{
-    ButtonSize, ButtonVariant, button, card, card_content, card_description, card_footer, card_header, card_title,
-    input, label, tabs,
-};
+use shadcn::{ButtonSize, ButtonVariant, button, input, label, tabs};
 
 use crate::{Render, Shot, demo, page};
 
@@ -35,40 +32,46 @@ pub fn render() -> Render {
                         vec![
                             cx.list(|l| vec![l.trigger("account", "Account"), l.trigger("password", "Password")]),
                             cx.content("account")
-                                .child(
-                                    card()
-                                        .child(card_header().child(card_title("Account")).child(card_description(
+                                .child(shadcn::card(|card| {
+                                    card.header(|header| {
+                                        header.title("Account").description(
                                             "Make changes to your account here. Click save when you're done.",
-                                        )))
-                                        .child(
-                                            card_content()
-                                                .display(Display::Grid)
-                                                .gap(24.0)
-                                                .child(field("Name", &name))
-                                                .child(field("Username", &username)),
                                         )
-                                        .child(card_footer().child(
+                                    })
+                                    .content(|content| {
+                                        content
+                                            .display(Display::Grid)
+                                            .gap(24.0)
+                                            .child(field("Name", &name))
+                                            .child(field("Username", &username))
+                                    })
+                                    .footer(|footer| {
+                                        footer.child(
                                             button(ButtonVariant::Default, ButtonSize::Default).child("Save changes"),
-                                        )),
-                                )
+                                        )
+                                    })
+                                }))
                                 .finish(),
                             cx.content("password")
-                                .child(
-                                    card()
-                                        .child(card_header().child(card_title("Password")).child(card_description(
+                                .child(shadcn::card(|card| {
+                                    card.header(|header| {
+                                        header.title("Password").description(
                                             "Change your password here. After saving, you'll be logged out.",
-                                        )))
-                                        .child(
-                                            card_content()
-                                                .display(Display::Grid)
-                                                .gap(24.0)
-                                                .child(field("Current password", &current))
-                                                .child(field("New password", &new)),
                                         )
-                                        .child(card_footer().child(
+                                    })
+                                    .content(|content| {
+                                        content
+                                            .display(Display::Grid)
+                                            .gap(24.0)
+                                            .child(field("Current password", &current))
+                                            .child(field("New password", &new))
+                                    })
+                                    .footer(|footer| {
+                                        footer.child(
                                             button(ButtonVariant::Default, ButtonSize::Default).child("Save password"),
-                                        )),
-                                )
+                                        )
+                                    })
+                                }))
                                 .finish(),
                         ]
                     })),

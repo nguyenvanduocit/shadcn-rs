@@ -367,6 +367,18 @@ pub struct Motion {
     pub drawer_overlay_fades: bool,
 }
 
+impl Motion {
+    /// The message scroller's scroll-to-edge button enters quickly and
+    /// recedes past the edge more slowly (milliseconds and CSS timing curve).
+    pub(crate) fn scroller_button(visible: bool) -> (f32, gui::Easing) {
+        if visible {
+            (200.0, gui::Easing::CubicBezier(0.23, 1.0, 0.32, 1.0))
+        } else {
+            (400.0, gui::Easing::CubicBezier(0.7, 0.0, 0.84, 0.0))
+        }
+    }
+}
+
 /// Which default buttons change on hover.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HoverOn {

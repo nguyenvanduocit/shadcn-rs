@@ -16,7 +16,7 @@ use gui::prelude::*;
 use gui::style::Align;
 use gui::{
     Bind, Callback, ComponentElement, Div, Element, FocusHandle, Icon, KeyEvent, Model, NamedKey, Signal, Text,
-    TextField, UseModel, component, div, icon, provide, text, use_model,
+    TextField, div, icon, provide, text,
 };
 use gui::{Color, Properties};
 
@@ -27,8 +27,7 @@ use std::panic::Location;
 
 use primitives::context::use_root_at;
 
-use crate::part::{Part, PartProps, part_at};
-use crate::theme::theme;
+use crate::theme::{ColorRole, theme};
 
 /// Which keys pick a choice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,7 +269,7 @@ pub struct QuestionnaireProps {
     items: Vec<QuestionnaireItem>,
     /// The open question's name: `default-item`, or `v-model:item`.
     item: Bind<String>,
-    shortcuts: Option<QuestionnaireShortcuts>,
+    shortcuts: Option<gui::Derive<(), Option<QuestionnaireShortcuts>>>,
     on_submit: Option<Callback<(Questionnaire, Vec<QuestionnaireAnswer>)>>,
     on_change: Option<Callback<(Questionnaire, String, String)>>,
     on_reset: Option<Callback<Questionnaire>>,
@@ -281,11 +280,11 @@ pub struct QuestionnaireProps {
 /// lives while the questionnaire is mounted.
 #[derive(Clone)]
 pub struct Questionnaire {
-    props: Signal<PartProps<QuestionnaireProps>>,
+    props: Rc<QuestionnaireProps>,
     items: Rc<[QuestionnaireItem]>,
     /// The open question's name (`v-model:item`); a name that is not an
     /// enabled question's opens `start`.
-    item: UseModel<PartProps<QuestionnaireProps>, String>,
+    item: gui::component::once::UseModel<String>,
     /// The question it opens on, and goes back to on reset (Vue's
     /// `getInitialItemName`).
     start: usize,
@@ -312,11 +311,11 @@ impl PartialEq for Questionnaire {
 
 impl Questionnaire {
     /// Made in the questionnaire's setup from its props.
-    fn new(props: Signal<PartProps<QuestionnaireProps>>) -> Self {
-        let items = props.with_untracked(|p| p.props.items.clone());
+    fn new(mut props: QuestionnaireProps) -> Self {
+        let items = std::mem::take(&mut props.items);
         let disabled: Vec<bool> = items.iter().map(|i| i.disabled).collect();
-        let item = use_model(props, |p| &p.props.item);
-        let start = opening(&items, &disabled, Some(&item.get_untracked()));
+        let item = gui::component::once::use_model(props.item.clone());
+        let start = opening(&items, &disabled, item.get_untracked().as_deref());
         let answers = items.iter().map(ItemAnswer::initial).collect();
         let fields = items.iter().map(|i| TextField::new(i.default_value.clone())).collect();
         let choice_focus = items
@@ -324,7 +323,7 @@ impl Questionnaire {
             .map(|i| i.choices.iter().map(|_| FocusHandle::new()).collect())
             .collect();
         Self {
-            props,
+            props: Rc::new(props),
             items: items.into(),
             item,
             start,
@@ -336,17 +335,22 @@ impl Questionnaire {
     }
 
     fn index(&self, name: &str) -> Option<usize> {
-        self.items.iter().position(|i| i.name == name)
+        if self.answers.is_alive() {
+            self.items.iter().position(|i| i.name == name)
+        } else {
+            None
+        }
     }
 
     fn shortcuts(&self) -> Option<QuestionnaireShortcuts> {
-        self.props.with(|p| p.props.shortcuts)
+        self.props.shortcuts.as_ref().and_then(|f| f.call(()))
     }
 
     /// The open item's index.
     fn active(&self) -> usize {
         self.item
             .with(|name| self.index(name))
+            .flatten()
             .filter(|&i| !self.is_disabled(i))
             .unwrap_or(self.start)
     }
@@ -373,6 +377,9 @@ impl Questionnaire {
 
     /// The items taking part, in order.
     fn enabled(&self) -> Vec<usize> {
+        if !self.answers.is_alive() {
+            return Vec::new();
+        }
         let disabled = self.disabled.get();
         (0..self.items.len())
             .filter(|&i| !disabled.get(i).copied().unwrap_or(true))
@@ -381,6 +388,9 @@ impl Questionnaire {
 
     /// The open item's place among the enabled ones.
     fn position(&self) -> Option<usize> {
+        if !self.answers.is_alive() {
+            return None;
+        }
         let active = self.active();
         self.enabled().iter().position(|&i| i == active)
     }
@@ -406,7 +416,7 @@ impl Questionnaire {
     }
 
     fn active_item(&self) -> Option<&QuestionnaireItem> {
-        self.items.get(self.active())
+        self.answers.is_alive().then(|| self.items.get(self.active())).flatten()
     }
 
     /// The open question's name (`v-model:item`).
@@ -494,7 +504,7 @@ impl Questionnaire {
         };
         let words = self.words(i);
         self.set_answer(i, |a| a.choose(item, &words, value));
-        if let Some(f) = self.props.with_untracked(|p| p.props.on_change.clone()) {
+        if let Some(f) = &self.props.on_change {
             f.call((self.clone(), name.to_owned(), value.to_owned()));
         }
     }
@@ -508,12 +518,13 @@ impl Questionnaire {
 
     /// On to the next question, once this one is answered (or may be skipped).
     pub fn next(&self) {
-        let (Some(p), i) = (self.position(), self.active()) else {
+        let Some(p) = self.position() else {
             return;
         };
         if self.last() {
             return;
         }
+        let i = self.active();
         if self.valid(i) {
             self.open_at(p.saturating_add(1));
         } else {
@@ -523,6 +534,9 @@ impl Questionnaire {
 
     /// Skip an optional question; on the last one, submit.
     pub fn skip(&self) {
+        if !self.answers.is_alive() {
+            return;
+        }
         let i = self.active();
         if self.items.get(i).is_none_or(|item| item.required) {
             return;
@@ -538,6 +552,9 @@ impl Questionnaire {
 
     /// Next, or submit on the last question (Enter, ⌘/Ctrl+Enter).
     pub fn confirm(&self) {
+        if !self.answers.is_alive() {
+            return;
+        }
         let i = self.active();
         if !self.valid(i) {
             self.set_answer(i, ItemAnswer::attempt);
@@ -552,6 +569,9 @@ impl Questionnaire {
     /// still needs one. Items left out submit nothing, as a disabled
     /// fieldset's inputs are not in the form data.
     pub fn submit(&self) {
+        if !self.answers.is_alive() {
+            return;
+        }
         let enabled = self.enabled();
         if let Some(&i) = enabled.iter().find(|&&i| !self.valid(i)) {
             self.set_answer(i, ItemAnswer::attempt);
@@ -569,7 +589,7 @@ impl Questionnaire {
                 })
             })
             .collect();
-        if let Some(f) = self.props.with_untracked(|p| p.props.on_submit.clone()) {
+        if let Some(f) = &self.props.on_submit {
             f.call((self.clone(), submitted));
         }
     }
@@ -577,12 +597,15 @@ impl Questionnaire {
     /// Back to the default answers and the opening question (a form reset),
     /// then `on_reset`.
     pub fn reset(&self) {
+        if !self.answers.is_alive() {
+            return;
+        }
         self.answers.set(self.items.iter().map(ItemAnswer::initial).collect());
         for (field, item) in self.fields.iter().zip(self.items.iter()) {
             field.set_text(item.default_value.clone());
         }
         self.open(self.start);
-        if let Some(f) = self.props.with_untracked(|p| p.props.on_reset.clone()) {
+        if let Some(f) = &self.props.on_reset {
             f.call(self.clone());
         }
     }
@@ -681,7 +704,7 @@ const PROGRESS_MIN_WIDTH: f32 = 108.406;
 /// keeps the answers and the open question, and takes the questionnaire's
 /// keys. `items` are its questions in order (Vue's `items`).
 #[must_use]
-pub fn questionnaire(items: Vec<QuestionnaireItem>) -> Part<QuestionnaireProps> {
+pub fn questionnaire(items: Vec<QuestionnaireItem>) -> QuestionnaireRoot {
     let props = QuestionnaireProps {
         items,
         item: Bind::default_value(String::new()),
@@ -697,23 +720,134 @@ pub fn questionnaire(items: Vec<QuestionnaireItem>) -> Part<QuestionnaireProps> 
         .width(pct(100.0))
         .min_width(0.0)
         .gap(24.0);
-    Part::new(props, root, |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let q = Questionnaire::new(props);
-            provide(q.clone());
-            move || {
-                let q = q.clone();
-                props
-                    .with(|p| p.slot.0.clone())
-                    .on_key_down(move |ev| q.key(ev))
-                    .into_element()
-            }
-        })
-    })
+    QuestionnaireRoot { props, root }
 }
 
-impl Part<QuestionnaireProps> {
+#[derive(Clone)]
+pub struct QuestionnaireRoot {
+    props: QuestionnaireProps,
+    root: Div,
+}
+
+impl Styled for QuestionnaireRoot {
+    fn style_and_bindings(&mut self) -> (&mut gui::Style, Option<&mut gui::value::Bindings>) {
+        self.root.style_and_bindings()
+    }
+}
+
+impl IntoElement for QuestionnaireRoot {
+    fn into_element(self) -> Element {
+        let Self { props, root } = self;
+        gui::component::once::component(move || {
+            let q = Questionnaire::new(props);
+            provide(q.clone());
+            root.on_key_down(move |ev| q.key(ev))
+        })
+        .into_element()
+    }
+}
+
+/// Parts available within the questionnaire.
+#[derive(Clone, Copy)]
+pub struct QuestionnaireParts<'s>(crate::part::Brand<'s>);
+
+/// Parts available within one question.
+///
+/// ```compile_fail
+/// shadcn::questionnaire(vec![]).compose(|root, form| root.child(form.input()));
+/// ```
+#[derive(Clone, Copy)]
+pub struct QuestionParts<'s>(crate::part::Brand<'s>);
+
+/// A questionnaire part can be styled and composed only in its originating scope.
+///
+/// An unrelated container cannot install a question's input.
+/// ```compile_fail,E0277
+/// shadcn::questionnaire(vec![]).compose(|root, form| {
+///     root.child(form.item("task").compose(|item, parts| {
+///         let _ = gui::div().child(parts.input());
+///         item
+///     }))
+/// });
+/// ```
+///
+/// A different form cannot provide the action row, even inside a nested build.
+/// ```compile_fail
+/// shadcn::questionnaire(vec![]).compose(|outer, form| {
+///     let _ = shadcn::questionnaire(vec![]).compose(|inner, _| {
+///         inner.child(form.actions(|row| row.next("Next")))
+///     });
+///     outer
+/// });
+/// ```
+#[must_use]
+pub struct QuestionnaireNode<'s, T = Div> {
+    node: T,
+    brand: crate::part::Brand<'s>,
+}
+
+impl<'s, T> QuestionnaireNode<'s, T> {
+    fn new(node: T) -> Self {
+        Self {
+            node,
+            brand: Default::default(),
+        }
+    }
+
+    /// A scoped child with its concrete widget type erased, for a list of mixed children.
+    pub fn erased(self) -> QuestionnaireNode<'s, Element>
+    where
+        T: IntoElement,
+    {
+        QuestionnaireNode::new(self.node.into_element())
+    }
+}
+
+impl<T> Fluent for QuestionnaireNode<'_, T> {}
+
+impl<T: Styled> Styled for QuestionnaireNode<'_, T> {
+    fn style_and_bindings(&mut self) -> (&mut gui::Style, Option<&mut gui::value::Bindings>) {
+        self.node.style_and_bindings()
+    }
+
+    fn node_interaction(&self) -> Option<gui::Interaction> {
+        self.node.node_interaction()
+    }
+}
+
+impl<'s> QuestionnaireNode<'s> {
+    pub fn child<T: IntoElement>(self, child: QuestionnaireNode<'s, T>) -> Self {
+        Self::new(self.node.child(child.node))
+    }
+
+    pub fn children<T: IntoElement>(self, children: impl IntoIterator<Item = QuestionnaireNode<'s, T>>) -> Self {
+        Self::new(self.node.children(children.into_iter().map(|c| c.node)))
+    }
+}
+
+impl<'s> QuestionnaireNode<'s, QuestionnaireRoot> {
+    pub fn child<T: IntoElement>(self, child: QuestionnaireNode<'s, T>) -> Self {
+        Self::new(self.node.child(child.node))
+    }
+}
+
+impl QuestionnaireRoot {
+    /// Build the form's children in its scope.
+    pub fn compose(
+        self,
+        body: impl for<'s> FnOnce(QuestionnaireNode<'s, Self>, QuestionnaireParts<'s>) -> QuestionnaireNode<'s, Self>,
+    ) -> Self {
+        body(QuestionnaireNode::new(self), QuestionnaireParts(Default::default())).node
+    }
+    pub fn child(mut self, child: impl IntoElement) -> Self {
+        self.root = self.root.child(child);
+        self
+    }
+
+    fn with_props(mut self, edit: impl FnOnce(&mut QuestionnaireProps)) -> Self {
+        edit(&mut self.props);
+        self
+    }
     /// The question it opens on, when it takes part (Vue's `default-item`).
     #[must_use]
     pub fn default_item(self, name: &str) -> Self {
@@ -744,8 +878,14 @@ impl Part<QuestionnaireProps> {
 
     /// The keys that pick a choice (`:shortcuts`), read as they change.
     #[must_use]
-    pub fn shortcuts(self, shortcuts: Option<QuestionnaireShortcuts>) -> Self {
-        self.with_props(|p| p.shortcuts = shortcuts)
+    pub fn shortcuts<M>(self, shortcuts: impl gui::value::IntoValue<Option<QuestionnaireShortcuts>, M>) -> Self {
+        let shortcuts = shortcuts.into_value();
+        self.with_props(|p| {
+            p.shortcuts = Some(gui::Derive::new(move |()| match &shortcuts {
+                gui::value::Value::Fixed(v) => *v,
+                gui::value::Value::Bound(f) => f(),
+            }))
+        })
     }
 
     /// Called with the questionnaire and every answer once all are valid (`@submit`).
@@ -780,134 +920,146 @@ pub struct QuestionnaireProgressState {
     pub total: usize,
 }
 
-/// What a part rendered from the questionnaire's state is given: a view of
-/// it, made anew by each render of the parent (a slot).
+/// What a part of one question is given: the question's name.
 #[derive(Clone)]
-pub struct QuestionnaireView<S: 'static>(Rc<dyn Fn(S) -> Element>);
+pub struct QuestionnaireItemView {
+    name: String,
+    root: Div,
+    at: &'static Location<'static>,
+}
 
-impl<S: 'static> PartialEq for QuestionnaireView<S> {
-    fn eq(&self, _: &Self) -> bool {
-        false
+impl<'s> QuestionnaireNode<'s, QuestionnaireItemView> {
+    /// The question owns its prompts, choices and validation feedback.
+    pub fn compose(
+        self,
+        body: impl for<'i> FnOnce(QuestionnaireNode<'i>, QuestionParts<'i>) -> QuestionnaireNode<'i>,
+    ) -> Self {
+        let QuestionnaireItemView { root, name, at } = self.node;
+        let root = body(QuestionnaireNode::new(root), QuestionParts(Default::default())).node;
+        Self::new(QuestionnaireItemView { root, name, at })
+    }
+
+    /// Install this question directly on a section of the form's card.
+    pub fn card_section<'c>(
+        self,
+        section: QuestionnaireCardSection<'s, 'c>,
+        parts: impl for<'p, 'i> FnOnce(
+            QuestionnaireCardPart<'i, 'p, crate::CardScope>,
+            QuestionParts<'i>,
+        ) -> QuestionnaireCardPart<'i, 'p, crate::CardScope>,
+    ) -> crate::FilledCardSection<'c> {
+        let QuestionnaireItemView { root, name, at } = self.node;
+        section.section.wrap(
+            root,
+            |p| parts(QuestionnaireNode::new(p), QuestionParts(Default::default())).node,
+            |root| QuestionnaireItemView { root, name, at },
+        )
     }
 }
 
-/// "Question 2 of 3".
-#[must_use]
-#[track_caller]
-pub fn questionnaire_progress() -> Part<QuestionnaireView<QuestionnaireProgressState>> {
-    questionnaire_progress_with(|s| text(format!("Question {} of {}", s.current, s.total)).into_element())
+/// A card slot inside a questionnaire. Both its card lifetime and its questionnaire scope are retained.
+pub type QuestionnaireCardPart<'s, 'p, K> = QuestionnaireNode<'s, crate::base_parts::Parts<'p, K>>;
+
+/// A section belonging to this card and this form.
+pub struct QuestionnaireCardSection<'s, 'c> {
+    section: crate::CardSection<'c>,
+    brand: crate::part::Brand<'s>,
 }
 
-/// The progress box around what `content` makes of the questionnaire's
-/// place (Vue's progress slot, with its `current` and `total`).
-#[must_use]
-#[track_caller]
-pub fn questionnaire_progress_with(
-    content: impl Fn(QuestionnaireProgressState) -> Element + 'static,
-) -> Part<QuestionnaireView<QuestionnaireProgressState>> {
-    let t = theme();
-    let root = div()
-        .named("questionnaire-progress")
-        .align_self(Align::Start)
-        .min_width(PROGRESS_MIN_WIDTH)
-        .text_size(12.0)
-        .line_height(16.0)
-        .font_weight(500)
-        .text_color(t.muted_foreground)
-        .tabular_nums(true);
-    Part::new(QuestionnaireView(Rc::new(content)), root, |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let q = use_questionnaire("questionnaire_progress", part_at(props));
-            move || {
-                let state = q
-                    .as_ref()
-                    .map_or(QuestionnaireProgressState { current: 0, total: 0 }, |q| {
-                        QuestionnaireProgressState {
-                            current: q.current(),
-                            total: q.total(),
-                        }
-                    });
-                props
-                    .with(|p| p.slot.0.clone().child((p.props.0)(state)))
-                    .into_element()
-            }
-        })
-    })
+impl<'c> QuestionnaireCardSection<'_, 'c> {
+    /// An ordinary section without questionnaire behaviour.
+    pub fn fill(
+        self,
+        node: Div,
+        parts: impl for<'p> FnOnce(
+            crate::base_parts::Parts<'p, crate::CardScope>,
+        ) -> crate::base_parts::Parts<'p, crate::CardScope>,
+    ) -> crate::FilledCardSection<'c> {
+        self.section.fill(node, parts)
+    }
 }
 
-/// What a part of one question is given: the question's name.
-#[derive(Clone, Debug, PartialEq)]
-pub struct QuestionnaireItemProps {
-    name: String,
+impl<'s, K> QuestionnaireCardPart<'s, '_, K> {
+    pub fn child<T: IntoElement>(self, child: QuestionnaireNode<'s, T>) -> Self {
+        Self::new(self.node.child(child.node))
+    }
+
+    pub fn content_child(self, child: impl IntoElement) -> Self {
+        Self::new(self.node.child(child))
+    }
 }
 
-/// One question, shown while it is the open one (Vue hides the rest). Fill
-/// it with title, description, choices and error: they belong to it.
-#[must_use]
-#[track_caller]
-pub fn questionnaire_item(name: &str) -> Part<QuestionnaireItemProps> {
-    let root = div()
-        .named("questionnaire-item")
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
-        .gap(20.0)
-        .min_width(0.0);
-    Part::new(QuestionnaireItemProps { name: name.to_owned() }, root, |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let name = props.with_untracked(|p| p.props.name.clone());
+impl<'s> QuestionnaireCardPart<'s, '_, crate::CardScope> {
+    pub fn section(
+        self,
+        f: impl for<'c> FnOnce(QuestionnaireCardSection<'s, 'c>) -> crate::FilledCardSection<'c>,
+    ) -> Self {
+        Self::new(self.node.section(|section| {
+            f(QuestionnaireCardSection {
+                section,
+                brand: Default::default(),
+            })
+        }))
+    }
+    pub fn header(
+        self,
+        f: impl for<'p> FnOnce(
+            QuestionnaireCardPart<'s, 'p, crate::CardHeaderScope>,
+        ) -> QuestionnaireCardPart<'s, 'p, crate::CardHeaderScope>,
+    ) -> Self {
+        Self::new(self.node.header(|p| f(QuestionnaireNode::new(p)).node))
+    }
+    pub fn content(
+        self,
+        f: impl for<'p> FnOnce(
+            QuestionnaireCardPart<'s, 'p, crate::base_parts::Content>,
+        ) -> QuestionnaireCardPart<'s, 'p, crate::base_parts::Content>,
+    ) -> Self {
+        Self::new(self.node.content(|p| f(QuestionnaireNode::new(p)).node))
+    }
+    pub fn footer(
+        self,
+        f: impl for<'p> FnOnce(
+            QuestionnaireCardPart<'s, 'p, crate::base_parts::Content>,
+        ) -> QuestionnaireCardPart<'s, 'p, crate::base_parts::Content>,
+    ) -> Self {
+        Self::new(self.node.footer(|p| f(QuestionnaireNode::new(p)).node))
+    }
+}
+
+impl<'s> QuestionnaireCardPart<'s, '_, crate::CardHeaderScope> {
+    pub fn description(self, description: impl Into<String>) -> Self {
+        Self::new(self.node.description(description))
+    }
+    pub fn action(
+        self,
+        f: impl for<'p> FnOnce(
+            QuestionnaireCardPart<'s, 'p, crate::base_parts::Content>,
+        ) -> QuestionnaireCardPart<'s, 'p, crate::base_parts::Content>,
+    ) -> Self {
+        Self::new(self.node.action(|p| f(QuestionnaireNode::new(p)).node))
+    }
+}
+
+impl IntoElement for QuestionnaireItemView {
+    fn into_element(self) -> Element {
+        let Self { root, name, at } = self;
+        gui::component::once::component(move || {
+            let Some(q) = use_questionnaire("questionnaire_item", at) else {
+                return Element::Empty;
+            };
+            let index = q.index(&name);
             provide(ItemContext(name));
-            let q = use_questionnaire("questionnaire_item", part_at(props));
-            move || {
-                props.with(|p| {
-                    let shown = q.as_ref().is_some_and(|q| {
-                        q.index(&p.props.name)
-                            .is_some_and(|i| i == q.active() && !q.is_disabled(i))
-                    });
-                    if shown {
-                        p.slot.0.clone().into_element()
-                    } else {
-                        Element::Empty
-                    }
-                })
-            }
+            root.into_element().restyle(move |style| {
+                if index.is_some_and(|i| i == q.active() && !q.is_disabled(i)) {
+                    style
+                } else {
+                    style.display(Display::None)
+                }
+            })
         })
-    })
-}
-
-/// The question.
-#[must_use]
-pub fn questionnaire_title(title: impl Into<String>) -> Text {
-    text(title)
-        .named("questionnaire-title")
-        .text_size(16.0)
-        .line_height(24.0)
-        .font_weight(600)
-        .text_wrap(WrapStyle::Pretty)
-}
-
-/// Help under the question. The title is the item's legend, outside the
-/// item's gap, so the description sits straight under it.
-#[must_use]
-pub fn questionnaire_description(description: impl Into<String>) -> Text {
-    text(description)
-        .named("questionnaire-description")
-        .margin_top(-20.0)
-        .text_size(14.0)
-        .line_height(20.0)
-        .text_wrap(WrapStyle::Pretty)
-        .text_color(theme().muted_foreground)
-}
-
-/// The column of [`questionnaire_choice`]s and the [`questionnaire_input`].
-#[must_use]
-pub fn questionnaire_choices() -> Div {
-    div()
-        .named("questionnaire-choices")
-        .display(Display::Grid)
-        .gap(12.0)
-        .min_width(0.0)
+        .into_element()
+    }
 }
 
 /// What a choice is given. Its label is the parent's slot, made anew by
@@ -927,34 +1079,8 @@ impl PartialEq for QuestionnaireChoiceProps {
     }
 }
 
-/// A choice of the question it sits in, with `value`: a box (radio or
-/// checkbox), its `label` with an optional muted second line, and its
-/// shortcut key.
-#[must_use]
-#[track_caller]
-pub fn questionnaire_choice(value: &str, label: impl IntoElement, description: Option<&str>) -> ComponentElement {
-    let props = QuestionnaireChoiceProps {
-        value: value.to_owned(),
-        label: label.into_element(),
-        description: description.map(str::to_owned),
-        at: Location::caller(),
-    };
-    component(props, |cx| {
-        let props = cx.props();
-        let at = props.with_untracked(|p| p.at);
-        let q = use_questionnaire("questionnaire_choice", at);
-        let item = use_item("questionnaire_choice", at);
-        move || {
-            let (Some(q), Some(ItemContext(name))) = (&q, &item) else {
-                return Element::Empty;
-            };
-            props.with(|p| choice(q, name, p)).into_element()
-        }
-    })
-}
-
 fn choice(q: &Questionnaire, name: &str, p: &QuestionnaireChoiceProps) -> Div {
-    let t = theme();
+    let t = crate::theme::use_theme();
     let (value, description) = (p.value.as_str(), p.description.as_deref());
     let i = q.index(name).unwrap_or_default();
     let item = q.items.get(i).cloned();
@@ -963,10 +1089,17 @@ fn choice(q: &Questionnaire, name: &str, p: &QuestionnaireChoiceProps) -> Div {
         .and_then(|it| it.choices.iter().position(|v| v == value))
         .unwrap_or_default();
     let multiple = item.as_ref().is_some_and(|it| it.multiple);
-    let words = q.words(i);
-    let checked = item.as_ref().is_some_and(|it| q.answer(i).checked(it, &words, value));
-    let invalid = q.invalid(i);
-    let shortcut = q.shortcuts().and_then(|s| s.key(k));
+    let (answers, name_of_choice) = (q.clone(), value.to_owned());
+    let checked = gui::Computed::new(move || {
+        answers
+            .items
+            .get(i)
+            .is_some_and(|it| answers.answer(i).checked(it, &answers.words(i), &name_of_choice))
+    });
+    let state = q.clone();
+    let invalid = gui::Computed::new(move || state.invalid(i));
+    let state = q.clone();
+    let shortcut = move || state.shortcuts().and_then(|s| s.key(k));
     let focus = q.choice_focus.get(i).and_then(|f| f.get(k)).copied();
 
     // Vue's `translate-y-[--spacing(0.45)]` (`translate-y-0.5` beside a
@@ -983,41 +1116,66 @@ fn choice(q: &Questionnaire, name: &str, p: &QuestionnaireChoiceProps) -> Div {
         .justify_content(Justify::Center)
         .border(1.0)
         .radius(if multiple { 4.0 } else { 9999.0 })
-        .border_color(if checked { t.primary } else { t.input })
-        .when(checked, |d| d.background(t.primary).text_color(t.primary_foreground))
-        .when(!checked && t.dark, |d| d.background(t.input.opacity(0.3)))
-        .when(checked && multiple, |d| d.child(icon(Icon::Check).size(14.0)))
-        .when(checked && !multiple, |d| {
-            d.child(div().size(8.0).radius(9999.0).background(t.primary_foreground))
-        });
-    let key = shortcut.map(|c| {
-        div()
-            .named("questionnaire-choice-shortcut")
-            .display(Display::Flex)
-            .size(20.0)
-            .flex_shrink(0.0)
-            .position(Position::Relative)
-            .top(nudge)
-            .margin_left(Length::Auto)
-            .align_items(Align::Center)
-            .justify_content(Justify::Center)
-            .radius(8.0)
-            .border(1.0)
-            .border_color(t.input)
-            .background(t.background)
-            .shadow(Shadow {
-                x: 0.0,
-                y: 1.0,
-                blur: 2.0,
-                spread: 0.0,
-                color: Color::BLACK.opacity(0.05),
+        .border_color(move || {
+            t.color(if checked.get() {
+                ColorRole::Primary
+            } else {
+                ColorRole::Input
             })
-            .font_family(FontFamily::GEIST_MONO)
-            .font_weight(500)
-            .text_size(10.0)
-            .line_height(10.0)
-            .text_color(t.muted_foreground)
-            .child(c.to_string())
+        })
+        .background(move || {
+            let t = t.colors();
+            if checked.get() {
+                Some(t.primary)
+            } else {
+                t.dark.then(|| t.input.opacity(0.3))
+            }
+        })
+        .text_color(move || checked.get().then(|| t.color(ColorRole::PrimaryForeground)))
+        .child(gui::component::show(
+            move || checked.get(),
+            move || {
+                if multiple {
+                    icon(Icon::Check).size(14.0).into_element()
+                } else {
+                    div()
+                        .size(8.0)
+                        .radius(9999.0)
+                        .background(move || t.color(ColorRole::PrimaryForeground))
+                        .into_element()
+                }
+            },
+        ));
+    let key = gui::component::dynamic_view(shortcut, move |c| {
+        c.map(|c| {
+            div()
+                .named("questionnaire-choice-shortcut")
+                .display(Display::Flex)
+                .size(20.0)
+                .flex_shrink(0.0)
+                .position(Position::Relative)
+                .top(nudge)
+                .margin_left(Length::Auto)
+                .align_items(Align::Center)
+                .justify_content(Justify::Center)
+                .radius(8.0)
+                .border(1.0)
+                .border_color(move || t.color(ColorRole::Input))
+                .background(move || t.color(ColorRole::Background))
+                .shadow(Shadow {
+                    x: 0.0,
+                    y: 1.0,
+                    blur: 2.0,
+                    spread: 0.0,
+                    color: Color::BLACK.opacity(0.05),
+                })
+                .font_family(FontFamily::GEIST_MONO)
+                .font_weight(500)
+                .text_size(10.0)
+                .line_height(10.0)
+                .text_color(move || t.color(ColorRole::MutedForeground))
+                .child(c.to_string())
+        })
     });
 
     let (q2, name2, value2) = (q.clone(), name.to_owned(), value.to_owned());
@@ -1047,18 +1205,22 @@ fn choice(q: &Questionnaire, name: &str, p: &QuestionnaireChoiceProps) -> Div {
         .line_height(20.0)
         .text_align(TextAlign::Left)
         .cursor(Cursor::Pointer)
-        .border_color(match (invalid, checked) {
-            (true, _) => t.destructive,
-            (false, true) => t.primary.opacity(0.4),
-            (false, false) => t.input,
+        .bound_focus_ring(it, move || match (invalid.get(), checked.get()) {
+            (true, _) => t.color(ColorRole::Destructive),
+            (false, true) => t.color(ColorRole::Primary).opacity(0.4),
+            (false, false) => t.color(ColorRole::Input),
         })
-        .when(checked, |d| d.background(t.muted))
-        .when(!checked && t.dark, |d| d.background(t.input.opacity(0.2)))
-        .when(!checked, |d| {
-            d.background_while(move || it.hovered(), t.muted.opacity(0.5))
+        .background(move || {
+            let t = t.colors();
+            if checked.get() {
+                Some(t.muted)
+            } else if it.hovered() {
+                Some(t.muted.opacity(0.5))
+            } else {
+                t.dark.then(|| t.input.opacity(0.2))
+            }
         })
         .when_some(focus, Div::track_focus)
-        .focus_ring_on(it, &t)
         .on_click(move |_| q2.choose(&name2, &value2))
         // Enter on a checked choice moves on, as Vue's answer Enter does.
         .on_key_down(move |ev| {
@@ -1095,10 +1257,10 @@ fn choice(q: &Questionnaire, name: &str, p: &QuestionnaireChoiceProps) -> Div {
 fn choice_description(description: &str) -> Text {
     text(description)
         .named("questionnaire-choice-description")
-        .text_color(theme().muted_foreground)
+        .text_color(|| theme().muted_foreground)
 }
 
-/// What [`questionnaire_input`] is given.
+/// What [`QuestionParts::input`] is given.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuestionnaireInputProps {
     placeholder: Option<String>,
@@ -1106,18 +1268,7 @@ pub struct QuestionnaireInputProps {
     at: &'static Location<'static>,
 }
 
-/// The text box for an answer of one's own, after the choices of an item
-/// declared [`QuestionnaireItem::with_input`].
-#[must_use]
-#[track_caller]
-pub fn questionnaire_input() -> QuestionnaireInput {
-    QuestionnaireInput(QuestionnaireInputProps {
-        placeholder: None,
-        at: Location::caller(),
-    })
-}
-
-/// A [`questionnaire_input`] being built.
+/// A [`QuestionParts::input`] being built.
 pub struct QuestionnaireInput(QuestionnaireInputProps);
 
 impl QuestionnaireInput {
@@ -1130,110 +1281,76 @@ impl QuestionnaireInput {
 
 impl IntoElement for QuestionnaireInput {
     fn into_element(self) -> Element {
-        component(self.0, |cx| {
-            let props = cx.props();
-            let at = props.with_untracked(|p| p.at);
-            let q = use_questionnaire("questionnaire_input", at);
-            let item = use_item("questionnaire_input", at);
-            move || {
-                let t = theme();
-                let (Some(q), Some(ItemContext(name))) = (&q, &item) else {
-                    return Element::Empty;
-                };
-                let Some(i) = q.index(name) else {
-                    return Element::Empty;
-                };
-                let Some(field) = q.fields.get(i) else {
-                    return Element::Empty;
-                };
-                let invalid = q.invalid(i);
-                input()
-                    .field(*field)
-                    .named("questionnaire-input")
-                    .transition(Properties::COLOR | Properties::SHADOW | Properties::BACKGROUND)
-                    .when_some(props.with(|p| p.placeholder.clone()), crate::input::Input::placeholder)
-                    .when(invalid, |d| {
-                        d.border_color(t.destructive)
-                            .ring(Ring::new(3.0, t.destructive.opacity(if t.dark { 0.4 } else { 0.2 })))
-                    })
-                    .map(move |el| {
-                        el.selection_color(t.primary).when(invalid, |d| {
-                            d.with_interaction(|d, it| {
-                                d.ring_while(move || it.focus_visible(), &destructive_ring(gui::Style::default(), &t))
-                            })
-                        })
-                    })
-                    .into_element()
-            }
+        let props = self.0;
+        gui::component::once::component(move || {
+            let q = use_questionnaire("questionnaire_input", props.at);
+            let item = use_item("questionnaire_input", props.at);
+            let (Some(q), Some(ItemContext(name))) = (q, item) else {
+                return Element::Empty;
+            };
+            let Some(i) = q.index(&name) else {
+                return Element::Empty;
+            };
+            let Some(field) = q.fields.get(i).copied() else {
+                return Element::Empty;
+            };
+            let t = crate::theme::use_theme();
+            input()
+                .field(field)
+                .named("questionnaire-input")
+                .transition(Properties::COLOR | Properties::SHADOW | Properties::BACKGROUND)
+                .when_some(props.placeholder, crate::input::Input::placeholder)
+                .map(move |el| el.selection_color(move || t.color(crate::theme::ColorRole::Primary)))
+                .into_element()
+                .restyle(move |mut style| {
+                    if q.invalid(i) {
+                        let colors = t.colors();
+                        style.border_color = Some(colors.destructive);
+                        style.ring = destructive_ring(gui::Style::default(), &colors).ring;
+                    }
+                    style
+                })
         })
         .into_element()
     }
 }
 
-/// What is missing, shown once moving on was tried without an answer.
-#[must_use]
-#[track_caller]
-pub fn questionnaire_error() -> ComponentElement {
-    error_part("questionnaire_error", None, Location::caller())
-}
-
-/// The error with a message of one's own (Vue's error slot), shown while
-/// the question is invalid; an empty message keeps an empty line.
-#[must_use]
-#[track_caller]
-pub fn questionnaire_error_with(message: impl Into<String>) -> ComponentElement {
-    error_part("questionnaire_error_with", Some(message.into()), Location::caller())
-}
-
 /// The error part, made by the public constructor `part`.
-fn error_part(part: &'static str, message: Option<String>, at: &'static Location<'static>) -> ComponentElement {
-    component((part, message, at), |cx| {
-        let props = cx.props();
-        let (part, at) = props.with_untracked(|p| (p.0, p.2));
-        let q = use_questionnaire(part, at);
-        let item = use_item(part, at);
-        move || {
-            let (Some(q), Some(ItemContext(name))) = (&q, &item) else {
-                return Element::Empty;
-            };
-            let Some(i) = q.index(name) else {
-                return Element::Empty;
-            };
-            if !q.invalid(i) {
-                return Element::Empty;
-            }
-            let required = q.items.get(i).is_some_and(|it| it.required);
-            let message = props.with(|p| p.1.clone()).unwrap_or_else(|| {
-                if required {
-                    "Choose an answer to continue."
+fn error_part(
+    part: &'static str,
+    message: Option<gui::value::Value<String>>,
+    at: &'static Location<'static>,
+) -> ComponentElement {
+    gui::component::once::component(move || {
+        let (q, item) = (use_questionnaire(part, at), use_item(part, at));
+        let (Some(q), Some(ItemContext(name))) = (q, item) else {
+            return Element::Empty;
+        };
+        let Some(i) = q.index(&name) else {
+            return Element::Empty;
+        };
+        let message = message.unwrap_or_else(|| {
+            gui::value::Value::Fixed({
+                if q.items.get(i).is_some_and(|it| it.required) {
+                    "Choose an answer to continue.".to_owned()
                 } else {
-                    "Choose an answer or skip this question."
+                    "Choose an answer or skip this question.".to_owned()
                 }
-                .to_owned()
-            });
-            text(message)
-                .named("questionnaire-error")
-                .text_size(14.0)
-                .line_height(20.0)
-                .text_color(theme().destructive)
-                .into_element()
-        }
+            })
+        });
+        let t = crate::theme::use_theme();
+        let message = match message {
+            gui::value::Value::Fixed(s) => text(s),
+            gui::value::Value::Bound(f) => gui::text_bound(move || f()),
+        };
+        message
+            .named("questionnaire-error")
+            .display(move || if q.invalid(i) { Display::Block } else { Display::None })
+            .text_size(14.0)
+            .line_height(20.0)
+            .text_color(move || t.color(crate::theme::ColorRole::Destructive))
+            .into_element()
     })
-}
-
-/// The row of previous, skip and next (or submit), each in its own column.
-#[must_use]
-pub fn questionnaire_actions() -> Div {
-    div()
-        .named("questionnaire-actions")
-        .display(Display::Grid)
-        .grid_columns(vec![gui::Track::Fr(1.0), gui::Track::Auto, gui::Track::Auto])
-        .align_items(Align::Center)
-        .width(pct(100.0))
-        // The base's `min-h-11` is a utility: it wins over the style's `sm:min-h-9`, which sits in the
-        // components layer (Chrome measures the row 44 tall in every style).
-        .min_height(44.0)
-        .gap(8.0)
 }
 
 /// Which navigation button a part is.
@@ -1311,35 +1428,38 @@ impl QuestionnaireNav {
     }
 }
 
-impl IntoElement for QuestionnaireNav {
-    fn into_element(self) -> Element {
-        component(self.0, |cx| {
-            let props = cx.props();
-            let q = use_questionnaire(props.with_untracked(|p| p.nav).part(), props.with_untracked(|p| p.at));
-            move || {
-                let Some(q) = q.clone() else {
-                    return Element::Empty;
-                };
-                props
-                    .with(|p| nav_button(q, p))
-                    .map_or(Element::Empty, IntoElement::into_element)
-            }
+impl QuestionnaireNav {
+    fn element(self) -> Element {
+        let p = self.0;
+        gui::component::once::component(move || {
+            let Some(q) = use_questionnaire(p.nav.part(), p.at) else {
+                return Element::Empty;
+            };
+            let shown = q.clone();
+            let nav = p.nav;
+            nav_button(q, &p)
+                .display(move || {
+                    if match nav {
+                        Nav::Previous => shown.total() > 1 && !shown.first(),
+                        Nav::Skip => shown.active_item().is_some_and(|it| !it.required),
+                        Nav::Next => shown.total() > 1 && !shown.last(),
+                        Nav::Submit => shown.total() > 0 && shown.last(),
+                    } {
+                        Display::Flex
+                    } else {
+                        Display::None
+                    }
+                })
+                .into_element()
         })
         .into_element()
     }
 }
 
-fn nav_button(q: Questionnaire, p: &QuestionnaireNavProps) -> Option<Div> {
-    let shown = match p.nav {
-        Nav::Previous => q.total() > 1 && !q.first(),
-        Nav::Skip => q.active_item().is_some_and(|it| !it.required),
-        Nav::Next => q.total() > 1 && !q.last(),
-        Nav::Submit => q.total() > 0 && q.last(),
-    };
-    if !shown {
-        return None;
-    }
-    let disabled = p.disabled_when.as_ref().is_some_and(|f| f.call(q.active_status()));
+fn nav_button(q: Questionnaire, p: &QuestionnaireNavProps) -> Div {
+    let disabled_when = p.disabled_when.clone();
+    let status = q.clone();
+    let disabled = move || disabled_when.as_ref().is_some_and(|f| f.call(status.active_status()));
     let (name, column) = match p.nav {
         Nav::Previous => ("questionnaire-previous", 1),
         Nav::Skip => ("questionnaire-skip", 2),
@@ -1363,63 +1483,281 @@ fn nav_button(q: Questionnaire, p: &QuestionnaireNavProps) -> Option<Div> {
             Nav::Next => q.next(),
             Nav::Submit => q.submit(),
         });
-    Some(if nav == Nav::Previous {
+    if nav == Nav::Previous {
         let mut b = b;
         b.style_mut().justify_self = Some(Align::Start);
         b.into_div()
     } else {
         b.justify_self(Align::End).into_div()
-    })
+    }
 }
 
-/// Back one question; hidden on the first.
-#[must_use]
-#[track_caller]
-pub fn questionnaire_previous(label: &str) -> QuestionnaireNav {
-    QuestionnaireNav::new(Nav::Previous, label)
-}
-
-/// Skip this question; shown only on optional questions.
-#[must_use]
-#[track_caller]
-pub fn questionnaire_skip(label: &str) -> QuestionnaireNav {
-    QuestionnaireNav::new(Nav::Skip, label)
-}
-
-/// On to the next question; hidden on the last.
-#[must_use]
-#[track_caller]
-pub fn questionnaire_next(label: &str) -> QuestionnaireNav {
-    QuestionnaireNav::new(Nav::Next, label)
-}
-
-/// Submit every answer; shown only on the last question.
-#[must_use]
-#[track_caller]
-pub fn questionnaire_submit(label: &str) -> QuestionnaireNav {
-    QuestionnaireNav::new(Nav::Submit, label)
-}
-
-/// `button` as the form's reset (`type="reset"`): back to the default
-/// answers and the opening question, then the questionnaire's `on_reset`.
-#[must_use]
-#[track_caller]
-pub fn questionnaire_reset(button: impl Into<Div>) -> Part<()> {
-    Part::new((), button.into(), |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let q = use_questionnaire("questionnaire_reset", part_at(props));
-            move || {
-                let q = q.clone();
-                props
-                    .with(|p| p.slot.0.clone())
-                    .on_click(move |_| {
-                        if let Some(q) = &q {
-                            q.reset();
-                        }
-                    })
-                    .into_element()
+impl<'s> QuestionnaireParts<'s> {
+    /// A card whose sections and footer can host this form's parts.
+    pub fn card(
+        &self,
+        parts: impl for<'p> FnOnce(
+            QuestionnaireCardPart<'s, 'p, crate::CardScope>,
+        ) -> QuestionnaireCardPart<'s, 'p, crate::CardScope>,
+    ) -> QuestionnaireNode<'s> {
+        QuestionnaireNode::new(crate::card(|p| parts(QuestionnaireNode::new(p)).node))
+    }
+    /// Ordinary content to place alongside a scoped child.
+    pub fn content(&self, content: impl IntoElement) -> QuestionnaireNode<'s, Element> {
+        QuestionnaireNode::new(content.into_element())
+    }
+    /// A row whose children keep the form's scope.
+    pub fn row(&self, children: impl IntoIterator<Item = QuestionnaireNode<'s, Element>>) -> QuestionnaireNode<'s> {
+        QuestionnaireNode::new(gui::row(|lay| {
+            for child in children {
+                lay.hug(child.node);
             }
+        }))
+    }
+
+    /// "Question 2 of 3".
+    #[track_caller]
+    pub fn progress(&self) -> QuestionnaireNode<'s> {
+        self.progress_with(|s| text(format!("Question {} of {}", s.current, s.total)).into_element())
+    }
+
+    /// The progress box around what `content` makes of the questionnaire's
+    /// place (Vue's progress slot, with its `current` and `total`).
+    #[track_caller]
+    pub fn progress_with(
+        &self,
+        content: impl Fn(QuestionnaireProgressState) -> Element + 'static,
+    ) -> QuestionnaireNode<'s> {
+        let root = div()
+            .named("questionnaire-progress")
+            .align_self(Align::Start)
+            .min_width(PROGRESS_MIN_WIDTH)
+            .text_size(12.0)
+            .line_height(16.0)
+            .font_weight(500)
+            .text_color(|| theme().muted_foreground)
+            .tabular_nums(true);
+        let at = Location::caller();
+        let content = Rc::new(content);
+        QuestionnaireNode::new(root.child(gui::component::once::component(move || {
+            let q = use_questionnaire("questionnaire_progress", at);
+            gui::component::dynamic_view(
+                move || q.as_ref().map_or((0, 0), |q| (q.current(), q.total())),
+                move |&(current, total)| content(QuestionnaireProgressState { current, total }),
+            )
+        })))
+    }
+
+    /// One question, shown while it is the open one (Vue hides the rest). Fill
+    /// it with title, description, choices and error: they belong to it.
+    #[track_caller]
+    pub fn item(&self, name: &str) -> QuestionnaireNode<'s, QuestionnaireItemView> {
+        let root = div()
+            .named("questionnaire-item")
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(20.0)
+            .min_width(0.0);
+        QuestionnaireNode::new(QuestionnaireItemView {
+            name: name.to_owned(),
+            root,
+            at: Location::caller(),
         })
-    })
+    }
+
+    /// The row of previous, skip and next (or submit), each in its own column.
+    pub fn actions(
+        &self,
+        parts: impl for<'a> FnOnce(
+            crate::base_parts::Parts<'a, QuestionnaireActions>,
+        ) -> crate::base_parts::Parts<'a, QuestionnaireActions>,
+    ) -> QuestionnaireNode<'s> {
+        let grid = div()
+            .named("questionnaire-actions")
+            .display(Display::Grid)
+            .grid_columns(vec![gui::Track::Fr(1.0), gui::Track::Auto, gui::Track::Auto])
+            .align_items(Align::Center)
+            .width(pct(100.0))
+            // The base's `min-h-11` is a utility: it wins over the style's `sm:min-h-9`, which sits in the
+            // components layer (Chrome measures the row 44 tall in every style).
+            .min_height(44.0)
+            .gap(8.0);
+        QuestionnaireNode::new(crate::base_parts::build(grid, QuestionnaireActions, parts))
+    }
+}
+
+/// Navigation controls can only be installed in the action row that supplies this scope.
+///
+/// ```compile_fail
+/// let _ = shadcn::questionnaire(vec![]).compose(|root, form| {
+///     let _ = gui::div().child(form.actions(|row| row.next("Next")));
+///     root
+/// });
+/// ```
+pub struct QuestionnaireActions;
+
+impl crate::base_parts::Parts<'_, QuestionnaireActions> {
+    /// A next button with custom validation or styling.
+    #[track_caller]
+    pub fn next_with(self, label: &str, configure: impl FnOnce(QuestionnaireNav) -> QuestionnaireNav) -> Self {
+        self.child(configure(QuestionnaireNav::new(Nav::Next, label)).element())
+    }
+
+    /// A submit button with custom validation or styling.
+    #[track_caller]
+    pub fn submit_with(self, label: &str, configure: impl FnOnce(QuestionnaireNav) -> QuestionnaireNav) -> Self {
+        self.child(configure(QuestionnaireNav::new(Nav::Submit, label)).element())
+    }
+
+    /// Back one question; hidden on the first.
+    #[track_caller]
+    pub fn previous(self, label: &str) -> Self {
+        self.child(QuestionnaireNav::new(Nav::Previous, label).element())
+    }
+
+    /// On to the next question; hidden on the last.
+    #[track_caller]
+    pub fn next(self, label: &str) -> Self {
+        self.child(QuestionnaireNav::new(Nav::Next, label).element())
+    }
+
+    /// Skip this question; shown only on optional questions.
+    #[track_caller]
+    pub fn skip(self, label: &str) -> Self {
+        self.child(QuestionnaireNav::new(Nav::Skip, label).element())
+    }
+
+    /// Submit every answer; shown only on the last question.
+    #[track_caller]
+    pub fn submit(self, label: &str) -> Self {
+        self.child(QuestionnaireNav::new(Nav::Submit, label).element())
+    }
+
+    /// `button` as the form's reset (`type="reset"`): back to the default
+    /// answers and the opening question, then the questionnaire's `on_reset`.
+    #[track_caller]
+    pub fn reset(self, button: impl Into<Div>) -> Self {
+        let button = button.into();
+        let at = Location::caller();
+        self.child(gui::component::once::component(move || {
+            let q = use_questionnaire("questionnaire_reset", at);
+            button.on_click(move |_| {
+                if let Some(q) = &q {
+                    q.reset();
+                }
+            })
+        }))
+    }
+}
+
+impl<'s> QuestionParts<'s> {
+    /// The form's progress shown inside this question.
+    pub fn progress(&self) -> QuestionnaireNode<'s> {
+        QuestionnaireParts(self.0).progress()
+    }
+
+    pub fn progress_with(
+        &self,
+        content: impl Fn(QuestionnaireProgressState) -> Element + 'static,
+    ) -> QuestionnaireNode<'s> {
+        QuestionnaireParts(self.0).progress_with(content)
+    }
+
+    /// The question.
+    pub fn title(&self, title: impl Into<String>) -> QuestionnaireNode<'s, Text> {
+        QuestionnaireNode::new(
+            text(title)
+                .named("questionnaire-title")
+                .text_size(16.0)
+                .line_height(24.0)
+                .font_weight(600)
+                .text_wrap(WrapStyle::Pretty),
+        )
+    }
+
+    /// Help under the question. The title is the item's legend, outside the
+    /// item's gap, so the description sits straight under it.
+    pub fn description(&self, description: impl Into<String>) -> QuestionnaireNode<'s, Text> {
+        QuestionnaireNode::new(
+            text(description)
+                .named("questionnaire-description")
+                .margin_top(-20.0)
+                .text_size(14.0)
+                .line_height(20.0)
+                .text_wrap(WrapStyle::Pretty)
+                .text_color(|| theme().muted_foreground),
+        )
+    }
+
+    /// The column of [`Self::choice`]s and the [`QuestionParts::input`].
+    pub fn choices(&self) -> QuestionnaireNode<'s> {
+        QuestionnaireNode::new(
+            div()
+                .named("questionnaire-choices")
+                .display(Display::Grid)
+                .gap(12.0)
+                .min_width(0.0),
+        )
+    }
+
+    /// A choice of the question it sits in, with `value`: a box (radio or
+    /// checkbox), its `label` with an optional muted second line, and its
+    /// shortcut key.
+    #[track_caller]
+    pub fn choice(
+        &self,
+        value: &str,
+        label: impl IntoElement,
+        description: Option<&str>,
+    ) -> QuestionnaireNode<'s, ComponentElement> {
+        let props = QuestionnaireChoiceProps {
+            value: value.to_owned(),
+            label: label.into_element(),
+            description: description.map(str::to_owned),
+            at: Location::caller(),
+        };
+        QuestionnaireNode::new(gui::component::once::component(move || {
+            let q = use_questionnaire("questionnaire_choice", props.at);
+            let item = use_item("questionnaire_choice", props.at);
+            let (Some(q), Some(ItemContext(name))) = (q, item) else {
+                return Element::Empty;
+            };
+            choice(&q, &name, &props).into_element()
+        }))
+    }
+
+    /// The text box for an answer of one's own, after the choices of an item
+    /// declared [`QuestionnaireItem::with_input`].
+    #[track_caller]
+    pub fn input(&self) -> QuestionnaireNode<'s, QuestionnaireInput> {
+        QuestionnaireNode::new(QuestionnaireInput(QuestionnaireInputProps {
+            placeholder: None,
+            at: Location::caller(),
+        }))
+    }
+
+    /// What is missing, shown once moving on was tried without an answer.
+    #[track_caller]
+    pub fn error(&self) -> QuestionnaireNode<'s, ComponentElement> {
+        QuestionnaireNode::new(error_part("questionnaire_error", None, Location::caller()))
+    }
+
+    /// The error with a message of one's own (Vue's error slot), shown while
+    /// the question is invalid; an empty message keeps an empty line.
+    #[track_caller]
+    pub fn error_with<M>(
+        &self,
+        message: impl gui::value::IntoValue<String, M>,
+    ) -> QuestionnaireNode<'s, ComponentElement> {
+        QuestionnaireNode::new(error_part(
+            "questionnaire_error_with",
+            Some(message.into_value()),
+            Location::caller(),
+        ))
+    }
+}
+impl QuestionnaireNode<'_, QuestionnaireInput> {
+    pub fn placeholder(self, words: impl Into<String>) -> Self {
+        Self::new(self.node.placeholder(words))
+    }
 }

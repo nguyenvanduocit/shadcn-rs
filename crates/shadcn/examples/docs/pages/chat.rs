@@ -9,13 +9,11 @@ use gui::prelude::*;
 use gui::{Div, Element, Icon, Model, ScenarioError, Side, SideAlign, Signal, TextField, div, icon, text};
 use shadcn::{
     BubbleAlign, BubbleProps, BubbleVariant, ButtonSize, ButtonVariant, InputGroupAlign, InputGroupButtonSize,
-    MarkerVariant, MenuItem, MessageProps, MessageScrollerDirection, MessageScrollerProps, TraceStatus, bubble,
-    bubble_content, button, dropdown_menu, dropdown_menu_content, dropdown_menu_item, dropdown_menu_separator,
-    dropdown_menu_trigger, hover_card, input_group, input_group_addon,
-    input_group_button, input_group_textarea, marker, message, message_content, message_scroller,
-    message_scroller_button, message_scroller_provider, message_scroller_viewport, progress, spinner, theme, tooltip,
-    trace, trace_action, trace_collapsible, trace_collapsible_content,
-    trace_collapsible_trigger, trace_end_icon, trace_icon, trace_line, trace_title,
+    MarkerVariant, MenuItem, MessageProps, MessageScrollerDirection, MessageScrollerProps, TraceStatus, bubble, button,
+    dropdown_menu, dropdown_menu_content, dropdown_menu_item, dropdown_menu_separator, dropdown_menu_trigger,
+    hover_card, input_group, input_group_addon, input_group_button, input_group_textarea, marker, message,
+    message_scroller, message_scroller_provider, progress, spinner, theme, tooltip, trace, trace_action,
+    trace_collapsible, trace_end_icon, trace_icon, trace_line, trace_title,
 };
 
 use super::markdown::markdown;
@@ -99,7 +97,7 @@ impl Checkpoints {
                     user_turn(&words)
                 } else {
                     let p = MessageProps::default();
-                    message(p).child(message_content(p).child(said(&words)))
+                    message(p, |root| root.content(|content| content.child(said(&words))))
                 };
                 let me = self.clone();
                 let mark = checkpoint.map(|label| {
@@ -190,30 +188,43 @@ impl Sources {
 
     fn view(&self) -> Div {
         // Each URL once, in the order first cited.
-        let mut unique: Vec<(&str, &str)> = Vec::new();
-        for &(url, title) in SOURCES.iter().take(self.cited.get()) {
-            if !unique.iter().any(|(u, _)| *u == url) {
-                unique.push((url, title));
+        let cited = self.cited;
+        let unique = move || {
+            let mut unique = Vec::new();
+            for &(url, title) in SOURCES.iter().take(cited.get()) {
+                if !unique.iter().any(|(u, _)| *u == url) {
+                    unique.push((url, title));
+                }
             }
-        }
-        let used = (!unique.is_empty()).then(|| {
+            unique
+        };
+        let used = (cited.get() > 0).then(|| {
             let head = trace_line(None)
                 .child(trace_icon(icon(Icon::Globe)))
-                .child(trace_title(format!("Used {} sources", unique.len())));
-            let links = unique.iter().map(|(_, title)| {
-                trace_action(
-                    false,
-                    trace_line(None)
-                        .child(trace_title(*title))
-                        .child(trace_end_icon(icon(Icon::ArrowUpRight))),
-                )
-            });
+                .child(gui::component::dynamic_view(
+                    move || unique().len(),
+                    |n| trace_title(format!("Used {n} sources")),
+                ));
+            let links = gui::component::each(
+                unique,
+                |(url, _)| *url,
+                |row| {
+                    row.with_item(|(_, title)| {
+                        trace_action(
+                            false,
+                            trace_line(None)
+                                .child(trace_title(*title))
+                                .child(trace_end_icon(icon(Icon::ArrowUpRight))),
+                        )
+                    })
+                },
+            );
             trace()
                 .child(
                     trace_collapsible()
                         .model(Model::bind(self.open))
-                        .child(trace_collapsible_trigger(false, head))
-                        .child(trace_collapsible_content().map_root(|c| c.child(trace().children(links)))),
+                        .trigger(false, head)
+                        .content(|c| c.child(trace().child(links))),
                 )
                 .into_element()
         });
@@ -283,8 +294,7 @@ impl Suggestions {
     }
 
     fn view(&self) -> Div {
-        let typed = self.draft.text();
-        let can_send = !typed.trim().is_empty();
+        let draft = self.draft;
         let chips = SUGGESTIONS.iter().map(|(prompt, _)| {
             let me = self.clone();
             button(ButtonVariant::Outline, ButtonSize::Sm)
@@ -293,33 +303,36 @@ impl Suggestions {
                 .on_click(move |_| me.send(prompt))
         });
         let me = self.clone();
-        let enter = (self.clone(), typed.trim().to_owned());
-        let composer = input_group(
-            input_group_textarea(&self.draft)
-                .placeholder("Ask the agent to change your code...")
-                .padding(12.0)
-                .on_submit(move |()| {
-                    if !enter.1.is_empty() {
-                        enter.0.send(&enter.1);
-                    }
-                }),
-        )
-        .addon(
-            input_group_addon(InputGroupAlign::BlockEnd)
-                .button(
-                    input_group_button(ButtonVariant::Outline, InputGroupButtonSize::IconSm)
-                        .radius(9999.0)
-                        .child(icon(Icon::Plus)),
-                )
-                .button(
-                    input_group_button(ButtonVariant::Default, InputGroupButtonSize::IconSm)
-                        .margin_left(Length::Auto)
-                        .radius(9999.0)
-                        .disabled(!can_send)
-                        .child(icon(Icon::ArrowUp))
-                        .on_click(move |_| me.send(typed.trim())),
-                ),
-        );
+        let enter = self.clone();
+        let composer = gui::component::once::component(move || {
+            input_group(
+                input_group_textarea(&draft)
+                    .placeholder("Ask the agent to change your code...")
+                    .padding(12.0)
+                    .on_submit(move |()| {
+                        let typed = draft.text();
+                        if !typed.trim().is_empty() {
+                            enter.send(typed.trim());
+                        }
+                    }),
+            )
+            .addon(
+                input_group_addon(InputGroupAlign::BlockEnd)
+                    .button(
+                        input_group_button(ButtonVariant::Outline, InputGroupButtonSize::IconSm)
+                            .radius(9999.0)
+                            .child(icon(Icon::Plus)),
+                    )
+                    .button(
+                        input_group_button(ButtonVariant::Default, InputGroupButtonSize::IconSm)
+                            .margin_left(Length::Auto)
+                            .radius(9999.0)
+                            .disabled(move || draft.text().trim().is_empty())
+                            .child(icon(Icon::ArrowUp))
+                            .on_click(move |_| me.send(draft.text().trim())),
+                    ),
+            )
+        });
         let p = MessageProps::default();
         div()
             .margin_x(Length::Auto)
@@ -338,7 +351,7 @@ impl Suggestions {
                         .flex_direction(FlexDirection::Column)
                         .gap(16.0)
                         .child(user_turn(&prompt))
-                        .child(message(p).child(message_content(p).child(text(reply)))),
+                        .child(message(p, |root| root.content(|content| content.child(text(reply))))),
                 )
             })
             .child(
@@ -403,7 +416,10 @@ const CHUNKED: Source = Source {
 /// hover card with the source's title and summary.
 fn citation(source: &Source) -> Element {
     let t = theme();
-    hover_card(button(ButtonVariant::Secondary, ButtonSize::Xs).child(source.host), |panel| panel
+    hover_card(
+        button(ButtonVariant::Secondary, ButtonSize::Xs).child(source.host),
+        |panel| {
+            panel
                 .width(256.0)
                 .display(Display::Flex)
                 .flex_direction(FlexDirection::Column)
@@ -415,10 +431,12 @@ fn citation(source: &Source) -> Element {
                         .text_size(12.0)
                         .line_height(16.0)
                         .text_color(t.muted_foreground),
-                ))
-        .open_delay(Duration::from_millis(10))
-        .close_delay(Duration::from_millis(100))
-        .into_element()
+                )
+        },
+    )
+    .open_delay(Duration::from_millis(10))
+    .close_delay(Duration::from_millis(100))
+    .into_element()
 }
 
 fn citations() -> Div {
@@ -479,7 +497,10 @@ fn context() -> Div {
         .justify_content(Justify::Center)
         .padding_y(48.0)
         .child(
-            hover_card(button(ButtonVariant::Outline, ButtonSize::Sm).child(format!("{percent}% context")), |panel| panel
+            hover_card(
+                button(ButtonVariant::Outline, ButtonSize::Sm).child(format!("{percent}% context")),
+                |panel| {
+                    panel
                         .width(256.0)
                         .display(Display::Flex)
                         .flex_direction(FlexDirection::Column)
@@ -514,10 +535,12 @@ fn context() -> Div {
                                         .child(text(*label).text_color(t.muted_foreground))
                                         .child(text(tokens(*value)))
                                 })),
-                        ))
-                // The demo's delays: open almost at once, close soon after.
-                .open_delay(Duration::from_millis(10))
-                .close_delay(Duration::from_millis(100)),
+                        )
+                },
+            )
+            // The demo's delays: open almost at once, close soon after.
+            .open_delay(Duration::from_millis(10))
+            .close_delay(Duration::from_millis(100)),
         )
 }
 
@@ -596,36 +619,38 @@ enum Status {
 enum Part {
     /// The thought so far; open while it runs unless the reader chose.
     Reasoning {
-        text: String,
-        done: bool,
+        text: Signal<String>,
+        done: Signal<bool>,
         open: Follow,
     },
     /// A command, and what it printed once it ran.
     Tool {
         command: &'static str,
-        stdout: Option<&'static str>,
+        stdout: Signal<Option<&'static str>>,
         open: Signal<bool>,
     },
-    Text(String),
+    Text(Signal<String>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct Turn {
     id: String,
     user: bool,
-    parts: Vec<Part>,
+    parts: Signal<Vec<Part>>,
 }
 
 impl Turn {
     /// Vue's `getMessageText`: the text parts, joined.
     fn text(&self) -> String {
-        self.parts
-            .iter()
-            .filter_map(|p| match p {
-                Part::Text(t) => Some(t.as_str()),
-                _ => None,
-            })
-            .collect()
+        self.parts.with(|parts| {
+            parts
+                .iter()
+                .filter_map(|p| match p {
+                    Part::Text(t) => Some(t.get()),
+                    _ => None,
+                })
+                .collect()
+        })
     }
 }
 
@@ -736,7 +761,7 @@ impl Agent {
             t.push(Turn {
                 id,
                 user: true,
-                parts: vec![Part::Text(words)],
+                parts: Signal::new(vec![Part::Text(Signal::new(words))]),
             });
         });
         self.draft.set_text(self.next_ask());
@@ -754,7 +779,7 @@ impl Agent {
                 t.push(Turn {
                     id,
                     user: false,
-                    parts: Vec::new(),
+                    parts: Signal::new(Vec::new()),
                 });
             });
             me.status.set(Status::Streaming);
@@ -772,21 +797,10 @@ impl Agent {
         });
     }
 
-    /// Change the reply's last part.
-    fn edit_last(&self, f: impl FnOnce(&mut Part)) {
-        self.turns.update(|t| {
-            if let Some(part) = t.last_mut().and_then(|turn| turn.parts.last_mut()) {
-                f(part);
-            }
-        });
-    }
-
     fn push(&self, part: Part) {
-        self.turns.update(|t| {
-            if let Some(turn) = t.last_mut() {
-                turn.parts.push(part);
-            }
-        });
+        if let Some(parts) = self.turns.with(|turns| turns.last().map(|t| t.parts)) {
+            parts.update(|p| p.push(part));
+        }
     }
 
     fn step(&self, steps: Rc<[Step]>, i: usize, run: u64) {
@@ -797,68 +811,57 @@ impl Agent {
             None => self.status.set(Status::Ready),
             Some(Step::Sleep(ms)) => self.after(ms, run, next),
             Some(Step::Reasoning(words)) => {
+                let open = Follow::new(true);
+                let done = Signal::new(false);
+                let text = Signal::new(String::new());
                 self.push(Part::Reasoning {
-                    text: String::new(),
-                    done: false,
-                    open: Follow::new(true),
+                    text,
+                    done,
+                    open: open.clone(),
                 });
-                let me = self.clone();
                 self.stream(
+                    text,
                     words,
-                    0,
                     run,
                     Rc::new(move || {
-                        me.edit_last(|p| {
-                            if let Part::Reasoning { done, open, .. } = p {
-                                *done = true;
-                                open.follow(false);
-                            }
-                        });
+                        done.set(true);
+                        open.follow(false);
                         next();
                     }),
                 );
             }
             Some(Step::Tool { command, ms, stdout }) => {
+                let out = Signal::new(None);
                 self.push(Part::Tool {
                     command,
-                    stdout: None,
+                    stdout: out,
                     open: Signal::new(false),
                 });
-                let me = self.clone();
                 self.after(ms, run, move || {
-                    me.edit_last(|p| {
-                        if let Part::Tool { stdout: out, .. } = p {
-                            *out = Some(stdout);
-                        }
-                    });
+                    out.set(Some(stdout));
                     next();
                 });
             }
             Some(Step::Text(words)) => {
-                self.push(Part::Text(String::new()));
-                self.stream(words, 0, run, Rc::new(next));
+                let text = Signal::new(String::new());
+                self.push(Part::Text(text));
+                self.stream(text, words, run, Rc::new(next));
             }
         }
     }
 
     /// Vue's `stream`: three more characters of `words` into the last part
     /// every 16ms, then `done`.
-    fn stream(&self, words: &'static str, shown: usize, run: u64, done: Rc<dyn Fn()>) {
-        let count = shown.saturating_add(3);
-        let end = words.char_indices().nth(count).map_or(words.len(), |(i, _)| i);
-        let part = words.get(..end).unwrap_or(words).to_owned();
-        self.edit_last(|p| match p {
-            Part::Reasoning { text, .. } => *text = part,
-            Part::Text(text) => *text = part,
-            Part::Tool { .. } => {}
-        });
+    fn stream(&self, text: Signal<String>, words: &'static str, run: u64, done: Rc<dyn Fn()>) {
+        let end = words.char_indices().nth(3).map_or(words.len(), |(i, _)| i);
+        let (chunk, rest) = words.split_at(end);
+        text.update(|s| s.push_str(chunk));
         let me = self.clone();
-        let finished = end >= words.len();
         self.after(16, run, move || {
-            if finished {
-                done();
+            if rest.is_empty() {
+                done()
             } else {
-                me.stream(words, count, run, Rc::clone(&done));
+                me.stream(text, rest, run, Rc::clone(&done))
             }
         });
     }
@@ -870,18 +873,23 @@ impl Agent {
         self.draft.set_text(AGENT_SCRIPT[0].0);
     }
 
-    fn reasoning(text: &str, running: bool, open: &Follow) -> Element {
-        let head = trace_line(running.then_some(TraceStatus::Running))
-            .child(trace_icon(if running {
-                spinner().into_element()
-            } else {
-                icon(Icon::CircleCheck).into_element()
-            }))
-            .child(trace_title(if running { "Thinking" } else { "Thought" }));
+    fn reasoning(text: Signal<String>, done: Signal<bool>, open: &Follow) -> Element {
+        let head = gui::component::dynamic_view(
+            move || !done.get(),
+            |&running| {
+                trace_line(running.then_some(TraceStatus::Running))
+                    .child(trace_icon(if running {
+                        spinner().into_element()
+                    } else {
+                        icon(Icon::CircleCheck).into_element()
+                    }))
+                    .child(trace_title(if running { "Thinking" } else { "Thought" }))
+            },
+        );
         trace_collapsible()
             .model(Model::bind(open.open))
-            .child(trace_collapsible_trigger(false, head))
-            .child(trace_collapsible_content().map_root(|c| c.child(text.to_owned())))
+            .trigger(false, head)
+            .content(|c| c.child(gui::text_bound(move || text.get())))
             .into_element()
     }
 
@@ -893,8 +901,8 @@ impl Agent {
                     .child(trace_title(format!("Ran {command}")));
                 trace_collapsible()
                     .model(Model::bind(*open))
-                    .child(trace_collapsible_trigger(false, head))
-                    .child(trace_collapsible_content().map_root(|c| c.child(output(out))))
+                    .trigger(false, head)
+                    .content(|c| c.child(output(out)))
                     .into_element()
             }
             None => {
@@ -911,7 +919,7 @@ impl Agent {
         }
     }
 
-    fn turn(&self, turn: &Turn, live: bool) -> Div {
+    fn turn(&self, turn: &Turn) -> Div {
         if turn.user {
             let p = MessageProps {
                 align: BubbleAlign::End,
@@ -921,102 +929,142 @@ impl Agent {
                 variant: BubbleVariant::Muted,
                 align: BubbleAlign::End,
             };
-            return message(p).child(message_content(p).child(bubble(b).child(bubble_content(b).child(turn.text()))));
+            return message(p, |root| root.content(|content| content.child(bubble(b, turn.text()))));
         }
-        let steps: Vec<Element> = turn
-            .parts
-            .iter()
-            .filter_map(|part| match part {
-                Part::Reasoning { text, done, open } => Some(Self::reasoning(text, !done, open)),
-                Part::Tool { command, stdout, open } => Some(Self::tool(command, *stdout, open, live)),
-                Part::Text(_) => None,
+        let parts = turn.parts;
+        let status = self.status;
+        let steps = move || {
+            parts.with(|p| {
+                p.iter()
+                    .enumerate()
+                    .filter_map(|(i, part)| (!matches!(part, Part::Text(_))).then_some(i))
+                    .collect::<Vec<_>>()
             })
-            .collect();
-        let words = turn.text();
+        };
+        let words = turn.clone();
         let p = MessageProps::default();
-        message(p).child(
-            message_content(p)
-                .gap(12.0)
-                .when(!steps.is_empty(), |c| c.child(trace().children(steps)))
-                .when(!words.is_empty(), |c| c.child(markdown(&words, 14.0))),
-        )
+        message(p, |root| {
+            root.content(|content| {
+                content
+                    .gap(12.0)
+                    .child(gui::component::show(
+                        move || !steps().is_empty(),
+                        move || {
+                            trace().child(gui::component::each(
+                                steps,
+                                |i| *i,
+                                move |row| {
+                                    parts.with(|p| match p.get(row.key()) {
+                                        Some(Part::Reasoning { text, done, open }) => {
+                                            Self::reasoning(*text, *done, open)
+                                        }
+                                        Some(Part::Tool { command, stdout, open }) => {
+                                            let (command, stdout, open) = (*command, *stdout, *open);
+                                            gui::component::dynamic_view(
+                                                move || (stdout.get(), status.get() == Status::Streaming),
+                                                move |&(out, live)| Self::tool(command, out, &open, live),
+                                            )
+                                            .into_element()
+                                        }
+                                        _ => Element::Empty,
+                                    })
+                                },
+                            ))
+                        },
+                    ))
+                    .child(gui::component::dynamic_view(
+                        move || words.text(),
+                        |s| (!s.is_empty()).then(|| markdown(s, 14.0)),
+                    ))
+            })
+        })
     }
 
     fn view(&self) -> Div {
         let t = theme();
-        let turns = self.turns.get();
+        let turns = self.turns;
         let busy = self.status.get() != Status::Ready;
-        let can_send = !self.draft.text().trim().is_empty() && !busy;
+        let draft = self.draft;
+        let status = self.status;
         let (reset, send) = (self.clone(), self.clone());
-        let last = turns.len().saturating_sub(1);
-        let body = if turns.is_empty() {
-            shadcn::empty(|empty| {
-                empty.height(pct(100.0)).header(|header| {
-                    header
-                        .media_icon(Icon::MessageCircleDashed)
-                        .title("What should we build?")
-                        .description(
-                            "The agent can read your code, run commands and make changes. Press send to start.",
-                        )
-                })
-            })
-        } else {
-            let me = self.clone();
-            message_scroller()
-                .child(
-                    message_scroller_viewport(
-                        turns,
-                        |turn: &Turn| (turn.id.as_str(), turn.user),
-                        move |i, turn| me.turn(turn, busy && i == last),
+        let me = self.clone();
+        let body = message_scroller_provider(MessageScrollerProps::default(), move |state| {
+            let state = state.clone();
+            gui::component::show(
+                move || turns.with(Vec::is_empty),
+                || {
+                    shadcn::empty(|empty| {
+                        empty.height(pct(100.0)).header(|header| {
+                            header
+                                .media_icon(Icon::MessageCircleDashed)
+                                .title("What should we build?")
+                                .description(
+                                    "The agent can read your code, run commands and make changes. Press send to start.",
+                                )
+                        })
+                    })
+                },
+            )
+            .or_else(move || {
+                let me = me.clone();
+                message_scroller()
+                    .child(
+                        state
+                            .viewport(
+                                turns,
+                                |turn: &Turn| (turn.id.as_str(), turn.user),
+                                move |_, turn| me.turn(&turn.get_untracked()),
+                            )
+                            .gap(24.0)
+                            .viewport(|v| v.padding_x(32.0)),
                     )
-                    .gap(24.0)
-                    .viewport(|v| v.padding_x(32.0)),
-                )
-                .child(message_scroller_button(MessageScrollerDirection::End))
-        };
-        // The provider outlives the empty state, as Vue's wraps the card.
-        let body = message_scroller_provider(MessageScrollerProps::default(), body);
-        let attach = |glyph: Icon, label: &str| {
-            dropdown_menu_item(label, MenuItem::default())
-                .child(icon(glyph))
-                .child(label.to_owned())
-        };
-        let context = dropdown_menu_content()
-            .side(Side::Top)
-            .align(SideAlign::Start)
-            .width(176.0)
-            .child(attach(Icon::Paperclip, "Add Photos & Files"))
-            .child(dropdown_menu_separator())
-            .child(attach(Icon::Telescope, "Deep Research"))
-            .child(attach(Icon::Globe, "Web Search"));
-        let composer = input_group(
-            input_group_textarea(&self.draft)
-                .placeholder("Ask the agent...")
-                .min_height(56.0)
-                .on_submit({
-                    let send = send.clone();
-                    move |()| send.submit()
-                }),
-        )
-        .addon(
-            input_group_addon(InputGroupAlign::BlockEnd)
-                .padding_top(4.0)
-                .button(
-                    dropdown_menu()
-                        .child(dropdown_menu_trigger(
-                            input_group_button(ButtonVariant::Outline, InputGroupButtonSize::IconSm).named("attach-menu-trigger")
-                                .child(icon(Icon::Plus)),
-                        ))
-                        .child(context),
-                )
-                .button(
-                    input_group_button(ButtonVariant::Default, InputGroupButtonSize::IconSm)
-                        .margin_left(Length::Auto)
-                        .disabled(!can_send)
-                        .child(icon(Icon::ArrowUp))
-                        .on_click(move |_| send.submit()),
-                ),
-        );
+                    .child(state.button(MessageScrollerDirection::End))
+            })
+        });
+        let composer = gui::component::once::component(move || {
+            let attach = |glyph: Icon, label: &str| {
+                dropdown_menu_item(label, MenuItem::default())
+                    .child(icon(glyph))
+                    .child(label.to_owned())
+            };
+            let context = dropdown_menu_content()
+                .side(Side::Top)
+                .align(SideAlign::Start)
+                .width(176.0)
+                .child(attach(Icon::Paperclip, "Add Photos & Files"))
+                .child(dropdown_menu_separator())
+                .child(attach(Icon::Telescope, "Deep Research"))
+                .child(attach(Icon::Globe, "Web Search"));
+            input_group(
+                input_group_textarea(&draft)
+                    .placeholder("Ask the agent...")
+                    .min_height(56.0)
+                    .on_submit({
+                        let send = send.clone();
+                        move |()| send.submit()
+                    }),
+            )
+            .addon(
+                input_group_addon(InputGroupAlign::BlockEnd)
+                    .padding_top(4.0)
+                    .button(
+                        dropdown_menu()
+                            .child(dropdown_menu_trigger(
+                                input_group_button(ButtonVariant::Outline, InputGroupButtonSize::IconSm)
+                                    .named("attach-menu-trigger")
+                                    .child(icon(Icon::Plus)),
+                            ))
+                            .child(context),
+                    )
+                    .button(
+                        input_group_button(ButtonVariant::Default, InputGroupButtonSize::IconSm)
+                            .margin_left(Length::Auto)
+                            .disabled(move || draft.text().trim().is_empty() || status.get() != Status::Ready)
+                            .child(icon(Icon::ArrowUp))
+                            .on_click(move |_| send.submit()),
+                    ),
+            )
+        });
         div()
             .position(Position::Relative)
             .display(Display::Flex)
@@ -1051,12 +1099,13 @@ impl Agent {
                                             .text_color(t.muted_foreground),
                                     ),
                             )
-                            .child(
-                                tooltip(button(ButtonVariant::Outline, ButtonSize::Icon)
-                                            .disabled(busy)
-                                            .child(icon(Icon::RotateCw))
-                                            .on_click(move |_| reset.reset()), text("Reset")),
-                            ),
+                            .child(tooltip(
+                                button(ButtonVariant::Outline, ButtonSize::Icon)
+                                    .disabled(busy)
+                                    .child(icon(Icon::RotateCw))
+                                    .on_click(move |_| reset.reset()),
+                                text("Reset"),
+                            )),
                     )
                     .child(div().min_height(0.0).flex(Flex::grow(1.0)).child(body))
                     .child(

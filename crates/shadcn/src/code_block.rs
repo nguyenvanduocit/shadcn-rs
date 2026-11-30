@@ -15,13 +15,12 @@ use std::time::Duration;
 
 use gui::clock::{self, TimerId};
 use gui::prelude::*;
-use gui::{Div, Icon, Signal, Track, component, div, icon, span, text};
+use gui::value::{IntoValue, Value};
+use gui::{Div, Icon, Signal, Track, div, icon, span, text};
 
 use crate::button::{ButtonSize, ButtonVariant, button};
 use crate::design::use_design;
-use crate::focus::StateLook;
-use crate::part::Part;
-use crate::theme::{Colors, theme, use_theme};
+use crate::theme::{ColorRole, Scheme, ThemeHandle, use_theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum CodeBlockVariant {
@@ -43,10 +42,6 @@ pub enum CodeBlockSize {
 pub struct CodeBlockProps {
     pub variant: CodeBlockVariant,
     pub size: CodeBlockSize,
-    /// Whether it has a [`code_block_header`]: the code then sits closer to it.
-    pub header: bool,
-    /// Whether it has a [`code_block_footer`].
-    pub footer: bool,
 }
 
 impl CodeBlockProps {
@@ -59,17 +54,122 @@ impl CodeBlockProps {
     }
 
     /// The style's inset of the header, code and footer from the box's edge.
-    fn inset(self) -> f32 {
-        let parts = use_design().code_block();
+    fn inset(self, design: crate::DesignHandle) -> f32 {
+        let parts = design.code_block();
         if self.sm() { parts.inset_small } else { parts.inset }
     }
 }
 
-/// The box; its children are a header, the [`code_block_content`], and a
-/// footer or [`code_block_floating_actions`].
+/// A code block has a required body. Its optional header and footer are
+/// installed around that body, in reading order.
 #[must_use]
-pub fn code_block(p: CodeBlockProps) -> Div {
-    let t = theme();
+pub struct CodeBlock<'a> {
+    props: CodeBlockProps,
+    root: Div,
+    body: Div,
+    body_styles: Vec<Box<dyn FnOnce(Div) -> Div + 'a>>,
+    header: Option<Div>,
+    footer: Option<Div>,
+    floating: Option<Div>,
+}
+
+pub fn code_block<'a>(
+    props: CodeBlockProps,
+    content: CodeBlockContentProps,
+    lines: impl IntoIterator<Item = CodeBlockLine>,
+) -> CodeBlock<'a> {
+    CodeBlock {
+        props,
+        root: block_node(props),
+        body: code_block_content(props, content, lines),
+        body_styles: Vec::new(),
+        header: None,
+        footer: None,
+        floating: None,
+    }
+}
+
+impl<'a> CodeBlock<'a> {
+    pub fn header(
+        mut self,
+        glyph: Option<Icon>,
+        title: impl Into<String>,
+        actions: impl IntoIterator<Item = impl IntoElement>,
+    ) -> Self {
+        let mut actions = actions.into_iter().peekable();
+        let row = actions.peek().is_some().then(|| code_block_actions().children(actions));
+        self.header = Some(
+            code_block_header(self.props)
+                .child(code_block_title(self.props, glyph, title))
+                .child(row),
+        );
+        self
+    }
+
+    /// Configure the scrolling area after the header and footer supply their defaults.
+    pub fn content_style(mut self, style: impl FnOnce(Div) -> Div + 'a) -> Self {
+        self.body_styles.push(Box::new(style));
+        self
+    }
+
+    pub fn footer(
+        mut self,
+        fill: impl for<'s> FnOnce(
+            crate::base_parts::Parts<'s, crate::base_parts::Content>,
+        ) -> crate::base_parts::Parts<'s, crate::base_parts::Content>,
+    ) -> Self {
+        self.footer = Some(crate::base_parts::build(
+            code_block_footer(self.props),
+            crate::base_parts::Content,
+            fill,
+        ));
+        self
+    }
+
+    /// Give the caller the floating controls with their default fill and focus ring.
+    pub fn floating_actions<I>(mut self, buttons: impl FnOnce(FloatingCodeActions) -> I) -> Self
+    where
+        I: IntoIterator,
+        I::Item: IntoElement,
+    {
+        self.floating = Some(code_block_floating_actions(
+            self.props,
+            buttons(FloatingCodeActions(())),
+        ));
+        self
+    }
+
+    pub fn build(self) -> Div {
+        let body = self
+            .body
+            .when(self.header.is_some(), |b| {
+                b.padding_top(if self.props.sm() { 6.0 } else { 8.0 })
+            })
+            .when(self.footer.is_some(), |b| b.padding_bottom(8.0));
+        self.root
+            .child(self.header)
+            .child(self.body_styles.into_iter().fold(body, |body, style| style(body)))
+            .child(self.footer)
+            .child(self.floating)
+    }
+}
+
+impl IntoElement for CodeBlock<'_> {
+    fn into_element(self) -> gui::Element {
+        self.build().into_element()
+    }
+}
+
+impl Fluent for CodeBlock<'_> {}
+impl Styled for CodeBlock<'_> {
+    fn style_and_bindings(&mut self) -> (&mut gui::Style, Option<&mut gui::value::Bindings>) {
+        self.root.style_and_bindings()
+    }
+}
+
+fn block_node(p: CodeBlockProps) -> Div {
+    let t = use_theme();
+    let design = use_design();
     let d = div()
         .named("code-block")
         .position(Position::Relative)
@@ -78,7 +178,7 @@ pub fn code_block(p: CodeBlockProps) -> Div {
         .width(pct(100.0))
         .min_width(0.0)
         .overflow(Overflow::Hidden)
-        .radius(use_theme().corner(use_design().code_block().corner))
+        .radius(move || t.corner(design.code_block().corner))
         .border(1.0);
     let d = if p.sm() {
         d.text_size(12.0).line_height(16.0)
@@ -87,19 +187,23 @@ pub fn code_block(p: CodeBlockProps) -> Div {
     };
     match p.variant {
         CodeBlockVariant::Default => d
-            .border_color(t.input)
-            .text_color(t.foreground)
-            .when(t.dark, |d| d.background(t.input.opacity(0.3))),
+            .border_color(move || t.color(ColorRole::Input))
+            .text_color(move || t.color(ColorRole::Foreground))
+            .background(move || (t.scheme() == Scheme::Dark).then(|| t.color(ColorRole::Input).opacity(0.3))),
         CodeBlockVariant::Destructive => d
-            .border_color(t.destructive.opacity(if t.dark { 0.4 } else { 0.3 }))
-            .text_color(t.destructive),
+            .border_color(move || {
+                t.color(ColorRole::Destructive)
+                    .opacity(if t.scheme() == Scheme::Dark { 0.4 } else { 0.3 })
+            })
+            .text_color(move || t.color(ColorRole::Destructive)),
     }
 }
 
 /// The row above the code: a [`code_block_title`] and [`code_block_actions`].
 #[must_use]
-pub fn code_block_header(p: CodeBlockProps) -> Div {
-    let t = theme();
+fn code_block_header(p: CodeBlockProps) -> Div {
+    let t = use_theme();
+    let design = use_design();
     div()
         .named("code-block-header")
         .display(Display::Flex)
@@ -107,12 +211,14 @@ pub fn code_block_header(p: CodeBlockProps) -> Div {
         .flex_shrink(0.0)
         .min_width(0.0)
         .gap(8.0)
-        .padding_x(p.inset())
-        .padding_top(p.inset())
-        .text_color(if p.destructive() {
-            t.destructive
-        } else {
-            t.muted_foreground
+        .padding_x(move || p.inset(design))
+        .padding_top(move || p.inset(design))
+        .text_color(move || {
+            t.color(if p.destructive() {
+                ColorRole::Destructive
+            } else {
+                ColorRole::MutedForeground
+            })
         })
 }
 
@@ -124,8 +230,8 @@ pub fn code_block_header(p: CodeBlockProps) -> Div {
 /// in Chrome for a 14px icon: its top 4.18px down a 20px line, 2.08px down a
 /// 16px one, so its middle 11.18px and 9.08px down).
 #[must_use]
-pub fn code_block_title(p: CodeBlockProps, leading: Option<Icon>, title: impl Into<String>) -> Div {
-    let t = theme();
+fn code_block_title(p: CodeBlockProps, leading: Option<Icon>, title: impl Into<String>) -> Div {
+    let t = use_theme();
     let d = div()
         .named("code-block-title")
         .display(Display::Flex)
@@ -133,12 +239,25 @@ pub fn code_block_title(p: CodeBlockProps, leading: Option<Icon>, title: impl In
         .min_width(0.0)
         .font_family(FontFamily::INTER)
         .font_weight(500)
-        .text_color(if p.destructive() { t.destructive } else { t.foreground });
-    let parts = use_design().code_block();
-    let (d, middle, glyph) = if p.sm() {
-        (d.text_size(12.0).line_height(16.0), 9.08, parts.title_glyph_small)
+        .text_color(move || {
+            t.color(if p.destructive() {
+                ColorRole::Destructive
+            } else {
+                ColorRole::Foreground
+            })
+        });
+    let design = use_design();
+    let glyph = move || {
+        if p.sm() {
+            design.code_block().title_glyph_small
+        } else {
+            design.code_block().title_glyph
+        }
+    };
+    let (d, middle) = if p.sm() {
+        (d.text_size(12.0).line_height(16.0), 9.08)
     } else {
-        (d.text_size(14.0).line_height(20.0), 11.18, parts.title_glyph)
+        (d.text_size(14.0).line_height(20.0), 11.18)
     };
     let title = title.into();
     match leading {
@@ -148,7 +267,7 @@ pub fn code_block_title(p: CodeBlockProps, leading: Option<Icon>, title: impl In
                     .size(glyph)
                     .flex_shrink(0.0)
                     .margin_end(6.0)
-                    .margin_top(middle - glyph / 2.0),
+                    .margin_top(move || middle - glyph() / 2.0),
             )
             .child(
                 text(format!(" {title}"))
@@ -169,7 +288,7 @@ pub fn code_block_title(p: CodeBlockProps, leading: Option<Icon>, title: impl In
 
 /// The buttons at the end of the header.
 #[must_use]
-pub fn code_block_actions() -> Div {
+fn code_block_actions() -> Div {
     div()
         .named("code-block-actions")
         .display(Display::Flex)
@@ -191,11 +310,7 @@ pub fn code_block_actions() -> Div {
 /// is): their rest fill becomes the page's background, and over it they
 /// keep a ghost button's hover fill and focus ring.
 #[must_use]
-pub fn code_block_floating_actions<B: Styled + IntoElement>(
-    p: CodeBlockProps,
-    buttons: impl IntoIterator<Item = B>,
-) -> Div {
-    let t = theme();
+fn code_block_floating_actions(p: CodeBlockProps, buttons: impl IntoIterator<Item = impl IntoElement>) -> Div {
     let inset = if p.sm() { 6.0 } else { 8.0 };
     div()
         .named("code-block-actions")
@@ -206,19 +321,42 @@ pub fn code_block_floating_actions<B: Styled + IntoElement>(
         .align_items(Align::Center)
         .flex_shrink(0.0)
         .gap(4.0)
-        .children(buttons.into_iter().map(|b| {
-            // `bg-background ring-1 ring-foreground/10` over the button's
-            // rest; its hover fill and focus ring stay over them.
-            let i = b.node_interaction();
-            let lit = if t.dark { t.accent.opacity(0.5) } else { t.accent };
-            let b = b
-                .background(t.background)
-                .ring(Ring::new(1.0, t.foreground.opacity(0.1)));
-            match i {
-                Some(i) => b.background_while(move || i.hovered(), lit).focus_ring_on(i, &t),
-                None => b,
-            }
-        }))
+        .children(buttons)
+}
+
+/// The controls offered by a code block's floating action row.
+#[derive(Clone, Copy)]
+pub struct FloatingCodeActions(());
+
+impl FloatingCodeActions {
+    /// An opaque ghost button, ready for its icon and click handler.
+    pub fn button(self) -> Div {
+        let t = use_theme();
+        button(ButtonVariant::Ghost, ButtonSize::IconXs)
+            .into_div()
+            .with_interaction(|b, i| {
+                b.background(move || {
+                    if i.hovered() {
+                        t.color(ColorRole::Accent)
+                            .opacity(if t.scheme() == Scheme::Dark { 0.5 } else { 1.0 })
+                    } else {
+                        t.color(ColorRole::Background)
+                    }
+                })
+                .ring(move || {
+                    if i.focus_visible() {
+                        Ring::new(3.0, t.color(ColorRole::Ring).opacity(0.5))
+                    } else {
+                        Ring::new(1.0, t.color(ColorRole::Foreground).opacity(0.1))
+                    }
+                })
+            })
+    }
+
+    /// A copy button with the floating action's fill and ring as its defaults.
+    pub fn copy_button<M>(self, value: impl IntoValue<String, M>) -> CodeBlockCopyButton {
+        copy_button(self.button(), value.into_value())
+    }
 }
 
 /// How a line is marked.
@@ -300,19 +438,14 @@ impl Default for CodeBlockContentProps {
 /// The code: `lines` in a monospaced grid that scrolls when it overflows
 /// (give it `.max_height(…)` to cap its height).
 #[must_use]
-pub fn code_block_content(
+fn code_block_content(
     p: CodeBlockProps,
     c: CodeBlockContentProps,
     lines: impl IntoIterator<Item = CodeBlockLine>,
 ) -> Div {
-    let t = theme();
-    let pad = p.inset();
-    let top = match (p.header, p.sm()) {
-        (true, true) => 6.0,
-        (true, false) => 8.0,
-        (false, _) => pad,
-    };
-    let bottom = if p.footer { 8.0 } else { pad };
+    let t = use_theme();
+    let design = use_design();
+    let pad = move || p.inset(design);
     let columns = if c.line_numbers {
         vec![Track::Auto, Track::Fr(1.0)]
     } else {
@@ -320,15 +453,15 @@ pub fn code_block_content(
     };
     let cells = lines.into_iter().enumerate().flat_map(|(i, line)| {
         let number = c.line_numbers.then(|| c.start_line.saturating_add(i));
-        line_cells(&t, pad, c.wrap, number, line)
+        line_cells(t, pad, c.wrap, number, line)
     });
     div()
         .named("code-block-content")
         .min_height(0.0)
         .min_width(0.0)
         .padding_x(pad)
-        .padding_top(top)
-        .padding_bottom(bottom)
+        .padding_top(pad)
+        .padding_bottom(pad)
         .font_family(FontFamily::GEIST_MONO)
         .line_height(LineHeight::Relative(1.625))
         // Code reads left to right in a right to left page (Vue's `dir="ltr"`).
@@ -371,22 +504,28 @@ pub fn code_block_content(
 /// A line's grid cells: its number (when numbered) and its text, each
 /// carrying the line's band so the band runs edge to edge (Vue's
 /// `-mx-3 px-3` line on a subgrid).
-fn line_cells(t: &Colors, pad: f32, wrap: bool, number: Option<usize>, line: CodeBlockLine) -> Vec<Div> {
-    let band = match line.variant {
+fn line_cells(
+    t: ThemeHandle,
+    pad: impl Fn() -> f32 + Copy + 'static,
+    wrap: bool,
+    number: Option<usize>,
+    line: CodeBlockLine,
+) -> Vec<Div> {
+    let band = move || match line.variant {
         CodeBlockLineVariant::Default => None,
-        CodeBlockLineVariant::Added | CodeBlockLineVariant::Highlighted => Some(t.muted),
-        CodeBlockLineVariant::Removed => Some(t.destructive.opacity(0.1)),
+        CodeBlockLineVariant::Added | CodeBlockLineVariant::Highlighted => Some(t.color(ColorRole::Muted)),
+        CodeBlockLineVariant::Removed => Some(t.color(ColorRole::Destructive).opacity(0.1)),
     };
     let sign = match line.variant {
-        CodeBlockLineVariant::Added => Some(("+", t.muted_foreground)),
-        CodeBlockLineVariant::Removed => Some(("\u{2212}", t.destructive)),
+        CodeBlockLineVariant::Added => Some(("+", ColorRole::MutedForeground)),
+        CodeBlockLineVariant::Removed => Some(("\u{2212}", ColorRole::Destructive)),
         CodeBlockLineVariant::Default | CodeBlockLineVariant::Highlighted => None,
     };
     let cell = || {
         div()
             .position(Position::Relative)
             .min_width(0.0)
-            .when_some(band, |d, c| d.background(c))
+            .when(line.variant != CodeBlockLineVariant::Default, |d| d.background(band))
     };
     let gutter = |d: Div| {
         d.when_some(sign, |d, (s, color)| {
@@ -395,29 +534,29 @@ fn line_cells(t: &Colors, pad: f32, wrap: bool, number: Option<usize>, line: Cod
                     .position(Position::Absolute)
                     .top(0.0)
                     .left(4.0)
-                    .text_color(color),
+                    .text_color(move || t.color(color)),
             )
         })
     };
     // An empty line still holds a line's height.
     let empty = line.tokens.iter().all(|tk| tk.content.is_empty());
-    let dark = t.dark;
-    let code =
-        text(if empty { " " } else { "" })
-            .spans(line.tokens.into_iter().map(|tk| {
-                span(tk.content).when_some(tk.colors, |s, c| s.text_color(if dark { c.dark } else { c.light }))
-            }))
-            .when(!wrap, |e| e.nowrap(true));
+    let code = text(if empty { " " } else { "" })
+        .spans(line.tokens.into_iter().map(|tk| {
+            span(tk.content).when_some(tk.colors, |s, c| {
+                s.text_color(move || if t.scheme() == Scheme::Dark { c.dark } else { c.light })
+            })
+        }))
+        .when(!wrap, |e| e.nowrap(true));
     match number {
         // The number is Vue's `before:min-w-6 before:text-end`, the column gap
         // its `gap-x-3`: the minimum holds the number, not the band's padding.
         Some(n) => vec![
             gutter(
                 cell()
-                    .margin_left(-pad)
+                    .margin_left(move || -pad())
                     .padding_left(pad)
                     .padding_right(12.0)
-                    .text_color(t.muted_foreground)
+                    .text_color(move || t.color(ColorRole::MutedForeground))
                     .child(
                         div()
                             .display(Display::Flex)
@@ -426,15 +565,17 @@ fn line_cells(t: &Colors, pad: f32, wrap: bool, number: Option<usize>, line: Cod
                             .child(text(n.to_string())),
                     ),
             ),
-            cell().margin_right(-pad).padding_right(pad).child(code),
+            cell().margin_right(move || -pad()).padding_right(pad).child(code),
         ],
-        None => vec![gutter(cell().margin_x(-pad).padding_x(pad).child(code))],
+        None => vec![gutter(cell().margin_x(move || -pad()).padding_x(pad).child(code))],
     }
 }
 
 /// The row under the code (a caption, a "show more").
 #[must_use]
-pub fn code_block_footer(p: CodeBlockProps) -> Div {
+fn code_block_footer(p: CodeBlockProps) -> Div {
+    let t = use_theme();
+    let design = use_design();
     div()
         .named("code-block-footer")
         .display(Display::Flex)
@@ -442,30 +583,52 @@ pub fn code_block_footer(p: CodeBlockProps) -> Div {
         .flex_shrink(0.0)
         .min_width(0.0)
         .gap(8.0)
-        .padding_x(p.inset())
-        .padding_bottom(p.inset())
-        .text_color(theme().muted_foreground)
+        .padding_x(move || p.inset(design))
+        .padding_bottom(move || p.inset(design))
+        .text_color(move || t.color(ColorRole::MutedForeground))
 }
 
 /// How long the copy button shows its check (Vue's `copiedDuring: 2000`).
 const COPIED_FOR: Duration = Duration::from_secs(2);
 
 /// What [`code_block_copy_button`] is given: the text it copies.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CodeBlockCopyProps {
-    value: String,
+pub struct CodeBlockCopyButton {
+    root: Div,
+    value: Value<String>,
+    disabled: Value<bool>,
 }
 
 /// A ghost icon button that copies `value`, showing a check for two seconds
 /// once it has (its own state, as `CodeBlockCopyButton.vue`'s `useClipboard`).
 #[must_use]
-pub fn code_block_copy_button(value: impl Into<String>) -> Part<CodeBlockCopyProps> {
-    let root = button(ButtonVariant::Ghost, ButtonSize::IconXs)
-        .named("code-block-copy-button")
-        .into_div();
-    Part::new(CodeBlockCopyProps { value: value.into() }, root, |p| {
-        component(p, |cx| {
-            let props = cx.props();
+pub fn code_block_copy_button<M>(value: impl IntoValue<String, M>) -> CodeBlockCopyButton {
+    copy_button(
+        button(ButtonVariant::Ghost, ButtonSize::IconXs).into_div(),
+        value.into_value(),
+    )
+}
+
+fn copy_button(root: Div, value: Value<String>) -> CodeBlockCopyButton {
+    CodeBlockCopyButton {
+        root: root.named("code-block-copy-button"),
+        value,
+        disabled: Value::Fixed(false),
+    }
+}
+
+impl Styled for CodeBlockCopyButton {
+    fn style_and_bindings(&mut self) -> (&mut gui::Style, Option<&mut gui::value::Bindings>) {
+        self.root.style_and_bindings()
+    }
+    fn node_interaction(&self) -> Option<gui::Interaction> {
+        self.root.node_interaction()
+    }
+}
+
+impl IntoElement for CodeBlockCopyButton {
+    fn into_element(self) -> gui::Element {
+        let Self { root, value, disabled } = self;
+        gui::component::once::component(move || {
             let copied = Signal::labeled("code-block copied", false);
             let reset: Signal<Option<TimerId>> = Signal::new(None);
             // The reset timer belongs to the instance: it is cancelled with it.
@@ -483,25 +646,31 @@ pub fn code_block_copy_button(value: impl Into<String>) -> Part<CodeBlockCopyPro
                 reset.set(Some(owner.run(|| clock::after(COPIED_FOR, move || copied.set(false)))));
             });
             let copy = move || {
-                let value = props.with_untracked(|p| p.props.value.clone());
-                gui::clipboard::write(value, (), answer);
+                let words = match &value {
+                    Value::Fixed(v) => v.clone(),
+                    Value::Bound(f) => f(),
+                };
+                gui::clipboard::write(words, (), answer);
             };
-            move || {
-                let shown = if copied.get() { Icon::Check } else { Icon::Copy };
-                props
-                    .with(|p| p.slot.0.clone())
-                    .child(icon(shown).size(12.0))
-                    .on_click(move |_| copy())
-                    .into_element()
-            }
+            root.disabled(move || match &disabled {
+                Value::Fixed(v) => *v,
+                Value::Bound(f) => f(),
+            })
+            .child(gui::component::dynamic_view(
+                move || copied.get(),
+                |copied| icon(if *copied { Icon::Check } else { Icon::Copy }).size(12.0),
+            ))
+            .on_click(move |_| copy())
         })
-    })
+        .into_element()
+    }
 }
 
-impl Part<CodeBlockCopyProps> {
+impl CodeBlockCopyButton {
     /// Greyed and not pressable (a block still streaming).
     #[must_use]
-    pub fn disabled(self, disabled: bool) -> Self {
-        self.map_root(|d| d.disabled(disabled))
+    pub fn disabled<M>(mut self, disabled: impl IntoValue<bool, M>) -> Self {
+        self.disabled = disabled.into_value();
+        self
     }
 }

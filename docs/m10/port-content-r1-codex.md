@@ -1,0 +1,8 @@
+# PORT-content round 1
+
+**Verdict: FAIL.** Both IMPORTANT findings reproduced with `cargo test --locked -p shadcn --test poc_content_review` and with `GUI_COLD_CHECK=1`. The temporary test was removed after both runs.
+
+1. **Resizing a chart can leave the tooltip showing the wrong category.** The measurement callback updates the slot at `crates/shadcn/src/chart.rs:186`. The tooltip reads the retained row index at line 244, and only the hover callback updates that index at line 834. In a two-category bar chart with zero padding, hover at (130, 50) at width 180, then widen to 420 without moving the pointer. The tooltip still reads “Last” over the first bar. Moving away and back to the same pixel produces “First”. The stationary-versus-fresh assertion printed `left: Some("Last")`, `right: Some("First")` in both modes.
+2. **Adding a code-block header overwrites the caller’s body padding.** The public `content_style` method edits the body at `crates/shadcn/src/code_block.rs:110`. Adding the header then writes the default padding directly to that same body at line 104. Build a default-sized block with one line of code, call `.content_style(|c| c.padding_top(40.0))`, then add a header with an empty action list. After settling, the body’s content-box top minus its border-box top measured `left: 8.0`, `right: 40.0` in both modes.
+
+The targeted scroller, flow, content, base, parts, gallery, Send-button, paragraph-streaming and draft-retention tests passed. The scoreboard measure run was restricted to the content harness, with ledger writes held in memory for this read-only review. Both the point append and token append recorded zero setups, zero unmounts and one binding.
