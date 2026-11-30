@@ -2832,8 +2832,12 @@ fn run_with(seed: u64, schedule: Schedule, steps: usize, broken: bool, extended:
     }
     let (mut leaves, mut boxes) = (Vec::new(), Vec::new());
     paths(&desc, &mut Vec::new(), &mut leaves, &mut boxes);
+    let labels: Vec<_> = leaves
+        .iter()
+        .filter(|p| p.len() >= 2 && desc_at(&mut desc, p).text.is_some())
+        .collect();
     for step in 0..steps {
-        let what = match r.below(8) {
+        let what = match r.below(if extended { 9 } else { 8 }) {
             0 => {
                 space = self::space(&mut r);
                 format!("step {step} (space {space:?})")
@@ -2866,6 +2870,20 @@ fn run_with(seed: u64, schedule: Schedule, steps: usize, broken: bool, extended:
                 }
                 change(&mut ours, &path, &desc, true);
                 format!("step {step} (slot at {path:?})")
+            }
+            8 if !labels.is_empty() => {
+                let path = labels[r.below(labels.len())];
+                desc_at(&mut desc, path).text = Some(words(&mut r));
+                change(&mut ours, path, &desc, false);
+                // As in a retained layer: its label has a pending check
+                // when both the row and the row's parent lose their caches.
+                let row = &path[..path.len() - 1];
+                let parent = &row[..row.len() - 1];
+                for p in [row, parent] {
+                    restyle(&mut r, desc_at(&mut desc, p));
+                    change(&mut ours, p, &desc, true);
+                }
+                format!("step {step} (label at {path:?} and parent invalidation)")
             }
             _ if !leaves.is_empty() => {
                 let path = leaves[r.below(leaves.len())].clone();

@@ -58,6 +58,34 @@ fn bar(name: &'static str, w: f32) -> gui::Div {
 }
 
 #[test]
+fn a_retained_layer_remeasures_its_hug_row_after_a_label_edit() {
+    let label = Signal::new("a");
+    let mut s = scenario(
+        move || {
+            gui::deferred(
+                gui::Positioning::At { x: 0.0, y: 0.0 },
+                column(|c| {
+                    c.hug(
+                        row(|r| {
+                            r.hug(gui::text_bound(move || label.get().to_owned()));
+                        })
+                        .padding_y(move || if label.get() == "a" { 0.0 } else { 2.0 })
+                        .named("label row"),
+                    );
+                })
+                .padding_x(move || if label.get() == "a" { 0.0 } else { 3.0 }),
+            )
+            .into_element()
+        },
+        400,
+    );
+    let before = at(s.last(), "label row")[2];
+    s.act("rename", || label.set("a much longer label"));
+    s.frame("renamed").unwrap();
+    assert!(at(s.last(), "label row")[2] > before);
+}
+
+#[test]
 fn a_row_lays_its_slots_out_through_the_layout_pass() {
     let mut s = scenario(
         || {

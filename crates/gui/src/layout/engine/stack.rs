@@ -1090,7 +1090,7 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: Layo
                 // What the item's cache would hand back: its side effects, without the asking.
                 if let Some(child) = view.node.children.get_mut(i) {
                     let fixed = !container_baseline && !item.baseline;
-                    child.tight &= fixed;
+                    child.parent_use.record(fixed);
                     child.input = Some(input);
                     child.placed_in = run;
                     child.in_flow = false;
@@ -1263,7 +1263,7 @@ fn fill<S: NodeStyle, L: Measure>(
             if item.probed
                 && let Some(child) = view.node.children.get_mut(i)
             {
-                child.tight = false;
+                child.parent_use.record(false);
             }
             continue;
         }

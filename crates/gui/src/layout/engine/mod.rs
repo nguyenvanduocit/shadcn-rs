@@ -538,6 +538,25 @@ const BATCH_NODES: u32 = 128;
 /// ([`View::batch`]): a flex item's base size and its min-content size.
 const BATCHED: usize = 2;
 
+/// What the parent's cached results depend on. An empty set of questions
+/// cannot establish a relayout boundary from a previous pass's input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ParentUse {
+    Unasked,
+    FixedOnly,
+    Other,
+}
+
+impl ParentUse {
+    fn record(&mut self, fixed: bool) {
+        if !fixed {
+            *self = Self::Other;
+        } else if *self == Self::Unasked {
+            *self = Self::FixedOnly;
+        }
+    }
+}
+
 /// One retained layout node.
 #[derive(Debug)]
 pub struct Node<S: NodeStyle, L> {
@@ -566,8 +585,7 @@ pub struct Node<S: NodeStyle, L> {
     foreign: Vec<(usize, u64)>,
     /// The last final-layout input its parent gave it.
     input: Option<LayoutInput>,
-    /// Its parent used only `input`, since the parent's cache was cleared.
-    tight: bool,
+    parent_use: ParentUse,
     /// Lay out alone with `input` (a change inside a boundary).
     relayout: bool,
     /// A node below lays out alone.
@@ -652,7 +670,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             hoisted: Vec::new(),
             foreign: Vec::new(),
             input: None,
-            tight: false,
+            parent_use: ParentUse::Other,
             relayout: false,
             pending: false,
             count: 1,
@@ -919,7 +937,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     /// Whether its parent fixed its size and used nothing else of it.
     #[must_use]
     pub fn is_boundary(&self) -> bool {
-        let boundary = self.tight && self.input.is_some();
+        let boundary = self.parent_use == ParentUse::FixedOnly && self.input.is_some();
         // A typed node's parent fixes its size only by a final layout at a
         // known width and height (ADR-0027: a strictly typed node is a
         // relayout boundary by its slot, and by nothing else).
@@ -939,7 +957,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         self.cache.clear();
         // What the children's results were used for went with the cache.
         for c in &mut self.children {
-            c.tight = true;
+            c.parent_use = ParentUse::Unasked;
         }
     }
 
@@ -1080,7 +1098,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         }
         self.in_pass = true;
         self.root_space = Some(available);
-        self.tight = false;
+        self.parent_use = ParentUse::Other;
         if relayout(self, cx, schedule, &mut stats) {
             self.invalidate();
         }
@@ -1662,7 +1680,7 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
             && !input.vertical_margins_are_collapsible.end
             && !baseline
             && !c.style.baseline();
-        c.tight &= fixed;
+        c.parent_use.record(fixed);
         if input.run_mode == RunMode::PerformLayout {
             c.input = Some(input);
             c.placed_in = run;

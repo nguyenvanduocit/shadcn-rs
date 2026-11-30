@@ -299,7 +299,7 @@ fn lay<S: NodeStyle, L: Measure>(
     schedule: Schedule,
     stats: &mut Stats,
 ) -> LayoutOutput {
-    c.tight = false;
+    c.parent_use.record(false);
     stats.asked.count(&input);
     if input.run_mode == RunMode::PerformLayout {
         c.input = Some(input);

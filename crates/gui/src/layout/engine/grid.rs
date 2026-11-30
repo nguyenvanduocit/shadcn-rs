@@ -243,7 +243,7 @@ fn recall<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, c: &Constants, s:
     // than a final layout at a size it fixed (none is a boundary).
     for item in &s.items {
         if let Some(k) = view.node.children.get_mut(item.child) {
-            k.tight = false;
+            k.parent_use.record(false);
         }
     }
     true
