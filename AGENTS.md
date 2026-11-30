@@ -142,15 +142,14 @@ its goals. See the [architecture research](docs/research-2026-11-21.md) for desi
 - **Local is the source of truth (the user, 2026-11-30).** Every test, check and benchmark runs locally;
   GitHub CI is not a gate for any task, and git only tracks the work. The
   [CI workflow](.github/workflows/ci.yml) lists the canonical commands; run them here.
-  For Rust changes, start with `cargo fmt --all --check`, relevant tests, and
-  `cargo clippy --workspace --all-targets --locked -- -D warnings`. Run
-  `cargo test --workspace --locked` for workspace-wide changes, and repeat with
-  `GUI_COLD_CHECK=1` for changes to incremental frame behaviour.
-- While fixing, run only the narrow tests for what you touch (module filters,
-  the target test files, the repro). Run the full set (plain and
-  `GUI_COLD_CHECK=1`) once, when you report the task or round done. Turn each
-  hole a reviewer finds into a generator edit or generated test, so the class
-  is caught by machine next time.
+- **Minimal testing (the user, 2026-11-30, D106).** Test only what you changed: the touched modules' unit
+  tests, the test files that cover them, the repro, and the task's own scenario tests (those also with
+  `GUI_COLD_CHECK=1`). Before a commit: `cargo build --workspace --all-targets --locked` (a compile check),
+  `cargo fmt --all --check`, and clippy with `-D warnings` on the touched crates. Do not run
+  `cargo test --workspace`, the stress suite, the docs bench over every page or a full verdict as a routine
+  step; run verdict only on the demos the change touches. Reviewers keep to narrow repro tests too.
+  Turn each hole a reviewer finds into a generator edit or generated test, so the class is caught by
+  machine next time.
 - Every scenario step must match a cold rebuild. Keep the cold path independent
   enough to detect missed writes and structural changes. For reactive changes,
   exercise the seeded tests against the recompute-everything oracle.
