@@ -287,6 +287,10 @@ struct Extra {
     /// What it needs ([`need`]) and what its subtree needs.
     own: u8,
     below: u8,
+    /// Each declaration names one retained node, either shown or offstage.
+    direct_children: bool,
+    parent_index: usize,
+    patch_slots: PatchIndex,
     /// Its place in the frame, as last placed: a frame index only while
     /// `frame.nodes[index].id` is its id (it may since have gone offstage,
     /// and the index name another node).
@@ -369,6 +373,9 @@ impl Extra {
             anchor: NO_SLOT,
             own: need::RESOLVE,
             below: 0,
+            direct_children: false,
+            parent_index: 0,
+            patch_slots: Default::default(),
             index: u32::MAX,
             frame_end: 0,
             ran: u64::MAX,
@@ -851,6 +858,8 @@ pub(crate) struct Faults {
     pub(crate) merge_layer_lists: bool,
     /// (d) An offstage child is released instead of retained.
     pub(crate) drop_offstage: bool,
+    /// Suppress one dirty declaration during a direct walk (mounted index referee).
+    pub(crate) drop_patch_slot: bool,
     /// (e) The homes of a children patch are not restored on a panic.
     pub(crate) homeless_unwind: bool,
     /// (f) A root (the window's, a layer's) is matched by what it stands
@@ -870,6 +879,19 @@ crate::engine::engine_local! {
     /// seeded test turns one on in a window's tree, which it cannot reach.
     [Shared("a test's switch; set before any tree is made, read only at `LayoutTree::new`")]
     pub(crate) static FAULTS: std::cell::Cell<Faults> = std::cell::Cell::new(Faults::default());
+}
+
+#[derive(Clone, Copy)]
+enum ChildHome {
+    Shown(usize),
+    Offstage(usize),
+}
+
+#[derive(Default)]
+struct PatchIndex {
+    dirty: smallvec::SmallVec<[usize; 1]>,
+    /// Empty when the shown and declared slots coincide.
+    homes: Vec<ChildHome>,
 }
 
 impl Default for LayoutTree {
@@ -1453,8 +1475,17 @@ impl LayoutTree {
         ex.own |= need;
         let need = if ex.offstage { need & need::RESOLVE } else { need };
         let mut p = ex.parent;
+        let mut i = ex.parent_index;
         while p != NO_SLOT && need != 0 {
             let Some(e) = self.extra_mut(p) else { break };
+            if !e.offstage
+                && e.direct_children
+                && need & (need::RESOLVE | need::VISIT) != 0
+                && !e.patch_slots.dirty.contains(&i)
+            {
+                e.patch_slots.dirty.push(i);
+            }
+            i = e.parent_index;
             if e.below & need == need {
                 break;
             }

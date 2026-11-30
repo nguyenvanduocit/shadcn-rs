@@ -1,0 +1,13 @@
+# Research: indexed dirty children (LAY-DIRTY)
+
+The layout engine owns cold-equivalent geometry after an edit. For a rename in one fixed row, discovery should visit the same number of slots at 100, 1,000 and 10,000 rows.
+
+I searched with `refx peers 'dirty child propagation relayout boundary' -a layout`. The relevant contracts in the local peers are:
+
+- Blink sets a child-needs-layout bit on the container chain, jumping to the containing box for positioned descendants (`references/chromium/third_party/blink/renderer/core/layout/layout_object.h:4203`, `layout_object.cc:1704-1708`). A marked container knows it has work, but the bit cannot identify a slot. Even simplified layout copies in-flow children (`simplified_layout_algorithm.h:20-36`).
+- Taffy clears a per-node cache and recursively marks ancestors until an already dirty cache stops propagation (`references/taffy/src/tree/taffy_tree.rs:943-963`). Its relayout test compares margin placement after a formatting-context change with fresh layout (`references/taffy/tests/hand_written/relayout.rs:465-496`). Clearing ancestors ensures new questions can reach descendants, but a parent's next algorithm still enumerates siblings.
+- Flutter establishes a relayout boundary when the parent does not use size, the child sizes itself by its parent, or constraints are tight (`references/flutter/packages/flutter/lib/src/rendering/object.dart:2870`). The owner queues boundary nodes and flushes shallowest first. It replaces the active queue before callbacks and merges outstanding work if callbacks dirty other nodes (`object.dart:1161-1176,2690-2702`). Detach invalidates inherited boundary information (`object.dart:2204-2205`). A queued node therefore needs ownership and dirty-state checks at execution.
+
+D127 keeps indices local to the parent that owns its children. Reordering invalidates that coordinate system. A second edit before layout needs one job with the original answer, and an unwind must discard pending indices before recovery. A sparse queue bounds discovery only when the caller knows the changed slot. A different constraint on every row still requires new geometry for every affected row.
+
+Two failure cases shape that choice. Blink stops at a display lock only after setting the locked object's child bits, and still propagates when layout objects cross the lock (`layout_object.cc:1685-1699`). Flutter rechecks both the dirty bit and the owner immediately before executing an entry (`object.dart:1174-1178`). The analogous local checks here are a fresh index after structural reconciliation and a run-qualified slot for a claimed positioned box. A retained position from another containing block cannot prove where the current block placed it.

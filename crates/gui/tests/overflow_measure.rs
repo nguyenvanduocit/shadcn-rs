@@ -61,6 +61,10 @@ fn siblings(n: usize, first: N, position: Position) -> N {
 }
 
 fn positioned_list(n: usize, label: &'static str, adornment: bool) -> N {
+    positioned_column(n, n, label, adornment)
+}
+
+fn positioned_column(n: usize, unrelated: usize, label: &'static str, adornment: bool) -> N {
     let mut column = N::column(Style::default(), |slots| {
         for i in 0..n {
             let label = if i == 0 {
@@ -95,7 +99,11 @@ fn positioned_list(n: usize, label: &'static str, adornment: bool) -> N {
     if !adornment {
         column.style.position = Position::Absolute;
     }
-    let mut root = siblings(n, siblings(n, column, Position::Static), Position::Relative);
+    let mut root = siblings(
+        unrelated,
+        siblings(unrelated, column, Position::Static),
+        Position::Relative,
+    );
     root.recount();
     root
 }
@@ -154,8 +162,8 @@ fn icb_rename(n: usize, position: Position, schedule: Schedule) -> (Stats, u64) 
     let label = row.children.get_mut(1).expect("label after the icon");
     label.leaf = Some(Label("abcdef"));
     let change = label.settle(false, true, Change::None);
-    let change = row.settle(false, false, change);
-    live.settle(false, false, change);
+    let change = row.settle_child(1, change);
+    live.settle_child(0, change);
     let (stats, heap) = gui::heap::measure(|| live.compute_root(space, &mut Context, schedule));
     let mut cold = static_rows(n, position, "abcdef", 8.0);
     cold.compute_root(space, &mut Context, Schedule::default());
@@ -187,8 +195,8 @@ fn initial_containing_block_repositions_a_resized_icon_and_tracks_viewport_size(
         let row = &mut live.children[0];
         row.children[0].style.size.width = length(24.0);
         let change = row.children[0].settle(true, false, Change::None);
-        let change = row.settle(false, false, change);
-        live.settle(false, false, change);
+        let change = row.settle_child(0, change);
+        live.settle_child(0, change);
         for width in [300.0, 400.0] {
             live.compute_root(icb_space(width), &mut Context, Schedule::default());
             let mut cold = static_rows(3, position, "abcd", 24.0);
@@ -205,8 +213,8 @@ fn initial_containing_block_repositions_a_resized_icon_and_tracks_viewport_size(
 fn initial_containing_block_edits() {
     let mut expected = None;
     let mut rows = Vec::new();
+    let mut scan = None;
     for n in [100, 1000, 10_000] {
-        let mut scan = None;
         for parallel in [false, true] {
             for reverse in [false, true] {
                 let (s, alloc) = icb_rename(n, Position::Absolute, Schedule { parallel, reverse });
@@ -238,8 +246,8 @@ fn hoisted_edits() {
     ] {
         let mut expected = None;
         let mut rows = Vec::new();
+        let mut scan = None;
         for n in [100, 1000, 10_000] {
-            let mut scan = None;
             for parallel in [false, true] {
                 for reverse in [false, true] {
                     let schedule = Schedule { parallel, reverse };
@@ -258,10 +266,10 @@ fn hoisted_edits() {
                     let leaf = &mut row.children[usize::from(adornment)];
                     leaf.leaf = Some(Label(after));
                     let change = leaf.settle(false, true, Change::None);
-                    let change = row.settle(false, false, change);
-                    let change = column.settle(false, false, change);
-                    let change = wrapper.settle(false, false, change);
-                    live.settle(false, false, change);
+                    let change = row.settle_child(usize::from(adornment), change);
+                    let change = column.settle_child(0, change);
+                    let change = wrapper.settle_child(0, change);
+                    live.settle_child(0, change);
                     let (s, heap) = gui::heap::measure(|| live.compute_root(space, &mut Context, schedule));
                     let mut cold = positioned_list(n, after, adornment);
                     cold.compute_root(space, &mut Context, Schedule::default());
@@ -295,34 +303,132 @@ fn hoisted_edits() {
 }
 
 #[test]
+fn static_position_move_survives_an_intermediate_cache_hit() {
+    fn fixture(n: usize, height: f32) -> N {
+        let mut source = sized(100.0, 80.0);
+        source.style.display = Display::Block;
+        source.style.position = Position::Static;
+        let mut leaf = sized(16.0, 6.0);
+        leaf.style.position = Position::Absolute;
+        // Keep both in-flow baselines fixed while the cut between the two
+        // spacers moves. The absolute box takes its static position at the cut.
+        source.children = vec![
+            sized(20.0, 1.0),
+            sized(20.0, height),
+            leaf,
+            sized(20.0, 40.0 - height),
+            sized(20.0, 1.0),
+        ];
+        let mut root = siblings(n, siblings(n, source, Position::Static), Position::Relative);
+        root.recount();
+        root
+    }
+    let mut expected = None;
+    for n in [100, 1000] {
+        let mut live = fixture(n, 10.0);
+        let space = icb_space(300.0);
+        live.compute_root(space, &mut Context, Schedule::default());
+        let wrapper = &mut live.children[0];
+        let source = &mut wrapper.children[0];
+        source.children[1].style.size.height = length(29.0);
+        source.children[3].style.size.height = length(11.0);
+        let first = source.children[1].settle(true, false, Change::None);
+        let second = source.children[3].settle(true, false, Change::None);
+        let first = source.settle_child(1, first);
+        let change = first.max(source.settle_child(3, second));
+        let change = wrapper.settle_child(0, change);
+        live.settle_child(0, change);
+        let s = live.compute_root(space, &mut Context, Schedule::default());
+        let mut cold = fixture(n, 29.0);
+        cold.compute_root(space, &mut Context, Schedule::default());
+        assert_eq!(cold.children[0].children[0].children[2].layout().location.y, 30.0);
+        assert_eq!(geometry(&live), geometry(&cold));
+        let wrapper_run = live.children[0].run();
+        live.invalidate();
+        live.compute_root(space, &mut Context, Schedule::default());
+        assert_eq!(wrapper_run, live.children[0].run());
+        assert_eq!(geometry(&live), geometry(&cold));
+        let counts = (s.calls, s.misses, s.overflow_walk, s.scanned);
+        assert_eq!(*expected.get_or_insert(counts), counts);
+    }
+}
+
+#[test]
+fn positioned_column_resize_changes_only_its_rows() {
+    let space = icb_space(300.0);
+    for n in [100usize, 1_000, 10_000] {
+        let mut expected = None;
+        for unrelated in [1, n] {
+            let mut live = positioned_column(n, unrelated, "short", false);
+            live.compute_root(space, &mut Context, Schedule::default());
+            let before = live.children[0].children[0]
+                .children
+                .iter()
+                .map(|c| c.layout().size)
+                .collect::<Vec<_>>();
+            let wrapper = &mut live.children[0];
+            let col = &mut wrapper.children[0];
+            col.style.size.width = length(220.0);
+            let change = col.settle(true, false, Change::None);
+            let change = wrapper.settle_child(0, change);
+            live.settle_child(0, change);
+            let s = live.compute_root(space, &mut Context, Schedule::default());
+            let mut cold = positioned_column(n, unrelated, "short", false);
+            cold.children[0].children[0].style.size.width = length(220.0);
+            cold.recount();
+            cold.compute_root(space, &mut Context, Schedule::default());
+            assert_eq!(geometry(&live), geometry(&cold));
+            assert!(
+                before
+                    .iter()
+                    .zip(&cold.children[0].children[0].children)
+                    .all(|(size, c)| *size != c.layout().size)
+            );
+            let counts = (s.calls, s.misses, s.overflow_walk, s.scanned);
+            assert_eq!(*expected.get_or_insert(counts), counts);
+            assert!(s.calls <= 10 * u64::try_from(n).expect("fixture rows") + 10);
+        }
+    }
+}
+
+#[test]
 #[ignore = "score.py --measure"]
 fn positioned_size_change() {
+    // The absolute leaf has no descendants. Only unrelated siblings scale.
+    fn fixture(n: usize, width: f32) -> N {
+        let mut leaf = sized(width, 8.0);
+        leaf.style.position = Position::Absolute;
+        let mut root = siblings(n, siblings(n, leaf, Position::Static), Position::Relative);
+        root.recount();
+        root
+    }
+    let mut expected = None;
     for n in [100, 1_000, 10_000] {
         for parallel in [false, true] {
             for reverse in [false, true] {
                 let schedule = Schedule { parallel, reverse };
-                let space = Size {
-                    width: AvailableSpace::Definite(300.0),
-                    height: AvailableSpace::MaxContent,
-                };
-                let mut live = positioned_list(n, "short", false);
+                let space = icb_space(300.0);
+                let mut live = fixture(n, 220.0);
                 live.compute_root(space, &mut Context, schedule);
                 let wrapper = &mut live.children[0];
-                let col = &mut wrapper.children[0];
-                col.style.size.width = length(220.0);
-                let change = col.settle(true, false, Change::None);
-                let change = wrapper.settle(false, false, change);
-                live.settle(false, false, change);
+                let leaf = &mut wrapper.children[0];
+                leaf.style.size.width = length(140.0);
+                let change = leaf.settle(true, false, Change::None);
+                let change = wrapper.settle_child(0, change);
+                live.settle_child(0, change);
                 let s = live.compute_root(space, &mut Context, schedule);
-                let mut cold = positioned_list(n, "short", false);
-                cold.children[0].children[0].style.size.width = length(220.0);
-                cold.recount();
+                let mut cold = fixture(n, 140.0);
                 cold.compute_root(space, &mut Context, Schedule::default());
                 assert_eq!(geometry(&live), geometry(&cold));
-                println!(
-                    "POSITIONED-RESIZE n={n} parallel={parallel} reverse={reverse}: calls {} misses {} placements {}",
-                    s.calls, s.misses, s.placements
-                );
+                assert_eq!(live.layout().scrollable_overflow_rect.right, 140.0);
+                let counts = (s.calls, s.misses, s.overflow_walk, s.scanned);
+                assert_eq!(*expected.get_or_insert(counts), counts);
+                if !parallel && !reverse {
+                    println!(
+                        "\nLAYOUT-MEASURE positioned leaf shrink among unrelated siblings n={n}: layout_calls {} layout_misses {} overflow_walk {} layout_scan {}",
+                        s.calls, s.misses, s.overflow_walk, s.scanned
+                    );
+                }
             }
         }
     }
@@ -339,8 +445,8 @@ fn row_edits() {
     ] {
         let mut expected = None;
         let mut results = Vec::new();
+        let mut scan = None;
         for n in [100usize, 1_000, 10_000] {
-            let mut scan = None;
             for parallel in [false, true] {
                 for reverse in [false, true] {
                     let schedule = Schedule { parallel, reverse };
@@ -367,8 +473,8 @@ fn row_edits() {
                     let row = &mut tree.children[n / 2];
                     row.children[0].leaf = Some(Label(after));
                     let change = row.children[0].settle(false, true, Change::None);
-                    let change = row.settle(false, false, change);
-                    tree.settle(false, false, change);
+                    let change = row.settle_child(0, change);
+                    tree.settle_child(n / 2, change);
                     let (s, heap) = gui::heap::measure(|| tree.compute_root(space, &mut Context, schedule));
                     let counts = (
                         s.calls,

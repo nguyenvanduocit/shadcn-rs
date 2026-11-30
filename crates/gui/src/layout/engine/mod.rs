@@ -409,7 +409,7 @@ pub fn pool() -> &'static rayon::ThreadPool {
 /// parallel jobs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
-    /// Children inspected while finding pending layout jobs.
+    /// Child slots inspected during patch discovery, summary updates and layout job discovery.
     pub scanned: u64,
     /// Containers whose child contributions changed.
     pub overflow_walk: u64,
@@ -564,6 +564,31 @@ impl ParentUse {
     }
 }
 
+/// Child contributions to its parent's subtree count, float and positioned
+/// flags, and three height dependency predicates used by typed, grid and flex.
+#[derive(Default, Debug, Clone, Copy)]
+struct ChildSummary {
+    count: u32,
+    floats: bool,
+    positioned: bool,
+    width_reads_height: bool,
+    flow_width_reads_height: bool,
+    row_reads_height: bool,
+}
+
+impl ChildSummary {
+    fn counts(self) -> [u64; 6] {
+        [
+            self.count.into(),
+            self.floats.into(),
+            self.positioned.into(),
+            self.width_reads_height.into(),
+            self.flow_width_reads_height.into(),
+            self.row_reads_height.into(),
+        ]
+    }
+}
+
 /// One retained layout node.
 #[derive(Debug)]
 pub struct Node<S: NodeStyle, L> {
@@ -590,6 +615,10 @@ pub struct Node<S: NodeStyle, L> {
     overflow_frame: Option<(u64, overflow::Frame)>,
     /// A positioned box can contribute to a more distant ancestor.
     hoisted_frame: Option<overflow::Hoisted>,
+    placement: Option<Box<Placement<S::Ident>>>,
+    place_slots: Vec<overflow::Hoisted>,
+    anchor_routes: std::collections::BTreeMap<(usize, u64), (NodeId, Option<usize>)>,
+    anchor_moves: Vec<(taffy::OofCandidate, taffy::OofCandidate)>,
     /// Claimed boxes contribute after the end padding of the in-flow union.
     positioned_union: Option<Box<overflow::Union>>,
     /// Candidates placed against the viewport, following the root box's own hoisted children.
@@ -610,6 +639,11 @@ pub struct Node<S: NodeStyle, L> {
     relayout: bool,
     /// A node below lays out alone.
     pending: bool,
+    dirty_slots: smallvec::SmallVec<[usize; 1]>,
+    queued: bool,
+    discovery_scans: u64,
+    accounted: ChildSummary,
+    child_totals: [u64; 6],
     /// Nodes in its subtree, itself included.
     count: u32,
     /// Its layout changed since [`Node::take_moved`].
@@ -661,6 +695,28 @@ pub struct Node<S: NodeStyle, L> {
     /// The answer its own algorithm just gave read no available height
     /// (found as it ran; taken when the answer is cached).
     free_answer: bool,
+}
+
+#[derive(Debug, PartialEq)]
+struct StaticStyle<I: CheapCloneStr> {
+    generation: taffy::BoxGenerationMode,
+    grid_row: taffy::Line<taffy::GridPlacement<I>>,
+    grid_column: taffy::Line<taffy::GridPlacement<I>>,
+    grid_align: Option<taffy::AlignSelf>,
+    grid_justify: Option<taffy::AlignSelf>,
+    direction: taffy::Direction,
+    align: Option<taffy::AlignSelf>,
+    justify: Option<taffy::AlignSelf>,
+    flex_align: Option<taffy::AlignSelf>,
+    display: Display,
+}
+
+#[derive(Debug)]
+struct Placement<I: CheapCloneStr> {
+    run: u64,
+    candidate: taffy::OofCandidate,
+    area: taffy::OofPositioningArea,
+    style: StaticStyle<I>,
 }
 
 #[derive(Debug)]
@@ -717,6 +773,94 @@ fn next_run() -> u64 {
 }
 
 impl<S: NodeStyle, L: Measure> Node<S, L> {
+    fn index_candidate(&mut self, id: NodeId, slot: Option<usize>) {
+        if let Some(at) = u64::from(id).checked_sub(FOREIGN).and_then(|v| usize::try_from(v).ok())
+            && let Some(&key) = self.foreign.get(at)
+        {
+            self.anchor_routes.insert(key, (id, slot));
+        }
+    }
+
+    /// Translate the candidate just as this parent did when it adopted the
+    /// child's layout output. Match the old value before changing its cache.
+    fn move_anchor(&mut self, child: usize, mut old: taffy::OofCandidate, mut new: taffy::OofCandidate) -> bool {
+        let Some(&(id, slot)) = self.anchor_routes.get(&(child, u64::from(old.node))) else {
+            return false;
+        };
+        let Some(c) = self.children.get(child) else {
+            return false;
+        };
+        let offset = c.layout.location;
+        for candidate in [&mut old, &mut new] {
+            candidate.node = id;
+            candidate.static_position.x.area.start += offset.x;
+            candidate.static_position.x.area.end += offset.x;
+            candidate.static_position.y.area.start += offset.y;
+            candidate.static_position.y.area.end += offset.y;
+        }
+        if let Some(slot) = slot {
+            if !self.cache.patch_candidate(slot, old, new) {
+                return false;
+            }
+            if self.initial_block.is_none() {
+                self.anchor_moves.push((old, new));
+                return true;
+            }
+        }
+        let run = self.run;
+        let initial = self.initial_block.as_ref().map(|b| b.owner);
+        let Some(c) = self.resolve_mut(u64::from(id)) else {
+            return false;
+        };
+        let Some(p) = c.placement.as_mut() else { return false };
+        let Some(target) = c.hoisted_frame else { return false };
+        if p.candidate != old || !(run == target.owner || initial == Some(target.owner)) {
+            return false;
+        }
+        p.candidate = new;
+        self.place_slots.push(target);
+        true
+    }
+
+    fn static_style(&self) -> StaticStyle<S::Ident> {
+        let s = self.style.view();
+        StaticStyle {
+            generation: s.box_generation_mode(),
+            grid_row: GridItemStyle::grid_row(&s),
+            grid_column: GridItemStyle::grid_column(&s),
+            grid_align: GridItemStyle::align_self(&s),
+            grid_justify: GridItemStyle::justify_self(&s),
+            direction: s.direction(),
+            align: BlockItemStyle::align_self(&s),
+            justify: BlockItemStyle::justify_self(&s),
+            flex_align: FlexboxItemStyle::align_self(&s),
+            display: self.style.display(),
+        }
+    }
+
+    fn remember_candidates(&mut self, candidates: &taffy::OofCandidates, claims: taffy::ContainingBlockClaims) {
+        let run = self.run;
+        for candidate in candidates.as_slice() {
+            if claims.for_position(candidate.position)
+                && let Some(c) = self.resolve_mut(u64::from(candidate.node))
+            {
+                let p = Placement {
+                    run,
+                    candidate: *candidate,
+                    area: taffy::OofPositioningArea {
+                        size: Size::ZERO,
+                        offset: taffy::Point::ZERO,
+                    },
+                    style: c.static_style(),
+                };
+                match &mut c.placement {
+                    Some(stored) => **stored = p,
+                    None => c.placement = Some(Box::new(p)),
+                }
+            }
+        }
+    }
+
     fn index_hoisted(&mut self, area: taffy::OofPositioningArea, start: usize, owner: u64) -> overflow::Union {
         let style = self.style.view();
         let rtl = style.direction().is_rtl();
@@ -724,6 +868,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         let scroll = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
         drop(style);
         let mut index = overflow::Union::default();
+        let run = self.run;
         for slot in start..self.hoisted.len() {
             let Some(&id) = self.hoisted.get(slot) else { continue };
             let Some(c) = self.resolve_mut(u64::from(id)) else {
@@ -747,7 +892,16 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
                 scroll,
             };
             c.hoisted_frame = Some(overflow::Hoisted { owner, slot, frame });
-            index.record(slot, frame, l.scrollable_overflow_rect);
+            if let Some(p) = c.placement.as_mut() {
+                if p.run == run && p.candidate.node == id {
+                    p.area = area;
+                } else {
+                    // A nested candidate surfaced during placement. Its previous
+                    // owner's static position cannot be reused in this run.
+                    c.placement = None;
+                }
+            }
+            index.positioned_edge(slot, frame.contribution(l.scrollable_overflow_rect), true);
         }
         index
     }
@@ -772,6 +926,10 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             overflow_union: overflow::Union::default(),
             overflow_frame: None,
             hoisted_frame: None,
+            placement: None,
+            place_slots: Vec::new(),
+            anchor_routes: Default::default(),
+            anchor_moves: Vec::new(),
             positioned_union: None,
             initial_block: None,
             overflow_deltas: Vec::new(),
@@ -785,6 +943,11 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             parent_use: ParentUse::Other,
             relayout: false,
             pending: false,
+            dirty_slots: Default::default(),
+            queued: false,
+            discovery_scans: 0,
+            accounted: Default::default(),
+            child_totals: Default::default(),
             count: 1,
             moved: true,
             run: 0,
@@ -895,20 +1058,14 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             return (false, false);
         }
         // Any child's width as it reads a height (in flow).
-        let items_read = || {
-            self.children.iter().any(|c| {
-                !c.style.view().position().is_out_of_flow()
-                    && c.style.display() != Display::None
-                    && c.width_reads_height
-            })
-        };
+        let items_read = || self.child_totals[4] != 0;
         // A typed container reads no available height: a height it is not
         // given is `Unbounded` (`typed::frame`, and `Node::asked`, which
         // keys it so). Its width is its children's widths (a row's sum, a
         // column's or a stack's widest, each asked width-alone): it reads a
         // height only where one of theirs does.
         if self.typed.is_some() && !self.children.is_empty() {
-            return (false, self.children.iter().any(|c| c.width_reads_height));
+            return (false, self.child_totals[3] != 0);
         }
         if self.children.is_empty() {
             let m = self.leaf.as_ref().map_or(MeasureReads::WIDTH_ONLY, Measure::reads);
@@ -964,20 +1121,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         if !row {
             return (true, width);
         }
-        let align_items = FlexboxContainerStyle::align_items(&style);
-        let reads = self.children.iter().any(|c| {
-            let item = c.style.view();
-            if item.position().is_out_of_flow() || c.style.display() == Display::None {
-                return false;
-            }
-            let align = FlexboxItemStyle::align_self(&item).unwrap_or(align_items);
-            let stretched = matches!(
-                align.keyword,
-                taffy::AlignItemsKeyword::Stretch | taffy::AlignItemsKeyword::Normal
-            ) && !matches!(item.size().height.expand(), taffy::style::ExpandedDimension::Length(_));
-            c.reads_available_height || (stretched && c.width_reads_height)
-        });
-        (reads, width)
+        (self.child_totals[5] != 0, width)
     }
 
     /// A leaf with children: their boxes in its lines as its last final
@@ -1086,17 +1230,80 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     /// compared with the old ones, and the parent lays out again only if
     /// one differs (as Blink stops at a box whose size did not change).
     pub fn settle(&mut self, style: bool, content: bool, children: Change) -> Change {
-        self.count = self.children.iter().fold(1_u32, |n, c| n.saturating_add(c.count));
+        self.reindex_children();
+        self.finish_settle(style, content, children)
+    }
+
+    fn account_child(&mut self, i: usize) {
+        let align_items = FlexboxContainerStyle::align_items(&self.style.view());
+        let Some(c) = self.children.get_mut(i) else { return };
+        self.discovery_scans = self
+            .discovery_scans
+            .saturating_add(1)
+            .saturating_add(std::mem::take(&mut c.discovery_scans));
+        let item = c.style.view();
+        let flow = !item.position().is_out_of_flow() && c.style.display() != Display::None;
+        let align = FlexboxItemStyle::align_self(&item).unwrap_or(align_items);
+        let stretch = matches!(
+            align.keyword,
+            taffy::AlignItemsKeyword::Stretch | taffy::AlignItemsKeyword::Normal
+        ) && !matches!(item.size().height.expand(), taffy::style::ExpandedDimension::Length(_));
+        let new = ChildSummary {
+            count: c.count,
+            floats: c.floats,
+            positioned: c.oof,
+            width_reads_height: c.width_reads_height,
+            flow_width_reads_height: flow && c.width_reads_height,
+            row_reads_height: flow && (c.reads_available_height || stretch && c.width_reads_height),
+        };
+        let old = std::mem::replace(&mut c.accounted, new);
+        for ((total, old), new) in self.child_totals.iter_mut().zip(old.counts()).zip(new.counts()) {
+            *total = total.saturating_sub(old).saturating_add(new);
+        }
+    }
+
+    fn reindex_children(&mut self) {
+        self.child_totals = [0; 6];
+        self.dirty_slots.clear();
+        for i in 0..self.children.len() {
+            if let Some(c) = self.children.get_mut(i) {
+                c.accounted = ChildSummary::default();
+                c.queued = c.pending || c.verify || c.relayout || c.reposition;
+                if c.queued {
+                    self.dirty_slots.push(i);
+                }
+            }
+            self.account_child(i);
+        }
+    }
+
+    /// Settle a child edit against the parent's unchanged slot order and style.
+    pub fn settle_child(&mut self, i: usize, change: Change) -> Change {
+        if i >= self.children.len() {
+            return self.settle(false, true, change);
+        }
+        self.account_child(i);
+        if change != Change::None
+            && let Some(c) = self.children.get_mut(i)
+            && !std::mem::replace(&mut c.queued, true)
+        {
+            self.dirty_slots.push(i);
+        }
+        self.finish_settle(false, false, change)
+    }
+
+    fn finish_settle(&mut self, style: bool, content: bool, children: Change) -> Change {
+        self.count = u32::try_from(self.child_totals[0].saturating_add(1)).unwrap_or(u32::MAX);
         // What its answers read changed: its cached answers, and its
         // parent's built on them, were matched on what it read before.
         let reads = self.heights_read();
         let style = style || reads != (self.reads_available_height, self.width_reads_height);
         (self.reads_available_height, self.width_reads_height) = reads;
-        self.floats = self.style.view().float().is_floated() || self.children.iter().any(|c| c.floats);
+        self.floats = self.style.view().float().is_floated() || self.child_totals[1] != 0;
         // Out-of-flow boxes inside it before or after the change: one that
         // left or joined its containing block's list is not laid out alone.
         let had_oof = self.oof;
-        self.oof = self.style.view().position().is_out_of_flow() || self.children.iter().any(|c| c.oof);
+        self.oof = self.style.view().position().is_out_of_flow() || self.child_totals[2] != 0;
         let oof = had_oof || self.oof;
         // Slot and style changes can move a positioned descendant even if
         // every in-flow size still agrees. Its containing block must place it.
@@ -1118,6 +1325,19 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         // joined or left changes its containing block's list: either way
         // its parent lays out again.
         let goes_up = (self.floats && self.in_flow) || had_oof != self.oof;
+        if style
+            && !goes_up
+            && self.hoisted_frame.is_some()
+            && self
+                .placement
+                .as_ref()
+                .is_some_and(|p| p.style == self.static_style() && p.candidate.position == self.style.view().position())
+        {
+            self.invalidate();
+            self.verify = false;
+            self.check.clear();
+            return Change::Inner;
+        }
         if style || content || children == Change::Outer {
             if goes_up {
                 self.invalidate();
@@ -1181,6 +1401,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             .children
             .iter_mut()
             .fold(1_u32, |n, c| n.saturating_add(c.recount()));
+        self.reindex_children();
         let reads = self.heights_read();
         if reads != (self.reads_available_height, self.width_reads_height) {
             // Its answers were matched on what it read before.
@@ -1197,7 +1418,10 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     /// against their old answers), then from the root down whatever that
     /// left without a cached result.
     pub fn compute_root(&mut self, available: Size<AvailableSpace>, cx: &mut L::Cx, schedule: Schedule) -> Stats {
-        let mut stats = Stats::default();
+        let mut stats = Stats {
+            scanned: std::mem::take(&mut self.discovery_scans),
+            ..Stats::default()
+        };
         // The last pass unwound part-way: a job had cleared its node's
         // flags before it ran, an algorithm had cleared a cache it never
         // refilled, a parent kept results built on children it had not
@@ -1215,10 +1439,16 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         self.in_pass = true;
         self.root_space = Some(available);
         self.parent_use = ParentUse::Other;
-        if relayout(self, cx, schedule, &mut stats) || !self.overflow_deltas.is_empty() {
+        if relayout(self, cx, schedule, &mut stats)
+            || !self.overflow_deltas.is_empty()
+            || !self.place_slots.is_empty()
+            || !self.anchor_moves.is_empty()
+        {
             self.invalidate();
         }
         self.reposition = false;
+        self.anchor_moves.clear();
+        self.place_slots.clear();
         self.overflow_deltas.clear();
         // Local jobs have updated the indices. A run that changed the root's
         // candidates cleared initial_block, and a failed placement cleared
@@ -1247,12 +1477,18 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         }
         self.invalidate();
         self.pending = false;
+        self.queued = false;
+        self.dirty_slots.clear();
         self.verify = false;
         self.relayout = false;
         self.failed = false;
         self.overflow_deltas.clear();
         self.reposition = false;
         self.hoisted_frame = None;
+        self.placement = None;
+        self.anchor_moves.clear();
+        self.anchor_routes.clear();
+        self.place_slots.clear();
         self.initial_block = None;
         self.check.clear();
         self.stack = None;
@@ -1328,6 +1564,74 @@ fn round<S: NodeStyle, L: Measure>(node: &mut Node<S, L>, x: f32, y: f32) {
     }
 }
 
+/// Re-run the positioning algorithm for a slot owned by this containing block.
+fn replace_positioned<S: NodeStyle, L: Measure>(
+    node: &mut Node<S, L>,
+    target: overflow::Hoisted,
+    initial: bool,
+    cx: &mut L::Cx,
+    schedule: Schedule,
+    stats: &mut Stats,
+) -> Option<bool> {
+    let id = *node.hoisted.get(target.slot)?;
+    let c = node.resolve(id)?;
+    let p = c.placement.as_ref()?;
+    let (candidate, area) = (p.candidate, p.area);
+    if candidate.node != id || c.hoisted_frame?.owner != target.owner {
+        return None;
+    }
+    let old = target.frame.contribution(c.layout.scrollable_overflow_rect);
+    let direction = node.style.view().direction();
+    let claims = if initial {
+        taffy::ContainingBlockClaims::ALL
+    } else {
+        node.style.view().is_containing_block()
+    };
+    let mut view = View {
+        node,
+        cx,
+        schedule,
+        stats,
+        placing_root: false,
+    };
+    let out = taffy::compute_oof_layout_for_area(&mut view, NodeId::new(SELF), &[candidate], area, direction, claims);
+    if out.hoisted != [id] || !out.unclaimed.is_empty() {
+        return None;
+    }
+    let c = node.resolve_mut(u64::from(id))?;
+    let l = c.layout;
+    let x = l.location.x - area.offset.x;
+    let style = c.style.view();
+    let frame = overflow::Frame {
+        origin: taffy::Point {
+            x: if direction.is_rtl() {
+                area.size.width - x - l.size.width
+            } else {
+                x
+            },
+            y: l.location.y - area.offset.y,
+        },
+        size: l.size,
+        overflow: style.overflow(),
+        contain: style.contain(),
+        ..target.frame
+    };
+    drop(style);
+    c.hoisted_frame = Some(overflow::Hoisted { frame, ..target });
+    let full = frame.contribution(l.scrollable_overflow_rect);
+    let index = if initial {
+        &mut node.initial_block.as_mut()?.union
+    } else {
+        node.positioned_union.as_deref_mut()?
+    };
+    index.positioned_edge(target.slot, old, false);
+    index.positioned_edge(target.slot, full, true);
+    if !initial {
+        node.overflow_union.positioned = index.rect();
+    }
+    Some(old != full)
+}
+
 /// Lay out what changed in `node`'s subtree, deepest first: children that
 /// wait as jobs (in parallel when there are enough), then the node itself
 /// if it changed or a child's answers did. Returns whether its own answers
@@ -1345,21 +1649,27 @@ fn relayout<S: NodeStyle, L: Measure>(
         // children on the pool. The sparse return path also handles reverse
         // schedules without a second scan over the parent's children.
         let mut changed = smallvec::SmallVec::<[(usize, taffy::Rect<f32>); 1]>::new();
-        stats.scanned = stats
-            .scanned
-            .saturating_add(u64::try_from(node.children.len()).unwrap_or(u64::MAX));
-        let mut jobs: Vec<&mut Node<S, L>> = node
-            .children
-            .iter_mut()
-            .enumerate()
-            .filter_map(|(i, c)| {
-                if !(c.relayout || c.verify || c.pending || c.reposition) {
-                    return None;
-                }
-                changed.push((i, c.layout.scrollable_overflow_rect));
-                Some(c)
-            })
-            .collect();
+        node.dirty_slots.sort_unstable();
+        let mut remaining = &mut node.children[..];
+        let mut offset = 0;
+        let mut jobs = Vec::new();
+        for i in node.dirty_slots.drain(..) {
+            let Some(at) = i.checked_sub(offset) else { continue };
+            let Some((_, right)) = remaining.split_at_mut_checked(at) else {
+                break;
+            };
+            let Some((child, rest)) = right.split_first_mut() else {
+                break;
+            };
+            remaining = rest;
+            child.queued = false;
+            offset = i.saturating_add(1);
+            stats.scanned = stats.scanned.saturating_add(1);
+            if child.relayout || child.verify || child.pending || child.reposition {
+                changed.push((i, child.layout.scrollable_overflow_rect));
+                jobs.push(child);
+            }
+        }
         if schedule.reverse {
             jobs.reverse();
         }
@@ -1371,9 +1681,27 @@ fn relayout<S: NodeStyle, L: Measure>(
         let mut overflow_self = false;
         for (i, old) in changed {
             let Some(c) = node.children.get_mut(i) else { continue };
+            let mut moves = std::mem::take(&mut c.anchor_moves);
+            for (old, new) in moves.drain(..) {
+                stale |= !node.move_anchor(i, old, new);
+            }
+            let Some(c) = node.children.get_mut(i) else { continue };
+            c.anchor_moves = moves;
             let failed = std::mem::take(&mut c.failed);
-            stale |= failed;
-            node.reposition |= std::mem::take(&mut c.reposition) || (failed && c.out_of_flow());
+            let reposition = std::mem::take(&mut c.reposition);
+            node.place_slots.append(&mut c.place_slots);
+            if (reposition || failed)
+                && c.out_of_flow()
+                && let Some(target) = c.hoisted_frame
+                && c.placement
+                    .as_ref()
+                    .is_some_and(|p| p.candidate.position == c.style.view().position() && p.style == c.static_style())
+            {
+                node.place_slots.push(target);
+            } else {
+                stale |= failed;
+                node.reposition |= reposition || (failed && c.out_of_flow());
+            }
             node.overflow_deltas.append(&mut c.overflow_deltas);
             let new = c.layout.scrollable_overflow_rect;
             if old != new {
@@ -1392,13 +1720,27 @@ fn relayout<S: NodeStyle, L: Measure>(
             overflow_self |= index.apply_hoisted(node.run, &mut node.overflow_deltas);
             node.overflow_union.positioned = index.rect();
         }
-        stale |= node.reposition;
         if let Some(icb) = node.initial_block.as_mut() {
             let changed = icb.union.apply_hoisted(icb.owner, &mut node.overflow_deltas);
-            // The viewport is a separate containing block. Its overflow is
-            // not part of the root element's scrollable overflow in Taffy.
             stats.overflow_walk = stats.overflow_walk.saturating_add(u64::from(changed));
         }
+        let mut slots = std::mem::take(&mut node.place_slots);
+        slots.sort_unstable_by_key(|target| (target.owner, target.slot));
+        slots.dedup_by_key(|target| (target.owner, target.slot));
+        slots.retain(|target| {
+            let initial = node.initial_block.as_ref().is_some_and(|icb| icb.owner == target.owner);
+            if !initial && target.owner != node.run {
+                return true;
+            }
+            match replace_positioned(node, *target, initial, cx, schedule, stats) {
+                Some(changed) => overflow_self |= changed && !initial,
+                None => stale = true,
+            }
+            false
+        });
+        node.place_slots = slots;
+        stale |= node.reposition;
+
         if overflow_self && !stale {
             stats.overflow_walk = stats.overflow_walk.saturating_add(1);
             let rect = node.overflow_union.rect();
@@ -1471,12 +1813,30 @@ fn verify<S: NodeStyle, L: Measure>(
                 previous.scrollable_overflow_rect = output.scrollable_overflow_rect;
                 node.moved |= output.scrollable_overflow_rect != node.layout.scrollable_overflow_rect;
                 node.layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
+                if previous.oof_candidates != output.oof_candidates {
+                    let before = previous.oof_candidates.as_mut_slice();
+                    let after = output.oof_candidates.as_slice();
+                    if before.len() == after.len()
+                        && before
+                            .iter()
+                            .zip(after)
+                            .all(|(a, b)| a.node == b.node && a.order == b.order && a.position == b.position)
+                    {
+                        for (a, b) in before.iter_mut().zip(after) {
+                            if a != b {
+                                node.anchor_moves.push((*a, *b));
+                                *a = *b;
+                            }
+                        }
+                    }
+                }
                 output == previous
             }
         } && (!answer.free_height || node.cache.is_free(&answer.input, node.reads()));
         // One answer differs: the parent lays out again, asking what it
         // needs (what this run found is cached for it).
         if !same {
+            node.anchor_moves.clear();
             return false;
         }
     }
@@ -1604,6 +1964,7 @@ fn run<S: NodeStyle, L: Measure>(
         // final layout. A size probe keeps them: the final layout cached
         // still hands them out, and a probe names nothing it keeps.
         view.node.foreign.clear();
+        view.node.anchor_routes.clear();
         view.node.hoisted.clear();
         view.node.initial_block = None;
         view.node.overflow_union = overflow::Union::default();
@@ -1670,6 +2031,13 @@ fn run<S: NodeStyle, L: Measure>(
         if output.oof_candidates.is_empty() {
             taffy::compute_oof_layout(view, me, &mut output);
         } else {
+            let claims = view.node.style.view().is_containing_block();
+            view.node.remember_candidates(&output.oof_candidates, claims);
+            for c in output.oof_candidates.as_slice() {
+                if claims.for_position(c.position) {
+                    view.node.index_candidate(c.node, None);
+                }
+            }
             // Positioned descendants are unioned after the in-flow end padding.
             let inflow = std::mem::replace(&mut output.scrollable_overflow_rect, taffy::Rect::ZERO);
             taffy::compute_oof_layout(view, me, &mut output);
@@ -1678,6 +2046,9 @@ fn run<S: NodeStyle, L: Measure>(
                 && !view.node.hoisted.is_empty()
             {
                 view.node.positioned_union = Some(Box::new(view.node.index_hoisted(area, 0, view.node.run)));
+            }
+            for (i, c) in output.oof_candidates.as_slice().iter().enumerate() {
+                view.node.index_candidate(c.node, Some(i));
             }
             output.scrollable_overflow_rect = inflow.union(output.scrollable_overflow_rect);
         }
@@ -1828,7 +2199,12 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
             // The root's own question: asked as any other (ADR-0027, "one
             // population for `asked` and `ran`").
             self.stats.asked.count(&input);
-            return compute(self.node, input, block, self.cx, self.schedule, self.stats);
+            let output = compute(self.node, input, block, self.cx, self.schedule, self.stats);
+            if self.placing_root && input.run_mode == RunMode::PerformLayout {
+                self.node
+                    .remember_candidates(&output.oof_candidates, taffy::ContainingBlockClaims::ALL);
+            }
+            return output;
         }
         if raw >= FOREIGN {
             let Some(&(child, inner)) = usize::try_from(raw.saturating_sub(FOREIGN))

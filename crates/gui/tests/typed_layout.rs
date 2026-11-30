@@ -254,10 +254,10 @@ fn an_in_box_rename_costs_the_same_at_any_row_count() {
             let row = &mut live.children[rows / 2];
             row.children[0].leaf = Some(Leaf::Text(label.into()));
             let change = row.children[0].settle(false, true, Change::None);
-            let change = row.settle(false, false, change);
-            live.settle(false, false, change);
+            let change = row.settle_child(0, change);
+            live.settle_child(rows / 2, change);
             let stats = live.compute_root(space, &mut Count::default(), SEQUENTIAL);
-            edits.push((stats.calls, stats.misses));
+            edits.push((stats.calls, stats.misses, stats.overflow_walk, stats.scanned));
             let mut cold = build(label);
             cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
             assert_eq!(boxes(&live), boxes(&cold));
@@ -339,8 +339,8 @@ fn edit_row(tree: &mut N, index: usize, label: String) -> Change {
     let row = &mut tree.children[index];
     row.children[0].leaf = Some(Leaf::Text(label));
     let change = row.children[0].settle(false, true, Change::None);
-    let change = row.settle(false, false, change);
-    tree.settle(false, false, change)
+    let change = row.settle_child(0, change);
+    tree.settle_child(index, change)
 }
 
 #[test]
@@ -565,7 +565,83 @@ fn positioned_model(root: &N, root_position: Position, relative: bool, columns: 
 }
 
 #[test]
+fn positioned_grid_edits_follow_current_tracks() {
+    let fixture = |column, row| {
+        let mut root = N::new(
+            Style {
+                display: Display::Grid,
+                position: Position::Relative,
+                grid_template_columns: vec![length(50.0), length(50.0)],
+                grid_template_rows: vec![length(30.0), length(30.0)],
+                size: Size {
+                    width: length(100.0),
+                    height: length(60.0),
+                },
+                ..Style::default()
+            },
+            None,
+        );
+        root.children.push(N::new(
+            Style {
+                position: Position::Absolute,
+                grid_column: Line {
+                    start: line(column),
+                    end: auto(),
+                },
+                grid_row: Line {
+                    start: line(row),
+                    end: auto(),
+                },
+                size: Size {
+                    width: length(8.0),
+                    height: length(8.0),
+                },
+                ..Style::default()
+            },
+            None,
+        ));
+        root.recount();
+        root
+    };
+    for seed in 1..=16 {
+        let mut rng = Rng(seed);
+        let mut live = fixture(1, 1);
+        let run = |node: &mut N| node.compute_root(Size::MAX_CONTENT, &mut Count::default(), SEQUENTIAL);
+        run(&mut live);
+        for step in 0..16 {
+            let (column, row) = if step == 0 {
+                (2, 1)
+            } else {
+                (rng.pick(&[1, 2]), rng.pick(&[1, 2]))
+            };
+            let child = &mut live.children[0];
+            child.style.grid_column.start = line(column);
+            child.style.grid_row.start = line(row);
+            let change = child.settle(true, false, Change::None);
+            live.settle_child(0, change);
+            run(&mut live);
+            let mut cold = fixture(column, row);
+            run(&mut cold);
+            assert_eq!(
+                live.children[0].layout(),
+                cold.children[0].layout(),
+                "seed {seed}, step {step}"
+            );
+        }
+    }
+}
+
+#[test]
 fn positioned_overflow_follows_its_owner_after_reorders_and_edits() {
+    assert_eq!(positioned_edits(false), None);
+}
+
+#[test]
+fn positioned_generator_detects_a_stale_slot_after_reorder() {
+    assert!(positioned_edits(true).is_some());
+}
+
+fn positioned_edits(stale_slot: bool) -> Option<u64> {
     let space = Size {
         width: AvailableSpace::Definite(100.0),
         height: AvailableSpace::MaxContent,
@@ -594,7 +670,7 @@ fn positioned_overflow_follows_its_owner_after_reorders_and_edits() {
             for _ in 0..24 {
                 let wrapper = &mut live.children[0];
                 let i = rng.below(2);
-                let step = rng.below(5);
+                let step = rng.below(7);
                 let reach = match step {
                     0 => {
                         relative = !relative;
@@ -609,7 +685,7 @@ fn positioned_overflow_follows_its_owner_after_reorders_and_edits() {
                             Position::Static
                         };
                         let reach = wrapper.children[i].settle(true, false, Change::None);
-                        wrapper.settle(false, false, reach)
+                        wrapper.settle_child(i, reach)
                     }
                     2 => {
                         columns.swap(0, 1);
@@ -625,23 +701,46 @@ fn positioned_overflow_follows_its_owner_after_reorders_and_edits() {
                         live.style.position = root_position;
                         Change::None
                     }
+                    5 => {
+                        columns.swap(0, 1);
+                        wrapper.children.swap(0, 1);
+                        let structure = wrapper.settle(false, true, Change::None);
+                        columns[i].chars = rng.pick(&[6, 26, 36]);
+                        let edit = edit_row(&mut wrapper.children[i], 0, "w".repeat(columns[i].chars));
+                        structure.max(wrapper.settle_child(if stale_slot { 1 - i } else { i }, edit))
+                    }
+                    6 => {
+                        let first = edit_row(&mut wrapper.children[i], 0, "short".into());
+                        let first = wrapper.settle_child(i, first);
+                        columns[i].chars = rng.pick(&[6, 26, 36]);
+                        let second = edit_row(&mut wrapper.children[i], 0, "w".repeat(columns[i].chars));
+                        first.max(wrapper.settle_child(i, second))
+                    }
                     _ => {
                         columns[i].chars = rng.pick(&[6, 26, 36]);
                         let reach = edit_row(&mut wrapper.children[i], 0, "w".repeat(columns[i].chars));
-                        wrapper.settle(false, false, reach)
+                        wrapper.settle_child(i, reach)
                     }
                 };
-                live.settle(step == 3, false, reach);
+                if step == 3 {
+                    live.settle(true, false, reach);
+                } else {
+                    live.settle_child(0, reach);
+                }
                 live.compute_root(space, &mut Count::default(), schedule);
                 let mut cold = positioned_tree(root_position, relative, &columns);
                 cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
                 positioned_model(&cold, root_position, relative, &columns);
-                assert_eq!(live.hoisted(), cold.hoisted(), "seed {seed}");
-                assert_eq!(boxes(&live), boxes(&cold), "seed {seed}");
-                assert_eq!(overflow_geometry(&live), overflow_geometry(&cold), "seed {seed}");
+                if live.hoisted() != cold.hoisted()
+                    || boxes(&live) != boxes(&cold)
+                    || overflow_geometry(&live) != overflow_geometry(&cold)
+                {
+                    return Some(seed);
+                }
             }
         }
     }
+    None
 }
 
 #[test]

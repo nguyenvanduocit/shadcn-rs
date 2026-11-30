@@ -668,6 +668,21 @@ fn width_key(width: AvailableSpace) -> u64 {
 }
 
 impl NodeCache {
+    pub(super) fn patch_candidate(&mut self, slot: usize, old: taffy::OofCandidate, new: taffy::OofCandidate) -> bool {
+        let Some(candidate) = self
+            .layout
+            .as_mut()
+            .and_then(|(_, answer)| answer.output.oof_candidates.as_mut_slice().get_mut(slot))
+        else {
+            return false;
+        };
+        if *candidate != old {
+            return false;
+        }
+        *candidate = new;
+        true
+    }
+
     pub(super) fn patch_overflow(&mut self, rect: taffy::Rect<f32>) {
         #[cfg(test)]
         if super::overflow::SKIP_CACHE_PATCH.get() {

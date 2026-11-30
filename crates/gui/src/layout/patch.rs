@@ -196,6 +196,9 @@ impl LayoutTree {
     ) -> Option<engine::Change> {
         let common = el.common()?;
         let u = node.user;
+        if self.extra(u).is_some_and(|e| e.parent != super::NO_SLOT) {
+            self.stats.scanned = self.stats.scanned.saturating_add(1);
+        }
         let (same, own, below, offstage) = self.extra(u).map_or((false, need::RESOLVE, 0, false), |ex| {
             (
                 el.ptr_eq(&ex.element) && ex.inherit.as_ref() == Some(inherit) && ex.layer == layer,
@@ -208,6 +211,9 @@ impl LayoutTree {
         if !force && same && (hid || own & need::RESOLVE == 0) {
             if hid || offstage || (own | below) & (need::RESOLVE | need::VISIT) == 0 {
                 return shown(engine::Change::None);
+            }
+            if self.extra(u).is_some_and(|e| e.direct_children) {
+                return self.walk_direct(pass, node, el, common);
             }
             return self.walk(pass, node, el, common);
         }
@@ -394,6 +400,10 @@ impl LayoutTree {
     /// own resolve (one may be shown again); what waits below an offstage
     /// child is not walked to (a hidden subtree costs no visit).
     fn sum_below(&mut self, node: &Node) {
+        self.stats.scanned = self
+            .stats
+            .scanned
+            .saturating_add(u64::try_from(node.children.len().saturating_add(node.offstage.len())).unwrap_or(u64::MAX));
         let shown = node
             .children
             .iter()
@@ -402,7 +412,51 @@ impl LayoutTree {
             .offstage
             .iter()
             .fold(0, |b, c| b | self.extra(c.user).map_or(0, |e| e.own & need::RESOLVE));
+        let Some(e) = self.extra_mut(node.user) else { return };
+        let element = e.element.clone();
+        let mut index = std::mem::take(&mut e.patch_slots);
+        index.dirty.clear();
+        index.homes.clear();
+        let mixed = !node.offstage.is_empty();
+        let direct = e.layers.is_empty()
+            && element.kids().is_some_and(|kids| {
+                if kids.len() != node.children.len().saturating_add(node.offstage.len()) {
+                    return false;
+                }
+                let (mut shown, mut off) = (0_usize, 0_usize);
+                for (declared, kid) in kids.iter().enumerate() {
+                    let (child, home) = if let Some(c) = node.children.get(shown).filter(|c| self.patched_from(c, kid))
+                    {
+                        let home = super::ChildHome::Shown(shown);
+                        shown = shown.saturating_add(1);
+                        (c, home)
+                    } else if let Some(c) = node.offstage.get(off).filter(|c| self.patched_from(c, kid)) {
+                        let home = super::ChildHome::Offstage(off);
+                        off = off.saturating_add(1);
+                        (c, home)
+                    } else {
+                        return false;
+                    };
+                    if mixed {
+                        index.homes.push(home);
+                    }
+                    if let Some(ex) = self.extra_mut(child.user) {
+                        ex.parent_index = declared;
+                        let needs = if ex.offstage {
+                            ex.own & need::RESOLVE
+                        } else {
+                            ex.own | ex.below
+                        };
+                        if needs & (need::VISIT | need::RESOLVE) != 0 {
+                            index.dirty.push(declared);
+                        }
+                    }
+                }
+                true
+            });
         if let Some(e) = self.extra_mut(node.user) {
+            e.direct_children = direct;
+            e.patch_slots = index;
             e.below = shown | offstage;
         }
     }
@@ -673,6 +727,70 @@ impl LayoutTree {
             }
         }
         let _ = node;
+    }
+
+    fn walk_direct(
+        &mut self,
+        pass: &mut Pass<'_>,
+        node: &mut Node,
+        el: &Element,
+        common: &Common,
+    ) -> Option<engine::Change> {
+        self.visits.walked = self.visits.walked.saturating_add(1);
+        if !common.joins.is_empty() {
+            self.joining.push(node.user);
+        }
+        let e = self.extra_mut(node.user)?;
+        let mine = e.mine.clone();
+        let layer = e.layer;
+        let mut index = std::mem::take(&mut e.patch_slots);
+        index.dirty.sort_unstable();
+        let kids = el.kids()?;
+        let mut reach = engine::Change::None;
+        let mut below = e.below & need::PLACE;
+        let mut moved = false;
+        #[cfg(test)]
+        if self.faults.drop_patch_slot {
+            index.dirty.pop();
+        }
+        index.dirty.retain(|slot| {
+            let i = *slot;
+            let Some(kid) = kids.get(i) else { return false };
+            let home = index.homes.get(i).copied().unwrap_or(super::ChildHome::Shown(i));
+            let child = match home {
+                super::ChildHome::Shown(at) => node.children.get_mut(at),
+                super::ChildHome::Offstage(at) => node.offstage.get_mut(at),
+            };
+            let Some(child) = child else { return false };
+            let id = child.user;
+            match (home, self.patch(pass, child, kid, &mine, layer, false, false)) {
+                (super::ChildHome::Shown(at), Some(change)) => reach = reach.max(node.settle_child(at, change)),
+                (super::ChildHome::Offstage(_), None) => {}
+                _ => moved = true,
+            }
+            let needs = self.extra(id).map_or(0, |e| {
+                if e.offstage {
+                    e.own & need::RESOLVE
+                } else {
+                    e.own | e.below
+                }
+            });
+            below |= needs;
+            needs & (need::VISIT | need::RESOLVE) != 0
+        });
+        if moved {
+            self.rehome(node, kids.iter());
+        }
+        let objects = self.lay_objects(node, el);
+        if moved || objects {
+            self.extra_mut(node.user)?.patch_slots = index;
+            self.sum_below(node);
+            return Some(node.settle(false, true, reach));
+        }
+        let e = self.extra_mut(node.user)?;
+        e.below = below;
+        e.patch_slots = index;
+        Some(reach)
     }
 
     /// Walk a node that needs nothing itself to the children that need
@@ -1706,6 +1824,98 @@ impl LayoutTree {
                 });
             }
             None => ex.interaction.clear(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod mounted_patch_index {
+    use crate::layout::{Frame, LayoutTree, UiState};
+    use crate::prelude::*;
+    use crate::text::TextSystem;
+    use crate::{Display, Element, Motion, Signal, div};
+
+    /// The order owns membership. Bindings keep their identity until removed.
+    fn declaration(order: &[usize], widths: &[Signal<f32>; 8], hidden: &[Signal<bool>; 8]) -> Element {
+        div()
+            .children(order.iter().map(|&id| {
+                let (width, hide) = (widths[id], hidden[id]);
+                div()
+                    .key(u64::try_from(id).unwrap_or_default())
+                    .display(move || if hide.get() { Display::None } else { Display::Block })
+                    .child(div().height(10.0).width(move || width.get()))
+            }))
+            .into_element()
+    }
+
+    fn same(a: &Frame, b: &Frame) -> bool {
+        a.nodes.len() == b.nodes.len()
+            && a.nodes.iter().zip(&b.nodes).enumerate().all(|(i, (x, y))| {
+                a.path_of(i) == b.path_of(i) && x.bounds == y.bounds && x.content_box == y.content_box
+            })
+    }
+
+    fn first_difference(mut seed: usize, broken: bool) -> Option<usize> {
+        let mut pick = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed.checked_rem(n).unwrap_or_default()
+        };
+        let widths = std::array::from_fn(|_| Signal::new(20.0));
+        let hidden = std::array::from_fn(|_| Signal::new(false));
+        let mut order = vec![1, 3, 4, 6];
+        let mut el = declaration(&order, &widths, &hidden);
+        let mut live = LayoutTree::new();
+        let mut motion = Motion::default();
+        let state = UiState::default();
+        let mut text = TextSystem::new();
+        live.layout(&el, 300.0, 200.0, &state, &mut motion, &mut text);
+        for step in 0usize..48 {
+            let index = pick(order.len());
+            let id = order[index];
+            match step % 4 {
+                0 => {
+                    let other = index.saturating_add(1).checked_rem(order.len()).unwrap_or_default();
+                    order.swap(index, other);
+                    el = declaration(&order, &widths, &hidden);
+                }
+                1 => hidden[id].set(!hidden[id].get()),
+                2 => {
+                    if step % 8 == 2 {
+                        let absent: Vec<_> = (0..8).filter(|id| !order.contains(id)).collect();
+                        order.insert(index, absent[pick(absent.len())]);
+                    } else {
+                        order.remove(index);
+                    }
+                    el = declaration(&order, &widths, &hidden);
+                }
+                _ => {}
+            }
+            let edited = order[pick(order.len())];
+            widths[edited].set(30.0 + f32::from(u16::try_from(step).unwrap_or_default()));
+            // Exercise actual dirty notifications on a retained declaration after
+            // its slots were rebuilt. The cold tree always gets intact queues.
+            live.faults.drop_patch_slot = broken && step % 4 == 3;
+            let a = live.layout(&el, 300.0, 200.0, &state, &mut motion, &mut text);
+            let mut fresh = LayoutTree::new();
+            let cold_el = declaration(&order, &widths, &hidden);
+            let b = fresh.layout(&cold_el, 300.0, 200.0, &state, &mut Motion::default(), &mut text);
+            if !same(a, b) {
+                return Some(step);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn mounted_edits_match_fresh_and_detect_a_dropped_patch_slot() {
+        for seed in 1..=16 {
+            assert_eq!(first_difference(seed, false), None, "seed {seed}");
+            assert!(
+                first_difference(seed, true).is_some(),
+                "missed dropped slot for seed {seed}"
+            );
         }
     }
 }

@@ -168,13 +168,25 @@ impl Union {
         true
     }
 
+    /// A positioned border box can move or shrink independently of in-flow
+    /// layout. Keep its full contribution removable at each extreme.
+    pub fn positioned_edge(&mut self, slot: usize, contribution: Rect<f32>, add: bool) {
+        self.edit(slot, Rect::ZERO, contribution, add);
+    }
+
     pub fn apply_hoisted(&mut self, owner: u64, deltas: &mut Vec<Delta>) -> bool {
         let mut changed = false;
         deltas.retain(|d| {
             if d.target.owner != owner {
                 return true;
             }
-            changed |= self.replace(d.target.slot, d.target.frame, d.old, d.new);
+            let old = d.target.frame.contribution(d.old);
+            let new = d.target.frame.contribution(d.new);
+            if old != new {
+                self.positioned_edge(d.target.slot, old, false);
+                self.positioned_edge(d.target.slot, new, true);
+                changed = true;
+            }
             false
         });
         changed
