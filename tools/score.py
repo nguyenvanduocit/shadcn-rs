@@ -239,7 +239,9 @@ def process() -> dict:
                 continue
             if r.get("owner_milestone") in crit and crit[r["owner_milestone"]]["status"] != "done":
                 blocking += 1
-            if r.get("class") in ("systemic", "architectural"):
+            # Engine debt: systemic/architectural findings no port task will settle (a PORT-* owner fixes
+            # component API gaps as part of its family, which is port work, not engine debt).
+            if r.get("class") in ("systemic", "architectural") and not r.get("owner_milestone", "").startswith("PORT-"):
                 engine_debt += 1
     return {"critical_done": f"{len(done)}/{len(crit)}",
             "critical_left": " ".join(k for k, t in crit.items() if t["status"] != "done"),
