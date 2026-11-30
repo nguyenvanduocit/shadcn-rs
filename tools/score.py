@@ -12,7 +12,8 @@ The criteria and why each exists are in docs/release-standard.md. In short:
   * tests             the number of #[test] functions only goes up or stays (a port must not drop assertions).
   * flows             composition scenarios pass, plain and with GUI_COLD_CHECK=1 (only go up).
   * measures          deterministic counts per interaction from `<NAME>-MEASURE <case>: key value ...` lines.
-                      setups/unmounts/bindings going up is a REGRESS (remount, lost state, per-row work);
+                      setups/unmounts/bindings and layout_calls/layout_misses/overflow_walk going up is a REGRESS
+                      (remount, lost state, per-row work); a key with no earlier row is recorded, not compared;
                       alloc/frame_alloc/bytes more than +20% is a WARN. Timings (instr) are recorded only.
   * verdict           never below crates/shadcn/verdict/floor.tsv (run.sh enforces per demo).
   * bench             p95/allocations from the latest bench.json, recorded; +20% is a WARN (D114), never a gate
@@ -73,7 +74,9 @@ ONCE = re.compile(r"once::component\(|once::use_model\(")
 TEST_ATTR = re.compile(r"^\s*#\[test\]")
 SKIP = ("crates/gui/src/component.rs", "crates/gui/src/component/", "crates/shadcn/src/part.rs")
 MEASURE_LINE = re.compile(r"^(\w+)-MEASURE (.+?): (.*)$")
-EXACT = ("setups", "unmounts", "bindings")          # structural counts: any rise is a REGRESS
+# Structural counts: any rise is a REGRESS. The layout keys (ADR-0042, D125) are schedule-independent by
+# ADR-0039's invariant; a LAYOUT-MEASURE harness asserts that itself before it prints.
+EXACT = ("setups", "unmounts", "bindings", "layout_calls", "layout_misses", "overflow_walk")
 SIZED = ("alloc", "frame_alloc", "bytes")          # deterministic but noisy across code changes: +20% is a WARN
 
 
