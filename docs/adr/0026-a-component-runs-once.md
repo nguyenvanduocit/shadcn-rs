@@ -554,6 +554,15 @@ two places that start a thread per request today move to it: `primitives/src/com
 
 ### What a cold frame runs
 
+**Not in force; proposed amendment, deferred to K8 (orchestrator, 2026-11-30).** D118 settles SLICE r2 F3 with
+a fresh-Scenario comparator at test level. ADR-0041 is revisited at K8, which rewrites the shared mount. Until then
+the text below stays as written. The proposed amendment reads: "Amended 2026-11-30 by [ADR-0041](0041-a-cold-frame-rebuilds-every-mount-with-its-state-adopted.md)" (SLICE r2,
+issue 122, failure class 18): a cold frame now runs the body or setup of every live mount and the view of every live
+row again inside the fork, its state adopted from the live mount by a setup ledger. "Never runs: the body of a live
+mount", "Why not the bodies", "without running its body" and "the view is not called again" below are superseded;
+the saved slot list stays as the check on the rebuilt view's slot kinds. The body-read report is the locator, the
+cold check is the referee for class 18.
+
 The cold check stays an independent referee. The four points below are stated identically in ADR-0028; the two
 records change together.
 

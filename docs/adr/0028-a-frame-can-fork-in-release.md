@@ -109,6 +109,11 @@ Each of these is a problem only for a trial, and is listed in ADR-0030.
 A check runs with the frame time and the input state captured from the live frame it checks. The four points below
 are stated identically in ADR-0026; the two records change together.
 
+**Not in force; proposed amendment, deferred to K8 (D118 used for SLICE r2).** Proposed text: "Amended 2026-11-30 by [ADR-0041](0041-a-cold-frame-rebuilds-every-mount-with-its-state-adopted.md)": the body or
+setup of every live mount and the view of every live row run again inside the check, each in a cold scope, its
+mutable sources and ids adopted from the live mount's setup ledger (a write to an adopted cell is dropped). "Never
+runs: the body of a live mount" below is superseded; effects, handlers, cleanups, hooks and timers still never run.
+
 - **Runs again:** the source of every live control node (`when`, `items` and `key`, `which`) that is not inside a
   frozen subtree, trusting no memo; every binding of every phase of every node that is not frozen, with empty
   comparison cells; the body or view closure of a branch or row that the source expects and the live tree lacks;
