@@ -71,6 +71,35 @@ fn exit_visibility_queries_only_nominated_roots() {
 }
 
 impl LayoutTree {
+    fn tab_target(&mut self, layer: &LayerTodo, root: u32) -> Option<crate::NodeRef> {
+        use crate::element::TabTarget;
+        let (owner, read) = match &layer.deferred.tab_after {
+            TabTarget::Fixed(name) => {
+                self.extra_mut(root)?.tab_binding = None;
+                return *name;
+            }
+            TabTarget::Bound { owner, read } => (owner, read),
+        };
+        if let Some(held) = self.held.get(&layer.path).and_then(|h| h.tab_after) {
+            return held;
+        }
+        let probe = *self.probe;
+        let marks = std::rc::Rc::clone(&self.marks);
+        let ex = self.extra_mut(root)?;
+        let hold = |o| crate::engine::hold(crate::engine::Site::Binding, o);
+        match hold(*owner).or_else(|| hold(ex.element.common().and_then(|c| c.held_by))) {
+            Some(crate::engine::Hold::Gone) => {
+                ex.tab_binding = None;
+                None
+            }
+            Some(_) => ex.tab_binding.as_mut().and_then(|b| b.hold()).flatten(),
+            None => crate::reactive::run_owned(*owner, || {
+                super::binding::TabBinding::evaluate(&mut ex.tab_binding, read, probe, &marks, root, need::PLACE)
+            })
+            .flatten(),
+        }
+    }
+
     /// Lay `root` out in a `width`×`height` window: patch the tree from it
     /// along the paths that lead to what changed, lay out what changed, and
     /// write the frame's nodes that changed (all of them when nodes came,
@@ -440,6 +469,7 @@ impl LayoutTree {
                     write = Write::Prefix(start);
                 }
                 self.structure = false;
+                let tab_after = self.tab_target(&t, node.user);
                 let at = Layer {
                     root: if matches!(write, Write::Prefix(_)) {
                         root_at
@@ -448,7 +478,7 @@ impl LayoutTree {
                     },
                     owner,
                     anchor,
-                    tab_after: t.deferred.tab_after,
+                    tab_after,
                 };
                 let moved = memo.is_none_or(|m| m.origin != origin || m.placed != opened);
                 match write {
@@ -461,15 +491,12 @@ impl LayoutTree {
                         if let Some(l) = frame.layers.get_mut(layer.saturating_sub(1)) {
                             l.anchor = anchor;
                             l.owner = owner;
-                            if l.tab_after != t.deferred.tab_after {
-                                l.tab_after = t.deferred.tab_after;
+                            if l.tab_after != tab_after {
+                                l.tab_after = tab_after;
                                 retabbed = Some(l.root);
                             }
                         }
-                        // The node its Tab stops follow changed in place (a
-                        // viewport's panel following another trigger): its
-                        // root is logged, so a reader of the log (the layer
-                        // stack) reads that layer's again, and no other.
+                        // Report an in-place change of focus metadata at the layer root.
                         if let Some(root) = retabbed {
                             frame.changes.log.push(super::Changed {
                                 index: u32::try_from(root).unwrap_or(u32::MAX),

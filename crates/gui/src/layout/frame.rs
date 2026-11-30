@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::color::Color;
 use crate::edit::TextField;
-use crate::element::{ElementKey, Handler, Handlers, InputMode, Semantics};
+use crate::element::{Handler, Handlers, InputMode, Semantics};
 use crate::events::ClickEvent;
 use crate::focus::FocusHandle;
 use crate::geometry::{Bounds, NodeId, NodePath, PathSeg};
@@ -386,9 +386,9 @@ pub struct Layer {
     /// from.
     pub owner: Option<usize>,
     pub anchor: Option<Bounds>,
-    /// The keyed node inside its owner its Tab stops follow
+    /// The live invoker whose subtree its Tab stops follow
     /// ([`crate::Deferred::tab_after`]).
-    pub tab_after: Option<ElementKey>,
+    pub tab_after: Option<crate::NodeRef>,
 }
 
 /// A whole laid-out frame, in paint order: the main tree depth-first, then

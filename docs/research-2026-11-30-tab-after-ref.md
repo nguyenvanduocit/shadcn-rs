@@ -1,0 +1,7 @@
+# Tab order follows the live invoker
+
+Reka keeps a trigger and focus proxy per navigation item. On entry it resolves the content by ID and enumerates its current focusable descendants (references/reka-ui/packages/core/src/NavigationMenu/NavigationMenuItem.vue:58–70). The imported HTML popover test drives actual Tab and Shift-Tab events from the invoker through the open content and on to the following button (references/ladybird/Tests/LibWeb/Text/input/wpt-import/html/semantics/popovers/popover-focus-5.html:198–244).
+
+D137 gives GUI focus ownership of this ordering. One retained viewport can switch between triggers while its declarer stays mounted. Issue 184 rules out a descendant key search. Store the requested NodeRef and resolve its first live carrier when building each Tab order. This uses one indexed lookup per targeted layer and follows carrier replacement even when the requested ref stays fixed. Revisit if Tab-order construction becomes a measured cost.
+
+D138 covers conflicting requests across surfaces. The two-layer repro lost both stops because neither layer had an entry point in the walk from the main tree. Every requested edge on a cycle falls back, including cycles formed by those fallbacks. An incoming edge from another layer stays. A declaration chain can participate in several successive cycles. Contracting its permanent edges with a disjoint-set forest bounds the cycle work to amortized O(L α(L)) for L layers. The forest is local to one Tab-order build, and a forward layer dependency is the only condition that requires it.

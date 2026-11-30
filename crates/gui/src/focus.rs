@@ -1214,6 +1214,10 @@ fn focus_at(frame: &Frame, i: usize) -> Option<FocusId> {
 /// out of Tab order ([`crate::Div::tab_stop`]) is one while it holds focus,
 /// so Tab goes on from it.
 fn tabbable(frame: &Frame, stack: &Stack, i: usize) -> bool {
+    is_tab_stop(frame, i, || stack.untabbable(frame, i))
+}
+
+fn is_tab_stop(frame: &Frame, i: usize, untabbable: impl FnOnce() -> bool) -> bool {
     let Some(b) = frame.behaviour(i) else {
         return false;
     };
@@ -1221,7 +1225,7 @@ fn tabbable(frame: &Frame, stack: &Stack, i: usize) -> bool {
         .is_some_and(|f| Some(f.id()) == focused_now() || b.tab_stop.get())
         && frame.shown(i)
         && !b.handlers.layer.as_ref().is_some_and(|l| l.scope.is_some())
-        && (b.focus.is_some_and(|f| Some(f.id()) == focused_now()) || !stack.untabbable(frame, i))
+        && (b.focus.is_some_and(|f| Some(f.id()) == focused_now()) || !untabbable())
 }
 
 /// Every Tab stop of `frame` in Tab order: the tree's order, each deferred
@@ -1231,103 +1235,223 @@ pub(crate) fn tab_order(frame: &Frame, stack: &Stack) -> Vec<usize> {
     tab_order_in(frame, stack, stack.floor..frame.nodes.len())
 }
 
-fn tab_order_in(frame: &Frame, stack: &Stack, live: std::ops::Range<usize>) -> Vec<usize> {
-    let layers = frame.layers.len().saturating_add(1);
-    // Where each subtree goes: after which node (the end of its owner's subtree).
-    let mut after: Vec<(usize, usize)> = Vec::new();
-    let mut orphans: Vec<usize> = Vec::new();
-    for l in 1..layers {
-        match stack.tab_owners.get(l).copied().flatten() {
-            Some(o) => after.push((subtree_end(frame, o), l)),
-            None => orphans.push(l),
+/// A connected set of declaration edges. Its head is the only layer in
+/// the set whose outgoing edge may still be a requested invoker.
+struct TabGroup {
+    parent: usize,
+    size: usize,
+    head: usize,
+    on_path: Option<usize>,
+    settled: bool,
+}
+
+fn group_root(groups: &mut [TabGroup], mut layer: usize) -> Option<usize> {
+    loop {
+        crate::interact::visited();
+        let parent = groups.get(layer)?.parent;
+        if parent == layer {
+            return Some(layer);
         }
+        let grandparent = groups.get(parent)?.parent;
+        groups.get_mut(layer)?.parent = grandparent;
+        layer = grandparent;
+    }
+}
+
+fn join_declarer(groups: &mut [TabGroup], layer: usize, owner: usize) -> Option<()> {
+    let a = group_root(groups, layer)?;
+    let b = group_root(groups, owner)?;
+    let head = groups.get(b)?.head;
+    let (big, small) = if groups.get(a)?.size >= groups.get(b)?.size {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let size = groups.get(small)?.size;
+    groups.get_mut(small)?.parent = big;
+    let group = groups.get_mut(big)?;
+    group.size = group.size.saturating_add(size);
+    group.head = head;
+    Some(())
+}
+
+/// D138. Walk only active target edges. Contract each permanent declarer
+/// edge as it appears, so later cycles can cross an entire fallback chain
+/// without walking its layers again. All state belongs to this Tab walk.
+fn break_tab_cycles(frame: &Frame, targets: &mut [Option<usize>]) -> Option<()> {
+    let layer_of = |node: Option<usize>| node.and_then(|i| frame.nodes.get(i)).map_or(0, |n| n.layer);
+    let owner_layer = |l: usize| Some(layer_of(frame.layers.get(l.checked_sub(1)?)?.owner));
+    let mut groups: Vec<_> = (0..targets.len())
+        .map(|i| TabGroup {
+            parent: i,
+            head: i,
+            size: 1,
+            on_path: None,
+            settled: i == 0,
+        })
+        .collect();
+    for (i, name) in targets.iter().enumerate().skip(1) {
+        if name.is_none() {
+            join_declarer(&mut groups, i, owner_layer(i)?)?;
+        }
+    }
+    let mut path: Vec<usize> = Vec::new();
+    for start in 1..targets.len() {
+        let mut cursor = start;
+        loop {
+            let root = group_root(&mut groups, cursor)?;
+            let head = groups.get(root)?.head;
+            let state = groups.get_mut(head)?;
+            if state.settled {
+                for i in path.drain(..) {
+                    groups.get_mut(i)?.settled = true;
+                }
+                break;
+            }
+            if let Some(at) = state.on_path {
+                // Only the suffix is cyclic. Keep every request leading into it.
+                for i in path.drain(at..) {
+                    groups.get_mut(i)?.on_path = None;
+                    *targets.get_mut(i)? = None;
+                    join_declarer(&mut groups, i, owner_layer(i)?)?;
+                }
+                cursor = head;
+            } else {
+                state.on_path = Some(path.len());
+                path.push(head);
+                cursor = layer_of(*targets.get(head)?);
+            }
+        }
+    }
+    Some(())
+}
+
+/// Number the declaration forest in preorder. Parents precede children in
+/// frame layer order, so two linear passes assign each subtree an interval.
+fn declaration_ranges(frame: &Frame) -> Vec<std::ops::Range<usize>> {
+    let count = frame.layers.len().saturating_add(1);
+    let mut sizes = vec![1usize; count];
+    let owner = |l: &crate::layout::Layer| l.owner.and_then(|i| frame.nodes.get(i)).map_or(0, |n| n.layer);
+    for (i, layer) in frame.layers.iter().enumerate().rev() {
+        crate::interact::visited();
+        let size = sizes.get(i.saturating_add(1)).copied().unwrap_or_default();
+        if let Some(parent) = sizes.get_mut(owner(layer)) {
+            *parent = parent.saturating_add(size);
+        }
+    }
+    let mut ranges = Vec::with_capacity(count);
+    ranges.push(0..count);
+    let mut next = Vec::with_capacity(count);
+    next.push(1usize);
+    for (i, layer) in frame.layers.iter().enumerate() {
+        crate::interact::visited();
+        let Some(cursor) = next.get_mut(owner(layer)) else {
+            break;
+        };
+        let start = *cursor;
+        *cursor = start.saturating_add(sizes.get(i.saturating_add(1)).copied().unwrap_or_default());
+        ranges.push(start..*cursor);
+        next.push(start.saturating_add(1));
+    }
+    ranges
+}
+
+/// Physical children and deferred roots share one adjacency list per Tab
+/// parent. The last slot is the virtual parent of the page and orphan layers.
+#[derive(Clone, Copy, Default)]
+struct TabLinks {
+    first: Option<usize>,
+    last: Option<usize>,
+    sibling: Option<usize>,
+    untabbable: bool,
+}
+
+fn attach_tab_child(links: &mut [TabLinks], parent: usize, child: usize, prepend: bool) {
+    let Some(group) = links.get_mut(parent) else { return };
+    if prepend {
+        let sibling = group.first.replace(child);
+        group.last.get_or_insert(child);
+        if let Some(node) = links.get_mut(child) {
+            node.sibling = sibling;
+        }
+    } else {
+        let last = group.last.replace(child);
+        group.first.get_or_insert(child);
+        if let Some(node) = last.and_then(|last| links.get_mut(last)) {
+            node.sibling = Some(child);
+        }
+    }
+}
+
+fn tab_order_in(frame: &Frame, stack: &Stack, live: std::ops::Range<usize>) -> Vec<usize> {
+    let mut targets = vec![None];
+    let mut ranges = None;
+    let mut forward = false;
+    for (k, layer) in frame.layers.iter().enumerate() {
+        crate::interact::visited();
+        let own = k.saturating_add(1);
+        let invoker = layer.tab_after.and_then(|name| frame.ref_index(name)).filter(|&i| {
+            let Some(n) = frame.nodes.get(i) else { return false };
+            if i < stack.floor || n.layer == own {
+                return false;
+            }
+            if n.layer < own {
+                return true;
+            }
+            let ranges = ranges.get_or_insert_with(|| declaration_ranges(frame));
+            !ranges
+                .get(own)
+                .zip(ranges.get(n.layer))
+                .is_some_and(|(ancestor, child)| ancestor.contains(&child.start))
+        });
+        forward |= invoker.and_then(|i| frame.nodes.get(i)).is_some_and(|n| n.layer > own);
+        targets.push(invoker);
+    }
+    if forward && break_tab_cycles(frame, &mut targets).is_none() {
+        eprintln!("gui: inconsistent frame layer links while building Tab order");
+        targets.fill(None);
+    }
+
+    let page = frame.nodes.len();
+    let mut links = vec![TabLinks::default(); page.saturating_add(1)];
+    for (i, node) in frame.nodes.iter().enumerate() {
+        crate::interact::visited();
+        // Untabbability follows the physical region and ends at layer boundaries.
+        let blocked = node.parent.and_then(|p| links.get(p)).is_some_and(|p| p.untabbable)
+            || crate::layer::shown_policy(frame, i).is_some_and(|p| p.untabbable);
+        if let Some(link) = links.get_mut(i) {
+            link.untabbable = blocked;
+        }
+        if let Some(parent) = node.parent {
+            let reversed = frame.behaviour(parent).is_some_and(|b| b.tab_reversed);
+            attach_tab_child(&mut links, parent, i, reversed);
+        } else if node.layer == 0 {
+            attach_tab_child(&mut links, page, i, false);
+        }
+    }
+    // Roots follow the physical children of the resolved parent in opening
+    // order. Reversing an ancestor therefore moves the entire child subtree.
+    for (layer, target) in frame.layers.iter().zip(targets.into_iter().skip(1)) {
+        crate::interact::visited();
+        attach_tab_child(&mut links, target.or(layer.owner).unwrap_or(page), layer.root, false);
     }
     let mut out = Vec::new();
-    // (layer, next node of it) frames, innermost last.
-    let mut walk: Vec<(usize, usize)> = vec![(0, 0)];
-    let mut orphans = orphans.into_iter();
-    while walk.len() <= layers.saturating_add(1) {
-        let Some(top) = walk.last_mut() else {
-            match orphans.next() {
-                Some(l) => {
-                    walk.push((l, layer_start(frame, l)));
-                    continue;
-                }
-                None => break,
-            }
-        };
-        let (l, i) = *top;
-        if i >= layer_start(frame, l.saturating_add(1)) {
-            walk.pop();
-            continue;
-        }
-        top.1 = i.saturating_add(1);
-        if live.contains(&i) && tabbable(frame, stack, i) {
+    let mut pending = Vec::new();
+    let mut at = links.get(page).and_then(|l| l.first);
+    while let Some(i) = at {
+        crate::interact::visited();
+        let Some(node) = links.get(i) else { break };
+        if live.contains(&i) && is_tab_stop(frame, i, || node.untabbable) {
             out.push(i);
         }
-        // The first declared after `i` is walked first: pushed last.
-        for &(at, k) in after.iter().rev() {
-            if at == i {
-                walk.push((k, layer_start(frame, k)));
-            }
-        }
-    }
-    for r in 0..frame.nodes.len() {
-        if frame.behaviour(r).is_some_and(|b| b.tab_reversed) {
-            reverse_children(frame, stack, r, &mut out);
+        if let Some(child) = node.first {
+            pending.extend(node.sibling);
+            at = Some(child);
+        } else {
+            at = node.sibling.or_else(|| pending.pop());
         }
     }
     out
-}
-
-/// The child of node `r` whose subtree holds stop `i`, a layer declared in
-/// that subtree counting as in it.
-fn child_holding(frame: &Frame, stack: &Stack, r: usize, mut i: usize) -> Option<usize> {
-    let layer = frame.nodes.get(r)?.layer;
-    while frame.nodes.get(i)?.layer != layer {
-        let l = frame.nodes.get(i)?.layer;
-        i = stack.owners.get(l).copied().flatten()?;
-    }
-    loop {
-        let parent = frame.nodes.get(i)?.parent?;
-        if parent == r {
-            return Some(i);
-        }
-        i = parent;
-    }
-}
-
-/// Reorder the stops in `order` that lie under node `r`'s children so the
-/// children come last first, each child's own stops kept in their order
-/// ([`crate::Div::tab_children_reversed`]).
-fn reverse_children(frame: &Frame, stack: &Stack, r: usize, order: &mut [usize]) {
-    let held: Vec<Option<usize>> = order.iter().map(|&i| child_holding(frame, stack, r, i)).collect();
-    let mut start = 0;
-    while start < order.len() {
-        if held.get(start).copied().flatten().is_none() {
-            start = start.saturating_add(1);
-            continue;
-        }
-        // A run of stops under `r`'s children: its groups, one per child.
-        let mut end = start;
-        let mut groups: Vec<std::ops::Range<usize>> = Vec::new();
-        while let Some(Some(c)) = held.get(end).copied() {
-            match groups.last_mut() {
-                Some(g) if held.get(g.start).copied().flatten() == Some(c) => g.end = end.saturating_add(1),
-                _ => groups.push(end..end.saturating_add(1)),
-            }
-            end = end.saturating_add(1);
-        }
-        let run: Vec<usize> = groups
-            .iter()
-            .rev()
-            .flat_map(|g| order.get(g.clone()).unwrap_or_default().iter().copied())
-            .collect();
-        if let Some(slot) = order.get_mut(start..end) {
-            slot.copy_from_slice(&run);
-        }
-        start = end;
-    }
 }
 
 /// The last node of node `o`'s subtree (its layer's nodes are in depth-first order).
@@ -1734,6 +1858,43 @@ fn near_owner(frame: &Frame, stack: &Stack, owner: NodeId) -> Option<FocusId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_builder_visits_scale_with_layers_sharing_a_deep_carrier() {
+        use crate::prelude::*;
+        use crate::{NodeRef, Positioning, Scenario, deferred, div};
+        let mut counts = Vec::new();
+        for n in [16, 32, 64] {
+            let name = NodeRef::new();
+            let trigger = FocusHandle::new();
+            let mut s = Scenario::measuring(
+                move || {
+                    let mut nested = div().node_ref(name).track_focus(trigger);
+                    for _ in 0..n {
+                        nested = div().child(deferred(Positioning::Fill, nested));
+                    }
+                    let mut root = div().child(nested);
+                    for _ in 0..n {
+                        root = root.child(deferred(Positioning::Fill, div()).tab_after(name));
+                    }
+                    root.into_element()
+                },
+                200,
+                200,
+                1.0,
+            )
+            .expect("scenario");
+            s.settle().expect("open");
+            let frame = s.last();
+            let stack = Stack::of(frame);
+            let before = crate::interact::index_visits();
+            assert_eq!(tab_order(frame, &stack).len(), 1);
+            counts.push(crate::interact::index_visits().saturating_sub(before));
+        }
+        assert!(counts[0] > 0);
+        assert!(counts.windows(2).all(|v| v[1] <= 2 * v[0] + 16), "{counts:?}");
+        println!("Tab builder visits at 32/64/128 layers: {counts:?}");
+    }
 
     #[test]
     fn a_chain_of_replacements_keeps_only_the_live_invoker() {

@@ -172,7 +172,14 @@ pub(super) struct PhaseBinding<T> {
 }
 
 pub(super) type PositionBinding = PhaseBinding<crate::Positioning>;
+pub(super) type TabBinding = PhaseBinding<Option<crate::NodeRef>>;
 pub(super) type LayerBinding = PhaseBinding<Rc<crate::Layer>>;
+
+impl TabBinding {
+    pub(super) fn held_target(&self) -> Option<Option<crate::NodeRef>> {
+        (self.failed || self.frozen).then_some(self.value.flatten())
+    }
+}
 
 impl<T: Clone> PhaseBinding<T> {
     pub(super) fn hold(&mut self) -> Option<T> {
@@ -312,6 +319,7 @@ pub(super) type HeldWrite = (usize, Option<Box<dyn crate::value::Mounted>>);
 pub(super) struct HeldNode {
     pub(super) layer: Option<Option<Rc<crate::Layer>>>,
     pub(super) positioning: Option<Option<crate::Positioning>>,
+    pub(super) tab_after: Option<Option<crate::NodeRef>>,
     /// The node's held bound writes.
     pub(super) style: Vec<HeldWrite>,
     /// Each span's held bound writes, by its place.
@@ -338,6 +346,7 @@ impl HeldNode {
         let held = Self {
             layer: layer.filter(|b| b.failed || b.frozen).map(|b| b.value.clone()),
             positioning: positioning.filter(|b| b.failed).map(|b| b.value),
+            tab_after: None,
             style: style.map(StyleBinding::held).unwrap_or_default(),
             spans: spans
                 .iter()

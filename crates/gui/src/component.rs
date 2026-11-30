@@ -2761,7 +2761,7 @@ fn expand(
                 bound: r.bound.clone(),
                 placed: r.placed,
                 anchor_part: r.anchor_part,
-                tab_after: r.tab_after,
+                tab_after: r.tab_after.clone(),
                 child,
             }))
         }),
@@ -2974,7 +2974,7 @@ fn marked(mut raw: Element, mark @ (key, place, slot): RootMark, owner: crate::r
             bound: d.bound.clone(),
             placed: d.placed,
             anchor_part: d.anchor_part,
-            tab_after: d.tab_after,
+            tab_after: d.tab_after.clone(),
             child: marked(d.child.clone(), mark, owner),
         }));
     }

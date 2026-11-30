@@ -53,6 +53,55 @@ fn hovering_in_an_open_layer_allocates_nothing() {
     gui::testing::both_passes(hover);
 }
 
+#[test]
+fn bound_tab_target_adds_no_steady_frame_allocations() {
+    gui::testing::both_passes(|pass| {
+        let measure = |bound| {
+            let name = gui::NodeRef::new();
+            let target = Signal::new(Some(name));
+            let reads = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+            let count = reads.clone();
+            let mut s = Scenario::measuring(
+                move || {
+                    let d = gui::deferred(gui::Positioning::Fill, div());
+                    let layer = if bound {
+                        let count = count.clone();
+                        d.tab_after(move || {
+                            count.set(count.get().saturating_add(1));
+                            target.get()
+                        })
+                    } else {
+                        d.tab_after(name)
+                    };
+                    div().child(div().node_ref(name)).child(layer).into_element()
+                },
+                200,
+                200,
+                1.0,
+            )
+            .expect("scenario");
+            gui::reactive::stop_trace();
+            pass.scenario(&mut s);
+            s.settle().expect("opened");
+            s.frame("warm").expect("warm frame");
+            let before = reads.get();
+            let frame = s.frame("steady").expect("steady frame");
+            pass.measured(|| {
+                assert_eq!(reads.get(), before);
+                assert_eq!(before > 0, bound);
+            });
+            let bytes = |t: Option<gui::heap::ThreadHeap>| t.expect("counting allocator").allocated;
+            bytes(frame.footprint.thread).saturating_sub(bytes(frame.footprint.committed))
+        };
+        let fixed = measure(false);
+        let bound = measure(true);
+        pass.measured(|| {
+            println!("steady UI bytes for a fixed and bound target: {fixed}, {bound}");
+            assert_eq!(bound, fixed);
+        });
+    });
+}
+
 #[expect(clippy::unwrap_used, reason = "a scenario that cannot run is a failed test")]
 fn hover(pass: gui::testing::Pass) {
     let open = Signal::new(true);

@@ -930,26 +930,26 @@ fn layers_paint_and_take_escape_in_the_order_they_opened() {
 /// One panel shared by two triggers puts its Tab stops after the trigger
 /// it shows for (`tab_after`). Switched to the other in place (no node
 /// came or went, as a navigation menu's viewport follows its trigger),
-/// Tab from that trigger enters the panel: the layers the input side keeps
-/// are read again with the frame's change log, not only its nodes.
+/// Tab from that trigger enters the panel using its current target.
 #[test]
 fn a_panels_tab_stops_follow_the_trigger_it_switches_to() {
-    let which = Signal::new(1_u64);
+    let (first, second) = (NodeRef::new(), NodeRef::new());
+    let which = Signal::new(first);
     let (one, two, inside) = (FocusHandle::new(), FocusHandle::new(), FocusHandle::new());
     let clicks = Rc::new(Cell::new(0));
     let c = Rc::clone(&clicks);
     let mut s = scenario(move || {
         let panel = div().layer(Layer::new()).child(button("Inside", inside, &c));
         div()
-            .child(button("One", one, &c).key(1))
-            .child(button("Two", two, &c).key(2))
-            .child(deferred(Positioning::At { x: 300.0, y: 300.0 }, panel).tab_after(which.get()))
+            .child(button("One", one, &c).node_ref(first))
+            .child(button("Two", two, &c).node_ref(second))
+            .child(deferred(Positioning::At { x: 300.0, y: 300.0 }, panel).tab_after(move || Some(which.get())))
             .into_element()
     });
     s.act("focus two", || two.focus());
     key(&mut s, NamedKey::Tab, false);
     assert!(!focused(&mut s, inside), "after One, the panel is not after Two");
-    s.act("to two", || which.set(2));
+    s.act("to two", || which.set(second));
     s.settle().expect("settled");
     s.act("focus two", || two.focus());
     key(&mut s, NamedKey::Tab, false);

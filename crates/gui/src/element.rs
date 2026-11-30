@@ -833,6 +833,15 @@ pub enum Positioning {
     Fill,
 }
 
+#[derive(Clone)]
+pub(crate) enum TabTarget {
+    Fixed(Option<crate::NodeRef>),
+    Bound {
+        owner: Option<crate::reactive::OwnerId>,
+        read: Rc<dyn Fn() -> Option<crate::NodeRef>>,
+    },
+}
+
 /// A subtree that can occupy its declared slot or paint on a separate layer.
 #[derive(Clone)]
 pub struct Deferred {
@@ -845,8 +854,8 @@ pub struct Deferred {
     pub(crate) placed: Option<crate::reactive::Signal<Option<crate::placement::Placement>>>,
     /// The keyed node inside the declaring node it is placed against.
     pub(crate) anchor_part: Option<ElementKey>,
-    /// The keyed node inside the declaring node its Tab stops follow.
-    pub(crate) tab_after: Option<ElementKey>,
+    /// The invoker whose subtree the layer follows in sequential focus order.
+    pub(crate) tab_after: TabTarget,
 }
 
 impl Deferred {
@@ -861,15 +870,21 @@ impl Deferred {
         }
     }
 
-    /// Put its Tab stops right after the subtree of the node keyed `part`
-    /// inside the node that declares it, not after the declaring node's
-    /// subtree: one surface shared by several triggers (a navigation menu's
-    /// viewport) follows the trigger it shows for, as reka's focus proxy
-    /// makes it. While no such node is laid out, after the declaring node.
+    /// Put its Tab stops after the live carrier of the given ref. A bound
+    /// target can change while the layer stays mounted. An absent carrier,
+    /// one inside this layer, or one below the modal floor uses the declarer.
+    /// When requested placements form a cycle, each participating request
+    /// falls back to its declarer until the order is acyclic.
     #[must_use]
-    pub fn tab_after(self, part: ElementKey) -> Self {
+    pub fn tab_after<M>(self, target: impl crate::value::IntoValue<Option<crate::NodeRef>, M>) -> Self {
         Self {
-            tab_after: Some(part),
+            tab_after: match target.into_value() {
+                crate::value::Value::Fixed(name) => TabTarget::Fixed(name),
+                crate::value::Value::Bound(read) => TabTarget::Bound {
+                    owner: crate::component::handler_owner(),
+                    read,
+                },
+            },
             ..self
         }
     }
@@ -2326,7 +2341,7 @@ pub fn deferred(positioning: Positioning, child: impl IntoElement) -> Deferred {
         bound: None,
         placed: None,
         anchor_part: None,
-        tab_after: None,
+        tab_after: TabTarget::Fixed(None),
         child: child.into_element(),
     }
 }

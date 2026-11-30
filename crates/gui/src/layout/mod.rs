@@ -270,6 +270,7 @@ struct Extra {
     /// Its bound attributes, mounted: made for a node that binds one.
     attr_binding: Option<Box<attrs::AttrBinding>>,
     layer_binding: Option<Box<binding::LayerBinding>>,
+    tab_binding: Option<Box<binding::TabBinding>>,
     /// For a root: its layout style before layout's overrides.
     base: Option<Box<BoxStyle>>,
     /// The element it was last patched from (shared, so an element a clean
@@ -356,6 +357,7 @@ impl Extra {
             layer,
             style_binding: None,
             layer_binding: None,
+            tab_binding: None,
             text_binding: None,
             draw_binding: None,
             attr_binding: None,
@@ -893,7 +895,7 @@ impl LayoutTree {
             .iter()
             .flatten()
             .filter_map(|ex| {
-                binding::HeldNode::of(
+                let held = binding::HeldNode::of(
                     ex.style_binding.as_deref(),
                     &ex.span_bindings,
                     ex.text_binding.as_deref(),
@@ -901,8 +903,14 @@ impl LayoutTree {
                     ex.attr_binding.as_deref(),
                     None,
                     ex.layer_binding.as_deref(),
-                )
-                .map(|h| (ex.path.clone(), h))
+                );
+                let tab_after = ex.tab_binding.as_deref().and_then(binding::TabBinding::held_target);
+                if held.is_none() && tab_after.is_none() {
+                    return None;
+                }
+                let mut held = held.unwrap_or_default();
+                held.tab_after = tab_after;
+                Some((ex.path.clone(), held))
             })
             .collect();
         for ex in self.extras.iter().flatten() {

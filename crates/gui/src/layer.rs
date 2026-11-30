@@ -356,13 +356,6 @@ pub(crate) struct Stack {
     /// Per frame layer number, the node that owns it (`None` for the main
     /// tree, and for a subtree whose owner is not in the frame).
     pub(crate) owners: Vec<Option<usize>>,
-    /// Per frame layer number, the node its Tab stops follow: its owner,
-    /// or the keyed node inside it it asks for.
-    pub(crate) tab_owners: Vec<Option<usize>>,
-    /// Per frame layer number, the key its Tab stops were asked to follow
-    /// when `tab_owners` was read for it: a layer whose root a pass wrote
-    /// in place is read again only when it asks for another.
-    tab_keys: Vec<Option<crate::element::ElementKey>>,
     /// The first node that takes input: every node before it is below the
     /// top modal layer. 0 without one.
     pub(crate) floor: usize,
@@ -377,11 +370,7 @@ impl Stack {
     /// The layers of `frame`, kept from the last call while it is the same
     /// frame. Every table it keeps is brought up to date by the one read
     /// of the frame's change log: written in place since, it costs what
-    /// was written. A node written is its own entry again; a layer's root
-    /// written is that layer's Tab owner read again when the layer asks
-    /// for another (a pass changes `tab_after` in place, a viewport's
-    /// panel following another trigger, and logs the root). Owners stay:
-    /// a write in place changes no path, so no node owns another layer.
+    /// was written. Owners stay because a write in place preserves paths.
     /// Rebuilt, the whole frame is read, into the same buffers, so a frame
     /// without layers costs no allocation.
     pub(crate) fn refresh(&mut self, frame: &Frame) {
@@ -393,10 +382,6 @@ impl Stack {
                 for c in log {
                     let Ok(i) = usize::try_from(c.index) else { continue };
                     crate::interact::visited();
-                    // Layers lie in the frame in order: their roots ascend.
-                    if let Ok(k) = frame.layers.binary_search_by_key(&i, |l| l.root) {
-                        self.read_tab_owner(frame, k);
-                    }
                     let now = self.entry_of(frame, i);
                     match (self.entries.binary_search_by_key(&i, |e| e.node), now) {
                         (Ok(at), Some(e)) => {
@@ -451,52 +436,12 @@ impl Stack {
         self.top(frame);
     }
 
-    /// Read `frame`'s layers: each one's owner, and the node its Tab stops
-    /// follow.
+    /// Read each layer's declarer.
     fn read_layers(&mut self, frame: &Frame) {
         self.owners.clear();
         self.owners.push(None);
-        self.tab_owners.clear();
-        self.tab_owners.push(None);
-        self.tab_keys.clear();
-        self.tab_keys.push(None);
-        for l in &frame.layers {
-            let owner = l.owner;
-            self.owners.push(owner);
-            self.tab_owners.push(owner);
-            self.tab_keys.push(None);
-        }
-        for k in 0..frame.layers.len() {
-            self.read_tab_owner(frame, k);
-        }
+        self.owners.extend(frame.layers.iter().map(|l| l.owner));
     }
-
-    /// Read the node frame layer `k` (from 0) has its Tab stops follow:
-    /// its owner, or the keyed node inside it the layer asks for. Nothing
-    /// to read when it asks for what it asked for when last read.
-    fn read_tab_owner(&mut self, frame: &Frame, k: usize) {
-        let Some(l) = frame.layers.get(k) else { return };
-        let n = k.saturating_add(1);
-        let (Some(asked), Some(owner)) = (self.tab_keys.get_mut(n), self.owners.get(n).copied()) else {
-            return;
-        };
-        // Read with none asked, a layer's Tab owner is its owner already
-        // ([`Self::read_layers`]).
-        if *asked == l.tab_after {
-            return;
-        }
-        *asked = l.tab_after;
-        let part = owner.zip(l.tab_after).and_then(|(o, key)| {
-            (o..l.root).find(|&i| {
-                crate::interact::visited();
-                frame.nodes.get(i).is_some_and(|n| n.seg.element_key() == Some(key)) && frame.is_below(i, o)
-            })
-        });
-        if let Some(slot) = self.tab_owners.get_mut(n) {
-            *slot = part.or(owner);
-        }
-    }
-
     /// The layers of `frame`.
     pub(crate) fn of(frame: &Frame) -> Self {
         let mut s = Self::default();
