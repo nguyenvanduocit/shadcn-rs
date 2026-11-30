@@ -27,6 +27,23 @@ pub fn destructive_ring(s: Style, t: &Colors) -> Style {
 /// state a property keeps the fixed value written before the binding (the
 /// component's, or a caller's restyle of it).
 pub trait StateLook: Styled {
+    /// Resolve the installed theme in each focused binding, retaining the
+    /// component's own border rule while focus is elsewhere.
+    fn bound_focus_ring(self, i: Interaction, resting_border: impl Fn() -> Color + 'static) -> Self {
+        let theme = crate::theme::use_theme();
+        self.border_color(move || {
+            if i.focus_visible() {
+                theme.color(crate::theme::ColorRole::Ring)
+            } else {
+                resting_border()
+            }
+        })
+        .ring(move || {
+            i.focus_visible()
+                .then(|| Ring::new(3.0, theme.color(crate::theme::ColorRole::Ring).opacity(0.5)))
+        })
+    }
+
     /// The border colour and ring of `ring` (a style [`focus_ring`] or
     /// [`destructive_ring`] made over `Style::default()`) while `shown`
     /// holds (`move || i.focus_visible()`): what `focus-visible:` adds.

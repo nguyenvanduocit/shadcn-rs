@@ -257,16 +257,15 @@ fn demo_block(
             }
         })
         .named("docs-demo");
-        [
+        vec![
             cx.list(|l| {
-                [
-                    l.trigger("preview").child(icon(Icon::Eye)).child("Preview"),
-                    l.trigger("code").child(icon(Icon::Code2)).child("Code"),
+                vec![
+                    l.trigger_with("preview", "Preview", icon(Icon::Eye)).child("Preview"),
+                    l.trigger_with("code", "Code", icon(Icon::Code2)).child("Code"),
                 ]
-            })
-            .into_element(),
-            cx.content("preview").child(preview(demo.into_element())).into_element(),
-            cx.content("code").child(code.clone()).into_element(),
+            }),
+            cx.content("preview").child(preview(demo.into_element())).finish(),
+            cx.content("code").child(code.clone()).finish(),
         ]
     })
     .gap(12.0);

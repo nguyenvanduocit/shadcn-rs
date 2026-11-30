@@ -221,15 +221,20 @@ pub fn render() -> Render {
                                 [
                                     // The trigger's slot is the value itself, not a `SelectValue`.
                                     select(currency, move |cx| {
-                                        [
-                                            gui::text_bound(move || currency.get().unwrap_or_default()).into_element(),
+                                        vec![
+                                            cx.display(gui::text_bound(move || currency.get().unwrap_or_default())),
                                             cx.content(move |c| {
-                                                CURRENCIES.map(|(symbol, name)| {
-                                                    c.item(symbol, symbol).child(text(name).text_color(muted))
-                                                })
+                                                CURRENCIES
+                                                    .map(|(symbol, name)| {
+                                                        c.item(symbol, symbol)
+                                                            .child(text(name).text_color(muted))
+                                                            .finish()
+                                                    })
+                                                    .into_iter()
+                                                    .collect()
                                             })
                                             .min_width(96.0)
-                                            .into_element(),
+                                            .finish(),
                                         ]
                                     })
                                     .font_family(FontFamily::GEIST_MONO)

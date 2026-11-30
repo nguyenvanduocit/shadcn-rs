@@ -14,10 +14,10 @@
 //!
 //! ```ignore
 //! tabs(Bind::default_value("a".to_owned()), |cx| {
-//!     [
-//!         cx.list(|l| [l.trigger("a").child("A"), l.trigger("b").child("B")]).into_element(),
-//!         cx.content("a").child("Panel A").into_element(),
-//!         cx.content("b").child("Panel B").into_element(),
+//!     vec![
+//!         cx.list(|l| vec![l.trigger("a", "A"), l.trigger("b", "B")]),
+//!         cx.content("a").child("Panel A").finish(),
+//!         cx.content("b").child("Panel B").finish(),
 //!     ]
 //! })
 //! ```
@@ -25,6 +25,7 @@
 //! A change of tab runs only the bindings of the two triggers and the two
 //! panels; panels kept mounted ([`TabsRoot::keep_mounted`]) mount nothing.
 
+use std::hash::Hash;
 use std::rc::Rc;
 
 use gui::Properties;
@@ -37,39 +38,47 @@ use primitives::tabs::{Activation, Tabs, TabsOptions};
 use primitives::{Availability, Wrap, use_direction};
 
 use crate::focus::StateLook;
-use crate::theme::{ColorRole, theme, use_theme};
+use crate::part::{Brand, PartContent, ScopedPart};
+
+/// The placement scope of a tabs root's lists and panels.
+pub enum TabsParent {}
+pub type TabsPart<'s> = ScopedPart<'s, TabsParent>;
+use crate::theme::{ColorRole, use_theme};
 
 /// The tabs as [`tabs`] returns them: style the root, set the fixed
 /// options, and place it.
 #[must_use]
-pub struct TabsRoot {
+pub struct TabsRoot<T: 'static = String> {
     root: Div,
-    value: Bind<String>,
+    value: Bind<T>,
     options: TabsOptions,
-    body: Rc<dyn Fn(TabsCx) -> Vec<Element>>,
+    full_width_list: bool,
+    body: Rc<dyn Fn(Tabs<T>, bool) -> Vec<Element>>,
 }
 
 /// What the body of [`tabs`] is given: the parts of these tabs. `Copy`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TabsCx {
-    tabs: Tabs<String>,
+#[derive(Debug, PartialEq)]
+pub struct TabsCx<'s, T: 'static = String> {
+    brand: Brand<'s>,
+    full_width_list: bool,
+    tabs: Tabs<T>,
 }
 
 /// What the closure of [`TabsCx::list`] is given: the triggers of the list.
 /// `Copy`, so a trigger can be made in an `each` row.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TabsListCx {
-    tabs: Tabs<String>,
+#[derive(Debug, PartialEq)]
+pub struct TabsListCx<'s, T: 'static = String> {
+    brand: Brand<'s>,
+    tabs: Tabs<T>,
 }
 
 /// The tabs selecting by `value` (its form fixed here: a model, a value the
 /// caller keeps, or a default), their triggers and panels made by `body`,
 /// once, in the tabs' own scope.
-pub fn tabs<I, E>(value: impl Into<Bind<String>>, body: impl Fn(TabsCx) -> I + 'static) -> TabsRoot
-where
-    I: IntoIterator<Item = E>,
-    E: IntoElement,
-{
+pub fn tabs<T: Clone + Eq + Hash + 'static>(
+    value: impl Into<Bind<T>>,
+    body: impl for<'s> Fn(TabsCx<'s, T>) -> Vec<TabsPart<'s>> + 'static,
+) -> TabsRoot<T> {
     TabsRoot {
         root: div()
             .named("tabs")
@@ -78,11 +87,27 @@ where
             .gap(8.0),
         value: value.into(),
         options: TabsOptions::default(),
-        body: Rc::new(move |cx| body(cx).into_iter().map(IntoElement::into_element).collect()),
+        full_width_list: false,
+        body: Rc::new(move |tabs, full_width_list| {
+            body(TabsCx {
+                tabs,
+                full_width_list,
+                brand: Default::default(),
+            })
+            .into_iter()
+            .map(ScopedPart::take)
+            .collect()
+        }),
     }
 }
 
-impl TabsRoot {
+impl<T: 'static> TabsRoot<T> {
+    /// Stretch the list across the tabs and give each trigger an equal share.
+    pub fn full_width_list(mut self) -> Self {
+        self.full_width_list = true;
+        self
+    }
+
     /// The axis the list's arrow keys run along (horizontal unless set).
     pub fn orientation(mut self, orientation: Axis) -> Self {
         self.options.orientation = orientation;
@@ -108,20 +133,21 @@ impl TabsRoot {
     }
 }
 
-impl Fluent for TabsRoot {}
+impl<T: 'static> Fluent for TabsRoot<T> {}
 
-impl Styled for TabsRoot {
+impl<T: 'static> Styled for TabsRoot<T> {
     fn style_and_bindings(&mut self) -> (&mut Style, Option<&mut gui::value::Bindings>) {
         self.root.style_and_bindings()
     }
 }
 
-impl IntoElement for TabsRoot {
+impl<T: Clone + Eq + Hash + 'static> IntoElement for TabsRoot<T> {
     fn into_element(self) -> Element {
         let Self {
             root,
             value,
             options,
+            full_width_list,
             body,
         } = self;
         once::component(move || {
@@ -130,48 +156,80 @@ impl IntoElement for TabsRoot {
                 ..options
             };
             let tabs = Tabs::new(once::use_model(value.clone()), move || options, use_direction(None));
-            root.clone().children(body(TabsCx { tabs }))
+            root.clone().children(body(tabs, full_width_list))
         })
         .named("tabs")
         .into_element()
     }
 }
 
-impl TabsCx {
+impl<'s, T: 'static> Copy for TabsCx<'s, T> {}
+impl<'s, T: 'static> Clone for TabsCx<'s, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<'s, T: Clone + Eq + Hash + 'static> TabsCx<'s, T> {
     /// The tabs' primitive, for a look of its own.
     #[must_use]
-    pub fn primitive(self) -> Tabs<String> {
+    pub fn primitive(self) -> Tabs<T> {
         self.tabs
     }
 
     /// The row of triggers `triggers` makes. `w-fit` is `self_start`: in
     /// the column [`tabs`] lays out, the list takes its content's width
     /// instead of stretching.
-    pub fn list<I, E>(self, triggers: impl FnOnce(TabsListCx) -> I) -> Div
+    pub fn list(
+        self,
+        triggers: impl for<'list> FnOnce(TabsListCx<'list, T>) -> Vec<TabsTrigger<'list, T>>,
+    ) -> TabsPart<'s> {
+        let children = triggers(TabsListCx {
+            tabs: self.tabs,
+            brand: Default::default(),
+        });
+        let full = self.full_width_list;
+        let root = gui::layout::lay::row(|r| {
+            for child in children {
+                place_trigger(full, r, child.build());
+            }
+        });
+        ScopedPart::new(self.tabs.list(list_box(full, root)))
+    }
+
+    /// A keyed list with a fresh trigger scope for each mounted row.
+    pub fn list_each<V, K>(
+        self,
+        items: impl Fn() -> Vec<V> + 'static,
+        key: impl Fn(&V) -> K + 'static,
+        trigger: impl for<'list> Fn(TabsListCx<'list, T>, gui::component::Row<V, K>) -> TabsTrigger<'list, T> + 'static,
+    ) -> TabsPart<'s>
     where
-        I: IntoIterator<Item = E>,
-        E: IntoElement,
+        V: Clone + Eq + 'static,
+        K: Clone + Eq + Hash + std::fmt::Debug + 'static,
     {
-        let th = use_theme();
-        let root = div()
-            .named("tabs-list")
-            .background(move || th.color(ColorRole::Muted))
-            .text_color(move || th.color(ColorRole::MutedForeground))
-            .display(Display::Flex)
-            .inline(true)
-            .align_self(Align::Start)
-            .height(36.0)
-            .align_items(Align::Center)
-            .justify_content(Justify::Center)
-            .radius(10.0)
-            .padding(3.0);
-        self.tabs.list(root).children(triggers(TabsListCx { tabs: self.tabs }))
+        let full = self.full_width_list;
+        let tabs = self.tabs;
+        let root = gui::layout::lay::row(|r| {
+            r.each(items, key, move |r, row| {
+                let child = trigger(
+                    TabsListCx {
+                        tabs,
+                        brand: Default::default(),
+                    },
+                    row,
+                );
+                place_trigger(full, r, child.build());
+            })
+        });
+        ScopedPart::new(tabs.list(list_box(full, root)))
     }
 
     /// The panel of `value`, shown while its tab is selected (reka
     /// unmounts it otherwise, unless kept mounted); fill it with `.child`.
-    pub fn content(self, value: impl Into<String>) -> TabsContent {
+    pub fn content(self, value: impl Into<T>) -> TabsContent<'s, T> {
         TabsContent {
+            brand: Default::default(),
             tabs: self.tabs,
             value: value.into(),
             root: div().named("tabs-content").flex(Flex::grow(1.0)),
@@ -179,28 +237,57 @@ impl TabsCx {
     }
 }
 
-impl TabsListCx {
-    /// The trigger selecting `value`; add its label with `.child`.
-    pub fn trigger(self, value: impl Into<String>) -> TabsTrigger {
+impl<'s, T: 'static> Copy for TabsListCx<'s, T> {}
+impl<'s, T: 'static> Clone for TabsListCx<'s, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<'s, T: Clone + Eq + Hash + 'static> TabsListCx<'s, T> {
+    /// A trigger named by its visible text.
+    /// The caller supplies a nonempty name, including after locale changes.
+    /// A closure can return user data, so emptiness cannot be checked by its Rust type.
+    pub fn trigger<M>(self, value: impl Into<T>, label: impl IntoValue<String, M>) -> TabsTrigger<'s, T> {
+        let text = match label.into_value() {
+            Value::Fixed(label) => gui::text(label),
+            Value::Bound(read) => gui::text_bound(move || read()),
+        };
+        self.make_trigger(value, div().child(text))
+    }
+
+    /// A custom trigger, including an icon-only trigger, requires an accessible name.
+    pub fn trigger_with<M>(
+        self,
+        value: impl Into<T>,
+        label: impl IntoValue<String, M>,
+        child: impl PartContent,
+    ) -> TabsTrigger<'s, T> {
+        self.make_trigger(value, div().aria_label(label).child(child))
+    }
+
+    fn make_trigger(self, value: impl Into<T>, root: Div) -> TabsTrigger<'s, T> {
         TabsTrigger {
+            brand: Default::default(),
             tabs: self.tabs,
             value: value.into(),
             disabled: Value::Fixed(false),
-            root: div().named("tabs-trigger"),
+            root: root.named("tabs-trigger"),
         }
     }
 }
 
 /// A trigger as [`TabsListCx::trigger`] makes it.
 #[must_use]
-pub struct TabsTrigger {
-    tabs: Tabs<String>,
-    value: String,
+pub struct TabsTrigger<'s, T: 'static = String> {
+    brand: Brand<'s>,
+    tabs: Tabs<T>,
+    value: T,
     disabled: Value<bool>,
     root: Div,
 }
 
-impl TabsTrigger {
+impl<'s, T: 'static> TabsTrigger<'s, T> {
     /// It takes no focus and no press, and the arrow keys, Home and End
     /// pass it by (reka's `disabled` on a trigger). A value or a closure.
     pub fn disabled<M>(mut self, disabled: impl IntoValue<bool, M>) -> Self {
@@ -208,20 +295,20 @@ impl TabsTrigger {
         self
     }
 
-    pub fn child(mut self, child: impl IntoElement) -> Self {
+    pub fn child(mut self, child: impl PartContent) -> Self {
         self.root = self.root.child(child);
         self
     }
 
-    pub fn children<E: IntoElement>(mut self, children: impl IntoIterator<Item = E>) -> Self {
+    pub fn children<E: PartContent>(mut self, children: impl IntoIterator<Item = E>) -> Self {
         self.root = self.root.children(children);
         self
     }
 }
 
-impl Fluent for TabsTrigger {}
+impl<'s, T: 'static> Fluent for TabsTrigger<'s, T> {}
 
-impl Styled for TabsTrigger {
+impl<'s, T: 'static> Styled for TabsTrigger<'s, T> {
     fn style_and_bindings(&mut self) -> (&mut Style, Option<&mut gui::value::Bindings>) {
         self.root.style_and_bindings()
     }
@@ -247,58 +334,16 @@ fn active_shadow() -> Shadows {
     ])
 }
 
-impl IntoElement for TabsTrigger {
-    fn into_element(self) -> Element {
+impl<'s, T: Clone + Eq + Hash + 'static> TabsTrigger<'s, T> {
+    fn build(self) -> Element {
         let Self {
             tabs,
             value,
             disabled,
             root,
+            ..
         } = self;
-        let th = use_theme();
-        let t = theme();
-        let selected = tabs.selection(&value);
-        let sel = move || selected.get();
-        let (a, b, c, d) = (sel, sel, sel, sel);
-        let dark = move || th.colors().dark;
-        let look = root
-            .transition(Properties::COLOR | Properties::SHADOW)
-            .display(Display::Flex)
-            .inline(true)
-            // `h-[calc(100%-1px)]` of the list's 30px inside its 3px padding.
-            .height(29.0)
-            .flex(Flex::grow(1.0))
-            .align_items(Align::Center)
-            .justify_content(Justify::Center)
-            .gap(6.0)
-            .radius(8.0)
-            .border(1.0)
-            .padding_x(8.0)
-            .padding_y(4.0)
-            .text_size(14.0)
-            .line_height(20.0)
-            .font_weight(500)
-            .nowrap(true)
-            .text_color(move || match (a(), dark()) {
-                (true, true) => th.color(ColorRole::Foreground),
-                (false, true) => th.color(ColorRole::MutedForeground),
-                (_, false) => th.color(ColorRole::Foreground),
-            })
-            .background(move || match (b(), dark()) {
-                (true, true) => th.color(ColorRole::Input).opacity(0.3),
-                (true, false) => th.color(ColorRole::Background),
-                (false, _) => Color::TRANSPARENT,
-            })
-            // Over the border the active tab has (`dark:data-[state=active]:border-input`).
-            .border_color(move || {
-                if c() && dark() {
-                    th.color(ColorRole::Input)
-                } else {
-                    Color::TRANSPARENT
-                }
-            })
-            .shadow(move || if d() { active_shadow() } else { Shadows::default() })
-            .with_interaction(|d, i| d.dim_disabled(i, 0.5).focus_ring_on(i, &t));
+        let look = trigger_look(root, tabs.selection(&value));
         let availability: Rc<dyn Fn() -> Availability> = match disabled {
             Value::Fixed(off) => {
                 let a = Availability::from_disabled(off);
@@ -311,37 +356,109 @@ impl IntoElement for TabsTrigger {
     }
 }
 
+fn place_trigger(full_width: bool, row: &mut gui::layout::lay::Lay<gui::layout::lay::kind::Row>, child: Element) {
+    if full_width {
+        row.fill(1.0, child);
+    } else {
+        row.fit(1.0, child);
+    }
+}
+
+fn list_box(full_width: bool, root: Div) -> Div {
+    let th = use_theme();
+    root.named("tabs-list")
+        .background(move || th.color(ColorRole::Muted))
+        .text_color(move || th.color(ColorRole::MutedForeground))
+        .display(Display::Flex)
+        .inline(true)
+        .align_self(if full_width { Align::Stretch } else { Align::Start })
+        .height(36.0)
+        .align_items(Align::Center)
+        .justify_content(Justify::Center)
+        .radius(10.0)
+        .padding(3.0)
+}
+
+fn trigger_look(root: Div, selected: gui::Computed<bool>) -> Div {
+    let th = use_theme();
+    let sel = move || selected.get();
+    let (a, b, c, d) = (sel, sel, sel, sel);
+    let dark = move || th.colors().dark;
+    root.transition(Properties::COLOR | Properties::SHADOW)
+        .display(Display::Flex)
+        .inline(true)
+        // `h-[calc(100%-1px)]` of the list's 30px inside its 3px padding.
+        .height(29.0)
+        .flex(Flex::grow(1.0))
+        .align_items(Align::Center)
+        .justify_content(Justify::Center)
+        .gap(6.0)
+        .radius(8.0)
+        .border(1.0)
+        .padding_x(8.0)
+        .padding_y(4.0)
+        .text_size(14.0)
+        .line_height(20.0)
+        .font_weight(500)
+        .nowrap(true)
+        .text_color(move || {
+            if dark() && !a() {
+                th.color(ColorRole::MutedForeground)
+            } else {
+                th.color(ColorRole::Foreground)
+            }
+        })
+        .background(move || match (b(), dark()) {
+            (true, true) => th.color(ColorRole::Input).opacity(0.3),
+            (true, false) => th.color(ColorRole::Background),
+            (false, _) => Color::TRANSPARENT,
+        })
+        // Over the border the active tab has (`dark:data-[state=active]:border-input`).
+        .shadow(move || if d() { active_shadow() } else { Shadows::default() })
+        .with_interaction(|d, i| {
+            d.dim_disabled(i, 0.5).bound_focus_ring(i, move || {
+                if dark() && c() {
+                    th.color(ColorRole::Input)
+                } else {
+                    Color::TRANSPARENT
+                }
+            })
+        })
+}
+
 /// A panel as [`TabsCx::content`] makes it.
 #[must_use]
-pub struct TabsContent {
-    tabs: Tabs<String>,
-    value: String,
+pub struct TabsContent<'s, T: 'static = String> {
+    brand: Brand<'s>,
+    tabs: Tabs<T>,
+    value: T,
     root: Div,
 }
 
-impl TabsContent {
-    pub fn child(mut self, child: impl IntoElement) -> Self {
+impl<'s, T: 'static> TabsContent<'s, T> {
+    pub fn child(mut self, child: impl PartContent) -> Self {
         self.root = self.root.child(child);
         self
     }
 
-    pub fn children<E: IntoElement>(mut self, children: impl IntoIterator<Item = E>) -> Self {
+    pub fn children<E: PartContent>(mut self, children: impl IntoIterator<Item = E>) -> Self {
         self.root = self.root.children(children);
         self
     }
 }
 
-impl Fluent for TabsContent {}
+impl<'s, T: 'static> Fluent for TabsContent<'s, T> {}
 
-impl Styled for TabsContent {
+impl<'s, T: 'static> Styled for TabsContent<'s, T> {
     fn style_and_bindings(&mut self) -> (&mut Style, Option<&mut gui::value::Bindings>) {
         self.root.style_and_bindings()
     }
 }
 
-impl IntoElement for TabsContent {
-    fn into_element(self) -> Element {
-        self.tabs.panel(self.root, &self.value)
+impl<'s, T: Clone + Eq + Hash + 'static> TabsContent<'s, T> {
+    /// Return the panel to the tabs that supplied its context.
+    pub fn finish(self) -> TabsPart<'s> {
+        ScopedPart::new(self.tabs.panel(self.root, &self.value))
     }
 }
 
@@ -356,11 +473,11 @@ mod tests {
         let mut s = Scenario::measuring(
             move || {
                 tabs(value, |cx| {
-                    [cx.list(|l| {
-                        [
-                            l.trigger("a").child("A"),
-                            l.trigger("b").disabled(true).child("B"),
-                            l.trigger("c").child("C"),
+                    vec![cx.list(|l| {
+                        vec![
+                            l.trigger("a", "A"),
+                            l.trigger("b", "B").disabled(true),
+                            l.trigger("c", "C"),
                         ]
                     })]
                 })

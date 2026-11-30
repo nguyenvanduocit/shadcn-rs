@@ -540,20 +540,16 @@ impl SelectCard {
                     )
                     .child(
                         select(f.control(), |cx| {
-                            [
-                                cx.value("Select").into_element(),
+                            vec![
+                                cx.value("Select"),
                                 cx.content(|c| {
-                                    [c.item("auto", "Auto").into_element(), c.separator().into_element()]
+                                    [c.item("auto", "Auto").finish(), c.separator()]
                                         .into_iter()
-                                        .chain(
-                                            LANGUAGES
-                                                .iter()
-                                                .map(|(value, label)| c.item(*value, *label).into_element()),
-                                        )
+                                        .chain(LANGUAGES.iter().map(|(value, label)| c.item(*value, *label).finish()))
                                         .collect::<Vec<_>>()
                                 })
                                 .position(SelectPosition::ItemAligned)
-                                .into_element(),
+                                .finish(),
                             ]
                         })
                         .min_width(120.0)
@@ -1001,10 +997,15 @@ impl ComplexCard {
                     // TanStack's demo marks the select's root, not its trigger.
                     .child(
                         select(billing.control(), |cx| {
-                            [
-                                cx.value("Select").into_element(),
-                                cx.content(|c| [c.item("monthly", "Monthly"), c.item("yearly", "Yearly")])
-                                    .into_element(),
+                            vec![
+                                cx.value("Select"),
+                                cx.content(|c| {
+                                    vec![
+                                        c.item("monthly", "Monthly").finish(),
+                                        c.item("yearly", "Yearly").finish(),
+                                    ]
+                                })
+                                .finish(),
                             ]
                         })
                         .invalid(move || billing.invalid() && !tanstack),

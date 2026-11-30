@@ -127,3 +127,8 @@ Each class names the question to ask and where it bit us.
     *FIELD-REPLAY r1: a startup hang line before a panic made replay chase the hang and report Diverged (Claude);
     a later input advanced the clock and a timer panic was credited to an earlier line, or missed and reported
     Clean (Codex).*
+25. **A budget spent on a queue.** Does a deadline or budget meant for the work also count the time spent waiting
+    for a shared lock or slot, so a correct job beside a slow one is reported as hung or refused? Does the suite
+    pass under the default parallel test runner, not only `--test-threads=1`?
+    *FIELD-REPLAY r2 verify (Claude): `execute` started the replay deadline before taking the process lock, so a
+    replay beside a hung one reported `Hung { frame: 0 }` for a correct app, and 6 of 15 tests failed in parallel.*

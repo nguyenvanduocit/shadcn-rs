@@ -16,11 +16,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gui::app::Scenario;
-use gui::component::{each, once, show};
+use gui::component::{once, show};
 use gui::events::{Modifiers, NamedKey};
 use gui::prelude::*;
 use gui::{Animation, Bind, Element, Signal, div, on_cleanup, text};
-use shadcn::{TabsCx, tabs};
+use shadcn::tabs;
 
 /// Body runs and cleanups of the probes made by one [`Probes`].
 #[derive(Clone, Default)]
@@ -108,21 +108,107 @@ fn tab(i: usize) -> String {
     format!("t{i}")
 }
 
+#[test]
+fn kept_row_rename_updates_the_tab_name() {
+    let items = Signal::new(vec![(1u8, "First")]);
+    let mut s = scenario(move || {
+        tabs(Bind::default_value(1u8), move |cx| {
+            vec![cx.list_each(
+                move || items.get(),
+                |item| item.0,
+                |list, row| list.trigger(row.key(), move || row.item().1.to_owned()),
+            )]
+        })
+        .into_element()
+    });
+    assert!(shows(&s, "First"));
+    act(&mut s, "rename", || items.set(vec![(1, "Renamed")]));
+    assert!(shows(&s, "Renamed"));
+    assert!(!shows(&s, "First"));
+    assert_eq!(tab_states(&mut s), [("Renamed".to_owned(), true)]);
+}
+
+#[test]
+fn a_compact_list_sizes_each_trigger_to_its_label() {
+    let s = scenario(|| {
+        tabs(Bind::default_value(0u8), |cx| {
+            vec![cx.list(|list| vec![list.trigger(0u8, "A"), list.trigger(1u8, "Account settings")])]
+        })
+        .into_element()
+    });
+    let widths: Vec<_> = s
+        .last()
+        .nodes
+        .iter()
+        .filter(|n| n.name == Some("tabs-trigger"))
+        .map(|n| n.bounds(gui::inspect::OUTSIDE).width)
+        .collect();
+    assert!(
+        matches!(widths.as_slice(), [short, long] if long - short > 40.0),
+        "{widths:?}"
+    );
+}
+
+/// Each generated permutation must reach accessibility in source order. Use
+/// numeric values to exercise the same part scopes with a non-string model.
+#[test]
+fn keyed_typed_tabs_fill_the_list_after_each_permutation() {
+    let order = Signal::new(vec![(0u8, 0u8), (1, 0), (2, 0), (3, 0)]);
+    let mut s = scenario(move || {
+        div()
+            .child(
+                tabs(Bind::default_value(0u8), move |cx| {
+                    vec![cx.list_each(
+                        move || order.get(),
+                        |item| item.0,
+                        |list, row| {
+                            let id = row.key();
+                            let label = move || format!("{}-{}", id, row.item().1);
+                            if id == 0 {
+                                list.trigger_with(id, label, gui::icon(gui::Icon::Check))
+                            } else {
+                                list.trigger(id, label)
+                            }
+                        },
+                    )]
+                })
+                .full_width_list()
+                .width(246.0),
+            )
+            .into_element()
+    });
+    let mut seed = 42u32;
+    for _ in 0..24 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let mut next = order.get_untracked();
+        let [_, _, a, b] = seed.to_le_bytes();
+        next.swap(usize::from(a % 4), usize::from(b % 4));
+        for (_, revision) in &mut next {
+            *revision = a;
+        }
+        act(&mut s, "permute", || order.set(next.clone()));
+        let expected: Vec<_> = next
+            .iter()
+            .map(|(id, revision)| (format!("{id}-{revision}"), *id == 0))
+            .collect();
+        assert_eq!(tab_states(&mut s), expected);
+        assert!(shows(&s, &format!("1-{a}")));
+        for n in s.last().nodes.iter().filter(|n| n.name == Some("tabs-trigger")) {
+            let width = n.bounds(gui::inspect::OUTSIDE).width;
+            assert!((width - 60.0).abs() < 0.1, "fill width {width}");
+        }
+    }
+}
+
 /// `n` tabs on `value`, each panel holding a probe.
 fn probed_tabs(n: usize, value: impl Into<Bind<String>>, keep: bool, probes: &Probes) -> Element {
     let probes = probes.clone();
     let value = value.into();
     tabs(value, move |cx| {
         let probes = probes.clone();
-        std::iter::once(
-            cx.list(|l| (0..n).map(move |i| l.trigger(tab(i)).child(tab(i))))
-                .into_element(),
-        )
-        .chain((0..n).map(move |i| {
-            cx.content(tab(i))
-                .child(probes.probe(format!("panel {i}")))
-                .into_element()
-        }))
+        std::iter::once(cx.list(|l| (0..n).map(move |i| l.trigger(tab(i), tab(i))).collect()))
+            .chain((0..n).map(move |i| cx.content(tab(i)).child(probes.probe(format!("panel {i}"))).finish()))
+            .collect()
     })
     .keep_mounted(keep)
     .into_element()
@@ -213,24 +299,22 @@ fn reordering_tabs_by_key_remounts_nothing_and_keeps_focus() {
     let order = Signal::new(vec!["a", "b", "c"]);
     let value = Signal::new("a".to_owned());
     let probes = Probes::default();
-    let cx_held: Rc<Cell<Option<TabsCx>>> = Rc::default();
+    let cx_held: Rc<Cell<Option<primitives::tabs::Tabs<String>>>> = Rc::default();
     let (p, h) = (probes.clone(), Rc::clone(&cx_held));
     let mut s = scenario(move || {
         let (p, h) = (p.clone(), Rc::clone(&h));
         tabs(value, move |cx| {
-            h.set(Some(cx));
+            h.set(Some(cx.primitive()));
             let p = p.clone();
-            [cx.list(move |l| {
-                [each(
-                    move || order.get(),
-                    |v| *v,
-                    move |row| l.trigger(row.key()).child(p.probe(row.key().to_uppercase())),
-                )]
-            })]
+            vec![cx.list_each(
+                move || order.get(),
+                |v| *v,
+                move |l, row| l.trigger_with(row.key(), row.key().to_uppercase(), p.probe(row.key().to_uppercase())),
+            )]
         })
         .into_element()
     });
-    let tabs = cx_held.get().expect("made").primitive();
+    let tabs = cx_held.get().expect("made");
     key(&mut s, NamedKey::Tab);
     key(&mut s, NamedKey::ArrowRight);
     assert_eq!(value.get_untracked(), "b");
@@ -276,15 +360,14 @@ fn closing_then_reopening_a_tab_panel_mid_exit_revives_it() {
                         .child(p.probe("panel a"))
                         .child(gui::text_bound(move || format!("typed {}", n.get())))
                 });
-                [
-                    cx.list(|l| [l.trigger("a").child("A"), l.trigger("b").child("B")])
-                        .into_element(),
+                vec![
+                    cx.list(|l| vec![l.trigger("a", "A"), l.trigger("b", "B")]),
                     cx.content("a")
                         .duration_ms(EXIT_MS)
                         .exit_animation(Animation::exit().fade(0.0))
                         .child(inner)
-                        .into_element(),
-                    cx.content("b").child("panel b").into_element(),
+                        .finish(),
+                    cx.content("b").child("panel b").finish(),
                 ]
             })
             .into_element()
@@ -366,13 +449,11 @@ fn on_change_that_reorders_the_tabs_it_came_from() {
             });
         });
         tabs(bind, move |cx| {
-            [cx.list(move |l| {
-                [each(
-                    move || order.get(),
-                    |v| *v,
-                    move |row| l.trigger(row.key()).child(row.key()),
-                )]
-            })]
+            vec![cx.list_each(
+                move || order.get(),
+                |v| *v,
+                move |l, row| l.trigger(row.key(), row.key()),
+            )]
         })
         .into_element()
     });
@@ -402,15 +483,14 @@ fn tabs_removed_while_a_panel_exit_plays() {
                     move || {
                         let p = p.clone();
                         tabs(value, move |cx| {
-                            [
-                                cx.list(|l| [l.trigger("a").child("A"), l.trigger("b").child("B")])
-                                    .into_element(),
+                            vec![
+                                cx.list(|l| vec![l.trigger("a", "A"), l.trigger("b", "B")]),
                                 cx.content("a")
                                     .duration_ms(EXIT_MS)
                                     .exit_animation(Animation::exit().fade(0.0))
                                     .child(p.probe("panel a"))
-                                    .into_element(),
-                                cx.content("b").child(p.probe("panel b")).into_element(),
+                                    .finish(),
+                                cx.content("b").child(p.probe("panel b")).finish(),
                             ]
                         })
                     },
@@ -450,18 +530,16 @@ fn tabs_inside_a_kept_panel_of_tabs() {
         tabs(outer, move |cx| {
             let p = p.clone();
             let nested = tabs(inner, move |c| {
-                [
-                    c.list(|l| [l.trigger("x").child("X"), l.trigger("y").child("Y")])
-                        .into_element(),
-                    c.content("x").child(p.probe("inner x")).into_element(),
-                    c.content("y").child(p.probe("inner y")).into_element(),
+                vec![
+                    c.list(|l| vec![l.trigger("x", "X"), l.trigger("y", "Y")]),
+                    c.content("x").child(p.probe("inner x")).finish(),
+                    c.content("y").child(p.probe("inner y")).finish(),
                 ]
             });
-            [
-                cx.list(|l| [l.trigger("preview").child("Preview"), l.trigger("code").child("Code")])
-                    .into_element(),
-                cx.content("preview").child(nested).into_element(),
-                cx.content("code").child("code").into_element(),
+            vec![
+                cx.list(|l| vec![l.trigger("preview", "Preview"), l.trigger("code", "Code")]),
+                cx.content("preview").child(nested).finish(),
+                cx.content("code").child("code").finish(),
             ]
         })
         .keep_mounted(true)
@@ -548,8 +626,193 @@ fn a_search_keeps_the_rows_it_keeps() {
 
 // ---------------------------------------------------------------- select
 
+#[test]
+fn a_keyed_insert_in_a_select_group_shows_the_option_and_separator() {
+    let choices = Signal::new(vec!["Pear"]);
+    let mut s = scenario(move || {
+        shadcn::select(Bind::<Option<String>>::default(), move |cx| {
+            vec![
+                cx.content(move |c| {
+                    vec![c.group("Fruit", |_, group| {
+                        group.each(
+                            move || choices.get(),
+                            |name| *name,
+                            |g, slots, row| {
+                                slots.push(g.item(row.key(), row.key()).finish());
+                                slots.push(g.separator());
+                            },
+                        );
+                    })]
+                })
+                .finish(),
+            ]
+        })
+        .default_open(true)
+        .width(180.0)
+        .into_element()
+    });
+    let separators = |s: &Scenario| {
+        s.last()
+            .nodes
+            .iter()
+            .filter(|n| n.name == Some("select-separator") && !n.look.invisible && !n.look.dormant)
+            .count()
+    };
+    assert!(on_screen(&s, "Pear"));
+    assert_eq!(separators(&s), 1);
+    act(&mut s, "insert an option before the kept row", || {
+        choices.set(vec!["Apple", "Pear"])
+    });
+    assert!(on_screen(&s, "Apple") && on_screen(&s, "Pear"));
+    assert_eq!(separators(&s), 2);
+}
+
+#[test]
+fn retained_select_row_reports_its_new_name() {
+    let rows = Signal::new(vec![("pear", "Pear")]);
+    let mut s = scenario(move || {
+        shadcn::select(Bind::<Option<String>>::default(), move |cx| {
+            vec![
+                cx.value("Choose"),
+                cx.content_layout(move |_, slots| {
+                    slots.each(
+                        move || rows.get(),
+                        |row| row.0,
+                        |c, slots, row| slots.push(c.item(row.key(), move || row.item().1).finish()),
+                    );
+                })
+                .finish(),
+            ]
+        })
+        .default_open(true)
+        .into_element()
+    });
+    assert!(on_screen(&s, "Pear"));
+    act(&mut s, "rename the retained option", || {
+        rows.set(vec![("pear", "Poire")])
+    });
+    assert!(on_screen(&s, "Poire"));
+    assert!(!on_screen(&s, "Pear"));
+    let focus = s.read(gui::focus::focused);
+    let tree = gui::access::tree(s.last(), focus, 1.0, "w", &mut gui::text::TextSystem::new());
+    let (_, option) = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == gui::Role::ListBoxOption)
+        .expect("option");
+    assert_eq!(option.label(), Some("Poire"));
+}
+
+#[test]
+fn kept_select_option_and_group_follow_label_edits() {
+    let choices = Signal::new(vec![("pear", "Pear")]);
+    let heading = Signal::new("Fruit");
+    let picked = Signal::new(Some("pear".to_owned()));
+    let open = Signal::new(true);
+    let mut s = scenario(move || {
+        shadcn::select(picked, move |cx| {
+            vec![
+                cx.value("Choose"),
+                cx.content(move |c| {
+                    vec![c.group(
+                        move || heading.get(),
+                        |_, slots| {
+                            slots.each(
+                                move || choices.get(),
+                                |choice| choice.0,
+                                |g, slots, row| {
+                                    slots.push(g.item(row.key(), move || row.item().1).finish());
+                                    slots.push(g.separator());
+                                },
+                            );
+                        },
+                    )]
+                })
+                .finish(),
+            ]
+        })
+        .open(open)
+        .into_element()
+    });
+    let option_id = |s: &Scenario| {
+        s.last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some("select-item"))
+            .expect("option")
+            .id
+    };
+    let first = option_id(&s);
+    assert!(on_screen(&s, "Pear"));
+    act(&mut s, "rename the retained option and its group", || {
+        choices.set(vec![("pear", "Poire")]);
+        heading.set("Fruits frais");
+    });
+    assert!(
+        s.last().nodes.iter().any(|n| {
+            n.name == Some("select-item-text")
+                && !n.look.invisible
+                && !n.look.dormant
+                && gui::inspect::find_text(std::slice::from_ref(n), "Poire").is_some()
+        }),
+        "renamed option is painted"
+    );
+    assert!(!on_screen(&s, "Pear"));
+    assert_eq!(option_id(&s), first, "renaming keeps the option mounted");
+    assert!(on_screen(&s, "Fruits frais"));
+
+    act(&mut s, "insert a second grouped option", || {
+        choices.set(vec![("pear", "Poire"), ("apple", "Pomme")]);
+    });
+    assert!(on_screen(&s, "Pomme"));
+    assert_eq!(
+        s.last()
+            .nodes
+            .iter()
+            .filter(|n| n.name == Some("select-separator") && !n.look.dormant)
+            .count(),
+        2,
+        "each grouped row contributes its separator"
+    );
+    let mut ts = gui::text::TextSystem::new();
+    let focus = s.read(gui::focus::focused);
+    let tree = accesskit_consumer::Tree::new(gui::access::tree(s.last(), focus, 1.0, "w", &mut ts), true);
+    let mut stack = vec![tree.state().root()];
+    let mut names = Vec::new();
+    while let Some(node) = stack.pop() {
+        if matches!(node.role(), gui::Role::Group | gui::Role::ListBoxOption) {
+            names.push((node.role(), node.label()));
+        }
+        stack.extend(node.children().rev());
+    }
+    assert_eq!(
+        names,
+        [
+            (gui::Role::Group, Some("Fruits frais".to_owned())),
+            (gui::Role::ListBoxOption, Some("Poire".to_owned())),
+            (gui::Role::ListBoxOption, Some("Pomme".to_owned())),
+        ]
+    );
+    act(&mut s, "close the popup", || open.set(false));
+    assert!(on_screen(&s, "Poire"), "the selected value uses the edited label");
+}
+
 #[path = "support/scheme.rs"]
 mod scheme;
+
+#[test]
+fn focused_trigger_uses_current_scheme() {
+    scheme::compare_scheme(
+        || {
+            tabs(Bind::default_value(1u8), |cx| {
+                vec![cx.list(|l| vec![l.trigger(1u8, "First")])]
+            })
+            .into_element()
+        },
+        &["tabs-trigger"],
+        true,
+    );
+}
 
 #[test]
 fn scheme_switch_reaches_the_select_trigger() {
@@ -557,13 +820,13 @@ fn scheme_switch_reaches_the_select_trigger() {
         let choice = Signal::new(Some(String::from("apple")));
         div()
             .child(tabs(Signal::new(String::from("a")), |cx| {
-                [cx.list(|l| [l.trigger("a").child("A")])]
+                vec![cx.list(|l| vec![l.trigger("a", "A")])]
             }))
             .child(
                 shadcn::select(choice, |cx| {
-                    [
-                        cx.value("Fruit").into_element(),
-                        cx.content(|c| [c.item("apple", "Apple")]).into_element(),
+                    vec![
+                        cx.value("Fruit"),
+                        cx.content(|c| vec![c.item("apple", "Apple").finish()]).finish(),
                     ]
                 })
                 .default_open(true),
@@ -572,6 +835,7 @@ fn scheme_switch_reaches_the_select_trigger() {
     }
     let names = [
         "tabs-list",
+        "tabs-trigger",
         "select-trigger",
         "select-content",
         "select-item",
@@ -585,7 +849,7 @@ fn scheme_switch_reaches_the_select_trigger() {
 fn select_flags_follow_bindings_on_the_mounted_trigger() {
     let flags = Signal::new(0_u8);
     let mut s = scenario(move || {
-        shadcn::select(Bind::<Option<String>>::default(), |cx| [cx.value("Fruit")])
+        shadcn::select(Bind::<Option<String>>::default(), |cx| vec![cx.value("Fruit")])
             .disabled(true)
             .disabled(move || flags.get() & 1 != 0)
             .required(move || flags.get() & 2 != 0)
@@ -627,11 +891,11 @@ fn unmounted_tabs_and_select_drop_late_model_writes() {
                     div()
                         .child(tabs(tab, move |cx| {
                             a.set(Some(cx.primitive()));
-                            [cx.list(|l| [l.trigger("a").child("A")])]
+                            vec![cx.list(|l| vec![l.trigger("a", "A")])]
                         }))
                         .child(shadcn::select(fruit, move |cx| {
                             b.set(Some(cx.primitive()));
-                            [cx.value("Fruit")]
+                            vec![cx.value("Fruit")]
                         }))
                 },
             ))
@@ -658,13 +922,22 @@ fn probed_select(value: impl Into<Bind<Option<String>>>, open: Signal<bool>, pro
     let probes = probes.clone();
     shadcn::select(value, move |cx| {
         let probes = probes.clone();
-        [
-            cx.value("Pick a fruit").into_element(),
-            cx.content(move |c| {
-                [("apple", "Apple"), ("banana", "Banana"), ("cherry", "Cherry")]
-                    .map(|(v, l)| c.item(v, l).child(probes.probe(format!("probe {v}"))))
+        vec![
+            cx.value("Pick a fruit"),
+            cx.content_layout(move |_, r| {
+                r.each(
+                    || vec![("apple", "Apple"), ("banana", "Banana"), ("cherry", "Cherry")],
+                    |(v, _)| *v,
+                    move |c, r, row| {
+                        let (v, l) = row.item_untracked();
+                        r.push(c.item(v, l).child(probes.probe(format!("probe {v}"))).finish());
+                        if v == "banana" {
+                            r.push(c.separator());
+                        }
+                    },
+                );
             })
-            .into_element(),
+            .finish(),
         ]
     })
     .open(open)
@@ -754,11 +1027,10 @@ fn a_select_inside_a_kept_tab_panel() {
     let mut s = scenario(move || {
         let p = p.clone();
         tabs(tab_value, move |cx| {
-            [
-                cx.list(|l| [l.trigger("a").child("a"), l.trigger("b").child("b")])
-                    .into_element(),
-                cx.content("a").child("panel a").into_element(),
-                cx.content("b").child(probed_select(value, open, &p)).into_element(),
+            vec![
+                cx.list(|l| vec![l.trigger("a", "a"), l.trigger("b", "b")]),
+                cx.content("a").child("panel a").finish(),
+                cx.content("b").child(probed_select(value, open, &p)).finish(),
             ]
         })
         .keep_mounted(true)
@@ -786,16 +1058,13 @@ fn a_removed_tab_value_reissued_names_the_new_trigger() {
     let value = Signal::new("b".to_owned());
     let mut s = scenario(move || {
         tabs(value, move |cx| {
-            [
-                cx.list(move |l| {
-                    [each(
-                        move || order.get(),
-                        |v| *v,
-                        move |row| l.trigger(row.key()).child(row.key()),
-                    )]
-                })
-                .into_element(),
-                cx.content("b").child("panel b").into_element(),
+            vec![
+                cx.list_each(
+                    move || order.get(),
+                    |v| *v,
+                    move |l, row| l.trigger(row.key(), row.key()),
+                ),
+                cx.content("b").child("panel b").finish(),
             ]
         })
         .into_element()

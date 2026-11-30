@@ -122,3 +122,14 @@ fn trigger_can_be_built_after_its_list_returns() {
 | Focus colour after a scheme switch | FIXED | `focused_trigger_uses_current_scheme ... ok`. The keyboard-focused tab's painted border matched an independent dark mount. The permanent comparator also requires a visible ring and compares its paint. |
 
 I ran `cargo test --locked -p shadcn --test poc_k6_verify --test typed_parts` in both modes. Each run passed both runtime tests and matched all ten trybuild diagnostics. I removed the temporary runtime test after verification.
+
+## r3 verify
+
+**PASS.** Issue 139 is verified on the shared tree. The open-group rename result includes the uncommitted LAYFIX change under separate review.
+
+| Check | Observed result |
+| --- | --- |
+| Retained option rename | The option kept its node ID. “Poire” replaced “Pear” on screen and became the option’s AccessKit name. Closing the popup showed “Poire” on the trigger. |
+| One required group label | `ContentCx::group` takes one label and inserts one heading before the item slots. Renaming the open group changed its visible heading and accessible name to “Fruits frais”. The label-less call in `group_without_label.rs` matched E0061 and E0277. |
+| Keyed insert in a group | Inserting “Apple” before “Pear” left both options visible and raised the visible separator count from one to two. |
+| Local verification | `cargo test --locked -p shadcn --test slice --test typed_parts` passed plain and with `GUI_COLD_CHECK=1`. Each run passed all 26 slice scenarios and matched all ten trybuild fixtures. `python3 tools/score.py --family slice` reported 13 legacy sites. |

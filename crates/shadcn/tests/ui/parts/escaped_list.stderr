@@ -1,0 +1,13 @@
+error[E0521]: borrowed data escapes outside of closure
+ --> tests/ui/parts/escaped_list.rs:6:9
+  |
+4 |     let mut saved = None;
+  |         --------- `saved` declared here, outside of the closure body
+5 |     let _ = tabs.list(|l| {
+  |                        - `l` is a reference that is only valid in the closure body
+6 |         saved = Some(l);
+  |         ^^^^^^^^^^^^^^^ `l` escapes the closure body here
+  |
+  = note: requirement occurs because of the type `TabsListCx<'_>`, which makes the generic argument `'_` invariant
+  = note: the struct `TabsListCx<'s, T>` is invariant over the parameter `'s`
+  = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance

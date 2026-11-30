@@ -556,10 +556,15 @@ impl Animation {
                 Some(
                     footer_ruled()
                         .child(select(self.preset, |cx| {
-                            [
-                                cx.value("").into_element(),
-                                cx.content(|c| [c.group(|g| PRESETS.iter().map(move |(id, name)| g.item(*id, *name)))])
-                                    .into_element(),
+                            vec![
+                                cx.value(""),
+                                cx.content(|g| {
+                                    PRESETS
+                                        .iter()
+                                        .map(move |(id, name)| g.item(*id, *name).finish())
+                                        .collect()
+                                })
+                                .finish(),
                             ]
                         }))
                         .child(send_button(self.chat.next_message().is_none() || busy, move || {
@@ -787,11 +792,14 @@ fn opening_tabs(position: Signal<String>) -> Element {
             }
         });
         let shown = tabs(model, |cx| {
-            [
-                cx.list(|l| ["start", "end", "last-anchor"].map(|p| l.trigger(p).child(p)))
-                    .width(pct(100.0)),
-            ]
+            vec![cx.list(|l| {
+                ["start", "end", "last-anchor"]
+                    .map(|p| l.trigger(p, p))
+                    .into_iter()
+                    .collect()
+            })]
         })
+        .full_width_list()
         .width(pct(100.0))
         .into_element();
         move || shown.clone()

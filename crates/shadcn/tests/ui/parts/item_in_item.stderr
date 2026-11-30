@@ -1,0 +1,24 @@
+error[E0277]: the trait bound `SelectItem<'_, std::option::Option<String>>: PartContent` is not satisfied
+ --> tests/ui/parts/item_in_item.rs:4:40
+  |
+4 |     let _ = c.item("a", "First").child(c.item("b", "Second"));
+  |                                  ----- ^^^^^^^^^^^^^^^^^^^^^ the trait `gui::element::IntoElement` is not implemented for `SelectItem<'_, std::option::Option<String>>`
+  |                                  |
+  |                                  required by a bound introduced by this call
+  |
+  = help: the following other types implement trait `gui::element::IntoElement`:
+            &str
+            AlertDialogButton
+            Button
+            Checkbox
+            CommandList
+            FieldStack
+            InputGroup
+            MessageScrollerViewport<T>
+          and $N others
+  = note: required for `SelectItem<'_, std::option::Option<String>>` to implement `PartContent`
+note: required by a bound in `SelectItem::<'s, M>::child`
+ --> src/select.rs
+  |
+  |     pub fn child(mut self, child: impl PartContent) -> Self {
+  |                                        ^^^^^^^^^^^ required by this bound in `SelectItem::<'s, M>::child`

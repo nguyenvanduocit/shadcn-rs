@@ -1719,16 +1719,15 @@ fn overview(d: &Dashboard) -> Div {
         .flex_direction(FlexDirection::Column)
         .gap(16.0)
         .child(tabs(Bind::default_value("overview".to_owned()), move |cx| {
-            [
+            vec![
                 cx.list(|l| {
-                    [
-                        l.trigger("overview").child("Overview"),
-                        l.trigger("analytics").child("Analytics"),
-                        l.trigger("reports").child("Reports"),
+                    vec![
+                        l.trigger("overview", "Overview"),
+                        l.trigger("analytics", "Analytics"),
+                        l.trigger("reports", "Reports"),
                     ]
-                })
-                .into_element(),
-                cx.content("overview").child(kpis()).into_element(),
+                }),
+                cx.content("overview").child(kpis()).finish(),
                 cx.content("analytics")
                     .child(
                         card()
@@ -1744,10 +1743,10 @@ fn overview(d: &Dashboard) -> Div {
                                 ),
                             ),
                     )
-                    .into_element(),
+                    .finish(),
                 cx.content("reports")
                     .child(text("No reports yet.").text_size(14.0).line_height(20.0))
-                    .into_element(),
+                    .finish(),
             ]
         }))
 }

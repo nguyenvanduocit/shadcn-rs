@@ -1,0 +1,15 @@
+error[E0061]: this method takes 2 arguments but 1 argument was supplied
+ --> tests/ui/parts/icon_without_name.rs:5:18
+  |
+5 |     let _ = list.trigger("settings").child(icon(Icon::Check));
+  |                  ^^^^^^^------------ argument #2 is missing
+  |
+note: method defined here
+ --> src/tabs.rs
+  |
+  |     pub fn trigger<M>(self, value: impl Into<T>, label: impl IntoValue<String, M>) -> TabsTrigger<'s, T> {
+  |            ^^^^^^^
+help: provide the argument
+  |
+5 |     let _ = list.trigger("settings", /* label */).child(icon(Icon::Check));
+  |                                    +++++++++++++

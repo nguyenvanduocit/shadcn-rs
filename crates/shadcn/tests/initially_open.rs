@@ -298,10 +298,10 @@ fn tooltip_open_from_the_start() {
 fn select_open_from_the_start_with_a_value() {
     let s = mounted(|| {
         select(gui::Bind::default_value(Some("banana".to_owned())), |cx| {
-            [
-                cx.value("Select a fruit").into_element(),
-                cx.content(|c| [c.item("apple", "Apple"), c.item("banana", "Banana")])
-                    .into_element(),
+            vec![
+                cx.value("Select a fruit"),
+                cx.content(|c| vec![c.item("apple", "Apple").finish(), c.item("banana", "Banana").finish()])
+                    .finish(),
             ]
         })
         .default_open(true)
@@ -425,16 +425,10 @@ fn accordion_of_several_with_sections_open_from_the_start() {
 fn tabs_with_a_tab_active_from_the_start() {
     let s = mounted(|| {
         tabs(Bind::default_value("password".to_owned()), |cx| {
-            [
-                cx.list(|l| {
-                    [
-                        l.trigger("account").child("Account"),
-                        l.trigger("password").child("Password"),
-                    ]
-                })
-                .into_element(),
-                cx.content("account").child(text("Account body")).into_element(),
-                cx.content("password").child(text("Password body")).into_element(),
+            vec![
+                cx.list(|l| vec![l.trigger("account", "Account"), l.trigger("password", "Password")]),
+                cx.content("account").child(text("Account body")).finish(),
+                cx.content("password").child(text("Password body")).finish(),
             ]
         })
         .into_element()

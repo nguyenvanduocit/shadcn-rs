@@ -1,5 +1,5 @@
 use gui::prelude::*;
-use gui::{Bind, Div, Modifiers, NamedKey, ScenarioError, Signal, div, text};
+use gui::{Bind, Modifiers, NamedKey, ScenarioError, Signal, div, text};
 use shadcn::{ContentCx, SelectContent, SelectCx, SelectModel, SelectSize, select, theme};
 
 use crate::{MOTION_MS, Render, Shot, demo, motion_frames, page, section};
@@ -69,22 +69,36 @@ const ZONES: [(&str, &[(&str, &str)]); 5] = [
 ];
 
 /// The fruits' list: one group, labelled.
-fn fruits<M: SelectModel>(cx: SelectCx<M>) -> SelectContent<M> {
-    cx.content(|c| {
-        [c.group(|g| {
-            std::iter::once(g.label("Fruits").into_element())
-                .chain(FRUITS.map(|(v, l)| g.item(v, l).into_element()))
-                .collect::<Vec<_>>()
-        })]
+fn fruits<M: SelectModel>(cx: SelectCx<'_, M>) -> SelectContent<'_, M> {
+    cx.content(|c| vec![zone_group(c, "Fruits", &FRUITS)])
+}
+
+fn zone_group<'s, M: SelectModel>(c: ContentCx<'s, M>, region: &str, items: &[(&str, &str)]) -> shadcn::OptionPart<'s> {
+    c.group(region, |g, slots| {
+        for &(v, l) in items {
+            slots.push(g.item(v, l).finish());
+        }
     })
 }
 
-/// A labelled group of `items` (value, label).
-fn zone_group<M: SelectModel>(c: ContentCx<M>, region: &str, items: &[(&str, &str)]) -> Div {
-    c.group(|g| {
-        std::iter::once(g.label(region).into_element())
-            .chain(items.iter().map(|(v, l)| g.item(*v, *l).into_element()))
-            .collect::<Vec<_>>()
+fn zones(cx: SelectCx<'_, Option<String>>) -> SelectContent<'_, Option<String>> {
+    cx.content(|c| {
+        vec![
+            c.group("North America", |g, r| {
+                r.push(g.item("est", "Eastern Standard Time (EST)").finish());
+                r.push(g.item("cst", "Central Standard Time (CST)").finish());
+                r.push(g.item("pst", "Pacific Standard Time (PST)").disabled(true).finish());
+            }),
+            c.separator(),
+            zone_group(
+                c,
+                "Europe & Africa",
+                &[
+                    ("gmt", "Greenwich Mean Time (GMT)"),
+                    ("cet", "Central European Time (CET)"),
+                ],
+            ),
+        ]
     })
 }
 
@@ -93,30 +107,6 @@ pub fn render() -> Render {
     let small = Signal::labeled("timezone", Some("est".to_owned()));
     Box::new(move || {
         let t = theme();
-        let zones = |cx: SelectCx<Option<String>>| {
-            cx.content(|c| {
-                [
-                    c.group(|g| {
-                        [
-                            g.label("North America").into_element(),
-                            g.item("est", "Eastern Standard Time (EST)").into_element(),
-                            g.item("cst", "Central Standard Time (CST)").into_element(),
-                            g.item("pst", "Pacific Standard Time (PST)")
-                                .disabled(true)
-                                .into_element(),
-                        ]
-                    }),
-                    c.separator(),
-                    c.group(|g| {
-                        [
-                            g.label("Europe & Africa").into_element(),
-                            g.item("gmt", "Greenwich Mean Time (GMT)").into_element(),
-                            g.item("cet", "Central European Time (CET)").into_element(),
-                        ]
-                    }),
-                ]
-            })
-        };
         page(
             "Select",
             div()
@@ -125,25 +115,27 @@ pub fn render() -> Render {
                 .gap(24.0)
                 .child(demo(
                     "SelectDemo.vue",
-                    select(fruit, |cx| {
-                        [cx.value("Select a fruit").into_element(), fruits(cx).into_element()]
-                    })
-                    .width(180.0),
+                    select(fruit, |cx| vec![cx.value("Select a fruit"), fruits(cx).finish()]).width(180.0),
                 ))
                 .child(demo(
                     "SelectMultipleDemo.vue",
                     select(Bind::<Vec<String>>::default(), |cx| {
-                        [cx.value("Select a fruit").into_element(), fruits(cx).into_element()]
+                        vec![cx.value("Select a fruit"), fruits(cx).finish()]
                     })
                     .width(180.0),
                 ))
                 .child(demo(
                     "SelectScrollable.vue",
                     select(Bind::<Option<String>>::default(), |cx| {
-                        [
-                            cx.value("Select a timezone").into_element(),
-                            cx.content(|c| ZONES.map(|(region, zones)| zone_group(c, region, zones)))
-                                .into_element(),
+                        vec![
+                            cx.value("Select a timezone"),
+                            cx.content(|c| {
+                                ZONES
+                                    .map(|(region, zones)| zone_group(c, region, zones))
+                                    .into_iter()
+                                    .collect()
+                            })
+                            .finish(),
                         ]
                     })
                     .width(280.0),
@@ -151,11 +143,9 @@ pub fn render() -> Render {
                 .child(section(
                     "Small, groups, separator, disabled item",
                     div().display(Display::Flex).child(
-                        select(small, move |cx| {
-                            [cx.value("Select a timezone").into_element(), zones(cx).into_element()]
-                        })
-                        .size(SelectSize::Sm)
-                        .width(280.0),
+                        select(small, move |cx| vec![cx.value("Select a timezone"), zones(cx).finish()])
+                            .size(SelectSize::Sm)
+                            .width(280.0),
                     ),
                 ))
                 .child(

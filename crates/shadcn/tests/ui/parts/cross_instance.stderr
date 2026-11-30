@@ -1,0 +1,21 @@
+error: lifetime may not live long enough
+ --> tests/ui/parts/cross_instance.rs:5:32
+  |
+4 |     let _ = outer.list(|outside| {
+  |                         ------- lifetime `'2` appears in the type of `outside`
+5 |         let _ = inner.list(|_| vec![outside.trigger("wrong", "Outer trigger")]);
+  |                             -  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ returning this value requires that `'1` must outlive `'2`
+  |                             |
+  |                             has type `TabsListCx<'1>`
+  |
+  = note: requirement occurs because of the type `TabsTrigger<'_>`, which makes the generic argument `'_` invariant
+  = note: the struct `TabsTrigger<'s, T>` is invariant over the parameter `'s`
+  = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error: lifetime may not live long enough
+ --> tests/ui/parts/cross_instance.rs:5:32
+  |
+4 |     let _ = outer.list(|outside| {
+  |                         ------- has type `TabsListCx<'1>`
+5 |         let _ = inner.list(|_| vec![outside.trigger("wrong", "Outer trigger")]);
+  |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ returning this value requires that `'1` must outlive `'static`

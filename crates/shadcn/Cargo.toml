@@ -42,6 +42,7 @@ name = "docs"
 test = true
 
 [dev-dependencies]
+trybuild = "1"
 # The stress example's `--a11y` feeds each update to the tree a platform
 # adapter keeps, to time what a screen reader's side spends on it (ADR-0021).
 accesskit = "0.25"

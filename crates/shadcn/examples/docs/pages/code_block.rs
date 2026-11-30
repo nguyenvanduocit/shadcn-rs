@@ -759,14 +759,12 @@ pub fn render() -> Render {
                 .child(demo(
                     "CodeBlockTabsDemo.vue",
                     tabs(Bind::default_value("route".to_owned()), move |cx| {
-                        std::iter::once(
-                            cx.list(|l| {
-                                FILES.map(|(value, title, _, _)| {
-                                    l.trigger(value).child(title.rsplit('/').next().unwrap_or(title))
-                                })
-                            })
-                            .into_element(),
-                        )
+                        std::iter::once(cx.list(|l| {
+                            FILES
+                                .map(|(value, title, _, _)| l.trigger(value, title.rsplit('/').next().unwrap_or(title)))
+                                .into_iter()
+                                .collect()
+                        }))
                         .chain(FILES.iter().map(move |(value, title, language, code)| {
                             cx.content(*value)
                                 .child(titled(
@@ -777,7 +775,7 @@ pub fn render() -> Render {
                                     numbered(),
                                     highlighted_lines(code, language),
                                 ))
-                                .into_element()
+                                .finish()
                         }))
                         .collect::<Vec<_>>()
                     })

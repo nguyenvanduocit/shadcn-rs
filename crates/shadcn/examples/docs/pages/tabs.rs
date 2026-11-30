@@ -32,14 +32,8 @@ pub fn render() -> Render {
                     .max_width(384.0)
                     .gap(24.0)
                     .child(tabs(Bind::default_value("account".to_owned()), move |cx| {
-                        [
-                            cx.list(|l| {
-                                [
-                                    l.trigger("account").child("Account"),
-                                    l.trigger("password").child("Password"),
-                                ]
-                            })
-                            .into_element(),
+                        vec![
+                            cx.list(|l| vec![l.trigger("account", "Account"), l.trigger("password", "Password")]),
                             cx.content("account")
                                 .child(
                                     card()
@@ -57,7 +51,7 @@ pub fn render() -> Render {
                                             button(ButtonVariant::Default, ButtonSize::Default).child("Save changes"),
                                         )),
                                 )
-                                .into_element(),
+                                .finish(),
                             cx.content("password")
                                 .child(
                                     card()
@@ -75,7 +69,7 @@ pub fn render() -> Render {
                                             button(ButtonVariant::Default, ButtonSize::Default).child("Save password"),
                                         )),
                                 )
-                                .into_element(),
+                                .finish(),
                         ]
                     })),
             ),

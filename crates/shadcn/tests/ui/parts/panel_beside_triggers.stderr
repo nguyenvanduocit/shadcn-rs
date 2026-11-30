@@ -1,0 +1,5 @@
+error[E0599]: no method named `child` found for struct `ScopedPart<'s, Parent>` in the current scope
+ --> tests/ui/parts/panel_beside_triggers.rs:4:58
+  |
+4 |     let _ = tabs.list(|l| vec![l.trigger("a", "First")]).child(tabs.content("a"));
+  |                                                          ^^^^^ method not found in `ScopedPart<'_, TabsParent>`

@@ -191,14 +191,16 @@ pub fn render() -> Render {
                         .child(field_label("Drink"))
                         .child(
                             select(fields.drink_select, |cx| {
-                                [
-                                    cx.value("Select a drink").into_element(),
-                                    cx.content(|c| {
-                                        [c.group(|g| {
-                                            [g.item("coffee", "Coffee"), g.item("tea", "Tea"), g.item("soda", "Soda")]
-                                        })]
+                                vec![
+                                    cx.value("Select a drink"),
+                                    cx.content(|g| {
+                                        vec![
+                                            g.item("coffee", "Coffee").finish(),
+                                            g.item("tea", "Tea").finish(),
+                                            g.item("soda", "Soda").finish(),
+                                        ]
                                     })
-                                    .into_element(),
+                                    .finish(),
                                 ]
                             })
                             .width(pct(100.0))

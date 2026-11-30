@@ -34,10 +34,10 @@ fn pick(placeholder: &str, values: &[&str]) -> impl IntoElement {
     let values: Vec<String> = values.iter().map(|v| (*v).to_owned()).collect();
     select(gui::Bind::<Option<String>>::default(), move |cx| {
         let values = values.clone();
-        [
-            cx.value(placeholder.clone()).into_element(),
-            cx.content(move |c| values.into_iter().map(move |v| c.item(v.clone(), v)))
-                .into_element(),
+        vec![
+            cx.value(placeholder.clone()),
+            cx.content(move |c| values.into_iter().map(move |v| c.item(v.clone(), v).finish()).collect())
+                .finish(),
         ]
     })
 }

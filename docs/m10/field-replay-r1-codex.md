@@ -32,3 +32,14 @@ In `crates/gui/src/compositor/input_log.rs:396` the parser preserves an incident
 - The generated test failed with the fixture bug enabled (`Reproduced` at line 9, expected `Clean`) and passed with it disabled. This exercises red and green in one checkout. A run against a separate historical recorded commit remains unverified.
 - The replay mail branch in `compositor/replay.rs` passes a one-second wait to addressed delivery. The shipped missing-address test exercises an absent mailbox. It does not establish elapsed timeout behavior for an existing silent sender.
 - `python3 tools/field.py selftest` printed `field selftest passed`. `python3 tools/score.py` exited 0 before the temporary tests were added (2,759 tests, verdict 85/100). No product files were edited. The temporary Rust probes were removed.
+
+## r2 verify
+
+**PASS.** All four round-one findings are fixed. The independent Rust probes and the engineer’s two incident regression tests passed both plain and with `GUI_COLD_CHECK=1`. Independent Python assertions passed against production `rows()`, and `python3 -B tools/field.py selftest` printed `field selftest passed`. The temporary Rust test was removed.
+
+| Round-one finding | Verdict | Independent probe output | Engineer’s regression coverage |
+|---|---|---|---|
+| Timed incident and later-input attribution | FIXED | The 50 ms timer reproduced at the 51 ms EOF boundary with the control signature `6ba2df20df82e87a`, line 8. With an expectation at 5 ms and a move at 51 ms, replay returned `Diverged` at frame 1, line 8, with “absent at its recorded position”. | Yes. The seeded timer test checks EOF, a due timer before another input, and an expectation before the timer is due. It also checks the early case after a log round trip. |
+| Damaged incident line | FIXED | Public replay of `5 incident panic deadbeef` returned `Diverged`. The diagnostic starts with `line 6: want incident <kind> <16-digit hex signature> frame <number>`. The outer line field is 0 for this parse error. | Yes. The permanent test asserts that the parser rejects this exact record and names line 6. The independent probe verified that the diagnostic reaches the public replay caller. |
+| Triage build order | FIXED | A v1 session after a recorded v2 fix gave `seen-again`. A v2 session 500 ms after v1 gave `regressed` with v1 recorded as the fixed build and `seen-again` without that evidence. Last seen retained `.500000000+00:00`. | Yes. The self-test checks an older version, a proven later version, missing fix evidence, and fractional timestamp precision. |
+| All retained reports unreplayable | FIXED | One truncated and one lossy report for the same signature produced `unreplayable`. | Yes. The self-test merges both flags for one signature and asserts the resulting status. |

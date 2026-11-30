@@ -5,9 +5,9 @@ use gui::{
 };
 use shadcn::focus::StateLook;
 use shadcn::{
-    ButtonSize, ButtonVariant, CalendarDate, CalendarLayout, CalendarLocale, CalendarProps, CalendarSystem, ContentCx,
-    MonthWidth, Part, PopoverProps, SelectModel, SelectSize, WeekdayFormat, button, calendar, calendar_month_select,
-    input, input_time, label, popover, popover_content, popover_trigger, select, theme,
+    ButtonSize, ButtonVariant, CalendarDate, CalendarLayout, CalendarLocale, CalendarProps, CalendarSystem, MonthWidth,
+    Part, PopoverProps, SelectModel, SelectSize, WeekdayFormat, button, calendar, calendar_month_select, input,
+    input_time, label, popover, popover_content, popover_trigger, select, theme,
 };
 
 use crate::{Render, Shot, demo, page, section};
@@ -438,18 +438,16 @@ pub fn render() -> Render {
             .child(labelled(
                 "Dropdown",
                 select(layout_select, |cx| {
-                    [
-                        cx.value("Dropdown").into_element(),
-                        cx.content(|c| {
-                            [c.group(|g| {
-                                [
-                                    g.item("month-and-year", "Month and Year"),
-                                    g.item("month-only", "Month Only"),
-                                    g.item("year-only", "Year Only"),
-                                ]
-                            })]
+                    vec![
+                        cx.value("Dropdown"),
+                        cx.content(|g| {
+                            vec![
+                                g.item("month-and-year", "Month and Year").finish(),
+                                g.item("month-only", "Month Only").finish(),
+                                g.item("year-only", "Year Only").finish(),
+                            ]
                         })
-                        .into_element(),
+                        .finish(),
                     ]
                 })
                 .size(SelectSize::Sm)
@@ -470,8 +468,8 @@ pub fn render() -> Render {
             .get()
             .and_then(|id| CalendarSystem::from_identifier(&id))
             .unwrap_or_default();
-        fn item<M: SelectModel>(c: ContentCx<M>, value: &str, name: &str) -> gui::Element {
-            c.item(value, name)
+        fn item<M: SelectModel>(option: shadcn::SelectItem<'_, M>) -> shadcn::OptionPart<'_> {
+            option
                 .class(|d| {
                     d.text_size(12.0)
                         .line_height(16.0)
@@ -481,27 +479,9 @@ pub fn render() -> Render {
                         .padding_right(35.0)
                         .padding_left(25.0)
                 })
-                .into_element()
+                .finish()
         }
         // The calendars' list follows the locale: built again as it changes.
-        let calendars = move |c: ContentCx<Option<String>>| {
-            gui::component::dynamic_view(
-                move || locale_select.get().unwrap_or_default(),
-                move |tag: &String| {
-                    let first = preferred(tag);
-                    let others: Vec<CalendarSystem> =
-                        CalendarSystem::ALL.into_iter().filter(|s| !first.contains(s)).collect();
-                    div()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .child(c.label(""))
-                        .child(c.group(|g| first.iter().map(move |s| item(g, s.identifier(), calendar_name(*s)))))
-                        .child(c.separator())
-                        .child(c.label("Other"))
-                        .child(c.group(|g| others.iter().map(move |s| item(g, s.identifier(), calendar_name(*s)))))
-                },
-            )
-        };
         let systems_demo = div()
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
@@ -509,10 +489,15 @@ pub fn render() -> Render {
             .child(label("Locale"))
             .child(
                 select(locale_select, |cx| {
-                    [
-                        cx.value("Select a fruit").into_element(),
-                        cx.content(|c| LOCALES.map(|(name, tag, _)| item(c, tag, name)))
-                            .into_element(),
+                    vec![
+                        cx.value("Select a fruit"),
+                        cx.content(|c| {
+                            LOCALES
+                                .map(|(name, tag, _)| item(c.item(tag, name)))
+                                .into_iter()
+                                .collect()
+                        })
+                        .finish(),
                     ]
                 })
                 .width(pct(100.0)),
@@ -520,9 +505,29 @@ pub fn render() -> Render {
             .child(label("Calendar"))
             .child(
                 select(system_select, move |cx| {
-                    [
-                        cx.value("Select a calendar").into_element(),
-                        cx.content(move |c| [calendars(c)]).into_element(),
+                    vec![
+                        cx.value("Select a calendar"),
+                        cx.content_layout(move |_, rows| {
+                            rows.dynamic(
+                                move || locale_select.get().unwrap_or_default(),
+                                |c, rows, tag| {
+                                    let first = preferred(tag);
+                                    let others = CalendarSystem::ALL.into_iter().filter(|s| !first.contains(s));
+                                    rows.push(c.group("Preferred", |g, r| {
+                                        for s in &first {
+                                            r.push(item(g.item(s.identifier(), calendar_name(*s))));
+                                        }
+                                    }));
+                                    rows.push(c.separator());
+                                    rows.push(c.group("Other", |g, r| {
+                                        for s in others {
+                                            r.push(item(g.item(s.identifier(), calendar_name(s))));
+                                        }
+                                    }));
+                                },
+                            )
+                        })
+                        .finish(),
                     ]
                 })
                 .width(pct(100.0)),

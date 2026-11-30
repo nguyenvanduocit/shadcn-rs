@@ -1163,7 +1163,7 @@ pub fn group(d: Div, label: gui::NodeRef) -> Div {
 /// `d` as the label of its group: plain text, never focused nor chosen;
 /// `label` is the node its [`group`] is named by (`SelectLabel.vue:20-26`).
 #[must_use]
-pub fn group_label(d: Div, label: gui::NodeRef) -> Div {
+pub fn group_label<K>(d: gui::element::Node<K>, label: gui::NodeRef) -> gui::element::Node<K> {
     d.node_ref(label)
 }
 

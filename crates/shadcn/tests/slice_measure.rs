@@ -101,15 +101,13 @@ fn tab(i: usize) -> String {
 /// Tabs of `n` triggers, panels kept or not, selecting `value`.
 fn tabs_page(n: usize, keep: bool, value: Signal<String>) -> Element {
     tabs(value, move |cx| {
-        std::iter::once(
-            cx.list(|l| (0..n).map(move |i| l.trigger(tab(i)).child(tab(i))))
-                .into_element(),
-        )
-        .chain((0..n).map(move |i| {
-            cx.content(tab(i))
-                .child(div().child(text(format!("panel {i}"))))
-                .into_element()
-        }))
+        std::iter::once(cx.list(|l| (0..n).map(move |i| l.trigger(tab(i), tab(i))).collect()))
+            .chain((0..n).map(move |i| {
+                cx.content(tab(i))
+                    .child(div().child(text(format!("panel {i}"))))
+                    .finish()
+            }))
+            .collect()
     })
     .keep_mounted(keep)
     .into_element()
@@ -139,10 +137,14 @@ fn select_page(n: usize, open: Signal<bool>) -> Element {
     div()
         .child(
             select(gui::Bind::<Option<String>>::default(), move |cx| {
-                [
-                    cx.value("Pick").into_element(),
-                    cx.content(move |c| (0..n).map(move |i| c.item(format!("o{i}"), format!("Option {i}"))))
-                        .into_element(),
+                vec![
+                    cx.value("Pick"),
+                    cx.content(move |c| {
+                        (0..n)
+                            .map(move |i| c.item(format!("o{i}"), format!("Option {i}")).finish())
+                            .collect()
+                    })
+                    .finish(),
                 ]
             })
             .open(open)
@@ -178,19 +180,19 @@ fn options_mount(n: usize) -> Sample {
             div()
                 .child(
                     select(gui::Bind::<Option<String>>::default(), move |cx| {
-                        [
-                            cx.value("Pick").into_element(),
-                            cx.content(move |c| {
-                                [gui::component::show(
+                        vec![
+                            cx.value("Pick"),
+                            cx.content_layout(move |_, r| {
+                                r.show(
                                     move || shown.get(),
-                                    move || {
-                                        div().children(
-                                            (0..n).map(move |i| c.item(format!("o{i}"), format!("Option {i}"))),
-                                        )
+                                    move |c, r| {
+                                        for i in 0..n {
+                                            r.push(c.item(format!("o{i}"), format!("Option {i}")).finish());
+                                        }
                                     },
-                                )]
+                                );
                             })
-                            .into_element(),
+                            .finish(),
                         ]
                     })
                     .open(open)
