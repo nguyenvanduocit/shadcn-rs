@@ -194,7 +194,7 @@ pub trait WindowHandler {
     /// here in the input's order (ADR-0033). Return `true` when a frame
     /// must follow.
     fn mail(&mut self, at: crate::mailbox::Address) -> bool {
-        crate::mailbox::deliver_one(at, std::time::Duration::ZERO)
+        crate::mailbox::deliver_one(at, std::time::Duration::ZERO).got()
     }
     /// The last sender of the mailbox at `at` went: let go of it once all
     /// it was sent is delivered. No value is taken, so it is not input and
@@ -2108,6 +2108,15 @@ pub struct Offscreen {
 }
 
 impl Offscreen {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn field_writer_name(&self) -> Option<&str> {
+        self.threads
+            .field
+            .as_ref()
+            .and_then(|(session, _)| session.worker_name())
+    }
+
     /// Start `start`'s handler on a UI thread, drawn `size` physical pixels
     /// at `scale` by a render thread ticking every `interval`.
     ///

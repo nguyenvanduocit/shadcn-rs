@@ -14,6 +14,7 @@ crate::engine::engine_local! {
     /// The generator's state; `None` until the first draw or [`seed`]. A
     /// fork draws from a copy and the live sequence is as before it.
     [Fork] static STATE: Cell<Option<u64>> = const { Cell::new(None) };
+    [Fork] static REPLAY_STATE: Cell<(u64, Option<u64>)> = const { Cell::new((0, None)) };
 }
 
 /// The seed a sequence with none set starts at: made once for the process,
@@ -25,13 +26,17 @@ static ORIGIN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
 
 /// The seed a sequence with none set starts at ([`ORIGIN`]).
 pub(crate) fn origin() -> u64 {
-    *ORIGIN.get_or_init(fresh)
+    crate::field::replay::origins().map_or_else(|| *ORIGIN.get_or_init(fresh), |origin| origin.seed)
 }
 
 /// Start the sequence of this thread's engine at `seed`: the same seed
 /// gives the same draws, in every build.
 pub fn seed(seed: u64) {
-    STATE.with(|s| s.set(Some(seed)));
+    if let Some(origin) = crate::field::replay::origins() {
+        REPLAY_STATE.with(|s| s.set((origin.id, Some(seed))));
+    } else {
+        STATE.with(|s| s.set(Some(seed)));
+    }
 }
 
 /// A seed no run shares: the process's hasher keys, which the standard
@@ -46,14 +51,29 @@ fn fresh() -> u64 {
 /// The next 64 random bits.
 #[must_use]
 pub fn next_u64() -> u64 {
-    STATE.with(|s| {
-        let state = s.get().unwrap_or_else(origin).wrapping_add(0x9e37_79b9_7f4a_7c15);
-        s.set(Some(state));
-        let mut z = state;
-        z = (z ^ z.wrapping_shr(30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ z.wrapping_shr(27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ z.wrapping_shr(31)
-    })
+    const STEP: u64 = 0x9e37_79b9_7f4a_7c15;
+    let state = if let Some(origin) = crate::field::replay::origins() {
+        REPLAY_STATE.with(|slot| {
+            let (id, previous) = slot.get();
+            let start = previous.filter(|_| id == origin.id).unwrap_or(origin.seed);
+            let next = start.wrapping_add(STEP);
+            slot.set((origin.id, Some(next)));
+            next
+        })
+    } else {
+        STATE.with(|slot| {
+            let next = slot
+                .get()
+                .unwrap_or_else(|| *ORIGIN.get_or_init(fresh))
+                .wrapping_add(STEP);
+            slot.set(Some(next));
+            next
+        })
+    };
+    let mut z = state;
+    z = (z ^ z.wrapping_shr(30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ z.wrapping_shr(27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ z.wrapping_shr(31)
 }
 
 /// A number in `0..n`, each equally likely (Lemire's multiply-shift, its

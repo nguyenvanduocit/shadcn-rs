@@ -25,8 +25,7 @@ pub mod input_log;
 mod latch;
 pub(crate) mod motion;
 mod outbox;
-#[cfg(test)]
-mod replay;
+pub(crate) mod replay;
 mod scroll;
 pub(crate) mod thread;
 
@@ -2149,9 +2148,7 @@ pub struct Headless {
     /// Hold each commit until told to apply or drop it, as a render thread
     /// takes one in later than the UI sends it (a recorded log's replay,
     /// which says where it did), and the commit held.
-    #[cfg(test)]
     pub(crate) hold: bool,
-    #[cfg(test)]
     pub(crate) held: Option<(Box<Commit>, Option<Scene>)>,
 }
 
@@ -2163,7 +2160,6 @@ impl Headless {
     }
 
     /// The commit held ([`Self::hold`]) applied now: whether one was.
-    #[cfg(test)]
     pub(crate) fn release(&mut self) -> bool {
         let Some((mut commit, overlay)) = self.held.take() else {
             return false;
@@ -2181,7 +2177,6 @@ impl Headless {
     /// takes one in and draws it at its next tick: a replay whose log has
     /// each frame drawn draws there ([`replay`]'s `obs drawn`), so its
     /// frames are the live run's, numbered and timed alike.
-    #[cfg(test)]
     pub(crate) fn release_undrawn(&mut self) -> bool {
         let Some((mut commit, overlay)) = self.held.take() else {
             return false;
@@ -2206,9 +2201,7 @@ impl Headless {
             spare: None,
             #[cfg(test)]
             abort_next: false,
-            #[cfg(test)]
             hold: false,
-            #[cfg(test)]
             held: None,
         }
     }
@@ -2239,6 +2232,8 @@ impl Headless {
 
     /// Draw a compositor-only frame at `at`.
     pub fn draw(&mut self, at: impl crate::clock::Moment) {
+        use crate::field::replay::{WatchPhase, phase};
+        let previous = phase(WatchPhase::Engine);
         let c = &mut self.compositor;
         c.tick(at);
         c.compose(at);
@@ -2256,6 +2251,7 @@ impl Headless {
         self.gpu.end_frame();
         // Headless, every frame drawn is shown: nothing fails to present.
         c.did_present();
+        phase(previous);
     }
 
     /// Whether canvas raster is under way: compositor frames would show more.
@@ -2298,7 +2294,6 @@ impl Headless {
 
 impl Compose for Headless {
     fn commit(&mut self, mut commit: Box<Commit>, overlay: Option<Scene>) {
-        #[cfg(test)]
         if self.hold {
             self.held = Some((commit, overlay));
             return;

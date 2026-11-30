@@ -635,8 +635,28 @@ pub(crate) fn deliver() -> bool {
 /// sent it yet), as one delivery; whether one came. The window delivers
 /// so, where its one queue hands the wake on in order with the input, and
 /// a replay where the log took it (ADR-0033).
-pub(crate) fn deliver_one(at: Address, wait: std::time::Duration) -> bool {
-    run(Some((at, wait)))
+pub(crate) fn deliver_one(at: Address, wait: std::time::Duration) -> Delivery {
+    if run(Some((at, wait))) {
+        Delivery::Arrived
+    } else if BOXES.with(|boxes| boxes.borrow().of_address.contains_key(&at)) {
+        Delivery::Pending
+    } else {
+        Delivery::Closed
+    }
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(crate) enum Delivery {
+    Arrived,
+    Pending,
+    #[default]
+    Closed,
+}
+
+impl Delivery {
+    pub(crate) fn got(self) -> bool {
+        self == Self::Arrived
+    }
 }
 
 /// The last sender of the mailbox at `at` went ([`Rung::Ended`]): let it
@@ -873,9 +893,9 @@ mod tests {
         assert_eq!(boxes(), held + 1, "the one with nothing sent let go of");
         assert!(!let_go(busy));
         assert_eq!(boxes(), held + 1, "two values left to deliver");
-        assert!(deliver_one(busy, std::time::Duration::ZERO));
+        assert!(deliver_one(busy, std::time::Duration::ZERO).got());
         assert_eq!(boxes(), held + 1);
-        assert!(deliver_one(busy, std::time::Duration::ZERO));
+        assert!(deliver_one(busy, std::time::Duration::ZERO).got());
         assert_eq!(boxes(), held, "let go of as its last value was delivered");
         assert_eq!(*got.borrow(), [1, 2]);
     }
@@ -929,15 +949,15 @@ mod tests {
             [a.bell.at, a.bell.at, b.bell.at],
             "what came before the wake rung once it is set"
         );
-        assert!(deliver_one(b.bell.at, std::time::Duration::ZERO));
-        assert!(deliver_one(a.bell.at, std::time::Duration::ZERO));
+        assert!(deliver_one(b.bell.at, std::time::Duration::ZERO).got());
+        assert!(deliver_one(a.bell.at, std::time::Duration::ZERO).got());
         assert_eq!(
             *got.borrow(),
             [("b", 3), ("a", 1)],
             "one value, the addressed mailbox's"
         );
-        assert!(deliver_one(a.bell.at, std::time::Duration::ZERO));
-        assert!(!deliver_one(a.bell.at, std::time::Duration::ZERO), "nothing left");
+        assert!(deliver_one(a.bell.at, std::time::Duration::ZERO).got());
+        assert!(!deliver_one(a.bell.at, std::time::Duration::ZERO).got(), "nothing left");
         assert_eq!(*got.borrow(), [("b", 3), ("a", 1), ("a", 2)]);
     }
 

@@ -593,7 +593,11 @@ fn scene_ids(scene: &crate::scene::Scene) -> (Vec<u64>, Vec<(u32, u16)>) {
 /// it) in an engine of its own, checking where `probes` say, and give
 /// back what each step showed and the checks' reports.
 #[expect(clippy::too_many_lines, reason = "one page, its inputs and what each step shows")]
-fn differential(inputs: &[Input], probes: &[Probe]) -> (Vec<String>, Vec<String>) {
+fn differential(
+    inputs: &[Input],
+    probes: &[Probe],
+    prefix: Option<&crate::compositor::input_log::InputLog>,
+) -> (Vec<String>, Vec<String>) {
     use crate::app::Scenario;
     use crate::element::{IntoElement, div, text};
     use crate::list::{ListState, View, Views, virtual_list};
@@ -806,6 +810,12 @@ fn differential(inputs: &[Input], probes: &[Probe]) -> (Vec<String>, Vec<String>
     let mut s = Scenario::measuring(ui, 300, 400, 1.0).expect("a scenario");
     s.check_cold(false);
     s.settle().expect("settled");
+    if let Some(prefix) = prefix {
+        s.resize(prefix.header.size.0, prefix.header.size.1)
+            .expect("corpus size");
+        crate::compositor::replay::replay_observed(&mut s, prefix);
+        s.mail_as_arrived();
+    }
     let mut seen = Vec::new();
     let mut reports = Vec::new();
     for (input, probe) in inputs.iter().zip(probes) {
@@ -1024,7 +1034,19 @@ fn differential(inputs: &[Input], probes: &[Probe]) -> (Vec<String>, Vec<String>
 /// coverage floor: skipping every hard sample fails).
 #[test]
 fn checks_at_generated_boundaries_change_no_live_step() {
-    run_seeded(6, &[], |seed| {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus");
+    let mut corpus = Vec::new();
+    for area in ["dispatch", "list-window"] {
+        let dir = root.join(area);
+        let mut paths: Vec<_> = std::fs::read_dir(dir)
+            .expect("corpus directory")
+            .map(|entry| entry.expect("corpus entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "log"))
+            .collect();
+        paths.sort();
+        corpus.extend(paths);
+    }
+    let check = |seed: u64, prefix: Option<crate::compositor::input_log::InputLog>| {
         let mut rng = Rng::new(seed);
         let mut inputs = Vec::new();
         let mut probes = Vec::new();
@@ -1076,7 +1098,7 @@ fn checks_at_generated_boundaries_change_no_live_step() {
         } else if seed % 5 == 3 {
             probes[1] = Probe::CloseRootChecked;
             inputs[2] = Input::CloseWindow;
-        } else if seed % 2 == 0 {
+        } else if seed.is_multiple_of(2) {
             probes[2] = Probe::DropWindow;
         } else {
             inputs[2] = Input::CloseWindow;
@@ -1106,11 +1128,12 @@ fn checks_at_generated_boundaries_change_no_live_step() {
                 _ => Probe::None,
             })
             .collect();
-        let never = std::thread::spawn(move || differential(&i, &plain))
+        let control_prefix = prefix.clone();
+        let never = std::thread::spawn(move || differential(&i, &plain, control_prefix.as_ref()))
             .join()
             .expect("the plain engine ran");
         let (i, p) = (inputs.clone(), probes.clone());
-        let checked = std::thread::spawn(move || differential(&i, &p))
+        let checked = std::thread::spawn(move || differential(&i, &p, prefix.as_ref()))
             .join()
             .expect("the checking engine ran");
         for (step, (got, want)) in checked.0.iter().zip(&never.0).enumerate() {
@@ -1158,7 +1181,14 @@ fn checks_at_generated_boundaries_change_no_live_step() {
             assert!(fits, "seed {seed}: {probe:?} reported {r}: {:?}", checked.1);
         }
         assert!(stood * 2 >= plain, "seed {seed}: the coverage floor: {:?}", checked.1);
-    });
+    };
+    run_seeded(6, &[], |seed| check(seed, None));
+    for (seed, path) in corpus.into_iter().enumerate() {
+        eprintln!("field corpus {}", path.display());
+        let text = std::fs::read_to_string(path).expect("field corpus input");
+        let prefix = crate::compositor::input_log::InputLog::parse(&text).expect("field corpus log");
+        check(u64::try_from(seed).expect("corpus seed"), Some(prefix));
+    }
 }
 
 /// S10: a check cancelled midway (as the release sampler cancels one when

@@ -1,0 +1,1246 @@
+//! Playback of the inputs to the live UI, with a fresh engine per run.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::io::{self, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::app::{RunOptions, Scenario};
+use crate::compositor::input_log::{Event, InputLog, Told};
+
+/// The first incident reproduced or the first observation that differed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Replayed {
+    Reproduced { signature: u64, line: usize },
+    Diverged { frame: u64, line: usize, why: String },
+    Hung { frame: u64, line: usize, at: Stuck },
+    Starved { frame: u64, line: usize, waited: Duration },
+    Clean,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stuck {
+    Setup,
+    Turn,
+    Mail { site: u64, nth: u64 },
+}
+
+impl std::fmt::Display for Stuck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Setup => f.write_str("setup"),
+            Self::Turn => f.write_str("turn"),
+            Self::Mail { site, nth } => write!(f, "mail {site:x} {nth}"),
+        }
+    }
+}
+
+pub(crate) const POLL: Duration = Duration::from_millis(100);
+const BACKSTOP: Duration = Duration::from_secs(120);
+
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct Watch {
+    pub window: Duration,
+    pub backstop: Duration,
+}
+
+impl Watch {
+    fn for_log(log: &InputLog) -> Self {
+        let longest = log
+            .field
+            .iter()
+            .flat_map(|facts| &facts.diagnostics)
+            .filter_map(|line| {
+                let mut words = line.split_whitespace();
+                words.next()?;
+                if words.next()? != "incident" || !timing_incident(words.next()?) {
+                    return None;
+                }
+                let duration = words.skip_while(|word| *word != "duration-ns").nth(1)?;
+                // The recorder writes durations as nanoseconds, independently
+                // of their position on the display clock.
+                let ns = duration.parse::<u128>().ok()?;
+                let secs = u64::try_from(ns / 1_000_000_000).ok()?;
+                let fraction = u32::try_from(ns % 1_000_000_000).ok()?;
+                Some(Duration::new(secs, fraction))
+            })
+            .max()
+            .unwrap_or_default();
+        Self {
+            window: Duration::from_secs(10).saturating_add(longest.saturating_mul(4)),
+            backstop: BACKSTOP,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum WatchPhase {
+    #[default]
+    Engine,
+    Setup,
+    Line,
+    Mail {
+        site: u64,
+        nth: u64,
+    },
+}
+
+impl WatchPhase {
+    fn slot(self) -> usize {
+        match self {
+            Self::Engine => 0,
+            Self::Setup => 1,
+            Self::Line => 2,
+            Self::Mail { .. } => 3,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Progress {
+    steps: u64,
+    frame: u64,
+    line: usize,
+    phase: WatchPhase,
+}
+static REPLAYING: AtomicBool = AtomicBool::new(false);
+static ORIGINS: Mutex<Option<Arc<Origins>>> = Mutex::new(None);
+static SERIAL: Mutex<()> = Mutex::new(());
+static SESSION: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) struct Origins {
+    pub(crate) id: u64,
+    pub(crate) seed: u64,
+    pub(crate) epoch: SystemTime,
+    now: AtomicU64,
+    progress: Mutex<Progress>,
+    cancelled: AtomicBool,
+}
+
+pub(crate) fn origins() -> Option<Arc<Origins>> {
+    if !REPLAYING.load(Ordering::Acquire) {
+        return None;
+    }
+    ORIGINS.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+impl Origins {
+    pub(crate) fn is_ui(&self) -> bool {
+        PUBLISHER
+            .try_initialized(|slot| slot.borrow().as_ref().is_some_and(|owner| owner.id == self.id))
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn time(&self) -> Duration {
+        Duration::from_nanos(self.now.load(Ordering::Acquire))
+    }
+}
+
+crate::engine::engine_local! {
+    [Shared("only the replay UI publishes its scripted input clock")]
+    static PUBLISHER: RefCell<Option<Arc<Origins>>> = RefCell::new(None);
+}
+
+pub(crate) fn publish_time(time: Duration) {
+    if REPLAYING.load(Ordering::Acquire) && crate::engine::field_world_is_live() {
+        PUBLISHER.try_initialized(|slot| {
+            if let Some(origin) = slot.borrow().as_ref() {
+                origin.now.store(crate::clock::Moment::nanos(time), Ordering::Release);
+            }
+        });
+    }
+}
+
+struct OriginGuard;
+
+impl Drop for OriginGuard {
+    fn drop(&mut self) {
+        REPLAYING.store(false, Ordering::Release);
+        *ORIGINS.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
+fn published<R>(read: impl FnOnce(&Origins) -> R) -> Option<R> {
+    PUBLISHER
+        .try_initialized(|slot| slot.borrow().as_deref().map(read))
+        .flatten()
+}
+
+pub(crate) fn cancelled() -> bool {
+    published(|origin| origin.cancelled.load(Ordering::Acquire)).unwrap_or(false)
+}
+
+/// Phase changes apply only to a replay UI that has a publisher.
+pub(crate) fn phase(next: WatchPhase) -> WatchPhase {
+    published(|origin| {
+        let mut progress = origin.progress.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut progress.phase, next)
+    })
+    .unwrap_or_default()
+}
+
+fn begin_line(line: usize, phase: WatchPhase) {
+    published(|origin| {
+        let mut progress = origin.progress.lock().unwrap_or_else(PoisonError::into_inner);
+        progress.line = line;
+        progress.phase = phase;
+        progress.steps = progress.steps.saturating_add(1);
+    });
+}
+
+#[derive(Default)]
+struct Trace {
+    frame: u64,
+    digest: Option<(u64, u64)>,
+    incidents: VecDeque<(u64, u64, usize)>,
+    action: usize,
+    paste: VecDeque<Option<String>>,
+    reads: usize,
+    timings: Vec<Duration>,
+    #[cfg(test)]
+    digests: Vec<(u64, u64)>,
+    work: Work,
+}
+
+crate::engine::engine_local! {
+    [Shared("replay trace belongs to its live UI thread; cold work cannot consume input")]
+    static TRACE: RefCell<Option<Trace>> = RefCell::new(None);
+}
+
+#[derive(Default)]
+struct Work {
+    events: u64,
+    allocations: Option<u64>,
+}
+
+pub(super) fn frame(number: u64, digest: u64, took: Duration) {
+    TRACE.with_borrow_mut(|trace| {
+        if let Some(trace) = trace {
+            trace.digest = Some((number, digest));
+            #[cfg(test)]
+            trace.digests.push((number, digest));
+            trace.timings.push(took);
+        }
+    });
+}
+
+pub(super) fn incident(incident: &super::Incident) {
+    TRACE.with_borrow_mut(|trace| {
+        if let Some(trace) = trace
+            && !timing_incident(incident.kind)
+        {
+            trace
+                .incidents
+                .push_back((incident.frame, incident.signature(), trace.action));
+        }
+    });
+}
+
+pub(crate) fn active() -> bool {
+    TRACE.try_initialized(|trace| trace.borrow().is_some()).unwrap_or(false)
+}
+
+pub(crate) fn read_paste() -> Option<Option<String>> {
+    TRACE
+        .try_initialized(|slot| {
+            let mut trace = slot.try_borrow_mut().ok()?;
+            let trace = trace.as_mut()?;
+            if !crate::engine::field_world_is_live() {
+                return Some(None);
+            }
+            trace.reads = trace.reads.saturating_add(1);
+            Some(trace.paste.pop_front().flatten())
+        })
+        .flatten()
+}
+
+fn timing_incident(kind: &str) -> bool {
+    matches!(kind, "hang" | "slow-input" | "frame-budget")
+}
+
+#[derive(Clone, Copy)]
+struct Expected {
+    at: f64,
+    line: usize,
+    frame: u64,
+    signature: u64,
+    external: Option<&'static str>,
+    position: usize,
+    last_action: usize,
+}
+
+/// Diagnostic lines are separate from the router's input stream. Index
+/// both into the original text so a mismatch points at the source line.
+pub(crate) struct Driver {
+    records: Vec<usize>,
+    expected: Option<Expected>,
+    line: usize,
+    digest_frame: Option<u64>,
+    paste: usize,
+    timed: bool,
+    result: Option<Replayed>,
+    redacted: bool,
+}
+
+impl Driver {
+    fn new(text: &str, log: &InputLog) -> Self {
+        let mut records = Vec::new();
+        let mut expected = None;
+        let mut last_action = 0;
+        for (index, line) in text.lines().enumerate() {
+            let number = index.saturating_add(1);
+            let Some((stamp, rest)) = line.trim().split_once(' ') else {
+                continue;
+            };
+            let Ok(at) = stamp.parse::<f64>() else { continue };
+            if let Some(incident) = rest.strip_prefix("incident ") {
+                if let Ok((kind, signature, frame)) = crate::compositor::input_log::incident_fields(incident)
+                    && !timing_incident(kind)
+                {
+                    let external = match kind {
+                        "abort" => Some("process termination"),
+                        "render-failed" => Some("renderer failure"),
+                        _ => None,
+                    };
+                    expected.get_or_insert(Expected {
+                        at: at / 1000.0,
+                        line: number,
+                        frame,
+                        signature,
+                        external,
+                        position: records.len(),
+                        last_action,
+                    });
+                }
+            } else if !rest.starts_with("incident-count ") && !rest.starts_with("report ") {
+                let mut words = rest.split_whitespace();
+                match words.next() {
+                    Some("obs") if !matches!(words.next(), Some("grant" | "mail")) => {}
+                    Some("paste") => {}
+                    _ => last_action = number,
+                }
+                records.push(number);
+            }
+        }
+        Self {
+            records,
+            expected,
+            line: 0,
+            digest_frame: None,
+            paste: 0,
+            timed: !log.observed.is_empty(),
+            result: None,
+            redacted: log
+                .field
+                .as_ref()
+                .is_some_and(|f| f.header.iter().any(|h| h == "content redacted")),
+        }
+    }
+
+    /// Test a timed incident at its own cut, before dispatching more input.
+    pub(crate) fn before(&mut self, index: usize, advance: impl FnOnce(f64)) -> bool {
+        if cancelled() {
+            return true;
+        }
+        if self.timed
+            && let Some(expected) = self.expected
+            && expected.position == index
+        {
+            self.line = expected.line;
+            begin_line(self.line, WatchPhase::Line);
+            advance(expected.at);
+            phase(WatchPhase::Engine);
+            self.result = Some(TRACE.with(|slot| {
+                let trace = slot.borrow();
+                self.incident_result(trace.as_ref().and_then(|t| t.incidents.front().copied()), expected)
+            }));
+            return true;
+        }
+        let next = self.records.get(index).copied();
+        self.line = next.unwrap_or(self.line);
+        begin_line(
+            self.line,
+            if next.is_some() {
+                WatchPhase::Line
+            } else {
+                WatchPhase::Engine
+            },
+        );
+        false
+    }
+
+    pub(crate) fn eof(&self) -> usize {
+        self.records.len()
+    }
+
+    pub(crate) fn incident_time(&self) -> Option<f64> {
+        self.expected.map(|event| event.at).filter(|at| at.is_finite())
+    }
+
+    pub(crate) fn action(&self) {
+        TRACE.with_borrow_mut(|trace| {
+            if let Some(trace) = trace {
+                trace.action = self.line;
+            }
+        });
+    }
+
+    pub(crate) fn input(&self) {
+        TRACE.with_borrow_mut(|trace| {
+            if let Some(trace) = trace {
+                trace.work.events = trace.work.events.saturating_add(1);
+            }
+        });
+    }
+
+    pub(crate) fn paste(&mut self) -> Result<(), String> {
+        self.paste = self.paste.saturating_add(1);
+        if TRACE.with(|t| t.borrow().as_ref().is_some_and(|t| t.reads >= self.paste)) {
+            Ok(())
+        } else {
+            Err("recorded clipboard read did not occur".to_owned())
+        }
+    }
+
+    pub(crate) fn digest(&mut self, number: u64, expected: u64) -> Result<(), String> {
+        let actual = TRACE.with_borrow_mut(|trace| trace.as_mut().and_then(|t| t.digest.take()));
+        self.compare_digest(number, expected, actual)
+    }
+
+    fn compare_digest(&mut self, number: u64, expected: u64, actual: Option<(u64, u64)>) -> Result<(), String> {
+        self.digest_frame = Some(number);
+        let comparison = match actual {
+            Some((frame, digest)) if frame == number && digest == expected => Ok(()),
+            Some((frame, digest)) => {
+                let content = if self.redacted { " (content redacted)" } else { "" };
+                Err(format!(
+                    "expected frame {number} digest {expected:016x}, got frame {frame} digest {digest:016x}{content}"
+                ))
+            }
+            None => Err(format!("frame {number} has no replay digest")),
+        };
+        if comparison.is_ok() {
+            self.digest_frame = None;
+        }
+        comparison
+    }
+
+    fn diverged(&self, trace: &Trace, why: String) -> Replayed {
+        Replayed::Diverged {
+            frame: self.digest_frame.unwrap_or(trace.frame),
+            line: self.line,
+            why,
+        }
+    }
+
+    fn finish_unwound(mut self, text: &str, trace: &Trace) -> Replayed {
+        if self.timed
+            && let Some(expected) = self.expected
+            && (self.line < expected.last_action || self.line > expected.line)
+        {
+            return self.diverged(trace, "incident occurred at a different input position".to_owned());
+        }
+        // A panic in accessibility can arrive after the frame was staged.
+        // The live arbiter writes that digest before the incident, even
+        // though replay never reached the next observation in the driver.
+        if let Some(expected) = self.expected.filter(|e| e.line > self.line) {
+            let first = self.line;
+            let preceding = text
+                .lines()
+                .enumerate()
+                .skip(first)
+                .take(expected.line.saturating_sub(first).saturating_sub(1));
+            for (i, line) in preceding {
+                let mut words = line.split_whitespace();
+                words.next();
+                if words.next() == Some("obs")
+                    && words.next() == Some("frame")
+                    && let (Some(number), Some(digest)) = (
+                        words.next().and_then(|v| v.parse().ok()),
+                        words.next().and_then(|v| u64::from_str_radix(v, 16).ok()),
+                    )
+                {
+                    self.line = i.saturating_add(1);
+                    if let Err(why) = self.compare_digest(number, digest, trace.digest) {
+                        return self.diverged(trace, why);
+                    }
+                    break;
+                }
+            }
+        }
+        self.finish(trace)
+    }
+
+    fn incident_result(&self, actual: Option<(u64, u64, usize)>, expected: Expected) -> Replayed {
+        if actual.is_some_and(|(frame, sig, action)| {
+            sig == expected.signature && (!self.timed || (frame == expected.frame && action == expected.last_action))
+        }) {
+            return Replayed::Reproduced {
+                signature: expected.signature,
+                line: expected.line,
+            };
+        }
+        let why = match actual {
+            Some((frame, sig, action)) => format!(
+                "expected incident {:016x} at frame {}, got {sig:016x} at frame {frame}, after line {action}",
+                expected.signature, expected.frame
+            ),
+            None if expected.external.is_some() => format!(
+                "{} is unavailable in headless replay",
+                expected.external.unwrap_or_default()
+            ),
+            None => format!(
+                "expected incident {:016x} was absent at its recorded position",
+                expected.signature
+            ),
+        };
+        Replayed::Diverged {
+            frame: expected.frame,
+            line: expected.line,
+            why,
+        }
+    }
+
+    fn finish(&self, trace: &Trace) -> Replayed {
+        if let Some(result) = &self.result {
+            return result.clone();
+        }
+        let actual = trace.incidents.front().copied();
+        match (self.expected, actual) {
+            (Some(e), Some(_)) => self.incident_result(actual, e),
+            (None, Some((frame, sig, _))) => Replayed::Diverged {
+                frame,
+                line: self.line,
+                why: format!("unexpected incident {sig:016x}"),
+            },
+            (Some(e), None) if self.timed || e.external.is_some() => self.incident_result(actual, e),
+            (_, None) if trace.reads > self.paste => self.diverged(trace, "unrecorded clipboard read".to_owned()),
+            (_, None) => Replayed::Clean,
+        }
+    }
+}
+
+pub(super) fn start_frame(number: u64) {
+    published(|origin| {
+        let mut progress = origin.progress.lock().unwrap_or_else(PoisonError::into_inner);
+        progress.frame = number;
+        progress.steps = progress.steps.saturating_add(1);
+    });
+    TRACE.with_borrow_mut(|t| {
+        if let Some(t) = t {
+            t.frame = number;
+        }
+    });
+}
+
+fn invalid(why: impl Into<String>) -> Replayed {
+    Replayed::Diverged {
+        frame: 0,
+        line: 0,
+        why: why.into(),
+    }
+}
+
+/// Replay a field log in a new headless engine using the app's setup.
+///
+/// Setup runs on a fresh UI thread, as it does in [crate::run].
+pub fn replay<C: Fn() -> crate::Element + 'static>(log: &str, setup: impl FnOnce() -> C + Send + 'static) -> Replayed {
+    execute(log, setup, RunOptions::default(), None, || {}).outcome
+}
+
+/// Exercise the watchdog with test limits and an engine-start fault.
+#[doc(hidden)]
+pub fn replay_with_watch<C: Fn() -> crate::Element + 'static>(
+    log: &str,
+    watch: Watch,
+    engine_start: impl FnOnce() + Send + 'static,
+    setup: impl FnOnce() -> C + Send + 'static,
+) -> (Replayed, [Duration; 4]) {
+    let result = execute(log, setup, RunOptions::default(), Some(watch), engine_start);
+    (result.outcome, result.stalls)
+}
+
+fn execute<C: Fn() -> crate::Element + 'static>(
+    text: &str,
+    setup: impl FnOnce() -> C + Send + 'static,
+    options: RunOptions,
+    watch: Option<Watch>,
+    engine_start: impl FnOnce() + Send + 'static,
+) -> Playback {
+    if active() {
+        return Playback::with_outcome(invalid("cannot start a replay from its UI thread"));
+    }
+    let (log, origins) = match origins_from(text) {
+        Ok(parsed) => parsed,
+        Err(why) => return Playback::with_outcome(invalid(why)),
+    };
+    let watch = watch.unwrap_or_else(|| Watch::for_log(&log));
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    *ORIGINS.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&origins));
+    REPLAYING.store(true, Ordering::Release);
+    let _guard = OriginGuard;
+    let text = text.to_owned();
+    let ui_origin = Arc::clone(&origins);
+    let (send, recv) = mpsc::sync_channel(1);
+    let spawned = std::thread::Builder::new()
+        .name("gui replay".to_owned())
+        .stack_size(crate::layout::STACK)
+        .spawn(move || {
+            let epoch = ui_origin.epoch;
+            crate::clock::script_fresh(Duration::ZERO);
+            crate::clock::set_wall_epoch(epoch);
+            PUBLISHER.with_borrow_mut(|slot| *slot = Some(ui_origin));
+            engine_start();
+            if cancelled() {
+                return;
+            }
+            send.send(session(&text, log, setup, options)).ok();
+        });
+    if let Err(err) = spawned {
+        return Playback::with_outcome(invalid(err.to_string()));
+    }
+    watch_result(&recv, &origins, watch)
+}
+
+fn watch_result(recv: &mpsc::Receiver<Playback>, origin: &Origins, watch: Watch) -> Playback {
+    let mut previous = Progress::default();
+    let mut tick = Instant::now();
+    let mut stall = Duration::ZERO;
+    let mut stalls = [Duration::ZERO; 4];
+    loop {
+        match recv.recv_timeout(POLL) {
+            Ok(mut playback) => {
+                playback.stalls = stalls;
+                return playback;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Playback::with_outcome(invalid("replay UI failed"));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        let now = Instant::now();
+        let current = *origin.progress.lock().unwrap_or_else(PoisonError::into_inner);
+        stall = if current == previous {
+            stall.saturating_add(now.saturating_duration_since(tick).min(POLL.saturating_mul(2)))
+        } else {
+            Duration::ZERO
+        };
+        tick = now;
+        previous = current;
+        if let Some(maximum) = stalls.get_mut(current.phase.slot()) {
+            *maximum = (*maximum).max(stall);
+        }
+        let Progress { frame, line, phase, .. } = current;
+        let at = match phase {
+            WatchPhase::Engine if stall >= watch.backstop => {
+                origin.cancelled.store(true, Ordering::Release);
+                let mut result = Playback::with_outcome(Replayed::Starved {
+                    frame,
+                    line,
+                    waited: stall,
+                });
+                result.stalls = stalls;
+                return result;
+            }
+            WatchPhase::Engine => continue,
+            WatchPhase::Setup => Stuck::Setup,
+            WatchPhase::Line => Stuck::Turn,
+            WatchPhase::Mail { site, nth } => Stuck::Mail { site, nth },
+        };
+        if stall >= watch.window {
+            origin.cancelled.store(true, Ordering::Release);
+            let frame = if at == Stuck::Setup { 0 } else { frame };
+            let mut result = Playback::with_outcome(Replayed::Hung { frame, line, at });
+            result.stalls = stalls;
+            return result;
+        }
+    }
+}
+
+fn origins_from(text: &str) -> Result<(InputLog, Arc<Origins>), String> {
+    let log = InputLog::parse(text)?;
+    let mut seed = 0x9e37_79b9_7f4a_7c15;
+    let mut epoch = crate::clock::script_epoch();
+    if let Some(facts) = &log.field {
+        for line in &facts.header {
+            if let Some(value) = line.strip_prefix("seed ") {
+                seed = value.parse().map_err(|_| "invalid seed")?;
+            }
+            if let Some(wall) = line.strip_prefix("wall ") {
+                let nanos = wall.parse::<u128>().map_err(|_| "invalid wall epoch")?;
+                let secs = u64::try_from(nanos / 1_000_000_000).map_err(|_| "wall epoch out of range")?;
+                let sub = u32::try_from(nanos % 1_000_000_000).map_err(|_| "wall epoch out of range")?;
+                epoch = UNIX_EPOCH
+                    .checked_add(Duration::new(secs, sub))
+                    .ok_or("wall epoch out of range")?;
+            }
+        }
+    }
+    Ok((
+        log,
+        Arc::new(Origins {
+            id: SESSION.fetch_add(1, Ordering::Relaxed),
+            seed,
+            epoch,
+            now: AtomicU64::new(0),
+            progress: Mutex::new(Progress::default()),
+            cancelled: AtomicBool::new(false),
+        }),
+    ))
+}
+
+fn prepare(log: &InputLog) -> Result<(Trace, bool), String> {
+    if !log.header.scale.is_finite() || log.header.scale <= 0.0 {
+        return Err("invalid window scale".to_owned());
+    }
+    let mut env_differs = false;
+    if let Some(facts) = &log.field {
+        if facts.lossy || facts.truncated {
+            return Err(if facts.lossy {
+                "lossy report"
+            } else {
+                "truncated report"
+            }
+            .to_owned());
+        }
+        for line in &facts.header {
+            if let Some(env) = line.strip_prefix("env ")
+                && u64::from_str_radix(env, 16).ok() != Some(super::environment())
+            {
+                env_differs = true;
+            }
+        }
+    }
+    let mut trace = Trace::default();
+    let mut clipboard_bytes = 0_usize;
+    for event in &log.events {
+        if let Event::Told(Told::Paste { len, text }) = &event.event {
+            clipboard_bytes = clipboard_bytes.saturating_add(len.unwrap_or(0));
+            if clipboard_bytes > super::CAP {
+                return Err("clipboard length exceeds the field log cap".to_owned());
+            }
+            trace
+                .paste
+                .push_back(text.clone().or_else(|| len.map(|len| "x".repeat(len))));
+        }
+    }
+    Ok((trace, env_differs))
+}
+
+fn session<C: Fn() -> crate::Element + 'static>(
+    text: &str,
+    log: InputLog,
+    setup: impl FnOnce() -> C,
+    options: RunOptions,
+) -> Playback {
+    let (trace, env_differs) = match prepare(&log) {
+        Ok(prepared) => prepared,
+        Err(why) => return Playback::with_outcome(invalid(why)),
+    };
+    let mut driver = Driver::new(text, &log);
+    TRACE.with_borrow_mut(|t| *t = Some(trace));
+    super::enter(None);
+    // A live app terminates the UI thread after the turn has reported
+    // its first panic. Stop at the same boundary and keep the report.
+    let outcome = crate::engine::attempt(|| {
+        let mut scenario =
+            Scenario::field_replay(setup, options, log.header.size, log.header.scale).map_err(|e| e.to_string())?;
+        let (played, heap) =
+            crate::heap::measure(|| crate::compositor::replay::play(&mut scenario, &log, Some(&mut driver)));
+        TRACE.with_borrow_mut(|t| {
+            if let Some(t) = t {
+                t.work.allocations = heap.map(|heap| heap.allocations);
+            }
+        });
+        played
+    });
+    let trace = TRACE.with_borrow_mut(Option::take).unwrap_or_default();
+    phase(WatchPhase::Engine);
+    let mut result = match outcome {
+        Ok(Ok(_)) => driver.finish(&trace),
+        Ok(Err(why)) => driver.diverged(&trace, why),
+        Err(failure) => {
+            failure.dismiss();
+            if trace.incidents.is_empty() {
+                invalid("replay failed outside a UI turn")
+            } else {
+                driver.finish_unwound(text, &trace)
+            }
+        }
+    };
+    if env_differs && let Replayed::Diverged { why, .. } = &mut result {
+        why.push_str("; env differs: fonts or locale");
+    }
+    Playback {
+        outcome: result,
+        stalls: [Duration::ZERO; 4],
+        timings: trace.timings,
+        #[cfg(test)]
+        digests: trace.digests,
+        work: trace.work,
+    }
+}
+
+fn is_schedule(line: &str) -> bool {
+    line.trim()
+        .split_once(' ')
+        .is_some_and(|(stamp, body)| stamp.parse::<f64>().is_ok() && body.starts_with("obs "))
+}
+
+fn is_event(line: &str) -> bool {
+    line.trim().split_once(' ').is_some_and(|(stamp, body)| {
+        stamp.parse::<f64>().is_ok()
+            && !["obs ", "incident ", "incident-count ", "report "]
+                .iter()
+                .any(|prefix| body.starts_with(prefix))
+    })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Trial {
+    Reproduced,
+    Other,
+    Unresolved(String),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Unresolved {
+    pub trial: usize,
+    pub why: String,
+}
+
+impl std::fmt::Display for Unresolved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "minimization unresolved at trial {}: {}", self.trial, self.why)
+    }
+}
+
+impl std::error::Error for Unresolved {}
+
+/// Minimize a reproducing log, trying the synthesized schedule before
+/// removing chunks of inputs. The predicate must require the same incident.
+pub fn minimize(log: &str, mut predicate: impl FnMut(&str) -> Trial) -> Result<String, Unresolved> {
+    let mut trial = 0_usize;
+    let mut reproduces = |candidate: &str| {
+        trial = trial.saturating_add(1);
+        let outcome = match predicate(candidate) {
+            Trial::Unresolved(_) => predicate(candidate),
+            outcome => outcome,
+        };
+        match outcome {
+            Trial::Reproduced => Ok(true),
+            Trial::Other => Ok(false),
+            Trial::Unresolved(why) => Err(Unresolved { trial, why }),
+        }
+    };
+    let free: String = log
+        .lines()
+        .filter(|line| !is_schedule(line))
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    let timed = !reproduces(&free)?;
+    let mut lines: Vec<&str> = if timed { log } else { free.as_str() }.lines().collect();
+    let mut granularity = 2;
+    loop {
+        let count = lines.iter().filter(|line| is_event(line)).count();
+        if count == 0 {
+            break;
+        }
+        let width = count.div_ceil(granularity);
+        let mut removed = false;
+        for start in (0..count).step_by(width) {
+            let range = start..start.saturating_add(width);
+            let mut index = 0_usize;
+            let candidate: Vec<_> = lines
+                .iter()
+                .copied()
+                .filter(|line| {
+                    if !is_event(line) {
+                        return true;
+                    }
+                    let keep = !range.contains(&index);
+                    index = index.saturating_add(1);
+                    keep
+                })
+                .collect();
+            let text: String = candidate.iter().flat_map(|line| [*line, "\n"]).collect();
+            if reproduces(&text)? {
+                lines = candidate;
+                granularity = granularity.saturating_sub(1).max(2);
+                removed = true;
+                break;
+            }
+        }
+        if !removed {
+            if granularity >= count {
+                break;
+            }
+            granularity = granularity.saturating_mul(2).min(count);
+        }
+    }
+    let mut result = if timed { "# timed\n".to_owned() } else { String::new() };
+    result.extend(lines.into_iter().flat_map(|line| [line, "\n"]));
+    Ok(result)
+}
+
+struct Playback {
+    stalls: [Duration; 4],
+    outcome: Replayed,
+    timings: Vec<Duration>,
+    #[cfg(test)]
+    digests: Vec<(u64, u64)>,
+    work: Work,
+}
+
+impl Playback {
+    fn with_outcome(outcome: Replayed) -> Self {
+        Self {
+            outcome,
+            stalls: [Duration::ZERO; 4],
+            timings: Vec::new(),
+            #[cfg(test)]
+            digests: Vec::new(),
+            work: Work::default(),
+        }
+    }
+
+    fn print_bench(&mut self) {
+        let frames = self.timings.len();
+        self.timings.sort_unstable();
+        let p95 = self
+            .timings
+            .get(frames.saturating_mul(95).div_ceil(100).saturating_sub(1));
+        if let Some(p95) = p95 {
+            println!("frames {frames}, main-frame p95 {:.3} ms", p95.as_secs_f64() * 1e3);
+        }
+        if let Some(allocations) = self.work.allocations.filter(|_| self.work.events > 0) {
+            let average = crate::convert::u64_to_f64(allocations) / crate::convert::u64_to_f64(self.work.events);
+            println!(
+                "{average:.2} allocations per input event ({allocations} across {})",
+                self.work.events
+            );
+        }
+    }
+}
+
+/// The app owns a once-callable setup. Restart its executable for every
+/// candidate so each trial runs that same setup in a fresh process.
+fn reproduces_in_child(log: &str, signature: u64) -> Trial {
+    let executable = match std::env::current_exe() {
+        Ok(executable) => executable,
+        Err(err) => return Trial::Unresolved(err.to_string()),
+    };
+    let mut command = Command::new(executable);
+    command
+        .args(std::env::args_os().skip(1))
+        .env("GUI_REPLAY", "-")
+        .env_remove("GUI_REPLAY_TO")
+        .env_remove("GUI_REPLAY_BENCH");
+    trial(&mut command, log, signature)
+}
+
+fn trial(command: &mut Command, log: &str, signature: u64) -> Trial {
+    trial_with_backstop(
+        command,
+        log,
+        signature,
+        BACKSTOP.saturating_add(Duration::from_secs(10)),
+    )
+}
+
+fn trial_with_backstop(command: &mut Command, log: &str, signature: u64, budget: Duration) -> Trial {
+    run_trial(command, log, signature, budget).unwrap_or_else(|err| Trial::Unresolved(err.to_string()))
+}
+
+fn run_trial(command: &mut Command, log: &str, signature: u64, budget: Duration) -> io::Result<Trial> {
+    let deadline = Instant::now()
+        .checked_add(budget)
+        .ok_or_else(|| io::Error::other("replay deadline out of range"))?;
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut input = child.stdin.take().ok_or_else(|| io::Error::other("no replay stdin"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("no replay stdout"))?;
+    let candidate = log.to_owned();
+    let (send, recv) = mpsc::sync_channel(1);
+    let io_worker = std::thread::Builder::new()
+        .name("gui replay trial I/O".to_owned())
+        .spawn(move || {
+            let written = input.write_all(candidate.as_bytes());
+            drop(input);
+            send.send(written.and_then(|()| io::read_to_string(stdout))).ok();
+        });
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if io_worker.is_ok() && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            result => {
+                child.kill().ok();
+                child.wait().ok();
+                return match result {
+                    Ok(_) => Ok(Trial::Unresolved("child exceeded the trial backstop".to_owned())),
+                    Err(err) => Err(err),
+                };
+            }
+        }
+    };
+    let stdout = recv
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .map_err(io::Error::other)??;
+    let prefix = format!("reproduced {signature:016x} at line ");
+    Ok(match stdout.lines().last() {
+        Some(line) if status.success() && line.starts_with(&prefix) => Trial::Reproduced,
+        Some(line) if status.code() == Some(2) && line.starts_with("starved at frame ") => {
+            Trial::Unresolved(line.to_owned())
+        }
+        Some(line) if status.success() && (line == "clean" || line.starts_with("reproduced ")) => Trial::Other,
+        Some(line)
+            if status.code() == Some(1) && (line.starts_with("diverged at frame ") || line.starts_with("hung in ")) =>
+        {
+            Trial::Other
+        }
+        _ => Trial::Unresolved(format!("child exited {status} without a classified outcome")),
+    })
+}
+
+fn new_file(path: &Path, text: &str) -> io::Result<()> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?
+        .write_all(text.as_bytes())
+}
+
+fn export(spec: &str, log: &str, outcome: &Replayed) -> io::Result<()> {
+    let (mode, path) = spec
+        .split_once(':')
+        .ok_or_else(|| io::Error::other("expected min|test|seed|bench:<path>"))?;
+    let path = Path::new(path);
+    if mode == "bench" {
+        return new_file(path, log);
+    }
+    if !matches!(mode, "min" | "test" | "seed") {
+        return Err(io::Error::other("expected min|test|seed|bench:<path>"));
+    }
+    let Replayed::Reproduced { signature, .. } = outcome else {
+        return Err(io::Error::other("only a reproduced incident can be minimized"));
+    };
+    let log = minimize(log, |candidate| reproduces_in_child(candidate, *signature)).map_err(io::Error::other)?;
+    if mode != "test" {
+        return new_file(path, &log);
+    }
+    if path.extension().is_none_or(|ext| ext != "rs") {
+        return Err(io::Error::other("test output must have a .rs extension"));
+    }
+    let fixture = path.with_extension("log");
+    let name = fixture
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| io::Error::other("invalid fixture filename"))?;
+    let test = format!(
+        "// field: {signature:016x}\n#[test]\nfn field_{signature:016x}() {{\n    let result = gui::field::replay(include_str!({name:?}), super::setup);\n    assert_eq!(result, gui::field::Replayed::Clean);\n}}\n"
+    );
+    new_file(&fixture, &log)?;
+    let result = new_file(path, &test);
+    if result.is_err() {
+        std::fs::remove_file(fixture).ok();
+    }
+    result
+}
+
+pub(crate) fn run_replay<C: Fn() -> crate::Element + 'static>(
+    path: OsString,
+    setup: impl FnOnce() -> C + Send + 'static,
+    options: RunOptions,
+) -> ! {
+    let path = Path::new(&path);
+    let result = if path == Path::new("-") {
+        io::read_to_string(io::stdin())
+    } else {
+        std::fs::read_to_string(path)
+    };
+    let outcome = match result {
+        Ok(text) => {
+            let mut playback = execute(&text, setup, options, None, || {});
+            if std::env::var_os("GUI_REPLAY_BENCH").is_some() {
+                playback.print_bench();
+            }
+            if matches!(playback.outcome, Replayed::Starved { .. }) {
+                std::process::exit(print_outcome(&playback.outcome));
+            }
+            if let Ok(destination) = std::env::var("GUI_REPLAY_TO")
+                && let Err(err) = export(&destination, &text, &playback.outcome)
+            {
+                if err.get_ref().is_some_and(|err| err.is::<Unresolved>()) {
+                    eprintln!("{err}");
+                    std::process::exit(2);
+                }
+                eprintln!("field replay output: {err}");
+                std::process::exit(1);
+            }
+            playback.outcome
+        }
+        Err(err) => invalid(err.to_string()),
+    };
+    std::process::exit(print_outcome(&outcome));
+}
+
+fn print_outcome(outcome: &Replayed) -> i32 {
+    match outcome {
+        Replayed::Hung { frame, line, at } => {
+            println!("hung in {at} at frame {frame} (line {line})");
+            1
+        }
+        Replayed::Starved { frame, line, waited } => {
+            println!(
+                "starved at frame {frame} (line {line}) after {:.3}s",
+                waited.as_secs_f64()
+            );
+            2
+        }
+        Replayed::Diverged { frame, line, why } => {
+            println!("diverged at frame {frame} (line {line}): {why}");
+            1
+        }
+        Replayed::Clean => {
+            println!("clean");
+            0
+        }
+        Replayed::Reproduced { signature, line } => {
+            println!("reproduced {signature:016x} at line {line}");
+            0
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write as _;
+
+    use super::*;
+    use crate::{Signal, div, prelude::*};
+
+    #[test]
+    fn engine_start_stall_is_not_a_hang() {
+        let log = "gui-input-log 3\nwindow 100 100 1\n";
+        let outcome = execute(
+            log,
+            || || div().into_element(),
+            RunOptions::default(),
+            None,
+            || {
+                std::thread::sleep(Duration::from_secs(6));
+            },
+        );
+        assert_eq!(outcome.outcome, Replayed::Clean);
+        let short = Watch {
+            window: Duration::from_millis(300),
+            backstop: Duration::from_secs(30),
+        };
+        let (outcome, _) = replay_with_watch(
+            log,
+            short,
+            || std::thread::sleep(Duration::from_millis(650)),
+            || || div().into_element(),
+        );
+        assert_eq!(outcome, Replayed::Clean);
+    }
+
+    #[test]
+    fn trial_kills_a_child_that_never_consumes_its_input() {
+        const CHILD: &str = "GUI_TRIAL_TIMEOUT_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            loop {
+                std::thread::park();
+            }
+        }
+        let mut command = Command::new(std::env::current_exe().expect("test program"));
+        command
+            .args([
+                "--exact",
+                "field::replay::tests::trial_kills_a_child_that_never_consumes_its_input",
+            ])
+            .env(CHILD, "1");
+        let start = Instant::now();
+        assert!(matches!(
+            trial_with_backstop(&mut command, &"x".repeat(2 << 20), 0, Duration::from_millis(300)),
+            Trial::Unresolved(_)
+        ));
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn engine_starvation_prints_a_distinct_cli_status() {
+        const CHILD: &str = "GUI_STARVED_STATUS_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let (outcome, _) = replay_with_watch(
+                "gui-input-log 3\nwindow 100 100 1\n",
+                Watch {
+                    window: Duration::from_millis(300),
+                    backstop: Duration::from_millis(500),
+                },
+                || std::thread::sleep(Duration::from_secs(2)),
+                || || div().into_element(),
+            );
+            std::process::exit(print_outcome(&outcome));
+        }
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "field::replay::tests::engine_starvation_prints_a_distinct_cli_status",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .expect("watchdog process");
+        assert_eq!(output.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("starved at frame 0 (line 0) after "));
+    }
+
+    #[test]
+    fn generated_input_has_identical_outcomes_and_digests() {
+        crate::testing::run_seeded(4, &[], |seed| {
+            let mut rng = crate::testing::Rng::new(seed);
+            let mut log = format!("gui-input-log 3\nplatform other\nwindow 100 100 1\nseed {seed}\nwall 0\n");
+            for step in 0..12 {
+                let at = step * 17;
+                let (x, y) = (rng.below(125), rng.below(125));
+                writeln!(log, "{at} move {x} {y}\n{at} down\n{at} up").expect("log");
+            }
+            let busy = Duration::from_millis(rng.below(51));
+            let setup = move || {
+                let rows = Signal::new(1_u64);
+                move || {
+                    let mut root = div().size(100.0).on_click(move |_| {
+                        let start = Instant::now();
+                        while start.elapsed() < busy {
+                            std::hint::spin_loop();
+                        }
+                        rows.set(1 + crate::random::below(8));
+                    });
+                    for _ in 0..rows.get() {
+                        root = root.child(div().size(4.0));
+                    }
+                    root.into_element()
+                }
+            };
+            let a = execute(&log, setup, RunOptions::default(), None, || {});
+            let b = execute(&log, setup, RunOptions::default(), None, || {});
+            assert_eq!(a.outcome, Replayed::Clean);
+            assert_eq!(a.outcome, b.outcome);
+            assert!(a.digests.len() > 10);
+            assert_eq!(a.digests, b.digests);
+        });
+    }
+}

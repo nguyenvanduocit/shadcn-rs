@@ -743,7 +743,10 @@ impl TextSystem {
     /// Read the user's text settings again (the window regained focus); a
     /// change empties what renderers rasterized ([`Self::generation`]).
     pub fn reload_settings(&mut self) {
-        let settings = settings::read_with_override();
+        self.apply_settings(settings::read_with_override());
+    }
+
+    pub(crate) fn apply_settings(&mut self, settings: TextSettings) {
         if settings != self.settings {
             self.gamma = gamma_for(&settings);
             self.table = std::sync::Arc::new(MaskGamma::new(&self.gamma));

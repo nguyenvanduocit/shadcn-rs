@@ -2,8 +2,12 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+
+pub(crate) mod replay;
+pub(crate) use replay::run_replay;
+pub use replay::{Replayed, Stuck, Trial, Unresolved, Watch, minimize, replay, replay_with_watch};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{
     AtomicBool, AtomicU8,
@@ -91,6 +95,7 @@ impl FieldConfig {
 const QUEUE: usize = 2048;
 const FLUSH: Duration = Duration::from_millis(250);
 const CAP: usize = 32_000_000;
+const ENV_PENDING: &str = "# env pending       \n";
 const INCIDENT_RESERVE: usize = 64_000;
 const TRAILER_RESERVE: usize = 128;
 const KEEP: usize = 32;
@@ -116,9 +121,10 @@ fn identity_word(s: &str) -> String {
 fn signature_path(path: &str) -> String {
     let normalized = path.replace('\\', "/");
     let parts: Vec<_> = normalized.split('/').collect();
-    let start = parts
-        .iter()
-        .position(|p| *p == "crates")
+    let registry = parts.windows(2).position(|pair| pair == ["registry", "src"]);
+    let start = registry
+        .map(|index| index.saturating_add(3))
+        .or_else(|| parts.iter().position(|p| *p == "crates"))
         .or_else(|| parts.iter().position(|p| *p == "library"))
         .or_else(|| parts.iter().rposition(|p| matches!(*p, "src" | "tests" | "examples")))
         .unwrap_or_else(|| {
@@ -244,20 +250,25 @@ impl Session {
         let (tx, rx) = mpsc::sync_channel(QUEUE);
         let state = Arc::new(SessionState::default());
         fs::create_dir_all(&config.directory)?;
-        let lock = directory_lock(&config.directory)?;
-        reconcile(&config.directory)?;
         let (path, mut file) = new_session(&config.directory)?;
-        write_header(&config, header, wall, &mut file)?;
-        drop(lock);
+        if let Err(err) = write_header(&config, header, wall, &mut file) {
+            quarantine(&path);
+            return Err(err);
+        }
+
         let worker_state = Arc::clone(&state);
         let worker = std::thread::Builder::new()
             .name("gui input log".to_owned())
             .spawn(move || {
-                let result = write_session(&config, file, &rx, start, &worker_state, CAP);
+                let result = write_records(&config, &file, &rx, start, &worker_state, CAP);
                 if let Err(err) = &result {
+                    quarantine(&path);
                     eprintln!("field recording {}: {err}", path.display());
                 }
-                result
+                drop(file);
+                result?;
+                let _directory = directory_lock(&config.directory)?;
+                reconcile(&config.directory)
             })?;
         Ok(Self {
             sender: Sender { tx, state, wall },
@@ -276,6 +287,10 @@ impl Session {
     fn request_finish(&self, cut: bool) {
         self.sender.state.closing.store(if cut { 2 } else { 1 }, Release);
         self.sender.tx.try_send((Instant::now(), Line::Wake)).ok();
+    }
+
+    pub(crate) fn worker_name(&self) -> Option<&str> {
+        self.worker.thread().name()
     }
 
     pub(crate) fn finish_before(self, cut: bool, deadline: Instant) -> bool {
@@ -304,6 +319,11 @@ fn open(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
+/// Keep a partial report from a known I/O error outside abort recovery.
+fn quarantine(path: &Path) {
+    fs::rename(path, path.with_extension("incomplete")).ok();
+}
+
 fn directory_lock(dir: &Path) -> io::Result<File> {
     let lock = open(&dir.join("field.lock"))?;
     lock.lock()?;
@@ -315,9 +335,19 @@ fn new_session(dir: &Path) -> io::Result<(PathBuf, File)> {
     for nth in 0..u32::MAX {
         let stem = format!("gui-field-{stamp:020}-{}-{nth}", std::process::id());
         let path = dir.join(format!("{stem}.active"));
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
+        let pending = path.with_extension("opening");
+        match OpenOptions::new().write(true).create_new(true).open(&pending) {
             Ok(file) => {
                 file.lock()?;
+                if path.try_exists()?
+                    || path.with_extension("log").try_exists()?
+                    || path.with_extension("incomplete").try_exists()?
+                {
+                    drop(file);
+                    fs::remove_file(&pending)?;
+                    continue;
+                }
+                fs::rename(&pending, &path)?;
                 return Ok((path, file));
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -351,9 +381,11 @@ fn write_header(config: &FieldConfig, header: &Header, wall: SystemTime, file: &
         crate::random::origin(),
         epoch_nanos(wall),
     )?;
+    out.write_all(ENV_PENDING.as_bytes())?;
     out.flush()
 }
 
+#[cfg(test)]
 fn write_session(
     config: &FieldConfig,
     file: File,
@@ -362,17 +394,61 @@ fn write_session(
     state: &SessionState,
     cap: usize,
 ) -> io::Result<()> {
-    let mut bytes = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
+    write_records(config, &file, rx, start, state, cap)?;
+    drop(file);
+    let _directory = directory_lock(&config.directory)?;
+    reconcile(&config.directory)
+}
+
+fn finish_environment(out: &mut BufWriter<&File>, offset: u64, fingerprint: u64) -> io::Result<()> {
+    // Replacing a fixed-width header slot leaves the body and cursor intact.
+    let end = out.stream_position()?;
+    out.seek(SeekFrom::Start(offset))?;
+    writeln!(out, "env {fingerprint:016x}")?;
+    out.seek(SeekFrom::Start(end))?;
+    Ok(())
+}
+
+fn write_records(
+    config: &FieldConfig,
+    file: &File,
+    rx: &Receiver<Message>,
+    start: Instant,
+    state: &SessionState,
+    cap: usize,
+) -> io::Result<()> {
+    let header_end = file.metadata()?.len();
+    let env_offset = header_end.saturating_sub(count(ENV_PENDING.len()));
+    let dir = config.directory.clone();
+    let (fingerprint, env) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("gui field metadata".to_owned())
+        .spawn(move || {
+            fingerprint.send(environment()).ok();
+            if let Ok(_directory) = directory_lock(&dir) {
+                reconcile(&dir).ok();
+            }
+        })?;
+    let mut bytes = usize::try_from(header_end).unwrap_or(usize::MAX);
     let mut out = BufWriter::with_capacity(64 * 1024, file);
-    let env = format!("env {:016x}", environment());
-    writeln!(out, "{env}")?;
-    out.flush()?;
-    bytes = bytes.saturating_add(env.len().saturating_add(1));
     let mut truncated = false;
     let mut marked_lossy = false;
     let mut deadline: Option<Instant> = None;
     let mut priority = std::collections::VecDeque::new();
+    let mut pending_env = true;
     loop {
+        if pending_env {
+            match env.try_recv() {
+                Ok(fingerprint) => {
+                    finish_environment(&mut out, env_offset, fingerprint)?;
+                    pending_env = false;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    return Err(io::Error::other("field metadata worker stopped"));
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         if state.lossy.load(Relaxed) && !marked_lossy {
             writeln!(out, "lossy")?;
             bytes = bytes.saturating_add(6);
@@ -394,6 +470,12 @@ fn write_session(
                 continue;
             }
             match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                Ok(message) => message,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        } else if pending_env {
+            match rx.recv_timeout(FLUSH) {
                 Ok(message) => message,
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -449,13 +531,11 @@ fn write_session(
             if state.closing.load(Acquire) == 2 {
                 writeln!(out, "cut")?;
             }
+            if pending_env {
+                finish_environment(&mut out, env_offset, env.recv().map_err(io::Error::other)?)?;
+            }
             writeln!(out, "end clean")?;
-            out.flush()?;
-            // Recovery owns all unlocked files, so leave it the clean trailer
-            // and close the file under the directory lock.
-            let _directory = directory_lock(&config.directory)?;
-            drop(out);
-            return reconcile(&config.directory);
+            return out.flush();
         }
         let incident = matches!(line, Line::Incident(_));
         let incident_detail = matches!(line, Line::Report(_));
@@ -652,7 +732,11 @@ fn reconcile(dir: &Path) -> io::Result<()> {
         if !stem.starts_with("gui-field-") || path.extension().is_none_or(|s| s != "active") {
             continue;
         }
-        let mut file = OpenOptions::new().read(true).append(true).open(&path)?;
+        let mut file = match OpenOptions::new().read(true).append(true).open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
         match file.try_lock() {
             Ok(()) => {}
             Err(std::fs::TryLockError::WouldBlock) => continue,
@@ -890,7 +974,7 @@ const HISTORY: usize = 9;
 pub(crate) const HOP_BUDGET: Duration = Duration::from_millis(50);
 
 struct Live {
-    sender: Sender,
+    sender: Option<Sender>,
     frames: [Summary; HISTORY],
     next: usize,
     pending: bool,
@@ -911,7 +995,11 @@ impl Live {
             .take(HISTORY)
             .filter(|r| r.number != 0)
             .cloned();
-        self.sender.incident(Instant::now(), incident, history);
+        if let Some(sender) = &self.sender {
+            sender.incident(Instant::now(), incident, history);
+        } else {
+            replay::incident(&incident);
+        }
     }
 
     fn finish_frame(&mut self, access_nodes: usize) {
@@ -922,10 +1010,15 @@ impl Live {
             return;
         };
         let t = report.timings;
-        self.sender.send(
-            Instant::now(),
-            Line::Observed(Observation::Frame(report.number, report.digest(access_nodes))),
-        );
+        let digest = report.digest(access_nodes);
+        if let Some(sender) = &self.sender {
+            sender.send(
+                Instant::now(),
+                Line::Observed(Observation::Frame(report.number, digest)),
+            );
+        } else {
+            replay::frame(report.number, digest, t.total());
+        }
         self.next = self.next.saturating_add(1) % HISTORY;
         if t.total() > crate::devtools::HANG {
             let slowest = [("build", t.build), ("layout", t.layout), ("paint", t.paint)]
@@ -942,8 +1035,12 @@ impl Live {
 
 pub(crate) fn enter_ui(sender: Option<Sender>) {
     let Some(sender) = sender else { return };
-    install_hook();
     crate::clock::set_wall_epoch(sender.wall);
+    enter(Some(sender));
+}
+
+fn enter(sender: Option<Sender>) {
+    install_hook();
     LIVE.with_borrow_mut(|live| {
         *live = Some(Live {
             sender,
@@ -975,11 +1072,19 @@ pub(crate) fn enabled() -> bool {
 }
 
 pub(crate) fn told(event: Told) {
-    with_live(|live| live.sender.send(Instant::now(), Line::Event(Event::Told(event))));
+    with_live(|live| {
+        if let Some(sender) = &live.sender {
+            sender.send(Instant::now(), Line::Event(Event::Told(event)));
+        }
+    });
 }
 
 pub(crate) fn record(at: Instant, line: Line) {
-    with_live(|live| live.sender.send(at, line));
+    with_live(|live| {
+        if let Some(sender) = &live.sender {
+            sender.send(at, line);
+        }
+    });
 }
 
 pub(crate) fn stage_access_nodes(nodes: usize) {
@@ -988,22 +1093,27 @@ pub(crate) fn stage_access_nodes(nodes: usize) {
 
 pub(crate) fn paste(text: Option<&str>) {
     with_live(|live| {
-        live.sender.send(
-            Instant::now(),
-            Line::Event(Event::Told(Told::Paste {
-                len: text.map(str::len),
-                text: text.map(str::to_owned),
-            })),
-        );
+        if let Some(sender) = &live.sender {
+            sender.send(
+                Instant::now(),
+                Line::Event(Event::Told(Told::Paste {
+                    len: text.map(str::len),
+                    text: text.map(str::to_owned),
+                })),
+            );
+        }
     });
 }
 
 pub(crate) fn begin_frame(own_grant: Option<Instant>) {
     with_live(|live| {
         live.frame = live.frame.saturating_add(1);
+        if live.sender.is_none() {
+            replay::start_frame(live.frame);
+        }
         live.access_nodes = 0;
-        if let Some(present) = own_grant {
-            live.sender.send(Instant::now(), Line::Grant(present));
+        if let (Some(sender), Some(present)) = (&live.sender, own_grant) {
+            sender.send(Instant::now(), Line::Grant(present));
         }
     });
 }
@@ -1273,6 +1383,46 @@ mod tests {
     }
 
     #[test]
+    fn session_start_does_not_wait_for_recovery_lock() {
+        let (config, header) = fixture("startup-lock");
+        fs::create_dir_all(&config.directory).expect("fixture");
+        let locked = directory_lock(&config.directory).expect("lock");
+        let (send, recv) = mpsc::channel();
+        let dir = config.directory.clone();
+        let starter = std::thread::spawn(move || {
+            send.send(Session::start(config, &header)).expect("session result");
+        });
+        let started = recv.recv_timeout(Duration::from_secs(2));
+        drop(locked);
+        let session = started.expect("startup waited for recovery").expect("session");
+        starter.join().expect("starter");
+        session.finish();
+        fs::remove_dir_all(dir).expect("remove fixture");
+    }
+
+    #[test]
+    fn recorder_failure_is_not_an_abandoned_session() {
+        let (config, header) = fixture("write-failure");
+        fs::create_dir_all(&config.directory).expect("fixture");
+        let (failed, mut file) = new_session(&config.directory).expect("writer failed");
+        write_header(&config, &header, UNIX_EPOCH, &mut file).expect("header");
+        quarantine(&failed);
+        drop(file);
+        let (abandoned, _) = new_session(&config.directory).expect("abandoned");
+        let _lock = directory_lock(&config.directory).expect("lock");
+        reconcile(&config.directory).expect("recovery");
+        assert!(failed.with_extension("incomplete").is_file());
+        assert!(!failed.with_extension("log").exists());
+        assert!(
+            fs::read_to_string(abandoned.with_extension("log"))
+                .expect("report")
+                .contains(" incident abort ")
+        );
+        drop(_lock);
+        fs::remove_dir_all(config.directory).expect("remove fixture");
+    }
+
+    #[test]
     fn header_tokens_cannot_create_an_incident() {
         let (mut config, header) = fixture("header-incident");
         config.app.name = "incident";
@@ -1299,6 +1449,16 @@ mod tests {
             make("/home/a/work/crates/app/src/main.rs").signature(),
             make("/Users/b/repo/crates/app/src/main.rs").signature()
         );
+    }
+
+    #[test]
+    fn dependency_crates_with_the_same_file_have_distinct_signatures() {
+        let make = |path: &str| Incident::new("panic", "Click", "idle", Some((path.to_owned(), 1)), [None; 3], 1);
+        let a = make("/home/a/.cargo/registry/src/index-a/alpha-1.2.0/src/lib.rs");
+        let b = make("/home/a/.cargo/registry/src/index-a/beta-1.2.0/src/lib.rs");
+        let same = make("/home/b/.cargo/registry/src/index-b/alpha-1.2.0/src/lib.rs");
+        assert_ne!(a.signature(), b.signature());
+        assert_eq!(a.signature(), same.signature());
     }
 
     #[test]

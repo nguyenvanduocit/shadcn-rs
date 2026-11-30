@@ -19,43 +19,70 @@
 //! replayed against the checks of [`check`]; the synthesized ones also
 //! against what their sequence is there to show.
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::time::Duration;
 
-use super::input_log::{Event, Header, InputLog, Observation, Platform, Routed, Router, Stamped, Told, WheelDelta};
+use super::Shown;
+use super::input_log::{Event, InputLog, Observation, Routed, Router, Stamped, Told};
+#[cfg(test)]
+use std::{cell::RefCell, rc::Rc};
+
+#[cfg(test)]
+use super::WheelPhase;
+#[cfg(test)]
+use super::input_log::{Header, Platform, WheelDelta};
+#[cfg(test)]
 use super::scroll::{THUMB_FADE, THUMB_SHOWN};
-use super::{Shown, WheelPhase};
 use crate::app::Scenario;
 use crate::clock;
+#[cfg(test)]
 use crate::color::Color;
+#[cfg(test)]
 use crate::element::{IntoElement, div};
+#[cfg(test)]
 use crate::events::DragPhase;
+use crate::field::replay::{self as watchdog, Driver, WatchPhase};
+#[cfg(test)]
 use crate::prelude::*;
+#[cfg(test)]
 use crate::scroll::ScrollHandle;
-use crate::window::{Input, PointerResampler};
+use crate::window::Input;
+#[cfg(test)]
+use crate::window::PointerResampler;
 
 /// A row's height in the probe.
+#[cfg(test)]
 const ROW: f32 = 48.0;
+#[cfg(test)]
 const ROWS: i32 = 2000;
 /// The drag pad's width, at the window's right.
+#[cfg(test)]
 const PAD: f32 = 100.0;
 /// Where the probe's list opens: its middle, so no log reaches an edge.
+#[cfg(test)]
 const START: f32 = 48_000.0;
 /// When a log's time 0 falls on the scenario clock, seconds.
+#[cfg(test)]
 const T0: f64 = 1.0;
 /// How long frames go on after a log's last event, seconds.
+#[cfg(test)]
 const TAIL: f64 = 3.0;
 /// ADR-0015's constants, as the checks expect them.
+#[cfg(test)]
 const PREDICT_FOR: f64 = 0.035;
+#[cfg(test)]
 const MAX_PREDICTION: f64 = 0.008;
+#[cfg(test)]
 const RESAMPLE_LATENCY: f64 = 0.005;
+#[cfg(test)]
 const RESAMPLE_MIN_DELTA: f64 = 0.002;
+#[cfg(test)]
 const FLING_TAU: f64 = 0.325;
+#[cfg(test)]
 const FLING_MIN: f64 = 50.0;
 
 /// A frame drawn.
 #[derive(Clone, Debug)]
+#[cfg(test)]
 struct Frame {
     vblank: f64,
     present: f64,
@@ -67,6 +94,7 @@ struct Frame {
 
 /// A wheel event as the render thread took it.
 #[derive(Clone, Debug)]
+#[cfg(test)]
 struct Wheel {
     at: f64,
     dy: f32,
@@ -78,6 +106,7 @@ struct Wheel {
 
 /// A primary press and release on the list.
 #[derive(Clone, Debug)]
+#[cfg(test)]
 struct Press {
     down: (f64, f32, f32, f32),
     up: (f64, f32, f32, f32),
@@ -87,6 +116,7 @@ struct Press {
 
 /// What a drag handler was told, and when the frame that told it is presented.
 #[derive(Clone, Debug)]
+#[cfg(test)]
 struct Dragged {
     phase: DragPhase,
     x: f32,
@@ -98,6 +128,7 @@ struct Dragged {
 
 /// A replay's record.
 #[derive(Debug, Default)]
+#[cfg(test)]
 struct Run {
     hz: f64,
     ui_every: u32,
@@ -113,6 +144,7 @@ struct Run {
     owed: bool,
 }
 
+#[cfg(test)]
 fn scrolled(s: &Scenario) -> (f32, f32) {
     s.presented()
         .scroll
@@ -122,6 +154,7 @@ fn scrolled(s: &Scenario) -> (f32, f32) {
 
 /// Replay `log` on a display at `hz`, the UI answering every `ui_every`th
 /// vblank it is owed one at.
+#[cfg(test)]
 fn replay(log: &InputLog, hz: f64, ui_every: u32) -> Run {
     replay_probe(log, hz, ui_every, false)
 }
@@ -129,6 +162,7 @@ fn replay(log: &InputLog, hz: f64, ui_every: u32) -> Run {
 /// [`replay`], the probe's list carrying a wheel handler that declines
 /// every wheel when `declining`: the compositor hands each to the UI,
 /// whose route scrolls the list.
+#[cfg(test)]
 fn replay_probe(log: &InputLog, hz: f64, ui_every: u32, declining: bool) -> Run {
     let Header {
         size, scale, platform, ..
@@ -372,16 +406,19 @@ fn replay_probe(log: &InputLog, hz: f64, ui_every: u32, declining: bool) -> Run 
     run
 }
 
+#[cfg(test)]
 fn f64_f32(v: f64) -> f32 {
     crate::convert::f64_to_f32(v)
 }
 
+#[cfg(test)]
 fn u32_f32(v: u32) -> f32 {
     crate::convert::u32_to_f32(v)
 }
 
 /// Where the list would be at `t` if every wheel step applied when it came
 /// and a gesture moved evenly between its events: the true position.
+#[cfg(test)]
 fn truth(run: &Run, t: f64) -> f64 {
     let mut total = f64::from(START);
     let mut last: Option<(f64, f64)> = None;
@@ -404,6 +441,7 @@ fn truth(run: &Run, t: f64) -> f64 {
 
 /// What each fling of ours carried the list: (when the fingers lifted,
 /// how far), measured at the last frame before the next wheel event.
+#[cfg(test)]
 fn carried(run: &Run) -> Vec<(f64, f64)> {
     let mut out: Vec<(f64, f64)> = Vec::new();
     for (i, w) in run.wheels.iter().enumerate().filter(|(_, w)| w.precise && w.ended) {
@@ -423,6 +461,7 @@ fn carried(run: &Run) -> Vec<(f64, f64)> {
 /// How fast the true position moves around `t`, pixels a second: the
 /// fastest between two events from `from` to `t`; and the longest gap
 /// between those events.
+#[cfg(test)]
 fn speed(run: &Run, from: f64, t: f64) -> (f64, f64) {
     let hits: Vec<&Wheel> = run.wheels.iter().filter(|w| w.hit && w.precise).collect();
     hits.windows(2)
@@ -437,6 +476,7 @@ fn speed(run: &Run, from: f64, t: f64) -> (f64, f64) {
 }
 
 /// What the run must show, whatever the log: returns a line of measures.
+#[cfg(test)]
 fn check(name: &str, log: &InputLog, run: &Run) -> String {
     let what = format!("{name} at {} Hz, UI every {}", run.hz, run.ui_every);
     let interval = 1.0 / run.hz;
@@ -666,6 +706,7 @@ fn check(name: &str, log: &InputLog, run: &Run) -> String {
 /// Where a drag's samples put the pointer at `t`: interpolated between the
 /// samples around it, or extrapolated from the last two at most
 /// `min(8 ms, half their gap)`, not from samples closer than 2 ms.
+#[cfg(test)]
 fn resampled(samples: &[(f64, f32, f32)], t: f64) -> (f32, f32) {
     let Some(&(t1, x1, y1)) = samples.last() else {
         return (f32::NAN, f32::NAN);
@@ -698,6 +739,7 @@ fn resampled(samples: &[(f64, f32, f32)], t: f64) -> (f32, f32) {
 /// its direction, slower each frame, and ends; and fingers that stop
 /// before they lift fling slower. Returns, for each gesture that ended,
 /// how far it was flung.
+#[cfg(test)]
 fn flings(run: &Run) -> Vec<f64> {
     let interval = 1.0 / run.hz;
     let carry = carried(run);
@@ -752,11 +794,13 @@ fn flings(run: &Run) -> Vec<f64> {
     out
 }
 
+#[cfg(test)]
 fn logs_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/input_logs")
 }
 
 /// Every log under `tests/input_logs`, by file name.
+#[cfg(test)]
 fn logs() -> Vec<(String, InputLog)> {
     let mut out: Vec<(String, InputLog)> = std::fs::read_dir(logs_dir())
         .expect("tests/input_logs")
@@ -777,6 +821,7 @@ fn logs() -> Vec<(String, InputLog)> {
     out
 }
 
+#[cfg(test)]
 fn log(name: &str) -> InputLog {
     logs()
         .into_iter()
@@ -938,8 +983,10 @@ fn write_synthesized_input_logs() {
 }
 
 /// A deterministic jitter in `[-1, 1]`.
+#[cfg(test)]
 struct Jitter(u64);
 
+#[cfg(test)]
 impl Jitter {
     fn next(&mut self) -> f64 {
         self.0 = self
@@ -952,11 +999,13 @@ impl Jitter {
 }
 
 /// A log under construction: events at milliseconds.
+#[cfg(test)]
 struct Synth {
     header: Header,
     events: Vec<Stamped>,
 }
 
+#[cfg(test)]
 impl Synth {
     fn new(platform: Platform, size: (u32, u32), scale: f32, source: &str) -> Self {
         Self {
@@ -1005,6 +1054,7 @@ impl Synth {
 /// A macOS trackpad gesture's finger phase from `start` ms: `deltas` in
 /// points (winit's sign), one every `gap` ms with jitter, the first
 /// `started` unless the gesture `began` already; returns when the last came.
+#[cfg(test)]
 fn fingers(s: &mut Synth, j: &mut Jitter, start: f64, gap: f64, deltas: &[f64], began: bool) -> f64 {
     let mut t = start;
     for (i, d) in deltas.iter().enumerate() {
@@ -1021,6 +1071,7 @@ fn fingers(s: &mut Synth, j: &mut Jitter, start: f64, gap: f64, deltas: &[f64], 
 
 /// The logs synthesized from the documented event sequences of each
 /// platform, by file name.
+#[cfg(test)]
 fn synthesize() -> Vec<(String, InputLog)> {
     let mut out = Vec::new();
 
@@ -1259,6 +1310,7 @@ fn synthesize() -> Vec<(String, InputLog)> {
     out
 }
 
+#[cfg(test)]
 fn f64_from(i: usize) -> f64 {
     f64::from(u32::try_from(i).unwrap_or(u32::MAX))
 }
@@ -1302,9 +1354,28 @@ fn lines(log: &InputLog) -> Vec<(Line<'_>, f64)> {
 /// present time the log has, which a held drag is resampled at. A log
 /// written by hand, which says none of it, draws as each wheel scrolls and
 /// routes in what was drawn last.
-fn replay_observed(s: &mut Scenario, log: &InputLog) -> std::collections::HashMap<u64, Shown> {
+#[cfg(test)]
+pub(crate) fn replay_observed(s: &mut Scenario, log: &InputLog) -> std::collections::BTreeMap<u64, Shown> {
+    play(s, log, None).expect("a recorded replay")
+}
+
+pub(crate) fn play(
+    s: &mut Scenario,
+    log: &InputLog,
+    mut field: Option<&mut Driver>,
+) -> Result<std::collections::BTreeMap<u64, Shown>, String> {
     // Mail is delivered where the log took it, and nowhere else.
-    s.mail_as_logged();
+    let synthetic = field.is_some() && log.observed.is_empty();
+    if !synthetic {
+        s.mail_as_logged();
+    } else {
+        s.told(&Told::Resized {
+            size: log.header.size,
+            scale: log.header.scale,
+        })
+        .map_err(|e| e.to_string())?;
+        s.settle().map_err(|e| e.to_string())?;
+    }
     // The compositor flings as the log's platform does, as live.
     s.parts().1.compositor.set_flings(!log.header.platform.flings_itself());
     // A wheel went to the UI while input was diverted: the fling the
@@ -1336,35 +1407,63 @@ fn replay_observed(s: &mut Scenario, log: &InputLog) -> std::collections::HashMa
     // them: what a press on its edge is told by.
     let mut chrome = crate::window::decoration::Chrome::default();
     let mut window = (
-        crate::convert::u32_to_f32(log.header.size.0),
-        crate::convert::u32_to_f32(log.header.size.1),
+        crate::convert::u32_to_f32(log.header.size.0) / log.header.scale,
+        crate::convert::u32_to_f32(log.header.size.1) / log.header.scale,
     );
     // The latest display time a frame was drawn for.
     let mut drawn_for = 0_u64;
     // The live frames drawn, as the replay drew each.
-    let mut frames: std::collections::HashMap<u64, Shown> = std::collections::HashMap::new();
+    let mut frames: std::collections::BTreeMap<u64, Shown> = std::collections::BTreeMap::new();
     // The live frames drawn before any commit: empty windows.
     let mut blank: std::collections::HashSet<u64> = std::collections::HashSet::new();
     // The frame the events are routed in, as the log last said.
     let mut routed: Option<Option<u64>> = None;
     let shown_for =
-        |s: &Scenario, routed: Option<Option<u64>>, frames: &std::collections::HashMap<u64, Shown>| match routed {
+        |s: &Scenario, routed: Option<Option<u64>>, frames: &std::collections::BTreeMap<u64, Shown>| match routed {
             Some(Some(n)) => frames.get(&n).cloned().unwrap_or_else(|| s.shown()),
             Some(None) => Shown::BeforeFirst,
             None => s.shown(),
         };
-    let nanos =
-        |seconds: f64| u64::try_from(Duration::from_secs_f64((seconds + T0).max(0.0)).as_nanos()).unwrap_or(u64::MAX);
-    for (line, line_at) in lines(log) {
+    let offset = if field.is_some() { 0.0 } else { 1.0 };
+    let nanos = |seconds: f64| {
+        Duration::try_from_secs_f64((seconds + offset).max(0.0))
+            .ok()
+            .and_then(|d| u64::try_from(d.as_nanos()).ok())
+            .unwrap_or(u64::MAX)
+    };
+    let mut next_frame = 0;
+    for (index, (line, line_at)) in lines(log).into_iter().enumerate() {
+        if let Some(field) = &mut field {
+            if field.before(index, |at| s.advance_replay(Duration::from_nanos(nanos(at)))) {
+                return Ok(frames);
+            }
+            if synthetic && nanos(line_at) >= next_frame && index != 0 {
+                let time = nanos(line_at);
+                s.advance_replay(Duration::from_nanos(time));
+                if let Some(m) = held.sample(time) {
+                    send_move(s, m);
+                }
+                s.frame_for(time).map_err(|e| e.to_string())?;
+                next_frame = time.saturating_add(16_666_667);
+            }
+        }
         match line {
             Line::Event(e) => {
+                if let Some(field) = &field
+                    && !matches!(e.event, Event::Told(_))
+                {
+                    field.input();
+                }
                 // Each event at its own time, as the live threads stamp it
                 // (`at`); the clock never goes back (a frame drawn for a
                 // display time after it moved it on).
                 let now = nanos(e.at);
                 let at = Duration::from_nanos(now);
-                if at > Duration::from_nanos(clock::current_nanos()) {
-                    clock::advance_to(at);
+                s.advance_replay(at);
+                if let Some(field) = &field
+                    && !matches!(e.event, Event::Told(Told::Paste { .. }))
+                {
+                    field.action();
                 }
                 match router.route(e.event.clone()) {
                     Routed::Wheel {
@@ -1438,7 +1537,19 @@ fn replay_observed(s: &mut Scenario, log: &InputLog) -> std::collections::HashMa
                             }
                             _ => {}
                         }
-                        s.told(&told).expect("a size");
+                        s.told(&told).map_err(|e| e.to_string())?;
+                        if let Some(field) = &mut field {
+                            if matches!(told, Told::Quit) {
+                                s.pipeline_mut().close().ok();
+                                field.before(index.saturating_add(1), |at| {
+                                    s.advance_replay(Duration::from_nanos(nanos(at)));
+                                });
+                                return Ok(frames);
+                            }
+                            if matches!(told, Told::Paste { .. }) {
+                                field.paste()?;
+                            }
+                        }
                     }
                     // A press on the edge of a window that draws its own
                     // frame resizes the window, and the app never sees it,
@@ -1462,11 +1573,16 @@ fn replay_observed(s: &mut Scenario, log: &InputLog) -> std::collections::HashMa
                 }
             }
             Line::Observed(Observation::Seen(n)) => routed = Some(n),
-            Line::Observed(Observation::Frame(..)) => {}
+            Line::Observed(Observation::Frame(n, digest)) => {
+                if let Some(field) = &mut field {
+                    field.digest(n, digest)?;
+                }
+            }
             Line::Observed(Observation::Diverted) => {
                 // As the live render thread diverted: its gesture settled
                 // into what it hands on, then that and its latch to the UI.
                 flush(s, &mut held);
+                #[cfg(test)]
                 let before = owners(s);
                 let c = &mut s.parts().1.compositor;
                 c.settle_gesture(nanos(line_at));
@@ -1479,6 +1595,7 @@ fn replay_observed(s: &mut Scenario, log: &InputLog) -> std::collections::HashMa
                     wheeled = false;
                 }
                 diverted = true;
+                #[cfg(test)]
                 one_owner_across(before, owners(s), "diverted");
             }
             // As live: the UI, past all it took straight, hands its gesture
@@ -1486,6 +1603,7 @@ fn replay_observed(s: &mut Scenario, log: &InputLog) -> std::collections::HashMa
             // a fling handed on stops if a wheel reached the UI meanwhile.
             Line::Observed(Observation::Restored) => {
                 flush(s, &mut held);
+                #[cfg(test)]
                 let before = owners(s);
                 if std::mem::take(&mut wheeled) {
                     s.parts().1.compositor.stop_fling();
@@ -1494,6 +1612,7 @@ fn replay_observed(s: &mut Scenario, log: &InputLog) -> std::collections::HashMa
                     s.parts().1.compositor.take_gesture(g);
                 }
                 diverted = false;
+                #[cfg(test)]
                 one_owner_across(before, owners(s), "restored");
             }
             Line::Observed(Observation::Uncommitted) => uncommitted = true,
@@ -1506,11 +1625,33 @@ fn replay_observed(s: &mut Scenario, log: &InputLog) -> std::collections::HashMa
             // the input, as live: what the moves held and the compositor
             // scrolled before it first (Codex r12 7).
             Line::Observed(Observation::Mail(site, nth)) => {
+                s.advance_replay(Duration::from_nanos(nanos(line_at)));
+                if let Some(field) = &field {
+                    field.action();
+                }
                 flush(s, &mut held);
                 s.take_pull();
                 // Nothing when that mailbox closed before it, as live; the
                 // outcome tells a sender that sent the replay less.
-                s.mail_logged(crate::mailbox::Address { site, nth }, Duration::from_secs(5));
+                let at = crate::mailbox::Address { site, nth };
+                if field.is_some() {
+                    watchdog::phase(WatchPhase::Mail { site, nth });
+                    loop {
+                        if watchdog::cancelled() {
+                            return Ok(frames);
+                        }
+                        match s.mail_logged(at, watchdog::POLL) {
+                            crate::mailbox::Delivery::Arrived => break,
+                            crate::mailbox::Delivery::Pending => {}
+                            crate::mailbox::Delivery::Closed => {
+                                return Err(format!("mail {site:x} {nth} never arrived"));
+                            }
+                        }
+                    }
+                    watchdog::phase(WatchPhase::Line);
+                } else {
+                    s.mail_logged(at, Duration::from_secs(5));
+                }
             }
             // Drawn live before the render thread had any commit: an empty
             // window, which input routed in it finds nothing in, as live
@@ -1542,17 +1683,20 @@ fn replay_observed(s: &mut Scenario, log: &InputLog) -> std::collections::HashMa
                 // then ran first, as live (Codex r12 5a: one due between
                 // the last input and the grant went in the frame there).
                 let granted = Duration::from_nanos(nanos(line_at));
-                if granted > Duration::from_nanos(clock::current_nanos()) {
-                    clock::advance_to(granted);
+                s.advance_replay(granted);
+                if let Some(field) = &field {
+                    field.action();
                 }
                 // The UI samples its held drag for the frame's present
                 // time, then runs the frame for it, as live.
                 let present = present.map_or_else(clock::current_nanos, nanos);
-                if let Some(m) = held.sample(present) {
-                    send_move(s, m);
-                }
                 s.parts().1.hold = true;
-                s.frame_for(present).expect("a frame");
+                s.frame_for_input(present, |s| {
+                    if let Some(m) = held.sample(present) {
+                        send_move(s, m);
+                    }
+                })
+                .map_err(|e| e.to_string())?;
             }
             Line::Observed(Observation::Committed) => {
                 uncommitted = false;
@@ -1579,32 +1723,63 @@ fn replay_observed(s: &mut Scenario, log: &InputLog) -> std::collections::HashMa
         // route (ADR-0033): none on the compositor while input goes
         // straight to the UI, and a gesture the compositor scrolls a
         // container in is not the UI's too.
-        let ui = s.pipeline_mut().holds_gesture();
-        let compositor = s.parts().1.compositor.holds_gesture();
-        if diverted {
-            assert_eq!(compositor, None, "the compositor holds a gesture while the UI routes");
-        } else if let Some((g, true)) = compositor {
-            assert_ne!(ui, Some(g), "gesture {g} latched on both sides");
+        #[cfg(test)]
+        if field.is_none() {
+            let ui = s.pipeline_mut().holds_gesture();
+            let compositor = s.parts().1.compositor.holds_gesture();
+            if diverted {
+                assert_eq!(compositor, None, "the compositor holds a gesture while the UI routes");
+            } else if let Some((g, true)) = compositor {
+                assert_ne!(ui, Some(g), "gesture {g} latched on both sides");
+            }
         }
     }
+    if let Some(field) = &mut field
+        && field.before(field.eof(), |at| s.advance_replay(Duration::from_nanos(nanos(at))))
+    {
+        return Ok(frames);
+    }
+    watchdog::phase(WatchPhase::Engine);
     flush(s, &mut held);
     let h = s.parts().1;
-    h.release();
+    if field.is_some() && draws {
+        // Only a drawn observation presents a recorded frame. A capture
+        // cut after the digest can still hold a commit whose grant time
+        // precedes the last recorded presentation.
+        h.release_undrawn();
+    } else {
+        h.release();
+    }
     h.hold = false;
+    if let Some(field) = field {
+        if synthetic {
+            if let Some(at) = field.incident_time() {
+                watchdog::phase(WatchPhase::Line);
+                s.advance_replay(Duration::from_nanos(nanos(at)));
+                watchdog::phase(WatchPhase::Engine);
+            }
+            if !log.events.is_empty() || field.incident_time().is_some() {
+                s.settle().map_err(|e| e.to_string())?;
+            }
+        }
+        return Ok(frames);
+    }
     // Past the last display time a frame was drawn for: the timeline goes
     // forward.
     if drawn_for > clock::current_nanos() {
         clock::advance_to(Duration::from_nanos(drawn_for));
     }
-    s.settle().expect("a frame");
-    frames
+    s.settle().map_err(|e| e.to_string())?;
+    Ok(frames)
 }
 
 /// The wheel gesture each side latched, by identity: the UI's, and the
 /// compositor's with whether it scrolls a container in it itself (one
 /// it routes to the UI is the UI's to own).
+#[cfg(test)]
 type Owners = (Option<u64>, Option<(u64, bool)>);
 
+#[cfg(test)]
 fn owners(s: &mut Scenario) -> Owners {
     (s.pipeline_mut().holds_gesture(), s.parts().1.compositor.holds_gesture())
 }
@@ -1616,6 +1791,7 @@ fn owners(s: &mut Scenario) -> Owners {
 /// UI is not one it owns: the UI decides where its events go, and holds
 /// a latch for it only if one hit a container (one over nothing
 /// scrollable has none on either side, and loses nothing by it).
+#[cfg(test)]
 fn one_owner_across(before: Owners, after: Owners, what: &str) {
     let held = |o: Owners| {
         let scrolls = o.1.filter(|c| c.1).map(|c| c.0);
@@ -1637,6 +1813,7 @@ fn one_owner_across(before: Owners, after: Owners, what: &str) {
 
 /// A "Top" button over a list, the list scrolled by the wheel: the
 /// scenario a recorded log is replayed through, and the list's handle.
+#[cfg(test)]
 fn top_and_list() -> (Scenario, ScrollHandle) {
     let h = ScrollHandle::new();
     let mut s = Scenario::measuring(
@@ -1708,6 +1885,7 @@ fn a_wheel_between_a_grant_and_its_commit_is_kept() {
 }
 
 /// Replay `text` through [`top_and_list`]: where the list ends.
+#[cfg(test)]
 fn replayed(text: &str) -> f32 {
     let log = InputLog::parse(text).expect("a log");
     let (mut s, h) = top_and_list();
@@ -1822,6 +2000,7 @@ fn a_click_after_a_resize_is_replayed_at_the_new_size() {
 
 /// A list 100 px tall over 5000 px, the compositor flinging a trackpad's
 /// lift (as where the platform has no momentum).
+#[cfg(test)]
 fn a_flinging_list() -> Scenario {
     let mut s = Scenario::measuring(
         || {
@@ -2011,6 +2190,7 @@ fn wheels_before_the_first_commit_replay_as_live() {
 
 /// A list 100 tall over 5000 whose click scrolls it to 100 after 50 ms
 /// (a timer), and its handle.
+#[cfg(test)]
 fn a_list_a_timer_scrolls() -> (Scenario, ScrollHandle) {
     let h = ScrollHandle::new();
     let mut s = Scenario::measuring(
@@ -2054,6 +2234,7 @@ fn a_timer_due_before_a_grant_is_in_its_frame() {
 }
 
 /// A window-sized box counting its clicks.
+#[cfg(test)]
 fn a_clickable_window() -> (Scenario, Rc<std::cell::Cell<u32>>) {
     let clicks = Rc::new(std::cell::Cell::new(0_u32));
     let c = Rc::clone(&clicks);
@@ -2109,6 +2290,7 @@ fn a_window_resized_to_nothing_and_back_replays() {
 
 /// A page of a focusable button that hears keys, a drag pad and a list
 /// 200 tall over 5000, each telling `calls` what it heard.
+#[cfg(test)]
 fn a_mixed_page(calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>) -> impl Fn() -> crate::Element + Clone {
     move || {
         let (click, key, drag) = (calls.clone(), calls.clone(), calls.clone());
@@ -2295,6 +2477,7 @@ fn a_recorded_live_run_replays_to_the_same_frames_and_handler_calls() {
 }
 
 /// Who a page's mailbox is: its sender, as the page made it.
+#[cfg(test)]
 type MailSlot = std::sync::Arc<std::sync::Mutex<Option<crate::mailbox::Sender<u32>>>>;
 
 /// A list over a clickable bar, and a mailbox another thread sends
@@ -2306,6 +2489,7 @@ type MailSlot = std::sync::Arc<std::sync::Mutex<Option<crate::mailbox::Sender<u3
 /// thread by the setup, not by the render: a render that made them would
 /// make them anew each time it ran, and a list scrolled before would show
 /// at 0 (a live re-render does so too; `GUI_COLD_CHECK` caught it).
+#[cfg(test)]
 fn a_mail_page(
     calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     slot: MailSlot,
@@ -2556,6 +2740,7 @@ fn a_sender_dropped_with_nothing_sent_logs_no_mail_and_replays_alike() {
 /// takes drags, an inner list beside a strip only the outer list is under,
 /// and a box whose wheel handler takes every wheel. Each handler notes
 /// what it heard; a click on the bar notes where both lists are.
+#[cfg(test)]
 fn a_faulted_page(
     calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     mail: std::sync::Arc<()>,
@@ -2655,6 +2840,7 @@ fn a_faulted_page(
 /// it next diverts, while its device is made on the helper thread, or as
 /// it returns the UI's latch (between that and the restore).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg(test)]
 enum Fault {
     Lose,
     Hold,
@@ -2664,6 +2850,7 @@ enum Fault {
 
 /// One live run of the fault matrix's script on the app's threads,
 /// recorded: `faults` injected before the events so numbered.
+#[cfg(test)]
 struct Faulted {
     calls: Vec<String>,
     log: InputLog,
@@ -2694,6 +2881,7 @@ struct Faulted {
 /// steps were shown (case 146: fine 0 for 2.4), or the window was dropped
 /// before the UI took the click at all (case 147: live heard no last
 /// click, its replay did).
+#[cfg(test)]
 struct Step {
     events: Vec<Event>,
     draws: bool,
@@ -2702,6 +2890,7 @@ struct Step {
 /// The fault matrix's script: each step, a step beginning where the
 /// screen shows everything before it (a gesture begun, a click, a drag,
 /// which land where the frame on screen shows things).
+#[cfg(test)]
 fn fault_script() -> Vec<Step> {
     let lines = |dy: f32| Event::Wheel {
         delta: WheelDelta::Lines(0.0, dy),
@@ -2782,13 +2971,16 @@ fn fault_script() -> Vec<Step> {
 /// The fault matrix's fine steps: this many of [`FINE_STEP`] px, a delta
 /// off motion's grid (an `f32` of 0.4 is 419,430.406 units), so each step
 /// leaves a remainder, carried to the next (decision 4).
+#[cfg(test)]
 const FINE_STEPS: u8 = 6;
+#[cfg(test)]
 const FINE_STEP: f32 = 0.4;
 
 /// Where the fine list ends, exact: the steps' sum in whole units, every
 /// remainder carried, 2,516,582 units (dropped, 2,516,580). The other
 /// oracles compare runs with runs, and a run with its replay: all of them
 /// route through the one carry, so only an exact sum sees one dropped.
+#[cfg(test)]
 fn fine_end() -> f32 {
     // One step in units, unrounded (an f32 of 0.4 times a power of two),
     // then the sum rounded once.
@@ -2798,6 +2990,7 @@ fn fine_end() -> f32 {
 
 /// Run the fault matrix's script live, `faults` injected before the
 /// events numbered so (in the script's order, from 0).
+#[cfg(test)]
 fn run_faulted(faults: &[(usize, Fault)], tag: usize) -> Option<Faulted> {
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::Instant;
@@ -2993,6 +3186,7 @@ fn run_faulted(faults: &[(usize, Fault)], tag: usize) -> Option<Faulted> {
 }
 
 /// Whether any event of `log` went straight to the UI, input diverted.
+#[cfg(test)]
 fn diverted_input(log: &InputLog) -> bool {
     let mut diverted = false;
     lines(log).into_iter().any(|(line, _)| match line {
@@ -3011,6 +3205,7 @@ fn diverted_input(log: &InputLog) -> bool {
 
 /// Replay `run`'s log: what its handlers heard and where each frame it
 /// was seen to show had its lists, against the live run's.
+#[cfg(test)]
 fn replay_faulted(run: &Faulted) -> Result<(), String> {
     use std::sync::{Arc, Mutex, PoisonError};
 

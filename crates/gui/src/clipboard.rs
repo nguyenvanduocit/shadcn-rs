@@ -28,6 +28,10 @@ pub(crate) fn answered<C>(text: String, context: C, answer: impl FnOnce(Wrote, C
     if crate::engine::forking() || matches!(crate::engine::admit(), crate::engine::Admission::Refuse) {
         return;
     }
+    if crate::field::replay::active() {
+        answer(Ok(()), context);
+        return;
+    }
     let wrote = arboard::Clipboard::new()
         .and_then(|mut c| c.set_text(text))
         .map_err(|e| e.to_string());
@@ -37,6 +41,9 @@ pub(crate) fn answered<C>(text: String, context: C, answer: impl FnOnce(Wrote, C
 /// The clipboard's text, if it holds any: an input read.
 #[must_use]
 pub fn paste() -> Option<String> {
+    if let Some(text) = crate::field::replay::read_paste() {
+        return text;
+    }
     let text = arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok();
     crate::field::paste(text.as_deref());
     text

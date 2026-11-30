@@ -1,0 +1,9 @@
+gui-input-log 3
+platform other
+window 100 100 1
+seed 0
+wall 1234
+10 move 10 10
+11 down
+12 up
+12 incident panic f71cbdc1b6099b24 frame 1 site Click phase idle location "crates/gui/tests/field_replay.rs:42"

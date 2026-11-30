@@ -72,6 +72,15 @@ fn a_live_session_records_redacted_boundary_values() {
             cursor: Some((6, 10)),
             text: secret.clone(),
         }));
+        app.send(Event::Key {
+            key: gui::Key::Dead(Some('β')),
+            text: None,
+            repeat: false,
+        });
+        app.send(Event::Told(Told::Paste {
+            len: Some(secret.len()),
+            text: Some(secret.clone()),
+        }));
         app.send(Event::Commit(secret));
     }
     let started = std::time::Instant::now();
@@ -81,12 +90,22 @@ fn a_live_session_records_redacted_boundary_values() {
     }
     drop(app);
 
-    let path = std::fs::read_dir(&dir)
-        .expect("recording directory")
-        .map(|e| e.expect("entry").path())
-        .find(|p| p.extension().is_some_and(|s| s == "log"))
-        .expect("kept report");
-    let text = std::fs::read_to_string(path).expect("session");
+    let start = std::time::Instant::now();
+    let text = loop {
+        let report = std::fs::read_dir(&dir)
+            .expect("recording directory")
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "log"));
+        if let Some(path) = report {
+            break std::fs::read_to_string(path).expect("session");
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "kept report was not published"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    };
     assert!(text.ends_with("end clean\n"));
     for secret in &secrets {
         assert!(!text.contains(secret), "a generated secret reached the file");
@@ -96,6 +115,32 @@ fn a_live_session_records_redacted_boundary_values() {
         "a generated character reached the file"
     );
     let log = InputLog::parse(&text).expect("parse report");
+    assert_eq!(
+        log.events
+            .iter()
+            .filter(|e| matches!(
+                &e.event,
+                Event::Key {
+                    key: gui::Key::Dead(Some('a')),
+                    ..
+                }
+            ))
+            .count(),
+        128
+    );
+    assert_eq!(
+        log.events
+            .iter()
+            .filter(|e| matches!(
+                &e.event,
+                Event::Told(Told::Paste {
+                    len: Some(26),
+                    text: None
+                })
+            ))
+            .count(),
+        128
+    );
     assert_eq!(
         log.events
             .iter()
@@ -136,6 +181,16 @@ fn field_off_costs_nothing_and_field_on_adds_no_steady_frame_allocations() {
     let (baseline, disabled_writer) = measure(None);
     let baseline = baseline.expect("counting allocator");
     assert_eq!(disabled_writer, None);
+    let offscreen = gui::offscreen(
+        || || div().into_element(),
+        gui::RunOptions::default(),
+        (32, 32),
+        1.0,
+        Duration::from_millis(16),
+    )
+    .expect("offscreen field-off window");
+    assert_eq!(offscreen.field_writer_name(), None);
+    drop(offscreen);
     let dir = directory().with_extension("cost");
     let (enabled, writer) = measure(Some(FieldConfig::new(&dir, gui::field::app!())));
     assert_eq!(writer.as_deref(), Some("gui input log"));
@@ -212,9 +267,10 @@ fn repeated_layout_script_has_the_same_digest() {
     assert_ne!(initial.1, changed.1);
     let digest = format!("{:016x}", changed.1);
     println!("second digest {digest}");
-    if let Ok(expected) = std::env::var("GUI_FIELD_EXPECT_SECOND_DIGEST") {
-        assert_eq!(digest, expected, "the engine changed the recorded layout digest");
-    }
+    assert_eq!(
+        digest, "b399a6f76351ca44",
+        "the engine changed the recorded layout digest"
+    );
     std::fs::remove_dir_all(base).expect("remove test directory");
 }
 

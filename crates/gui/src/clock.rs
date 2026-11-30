@@ -338,13 +338,15 @@ fn cold_exit(_: Box<dyn std::any::Any>) {
 
 /// The time on the clock: since the app started, or where a script set it.
 fn current() -> Duration {
-    SCRIPTED.with(Cell::get).unwrap_or_else(|| start().elapsed())
+    SCRIPTED
+        .with(Cell::get)
+        .unwrap_or_else(|| crate::field::replay::origins().map_or_else(|| start().elapsed(), |origin| origin.time()))
 }
 
 /// Whether a script drives the clock ([`script`]).
 #[must_use]
 pub fn scripted() -> bool {
-    SCRIPTED.with(Cell::get).is_some()
+    SCRIPTED.with(Cell::get).is_some() || crate::field::replay::origins().is_some()
 }
 
 /// The time on the clock now, exact: real time, or where a script set it.
@@ -406,9 +408,15 @@ pub fn end_frame() {
 /// The wall time when the clock reads `at`: the epoch, taken from the
 /// system's now the first time it is asked for.
 fn wall_epoch() -> SystemTime {
+    if let Some(origin) = crate::field::replay::origins() {
+        return if origin.is_ui() {
+            WALL_EPOCH.with(Cell::get).unwrap_or(origin.epoch)
+        } else {
+            origin.epoch
+        };
+    }
     WALL_EPOCH.with(Cell::get).unwrap_or_else(|| {
-        let real = SystemTime::now();
-        let epoch = real.checked_sub(current()).unwrap_or(real);
+        let epoch = real_epoch();
         WALL_EPOCH.with(|w| w.set(Some(epoch)));
         epoch
     })
@@ -416,8 +424,11 @@ fn wall_epoch() -> SystemTime {
 
 /// The wall epoch for a new live UI thread, even if its caller is scripted.
 pub(crate) fn real_epoch() -> SystemTime {
-    let now = SystemTime::now();
-    now.checked_sub(start().elapsed()).unwrap_or(now)
+    static EPOCH: std::sync::OnceLock<SystemTime> = std::sync::OnceLock::new();
+    *EPOCH.get_or_init(|| {
+        let now = SystemTime::now();
+        now.checked_sub(start().elapsed()).unwrap_or(now)
+    })
 }
 
 pub(crate) fn set_wall_epoch(epoch: SystemTime) {
@@ -507,6 +518,7 @@ pub fn advance_to(to: Duration) -> bool {
 
 fn set_scripted(at: Duration) {
     SCRIPTED.with(|s| s.set(Some(at)));
+    crate::field::replay::publish_time(at);
     // What a timer's work reads as "now" (an animation it starts) is its own time.
     FRAME_TIME.with(|f| f.set(Some(at.nanos())));
 }

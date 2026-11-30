@@ -1,0 +1,6 @@
+gui-input-log 2
+platform other
+window 300 400 1
+1 move 20 20
+3 down
+4 up

@@ -1,0 +1,12 @@
+gui-input-log 3
+platform other
+window 100 100 1
+seed 0
+wall 1234
+0 resize 100 100 1
+1 obs grant 20
+2 obs commit
+5 obs drawn 1 20
+6 resize 160 110 1
+10 obs grant 30
+11 obs frame 2 b399a6f76351ca44

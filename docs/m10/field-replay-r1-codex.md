@@ -57,3 +57,58 @@ In `crates/gui/src/compositor/input_log.rs:396` the parser preserves an incident
 | `cargo test -p gui --test field_replay` | PASS | Plain 18/18 in 19.78 s. With `GUI_COLD_CHECK=1`, 18/18 in 20.57 s. |
 
 The independent Rust probes passed 2/2 in each mode and were removed. The Python probes called production `rows()`.
+
+## r4 verify
+
+**FAIL.** The four original fixes held. The default-parallel cold suite failed in the queued-replay fixture. T4 and T7 also accept a watchdog that ignores their requested 300 ms window. These two verdicts concern regression coverage.
+
+| Suite at default parallelism | Verdict | Output |
+|---|---|---|
+| Plain | FIXED | 26 passed, 0 failed, 1 ignored in 36.69 s. |
+| `GUI_COLD_CHECK=1` | NOT FIXED | 25 passed, 1 failed, 1 ignored in 122.03 s. At `crates/gui/tests/field_replay.rs:483`, the 20 s wait for the queued fixture's handler to start returned `Timeout` before the fixture asserted either replay outcome. The same test passed alone, cold, in 3.32 s. |
+| Plain with 20 external busy loops on 10 logical CPUs | FIXED | 26 passed, 0 failed, 1 ignored in 142.64 s. T2 printed maximum credited stalls of 1.809148291 s in Engine and zero in Setup, Line and Mail. |
+
+For the loaded run, `uptime` at 14:22 reported load averages of 91.81, 70.39, 47.48. Cargo waited for the shared build lock. During test execution at 14:27 the averages were 97.03, 88.85, 63.24. At 14:29 they were 105.00, 93.39, 68.06. All 20 external workers were alive at completion and were terminated and reaped. Each suite skipped the export comparison marked ignored by default.
+
+| Round-one check | Verdict | Independent result |
+|---|---|---|
+| Timed incident target and later input | FIXED | Plain and cold, the 50 ms timer reproduced the control signature `ef00963552257167` at EOF on line 8. The 5 ms expectation diverged at frame 1, line 8, before the 51 ms move. |
+| Damaged incident line | FIXED | Plain and cold, public replay returned `Diverged` for `5 incident panic deadbeef` with a parse diagnostic naming line 6. |
+| Triage build order | FIXED | A later sighting of v1 after a v2 fix gave `seen-again`. A v2 sighting after v1 gave `regressed` with fix evidence and `seen-again` without it. The 500 ms timestamp fraction survived. |
+| Mixed unreplayable reports | FIXED | Production `rows()` returned `unreplayable` for one truncated and one lossy report with the same signature. |
+
+| Brief test | Verdict | What the permanent test checks |
+|---|---|---|
+| T1 · engine startup | FIXED | A 6 s engine-start delay with the default watch and a 650 ms delay with a 300 ms app window both require `Clean`. In a temporary version of the short probe, charging the injected delay to Setup gave `Hung { frame: 0, line: 0, at: Setup }` and failed the assertion. |
+| T2 · correct replays under contention | FIXED | Eight concurrent callers must return `Clean` under twice the CPU count in spinners. A companion 800 ms engine delay uses a 300 ms window. The permanent assertion failed on the companion probe with the same test-only phase substitution as T1. |
+| T3 · parked handler | FIXED | Requires `Hung` in Turn at frame 2, line 8, within 600 ms of handler entry. Substituting a one-second window failed its elapsed-time assertion. |
+| T4 · spinning handler | NOT FIXED | At `crates/gui/tests/field_replay.rs:135` the handler spins and the assertion checks frame, line and Turn. The permanent test still passed with its 300 ms window replaced by one second. It lacks an assertion on the requested time bound. |
+| T5 · self-rescheduling timer | FIXED | The zero-delay timer keeps arming itself until replay returns. The test requires `Hung` in Turn on line 6, before setting the stop flag. Counting each re-arm as progress would prevent that return. |
+| T6 · parked setup and first render | FIXED | Two separate fixtures park in the respective callbacks. Both require `Hung` in Setup at frame 0. |
+| T7 · silent mail | NOT FIXED | At `crates/gui/tests/field_replay.rs:390` the fixture verifies the recorded address and a credited mail stall of at least 300 ms. It still passed with a fixed one-second window. The address test separately verifies divergence for absent mail. A credited-stall upper bound of W plus the maximum tick credit would distinguish the two windows. |
+| T8 · engine backstop | FIXED | A 500 ms backstop during engine startup must return `Starved` at frame and line zero. The companion child-process test checks the printed location and exit code 2. |
+| T9 · transient unresolved trial | FIXED | The retried schedule-free candidate must reach the same minimum as the resolved control. Mapping `Unresolved` to `Other` produced a timed log retaining the grant and failed equality. |
+| T10 · persistent unresolved trial | FIXED | The API test requires an error at trial 1. The CLI fixture forces a starved child and checks exit 2, the diagnostic and an empty output directory. Mapping `Unresolved` to `Other` returned a timed log and failed `expect_err`. |
+| T11 · child stuck on stdin | FIXED | A real parked child receives a pipe-sized workload of 2 MiB. The parent must return `Trial::Unresolved` within 3 s with a 300 ms backstop. The old false result corresponds to `Other`, which fails this match. |
+
+The four replay unit tests passed plain and cold. The engineer removed the original engine-phase mutation. Its threshold choice is visible in `watch_result`; the independent phase probe moved the injected startup work into Setup through the test API. The window and minimizer mutations reused the permanent test assertions. For T5, T6, T8 and T11 the broken-outcome assessment is by fixture and assertion inspection plus green runs on the current tree. No historical checkout was used.
+
+The one-second substitution produced the same result plain and cold on the compiled QA binary. T3 failed at its 600 ms bound, while T4 and T7 passed. An attempted rebuild during this check hit a missing `record_hoisted` method in concurrent layout edits, so these comparisons used the already-built executable. Both temporary test files were removed.
+
+## r5 verify
+
+**FAIL overall. T2, T4 and T7 are FIXED.** Replay passed at default parallelism, including a cold run with 20 external busy loops on 10 CPUs. Two other requested suites had failures on the current checkout. This verification establishes the observed failures; their cause was outside the round-five checks.
+
+| Round-four check | Verdict | Round-five evidence |
+|---|---|---|
+| T2 · contention and queued replay | FIXED | The eight replays now share a child process with the fixture’s spinners. The queued fixture in the parent waits for handler entry or replay completion. Both passed plain, cold and under added load. The loaded cold suite passed 26/26 enabled tests in 85.34 s. The one-minute load rose from 13.25 to 46.61. T2’s maximum credited stalls were 2.018 s in Engine and zero in Setup, Turn and Mail. All 20 external workers were reaped. |
+| T4 · spinning handler | FIXED | With the 300 ms window, Turn passed at 314 ms plain and 328 ms cold. Substituting one second kept the expected frame 2, line 8 and Turn classification, but failed the permanent 300–500 ms assertion at 1.071 s plain and 1.073 s cold. |
+| T7 · silent mail | FIXED | With the 300 ms window, Mail passed at 318 ms plain and 316 ms cold. Substituting one second kept the recorded mailbox address, but failed the same assertion at 1.059 s plain and 1.091 s cold. |
+
+| Default-parallel Cargo suite | Verdict | Plain | With `GUI_COLD_CHECK=1` |
+|---|---|---|---|
+| `field_replay` | FIXED | 26 passed, 1 ignored | 26 passed, 1 ignored |
+| `field_log` | NOT FIXED | 5/6. The 600-frame check at `field_log.rs:197` measured 625 allocations with recording enabled versus 619 in the baseline. A repeat passed 6/6. | 6/6 |
+| `field_incidents` | NOT FIXED | 2/5. The hook-replacement child failed, abort recovery found zero abort records instead of one, and the line-shift test could not find its incident log. A repeat passed 4/5 with the same missing-log failure at `field_incidents.rs:75`. | 5/5 on the Cargo run. An earlier direct run of the Cargo-built binary passed 3/5, failing abort recovery and the line-shift test. |
+
+The first plain Cargo recording-suite runs overlapped the loaded replay run. The plain repeats ran after the external workers exited. The T4/T7 probe reused the permanent assertions and changed only the window supplied to replay. The temporary QA file was deleted.

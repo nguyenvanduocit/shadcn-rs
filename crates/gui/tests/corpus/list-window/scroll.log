@@ -1,0 +1,6 @@
+gui-input-log 2
+platform other
+window 300 400 1
+1 move 100 180
+3 wheel lines 0 2 changed
+20 wheel lines 0 -1 changed

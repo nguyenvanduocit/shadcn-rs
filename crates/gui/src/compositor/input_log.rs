@@ -357,10 +357,37 @@ pub struct FieldFacts {
     pub header: Vec<String>,
     /// Incident and report lines, in file order.
     pub diagnostics: Vec<String>,
+    /// How many events and observations precede each diagnostic.
+    pub diagnostic_positions: Vec<usize>,
     pub lossy: bool,
     pub truncated: bool,
     pub cut: bool,
     pub clean: bool,
+}
+
+pub(crate) fn incident_fields(rest: &str) -> Result<(&str, u64, u64), String> {
+    let mut words = rest.split_whitespace();
+    let bad = || "want incident <kind> <16-digit hex signature> frame <number>".to_owned();
+    let kind = words.next().ok_or_else(bad)?;
+    let hex = words
+        .next()
+        .filter(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(bad)?;
+    let signature = u64::from_str_radix(hex, 16).map_err(|_| bad())?;
+    if words.next() != Some("frame") {
+        return Err(bad());
+    }
+    let frame = words.next().and_then(|s| s.parse().ok()).ok_or_else(bad)?;
+    let detail = words.collect::<Vec<_>>();
+    if !detail.is_empty() {
+        let tail = detail.join(" ");
+        let fields = tokens(&tail)?;
+        if !matches!(fields.as_slice(), [site, _, phase, _, location, _, ..] if site == "site" && phase == "phase" && location == "location")
+        {
+            return Err(bad());
+        }
+    }
+    Ok((kind, signature, frame))
 }
 
 impl InputLog {
@@ -398,7 +425,16 @@ impl InputLog {
                         || rest.starts_with("incident-count ")
                         || rest.starts_with("report "))
                 {
+                    if let Some(incident) = rest.strip_prefix("incident ") {
+                        if !ms.is_finite() {
+                            return Err(fail("invalid incident time"));
+                        }
+                        incident_fields(incident).map_err(|why| fail(&why))?;
+                    }
                     facts.diagnostics.push(line.to_owned());
+                    facts
+                        .diagnostic_positions
+                        .push(events.len().saturating_add(observed.len()));
                     continue;
                 }
                 if let Some(what) = rest.strip_prefix("obs ") {
@@ -487,24 +523,45 @@ impl InputLog {
                 out.push('\n');
             }
         }
+        let mut diagnostic = self
+            .field
+            .iter()
+            .flat_map(|facts| {
+                facts
+                    .diagnostics
+                    .iter()
+                    .enumerate()
+                    .map(|(i, record)| (facts.diagnostic_positions.get(i).copied().unwrap_or(usize::MAX), record))
+            })
+            .peekable();
+        let mut position = 0_usize;
+        let mut append_diagnostics = |out: &mut String, position: usize| {
+            while let Some((_, record)) = diagnostic.next_if(|(after, _)| *after <= position) {
+                out.push_str(record);
+                out.push('\n');
+            }
+        };
         let mut observed = self.observed.iter().peekable();
         for (i, e) in self.events.iter().enumerate() {
             while let Some(o) = observed.next_if(|o| o.after <= i) {
+                append_diagnostics(&mut out, position);
+                position = position.saturating_add(1);
                 out.push_str(&observation_line(o.at, o.what));
                 out.push('\n');
             }
+            append_diagnostics(&mut out, position);
+            position = position.saturating_add(1);
             out.push_str(&event_line(e.at, &e.event));
             out.push('\n');
         }
         for o in observed {
+            append_diagnostics(&mut out, position);
+            position = position.saturating_add(1);
             out.push_str(&observation_line(o.at, o.what));
             out.push('\n');
         }
+        append_diagnostics(&mut out, usize::MAX);
         if let Some(field) = &self.field {
-            for record in &field.diagnostics {
-                out.push_str(record);
-                out.push('\n');
-            }
             if field.lossy {
                 out.push_str("lossy\n");
             }

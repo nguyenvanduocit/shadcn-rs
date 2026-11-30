@@ -1547,7 +1547,8 @@ impl Pipeline {
     /// hands it on among the input (mail comes no other way to a window:
     /// ADR-0033); whether a frame is due.
     fn mail(&mut self, at: mailbox::Address) -> bool {
-        self.mail_waiting(at, Duration::ZERO)
+        let (got, changed) = self.mail_waiting(at, Duration::ZERO);
+        got.got() || changed
     }
 
     /// The last sender of the mailbox at `at` went ([`mailbox::let_go`]):
@@ -1561,11 +1562,11 @@ impl Pipeline {
     /// sender may not have sent it yet).
     /// One turn ([`Self::turn`]): the handlers are user code (each runs in
     /// the window its mailbox was made in).
-    fn mail_waiting(&mut self, at: mailbox::Address, wait: Duration) -> bool {
+    fn mail_waiting(&mut self, at: mailbox::Address, wait: Duration) -> (mailbox::Delivery, bool) {
         let got = self.turn(|_| mailbox::deliver_one(at, wait)).unwrap_or_default();
         let changed = crate::component::take_due();
         self.stale |= changed;
-        got || changed
+        (got, changed)
     }
 
     /// Run due timers and say whether a frame is due. One turn
@@ -2035,6 +2036,9 @@ pub fn run<C>(title: &str, setup: impl FnOnce() -> C + Send + 'static, mut optio
 where
     C: Fn() -> Element + 'static,
 {
+    if let Some(log) = std::env::var_os("GUI_REPLAY") {
+        crate::field::run_replay(log, setup, options);
+    }
     let field = crate::field::FieldConfig::configured(options.field.take());
     window::run_field(title, move || live(setup, options), field)
 }
@@ -2198,6 +2202,7 @@ pub struct Scenario {
     headless: Headless,
     /// Replaying a log: mail is delivered where it took it, not by frames.
     logged_mail: bool,
+    field: Option<ReplayWindow>,
 }
 
 /// Input the render thread handed on and the UI has not handled yet
@@ -2208,6 +2213,11 @@ pub struct Queued {
     pub(crate) input: Input,
     pulled: crate::compositor::Pulled,
     shown: Shown,
+}
+
+struct ReplayWindow {
+    chrome: reactive::Signal<Chrome>,
+    access: bool,
 }
 
 impl Scenario {
@@ -2250,6 +2260,46 @@ impl Scenario {
         let mut pipeline = Pipeline::new(component, true);
         pipeline.motion.set_instant(true);
         clock::script_fresh(Duration::ZERO);
+        Self::from_pipeline(pipeline, dir, (pw, ph), blank, scale, None)
+    }
+
+    pub(crate) fn field_replay<C: Fn() -> Element + 'static>(
+        setup: impl FnOnce() -> C,
+        options: RunOptions,
+        size: (u32, u32),
+        scale: f32,
+    ) -> Result<Self, ScenarioError> {
+        let (pw, ph) = size;
+        // Replay has no readback. The display dimensions still go to the pipeline.
+        let blank = Pixels::new(1, 1).ok_or(ScenarioError::Size(pw, ph))?;
+        let chrome = reactive::Signal::new(Chrome::default());
+        let mut pipeline = Pipeline::made(options.debug.log, |t| {
+            crate::environment::put_reduced_motion(t, options.reduced_motion);
+            use crate::field::replay::{WatchPhase, phase};
+            phase(WatchPhase::Setup);
+            let component = setup();
+            phase(WatchPhase::Engine);
+            decoration::decorate(chrome, Actions::default(), component)
+        });
+        pipeline.motion().set_reduced(options.reduced_motion);
+        Self::from_pipeline(
+            pipeline,
+            None,
+            size,
+            blank,
+            scale,
+            Some(ReplayWindow { chrome, access: false }),
+        )
+    }
+
+    fn from_pipeline(
+        pipeline: Pipeline,
+        dir: Option<PathBuf>,
+        (pw, ph): (u32, u32),
+        blank: Pixels,
+        scale: f32,
+        field: Option<ReplayWindow>,
+    ) -> Result<Self, ScenarioError> {
         let gpu = GpuRenderer::headless().map_err(|e| ScenarioError::Gpu(e.to_string()))?;
         let read = dir.is_some();
         let headless = Headless::new(gpu, Glyphs::for_os(), read);
@@ -2265,21 +2315,31 @@ impl Scenario {
             report: FrameReport::default(),
             headless,
             logged_mail: false,
+            field,
         })
     }
 
     /// Mail is delivered only where a replayed log took it
     /// ([`Self::mail_logged`]), from now on: a frame delivers none.
-    #[cfg(test)]
     pub(crate) fn mail_as_logged(&mut self) {
         self.logged_mail = true;
     }
 
+    #[cfg(test)]
+    pub(crate) fn mail_as_arrived(&mut self) {
+        self.logged_mail = false;
+    }
+
     /// Deliver the value the mailbox at `at` was sent, where the log took
     /// it, waiting up to `wait` for its sender to send it; whether it came.
-    #[cfg(test)]
-    pub(crate) fn mail_logged(&mut self, at: mailbox::Address, wait: Duration) -> bool {
-        self.pipeline.mail_waiting(at, wait)
+    pub(crate) fn mail_logged(&mut self, at: mailbox::Address, wait: Duration) -> mailbox::Delivery {
+        self.pipeline.mail_waiting(at, wait).0
+    }
+
+    pub(crate) fn advance_replay(&mut self, at: Duration) {
+        if at >= clock::current_time() {
+            self.pipeline.turn(|_| clock::advance_to(at));
+        }
     }
 
     /// Check every frame from now on against one built cold, panicking where
@@ -2449,10 +2509,37 @@ impl Scenario {
             self.pipeline.turn(|_| mailbox::deliver());
         }
         let begin = self.headless.begin(present_at);
+        if self.field.is_some() {
+            crate::field::begin_frame(None);
+        }
         between(self);
-        self.pipeline
-            .draw_with(&mut self.headless, begin, self.size, self.scale, &mut self.report);
-        self.reports.push(self.report.clone());
+        if let Some(field) = &self.field {
+            let (headless, size, scale, report) = (&mut self.headless, self.size, self.scale, &mut self.report);
+            let nodes = self
+                .pipeline
+                .turn(|pipeline| {
+                    use crate::field::replay::{WatchPhase, phase};
+                    let previous = (report.number == 0).then(|| phase(WatchPhase::Setup));
+                    pipeline.draw_frame(headless, begin, size, scale, report);
+                    if let Some(previous) = previous {
+                        phase(previous);
+                    }
+                    crate::field::stage_frame(report);
+                    if field.access {
+                        let nodes = pipeline.access_update_in(scale, "").nodes.len();
+                        crate::field::stage_access_nodes(nodes);
+                        nodes
+                    } else {
+                        0
+                    }
+                })
+                .unwrap_or_default();
+            crate::field::finish_frame(nodes, Some(report));
+        } else {
+            self.pipeline
+                .draw_with(&mut self.headless, begin, self.size, self.scale, &mut self.report);
+            self.reports.push(self.report.clone());
+        }
         Ok(self.report.clone())
     }
 
@@ -2465,9 +2552,16 @@ impl Scenario {
 
     /// A main frame granted for `present_at` (nanoseconds on the frame
     /// clock), as a recorded log's grant says (ADR-0033).
-    #[cfg(test)]
     pub(crate) fn frame_for(&mut self, present_at: u64) -> Result<FrameReport, ScenarioError> {
         self.render_for(present_at, |_| {})
+    }
+
+    pub(crate) fn frame_for_input(
+        &mut self,
+        present_at: u64,
+        input: impl FnOnce(&mut Self),
+    ) -> Result<FrameReport, ScenarioError> {
+        self.render_for(present_at, input)
     }
 
     /// A frame whose commit the render thread drops (a delta after a panic,
@@ -2515,7 +2609,6 @@ impl Scenario {
     }
 
     /// The scene last committed by the UI, and the compositor under it (tests).
-    #[cfg(test)]
     pub(crate) fn parts(&mut self) -> (&Scene, &mut Headless) {
         (self.pipeline.painter.scene(), &mut self.headless)
     }
@@ -2545,7 +2638,6 @@ impl Scenario {
     /// Take what the platform told of its window as the live UI takes it
     /// (`window::ui_loop`, ADR-0033): a replayed log's size and scale (the
     /// next frame lays out at them), focus, visibility and decorations.
-    #[cfg(test)]
     pub(crate) fn told(&mut self, told: &crate::compositor::input_log::Told) -> Result<(), ScenarioError> {
         // What the platform says of this window is its own: one turn of it.
         let window = Rc::clone(&self.pipeline.focus);
@@ -2553,7 +2645,6 @@ impl Scenario {
     }
 
     /// [`Self::told`], inside its turn `t`.
-    #[cfg(test)]
     fn take_told(
         &mut self,
         t: &crate::engine::Turn,
@@ -2565,7 +2656,7 @@ impl Scenario {
                 let (pw, ph) = *size;
                 // A window of no size (minimized, Codex r12 5c) is one as
                 // live takes it: its size kept, no pixels to read back.
-                if pw > 0 && ph > 0 {
+                if self.field.is_none() && pw > 0 && ph > 0 {
                     self.blank = Pixels::new(pw, ph).ok_or(ScenarioError::Size(pw, ph))?;
                 }
                 self.size = (pw, ph);
@@ -2575,13 +2666,28 @@ impl Scenario {
                     crate::environment::put_window_size(t, (logical(pw), logical(ph)));
                 }
             }
-            Told::Focused => {
+            Told::Focused if self.field.is_none() => {
                 self.pipeline.reload_text_settings();
             }
+            Told::Settings(settings) => self.pipeline.text.apply_settings(*settings),
             Told::Visible(v) => crate::environment::put_window_visible(t, *v),
-            Told::Chrome(c) => self.pipeline.window_active_in(t, c.active),
+            Told::Chrome(c) => {
+                self.pipeline.window_active_in(t, c.active);
+                if let Some(field) = &self.field {
+                    field.chrome.set(c.clone());
+                }
+            }
+            Told::Access(on) => {
+                if let Some(field) = &mut self.field {
+                    field.access = *on;
+                    self.pipeline.access_reset();
+                    if *on {
+                        self.pipeline.access_update_in(self.scale, "");
+                    }
+                }
+            }
             Told::Lost => self.pipeline.recommit(),
-            Told::Access(_) | Told::Quit | Told::Settings(_) | Told::Paste { .. } => {}
+            Told::Focused | Told::Quit | Told::Paste { .. } => {}
         }
         Ok(())
     }
@@ -2726,7 +2832,6 @@ impl Scenario {
 
     /// [`Self::send`], routed in `shown` (the frame a recorded log says it
     /// was routed in) rather than in what shows now.
-    #[cfg(test)]
     pub(crate) fn send_shown(&mut self, input: Input, shown: Shown) -> Outcome {
         let pulled = self.headless.pull();
         self.handle(Queued { input, pulled, shown })
@@ -2734,7 +2839,6 @@ impl Scenario {
 
     /// Take in, as the UI does with a drag move it holds, what the
     /// compositor scrolled since the last hand-off: whether it moved.
-    #[cfg(test)]
     pub(crate) fn take_pull(&mut self) -> bool {
         let pulled = self.headless.pull();
         self.pipeline.take_pulled(&pulled);
