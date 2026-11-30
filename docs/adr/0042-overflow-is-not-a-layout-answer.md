@@ -1,6 +1,6 @@
 # 0042. Overflow is not a layout answer
 
-Status: accepted 2026-11-30 (architect, GATE no-go on Lay, issue 145; D122 task LAY-OVERFLOW). Not yet built.
+Status: accepted 2026-11-30 (architect, GATE no-go on Lay, issue 145; D122 task LAY-OVERFLOW). Amended by D127 (scope of "sibling-independent", per-axis clip rule). Not yet built.
 Supersedes the ADR-0014 "As built" clause that a boundary whose scrollable overflow changed passes the change up
 (`0014-...md:209-210`, built as `relayout()`'s `outer = true`, `crates/gui/src/layout/engine/mod.rs:1259-1261`).
 It also amends ADR-0014's and ADR-0027's verify rule: a node whose content changed is checked against its old
@@ -100,7 +100,7 @@ where the child that held an extremum shrinks. That part is ours.
 - Overflow never causes a parent's layout algorithm to run.
 
 The cost of an edit that does not change any size is bounded by the changed nodes and their ancestor chain up to the
-first box whose contribution did not change or that clips or contains. It never depends on the number of siblings.
+first box whose contribution did not change or that clips or contains. Its calls into nodes never depend on the number of siblings; the flag scans that find dirty children are parked to LAY-DIRTY (amendment D127).
 
 ### Rules
 
@@ -171,6 +171,109 @@ first box whose contribution did not change or that clips or contains. It never 
   the row count.
 - Both are ratcheted by a `LAYOUT-MEASURE` harness in `tools/measures.txt` whose layout-call counts are exact (any
   rise is a REGRESS).
+
+## Amendment D127 (2026-11-30): what "sibling-independent" covers, and the per-axis clip rule
+
+The engineer's red tests confirmed 105, 1,005 and 10,005 calls for the in-box rename, with cold geometry equal. They
+also showed that taking overflow out of layout answers does not make the *whole* edit independent of N. Three loops
+still look at every sibling, read from the code at `2fe98dac`:
+- `Node::settle` folds over all children for `count`, `floats` and `oof` (`mod.rs:977`, `:986`, `:990`);
+- `relayout()` filters all children to find jobs, then sweeps all of them for `failed` (`mod.rs:1215-1230`);
+- above the engine, `patch_children` loops over every kid of the patched parent, and then `sum_below` runs
+  (`crates/gui/src/layout/patch.rs:660-680`).
+
+The Decision section's sentence "never depends on the number of siblings" was too strong for this task. It is
+narrowed here.
+
+### 1. Per-row work is a call into a row; a scan is a touch, and it is parked
+
+- **Per-row work**, which "no per-row work in a long list" forbids, is any call that does work *for* a row. That
+  includes a layout algorithm run, a measure, a cache lookup (hit or miss), an overflow-walk visit, an
+  escape-index update, a setup and a binding. LAY-OVERFLOW makes all of these O(1) in N. The counts that judge it
+  are `layout_calls`, `layout_misses` and `overflow_walk`, and they must be equal at 100, 1,000 and 10,000 rows.
+  This is also how GATE-LAY reads its revisit condition, "the same in-box rename stays bounded as row count grows".
+- **A touch** is a read of a flag in a parent's contiguous `children` vector, made to *find* the changed
+  rows. LAY-OVERFLOW leaves these scans O(N). They are measured, not hidden: a new `Stats.scanned` counter counts
+  the children that `relayout()` examines while discovering jobs, and the harness prints it as `layout_scan`. It is
+  recorded and is expected to grow with N. It is **parked**, not accepted. Follow-up task **LAY-DIRTY** (engine
+  lane, below) must make it O(changed) before RELEASE. The ambition targets millions of items, and a scan per
+  keystroke over a 10,000-row eager table is a real cost even when each step is cheap.
+- **The overflow walk itself must not scan.** A walk that found marked children by a fresh pass over `children`
+  would just be option 2 again. So the walk rides `relayout()`'s recursion. Each job returns its contribution
+  delta (child index, old contribution, new contribution) the way it returns `failed` today. The parent applies
+  the delta to its escape index once its jobs are done, and returns its own delta up. There is no second
+  descent from the root, and no visit to an unmarked sibling. The `overflow_self` and `overflow_child` bits of rule
+  3 become this returned delta. A parent with no job whose delta is non-empty does no overflow work.
+- **The contribution's frame.** Rule 2's stored "origin" is the whole parent-frame input of the shared
+  contribution function: location, `parent_is_scroll_container`, and the parent's padding and `reversed`, as in
+  Taffy's `ScrollableOverflowContainer` (`references/taffy/src/compute/common/scrollable_overflow.rs:8-12`).
+  The box-only contribution and the full contribution both come from that one function (`stack.rs:266`), called
+  once with propagation on and once with it off. So the zero-size cutoff and the unreachable-in-a-scroller cutoff
+  (`stack.rs:292-308`) are never re-derived by the index.
+
+**Why not build the indexed dirty set in this task.** It changes `settle`'s contract: it must take the changed child
+indices, not only a `Change`. That contract is shared with the structure layer (`patch.rs:307-309`, `:681`). The
+set also brings failure classes of its own: an index made stale by a reorder, an entry for a removed child, a
+duplicate entry, and a set left half-drained by a panic mid-pass. Building it and the escape index in one cap-3
+round puts two engine contracts under one review. Parking it costs one O(N) flag scan per pass. It adds no
+calls into rows and no wrong shape that the follow-up has to undo. The returned-delta walk is exactly what
+LAY-DIRTY's list will drive.
+
+### LAY-DIRTY (follow-up, engine lane, filed)
+
+- **Shape.** Each parent keeps a list of the child indices that reported a change this pass, and `settle` gains the
+  indices it was given. The patch walk already knows the index (`ci` in `patch.rs:663-669`).
+  - `relayout()` iterates the list instead of filtering `children`. The `failed` sweep and the overflow deltas
+    use the same list.
+  - The `settle` summaries are kept by delta: `count` adds new minus old for each changed child, and `floats`
+    and `oof` become counts of children that carry the trait.
+  - A structural change (`content`) clears the list, because the parent's algorithm runs over every child then
+    anyway. Indices are only valid between structural changes.
+  - `unwind` clears every list.
+- **Why a list per parent and not a global set.** Flutter keeps one list per owner and sorts it by depth on every
+  flush (`references/flutter/packages/flutter/lib/src/rendering/object.dart:1105`, `:1161-1176`). Compose keeps a
+  `DepthSortedSet` tree ordered by depth
+  (`references/androidx/compose/ui/ui/src/commonMain/kotlin/androidx/compose/ui/node/MeasureAndLayoutDelegate.kt:48`,
+  `:402-430`; `DepthSortedSet.kt:118`). Blink keeps a list of layout roots (`layout_subtree_root_list_`,
+  `references/chromium/third_party/blink/renderer/core/frame/local_frame_view.cc:843-850`). For a box that is not a
+  root, Blink marks the container chain (`layout_object.cc:1660`) and the container's algorithm walks every child
+  again as cache hits. That is our O(N) today.
+  - A global depth-ordered set does not fit ADR-0014's parallel islands, because each island owns its subtree and
+    no shared set should cross threads.
+  - It also costs O(d log d) per flush for an order that our recursion already gives, deepest first.
+  - A list per parent is O(changed), it is local to the thread that owns the subtree, and it needs no sort.
+- **Scope of the measure.** LAY-DIRTY first counts touches end to end for the GATE repro: patch walk, `settle`
+  and `relayout`. Its acceptance is `layout_scan` equal across n. If the structure layer's `patch_children` loop
+  still touches every kid, that part is filed to the structure-and-identity owner, with the count attached.
+- **Failure classes:** 1 (a panic mid-pass leaves a list half-drained), 13 (per-row work), and 18 (a stale index read
+  again), plus a generator step that reorders children and edits one row in the same pass.
+
+### 2. The per-axis clip rule (CSS Overflow 3)
+
+CSS Overflow Module Level 3, section 3.1, gives the computed value of `overflow-x` and `overflow-y` as follows: "as
+specified, except with `visible`/`clip` computing to `auto`/`hidden` (respectively) if one of `overflow-x` or
+`overflow-y` is neither `visible` nor `clip`" (<https://www.w3.org/TR/css-overflow-3/#overflow-properties>). The
+`clip` value "forbids all scrolling" and does not make the box a scroll container. Section 2.2 says a box's
+scrollable overflow includes its descendants' scrollable overflow except where the box clips it.
+
+The rule the escape index and the walk use:
+- **A box that is a scroll container stops both axes.** That is a box with `Hidden` or `Scroll` (or `Auto`) on
+  *either* axis. After the computed-value fixup, the other axis is never `visible`. So `Hidden`/`Visible` clips
+  both axes, and its contribution is its border box on all four edges.
+- **Otherwise, the rule applies per axis.** A `Clip` axis contributes the border box on that axis's two edges. A
+  `Visible` axis lets the overflow escape on its two edges. So `Clip`/`Visible` stops x and lets y through.
+- **Containment** (`contain: layout` or `paint`) stops both axes.
+
+This is what `overflow_contribution` already computes (`stack.rs:274-279`), and Taffy does the same
+(`scrollable_overflow.rs:60-64`). The engineer's cold repro confirms it: bottom 20 for `Hidden`/`Visible`, bottom 90
+for `Clip`/`Visible`.
+
+The escape index holds a child on an edge only where that edge escapes. The walk continues to the parent while
+*any* edge of the node's contribution changed. A y-only change under `Clip`/`Visible` therefore goes up on top and
+bottom and leaves left and right untouched. No other per-axis logic is needed.
+
+The test-side `model_overflow` must apply the computed-value fixup itself, from the description's two specified
+values. It must not read the engine's `is_scroll_container`, because it is a referee (failure class 11).
 
 ## Consequences
 

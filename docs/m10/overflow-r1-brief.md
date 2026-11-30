@@ -51,11 +51,13 @@ with `GUI_COLD_CHECK=1`. Each one compares every node's box **and** `scrollable_
    - Shrink b to 40 px. It must be the column's box.
    - Grow a row to exactly b's old edge and shrink it again, to cover ties.
    - Assert cold equality at each step, and calls equal across n in {100, 1,000, 10,000}.
-3. **`overflow_stops_at_a_box_that_clips`.**
-   - The same as test 2, but the column is inside a parent with `overflow` hidden on x only.
-   - Assert that the overflow walk stops on x and continues on y. The walk count is exposed in `Stats`; see "Measure"
-     below.
-   - Assert cold equality.
+3. **`overflow_stops_at_a_box_that_clips`** (per-axis rule, ADR-0042 amendment D127 §2, CSS Overflow 3 §3.1).
+   - Use the same setup as test 2, with the column inside a parent whose overflow is `Clip` on x and `Visible`
+     on y. Assert that the walk stops on left and right and continues on top and bottom.
+   - Run it again with `Hidden`/`Visible`. That parent is a scroll container, so it stops both axes. Its
+     contribution is its border box, and `overflow_walk` does not pass it.
+   - Assert cold equality in both cases. The engineer's cold repro gives these values: bottom 90 for
+     `Clip`/`Visible`, and bottom 20 for `Hidden`/`Visible`.
 4. **`a_verified_child_whose_overflow_moved_does_not_rerun_its_parent`** (the verify path).
    - Setup: a CSS flex column of n items with `width: 300px; height: 20px`. Flex asks each item its basis, so no item
      is a boundary. Each item holds a label.
@@ -76,12 +78,13 @@ with `GUI_COLD_CHECK=1`. Each one compares every node's box **and** `scrollable_
   node's `scrollable_overflow_rect` with the cold rebuild. Today the generator cannot see an overflow bug at all.
 - **Independent model.** Add `model_overflow(cold tree, desc)` to the test. It is a recursive union of the children's
   border boxes and their overflow, clipped per axis by the description's clip style, following CSS Overflow 3's
-  scrollable-overflow rule. Write it in the test file: it must not call `overflow_contribution` or any engine
+  scrollable-overflow rule. It applies the §3.1 computed-value fixup itself: if either axis is neither `visible`
+  nor `clip`, both axes clip. It must not read the engine's `is_scroll_container`. Write it in the test file: it must not call `overflow_contribution` or any engine
   function. Check `cold == model_overflow` on pure typed trees, so the cold path is judged too (class 11).
 - **New edits:**
   - step kind 9: grow a label beyond its `fixed` slot so that its overflow escapes;
   - step kind 10: shrink the label that holds its container's extreme edge (find it from the model);
-  - step kind 11: toggle a container's clip per axis (`Overflow::Hidden` on x, on y, on both, or none). Add `clip` to
+  - step kind 11: toggle a container's overflow per axis, drawn from {`Visible`, `Clip`, `Hidden`} for each axis. This covers `Clip` on one axis, `Hidden` on one axis (which stops both), and both axes. Add `clip` to
     `Desc` and `restyle` if they are missing.
 
   Draw these with the existing label step 8 so that the pass-bound check still runs.
@@ -107,22 +110,44 @@ LAYOUT-MEASURE escaping shrink n=1000: layout_calls 2 layout_misses 2 overflow_w
 LAYOUT-MEASURE same-width rename n=1000: layout_calls 2 layout_misses 1 overflow_walk 0 alloc 0
 ```
 
-`overflow_walk` is a new `Stats` counter: the nodes the overflow walk visited. The numbers above are illustrative.
-Record what the fix gives. The harness itself asserts that every count is equal across the three n.
+`overflow_walk` is a new `Stats` counter: the nodes the overflow walk visited. `layout_scan` is a second new
+counter, `Stats.scanned`: the children that `relayout()` examined while finding jobs. It is expected to be about n
+(D127 parks it to LAY-DIRTY). Print it on every line, for example `... overflow_walk 2 layout_scan 1000 alloc 0`. The numbers above are illustrative.
+Record what the fix gives. The harness asserts that every count **except `layout_scan`** is equal across the three n. It asserts
+`layout_scan` only to be at most the parent's child count plus the ancestors' child counts. That stops the walk
+from adding a second scan.
 
-`score.py` ratchets only `setups`, `unmounts` and `bindings` exactly (`tools/score.py:76`). Adding `layout_calls`,
-`layout_misses` and `overflow_walk` to `EXACT`, so that any rise is a REGRESS, is a measurement-budget change. Ask
-performance-dx-lead before editing `score.py`; the architect recommends it.
+D125 already makes `layout_calls`, `layout_misses` and `overflow_walk` EXACT in `score.py`. Whether `layout_scan`
+also becomes EXACT is up to performance-dx-lead. Because it is compared per line, a stable O(n) value does not
+REGRESS. The architect recommends making it EXACT, so that no change adds a scan before LAY-DIRTY removes them.
+
+## Scope of "sibling-independent" (D127)
+
+Read ADR-0042's amendment D127 before coding. In short:
+- This task bounds the **calls into rows**: layout calls, misses, cache hits, overflow-walk visits and escape-index
+  updates.
+- It does **not** remove the flag scans that find dirty children. These are `settle`'s folds (`mod.rs:977-990`),
+  `relayout()`'s job filter and `failed` sweep (`mod.rs:1215-1230`), and the kid loop in `patch.rs`. They are
+  counted as `layout_scan`, parked, and built in **LAY-DIRTY**.
+- The overflow walk must not add a scan. It runs as deltas returned up `relayout()`'s recursion: each job returns
+  (index, old contribution, new contribution), and the parent applies the delta to its escape index. There is no
+  separate descent that looks for bits.
+- Store the contribution's whole parent frame: location, `parent_is_scroll_container`, padding and `reversed`.
+  Derive the box-only contribution and the full contribution from the one shared function.
 
 ## Out of scope (file, do not fix)
 
 - `place.rs:318-345` computes a scroll container's range from its children's margin boxes and ignores descendant
   overflow. Chrome includes it. That is filed as its own issue, and ADR-0042 "Revisit when" covers it.
 - Bridge-only defects follow the bridge rule (owner K8).
+- The dirty-child index (LAY-DIRTY, ADR-0042 amendment D127). It is filed. Do not build it here.
 
 ## Done when
 
-- Tests 1–6 are red before the change and green after, plain and cold.
+- Tests 1–6 are red before the change and green after, plain and cold. Test 3 covers both `Clip`/`Visible` and
+  `Hidden`/`Visible`.
+- `layout_calls`, `layout_misses` and `overflow_walk` are equal at 100, 1,000 and 10,000 rows. `layout_scan` is
+  recorded at each n.
 - The generator, with the overflow referee and the new steps, passes 300 debug seeds × 4 schedules, and both
   referee proofs fail as intended.
 - The `LAYOUT-MEASURE` rows are recorded and `score.py --measure` shows no REGRESS.
