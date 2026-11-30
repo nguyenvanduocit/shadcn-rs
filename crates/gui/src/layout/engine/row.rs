@@ -83,6 +83,17 @@ struct Item {
     oof_candidates: OofCandidates,
 }
 
+/// What a batch puts ahead for one item (ADR-0039), worked out once for
+/// the batch and the loop: the probes for its base size, in order
+/// ([`base_probes`]), and its final layout ([`final_input`]). Kept apart
+/// from [`Item`], in buffers taken only where a batch runs. The flex
+/// algorithm keeps its items' plans in the same buffers.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Plan {
+    pub(super) asks: [Option<LayoutInput>; 2],
+    pub(super) place: Option<LayoutInput>,
+}
+
 impl Item {
     /// Whether its used height is its line's: `auto` with `align-self:
     /// stretch` and no `auto` cross margin.
@@ -106,6 +117,31 @@ const SPARE_ITEMS: usize = 256;
 crate::engine::engine_local! {
     /// The items a run works on, kept between runs (one per nesting level and thread).
     [Fresh] static SCRATCH: RefCell<Vec<Vec<Item>>> = const { RefCell::new(Vec::new()) };
+    /// The plans of a run that batches ([`Plan`]), kept as `SCRATCH` is.
+    [Fresh] static PLANS: RefCell<Vec<Vec<Plan>>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(super) fn take_plans() -> Vec<Plan> {
+    PLANS
+        .with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.pop()))
+        .unwrap_or_default()
+}
+
+#[inline]
+pub(super) fn give_plans(mut plans: Vec<Plan>) {
+    // Not taken (no batch ran): nothing to keep.
+    if plans.capacity() == 0 {
+        return;
+    }
+    plans.clear();
+    PLANS.with(|p| {
+        if let Ok(mut p) = p.try_borrow_mut()
+            && p.len() < SPARE
+            && plans.capacity() <= SPARE_ITEMS
+        {
+            p.push(plans);
+        }
+    });
 }
 
 fn take_scratch() -> Vec<Item> {
@@ -114,13 +150,18 @@ fn take_scratch() -> Vec<Item> {
         .unwrap_or_default()
 }
 
-crate::engine::parts_whole!(Item);
+crate::engine::parts_whole!(Item, Plan);
 
 /// Drop this thread's kept buffers: a pool thread lets go of them when its
 /// job group ends, so what is held after a pass does not depend on which
 /// threads the pool happened to run it on.
 pub(super) fn release_scratch() {
     SCRATCH.with(|p| {
+        if let Ok(mut p) = p.try_borrow_mut() {
+            *p = Vec::new();
+        }
+    });
+    PLANS.with(|p| {
         if let Ok(mut p) = p.try_borrow_mut() {
             *p = Vec::new();
         }
@@ -684,13 +725,13 @@ fn generate<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, c: &Constants, item
     true
 }
 
-/// Taffy's `determine_flex_base_size` for one item.
-fn flex_base_size<S: NodeStyle, L: Measure>(
-    view: &mut View<'_, S, L>,
-    c: &Constants,
-    available: Size<AvailableSpace>,
-    item: &mut Item,
-) {
+/// The probes [`flex_base_size`] asks `item`, in its order: its flex base
+/// size (unless the basis is definite) and its min-content width (where
+/// its minimum is automatic). One computation for the batch and the loop
+/// alike (ADR-0039): kept in `item.asks` where a batch puts them ahead,
+/// handed straight to the loop where none does.
+#[inline]
+fn base_probes(c: &Constants, available: Size<AvailableSpace>, item: &Item) -> [Option<LayoutInput>; 2] {
     let cross_parent = c.node_inner_size.height;
     let child_parent_size = Size {
         width: None,
@@ -728,19 +769,12 @@ fn flex_base_size<S: NodeStyle, L: Measure>(
         }
         ckd
     };
-    let automatic = if item.overflow.x.is_scroll_container() {
-        Some(0.0)
-    } else {
-        None
-    };
-    let wants_min_content = item.min_size.width.or(automatic).is_none();
-    item.flex_basis = 'basis: {
-        if !item.basis_is_content
-            && let Some(basis) = item.styled_basis.or(item.size.width.filter(|_| item.basis_is_auto))
-        {
-            item.flex_basis_is_definite = true;
-            break 'basis basis;
-        }
+    let basis = (item.basis_is_content
+        || item
+            .styled_basis
+            .or(item.size.width.filter(|_| item.basis_is_auto))
+            .is_none())
+    .then(|| {
         let space = Size {
             width: if available.width == AvailableSpace::MinContent {
                 AvailableSpace::MinContent
@@ -749,54 +783,84 @@ fn flex_base_size<S: NodeStyle, L: Measure>(
             },
             height: cross_available,
         };
-        // The automatic minimum below asks the same child for its
-        // min-content: a leaf is measured once for both.
-        if space.width == AvailableSpace::MaxContent && wants_min_content {
-            let min_space = Size {
-                width: AvailableSpace::MinContent,
-                height: cross_available,
-            };
-            view.prime_pair(
-                item.child,
-                &probe(known, child_parent_size, space, RequestedAxis::Horizontal),
-                &probe(known, child_parent_size, min_space, RequestedAxis::Horizontal),
-            );
+        probe(known, child_parent_size, space, RequestedAxis::Horizontal)
+    });
+    let min = item.min_size.width.or(automatic(item)).is_none().then(|| {
+        let space = Size {
+            width: AvailableSpace::MinContent,
+            height: cross_available,
+        };
+        probe(known, child_parent_size, space, RequestedAxis::Horizontal)
+    });
+    [basis, min]
+}
+
+/// Item `item`'s final layout: one computation for the batch and the loop
+/// alike (ADR-0039).
+#[inline]
+fn final_input(c: &Constants, item: &Item) -> LayoutInput {
+    LayoutInput {
+        run_mode: RunMode::PerformLayout,
+        sizing_mode: SizingMode::ContentSize,
+        axis: RequestedAxis::Both,
+        known_dimensions: item.target_size.map(Some),
+        known_dimensions_are_definite: definiteness(c, item),
+        parent_size: c.node_inner_size,
+        available_space: size_sub(c.container_size, item.margin.sum_axes())
+            .map(|s| AvailableSpace::Definite(s.max(0.0))),
+        vertical_margins_are_collapsible: Line::FALSE,
+    }
+}
+
+/// The automatic minimum width of `item` where it is a scroll container.
+fn automatic(item: &Item) -> Option<f32> {
+    if item.overflow.x.is_scroll_container() {
+        Some(0.0)
+    } else {
+        None
+    }
+}
+
+/// Taffy's `determine_flex_base_size` for one item, asking it `asks`
+/// ([`base_probes`]).
+fn flex_base_size<S: NodeStyle, L: Measure>(
+    view: &mut View<'_, S, L>,
+    item: &mut Item,
+    [basis, min]: [Option<LayoutInput>; 2],
+) {
+    item.flex_basis = match (
+        basis,
+        item.styled_basis.or(item.size.width.filter(|_| item.basis_is_auto)),
+    ) {
+        (Some(basis), _) => {
+            // The automatic minimum below asks the same child for its
+            // min-content: a leaf is measured once for both.
+            if basis.available_space.width == AvailableSpace::MaxContent
+                && let Some(min) = &min
+            {
+                view.prime_pair(item.child, &basis, min);
+            }
+            view.child_layout(id(item.child), basis, None).size.width
         }
-        measure(
-            view,
-            item.child,
-            known,
-            child_parent_size,
-            space,
-            RequestedAxis::Horizontal,
-        )
-        .width
+        (None, definite) => {
+            item.flex_basis_is_definite = true;
+            definite.unwrap_or(0.0)
+        }
     };
     let padding_border_sum = item.padding.horizontal_axis_sum() + item.border.horizontal_axis_sum();
     item.flex_basis = item.flex_basis.max(padding_border_sum);
     item.inner_flex_basis = item.flex_basis - padding_border_sum;
     let padding_border_axes_sums = rect_add(item.padding, item.border).sum_axes().map(Some);
-    item.resolved_minimum_main_size = match item.min_size.width.or(automatic) {
-        Some(min) => min,
-        None => {
-            let space = Size {
-                width: AvailableSpace::MinContent,
-                height: cross_available,
-            };
-            let min_content = measure(
-                view,
-                item.child,
-                known,
-                child_parent_size,
-                space,
-                RequestedAxis::Horizontal,
-            )
-            .width;
+    item.resolved_minimum_main_size = match (min, item.min_size.width.or(automatic(item))) {
+        (_, Some(min)) => min,
+        (Some(min), None) => {
+            let min_content = view.child_layout(id(item.child), min, None).size.width;
             min_content
                 .maybe_min(item.size.width)
                 .maybe_min(item.max_size.width)
                 .maybe_max(padding_border_axes_sums.width)
         }
+        (None, None) => 0.0,
     };
     let hypothetical_inner_min = item
         .resolved_minimum_main_size
@@ -1185,9 +1249,30 @@ fn preliminary<S: NodeStyle, L: Measure>(
     if !generate(view, &c, items) {
         return None;
     }
-    for item in items.iter_mut() {
-        flex_base_size(view, &c, available, item);
+    // The base-size probes, worked out once: put ahead in parallel
+    // (ADR-0039), then asked in turn.
+    let ahead = view.parallel();
+    let mut plans = if ahead { take_plans() } else { Vec::new() };
+    if ahead {
+        plans.extend(items.iter().map(|item| Plan {
+            asks: base_probes(&c, available, item),
+            place: None,
+        }));
+        view.batch(
+            items
+                .iter()
+                .zip(&plans)
+                .flat_map(|(item, p)| p.asks.iter().flatten().map(|q| (item.child, *q))),
+        );
     }
+    for (k, item) in items.iter_mut().enumerate() {
+        let asks = match plans.get(k) {
+            Some(p) => p.asks,
+            None => base_probes(&c, available, item),
+        };
+        flex_base_size(view, item, asks);
+    }
+    give_plans(plans);
 
     // 9.3. Main size determination.
     if let Some(inner_main) = c.node_inner_size.width {
@@ -1338,6 +1423,22 @@ fn preliminary<S: NodeStyle, L: Measure>(
         c.content_box_inset.left
     };
     let count = items.len();
+    // The final layouts, worked out once ([`final_input`]): put ahead in
+    // parallel (ADR-0039), then asked in turn.
+    let ahead = view.parallel();
+    let mut plans = if ahead { take_plans() } else { Vec::new() };
+    if ahead {
+        plans.extend(items.iter().map(|item| Plan {
+            asks: [None; 2],
+            place: Some(final_input(&c, item)),
+        }));
+        view.batch(
+            items
+                .iter()
+                .zip(&plans)
+                .filter_map(|(item, p)| p.place.map(|q| (item.child, q))),
+        );
+    }
     for k in 0..count {
         let at = if c.reverse {
             count.saturating_sub(1).saturating_sub(k)
@@ -1345,17 +1446,11 @@ fn preliminary<S: NodeStyle, L: Measure>(
             k
         };
         let Some(item) = items.get_mut(at) else { continue };
-        let input = LayoutInput {
-            run_mode: RunMode::PerformLayout,
-            sizing_mode: SizingMode::ContentSize,
-            axis: RequestedAxis::Both,
-            known_dimensions: item.target_size.map(Some),
-            known_dimensions_are_definite: definiteness(&c, item),
-            parent_size: c.node_inner_size,
-            available_space: size_sub(c.container_size, item.margin.sum_axes())
-                .map(|s| AvailableSpace::Definite(s.max(0.0))),
-            vertical_margins_are_collapsible: Line::FALSE,
+        let input = match plans.get(at) {
+            Some(p) => p.place,
+            None => Some(final_input(&c, item)),
         };
+        let Some(input) = input else { continue };
         let mut out = view.child_layout(id(item.child), input, None);
         let size = out.size;
         let offset_main = if c.rtl {
@@ -1492,6 +1587,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
         );
     }
 
+    give_plans(plans);
     let first = items.first().map(|item| item.baseline);
     let mut output =
         LayoutOutput::from_sizes_and_baselines(c.container_size, overflow_rect, Baselines::from_first(first));

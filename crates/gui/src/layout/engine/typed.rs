@@ -499,28 +499,51 @@ impl<S: NodeStyle + Default, L: Measure> Node<S, L> {
 pub fn check_passes<S: NodeStyle, L>(root: &Node<S, L>) -> Vec<String> {
     let mut faults = Vec::new();
     let mut path = Vec::new();
-    walk(root, None, None, &mut path, &mut faults);
-    faults
+    walk(root, None, None, false, &mut path, &mut faults);
+    faults.into_iter().map(|(_, f)| f).collect()
+}
+
+/// [`check_passes`] split in two (D105): the faults of pure typed subtrees
+/// ([`Bound::Strict`], the exact two measures and one layout, a gate), and
+/// those of the bridge region ([`Bound::RegionRoot`], [`Bound::Below`]),
+/// reported only: there the scaling test (`tests/typed_layout.rs`,
+/// `the_bridge_region_scales_by_a_constant_factor`) judges, not the
+/// per-node constants of D084-D087 and D095.
+#[must_use]
+pub fn check_passes_split<S: NodeStyle, L>(root: &Node<S, L>) -> (Vec<String>, Vec<String>) {
+    let mut faults = Vec::new();
+    let mut path = Vec::new();
+    walk(root, None, None, false, &mut path, &mut faults);
+    let (bridge, strict): (Vec<_>, Vec<_>) = faults.into_iter().partition(|(bridge, _)| *bridge);
+    (
+        strict.into_iter().map(|(_, f)| f).collect(),
+        bridge.into_iter().map(|(_, f)| f).collect(),
+    )
 }
 
 /// `parent`: whether the parent is typed (`None` at the root); `region`:
-/// the root of the bridge region it is in, if any, as its counters.
+/// the root of the bridge region it is in, if any, as its counters;
+/// `ratio`: whether a CSS container with an aspect ratio is in the CSS
+/// chain directly above it (from its parent up to the nearest typed node).
 fn walk<S: NodeStyle, L>(
     node: &Node<S, L>,
     parent: Option<bool>,
     region: Option<Passes>,
+    ratio: bool,
     path: &mut Vec<usize>,
-    faults: &mut Vec<String>,
+    faults: &mut Vec<(bool, String)>,
 ) {
     let typed = node.typed.is_some();
     let p = node.cache.passes();
+    // Counted per height where its width reads its height (D094).
+    let reads = node.width_reads_height;
     // The root of a region: a typed node whose parent is a CSS container.
     let root = typed && parent == Some(false);
     let fault = if root {
-        p.fault(Bound::RegionRoot)
+        p.fault(Bound::RegionRoot { ratio }, reads)
     } else if parent == Some(true) {
         match region {
-            Some(r) => p.fault(Bound::Below(r.region())).map(|f| {
+            Some(r) => p.fault(Bound::Below(r.region()), reads).map(|f| {
                 format!(
                     "{f}; its region's root asked {} ({} measures, {} probes, {} layouts): {}",
                     r.region(),
@@ -530,13 +553,15 @@ fn walk<S: NodeStyle, L>(
                     r.questions()
                 )
             }),
-            None => p.fault(Bound::Strict),
+            None => p.fault(Bound::Strict, reads),
         }
     } else {
         None
     };
     if let Some(f) = fault {
-        faults.push(format!("{path:?}: {f}"));
+        // In the bridge region: its root, or below one.
+        let bridge = root || (parent == Some(true) && region.is_some());
+        faults.push((bridge, format!("{path:?}: {f}")));
     }
     // A typed node passes its region on (a root starts one); a CSS
     // container ends it: below it, a typed child is a root again.
@@ -545,9 +570,11 @@ fn walk<S: NodeStyle, L>(
         (true, false) => region,
         (false, _) => None,
     };
+    // A typed node starts the chain afresh; a CSS one adds its ratio.
+    let chain = !typed && (ratio || node.style.view().aspect_ratio().is_some());
     for (i, c) in node.children.iter().enumerate() {
         path.push(i);
-        walk(c, Some(typed), below, path, faults);
+        walk(c, Some(typed), below, chain, path, faults);
         path.pop();
     }
 }
@@ -697,6 +724,7 @@ impl Member {
 }
 
 /// The container's own box, as its input and style give it.
+#[derive(Debug)]
 struct Frame {
     /// Outer limits (border box).
     w: Limit,
@@ -713,11 +741,48 @@ struct Frame {
     scroll: bool,
 }
 
-fn frame<T: CoreStyle + FlexboxContainerStyle>(
-    style: &T,
-    input: &LayoutInput,
-    calc: fn(*const (), f32) -> f32,
-) -> Frame {
+/// A typed node's own box as `input` gives it: its outer limits and what
+/// they were resolved from. The one place a node resolves them
+/// ([`frame`] lays out from it, [`Node::asked`] keys by it: D091, rule 2).
+struct Limits {
+    w: Limit,
+    h: Limit,
+    padding: Rect<f32>,
+    border: Rect<f32>,
+    pb: Size<f32>,
+    min: Size<Option<f32>>,
+    max: Size<Option<f32>>,
+}
+
+/// `input` as a typed node of `style` reads it: its width and height as
+/// [`frame`] resolves them (its own size, min and max applied, and its
+/// padding and border as a floor), written back as the question that
+/// asks exactly them. Two inputs it resolves to one pair of limits are one
+/// question; it is idempotent, and `frame` of it is `frame` of `input`.
+pub(super) fn limits<T: CoreStyle>(style: &T, mut input: LayoutInput, calc: fn(*const (), f32) -> f32) -> LayoutInput {
+    let l = resolve(style, &input, calc);
+    let (w_known, w_space) = match l.w {
+        Limit::Exact(v) => (Some(v), AvailableSpace::Definite(v)),
+        Limit::AtMost(v) => (None, AvailableSpace::Definite(v)),
+        Limit::Unbounded => (None, AvailableSpace::MaxContent),
+        Limit::MinContent => (None, AvailableSpace::MinContent),
+    };
+    let (h_known, h_space) = match l.h {
+        Limit::Exact(v) => (Some(v), AvailableSpace::Definite(v)),
+        _ => (None, AvailableSpace::MaxContent),
+    };
+    input.known_dimensions = Size {
+        width: w_known,
+        height: h_known,
+    };
+    input.available_space = Size {
+        width: w_space,
+        height: h_space,
+    };
+    input
+}
+
+fn resolve<T: CoreStyle>(style: &T, input: &LayoutInput, calc: fn(*const (), f32) -> f32) -> Limits {
     let parent = input.parent_size;
     let padding = style.padding().resolve_or_zero(parent.width, calc);
     let border = style.border().resolve_or_zero(parent.width, calc);
@@ -758,6 +823,31 @@ fn frame<T: CoreStyle + FlexboxContainerStyle>(
         Some(v) => Limit::Exact(v),
         None => Limit::Unbounded,
     };
+    Limits {
+        w,
+        h,
+        padding,
+        border,
+        pb,
+        min,
+        max,
+    }
+}
+
+fn frame<T: CoreStyle + FlexboxContainerStyle>(
+    style: &T,
+    input: &LayoutInput,
+    calc: fn(*const (), f32) -> f32,
+) -> Frame {
+    let Limits {
+        w,
+        h,
+        padding,
+        border,
+        pb,
+        min,
+        max,
+    } = resolve(style, input, calc);
     let align = match FlexboxContainerStyle::align_items(style).keyword {
         AlignItemsKeyword::Center => Align::Center,
         AlignItemsKeyword::End | AlignItemsKeyword::FlexEnd | AlignItemsKeyword::SelfEnd => Align::End,
@@ -1794,3 +1884,6 @@ fn finish<S: NodeStyle, L: Measure>(
     });
     output
 }
+
+#[cfg(test)]
+mod tests;

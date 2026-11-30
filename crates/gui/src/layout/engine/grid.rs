@@ -159,6 +159,13 @@ struct Scratch {
     items: Vec<Item>,
     columns: Vec<Track>,
     rows: Vec<Track>,
+    /// Where a batch puts them ahead (ADR-0039), one per item: its min-
+    /// and max-content height probes at its column's width, in that
+    /// order, as [`contribute`] asks them ([`content_input`]), and its
+    /// final layout, as [`run`] asks it ([`placement`]). Empty where none
+    /// is put ahead.
+    asks: Vec<[Option<LayoutInput>; 2]>,
+    places: Vec<Option<Placement>>,
 }
 
 crate::engine::parts_whole!(Scratch);
@@ -285,6 +292,8 @@ fn give_scratch(mut s: Scratch) {
     s.items.clear();
     s.columns.clear();
     s.rows.clear();
+    s.asks.clear();
+    s.places.clear();
     SCRATCH.with(|p| {
         // A few levels of nesting and a run of common size are kept: a
         // deep chain or a huge container takes fresh buffers rather than
@@ -1042,6 +1051,7 @@ fn content_height<S: NodeStyle, L: Measure>(
     item: &mut Item,
     area: Size<Option<f32>>,
     max: bool,
+    planned: Option<LayoutInput>,
 ) -> f32 {
     let calc = S::calc;
     let cached = if max { item.max_content } else { item.min_content };
@@ -1051,34 +1061,10 @@ fn content_height<S: NodeStyle, L: Measure>(
     let k = known(item, area, calc);
     let v = match k.height {
         Some(h) => h,
-        None => {
-            let width = area.width.map(|w| {
-                let margin = item.margin.resolve_or_zero(area.width, calc);
-                f32::max(w - margin.horizontal_axis_sum(), 0.0)
-            });
-            let constraint = if max {
-                AvailableSpace::MaxContent
-            } else {
-                AvailableSpace::MinContent
-            };
-            let input = LayoutInput {
-                known_dimensions: k,
-                known_dimensions_are_definite: Size {
-                    width: true,
-                    height: true,
-                },
-                parent_size: area,
-                available_space: Size {
-                    width: width.map_or(constraint, AvailableSpace::Definite),
-                    height: constraint,
-                },
-                sizing_mode: SizingMode::InherentSize,
-                axis: RequestedAxis::Vertical,
-                run_mode: RunMode::ComputeSize,
-                vertical_margins_are_collapsible: Line::FALSE,
-            };
-            view.child_layout(id(item.child), input, None).size.height
-        }
+        None => match planned.or_else(|| content_input(item, area, max, calc)) {
+            Some(input) => view.child_layout(id(item.child), input, None).size.height,
+            None => 0.0,
+        },
     };
     if max {
         item.max_content = Some(v);
@@ -1086,6 +1072,47 @@ fn content_height<S: NodeStyle, L: Measure>(
         item.min_content = Some(v);
     }
     v
+}
+
+/// The probe [`content_height`] asks `item` in `area` for its min-content
+/// (or, `max`, max-content) height; `None` where its height is known and
+/// nothing is asked.
+#[inline]
+fn content_input(
+    item: &mut Item,
+    area: Size<Option<f32>>,
+    max: bool,
+    calc: fn(*const (), f32) -> f32,
+) -> Option<LayoutInput> {
+    let k = known(item, area, calc);
+    if k.height.is_some() {
+        return None;
+    }
+    let width = area.width.map(|w| {
+        let margin = item.margin.resolve_or_zero(area.width, calc);
+        f32::max(w - margin.horizontal_axis_sum(), 0.0)
+    });
+    let constraint = if max {
+        AvailableSpace::MaxContent
+    } else {
+        AvailableSpace::MinContent
+    };
+    Some(LayoutInput {
+        known_dimensions: k,
+        known_dimensions_are_definite: Size {
+            width: true,
+            height: true,
+        },
+        parent_size: area,
+        available_space: Size {
+            width: width.map_or(constraint, AvailableSpace::Definite),
+            height: constraint,
+        },
+        sizing_mode: SizingMode::InherentSize,
+        axis: RequestedAxis::Vertical,
+        run_mode: RunMode::ComputeSize,
+        vertical_margins_are_collapsible: Line::FALSE,
+    })
 }
 
 /// The item's minimum contribution to its row, without margins (`minimum_contribution`).
@@ -1139,7 +1166,7 @@ fn minimum<S: NodeStyle, L: Measure>(
         Some(v) => v,
         // The automatic minimum size: content-based in an `auto`-minimum track.
         None if row.min.behaves_as_auto(inner.height) => {
-            let min_content = content_height(view, item, area, false);
+            let min_content = content_height(view, item, area, false, None);
             let limit = row
                 .max
                 .definite_value(inner.height, calc)
@@ -1163,7 +1190,36 @@ fn contribute<S: NodeStyle, L: Measure>(
     for item in &mut s.items {
         item.area = None;
     }
-    for item in &mut s.items {
+    // The cells' probes at their column widths, worked out once
+    // ([`content_input`]): put ahead in parallel (ADR-0039), then asked in
+    // turn. Where none is put ahead, each is worked out as it is asked.
+    let ahead = view.parallel();
+    s.asks.clear();
+    for item in s.items.iter_mut().filter(|_| ahead) {
+        let a = area(item, &s.rows, &s.columns, inner, calc)?;
+        s.asks.push([
+            if item.min_content.is_none() {
+                content_input(item, a, false, calc)
+            } else {
+                None
+            },
+            if item.max_content.is_none() {
+                content_input(item, a, true, calc)
+            } else {
+                None
+            },
+        ]);
+    }
+    if ahead {
+        view.batch(
+            s.items
+                .iter()
+                .zip(&s.asks)
+                .flat_map(|(item, pair)| pair.iter().flatten().map(|q| (item.child, *q))),
+        );
+    }
+    for (k, item) in s.items.iter_mut().enumerate() {
+        let mut planned = s.asks.get_mut(k).map_or([None; 2], std::mem::take);
         let a = area(item, &s.rows, &s.columns, inner, calc)?;
         let row = *s.rows.get(item.row)?;
         let margins = margin_sums(item, a.width, calc).height;
@@ -1173,15 +1229,16 @@ fn contribute<S: NodeStyle, L: Measure>(
         item.limited_contribution = if scroll {
             None
         } else {
-            let min_content = content_height(view, item, a, false) + margins;
+            let min_content = content_height(view, item, a, false, planned[0].take()) + margins;
             let limit = row.max.definite_limit(inner.height, calc);
             Some(min_content.maybe_min(limit).max(minimum_size))
         };
         item.min_contribution = minimum_size;
         // Growth limit (`auto` maximum: the max-content contribution). Its
         // min-content contribution is asked first, as Taffy asks it.
-        content_height(view, item, a, false);
-        item.max_contribution = content_height(view, item, a, true) + margins;
+        let [min, max] = planned;
+        content_height(view, item, a, false, min);
+        item.max_contribution = content_height(view, item, a, true, max) + margins;
         item.generation = view.node.children.get(item.child)?.cache.generation();
     }
     Some(())
@@ -1321,15 +1378,37 @@ fn relative_offset(position: Position, inset: Line<Option<f32>>) -> f32 {
     inset.start.or(inset.end.map(|pos| -pos)).unwrap_or(0.0)
 }
 
-/// Taffy's `align_and_position_item` for item `item`, in flow; returns its
-/// scrollable overflow contribution, and fills its position, height and baseline.
-fn place<S: NodeStyle, L: Measure>(
-    view: &mut View<'_, S, L>,
-    item: &mut Item,
-    order: u32,
+/// What [`place`] reads of an item's style in its grid area, and the
+/// final layout it asks it: worked out once, for the batch and the loop
+/// alike (ADR-0039).
+#[derive(Clone, Copy, Debug)]
+struct Placement {
+    input: LayoutInput,
+    size: Size<Option<f32>>,
+    min_size: Size<Option<f32>>,
+    max_size: Size<Option<f32>>,
+    horizontal: AlignSelf,
+    vertical: AlignSelf,
+    margin: Rect<Option<f32>>,
+    padding: Rect<f32>,
+    border: Rect<f32>,
+    overflow: Point<Overflow>,
+    contain: Contain,
+    scrollbar_width: f32,
+    position: Position,
+    inset_horizontal: Line<Option<f32>>,
+    inset_vertical: Line<Option<f32>>,
+}
+
+/// Taffy's `align_and_position_item` for item `item`, in flow, up to the
+/// question it asks: its style resolved in its grid area `area`.
+#[inline]
+fn placement<S: NodeStyle, L: Measure>(
+    view: &View<'_, S, L>,
+    item: &Item,
     area: Rect<f32>,
     c: &Constants,
-) -> Option<Rect<f32>> {
+) -> Option<Placement> {
     let calc = S::calc;
     let cb = Size {
         width: area.right - area.left,
@@ -1398,9 +1477,8 @@ fn place<S: NodeStyle, L: Measure>(
             .then_some(minus_margins.height)
     });
     let size = Size { width, height }.maybe_clamp(min_size, max_size);
-    let mut out = view.child_layout(
-        id(item.child),
-        LayoutInput {
+    Some(Placement {
+        input: LayoutInput {
             known_dimensions: size,
             known_dimensions_are_definite: Size {
                 width: true,
@@ -1413,8 +1491,52 @@ fn place<S: NodeStyle, L: Measure>(
             run_mode: RunMode::PerformLayout,
             vertical_margins_are_collapsible: Line::FALSE,
         },
-        None,
-    );
+        size,
+        min_size,
+        max_size,
+        horizontal,
+        vertical,
+        margin,
+        padding,
+        border,
+        overflow,
+        contain,
+        scrollbar_width,
+        position,
+        inset_horizontal,
+        inset_vertical,
+    })
+}
+
+/// Taffy's `align_and_position_item` for item `item`, in flow, from the
+/// question on (`p`, [`placement`]); returns its scrollable overflow
+/// contribution, and fills its position, height and baseline.
+fn place<S: NodeStyle, L: Measure>(
+    view: &mut View<'_, S, L>,
+    item: &mut Item,
+    order: u32,
+    area: Rect<f32>,
+    c: &Constants,
+    p: Placement,
+) -> Option<Rect<f32>> {
+    let Placement {
+        input,
+        size,
+        min_size,
+        max_size,
+        horizontal,
+        vertical,
+        margin,
+        padding,
+        border,
+        overflow,
+        contain,
+        scrollbar_width,
+        position,
+        inset_horizontal,
+        inset_vertical,
+    } = p;
+    let mut out = view.child_layout(id(item.child), input, None);
     // Something out of flow came up after all: Taffy records its grid for it.
     if !out.oof_candidates.take().is_empty() {
         return None;
@@ -1558,14 +1680,38 @@ fn run<S: NodeStyle, L: Measure>(
 
     // 9. Size, align and position the items.
     let mut overflow_rect = Rect::ZERO;
+    let cell = |item: &Item, rows: &[Track], columns: &[Track]| {
+        Some(Rect {
+            top: rows.get(item.row)?.offset,
+            bottom: rows.get(item.row.checked_add(1)?)?.offset,
+            left: columns.get(item.col)?.offset,
+            right: columns.get(item.col.checked_add(1)?)?.offset,
+        })
+    };
+    // The cells' final layouts, worked out once ([`placement`]): put ahead
+    // in parallel (ADR-0039), then asked in turn. Where none is put ahead,
+    // each is worked out as it is asked.
+    let ahead = view.parallel();
+    s.places.clear();
+    for item in s.items.iter().filter(|_| ahead) {
+        let area = cell(item, &s.rows, &s.columns)?;
+        s.places.push(Some(placement(view, item, area, c)?));
+    }
+    if ahead {
+        view.batch(
+            s.items
+                .iter()
+                .zip(&s.places)
+                .filter_map(|(item, p)| p.map(|p| (item.child, p.input))),
+        );
+    }
     for (order, item) in s.items.iter_mut().enumerate() {
-        let area = Rect {
-            top: s.rows.get(item.row)?.offset,
-            bottom: s.rows.get(item.row.checked_add(1)?)?.offset,
-            left: s.columns.get(item.col)?.offset,
-            right: s.columns.get(item.col.checked_add(1)?)?.offset,
+        let area = cell(item, &s.rows, &s.columns)?;
+        let p = match s.places.get_mut(order).and_then(Option::take) {
+            Some(p) => p,
+            None => placement(view, item, area, c)?,
         };
-        let contribution = place(view, item, u32::try_from(order).ok()?, area, c)?;
+        let contribution = place(view, item, u32::try_from(order).ok()?, area, c, p)?;
         overflow_rect = overflow_rect.union(contribution);
     }
     // Hidden children, after the items in order.

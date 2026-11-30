@@ -399,6 +399,66 @@ asked once.
     height), the node may run one probe per distinct height limit. Each such height is `Unbounded` or a height
     the node was itself measured or laid out at, and there are at most `ROOT_WIDTHS` of them. This applies to the
     root and to the nodes below it. Strict nodes keep no probe.
+  - **A node whose width reads its height is counted per height (D094, rules on D093).** With the r4 generator
+    kinds, 48 of 300 seeds broke the gate, every one on such a node, with no wrong box and no repeat. Its height is a
+    second input, and CSS asks its width at each height a pass gives it. Three named sources: a stretched item's or
+    wrap line's cross size (`row.rs` `base_probes`, `flex.rs` `determine_flex_base_size`), a typed parent's
+    `Exact` cross, and a flex column's hypothetical main size. The last is the node's own answer fed back
+    (`flex.rs` `determine_hypothetical_cross_size`). The rule below holds only where `Node::width_reads_height()`
+    is true. Every other node keeps D086, D087 and D091 as written. A measure's height is its typed-limit height:
+    `Exact(v)` and `AtMost(v)` are one height and `Unbounded` is its own. `F` is the number of distinct finite
+    heights among the node's measures.
+    - *Strict:* at most `STRICT_MEASURES + F` measures, with `F <= 1`. The one finite height is the one its typed
+      parent gives it; a strict parent has at most one, so its child does too. No probe, one layout.
+    - *Region root:* widths are counted by kind over all heights (one `Unbounded`, at most `FINITE_WIDTHS`
+      finite). Heights are counted the same way: one `Unbounded`, at most `FINITE_WIDTHS` finite. Each
+      (width, height) cell holds at most one width alone and one both-sizes measure, and the node runs at most
+      `2 * ROOT_WIDTHS = 8` distinct measures in total. That is D087's eight: one width alone and one both-sizes
+      measure for each pass of the parent. Counting per height with no total would allow 32.
+    - *Below the root:* at most `max(STRICT_MEASURES, R + 1) + F` measures, with `F <= FINITE_WIDTHS` and `R`
+      unchanged (D086).
+    - *Probes, at the root and below it:* at most one per height and `ROOT_WIDTHS` heights. Each height is
+      `Unbounded`, the height of one of the node's measures, its layout height, or the height that one of its own
+      measures returned. Heights are compared bit for bit with no tolerance. Strict nodes keep none.
+    - Each question still runs once, with one layout. `Passes` keeps the height of each measure's answer, in debug
+      builds only, and `KEPT = 4 * ROOT_WIDTHS + 2`, which is the most a node below the root may run (17) plus one.
+      Release is unchanged.
+    - These counts keep per-node work constant in depth: at most 8 measures, 4 probes and 1 layout at a root, 17
+      below it, and 3 on a strict node. The architect takes as a finding, with its question list: any node past
+      these counts, a strict node at a second finite height, or a probe at an answered height that misses by bits.
+      A ratio leaf whose width its style sets still has the flag set (conservative). That leniency is filed as
+      an issue and is not part of L2.
+  - **Corrected (L2 r4, D095, supersedes D094).** With D094 built, 8 of 300 seeds still broke the gate, with no
+    wrong box and no repeat. Two of D094's premises were false. First, a strict parent can have two finite
+    heights: a typed parent computes a fill or fit share in its measure pass, then another in its layout pass.
+    Seeds 205, 250 and 295 are zero and near-zero shares of weights `weight()` sanitized to 0 and `MAX_WEIGHT`;
+    the weights are handled correctly. Second, a CSS column gives an item a height that the item was never asked
+    and never answered: its flexed main size in each pass. The anchor rule cannot see that height. It also added
+    no guarantee, because the four-schedule invariance check already rules out a guessed question. A third named
+    source was missing: a CSS container with an aspect ratio turns a height into a width (CSS Sizing 4, ratio
+    transfer). The rule now reads:
+    - *Strict (whatever the flag):* at most one `Unbounded` height and two finite ones (its parent's measure pass
+      and its layout pass). Each height holds at most one width alone and one both-sizes measure, so a strict
+      node runs at most 6. No probe, one layout, each question once.
+    - *Region root:* `A` is 1 when a CSS container with an aspect ratio sits in the CSS chain directly above the
+      root (from its parent up to the nearest typed ancestor or the tree root), else 0. It allows at most
+      `FINITE_WIDTHS + A` finite widths. Where the width reads the height, the D094 cells stand: heights are one
+      `Unbounded` and at most `FINITE_WIDTHS` finite, each (width, height) cell holds at most one width alone and
+      one both-sizes measure, and the total is at most `2 * (ROOT_WIDTHS + A)`. Where it does not, the
+      D086/D087/D091 groups stand, with the same widths.
+    - *Below the root:* D094 stands, `max(STRICT_MEASURES, R + 1) + F` with `F <= FINITE_WIDTHS`, where the
+      width reads the height, and D086 where it does not.
+    - *Probes:* at most one per height. The node's measures and probes together have at most `FINITE_WIDTHS`
+      distinct finite heights, plus `Unbounded`. The anchor rule is gone. Strict nodes keep none.
+    - `KEPT = 4 * ROOT_WIDTHS + 4` (20). Answer heights may stay in `questions()` as diagnostics; they are not
+      gated.
+    - Work stays constant in depth: at most 6 measures on a strict node; at most 10 measures, 4 probes and 1
+      layout at a root; at most 19 measures below it. The architect takes these as findings, with their call
+      sites: a strict node at a third finite height, a root at one finite width past `FINITE_WIDTHS + A`, a node
+      whose width reads its height at a fourth finite height, or any question run twice.
+    - Not built, filed as an issue: answering a both-sizes question at a known height from an entry at the same
+      width, on a node whose width does not read its height. It is on the hot path and would change D092's G1a
+      misses baseline.
   - **`width_reads_height` is exact for wrap.** A row-wrap's width reads a height only through its items, by the
     same rule as the single-line row (and the stretched-item clause only where `flex.rs`'s multi-line path passes
     a known cross size to an item's width probe). A column-wrap reads it.

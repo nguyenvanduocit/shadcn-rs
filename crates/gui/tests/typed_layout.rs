@@ -11,9 +11,11 @@
 //!   reading of the ADR's rules: a recursive function with no cache, no
 //!   `LayoutInput`, no relayout boundary, that reads the description and
 //!   not the engine's tree. Every step also checks that each slot's size
-//!   lies within its [min, max] and, on the cold tree, the pass bound
-//!   (`check_passes`: two measures and one layout per node, and the bridge
-//!   region's bound under CSS containers, D086/D087), with no waiver.
+//!   lies within its [min, max] and, on the cold tree, the pass bound of a
+//!   pure typed subtree (two measures and one layout per node). The bridge
+//!   region's per-node constants under CSS containers (D084-D087, D095) are
+//!   reported only (`check_passes_split`, D105): there the scaling test
+//!   (`the_bridge_region_scales_by_a_constant_factor`) judges.
 //! - **The failure classes** of `docs/failure-classes.md` the engine
 //!   touches: a measure kept across a change inside (cache invalidation), a
 //!   panic in a measure part-way through a pass, growth per frame (a steady
@@ -35,8 +37,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gui::layout::engine::typed::{Kind, Row};
 use gui::layout::engine::{
     Align, Anchor, Change, Edge, Item, Lay, Measure, MeasureReads, Measured, Node, Offset, Place, Schedule, Slot,
-    Typed, Worker, check_passes,
+    Typed, Worker, check_passes, check_passes_split,
 };
+
+/// Bridge-region faults the generator found and reported without failing
+/// (D105): per-node constants there are a future target (L2F).
+static BRIDGE_REPORTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 use taffy::prelude::*;
 use taffy::{Layout, Point};
 
@@ -47,12 +53,35 @@ type Style = taffy::Style<String>;
 /// Set to make every [`Leaf::Panic`] panic when measured.
 static PANIC: AtomicBool = AtomicBool::new(false);
 
+/// Held by each test that sets [`PANIC`], so two never set it at once.
+static PANICKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// What a leaf measures: text 7 px a character and 20 px a line, wrapped at
 /// spaces, or a leaf that panics while [`PANIC`] is set.
 #[derive(Clone, Debug, PartialEq)]
 enum Leaf {
     Text(String),
     Panic,
+    /// Text set in columns of lines 20 px tall: as many lines to a column
+    /// as the height it is given holds, so its width reads its height
+    /// (D091, rule 6).
+    Tall(String),
+}
+
+/// [`Leaf::Tall`]'s size.
+fn tall_size(s: &str, known: Size<Option<f32>>, available: Size<AvailableSpace>) -> Size<f32> {
+    let words = s.split(' ').count().max(1);
+    let longest = s.split(' ').map(str::len).max().unwrap_or(0) as f32 * 7.0;
+    let height = known.height.or(match available.height {
+        AvailableSpace::Definite(h) => Some(h),
+        _ => None,
+    });
+    let per = height.map_or(words, |h| ((h / 20.0).floor() as usize).clamp(1, words));
+    let columns = words.div_ceil(per);
+    Size {
+        width: known.width.unwrap_or(columns as f32 * (longest + 7.0)),
+        height: known.height.unwrap_or(per as f32 * 20.0),
+    }
 }
 
 fn text_size(s: &str, width: AvailableSpace) -> Size<f32> {
@@ -94,12 +123,20 @@ impl Worker for Count {
 impl Measure for Leaf {
     type Cx = Count;
     fn reads(&self) -> MeasureReads {
-        MeasureReads::TEXT
+        match self {
+            Self::Tall(_) => MeasureReads {
+                available_height: true,
+                width_reads_height: true,
+                width_alone: false,
+            },
+            _ => MeasureReads::TEXT,
+        }
     }
     fn measure(&self, cx: &mut Count, known: Size<Option<f32>>, available: Size<AvailableSpace>) -> Measured {
         cx.0 += 1;
         match self {
             Self::Text(s) => text_size(s, known.width.map_or(available.width, AvailableSpace::Definite)).into(),
+            Self::Tall(s) => tall_size(s, known, available).into(),
             Self::Panic => {
                 assert!(!PANIC.load(Ordering::Relaxed), "a measure panicked");
                 Size {
@@ -1095,8 +1132,9 @@ fn the_gate_catches_a_node_that_ran_more_than_its_root_was_asked() {
 #[test]
 fn the_seeds_that_found_d086_stay_in_the_bound() {
     for seed in [25, 64, 136, 271, 415, 625, 835, 880, 1210, 1219, 1225, 1306] {
-        for s in SCHEDULES {
-            assert_eq!(run(seed, s, 24, false), None, "seed {seed} {s:?}");
+        for s in FOUR {
+            // The trees those rounds found, without D091's kinds.
+            assert_eq!(run_with(seed, s, 24, false, false), None, "seed {seed} {s:?}");
         }
     }
 }
@@ -1146,15 +1184,19 @@ fn a_fifth_distinct_measure_is_reported() {
         root.record(&ask_at(w, false));
     }
     assert_eq!(root.measures(), 8);
-    assert_eq!(root.fault(Bound::RegionRoot), None, "four widths, two at each");
-    assert!(root.fault(Bound::Strict).is_some(), "eight past the strict two");
+    assert_eq!(
+        root.fault(Bound::RegionRoot { ratio: false }, false),
+        None,
+        "four widths, two at each"
+    );
+    assert!(root.fault(Bound::Strict, false).is_some(), "eight past the strict two");
     // A fifth width.
     let mut five = root;
     five.record(&ask_at(Some(50.0), false));
-    let f = five.fault(Bound::RegionRoot);
+    let f = five.fault(Bound::RegionRoot { ratio: false }, false);
     assert!(
         f.as_ref()
-            .is_some_and(|f| f.contains("5 widths") && f.contains("B(=50 x U)")),
+            .is_some_and(|f| f.contains("4 finite widths") && f.contains("B(=50 x U)")),
         "{f:?}"
     );
     // A third question at one width: a width alone at `Exact(24)` beside the
@@ -1163,9 +1205,10 @@ fn a_fifth_distinct_measure_is_reported() {
     let mut known = ask_at(Some(24.0), true);
     known.known_dimensions.width = Some(24.0);
     third.record(&known);
-    let f = third.fault(Bound::RegionRoot);
+    let f = third.fault(Bound::RegionRoot { ratio: false }, false);
     assert!(
-        f.as_ref().is_some_and(|f| f.contains("a third question at width 24")),
+        f.as_ref()
+            .is_some_and(|f| f.contains("a second question of one kind at width 24")),
         "{f:?}"
     );
     // Below a root asked its eight, a probe and a layout: eleven.
@@ -1173,10 +1216,10 @@ fn a_fifth_distinct_measure_is_reported() {
     for w in 1..=11 {
         below.record(&ask_at(Some(w as f32), false));
     }
-    assert_eq!(below.fault(Bound::Below(10)), None);
+    assert_eq!(below.fault(Bound::Below(10), false), None);
     below.record(&ask_at(Some(12.0), false));
     assert_eq!(below.measures(), 12, "the twelfth is kept apart, not hidden");
-    let f = below.fault(Bound::Below(10));
+    let f = below.fault(Bound::Below(10), false);
     assert!(
         f.as_ref()
             .is_some_and(|f| f.contains("(11 allowed)") && f.contains("B(=12 x U)")),
@@ -1188,9 +1231,9 @@ fn a_fifth_distinct_measure_is_reported() {
     let mut two = Passes::default();
     two.record(&ask_at(None, true));
     two.record(&ask_at(Some(5.0), false));
-    assert_eq!(two.fault(Bound::Below(1)), None);
+    assert_eq!(two.fault(Bound::Below(1), false), None);
     two.record(&ask_at(Some(6.0), false));
-    assert!(two.fault(Bound::Below(1)).is_some());
+    assert!(two.fault(Bound::Below(1), false).is_some());
 }
 
 // ── Failure classes ──────────────────────────────────────────────────────────
@@ -1284,6 +1327,7 @@ fn as_css(n: &mut N) {
 }
 
 fn panic_part_way(css: bool) {
+    let _one = PANICKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let build = || {
         let mut n = N::column(Style::default(), |c| {
             for i in 0..6 {
@@ -1420,17 +1464,38 @@ struct Desc {
     css: bool,
     /// Which CSS container, where `css`.
     css_kind: Css,
+    /// Its aspect ratio (a leaf's, or a CSS container's; D091, rule 6).
+    ratio: Option<f32>,
+    /// Its own max height (its style's).
+    maxh: Option<f32>,
+    /// A text leaf whose width reads its height ([`Leaf::Tall`]).
+    tall: bool,
     children: Vec<Desc>,
 }
 
 /// The CSS containers a typed subtree meets (D084): flex columns and rows,
-/// and a grid of one auto track.
+/// and a grid of one auto track; and (D091, rule 6) a row-wrap, a
+/// column-wrap, a grid of `fr` columns and one of `auto 1fr`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Css {
     FlexColumn,
     FlexRow,
     Grid,
+    RowWrap,
+    ColumnWrap,
+    FrGrid,
+    AutoFrGrid,
 }
+
+const CSS_KINDS: [Css; 7] = [
+    Css::FlexColumn,
+    Css::FlexRow,
+    Css::Grid,
+    Css::RowWrap,
+    Css::ColumnWrap,
+    Css::FrGrid,
+    Css::AutoFrGrid,
+];
 
 fn css_kind(r: &mut Rng) -> Css {
     r.pick(&[Css::FlexColumn, Css::FlexRow, Css::Grid])
@@ -1607,6 +1672,9 @@ fn leaf(r: &mut Rng, item: Item) -> Desc {
         justify: Justify::Start,
         css: false,
         css_kind: Css::FlexColumn,
+        ratio: None,
+        maxh: None,
+        tall: false,
         children: Vec::new(),
     }
 }
@@ -1735,7 +1803,12 @@ fn style_of(d: &Desc) -> Style {
         },
         max_size: Size {
             width: d.maxw.map_or(auto(), length),
-            height: auto(),
+            height: d.maxh.map_or(auto(), length),
+        },
+        aspect_ratio: d.ratio,
+        flex_wrap: match (d.css, d.css_kind) {
+            (true, Css::RowWrap | Css::ColumnWrap) => FlexWrap::Wrap,
+            _ => FlexWrap::NoWrap,
         },
         padding: Rect {
             left: p,
@@ -1766,20 +1839,21 @@ fn style_of(d: &Desc) -> Style {
         },
         display: if d.hidden {
             Display::None
-        } else if d.css && d.css_kind == Css::Grid {
+        } else if d.css && matches!(d.css_kind, Css::Grid | Css::FrGrid | Css::AutoFrGrid) {
             Display::Grid
         } else {
             Display::Flex
         },
-        flex_direction: if d.css && d.css_kind == Css::FlexRow {
+        flex_direction: if d.css && matches!(d.css_kind, Css::FlexRow | Css::RowWrap) {
             FlexDirection::Row
         } else {
             FlexDirection::Column
         },
-        grid_template_columns: if d.css && d.css_kind == Css::Grid {
-            vec![auto()]
-        } else {
-            Vec::new()
+        grid_template_columns: match (d.css, d.css_kind) {
+            (true, Css::Grid) => vec![auto()],
+            (true, Css::FrGrid) => vec![fr(1.0), fr(2.0)],
+            (true, Css::AutoFrGrid) => vec![auto(), fr(1.0)],
+            _ => Vec::new(),
         },
         justify_content: match d.justify {
             Justify::Start => JustifyContent::START,
@@ -1793,8 +1867,15 @@ fn style_of(d: &Desc) -> Style {
     }
 }
 
+/// `d`'s measure: its text, set as [`Leaf::Tall`] where `tall`.
+fn leaf_of(d: &Desc) -> Option<Leaf> {
+    d.text
+        .clone()
+        .map(|t| if d.tall { Leaf::Tall(t) } else { Leaf::Text(t) })
+}
+
 fn build(d: &Desc) -> N {
-    let mut n = N::new(style_of(d), d.text.clone().map(Leaf::Text));
+    let mut n = N::new(style_of(d), leaf_of(d));
     n.item = d.item;
     n.typed = d.kind.filter(|_| !d.css).map(|k| Typed {
         kind: k,
@@ -2448,7 +2529,11 @@ fn slot_faults(n: &N, d: &Desc, out: &mut Vec<String>) {
                 c.layout().size.height
             };
             let i = c.item;
-            if matches!(i.slot, Slot::Spacer | Slot::Overlay(_)) || cd.hidden {
+            // A box with an aspect ratio sizes the slot's axis from its
+            // other one (CSS Sizing 4: its ratio, and its min and max
+            // transferred through it), so the slot's bounds are not its
+            // own; the cold rebuild referees it.
+            if matches!(i.slot, Slot::Spacer | Slot::Overlay(_)) || cd.hidden || cd.ratio.is_some() {
                 continue;
             }
             // The minimum wins over the maximum, as in CSS, and a box's
@@ -2461,7 +2546,8 @@ fn slot_faults(n: &N, d: &Desc, out: &mut Vec<String>) {
                     let v = cd.maxw.map_or(v, |m| v.min(m));
                     cd.minw.map_or(v, |m| v.max(m))
                 } else {
-                    v
+                    // Its own max height (D091's typed `max-height`).
+                    cd.maxh.map_or(v, |m| v.min(m))
                 }
             };
             let slot_lo = i.min.unwrap_or(0.0);
@@ -2469,7 +2555,23 @@ fn slot_faults(n: &N, d: &Desc, out: &mut Vec<String>) {
             let lo = own(slot_lo).max(pb);
             let hi = own(slot_hi).max(lo);
             if s < lo - 0.01 || s > hi + 0.01 {
-                out.push(format!("{i:?} sized {s}"));
+                out.push(format!(
+                    "{i:?} sized {s} in a {:?} (bounds {lo}..{hi}): child {:?} css {} {:?} size {:?} min/max width {:?}/{:?} \
+                     max height {:?} ratio {:?} tall {} text {:?} padding {}, {} children",
+                    t.kind,
+                    cd.kind,
+                    cd.css,
+                    cd.css_kind,
+                    cd.size,
+                    cd.minw,
+                    cd.maxw,
+                    cd.maxh,
+                    cd.ratio,
+                    cd.tall,
+                    cd.text,
+                    cd.padding,
+                    cd.children.len()
+                ));
             }
         }
     }
@@ -2504,7 +2606,7 @@ fn change(n: &mut N, path: &[usize], d: &Desc, style: bool) -> Change {
     match path.split_first() {
         None => {
             n.style = style_of(d);
-            n.leaf = d.text.clone().map(Leaf::Text);
+            n.leaf = leaf_of(d);
             n.item = d.item;
             n.typed = d.kind.filter(|_| !d.css).map(|k| Typed {
                 kind: k,
@@ -2519,7 +2621,73 @@ fn change(n: &mut N, path: &[usize], d: &Desc, style: bool) -> Change {
     }
 }
 
-fn run(seed: u64, schedule: Schedule, steps: usize, broken: bool) -> Option<String> {
+/// Seed `seed`'s tree and space.
+fn seeded(seed: u64) -> (Desc, Size<AvailableSpace>) {
+    let (_, desc, space) = seeded_with(seed, true);
+    (desc, space)
+}
+
+/// D091's kinds (rule 6) over a tree that has a CSS container (the model
+/// covers none of them), drawn from a generator of their own so the
+/// seeds' trees are otherwise the ones earlier rounds pinned: ratio leaves
+/// and texts whose width reads their height, CSS containers of every
+/// kind, some with a ratio, and typed max heights.
+fn exotic(e: &mut Rng, d: &mut Desc) {
+    if d.children.is_empty() {
+        match e.below(8) {
+            0 if d.text.is_some() => d.tall = true,
+            1 => d.ratio = Some(e.pick(&[0.5, 1.0, 2.0])),
+            _ => {}
+        }
+    } else if d.css {
+        if e.below(2) == 0 {
+            d.css_kind = e.pick(&CSS_KINDS);
+        }
+        if e.below(5) == 0 {
+            d.ratio = Some(e.pick(&[0.5, 2.0]));
+        }
+    } else if e.below(4) == 0 {
+        d.maxh = Some(e.pick(&[15.0, 40.0, 120.0]));
+    }
+    for c in &mut d.children {
+        exotic(e, c);
+    }
+}
+
+/// A CSS container of at least 16 typed children, more than
+/// [`BATCH_NODES`] nodes in all: a CSS parent's batch reaches typed
+/// subtrees (D091, rule 6).
+fn css_wide(e: &mut Rng) -> Desc {
+    let mut d = Desc {
+        kind: Some(Kind::Column),
+        css: true,
+        css_kind: e.pick(&CSS_KINDS),
+        ..leaf(e, Item::default())
+    };
+    d.text = None;
+    d.size = None;
+    d.minw = None;
+    d.maxw = None;
+    while d.children.len() < 16 || nodes(&d) <= 140 {
+        let depth = 1 + e.below(2);
+        let mut c = container(e, depth, Item::default());
+        c.css = false;
+        d.children.push(c);
+    }
+    d
+}
+
+/// The nodes `d` builds.
+fn nodes(d: &Desc) -> usize {
+    1 + d.children.iter().map(nodes).sum::<usize>()
+}
+
+/// The layout engine's batch threshold (`BATCH_NODES`, engine/mod.rs).
+const BATCH_NODES: usize = 128;
+
+/// Seed `seed`'s tree and space, and the generator as it is left for the
+/// edits; `extended`: with D091's kinds ([`exotic`], [`css_wide`]).
+fn seeded_with(seed: u64, extended: bool) -> (Rng, Desc, Size<AvailableSpace>) {
     let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let item = Item::default();
     // One seed in five a tree above the parallel batch size (128 nodes) of
@@ -2543,7 +2711,59 @@ fn run(seed: u64, schedule: Schedule, steps: usize, broken: bool) -> Option<Stri
         // sizes itself by its content.
         desc = css_chain(&mut r, Item::default(), desc);
     }
-    let mut space = space(&mut r);
+    let space = space(&mut r);
+    if extended {
+        let mut e = Rng(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
+        // One seed in seven a CSS parent of many typed children above the
+        // batch threshold, under the whole tree's root or beside it.
+        if seed % 7 == 3 {
+            let mut wide = css_wide(&mut e);
+            if e.below(2) == 0 {
+                desc.item = Item::default();
+                wide.children.push(desc);
+            }
+            desc = wide;
+        }
+        if has_css(&desc) {
+            exotic(&mut e, &mut desc);
+        }
+    }
+    (r, desc, space)
+}
+
+/// How many times each of D091's kinds occurs in `d` (rule 6): ratio
+/// leaves, CSS ratios, row-wraps, column-wraps, `fr` grids, `auto 1fr`
+/// grids, typed max widths, typed max heights, texts whose width reads
+/// their height, and CSS parents of 16 typed children above the batch
+/// threshold.
+fn kinds(d: &Desc, out: &mut [usize; 10]) {
+    let typed = !d.css && !d.children.is_empty();
+    let hits = [
+        d.children.is_empty() && d.ratio.is_some(),
+        d.css && d.ratio.is_some(),
+        d.css && d.css_kind == Css::RowWrap,
+        d.css && d.css_kind == Css::ColumnWrap,
+        d.css && d.css_kind == Css::FrGrid,
+        d.css && d.css_kind == Css::AutoFrGrid,
+        typed && d.maxw.is_some(),
+        typed && d.maxh.is_some(),
+        d.tall,
+        d.css && d.children.iter().filter(|c| !c.css && !c.children.is_empty()).count() >= 16 && nodes(d) > BATCH_NODES,
+    ];
+    for (n, hit) in out.iter_mut().zip(hits) {
+        *n += usize::from(hit);
+    }
+    for c in &d.children {
+        kinds(c, out);
+    }
+}
+
+fn run(seed: u64, schedule: Schedule, steps: usize, broken: bool) -> Option<String> {
+    run_with(seed, schedule, steps, broken, true)
+}
+
+fn run_with(seed: u64, schedule: Schedule, steps: usize, broken: bool, extended: bool) -> Option<String> {
+    let (mut r, mut desc, mut space) = seeded_with(seed, extended);
     let mut ours = build(&desc);
     ours.recount();
     let check = |ours: &N, desc: &Desc, space: Size<AvailableSpace>, what: &str| -> Option<String> {
@@ -2552,7 +2772,13 @@ fn run(seed: u64, schedule: Schedule, steps: usize, broken: bool) -> Option<Stri
         cold.recount();
         cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
         if let Some(i) = differ(&live, &engine_boxes(&cold)) {
-            return Some(format!("seed {seed} {what}: box {i} differs from a cold rebuild"));
+            let path = node_paths(ours).get(i).cloned().unwrap_or_default();
+            return Some(format!(
+                "seed {seed} {what}: box {i} differs from a cold rebuild: node {path:?} live {:?} cold {:?} ({})",
+                live.get(i),
+                engine_boxes(&cold).get(i),
+                along(desc, &format!("{path:?}")),
+            ));
         }
         let mut model = model_boxes(desc, space);
         if broken {
@@ -2586,9 +2812,11 @@ fn run(seed: u64, schedule: Schedule, steps: usize, broken: bool) -> Option<Stri
             return Some(format!("seed {seed} {what}: box {i} differs between schedules"));
         }
         for (n, which) in [(&cold, "cold"), (&fresh, "cold, this schedule")] {
-            // `check_passes` alone judges, the bridge region's cap
-            // included (D084): no fault is waived here.
-            let passes = check_passes(n);
+            // The exact bound of a pure typed subtree judges; the bridge
+            // region's per-node constants (D084-D087, D095) are reported
+            // only, the scaling test judging it there (D105).
+            let (passes, bridge) = check_passes_split(n);
+            BRIDGE_REPORTS.fetch_add(bridge.len(), Ordering::Relaxed);
             if !passes.is_empty() {
                 let along: Vec<String> = passes.iter().map(|p| along(desc, p)).collect();
                 return Some(format!(
@@ -2661,28 +2889,39 @@ fn run(seed: u64, schedule: Schedule, steps: usize, broken: bool) -> Option<Stri
     None
 }
 
-const SCHEDULES: [Schedule; 3] = [
-    SEQUENTIAL,
-    Schedule {
-        parallel: true,
-        reverse: false,
-    },
-    Schedule {
-        parallel: false,
-        reverse: true,
-    },
-];
-
 #[test]
 fn typed_trees_match_a_cold_rebuild_and_the_model_after_every_edit() {
     let seeds = std::env::var("TYPED_SEEDS")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(if cfg!(debug_assertions) { 300 } else { 1500 });
-    let failed: Vec<String> = (0..seeds)
-        .flat_map(|seed| SCHEDULES.iter().filter_map(move |&s| run(seed, s, 24, false)))
+    let steps = std::env::var("TYPED_STEPS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(24);
+    // Each of D091's kinds occurs over the seeds (rule 6).
+    let mut seen = [0_usize; 10];
+    for seed in 0..seeds {
+        kinds(&seeded(seed).0, &mut seen);
+    }
+    eprintln!("kinds over {seeds} seeds, {steps} steps, 4 schedules: {seen:?}");
+    assert!(
+        seen.iter().all(|&n| n > 0),
+        "a kind never occurs over {seeds} seeds: {seen:?}"
+    );
+    // `TYPED_FROM=n TYPED_SEEDS=n+1` repeats seed `n`.
+    let from = std::env::var("TYPED_FROM")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let failed: Vec<String> = (from..seeds)
+        .flat_map(|seed| FOUR.iter().filter_map(move |&s| run(seed, s, steps, false)))
         .take(1)
         .collect();
+    eprintln!(
+        "bridge-region faults reported, not failed (D105): {}",
+        BRIDGE_REPORTS.load(Ordering::Relaxed)
+    );
     assert!(failed.is_empty(), "{}", failed.join("\n\n"));
 }
 
@@ -2977,4 +3216,865 @@ fn lay_builds_slots_with_their_parameters() {
     );
     assert_eq!(entries[1].0, Item::of(Slot::Spacer));
     assert!(entries[1].1.is_none());
+}
+
+// ── Round 4 (D091, ADR-0039): the work is the parent's questions ────────────
+
+/// `{parallel, reverse}`, all four (ADR-0039, D3).
+const FOUR: [Schedule; 4] = [
+    SEQUENTIAL,
+    PARALLEL,
+    Schedule {
+        parallel: false,
+        reverse: true,
+    },
+    Schedule {
+        parallel: true,
+        reverse: true,
+    },
+];
+
+/// Every node's counters, in preorder.
+fn work(n: &N) -> Vec<gui::layout::engine::Passes> {
+    fn go(n: &N, out: &mut Vec<gui::layout::engine::Passes>) {
+        out.push(n.passes());
+        for c in &n.children {
+            go(c, out);
+        }
+    }
+    let mut out = Vec::new();
+    go(n, &mut out);
+    out
+}
+
+/// The paths of `n`'s nodes, in the preorder [`work`] lists them.
+fn node_paths(n: &N) -> Vec<Vec<usize>> {
+    fn go(n: &N, at: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+        out.push(at.clone());
+        for (i, c) in n.children.iter().enumerate() {
+            at.push(i);
+            go(c, at, out);
+            at.pop();
+        }
+    }
+    let mut out = Vec::new();
+    go(n, &mut Vec::new(), &mut out);
+    out
+}
+
+/// `make`'s tree laid out cold in `space` on each of the four schedules:
+/// where the boxes, a node's counters or the misses differ from the
+/// sequential pass's, what differs. Also the jobs the parallel passes sent.
+fn same_work(make: &dyn Fn() -> N, space: Size<AvailableSpace>) -> (Option<String>, u64) {
+    let mut first: Option<(u64, Vec<gui::layout::engine::Passes>, Vec<[f32; 4]>)> = None;
+    let mut jobs = 0;
+    for s in FOUR {
+        let mut n = make();
+        n.recount();
+        let stats = n.compute_root(space, &mut Count::default(), s);
+        jobs += stats.jobs;
+        let (w, b) = (work(&n), boxes(&n));
+        let Some((misses, w0, b0)) = &first else {
+            first = Some((stats.misses, w, b));
+            continue;
+        };
+        if let Some(i) = differ(b0, &b) {
+            return (Some(format!("{s:?}: box {i} differs from the sequential pass")), jobs);
+        }
+        if let Some(i) = (0..w.len()).find(|&i| w[i] != w0[i]) {
+            let path = &node_paths(&n)[i];
+            return (
+                Some(format!(
+                    "{s:?}: node {path:?} ran {} (measures {}, probes {}, layouts {}), sequential {} \
+                     (measures {}, probes {}, layouts {})",
+                    w[i].questions(),
+                    w[i].measures(),
+                    w[i].min_content,
+                    w[i].layouts,
+                    w0[i].questions(),
+                    w0[i].measures(),
+                    w0[i].min_content,
+                    w0[i].layouts,
+                )),
+                jobs,
+            );
+        }
+        if stats.misses != *misses {
+            return (
+                Some(format!("{s:?}: {} misses, sequential {misses}", stats.misses)),
+                jobs,
+            );
+        }
+    }
+    (None, jobs)
+}
+
+/// A CSS flex row of `n` typed rows of 8 `fixed` leaves, the leaves of
+/// each row of other widths than its neighbours'.
+fn css_row_of_typed_rows(n: usize) -> N {
+    flex_row(
+        (0..n)
+            .map(|i| {
+                N::row(Style::default(), |r| {
+                    for j in 0..8 {
+                        r.fixed(((i + j) % 16 + 1) as f32, sized(4.0, 10.0));
+                    }
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Round 3 review (Codex's repro, issue 88): a CSS row's miss put that
+/// child's question to every sibling (`speculate`), so in parallel child
+/// 0 was measured 17 times among 16 and 33 among 32, against 2 in
+/// sequence. A CSS parent now batches only what it asks next.
+#[test]
+fn a_css_row_of_typed_rows_measures_each_child_as_often_in_parallel() {
+    let space = Size {
+        width: AvailableSpace::Definite(500.0),
+        height: AvailableSpace::MaxContent,
+    };
+    for count in [16, 32] {
+        let make = || css_row_of_typed_rows(count);
+        let (differs, jobs) = same_work(&make, space);
+        assert_eq!(differs, None, "{count} rows");
+        assert!(jobs > 0, "{count} rows: no batch went to the pool");
+        let mut n = make();
+        n.recount();
+        n.compute_root(space, &mut Count::default(), PARALLEL);
+        assert!(check_passes(&n).is_empty(), "{count}: {:?}", check_passes(&n));
+        if cfg!(debug_assertions) {
+            let p = n.children[0].passes();
+            assert_eq!(p.measures(), 2, "{count} rows: child 0 ran {}", p.questions());
+        }
+    }
+}
+
+/// 16 CSS columns of their own widths, 8 texts each, in a CSS row: each
+/// column is asked its own questions (its height at its own width), and
+/// none is asked a sibling's.
+#[test]
+fn a_css_row_asks_each_css_child_only_its_own_questions_in_parallel() {
+    let make = || {
+        flex_row(
+            (0..16)
+                .map(|i| {
+                    css_box(
+                        Style {
+                            display: Display::Flex,
+                            flex_direction: FlexDirection::Column,
+                            size: Size {
+                                width: length(20.0 + 7.0 * i as f32),
+                                height: auto(),
+                            },
+                            ..Style::default()
+                        },
+                        (0..8).map(|j| text(&"ab ".repeat(1 + (i + j) % 5))).collect(),
+                    )
+                })
+                .collect(),
+        )
+    };
+    for width in [AvailableSpace::Definite(900.0), AvailableSpace::MaxContent] {
+        let space = Size {
+            width,
+            height: AvailableSpace::MaxContent,
+        };
+        let (differs, jobs) = same_work(&make, space);
+        assert_eq!(differs, None, "{width:?}");
+        assert!(jobs > 0, "{width:?}: no batch went to the pool");
+    }
+}
+
+/// Failure class 1 in a parallel batch: a measure panics in one of the
+/// typed rows a CSS row put to the pool, so its siblings may be left
+/// holding questions the batch put to them. The next pass starts cold:
+/// its work and boxes are a fresh tree's, on the parallel schedule.
+#[test]
+fn a_panic_in_a_batched_child_leaves_the_next_pass_a_cold_one() {
+    let space = Size {
+        width: AvailableSpace::Definite(500.0),
+        height: AvailableSpace::MaxContent,
+    };
+    let make = || {
+        flex_row(
+            (0..16)
+                .map(|i| {
+                    N::row(Style::default(), |r| {
+                        for j in 0..8 {
+                            r.fixed(((i + j) % 16 + 1) as f32, sized(4.0, 10.0));
+                        }
+                        if i == 5 {
+                            r.fit(1.0, N::new(Style::default(), Some(Leaf::Panic)));
+                        }
+                    })
+                })
+                .collect(),
+        )
+    };
+    let _one = PANICKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut live = make();
+    PANIC.store(true, Ordering::Relaxed);
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        live.compute_root(space, &mut Count::default(), PARALLEL);
+    }));
+    PANIC.store(false, Ordering::Relaxed);
+    assert!(panicked.is_err(), "the measure panicked");
+    let stats = live.compute_root(space, &mut Count::default(), PARALLEL);
+    assert!(stats.jobs > 0, "no batch went to the pool");
+    let mut cold = make();
+    let fresh = cold.compute_root(space, &mut Count::default(), PARALLEL);
+    assert_eq!(differ(&boxes(&live), &boxes(&cold)), None);
+    assert_eq!(stats.misses, fresh.misses, "misses after the panic");
+    let (w, w0) = (work(&live), work(&cold));
+    if let Some(i) = (0..w.len()).find(|&i| w[i] != w0[i]) {
+        panic!(
+            "node {:?} ran {}, a fresh tree {}",
+            node_paths(&live)[i],
+            w[i].questions(),
+            w0[i].questions()
+        );
+    }
+}
+
+/// ADR-0039 D3 on the generator's trees: every node's counters and the
+/// misses are the same on all four schedules (and so are the boxes).
+#[test]
+fn work_is_the_same_on_every_schedule() {
+    let seeds: u64 = std::env::var("TYPED_SEEDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(if cfg!(debug_assertions) { 300 } else { 1500 });
+    let mut jobs = 0;
+    for seed in 0..seeds {
+        let (desc, space) = seeded(seed);
+        let (differs, sent) = same_work(&|| build(&desc), space);
+        jobs += sent;
+        assert_eq!(differs, None, "seed {seed} in {space:?}\n{desc:?}");
+    }
+    assert!(jobs > 0, "no seed sent a batch to the pool");
+}
+
+/// Rule 2: a typed node's key is the limit its `frame()` reads. With a
+/// `max-width` of 100, asked at most 300 and then at most 400 it is asked
+/// the same (at most 100): one question, run once.
+#[test]
+fn two_widths_clamped_to_one_max_are_one_question() {
+    let make = || {
+        N::row(
+            Style {
+                max_size: Size {
+                    width: length(100.0),
+                    height: auto(),
+                },
+                ..Style::default()
+            },
+            |r| {
+                r.hug(text("ab cd ef gh"));
+                r.fit(
+                    1.0,
+                    N::column(Style::default(), |c| {
+                        c.hug(text("one two three four five"));
+                    }),
+                );
+            },
+        )
+    };
+    let mut n = make();
+    n.recount();
+    let at = |w: f32| Size {
+        width: AvailableSpace::Definite(w),
+        height: AvailableSpace::MaxContent,
+    };
+    n.compute_root(at(300.0), &mut Count::default(), SEQUENTIAL);
+    let first = boxes(&n);
+    let stats = n.compute_root(at(400.0), &mut Count::default(), SEQUENTIAL);
+    assert_eq!(boxes(&n), first);
+    assert_eq!(stats.misses, 0, "asked again at most 400: {stats:?}");
+    if cfg!(debug_assertions) {
+        assert_eq!(n.passes().layouts, 1, "{:?}", n.passes());
+    }
+    // And under a CSS row that measures it at two widths its max clamps
+    // to one.
+    let mut css = css_box(
+        Style {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::START,
+            ..Style::default()
+        },
+        vec![make()],
+    );
+    css.recount();
+    css.compute_root(at(300.0), &mut Count::default(), SEQUENTIAL);
+    css.compute_root(at(400.0), &mut Count::default(), SEQUENTIAL);
+    assert!(check_passes(&css).is_empty(), "{:?}", check_passes(&css));
+    if cfg!(debug_assertions) {
+        let p = css.children[0].passes();
+        assert_eq!(p.measures(), 1, "{}", p.questions());
+        assert_eq!(p.layouts, 1, "{p:?}");
+    }
+}
+
+/// Rule 3 (issue 89): a region root is asked at most one `Unbounded`
+/// width and three finite ones, counted apart: four finite widths are a
+/// fault though four widths in all are not.
+#[test]
+fn a_region_root_at_four_finite_widths_is_a_fault() {
+    use gui::layout::engine::{Bound, Passes};
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let mut four = Passes::default();
+    for w in [10.0, 20.0, 30.0, 40.0] {
+        four.record(&ask_at(Some(w), false));
+    }
+    let f = four.fault(Bound::RegionRoot { ratio: false }, false);
+    assert!(f.as_ref().is_some_and(|f| f.contains("4 finite widths")), "{f:?}");
+    let mut fine = Passes::default();
+    for w in [None, Some(20.0), Some(30.0), Some(40.0)] {
+        fine.record(&ask_at(w, false));
+    }
+    assert_eq!(fine.fault(Bound::RegionRoot { ratio: false }, false), None);
+}
+
+/// A min-content probe of the width alone, at height `h` (`None`: unbounded).
+fn probe_at(h: Option<f32>) -> taffy::LayoutInput {
+    let mut i = ask_at(None, true);
+    i.available_space.width = AvailableSpace::MinContent;
+    i.known_dimensions.height = h;
+    if let Some(h) = h {
+        i.available_space.height = AvailableSpace::Definite(h);
+    }
+    i
+}
+
+/// Rule 4 as D095 corrects it: a probe per distinct height, once, and at
+/// most [`FINITE_WIDTHS`] finite heights among a node's measures and
+/// probes together, below a root and at one (a CSS column gives its item
+/// heights the item never answered, so no anchor is asked); a strict node
+/// has none.
+#[test]
+fn a_fourth_finite_height_measured_or_probed_is_a_fault() {
+    use gui::layout::engine::{Bound, Passes};
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    for bound in [Bound::RegionRoot { ratio: false }, Bound::Below(4)] {
+        let mut p = Passes::default();
+        p.record(&ask_at(None, true));
+        p.record(&probe_at(None));
+        assert_eq!(p.fault(bound, false), None, "{bound:?}");
+        // Measured at one height, probed at two more: three finite heights.
+        let mut at = ask_at(Some(40.0), false);
+        at.known_dimensions.height = Some(45.0);
+        p.record(&at);
+        let mut ok = p;
+        ok.record(&probe_at(Some(50.0)));
+        ok.record(&probe_at(Some(60.0)));
+        assert_eq!(ok.fault(bound, false), None, "{bound:?}: {}", ok.questions());
+        // Twice at one: a repeat.
+        let mut twice = ok;
+        twice.record(&probe_at(Some(50.0)));
+        assert!(twice.fault(bound, false).is_some(), "{bound:?}");
+        // A fourth finite height.
+        let mut fourth = ok;
+        fourth.record(&probe_at(Some(70.0)));
+        let f = fourth.fault(bound, false);
+        assert!(
+            f.as_ref().is_some_and(|f| f.contains("4 finite heights")),
+            "{bound:?}: {f:?}"
+        );
+    }
+    let mut strict = Passes::default();
+    strict.record(&probe_at(None));
+    assert!(strict.fault(Bound::Strict, false).is_some());
+}
+
+/// Rule 1 as D095 corrects it: a strict node is asked at `Unbounded` and
+/// at most two finite heights (its parent's share in its measure pass and
+/// in its layout pass), a width alone and both sizes at each; a third
+/// finite height, or a second width alone at one, is a fault.
+#[test]
+fn a_strict_node_at_a_third_finite_height_is_a_fault() {
+    use gui::layout::engine::{Bound, Passes};
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let at = |w: Option<f32>, h: Option<f32>, alone: bool| {
+        let mut i = ask_at(w, alone);
+        i.known_dimensions.height = h;
+        i
+    };
+    let mut two = Passes::default();
+    for h in [None, Some(20.0), Some(30.0)] {
+        two.record(&at(None, h, true));
+        two.record(&at(Some(10.0), h, false));
+    }
+    assert_eq!(two.fault(Bound::Strict, true), None, "{}", two.questions());
+    let mut third = two;
+    third.record(&at(Some(10.0), Some(40.0), false));
+    let f = third.fault(Bound::Strict, true);
+    assert!(f.as_ref().is_some_and(|f| f.contains("3 finite heights")), "{f:?}");
+    let mut crowded = two;
+    crowded.record(&at(Some(12.0), Some(20.0), false));
+    let f = crowded.fault(Bound::Strict, true);
+    assert!(f.as_ref().is_some_and(|f| f.contains("second question")), "{f:?}");
+}
+
+/// Rule 2 as D095 corrects it: under a CSS container with an aspect
+/// ratio a region root may take one more finite width (the ratio turns a
+/// height into one), and no more.
+#[test]
+fn a_region_root_under_a_css_ratio_takes_one_more_finite_width() {
+    use gui::layout::engine::{Bound, Passes};
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let mut four = Passes::default();
+    for w in [10.0, 20.0, 30.0, 40.0] {
+        four.record(&ask_at(Some(w), false));
+    }
+    assert_eq!(four.fault(Bound::RegionRoot { ratio: true }, false), None);
+    assert!(four.fault(Bound::RegionRoot { ratio: false }, false).is_some());
+    let mut five = four;
+    five.record(&ask_at(Some(50.0), false));
+    let f = five.fault(Bound::RegionRoot { ratio: true }, false);
+    assert!(f.as_ref().is_some_and(|f| f.contains("5 finite widths")), "{f:?}");
+}
+
+/// A leaf whose width is its ratio times the height it is given.
+fn ratio_leaf() -> N {
+    N::new(
+        Style {
+            aspect_ratio: Some(2.0),
+            ..Style::default()
+        },
+        Some(Leaf::Text("ab cd".to_owned())),
+    )
+}
+
+fn wrap_row(kids: Vec<N>) -> N {
+    css_box(
+        Style {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
+            ..Style::default()
+        },
+        kids,
+    )
+}
+
+/// Round 3 review (Claude's repro, issue 90): a typed root whose width
+/// reads its height (a ratio leaf below it; a wrap) was probed at its
+/// min-content twice, at `Unbounded` and at a known height, past the one
+/// allowed. Each probe is at its own height now, and that height one it
+/// was asked: the gate passes on every schedule.
+#[test]
+fn a_typed_root_whose_width_reads_its_height_keeps_its_probes_at_its_heights() {
+    type Make = fn() -> N;
+    fn capped(inner: N) -> N {
+        flex_row(vec![css_box(
+            Style {
+                display: Display::Flex,
+                flex_direction: FlexDirection::Column,
+                max_size: Size {
+                    width: auto(),
+                    height: length(45.0),
+                },
+                ..Style::default()
+            },
+            vec![inner],
+        )])
+    }
+    let shapes: Vec<(&str, Make)> = vec![
+        ("flex row > flex column(max-height 45) > typed row > ratio leaf", || {
+            capped(N::row(Style::default(), |r| {
+                r.hug(ratio_leaf());
+            }))
+        }),
+        (
+            "flex row > flex column(max-height 45) > typed stack > ratio leaf",
+            || {
+                capped(N::stack(Style::default(), |s| {
+                    s.matching(ratio_leaf());
+                }))
+            },
+        ),
+        ("grid(auto 1fr) > [text, column > typed row > wrap]", || {
+            css_box(
+                Style {
+                    display: Display::Grid,
+                    grid_template_columns: vec![auto(), fr(1.0)],
+                    ..Style::default()
+                },
+                vec![
+                    text("a label"),
+                    flex_column(vec![N::row(Style::default(), |r| {
+                        r.fill(1.0, wrap_row(vec![text("one two"), text("three"), text("four five")]));
+                    })]),
+                ],
+            )
+        }),
+    ];
+    for (name, make) in shapes {
+        for width in [AvailableSpace::Definite(300.0), AvailableSpace::MaxContent] {
+            for height in [AvailableSpace::Definite(200.0), AvailableSpace::MaxContent] {
+                let space = Size { width, height };
+                for s in FOUR {
+                    let mut n = make();
+                    n.recount();
+                    n.compute_root(space, &mut Count::default(), s);
+                    let faults = check_passes(&n);
+                    assert!(faults.is_empty(), "{name} in {space:?} {s:?}: {faults:?}");
+                }
+                assert_eq!(same_work(&make, space).0, None, "{name} in {space:?}");
+            }
+        }
+    }
+}
+
+/// Every row-wrap and column-wrap in `d`, as standalone descriptions.
+fn wraps(d: &Desc, out: &mut Vec<Desc>) {
+    if d.css && !d.hidden && matches!(d.css_kind, Css::RowWrap | Css::ColumnWrap) {
+        let mut w = d.clone();
+        w.item = Item::default();
+        w.margin = 0.0;
+        out.push(w);
+    }
+    for c in &d.children {
+        wraps(c, out);
+    }
+}
+
+/// Rule 5's referee, independent of the flag's computation: for each
+/// generated wrap whose flag (`flag`) says its width reads no height, its
+/// width as a fresh tree (nothing cached) laid out at three known heights,
+/// in two widths of space, must be one width. Where it is not, what was
+/// found.
+fn wrap_referee(seeds: u64, flag: &dyn Fn(&N, &Desc) -> bool) -> (Option<String>, usize) {
+    let mut checked = 0;
+    for seed in 0..seeds {
+        let mut found = Vec::new();
+        wraps(&seeded(seed).0, &mut found);
+        for w in found {
+            let mut n = build(&w);
+            n.recount();
+            if flag(&n, &w) {
+                continue;
+            }
+            checked += 1;
+            for width in [AvailableSpace::MaxContent, AvailableSpace::Definite(100.0)] {
+                let at: Vec<f32> = [15.0, 45.0, 300.0]
+                    .iter()
+                    .map(|&h| {
+                        let mut n = build(&w);
+                        n.style.size.height = length(h);
+                        n.recount();
+                        n.compute_root(
+                            Size {
+                                width,
+                                height: AvailableSpace::Definite(h),
+                            },
+                            &mut Count::default(),
+                            SEQUENTIAL,
+                        );
+                        n.layout().size.width
+                    })
+                    .collect();
+                if at.iter().any(|&x| (x - at[0]).abs() > 0.01) {
+                    return (
+                        Some(format!(
+                            "seed {seed}: a {:?} said to read no height is {at:?} wide at heights 15, 45, 300 in {width:?}\n{w:?}",
+                            w.css_kind
+                        )),
+                        checked,
+                    );
+                }
+            }
+        }
+    }
+    (None, checked)
+}
+
+/// Rule 5: a wrap whose flag says its width reads no height has one width
+/// at every height (the referee, on the generator's wraps).
+#[test]
+fn a_wrap_said_to_read_no_height_has_one_width_at_every_height() {
+    let seeds = if cfg!(debug_assertions) { 600 } else { 3000 };
+    let (found, checked) = wrap_referee(seeds, &|n, _| n.width_reads_height());
+    assert_eq!(found, None);
+    assert!(checked > 20, "only {checked} wraps read no height");
+}
+
+/// The referee's proof: told that every column-wrap reads no height (a
+/// deliberately broken flag), it finds one whose width does.
+#[test]
+fn the_wrap_referee_catches_a_column_wrap_said_to_read_no_height() {
+    let broken = |n: &N, d: &Desc| d.css_kind != Css::ColumnWrap && n.width_reads_height();
+    let (found, _) = wrap_referee(600, &broken);
+    assert!(
+        found.as_ref().is_some_and(|f| f.contains("ColumnWrap")),
+        "a broken flag passed: {found:?}"
+    );
+}
+
+/// Rule 5: a row-wrap of texts reads no height for its width (the
+/// single-line row's rule): a typed root above it is probed at its
+/// min-content once, not once per height.
+#[test]
+fn a_wrap_row_of_text_reads_no_height_for_its_width() {
+    let make = || {
+        flex_row(vec![N::row(Style::default(), |r| {
+            r.fill(1.0, wrap_row(vec![text("one two"), text("three four"), text("five")]));
+        })])
+    };
+    let wrap = |n: &N| -> bool { n.children[0].children[0].width_reads_height() };
+    let mut n = make();
+    n.recount();
+    n.compute_root(
+        Size {
+            width: AvailableSpace::Definite(120.0),
+            height: AvailableSpace::Definite(200.0),
+        },
+        &mut Count::default(),
+        SEQUENTIAL,
+    );
+    assert!(!wrap(&n), "a row-wrap of texts reads no height for its width");
+    assert!(check_passes(&n).is_empty(), "{:?}", check_passes(&n));
+    if cfg!(debug_assertions) {
+        let p = n.children[0].passes();
+        assert!(p.min_content <= 1, "{p:?}");
+    }
+}
+
+// ── The bridge region scales (D105) ──────────────────────────────────────────
+
+/// What a cold pass of a tree costs per node on `schedule`: cache misses
+/// (runs of a node's algorithm) and leaf measures, each over the nodes.
+fn per_node(mut n: N, schedule: Schedule) -> (f64, f64, u64, u64, u32) {
+    n.recount();
+    let nodes = n.count();
+    let stats = n.compute_root(
+        Size {
+            width: AvailableSpace::Definite(400.0),
+            height: AvailableSpace::MaxContent,
+        },
+        &mut Count::default(),
+        schedule,
+    );
+    let per = |v: u64| v as f64 / f64::from(nodes);
+    (
+        per(stats.misses),
+        per(stats.measures),
+        stats.misses,
+        stats.measures,
+        nodes,
+    )
+}
+
+/// Text `i` of a shape: lengths vary, so siblings are asked apart.
+fn label(i: usize) -> String {
+    "word ".repeat(1 + i % 7)
+}
+
+/// A named shape built `n` siblings wide.
+type Shape = (&'static str, fn(usize) -> N);
+
+/// The bridge region's shapes, `n` siblings wide: typed under CSS and CSS
+/// under typed, rows and columns, and the block column with a margin of
+/// the r4 review (a batched block's answer carries its margin).
+fn wide_shapes() -> Vec<Shape> {
+    vec![
+        ("css column > typed rows", |n| {
+            flex_column(
+                (0..n)
+                    .map(|i| {
+                        N::row(Style::default(), |r| {
+                            r.hug(text(&label(i)));
+                            r.fill(1.0, text(&label(i + 3)));
+                        })
+                    })
+                    .collect(),
+            )
+        }),
+        ("css row > typed columns", |n| {
+            flex_row(
+                (0..n)
+                    .map(|i| {
+                        N::column(Style::default(), |c| {
+                            c.hug(text(&label(i)));
+                            c.hug(text(&label(i + 1)));
+                        })
+                    })
+                    .collect(),
+            )
+        }),
+        ("grid > typed rows", |n| {
+            auto_grid(
+                (0..n)
+                    .map(|i| {
+                        N::row(Style::default(), |r| {
+                            r.fit(1.0, text(&label(i)));
+                        })
+                    })
+                    .collect(),
+            )
+        }),
+        ("typed column > css rows", |n| {
+            N::column(Style::default(), |c| {
+                for i in 0..n {
+                    c.hug(flex_row(vec![text(&label(i)), text(&label(i + 2))]));
+                }
+            })
+        }),
+        ("typed row > css columns", |n| {
+            N::row(Style::default(), |r| {
+                for i in 0..n {
+                    r.fit(1.0, flex_column(vec![text(&label(i)), text(&label(i + 4))]));
+                }
+            })
+        }),
+        // The r4 review (Claude): a typed root measured at 4 finite widths.
+        ("grid(auto 1fr) > row-wrap > typed rows", |n| {
+            css_box(
+                Style {
+                    display: Display::Grid,
+                    grid_template_columns: vec![auto(), fr(1.0)],
+                    ..Style::default()
+                },
+                vec![
+                    text("side"),
+                    css_box(
+                        Style {
+                            display: Display::Flex,
+                            flex_wrap: FlexWrap::Wrap,
+                            ..Style::default()
+                        },
+                        (0..n)
+                            .map(|i| {
+                                N::row(Style::default(), |r| {
+                                    r.fit(1.0, text(&label(i)));
+                                })
+                            })
+                            .collect(),
+                    ),
+                ],
+            )
+        }),
+        // The r4 review (Claude): a typed root laid out twice in one pass.
+        ("column-wrap with aspect-ratio > typed rows", |n| {
+            css_box(
+                Style {
+                    display: Display::Flex,
+                    flex_direction: FlexDirection::Column,
+                    flex_wrap: FlexWrap::Wrap,
+                    aspect_ratio: Some(2.0),
+                    ..Style::default()
+                },
+                (0..n)
+                    .map(|i| {
+                        N::row(Style::default(), |r| {
+                            r.hug(text(&label(i)));
+                        })
+                    })
+                    .collect(),
+            )
+        }),
+        ("css column > blocks with margin-top 1 > typed rows", |n| {
+            flex_column(
+                (0..n)
+                    .map(|i| {
+                        css_box(
+                            Style {
+                                display: Display::Block,
+                                margin: Rect {
+                                    left: zero(),
+                                    right: zero(),
+                                    top: length(1.0),
+                                    bottom: zero(),
+                                },
+                                ..Style::default()
+                            },
+                            vec![N::row(Style::default(), |r| {
+                                r.hug(text(&label(i)));
+                            })],
+                        )
+                    })
+                    .collect(),
+            )
+        }),
+    ]
+}
+
+/// A chain `depth` levels deep, typed and CSS levels alternating from
+/// `typed_first`, each level holding a text beside the next.
+fn chain(depth: usize, typed_first: bool) -> N {
+    let mut n = text(&label(depth));
+    for level in 0..depth {
+        let typed = (level % 2 == 0) == typed_first;
+        let side = text(&label(level));
+        n = if typed {
+            N::row(Style::default(), |r| {
+                r.hug(side);
+                r.fill(1.0, n);
+            })
+        } else {
+            flex_column(vec![n, side])
+        };
+    }
+    n
+}
+
+/// The factor the per-node work may grow by from 10 to 1 000 siblings and
+/// from 2 to 20 levels: per-node misses and measures stay within it, so
+/// the bridge region's work is linear in its nodes (D105). A guessed
+/// question a parent never asks (the old `speculate`) grows the work per
+/// node with the siblings, and goes past it.
+const SCALE: f64 = 1.5;
+
+#[test]
+fn the_bridge_region_scales_by_a_constant_factor() {
+    let mut worst: Vec<String> = Vec::new();
+    let mut fail = Vec::new();
+    let mut judge = |what: String, small: (f64, f64, u64, u64, u32), big: (f64, f64, u64, u64, u32)| {
+        let misses = big.0 / small.0;
+        let measures = big.1 / small.1;
+        let line = format!(
+            "{what}: misses/node {:.2} -> {:.2} (x{misses:.2}), measures/node {:.2} -> {:.2} (x{measures:.2}); \
+             misses {} / {} nodes -> {} / {} nodes",
+            small.0, big.0, small.1, big.1, small.2, small.4, big.2, big.4
+        );
+        if misses > SCALE || measures > SCALE {
+            fail.push(line.clone());
+        }
+        worst.push(line);
+    };
+    for s in FOUR {
+        for (name, make) in wide_shapes() {
+            judge(
+                format!("{name}, {s:?}, 10 vs 1000"),
+                per_node(make(10), s),
+                per_node(make(1000), s),
+            );
+        }
+        for typed_first in [true, false] {
+            let name = if typed_first {
+                "typed > css > ... chain"
+            } else {
+                "css > typed > ... chain"
+            };
+            judge(
+                format!("{name}, {s:?}, depth 2 vs 20"),
+                per_node(chain(2, typed_first), s),
+                per_node(chain(20, typed_first), s),
+            );
+        }
+    }
+    for line in &worst {
+        eprintln!("{line}");
+    }
+    assert!(fail.is_empty(), "past x{SCALE}:\n{}", fail.join("\n"));
 }

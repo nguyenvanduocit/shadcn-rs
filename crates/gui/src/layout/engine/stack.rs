@@ -26,7 +26,7 @@ use taffy::{
     RunMode, Size, SizingMode,
 };
 
-use super::{Measure, NodeStyle, View};
+use super::{Measure, NodeStyle, PlanChunk, View};
 use crate::convert::usize_to_f32;
 
 /// Fewest items a column keeps its items' answers for; a shorter one runs
@@ -49,6 +49,9 @@ pub fn set_memo_min(items: usize) {
 pub struct Memo {
     entries: Vec<Entry>,
     clock: u32,
+    /// The base-size probes a batch puts ahead ([`fill`]), one pair per
+    /// item: scratch, reused.
+    asks: Vec<[Option<LayoutInput>; 2]>,
 }
 
 #[derive(Debug)]
@@ -56,6 +59,9 @@ struct Entry {
     input: LayoutInput,
     used: u32,
     items: Vec<Item>,
+    /// None of `items` has been filled yet (a new or resized entry): each
+    /// is resolved anew, which is what [`fill`] plans in parallel.
+    blank: bool,
 }
 
 /// One item as the column's run for an input saw it: what its style
@@ -88,6 +94,8 @@ struct Item {
     /// more of it than a final layout at a fixed size (not a boundary).
     probed: bool,
     last: Option<Final>,
+    /// Resolved this run and still to be asked ([`fill`]).
+    fresh: bool,
 }
 
 /// An item's final layout as it answered it.
@@ -114,6 +122,10 @@ struct Flex {
     violation: f32,
     offset_main: f32,
     baseline: f32,
+    /// Its final layout's input, and whether its last answer
+    /// (`Item::last`) stands for it.
+    input: Option<LayoutInput>,
+    kept: bool,
 }
 
 /// The container's constants (Taffy's `AlgoConstants`, the column case).
@@ -595,6 +607,7 @@ fn item_style<S: NodeStyle>(style: &S::Ref<'_>, c: &Constants, reads: Size<bool>
         contribution: None,
         probed: false,
         last: None,
+        fresh: false,
     })
 }
 
@@ -625,36 +638,40 @@ fn probe<S: NodeStyle, L: Measure>(
     parent: Size<Option<f32>>,
     available: Size<AvailableSpace>,
 ) -> f32 {
-    view.child_layout(
-        taffy::NodeId::new(u64::try_from(i).unwrap_or(u64::MAX)),
-        LayoutInput {
-            known_dimensions: known,
-            known_dimensions_are_definite: Size {
-                width: true,
-                height: true,
-            },
-            parent_size: parent,
-            available_space: available,
-            sizing_mode: SizingMode::ContentSize,
-            axis: RequestedAxis::Vertical,
-            run_mode: RunMode::ComputeSize,
-            vertical_margins_are_collapsible: Line::FALSE,
-        },
-        None,
-    )
-    .size
-    .height
+    ask(view, i, probe_input(known, parent, available))
 }
 
-/// Fill `item` (resolved from its style) with its flex base size and its
-/// min-content size: Taffy's `determine_flex_base_size` for one item.
-fn base_size<S: NodeStyle, L: Measure>(
-    view: &mut View<'_, S, L>,
-    i: usize,
-    item: &mut Item,
-    c: &Constants,
-    available: Size<AvailableSpace>,
-) {
+/// The input [`probe`] asks.
+fn probe_input(known: Size<Option<f32>>, parent: Size<Option<f32>>, available: Size<AvailableSpace>) -> LayoutInput {
+    LayoutInput {
+        known_dimensions: known,
+        known_dimensions_are_definite: Size {
+            width: true,
+            height: true,
+        },
+        parent_size: parent,
+        available_space: available,
+        sizing_mode: SizingMode::ContentSize,
+        axis: RequestedAxis::Vertical,
+        run_mode: RunMode::ComputeSize,
+        vertical_margins_are_collapsible: Line::FALSE,
+    }
+}
+
+/// Item `i`'s height for `input`.
+fn ask<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, i: usize, input: LayoutInput) -> f32 {
+    view.child_layout(taffy::NodeId::new(u64::try_from(i).unwrap_or(u64::MAX)), input, None)
+        .size
+        .height
+}
+
+/// The probes [`base_size`] asks `item`, in its order: its flex base size
+/// (unless the basis is definite) and its min-content height (where its
+/// minimum is automatic). One computation for the batch and the loop
+/// alike (ADR-0039): kept in [`Memo`]'s scratch where a batch puts them
+/// ahead, handed straight to the loop where none does.
+#[inline]
+fn base_probes(item: &Item, c: &Constants, available: Size<AvailableSpace>) -> [Option<LayoutInput>; 2] {
     let cross = cross_space(c, available, item);
     let parent = Size {
         width: c.node_inner_size.width,
@@ -664,33 +681,90 @@ fn base_size<S: NodeStyle, L: Measure>(
         width: cross.into_option(),
         height: None,
     };
-    if !item.basis_is_definite {
-        let space = Size {
-            width: cross,
-            height: if available.height == AvailableSpace::MinContent {
-                AvailableSpace::MinContent
-            } else {
-                AvailableSpace::MaxContent
+    let basis = (!item.basis_is_definite).then(|| {
+        probe_input(
+            known,
+            parent,
+            Size {
+                width: cross,
+                height: if available.height == AvailableSpace::MinContent {
+                    AvailableSpace::MinContent
+                } else {
+                    AvailableSpace::MaxContent
+                },
             },
-        };
-        item.flex_basis = probe(view, i, known, parent, space);
+        )
+    });
+    let min = item.min.height.or(automatic(item)).is_none().then(|| {
+        probe_input(
+            known,
+            parent,
+            Size {
+                width: cross,
+                height: AvailableSpace::MinContent,
+            },
+        )
+    });
+    [basis, min]
+}
+
+/// Item `item`'s final layout, and whether its last answer (`Item::last`,
+/// under its cache serial `serial`) stands for it: one computation for the
+/// batch and the loop alike (ADR-0039).
+#[inline]
+fn final_plan(item: &Item, f: &Flex, c: &Constants, serial: Option<u32>) -> (LayoutInput, bool) {
+    let input = LayoutInput {
+        run_mode: RunMode::PerformLayout,
+        sizing_mode: SizingMode::ContentSize,
+        axis: RequestedAxis::Both,
+        known_dimensions: Size {
+            width: Some(f.target.width),
+            height: Some(f.target.height),
+        },
+        known_dimensions_are_definite: Size {
+            width: true,
+            height: c.has_definite_main_size || item.basis_is_definite,
+        },
+        parent_size: c.node_inner_size,
+        available_space: size_sub(c.container_size, item.margin.sum_axes())
+            .map(|s| AvailableSpace::Definite(s.max(0.0))),
+        vertical_margins_are_collapsible: Line::FALSE,
+    };
+    let kept = item
+        .last
+        .as_ref()
+        .is_some_and(|last| Some(last.serial) == serial && answers(&last.input, &input, item.reads));
+    (input, kept)
+}
+
+/// The automatic minimum height of `item` where it is a scroll container.
+fn automatic(item: &Item) -> Option<f32> {
+    if item.overflow.y.is_scroll_container() {
+        Some(0.0)
+    } else {
+        None
+    }
+}
+
+/// Fill `item` (resolved from its style) with its flex base size and its
+/// min-content size, asking it `asks` ([`base_probes`]): Taffy's
+/// `determine_flex_base_size` for one item.
+fn base_size<S: NodeStyle, L: Measure>(
+    view: &mut View<'_, S, L>,
+    i: usize,
+    item: &mut Item,
+    [basis, min]: [Option<LayoutInput>; 2],
+) {
+    if let Some(basis) = basis {
+        item.flex_basis = ask(view, i, basis);
         item.probed = true;
     }
     let pb_main = item.padding.vertical_axis_sum() + item.border.vertical_axis_sum();
     item.flex_basis = item.flex_basis.max(pb_main);
-    let automatic = if item.overflow.y.is_scroll_container() {
-        Some(0.0)
-    } else {
-        None
-    };
-    item.resolved_min = match item.min.height.or(automatic) {
-        Some(min) => min,
-        None => {
-            let space = Size {
-                width: cross,
-                height: AvailableSpace::MinContent,
-            };
-            let min_content = probe(view, i, known, parent, space);
+    item.resolved_min = match (min, item.min.height.or(automatic(item))) {
+        (_, Some(min)) => min,
+        (Some(min), None) => {
+            let min_content = ask(view, i, min);
             item.probed = true;
             let pb = rect_add(item.padding, item.border).sum_axes();
             min_content
@@ -698,6 +772,7 @@ fn base_size<S: NodeStyle, L: Measure>(
                 .maybe_min(item.max.height)
                 .maybe_max(Some(pb.height))
         }
+        (None, None) => 0.0,
     };
 }
 
@@ -808,7 +883,7 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: Layo
     let keep = count >= MEMO_MIN.load(std::sync::atomic::Ordering::Relaxed);
     let mut memo: Box<Memo> = view.node.stack.take().unwrap_or_default();
     let mut entry = memo.take(&inputs, count);
-    let filled = fill(view, &mut entry, &c, available);
+    let filled = fill(view, &mut entry, &mut memo.asks, &c, available);
     if !filled {
         // Not a column this takes: what was found stays for the next run.
         if keep {
@@ -986,30 +1061,31 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: Layo
     let mut total_offset_main = c.content_box_inset.top;
     let container_baseline = view.node.style.baseline();
     let run = view.node.run;
-    let has_definite_main_size = c.has_definite_main_size;
+    // Each item's final layout, and whether what it answered last stands
+    // for it ([`final_plan`]): those it asks are put ahead in parallel
+    // (ADR-0039), then asked in turn.
+    let ahead = view.parallel();
+    if ahead {
+        for (i, (item, f)) in items.iter().zip(flex.iter_mut()).enumerate() {
+            let serial = view.node.children.get(i).map(|n| n.cache.serial());
+            let (input, kept) = final_plan(item, f, &c, serial);
+            (f.input, f.kept) = (Some(input), kept);
+        }
+        view.batch(
+            flex.iter()
+                .enumerate()
+                .filter(|(_, f)| !f.kept)
+                .filter_map(|(i, f)| f.input.map(|q| (i, q))),
+        );
+    }
     for (i, (item, f)) in items.iter_mut().zip(flex.iter_mut()).enumerate() {
-        let input = LayoutInput {
-            run_mode: RunMode::PerformLayout,
-            sizing_mode: SizingMode::ContentSize,
-            axis: RequestedAxis::Both,
-            known_dimensions: Size {
-                width: Some(f.target.width),
-                height: Some(f.target.height),
-            },
-            known_dimensions_are_definite: Size {
-                width: true,
-                height: has_definite_main_size || item.basis_is_definite,
-            },
-            parent_size: c.node_inner_size,
-            available_space: size_sub(c.container_size, item.margin.sum_axes())
-                .map(|s| AvailableSpace::Definite(s.max(0.0))),
-            vertical_margins_are_collapsible: Line::FALSE,
-        };
-        let serial = view.node.children.get(i).map(|n| n.cache.serial());
-        let kept = item
-            .last
-            .filter(|last| Some(last.serial) == serial && answers(&last.input, &input, item.reads));
-        let (size, scrollable, first_baseline, mut oof) = match kept {
+        if !ahead {
+            let serial = view.node.children.get(i).map(|n| n.cache.serial());
+            let (input, kept) = final_plan(item, f, &c, serial);
+            (f.input, f.kept) = (Some(input), kept);
+        }
+        let Some(input) = f.input else { continue };
+        let (size, scrollable, first_baseline, mut oof) = match item.last.filter(|_| f.kept) {
             Some(last) => {
                 // What the item's cache would hand back: its side effects, without the asking.
                 if let Some(child) = view.node.children.get_mut(i) {
@@ -1124,38 +1200,120 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: Layo
 fn fill<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
     entry: &mut Entry,
+    asks: &mut Vec<[Option<LayoutInput>; 2]>,
     c: &Constants,
     available: Size<AvailableSpace>,
 ) -> bool {
-    for i in 0..entry.items.len() {
-        let Some(child) = view.node.children.get(i) else {
-            return false;
+    // Each item not filled since its cache was last cleared: its style
+    // resolved and its probes worked out into the scratch the batch and
+    // the loop both read, before any is asked (so a child this does not
+    // take is found before anything ran). A blank entry of a long column
+    // resolves every item: planned on the pool where a batch runs
+    // (ADR-0039, amended by D098), else here.
+    let n = entry.items.len();
+    let ahead = view.parallel();
+    asks.clear();
+    asks.resize(n, [None; 2]);
+    let Some(children) = view.node.children.get_mut(..n) else {
+        return false;
+    };
+    let shared = Planned { c, available };
+    let taken = if ahead && entry.blank && n >= PLAN_ITEMS {
+        let threads = super::pool().current_num_threads().max(1);
+        let size = n.div_ceil(threads.saturating_mul(4)).max(PLAN_CHUNK);
+        let mut chunks: Vec<PlanChunk<'_, S, L, Item, Planned<'_>>> = children
+            .chunks_mut(size)
+            .zip(entry.items.chunks_mut(size))
+            .zip(asks.chunks_mut(size))
+            .map(|((children, items), asks)| PlanChunk {
+                children,
+                items,
+                asks,
+                shared: &shared,
+                taken: true,
+            })
+            .collect();
+        S::plan_jobs(&mut chunks, plan::<S, L>);
+        chunks.iter().all(|chunk| chunk.taken)
+    } else {
+        let mut chunk = PlanChunk {
+            children,
+            items: &mut entry.items,
+            asks: asks.as_mut_slice(),
+            shared: &shared,
+            taken: true,
         };
-        let generation = child.cache.generation();
-        if let Some(it) = entry.items.get(i).filter(|it| it.generation == Some(generation)) {
+        plan::<S, L>(&mut chunk);
+        chunk.taken
+    };
+    if !taken {
+        return false;
+    }
+    // Put ahead in parallel (ADR-0039), then asked in turn.
+    if ahead {
+        view.batch(
+            asks.iter()
+                .enumerate()
+                .flat_map(|(i, pair)| pair.iter().flatten().map(move |q| (i, *q))),
+        );
+    }
+    for (i, item) in entry.items.iter_mut().enumerate() {
+        if !std::mem::take(&mut item.fresh) {
             // Its answers are used as if it were asked again.
-            if it.probed
+            if item.probed
                 && let Some(child) = view.node.children.get_mut(i)
             {
                 child.tight = false;
             }
             continue;
         }
+        let pair = asks.get(i).copied().unwrap_or([None; 2]);
+        base_size(view, i, item, pair);
+        // Read after asking: an answer under another sizing mode clears the cache.
+        item.generation = view.node.children.get(i).map(|n| n.cache.generation());
+    }
+    entry.blank = false;
+    true
+}
+
+/// Items from which a blank column entry is planned on the pool
+/// ([`fill`]), and the fewest a planning job takes.
+const PLAN_ITEMS: usize = 256;
+const PLAN_CHUNK: usize = 64;
+
+/// What every chunk of [`fill`]'s planning shares, read-only.
+struct Planned<'a> {
+    c: &'a Constants,
+    available: Size<AvailableSpace>,
+}
+
+/// [`fill`]'s planning for one chunk (ADR-0039, amended by D098): each
+/// item not filled since its child's cache was last cleared has its style
+/// resolved and its probes worked out ([`base_probes`]); one still filled
+/// is marked as not fresh. Reads the children's styles and cache
+/// generations, writes only the chunk's slots. Stops at the first child
+/// this does not take.
+fn plan<S: NodeStyle, L: Measure>(chunk: &mut PlanChunk<'_, S, L, Item, Planned<'_>>) {
+    let Planned { c, available } = *chunk.shared;
+    let slots = chunk.items.iter_mut().zip(chunk.asks.iter_mut());
+    for (child, (it, ask)) in chunk.children.iter().zip(slots) {
+        *ask = [None; 2];
+        if it.generation == Some(child.cache.generation()) {
+            it.fresh = false;
+            continue;
+        }
         let reads = child.style.reads_parent();
         let baseline = child.style.baseline();
         let style = child.style.view();
         let Some(mut item) = item_style::<S>(&style, c, reads, baseline) else {
-            return false;
+            chunk.taken = false;
+            return;
         };
         drop(style);
-        base_size(view, i, &mut item, c, available);
-        // Read after asking: an answer under another sizing mode clears the cache.
-        item.generation = view.node.children.get(i).map(|n| n.cache.generation());
-        if let Some(slot) = entry.items.get_mut(i) {
-            *slot = item;
-        }
+        item.fresh = true;
+        *ask = base_probes(&item, c, available);
+        *it = item;
     }
-    true
 }
 
 /// Taffy's `resolve_flexible_lengths` for the one line.
@@ -1278,11 +1436,13 @@ impl Memo {
                 input: *input,
                 used: 0,
                 items: Vec::new(),
+                blank: true,
             },
         };
         if entry.items.len() != count {
             entry.items.clear();
             entry.items.resize(count, Item::default());
+            entry.blank = true;
         }
         entry
     }
@@ -1304,3 +1464,6 @@ impl Memo {
         self.entries.push(entry);
     }
 }
+
+#[cfg(test)]
+mod tests;

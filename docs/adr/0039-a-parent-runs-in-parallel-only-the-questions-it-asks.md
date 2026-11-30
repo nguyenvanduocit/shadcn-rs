@@ -59,6 +59,62 @@ needs). Where siblings differ it loses 7.7x. On the L2 repro it breaks ADR-0027'
    - `bench.sh --prev` shows 0 SLOWER.
    performance-dx-lead owns the exact margins (D080 family).
 
+## Amended (L2 r4, D098): parallel planning
+
+Measured on `layout_bench` cold, 5 000 rows (`docs/m10/runs/L2/r4-g1-breakdown.log`). Before the batch, the stack
+column resolves each item's style and works out its probes on the main thread. That takes 0.9-1.0 ms serial and
+raised the main thread's serial share from 16% to 26%, which blocks G1(c) (D096, D097). Rule 1 now reads: **layout
+runs in parallel only through `View::batch`. Beside it, a container may plan in parallel: a pure step that
+computes, per child, the item data and the exact questions the container will put next.** Nothing is guessed, so
+the rule's reason (no speculative questions) holds. The constraints:
+
+1. **Pure, per child.** `NodeStyle::plan_jobs`, crate-private, sits beside `run_jobs`. By default it runs in
+   sequence (a style that may not leave its thread: `taffy::Style` holds `calc()` pointers). `BoxStyle` overrides it
+   with the layout pool. A job reads only its child's `S` (through `view()`, `reads_parent()`, `baseline()`, Taffy
+   style accessors and `S::calc`) and its `NodeCache::generation()`, plus the container's shared read-only constants
+   and available space. It writes only its own item slot and plan slot. It runs no layout or measure, takes no
+   measuring context, mutates no node, and touches no thread-local. Writes that happen today in the same loop, such
+   as `child.tight = false` for a reused probed item, move to the sequential pass after the batch.
+2. **What crosses threads.** A job gets disjoint `&mut` chunks of `children` (which needs `Node: Send`, the bound
+   `parallel` already relies on), `entry.items` and the plan scratch. It does not get a shared `&Node`, because
+   `L: Measure` is `Send`, not `Sync`. A shared `&S` is allowed only under an `S: Sync` bound on the override.
+3. **Same outcome on every schedule.** The result (taken or not, the plan, the item fields) does not depend on
+   chunking or order. A child the container does not take makes the call return `false` on every schedule, as the
+   sequential loop does. No field that a later fill or the gate reads as valid is written in planning:
+   `item.generation` is written only after asking, in turn, as today. A panic in a job propagates to the caller as
+   it would in sequence.
+4. **Where it runs.** It runs in parallel only where `View::parallel()` holds, under the same "here" rule as
+   `parallel` (inline on a pool thread and in a cold frame), and only above an item-count threshold, in chunks.
+   performance-dx-lead sets the threshold and chunk size. Stack fill comes first. Row, flex and grid base planning
+   get it only where a measurement shows it pays. Sequential schedules are unchanged. The plan scratch is reused
+   and allocates nothing per frame. Nothing reaches `primitives`, `shadcn` or author APIs.
+5. **Signal reads.** None are made, on any thread. The reactive runtime is thread-local
+   (`reactive/runtime.rs:566`). Style bindings resolve on the main thread, under each node's own trackers, before
+   layout runs (`layout/binding.rs:103`, `:337-344`, `:538-542`). They replay their values into a plain `BoxStyle`
+   that holds no signal, `Rc` or cell. So reading a style during layout is a plain field read, and it records
+   nothing on the main thread either. A read on a pool thread would land in that thread's own runtime and be lost,
+   so planning, like the layout jobs already on the pool (ADR-0014), must keep reading only resolved values. This
+   is enforced by: a compile-time `Send + Sync` assertion on `BoxStyle`; the plan job's signature, which has no
+   context, closure or leaf; and the G4 four-schedule invariance with `GUI_COLD_CHECK=1`, which shows any missed
+   read as a stale box. If a style ever carries a reactive value read during layout, this amendment is void for
+   that style and its `plan_jobs` must stay sequential.
+6. **Invariant and owner.** It is still rule 3: per-node `Passes` and `Stats::misses` are identical under the four
+   schedules, owned by `engine/mod.rs`. Planning adds no question, so the G4 test covers it unchanged. A test also
+   checks that the planned item and plan slots equal the sequential ones on the 5 000-row fixture.
+
+Revisit: if planning still misses G1(c) at x1.10, route B (D097) goes to the architect. Also revisit if lock
+traffic from `S::calc` (the global `calc` table, `engine/calc.rs:26`) shows up in a pool profile.
+
+As built (L2 r4): `NodeStyle::plan_jobs` with a `PlanChunk` (`engine/mod.rs`), sequential by default, `BoxStyle`
+on the pool through `plan_parallel` (`layout/boxstyle.rs`, with a compile-time `Send + Sync` assertion). The stack
+column (`engine/stack.rs`, `fill` and `plan`) plans every item into its probe scratch, in one chunk, or on the pool
+where a batch runs, the entry is blank (new or resized) and it holds at least `PLAN_ITEMS` (256) items, in chunks of
+at least `PLAN_CHUNK` (64), about four per pool thread. `child.tight = false` for a reused probed item moved to the
+pass after the batch. The test `a_blank_column_plans_on_the_pool_what_it_plans_in_sequence` (`engine/stack/tests.rs`)
+checks the planned items, probes and misses against the sequential and reversed schedules. It fails on a variant
+whose pool skips its last chunk. The G4 generator runs `taffy::Style`, which plans in sequence, so this test is what
+covers the pool path.
+
 ## Alternatives
 
 - **`speculate()` skips typed nodes** (or any subtree holding one). Rejected. It leaves the quadratic CSS shape and

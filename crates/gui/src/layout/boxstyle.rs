@@ -14,7 +14,7 @@ use taffy::{
 };
 
 use super::engine::calc;
-use super::engine::{Job, Measure, Node, NodeStyle, Stats};
+use super::engine::{Job, Measure, Node, NodeStyle, PlanChunk, Stats};
 use crate::style::{Length, Track};
 
 /// A length as the tree keeps it: Taffy's own compact value holds a
@@ -184,7 +184,21 @@ impl NodeStyle for BoxStyle {
     fn run_jobs<L: Measure>(groups: &mut [Vec<&mut Node<Self, L>>], cx: &mut L::Cx, run: &Job<'_, Self, L>) -> Stats {
         super::engine::parallel(groups, cx, run)
     }
+
+    fn plan_jobs<'a, L: Measure, I: Send, C: Sync>(
+        chunks: &mut [PlanChunk<'a, Self, L, I, C>],
+        plan: fn(&mut PlanChunk<'a, Self, L, I, C>),
+    ) {
+        super::engine::plan_parallel(chunks, plan);
+    }
 }
+
+// A style read on a layout pool thread is a plain value read (ADR-0039,
+// D098): `BoxStyle` holds no signal, `Rc` or cell, so it is `Send + Sync`.
+const _: () = {
+    const fn plain<T: Send + Sync>() {}
+    plain::<BoxStyle>();
+};
 
 impl CoreStyle for BoxStyle {
     type CustomIdent = String;
