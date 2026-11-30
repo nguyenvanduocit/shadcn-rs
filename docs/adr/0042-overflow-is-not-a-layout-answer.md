@@ -1,6 +1,6 @@
 # 0042. Overflow is not a layout answer
 
-Status: accepted 2026-11-30 (architect, GATE no-go on Lay, issue 145; D122 task LAY-OVERFLOW). Amended by D127 (scope of "sibling-independent", per-axis clip rule). Not yet built.
+Status: accepted 2026-11-30 (architect, GATE no-go on Lay, issue 145; D122 task LAY-OVERFLOW). Amended by D127 (scope of "sibling-independent", per-axis clip rule) and D129 (an out-of-flow box's overflow belongs to its containing block). Not yet built.
 Supersedes the ADR-0014 "As built" clause that a boundary whose scrollable overflow changed passes the change up
 (`0014-...md:209-210`, built as `relayout()`'s `outer = true`, `crates/gui/src/layout/engine/mod.rs:1259-1261`).
 It also amends ADR-0014's and ADR-0027's verify rule: a node whose content changed is checked against its old
@@ -274,6 +274,93 @@ bottom and leaves left and right untouched. No other per-axis logic is needed.
 
 The test-side `model_overflow` must apply the computed-value fixup itself, from the description's two specified
 values. It must not read the engine's `is_scroll_container`, because it is a referee (failure class 11).
+
+## Amendment D129 (2026-11-30): an out-of-flow box's overflow belongs to its containing block
+
+**Evidence.** The engineer's repro `an_escaping_label_in_a_hoisted_box_updates_its_containing_block` builds
+Relative root > Static wrapper > Absolute 100px column. Shrinking a label inside the column moves the root's right
+edge from 252 to 182, which matches a cold layout. But it costs 20 calls, 9 misses and four placements, where only the
+row needs one placement.
+
+Two things in the code cause this:
+- The column's delta is addressed to its structural parent, the wrapper. The wrapper never unions it, so the
+  frame check fails and the node goes `stale` (`mod.rs:1265-1269`).
+- Two checks escalate any node that has an out-of-flow box anywhere inside it: `outer = ... || node.oof`
+  (`mod.rs:1293`) and `!oof` on the boundary path in `settle` (`mod.rs:1030`). The `oof` flag is transitive
+  (`mod.rs:1005`), so every ancestor up to the root goes `Outer`.
+
+**Option (b), keeping that escalation, is not constant in N.** Each `Outer` step runs the parent's algorithm, and the
+algorithm calls into every child of that parent, as cache hits at best. These are calls into rows, which amendment
+D127 §1 defines as per-row work. So the cost is the sum of the child counts along the chain up to the root:
+O(N) at the containing block and at every box between it and the edit.
+
+This is not a corner case. A row that holds an absolute descendant marks the row `oof`, so any edit inside that row
+runs its list's algorithm over every row. Examples of such descendants:
+- `VisuallyHidden` (`crates/primitives/src/visually_hidden.rs:30`);
+- the field and native-select decorations (`crates/shadcn/src/field.rs:448`, `native_select.rs:249`);
+- the tabs indicator (`crates/primitives/src/tabs.rs:374`).
+
+Popovers and tooltips are layers, so they do not count. But these in-row cases are ordinary shadcn rows. The bound
+that (a) buys is the guarantee AGENTS.md already names: "no per-row work in a long list". That bound is what justifies
+the added mechanism.
+
+**Prior art.**
+- **Taffy.** A containing block claims its out-of-flow candidates and lists them in `hoisted`. It unions their
+  overflow into its own output only after its in-flow result has been finalized, end padding included
+  (`references/taffy/src/compute/oof.rs:350-391`, the union at `:383-389`). The structural parent's in-flow union
+  never includes them.
+- **Blink.** When an out-of-flow box is dirtied, the walk jumps to `ContainingBox()` and marks it for simplified
+  layout, not full layout (`references/chromium/third_party/blink/renderer/core/layout/layout_object.cc:1704-1708`).
+  Simplified layout re-places only the out-of-flow children and copies the in-flow result
+  (`simplified_layout_algorithm.h:20-36`). Its gap is that it still iterates every child to copy it. Our returned
+  delta does not.
+
+### Rules
+
+1. **The containing block owns the contribution.** A claimed out-of-flow box has two things that belong to the
+   containing block that claimed it, not to its structural parent:
+   - **Frame.** Its contribution frame is that containing block's positioning area, the same frame Taffy unions
+     at `oof.rs:383-389`. The frame is computed by the same shared contribution function as an in-flow contribution
+     (D127 §1).
+   - **Slot.** Its slot is its index in that containing block's `hoisted` list. The index carries the containing
+     block's `run` epoch, as `overflow_frame` already does (`mod.rs:668`). The `hoisted` list is rebuilt every time
+     the containing block's algorithm runs, so an index with an old epoch is stale. A stale index falls back to the
+     current conservative path. It is never applied (failure class 18).
+2. **The delta rides the return path to its owner.** A delta from an out-of-flow box names the containing block it
+   belongs to.
+   - Each ancestor between the box and its containing block passes the delta up unchanged and does no union work.
+     The cost is O(depth), with no calls into siblings.
+   - The containing block applies the delta to its out-of-flow escape entries after its in-flow union. It then
+     returns its own delta as usual.
+   - An in-flow delta keeps the structural parent rule unchanged.
+3. **An out-of-flow descendant escalates only when it must be placed again.** Rule 3 replaces the blanket
+   `|| node.oof` and `!oof`. A node whose own answers agree goes `Outer` because of an out-of-flow descendant only
+   in two cases:
+   - that box's own answers changed, so its size changed;
+   - the node's algorithm ran and gave a still-unclaimed candidate a different static position from the one its
+     containing block recorded when it placed the box.
+
+   Neither case covers an overflow-only change. Neither covers an in-row edit that leaves the box's size and static
+   position as they were. A box's placement depends only on four inputs: the containing block's area, the box's
+   static position, its own size and its own style. When all four are equal, its placement is equal.
+4. **Placing the box again stays conservative in this task.** When rule 3 escalates, the containing block's
+   algorithm runs, as it does today. That cost is O(N), and it is recorded, not gated. Placing only that box, from
+   its stored static position, is Blink's simplified layout without the copy over every child. It is filed to
+   LAY-DIRTY. Building it here would put a second engine contract into the same review.
+
+**Failure classes.** The red tests must cover:
+- 13 (per-row work), with the repro at n = 100, 1,000 and 10,000;
+- 18 (a stale `hoisted` index after the containing block runs again or reorders);
+- 11 (a referee independent of the live path): the overflow referee unions out-of-flow boxes at the containing
+  block from the description, not from the engine's `hoisted` list.
+
+**Generator edit.** The typed generator gains these steps:
+- toggle a box between Static and Relative, which moves the containing block;
+- toggle a box between in-flow and Absolute;
+- edit a node inside an absolute box that sits under a Static wrapper.
+
+**Revisit when** a family's measure shows that re-placing an out-of-flow box (rule 4) happens per keystroke in a long
+list. Single-box re-placement then moves out of LAY-DIRTY into its own task.
 
 ## Consequences
 

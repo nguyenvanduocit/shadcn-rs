@@ -155,6 +155,22 @@ Read ADR-0042's amendment D127 before coding. In short:
   `Hidden`/`Visible`.
 - `layout_calls`, `layout_misses` and `overflow_walk` are equal at 100, 1,000 and 10,000 rows. `layout_scan` is
   recorded at each n. The in-box rename is at most 4 calls / 2 misses and the equal-width rename at most 2 / 1 (D128).
+- Out-of-flow cases (D129, ADR-0042 amendment D129). Each case is measured with n = 100, 1,000 and 10,000 in-flow
+  siblings at every level: beside the wrapper under the root, beside the column under the wrapper, and as rows in
+  the column. In both cases below, `layout_calls`, `layout_misses` and `overflow_walk` must be equal across the
+  three n.
+  - **H1, hoisted shrink.** Relative root > Static wrapper > Absolute 100px column. The edit shrinks the label
+    in a row so that root right goes from 252 to 182.
+    - Cold geometry is equal.
+    - The counts are at most 4 calls / 2 misses.
+    - The edit makes exactly 1 placement (the row).
+    - The wrapper adds nothing to `overflow_walk`.
+  - **H2, in-row edit beside an unclaimed out-of-flow box.** A Static row holds an Absolute box, the containing
+    block is above the list, and the Absolute box comes before the label. The equal-width rename is at most 2 / 1,
+    and the width-changing rename at most 4 / 2.
+
+  The re-placement case is recorded, not gated: the out-of-flow box's own size changes. It stays O(N) and is
+  filed to LAY-DIRTY.
 - The generator, with the overflow referee and the new steps, passes 300 debug seeds × 4 schedules, and both
   referee proofs fail as intended.
 - The `LAYOUT-MEASURE` rows are written to `docs/m10/measures.tsv` by `score.py --measure` (none exist yet, so this
