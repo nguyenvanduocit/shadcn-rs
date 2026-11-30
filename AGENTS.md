@@ -14,6 +14,55 @@ deliver its guarantees at the target scale. Extra complexity must buy a specific
 guarantee or meet a workload budget. Pursue original approaches where existing
 ones fail those goals. Hot reload is out of scope.
 
+## Principles (D116; each line names what enforces it)
+
+This section is canonical. If any other text (a role file, a skill, a memory, an older decision) disagrees,
+this section wins, and the newer decision wins over the older. The audit behind it is
+[principles-audit](docs/m10/principles-audit.md).
+
+Product
+- First release = [the release standard](docs/release-standard.md). After that, the user builds real apps, and
+  field data from them ranks what improves next. There is no sample app on the path (D115). [`score.py --release`]
+- Build the final shape with no backward compatibility. Parking is allowed; a cheaper wrong shape is not. [review checklist]
+- Port the value of shadcn, not its CSS mechanics. Chrome and shadcn-vue are the reference, not the ceiling.
+  [verdict floor, `better.tsv`]
+- Use the simplest mechanism that gives the guarantee. Extra complexity names the guarantee or budget it buys. [review checklist]
+
+Engineering invariants
+- No unsafe code outside `crates/gui-display` (ADR-0029). [`forbid(unsafe_code)`; gui-display site lints]
+- Library code cannot panic or silently change a value. [workspace clippy denies; `tools/check.sh`]
+- No dependency on unsafe global state (alien-signals). [`deny.toml` bans; `tools/check.sh`]
+- Dependencies go `shadcn` → `primitives` → `gui`, and primitives carry no styling. [crate graph; styling: review checklist, no machine check yet]
+- A read invalidates one phase of one node. Every step equals a cold rebuild, judged by a referee that a broken
+  variant shows can catch the bug. [`GUI_COLD_CHECK=1` on scenarios; seeded generators]
+- Ordinary wrong app code (a panic, re-entry, disposal mid-flight, a late answer) leaves the engine correct.
+  Hostile code gets a fault that names it. [failure-class tests, `docs/failure-classes.md`]
+- No remount that loses state, no per-row work in a long list, no redraw in a steady frame.
+  [`score.py --measure`: setups, unmounts and bindings never rise]
+- Time and randomness go only through `gui::clock` and `gui::random`, so replay is deterministic.
+  [component lints; clippy.toml bans]
+
+Process
+- Every decision has one owning role and a row in `docs/decisions.tsv`; a later row supersedes it. [guard decide/approve]
+- Engine lane (a gui contract): research note, red failure-class tests, a generator edit, Codex + Claude review,
+  one hunt then verify only, cap 3. Port lane: port, scenarios also run cold, score not worse, one Codex review
+  for IMPORTANT findings, cap 2; engine changes are filed, not patched (D112). [guard caps; review skill]
+- An IMPORTANT finding needs a code path and a repro that was run. A fix needs a test that fails without it. [review checklist]
+- Round caps are hard. The engineering-manager grants up to base+2; beyond that is the user's call. A class that
+  repeats goes to the architect, not into another round. [guard hook]
+- Out-of-scope findings go to `guard.py issue`. A task with open issues is not done. [guard `done`]
+- Test what you changed (D106). Before a commit, run `tools/check.sh`. Local runs decide; CI does not (D102). [`tools/check.sh`]
+- One checkout on `master`. Edit with Edit/Write only. No stash, restore, reset, clean, branch, worktree, other
+  target dir or `/tmp`. Commit per task once its review passes. [guard hook; review skill]
+
+Measurement
+- `tools/score.py` ratchets: legacy sites only go down, the test count never does, flows only go up, measure
+  counts never rise, verdict stays at or above floor. Write a row at each family done, GATE, K8 and RELEASE.
+  [`score.py` exit code]
+- Bench timings are recorded, not gated, until RELEASE (D114). Take them only on a quiet machine (load below the
+  CPU count). A change of more than +20% is filed as an issue. [score.py WARN]
+- Sub-visible numeric differences are a NIT unless they drift, break determinism or flip an outcome. [review checklist]
+
 ## How we decide and build
 
 - State the user-visible goal, the invariant and its owner, the target workload,
@@ -23,7 +72,15 @@ ones fail those goals. Hot reload is out of scope.
   clocks, and concurrency. Record the alternatives, tradeoffs and revisit
   conditions in the ADR. A changed standing decision gets a new ADR that
   supersedes the old one.
-- Before coding a task, research and test its failure modes first:
+- **Two lanes (the user, 2026-11-30, D112).** The rules in the next bullet (peer research, failure-class
+  tests, seeded generators, two-family review) apply to the **engine lane**: a change to a gui contract
+  (reactive, identity and structure, layout, dispatch, presence, list window). The **port lane** (moving
+  components, demos and tests to run-once, `Lay` and typed parts) has none of that: it ports,
+  adds scenario tests for the behaviour (also run with `GUI_COLD_CHECK=1`), keeps
+  [the scoreboard](tools/score.py) from getting worse, gets one Codex review for IMPORTANT findings only,
+  and has cap 2. A port that needs an engine contract changed stops and files it with `guard.py issue`.
+  Tasks and prompts: [goals](docs/m10/goals-2026-11-29.md).
+- Before coding an engine-lane task, research and test its failure modes first:
   - **Peer research.** If its ADR has no peer section for the contract the task builds, read how the
     implementations in [references](references/) do it and where they break: issues, tests named after bugs,
     crbug links. Record this in `docs/research-<date>-<task>.md` with file:line citations.
@@ -54,11 +111,10 @@ ones fail those goals. Hot reload is out of scope.
   criteria. Revise the design if the evidence invalidates an assumption.
   For M11/M12, use tabs, select, and a virtual-list page through GUI, primitives,
   shadcn, demos, and tests before the component families migrate.
-  **Gate before K7 and S8 (the user, 2026-11-29).** The families start only after ledger task `GATE` passes:
-  the slice runs with the run-once model, typed parts (K6) and typed layout (`Lay`, L2) together, and its
-  report gives measured numbers against the legacy versions of the same components: lines per component,
-  build time, allocations per interaction, bench p95 and verdict score. A no-go sends the failing contract
-  back to the architect before any family is ported.
+  **Gate before the families (D063, made lighter by D113).** The PORT-<family> tasks start only after ledger
+  task `GATE` passes. GATE is a single scoreboard run on the slice (run-once, K6 typed parts and `Lay`) against
+  the legacy numbers in `docs/m10/measures.tsv`, plus a go/no-go note. A no-go sends the failing contract back
+  to the architect before any family is ported.
 - Change internal APIs, modules, and crates freely. Update callers, examples,
   and tests with the change. A staged migration may use a temporary boundary
   documented in its ADR, with a removal milestone and a workspace-wide check.
@@ -71,7 +127,7 @@ ones fail those goals. Hot reload is out of scope.
   **Bridge rule (the user, 2026-11-29).** A defect that exists only on the legacy path, or only where the two
   paths meet (the shared mount, `Waiting`, the exit ghost, `PathSeg` chains, `motion::inert`), is recorded
   with owner K8 and is not fixed, because K8 deletes that code. Fix it only when it blocks a migrated
-  family, corrupts state the run-once path reads, or fails a test in the local workspace run.
+  family, corrupts state the run-once path reads, or fails a test that the change touches.
 - **Threat model for user code (the user, 2026-11-29).** The engine must stay correct when app code is
   wrong in ordinary ways: it panics, calls back into the engine, is disposed while running, or sends a
   late answer. These are in scope, and each needs a test. App code built to defeat the engine is out of
@@ -83,9 +139,10 @@ ones fail those goals. Hot reload is out of scope.
   failure, identify the state transition or ordering that breaks the invariant,
   and verify the fix with regression coverage. A local defect can be established
   by the reproducer and code path. Architectural fixes also explain how relevant
-  reference failures, specs, or papers inform the chosen design. Keep reviewing
-  consequential findings until the evidence resolves them. Track deferred
-  ordinary findings in the wave's open-issues document.
+  reference failures, specs, or papers inform the chosen design. Round caps
+  are hard. A consequential finding that is still open at the cap goes to the
+  architect for a different design, or is closed as a filed issue; it does not
+  get extra rounds. File deferred ordinary findings with `guard.py issue`.
 - **Shared working tree.** Several agents edit this checkout at once:
   - Edit source only with file edit tools. Never use `sed -i`, redirections, `git stash`, `restore`,
     `checkout --`, `reset --hard` or `clean`. The guard hook enforces this for Claude agents only; Codex
@@ -144,19 +201,34 @@ its goals. See the [architecture research](docs/research-2026-11-21.md) for desi
   [CI workflow](.github/workflows/ci.yml) lists the canonical commands; run them here.
 - **Minimal testing (the user, 2026-11-30, D106).** Test only what you changed: the touched modules' unit
   tests, the test files that cover them, the repro, and the task's own scenario tests (those also with
-  `GUI_COLD_CHECK=1`). Before a commit: `cargo build --workspace --all-targets --locked` (a compile check),
-  `cargo fmt --all --check`, and clippy with `-D warnings` on the touched crates. Do not run
+  `GUI_COLD_CHECK=1`). Before a commit, run `tools/check.sh`. It builds the workspace with all targets and
+  `--locked`, checks fmt on the changed files, runs clippy with `-D warnings` on the touched crates, checks
+  the dependency bans, and runs the scoreboard ratchets. Do not run
   `cargo test --workspace`, the stress suite, the docs bench over every page or a full verdict as a routine
   step; run verdict only on the demos the change touches. Reviewers keep to narrow repro tests too.
   Turn each hole a reviewer finds into a generator edit or generated test, so the class is caught by
   machine next time.
+- **Release standard and scoreboard (D111, D114, D115).** The first release has a definition:
+  [release standard](docs/release-standard.md). It lists criteria R1–R8 for the toolkit, a standard C1–C10 for
+  each component, and invariants E that always hold. Each one has a machine check. `python3 tools/score.py`
+  measures them:
+  - legacy call sites per family, which only go down;
+  - the `#[test]` count, which never goes down;
+  - flows across components (`crates/shadcn/tests/flow_*.rs`), which pass plain and cold;
+  - deterministic counts per interaction (`<NAME>-MEASURE` lines from harnesses listed in `tools/measures.txt`).
+    A rise in `setups`, `unmounts` or `bindings` is a REGRESS;
+  - verdict against its floor, bench numbers and process cost.
+
+  Append a row with `--write` when a family is done, and at GATE, K8 and RELEASE. The command exits non-zero on
+  a RATCHET or REGRESS. Bench timings are recorded, not gated, until RELEASE; a change of more than +20% prints
+  WARN and is filed as an issue.
 - Every scenario step must match a cold rebuild. Keep the cold path independent
   enough to detect missed writes and structural changes. For reactive changes,
   exercise the seeded tests against the recompute-everything oracle.
-- Measure render-path changes before and after with the [bench](crates/shadcn/bench.sh)
-  and [stress commands in CI](.github/workflows/ci.yml). Compare like workloads and
-  build settings. Use the milestone's allocation, latency, and throughput budgets.
-  Record the workload, environment, and results for claims about display-rate scale.
+- Measure render-path changes with deterministic counts first: a `<NAME>-MEASURE` harness in
+  `tools/measures.txt`, through `score.py --measure`. Measure timings with the [bench](crates/shadcn/bench.sh)
+  only on a quiet machine, comparing like workloads and build settings. Record the workload, environment and
+  results for claims about display-rate scale.
 - Use [verdict](crates/shadcn/verdict/run.sh) for visual changes. Compare the affected
   demos against the applicable per-style baseline and shadcn-vue in Chrome. Treat
   regressions as bugs and document deliberate improvements in

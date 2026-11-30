@@ -1,0 +1,5 @@
+# Measure harnesses run by `python3 tools/score.py --measure` (D115). One shell command per line.
+# A harness prints `<NAME>-MEASURE <case>: key value key value ...` per interaction, with deterministic counts:
+# setups, unmounts, bindings (any rise = REGRESS), alloc, frame_alloc, bytes (+20% = WARN), instr (recorded).
+# Each PORT-<family> adds its own harness here (crates/shadcn/tests/<family>_measure.rs, #[ignore], release).
+cargo test -q --release --locked -p shadcn --test slice_measure -- --ignored --nocapture --test-threads=1

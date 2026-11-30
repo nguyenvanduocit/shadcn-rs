@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""Release scoreboard (D111, D115): one command, one row per checkpoint, ratchets that only move one way.
+
+    python3 tools/score.py                 # the board: static counts + latest verdict/bench files + readiness, ~1 s
+    python3 tools/score.py --flows         # also run the composition flows (crates/shadcn/tests/flow_*.rs), plain + cold
+    python3 tools/score.py --measure       # also run the measure harnesses in tools/measures.txt (release build)
+    python3 tools/score.py --write --note "PORT-form done"   # append the row to docs/m10/score.tsv
+    python3 tools/score.py --family form   # that family's legacy sites as file:line (a port task's to-do)
+
+The criteria and why each exists are in docs/release-standard.md. In short:
+  * legacy sites      only go down; a family is ported at 0; K8 starts at 0.
+  * tests             the number of #[test] functions only goes up or stays (a port must not drop assertions).
+  * flows             composition scenarios pass, plain and with GUI_COLD_CHECK=1 (only go up).
+  * measures          deterministic counts per interaction from `<NAME>-MEASURE <case>: key value ...` lines.
+                      setups/unmounts/bindings going up is a REGRESS (remount, lost state, per-row work);
+                      alloc/frame_alloc/bytes more than +20% is a WARN. Timings (instr) are recorded only.
+  * verdict           never below crates/shadcn/verdict/floor.tsv (run.sh enforces per demo).
+  * bench             p95/allocations from the latest bench.json, recorded; +20% is a WARN (D114), never a gate
+                      until release; timings only count when taken on a quiet machine.
+  * process           rounds and days per finished critical task, so a heavy process shows as a number.
+It never runs bench or verdict itself (heavy, need a quiet machine); it reads their latest output and its age.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TSV = ROOT / "docs" / "m10" / "score.tsv"
+MEASURES_TSV = ROOT / "docs" / "m10" / "measures.tsv"
+MEASURES_CMDS = ROOT / "tools" / "measures.txt"
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+WARN = 0.20
+
+# Family of each component file (crates/shadcn/src and crates/primitives/src), from the port plan (D113).
+FAMILIES = {
+    "slice": "tabs select listbox command",
+    "base": "collection roving typeahead selection presence popper hover keymap direction context relation filter "
+            "availability label separator visually_hidden aspect_ratio avatar progress button button_group badge "
+            "card alert skeleton spinner kbd empty item marker shimmer design theme lib",
+    "form": "checkbox switch radio_group slider toggle toggle_group number_field number_format input_otp pin_input "
+            "tags_input combobox autocomplete form date date_field date_picker time_field input textarea field "
+            "input_group native_select",
+    "overlay": "dialog alert_dialog drawer popover hover_card tooltip toast sheet sonner",
+    "menu": "menu dropdown_menu context_menu menubar navigation_menu toolbar",
+    "data": "accordion collapsible calendar range_calendar carousel pagination stepper splitter scroll_area tree "
+            "table sidebar breadcrumb resizable",
+    "content": "chart code_block message message_scroller bubble attachment questionnaire trace",
+}
+FAMILY_OF = {stem: fam for fam, stems in FAMILIES.items() for stem in stems.split()}
+# Test files of crates/{primitives,shadcn}/tests a family ports with its components; the rest go to PORT-rest.
+FAMILY_TESTS = {"structure": "data", "blocks": "base", "form_controls": "form", "select_lists": "form",
+                "overlays": "overlay", "menus": "menu", "menus_direction": "menu", "dates": "data", "slice": "slice"}
+
+# The K8 deletion list (plan, K8 row) as call-site patterns. Definitions are skipped (SKIP).
+LEGACY = [
+    ("component(props, setup)", re.compile(r"(?<!once::)(?<![\w:])component\((?!\s*(move\s*)?\|\|)(?!\))")),
+    ("gui::component(props,…)", re.compile(r"gui::component\((?!\s*(move\s*)?\|\|)")),
+    ("use_model(props, …)", re.compile(r"(?<!once::)(?<![\w])use_model\(\s*[\w.]+\s*,")),
+    ("UseModel<P, T>", re.compile(r"\bUseModel<\s*[\w:]+\s*,")),
+    ("Ctx<P>", re.compile(r"\bCtx<")),
+    ("PartProps/Part", re.compile(r"\bPartProps\b|\bimpl\s+Part\b")),
+    ("on_updated", re.compile(r"\bon_updated\(")),
+    ("Rendered/Why/take_rendered", re.compile(r"\btake_rendered\(|\bRendered\b|\bWhy::|\bis_cold_render\(")),
+    ("Element::Component", re.compile(r"Element::Component\b")),
+]
+ONCE = re.compile(r"once::component\(|once::use_model\(")
+TEST_ATTR = re.compile(r"^\s*#\[test\]")
+SKIP = ("crates/gui/src/component.rs", "crates/gui/src/component/", "crates/shadcn/src/part.rs")
+MEASURE_LINE = re.compile(r"^(\w+)-MEASURE (.+?): (.*)$")
+EXACT = ("setups", "unmounts", "bindings")          # structural counts: any rise is a REGRESS
+SIZED = ("alloc", "frame_alloc", "bytes")          # deterministic but noisy across code changes: +20% is a WARN
+
+
+def sh(*cmd: str, env: dict | None = None) -> tuple[int, str]:
+    p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env={**os.environ, **(env or {})})
+    return p.returncode, p.stdout + p.stderr
+
+
+def bucket(rel: str) -> str:
+    parts = rel.split("/")
+    if len(parts) >= 4 and parts[0] == "crates" and parts[1] in ("shadcn", "primitives") and parts[2] == "src":
+        return FAMILY_OF.get(Path(parts[-1]).stem if len(parts) == 4 else parts[3], "unassigned")
+    if len(parts) == 4 and parts[1] in ("shadcn", "primitives") and parts[2] == "tests":
+        if Path(parts[3]).stem in FAMILY_TESTS:
+            return FAMILY_TESTS[Path(parts[3]).stem]
+    if "/examples/docs/" in rel:
+        return "docs-app"
+    if "/examples/stress/" in rel:
+        return "stress"
+    if "/tests/" in rel or rel.endswith("tests.rs"):
+        return "tests"
+    return "gui-internal"
+
+
+def scan() -> tuple[dict[str, list[str]], int, int]:
+    sites: dict[str, list[str]] = {}
+    once = tests = 0
+    for path in sorted((ROOT / "crates").rglob("*.rs")):
+        rel = str(path.relative_to(ROOT))
+        if "/target/" in rel:
+            continue
+        for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+            if TEST_ATTR.match(line):
+                tests += 1
+            if rel.startswith(SKIP):
+                continue
+            code = line.split("//", 1)[0]
+            if not code.strip():
+                continue
+            once += len(ONCE.findall(code))
+            for name, rx in LEGACY:
+                if rx.search(code):
+                    sites.setdefault(bucket(rel), []).append(f"{rel}:{n} {name}")
+                    break
+    return sites, once, tests
+
+
+def age(p: Path) -> str:
+    h = (time.time() - p.stat().st_mtime) / 3600
+    return f"{h:.0f}h old" if h >= 1 else f"{h * 60:.0f}m old"
+
+
+def verdict() -> dict:
+    out = TARGET / "shadcn-verdict" / "vega" / "all" / "verdict.txt"
+    floor = ROOT / "crates" / "shadcn" / "verdict" / "floor.tsv"
+    fl = next((ln.split("\t")[1] for ln in floor.read_text().splitlines()
+               if ln.startswith("vega\t")), "?") if floor.exists() else "?"
+    if not out.exists():
+        return {"verdict": "", "verdict_floor": fl, "verdict_age": "none"}
+    m = re.search(r"^score (\d+)/100 over (\d+) demos: (\d+) FAIL", out.read_text(), re.M)
+    return {"verdict": m.group(1) if m else "?", "verdict_fail": m.group(3) if m else "?",
+            "verdict_floor": fl, "verdict_age": age(out)}
+
+
+def bench() -> dict:
+    out = TARGET / "shadcn-bench" / "all" / "bench.json"
+    if not out.exists():
+        return {"bench_age": "none"}
+    rows = json.loads(out.read_text())
+    p95 = sorted(r.get("steady_p95_ms", 0.0) for r in rows)
+    return {"bench_pages": str(len(rows)), "p95_max_ms": f"{p95[-1]:.3f}",
+            "allocs_per_frame": str(sum(r.get("allocations", 0) for r in rows)),
+            "commit_allocs": str(sum(r.get("commit_allocations", 0) for r in rows)),
+            "bench_fail": str(sum(r.get("grade") not in ("PASS", None) for r in rows)),
+            "bench_age": age(out)}
+
+
+def flows(run: bool) -> dict:
+    files = sorted((ROOT / "crates" / "shadcn" / "tests").glob("flow_*.rs"))
+    res = {"flows": str(sum(len([ln for ln in f.read_text().splitlines() if TEST_ATTR.match(ln)])
+                            for f in files))}
+    if not run or not files:
+        return res
+    for label, env in (("flows_pass", {}), ("flows_cold_pass", {"GUI_COLD_CHECK": "1"})):
+        passed = 0
+        for f in files:
+            _, txt = sh("cargo", "test", "-q", "--locked", "-p", "shadcn", "--test", f.stem, env=env)
+            passed += sum(int(m) for m in re.findall(r"test result: \w+\. (\d+) passed", txt))
+        res[label] = str(passed)
+    return res
+
+
+def measure(run: bool, commit: str) -> tuple[dict, list[str]]:
+    """Run each harness in tools/measures.txt; keep `<NAME>-MEASURE case: k v ...` lines in measures.tsv."""
+    if not run or not MEASURES_CMDS.exists():
+        return {}, []
+    prev: dict[tuple[str, str], float] = {}
+    if MEASURES_TSV.exists():
+        for ln in MEASURES_TSV.read_text().splitlines()[1:]:
+            f = ln.split("\t")
+            if len(f) == 6:
+                prev[(f[2], f[3])] = float(f[4])
+    rows, notes, failed = [], [], 0
+    for cmd in MEASURES_CMDS.read_text().splitlines():
+        if not cmd.strip() or cmd.startswith("#"):
+            continue
+        code, txt = sh("bash", "-c", cmd)
+        failed += code != 0
+        for ln in txt.splitlines():
+            m = MEASURE_LINE.match(ln.strip())
+            if not m:
+                continue
+            case = f"{m.group(1).lower()}/{m.group(2)}"
+            kv = m.group(3).split()
+            for k, v in zip(kv[::2], kv[1::2]):
+                try:
+                    val = float(v)
+                except ValueError:
+                    continue
+                rows.append((case, k, val))
+                old = prev.get((case, k))
+                if old is None:
+                    continue
+                if k in EXACT and val > old:
+                    notes.append(f"REGRESS measure {case} {k} {old:g} -> {val:g}")
+                elif k in SIZED and old > 0 and val > old * (1 + WARN):
+                    notes.append(f"WARN measure {case} {k} {old:g} -> {val:g} (+{(val / old - 1) * 100:.0f}%)")
+    new = not MEASURES_TSV.exists()
+    with open(MEASURES_TSV, "a") as f:
+        if new:
+            f.write("date\tcommit\tcase\tkey\tvalue\tnote\n")
+        stamp = time.strftime("%Y-%m-%d %H:%M")
+        for case, k, v in rows:
+            f.write(f"{stamp}\t{commit}\t{case}\t{k}\t{v:g}\t\n")
+    return {"measure_cases": str(len({c for c, _, _ in rows})), "measure_failed_cmds": str(failed),
+            "measure_regress": str(sum(n.startswith("REGRESS") for n in notes))}, notes
+
+
+def process() -> dict:
+    led = ROOT / ".claude" / "guard" / "ledger.json"
+    if not led.exists():
+        return {}
+    tasks = json.loads(led.read_text())["tasks"]
+    crit = {k: t for k, t in tasks.items() if t["lane"] == "critical" and t["status"] != "parked"}
+    done = [t for t in crit.values() if t["status"] == "done"]
+    last = sorted(done, key=lambda t: t.get("finished", ""))[-5:]
+    days = []
+    for t in last:
+        try:
+            a = time.mktime(time.strptime(t["started"], "%Y-%m-%d %H:%M"))
+            b = time.mktime(time.strptime(t["finished"], "%Y-%m-%d %H:%M"))
+            days.append((b - a) / 86400)
+        except (KeyError, ValueError):
+            pass
+    issues = ROOT / "docs" / "issues.tsv"
+    blocking = engine_debt = 0
+    if issues.exists():
+        lines = issues.read_text().splitlines()
+        head = lines[0].split("\t")
+        for ln in lines[1:]:
+            r = dict(zip(head, ln.split("\t")))
+            if r.get("status") != "open":
+                continue
+            if r.get("owner_milestone") in crit and crit[r["owner_milestone"]]["status"] != "done":
+                blocking += 1
+            if r.get("class") in ("systemic", "architectural"):
+                engine_debt += 1
+    return {"critical_done": f"{len(done)}/{len(crit)}",
+            "critical_left": " ".join(k for k, t in crit.items() if t["status"] != "done"),
+            "rounds_last5": f"{sum(t['round'] for t in last) / max(len(last), 1):.1f}",
+            "days_last5": f"{sum(days) / len(days):.1f}" if days else "",
+            "issues_on_path": str(blocking), "engine_debt": str(engine_debt)}
+
+
+def last_row() -> dict:
+    if not TSV.exists():
+        return {}
+    lines = [ln for ln in TSV.read_text().splitlines() if ln and not ln.startswith("#")]
+    if len(lines) < 2:
+        return {}
+    return dict(zip(lines[0].split("\t"), lines[-1].split("\t")))
+
+
+def ratchets(row: dict, prev: dict) -> list[str]:
+    out = []
+    for key, up in (("legacy_total", False), ("tests", True), ("flows_pass", True), ("flows_cold_pass", True)):
+        a, b = prev.get(key, ""), row.get(key, "")
+        if a.isdigit() and b.isdigit() and (int(b) < int(a) if up else int(b) > int(a)):
+            out.append(f"RATCHET {key} {a} -> {b} (must only go {'up' if up else 'down'})")
+    for key in ("p95_max_ms", "allocs_per_frame", "commit_allocs"):
+        try:
+            a, b = float(prev[key]), float(row[key])
+        except (KeyError, ValueError):
+            continue
+        if a > 0 and b > a * (1 + WARN):
+            out.append(f"WARN bench {key} {a:g} -> {b:g} (+{(b / a - 1) * 100:.0f}%, recorded, not gated)")
+    a, b = prev.get("engine_debt", ""), row.get("engine_debt", "")
+    if a.isdigit() and b.isdigit() and int(b) > int(a) + 2:
+        out.append(f"WARN engine_debt {a} -> {b} open systemic/architectural issues (+3 or more since the last "
+                   "row): the engineering-manager schedules an engine-lane task before more ports (D115)")
+    return out
+
+
+def readiness(row: dict) -> list[tuple[str, bool, str]]:
+    """docs/release-standard.md, R1-R8, as far as this run can see."""
+    num = lambda k: int(row[k]) if row.get(k, "").isdigit() else None  # noqa: E731
+    fl, vd = num("verdict_floor"), num("verdict")
+    return [
+        ("R1 legacy path gone", num("legacy_total") == 0, f"{row['legacy_total']} sites"),
+        ("R2 critical path done", row.get("critical_left", "x") == "", row.get("critical_left", "?") or "all done"),
+        ("R3 tests not dropped", True, f"{row['tests']} #[test]"),
+        ("R4 flows pass plain and cold", bool(num("flows")) and num("flows") == num("flows_pass")
+         == num("flows_cold_pass"), f"{row.get('flows', 0)} flows, run --flows to check"),
+        ("R5 verdict at floor", vd is not None and fl is not None and vd >= fl, f"{vd}/{fl}, {row['verdict_age']}"),
+        ("R6 no measure regress", row.get("measure_regress", "?") == "0",
+         f"{row.get('measure_cases', '?')} cases, run --measure to check"),
+        ("R7 no open issue on the path", row.get("issues_on_path") == "0", f"{row.get('issues_on_path')} open"),
+        ("R8 build, fmt, clippy, docs", False, "checked by the RELEASE task, not here"),
+    ]
+
+
+def main(argv: list[str]) -> int:
+    fam = argv[argv.index("--family") + 1] if "--family" in argv else None
+    note = argv[argv.index("--note") + 1] if "--note" in argv else ""
+    sites, once, tests = scan()
+    if fam:
+        rows = sites.get(fam, [])
+        print(f"{fam}: {len(rows)} legacy site(s)")
+        print("\n".join(f"  {r}" for r in rows))
+        return 0
+    _, commit = sh("git", "rev-parse", "--short", "HEAD")
+    commit = commit.strip()
+    _, dirty = sh("git", "status", "--porcelain", "--untracked-files=no")
+    row = {"date": time.strftime("%Y-%m-%d %H:%M"), "commit": commit, "dirty": str(len(dirty.splitlines())),
+           "legacy_total": str(sum(len(v) for v in sites.values())), "once_sites": str(once), "tests": str(tests)}
+    for f in [*FAMILIES, "docs-app", "stress", "tests", "gui-internal", "unassigned"]:
+        row[f"legacy_{f}"] = str(len(sites.get(f, [])))
+    row.update(flows("--flows" in argv))
+    m, mnotes = measure("--measure" in argv, commit)
+    row.update(m)
+    row.update(verdict())
+    row.update(bench())
+    row.update(process())
+    row["note"] = note
+    prev = last_row()
+
+    print(f"Score @ {commit} ({row['dirty']} files dirty)")
+    print(f"  port      legacy sites {row['legacy_total']} (0 = K8 may start), run-once sites {once}, "
+          f"tests {tests}")
+    print("            " + "  ".join(f"{f} {row[f'legacy_{f}']}" for f in FAMILIES))
+    print("            " + "  ".join(f"{f} {row[f'legacy_{f}']}" for f in
+                                      ("docs-app", "stress", "tests", "gui-internal", "unassigned")))
+    print(f"  flows     {row['flows']}" + (f", pass {row['flows_pass']} plain / {row['flows_cold_pass']} cold"
+                                          if "flows_pass" in row else " (--flows to run)"))
+    print(f"  measures  " + (f"{row['measure_cases']} cases, {row['measure_regress']} regress, "
+                             f"{row['measure_failed_cmds']} failed commands" if m else "(--measure to run)"))
+    print(f"  verdict   vega {row.get('verdict') or '-'}/100 (floor {row['verdict_floor']}), "
+          f"{row.get('verdict_fail', '-')} FAIL, file {row['verdict_age']}")
+    print(f"  bench     p95 max {row.get('p95_max_ms', '-')} ms, allocs/frame {row.get('allocs_per_frame', '-')}, "
+          f"commit allocs {row.get('commit_allocs', '-')}, file {row['bench_age']}")
+    print(f"  process   critical {row.get('critical_done', '-')}, last 5 done: {row.get('rounds_last5', '-')} rounds, "
+          f"{row.get('days_last5', '-')} days; open issues on the path {row.get('issues_on_path')}, "
+          f"engine debt {row.get('engine_debt')}")
+    for w in [*ratchets(row, prev), *mnotes]:
+        print("  " + w)
+    print("  release   " + "  ".join(f"{'✓' if ok else '·'} {name.split()[0]}" for name, ok, _ in readiness(row)))
+    if "--release" in argv:
+        for name, ok, why in readiness(row):
+            print(f"    {'PASS' if ok else 'open'}  {name}: {why}")
+
+    if "--write" in argv:
+        head = list(row)
+        new = not TSV.exists()
+        if not new:
+            old_head = TSV.read_text().splitlines()[0].split("\t")
+            head = old_head + [k for k in row if k not in old_head]
+            if head != old_head:
+                body = TSV.read_text().splitlines()[1:]
+                TSV.write_text("\t".join(head) + "\n" + "".join(ln + "\n" for ln in body))
+        with open(TSV, "a") as f:
+            if new:
+                f.write("\t".join(head) + "\n")
+            f.write("\t".join(row.get(k, "").replace("\t", " ") for k in head) + "\n")
+        print(f"appended to {TSV.relative_to(ROOT)}")
+    return 1 if any(n.startswith(("RATCHET", "REGRESS")) for n in [*ratchets(row, prev), *mnotes]) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

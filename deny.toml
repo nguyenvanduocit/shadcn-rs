@@ -31,6 +31,11 @@ multiple-versions = "warn"
 wildcards = "deny"
 # shadcn's path dependency on gui has no version, and needs none.
 allow-wildcard-paths = true
+# Crates built on unsafe global state stay out of the graph (AGENTS.md "Safety holds"; ADR-0012 reads them as
+# references only). Checked by `cargo deny check bans` in tools/check.sh.
+deny = [
+    { crate = "alien-signals", reason = "a Sync static arena that never frees, handles without generation, unsafe global state" },
+]
 
 [sources]
 unknown-registry = "deny"
