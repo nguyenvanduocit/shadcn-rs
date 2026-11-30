@@ -769,11 +769,13 @@ impl LayoutTree {
         //   4. run its style phase ([`Self::resolve_style`]).
         let (fixed, bound) = common.attrs_to_resolve();
         let was_disabled = inherit.disabled || ex.attr_binding.as_deref().map_or(fixed, AttrBinding::attrs).disabled;
-        let focus = focus_of(common, ex.id).or_else(|| {
-            policy
-                .as_ref()
-                .and_then(|p| p.scope)
-                .map(|_| FocusHandle::for_node(ex.id))
+        let declared_focus = focus_of(common, ex.id);
+        let focus = declared_focus.or_else(|| {
+            let layer = policy.as_ref()?;
+            let region = FocusHandle::for_node(ex.id);
+            // Releasing the scope leaves its fallback focus on the mounted
+            // region until focus moves away.
+            (layer.scope.is_some() || pass.state.focused == Some(region.id())).then_some(region)
         });
         let focused = focus.is_some_and(|h| Some(h.id()) == pass.state.focused);
         self.bind_flags(pass.state, el, common, was_disabled, ex, layer, focused);
@@ -1161,6 +1163,7 @@ impl LayoutTree {
         }
         ex.focus_id = focus_id;
         if !same
+            || ex.behaviour.focus != focus
             || ex.behaviour.inert != inert
             || ex.behaviour.disabled != disabled
             || ex.behaviour.pass_through != pass_through
@@ -1185,7 +1188,11 @@ impl LayoutTree {
                     .told(),
                 interaction: ex.interaction.flags(),
                 inert,
-                tab_stop: common.tab_stop.clone(),
+                tab_stop: if focus.is_some() && declared_focus.is_none() {
+                    crate::element::TabStop::Never
+                } else {
+                    common.tab_stop.clone()
+                },
                 tab_reversed,
             });
             ex.fresh_behaviour = true;

@@ -821,7 +821,7 @@ fn take_hand_on(frame: &Frame, stack: &Stack) -> bool {
     }
     let inside = (0..frame.nodes.len())
         .find(|&i| frame.behaviour(i).is_some_and(|b| b.semantics.node == Some(h.into)))
-        .and_then(|o| (o..=subtree_end(frame, o)).find(|&i| tabbable(frame, stack, i)))
+        .and_then(|o| (o..=subtree_end(frame, o)).find(|&i| !stack.blocked(i) && tabbable(frame, stack, i)))
         .and_then(|i| focus_at(frame, i));
     let Some(to) = inside.or(h.or.filter(|&id| node_of(frame, id).is_some())) else {
         return false;
@@ -993,6 +993,11 @@ pub enum Modality {
 #[derive(Clone, Default)]
 struct Focusables {
     hidden: Vec<FocusId>,
+    /// Scope regions on the published paths. Before replacing those paths,
+    /// remember which scope held the opener, even if input moved focus and
+    /// removed the entire region between two settles.
+    scopes: Vec<NodeId>,
+    prior_scope: Option<(FocusId, NodeId)>,
     /// Each shown one's node, and where its chain starts and ends in
     /// `chains`.
     paths: Vec<(FocusId, NodeId, usize, usize)>,
@@ -1001,6 +1006,23 @@ struct Focusables {
     chains: Vec<(NodeId, PathSeg)>,
     /// The frame they were taken from: its epoch and change count.
     of: Option<(u64, usize)>,
+}
+
+impl Focusables {
+    fn scope_of(&self, id: FocusId) -> Option<NodeId> {
+        let prior = self.prior_scope.filter(|(held, _)| *held == id);
+        if self.scopes.is_empty() && prior.is_none() {
+            return None;
+        }
+        let Some(&(_, _, from, to)) = self.paths.iter().find(|(handle, ..)| *handle == id) else {
+            return prior.map(|(_, scope)| scope);
+        };
+        self.chains
+            .get(from..to)?
+            .iter()
+            .map(|(node, _)| *node)
+            .find(|node| self.scopes.contains(node))
+    }
 }
 
 /// Take the current window's focusable nodes from `frame`, into the
@@ -1013,7 +1035,9 @@ pub(crate) fn publish(frame: &Frame) {
     if window_focus(|w| w.is_some_and(|w| w.focusables.of == Some(key))) {
         return;
     }
+    let held = focused_now();
     window_focus_mut(|w| {
+        let prior_scope = held.and_then(|id| w.focusables.scope_of(id).map(|p| (id, p)));
         // The set's one owner (live, always) refills its buffers; a set
         // shared with live (a check's copy of the entry) is replaced by
         // one of the check's own, never copied (S7).
@@ -1024,18 +1048,24 @@ pub(crate) fn publish(frame: &Frame) {
             return;
         };
         f.of = Some(key);
+        f.prior_scope = prior_scope;
+        f.scopes.clear();
         f.hidden.clear();
         f.paths.clear();
         f.chains.clear();
-        for i in 0..frame.nodes.len() {
-            let (Some(id), Some(n)) = (focus_at(frame, i), frame.nodes.get(i)) else {
+        for (i, node) in frame.nodes.iter().enumerate() {
+            let Some(b) = frame.behaviour(i) else { continue };
+            if b.handlers.layer.as_ref().is_some_and(|l| l.scope.is_some()) {
+                f.scopes.push(node.id);
+            }
+            let Some(id) = b.focus.map(FocusHandle::id) else {
                 continue;
             };
             if frame.shown(i) {
                 let start = f.chains.len();
                 f.chains
                     .extend(frame.above(i).filter_map(|k| frame.nodes.get(k).map(|n| (n.id, n.seg))));
-                f.paths.push((id, n.id, start, f.chains.len()));
+                f.paths.push((id, node.id, start, f.chains.len()));
             } else {
                 f.hidden.push(id);
             }
@@ -1190,7 +1220,6 @@ fn tabbable(frame: &Frame, stack: &Stack, i: usize) -> bool {
     b.focus
         .is_some_and(|f| Some(f.id()) == focused_now() || b.tab_stop.get())
         && frame.shown(i)
-        && !stack.blocked(i)
         && !b.handlers.layer.as_ref().is_some_and(|l| l.scope.is_some())
         && (b.focus.is_some_and(|f| Some(f.id()) == focused_now()) || !stack.untabbable(frame, i))
 }
@@ -1199,6 +1228,10 @@ fn tabbable(frame: &Frame, stack: &Stack, i: usize) -> bool {
 /// subtree right after its owner's subtree (where it is declared, not at
 /// the end of the page as a portal puts it).
 pub(crate) fn tab_order(frame: &Frame, stack: &Stack) -> Vec<usize> {
+    tab_order_in(frame, stack, stack.floor..frame.nodes.len())
+}
+
+fn tab_order_in(frame: &Frame, stack: &Stack, live: std::ops::Range<usize>) -> Vec<usize> {
     let layers = frame.layers.len().saturating_add(1);
     // Where each subtree goes: after which node (the end of its owner's subtree).
     let mut after: Vec<(usize, usize)> = Vec::new();
@@ -1229,7 +1262,7 @@ pub(crate) fn tab_order(frame: &Frame, stack: &Stack) -> Vec<usize> {
             continue;
         }
         top.1 = i.saturating_add(1);
-        if tabbable(frame, stack, i) {
+        if live.contains(&i) && tabbable(frame, stack, i) {
             out.push(i);
         }
         // The first declared after `i` is walked first: pushed last.
@@ -1354,8 +1387,8 @@ struct Open {
     path: NodeId,
     /// Its owner's node.
     owner: Option<NodeId>,
-    /// What held focus as it opened.
-    to: Option<FocusId>,
+    /// Opener and its live ancestors. The editable explicit head lives in `scope`.
+    to: Vec<FocusId>,
     /// The node inside it that last held focus.
     last_inside: Option<FocusId>,
     scope: FocusScope,
@@ -1363,6 +1396,29 @@ struct Open {
     /// layer, asked it to close in this frame and was answered `Close`:
     /// focus is not given back (reka's `hasInteractedOutside`).
     pressed_outside: bool,
+}
+
+impl Open {
+    fn targets(&self) -> impl Iterator<Item = FocusId> + '_ {
+        let head = self.scope.return_to.map(FocusHandle::id);
+        head.into_iter()
+            .chain(self.to.iter().copied().filter(move |id| Some(*id) != head))
+    }
+
+    fn capture(opener: Option<FocusId>, parent: Option<&Self>, present: impl Fn(FocusId) -> bool) -> Vec<FocusId> {
+        // The parent already has distinct targets. Only its overlap with the
+        // new opener can repeat. Keep blocked targets for when the modal lifts.
+        opener
+            .into_iter()
+            .chain(
+                parent
+                    .into_iter()
+                    .flat_map(Self::targets)
+                    .filter(|id| Some(*id) != opener),
+            )
+            .filter(|id| present(*id))
+            .collect()
+    }
 }
 
 /// What settling focus did.
@@ -1384,6 +1440,8 @@ pub(crate) struct FocusManager {
     open: Vec<Open>,
     /// Focus as the last settle left it.
     last: Option<FocusId>,
+    /// Innermost scope containing `last`, even if both disappear in the next frame.
+    last_scope: Option<NodeId>,
     /// Every layer's region path as the last settle saw them: a layer not
     /// among them opened in this frame, and focus its opening moved is no
     /// focus outside it.
@@ -1413,18 +1471,32 @@ impl FocusManager {
                 .filter(|e| e.spec.scope.is_some())
                 .filter_map(move |e| Some((e, path(e.node)?)))
         };
-        // Closed: bottom first, so a chain closing together gives focus
-        // back to the outermost's (the others then find it taken).
         let present = |o: &Open| now().any(|(_, p)| p == o.path);
-        let closed: Vec<Open> = if self.open.iter().all(present) {
-            Vec::new()
+        let mut opening_focus = focused_now();
+        let mut opening_parent = if opening_focus == self.last {
+            self.last_scope
         } else {
-            let (closed, kept) = std::mem::take(&mut self.open).into_iter().partition(|o| !present(o));
-            self.open = kept;
-            closed
+            window_focus(|w| {
+                w?.focusables
+                    .prior_scope
+                    .filter(|(id, _)| Some(*id) == opening_focus)
+                    .map(|(_, p)| p)
+            })
+            .or_else(|| {
+                opening_focus.and_then(|id| node_of(frame, id)).and_then(|i| {
+                    stack
+                        .entries
+                        .iter()
+                        .rev()
+                        .find(|e| e.spec.scope.is_some() && stack.in_scope(frame, e, i))
+                        .and_then(|e| path(e.node))
+                })
+            })
         };
-        for c in closed {
-            if !c.scope.restore {
+        let mut closed = false;
+        for c in self.open.iter().filter(|o| !present(o)) {
+            closed = true;
+            if !c.scope.restore || Some(c.path) != opening_parent {
                 continue;
             }
             // Focus left on a node that went or is below a modal: it was in
@@ -1443,11 +1515,8 @@ impl FocusManager {
             }
             let live = |id: &FocusId| node_of(frame, *id).is_some_and(|i| !stack.blocked(i));
             let to = c
-                .scope
-                .return_to
-                .map(FocusHandle::id)
-                .filter(live)
-                .or_else(|| c.to.filter(live))
+                .targets()
+                .find(live)
                 .or_else(|| c.owner.and_then(|o| near_owner(frame, stack, o)));
             // Nowhere to give it back to (its opener went with it): left
             // where it was, gone, for an enclosing trap's rule below to take
@@ -1469,22 +1538,42 @@ impl FocusManager {
             let inside = held
                 .and_then(|id| node_of(frame, id))
                 .is_some_and(|i| stack.in_scope(frame, e, i));
+            let pre_focused = opening_focus
+                .and_then(|id| node_of(frame, id))
+                .is_some_and(|i| stack.in_scope(frame, e, i));
+            let (opener, parent) = if pre_focused {
+                (self.last, self.last_scope)
+            } else {
+                (opening_focus, opening_parent)
+            };
+            let inherited = parent.and_then(|parent| self.open.iter().find(|o| o.path == parent));
+            let to = Open::capture(opener, inherited, |id| node_of(frame, id).is_some());
             if !inside {
+                // A higher layer opening later in this pass has not yet
+                // taken focus or imposed its modal floor on the lower one.
+                let first = || {
+                    let next =
+                        now().find(|(other, path)| other.layer > e.layer && !self.open.iter().any(|o| o.path == *path));
+                    if let Some((other, _)) = next {
+                        let floor = stack.floor.min(layer_start(frame, e.layer));
+                        first_in_range(frame, stack, e, floor..layer_start(frame, other.layer))
+                    } else {
+                        first_in(frame, stack, e)
+                    }
+                };
                 let to = match scope.auto_focus {
-                    AutoFocus::First => first_in(frame, stack, e),
+                    AutoFocus::First => first(),
                     AutoFocus::Region => focus_at(frame, e.node),
                     AutoFocus::Node(h) if node_of(frame, h.id()).is_some() => Some(h.id()),
-                    AutoFocus::Node(_) => first_in(frame, stack, e),
+                    AutoFocus::Node(_) => first(),
                     AutoFocus::Keep => None,
                 };
                 if to.is_some() {
                     engine_focus(frame, to);
+                    opening_focus = focused_now();
+                    opening_parent = Some(p);
                 }
             }
-            // What held focus as it opened: focus already moved inside it
-            // in the frame it opened (its own code focused it), what held
-            // it before that frame.
-            let to = if inside { self.last } else { held };
             self.open.push(Open {
                 path: p,
                 owner: e.owner.and_then(path),
@@ -1493,6 +1582,9 @@ impl FocusManager {
                 scope,
                 pressed_outside: false,
             });
+        }
+        if closed {
+            self.open.retain(present);
         }
         if opened {
             // Kept in the stack's order, bottom first, for the next close.
@@ -1533,12 +1625,14 @@ impl FocusManager {
                 }
             }
         }
+        self.last_scope = None;
         if let Some(i) = f.and_then(|id| node_of(frame, id)) {
             for (e, p) in now() {
                 if stack.in_scope(frame, e, i)
                     && let Some(o) = self.open.iter_mut().find(|o| o.path == p)
                 {
                     o.last_inside = f;
+                    self.last_scope = Some(p);
                 }
             }
         }
@@ -1613,7 +1707,11 @@ impl FocusManager {
 
 /// The first Tab stop inside `e`; with none, its region.
 fn first_in(frame: &Frame, stack: &Stack, e: &Entry) -> Option<FocusId> {
-    tab_order(frame, stack)
+    first_in_range(frame, stack, e, stack.floor..frame.nodes.len())
+}
+
+fn first_in_range(frame: &Frame, stack: &Stack, e: &Entry, live: std::ops::Range<usize>) -> Option<FocusId> {
+    tab_order_in(frame, stack, live)
         .into_iter()
         .find(|&i| stack.in_scope(frame, e, i))
         .and_then(|i| focus_at(frame, i))
@@ -1636,6 +1734,55 @@ fn near_owner(frame: &Frame, stack: &Stack, owner: NodeId) -> Option<FocusId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chain_of_replacements_keeps_only_the_live_invoker() {
+        let trigger = FocusHandle::new();
+        let Some(path) = NodeId::from_published(1) else {
+            unreachable!()
+        };
+        let mut old = Open {
+            path,
+            owner: None,
+            scope: FocusScope::new().return_to(trigger),
+            to: Vec::new(),
+            last_inside: None,
+            pressed_outside: false,
+        };
+        for _ in 0..1200 {
+            let departed = FocusHandle::new().id();
+            old.to = Open::capture(Some(departed), Some(&old), |id| id == trigger.id());
+            old.scope = FocusScope::new();
+            assert_eq!(old.to, [trigger.id()]);
+        }
+    }
+
+    #[test]
+    fn two_publishes_before_settle_keep_the_departed_scope_of_the_focused_item() {
+        let root = FocusRoot::new();
+        let result = crate::engine::turn(&root, |_| {
+            let item = FocusHandle::new();
+            let region = NodeId::from_published(1)?;
+            item.focus();
+            window_focus_mut(|w| {
+                let f = Rc::make_mut(&mut w.focusables);
+                f.scopes.push(region);
+                f.paths.push((item.id(), region, 0, 1));
+                f.chains.push((region, PathSeg::Index(0)));
+            });
+            let mut frame = Frame::default();
+            for _ in 0..2 {
+                frame.changes.rebuilt(0);
+                publish(&frame);
+                assert_eq!(
+                    window_focus(|w| w.and_then(|w| w.focusables.prior_scope)),
+                    Some((item.id(), region))
+                );
+            }
+            Some(())
+        });
+        assert_eq!(result.flatten(), Some(()));
+    }
 
     /// Opus (F1 review 4): a window dropped while its focus map is borrowed
     /// leaves no entry behind: its removal waits for the map's next use.
