@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use taffy::AvailableSpace;
 
 use crate::element::{Element, Positioning};
@@ -375,27 +377,49 @@ impl LayoutTree {
                     e.id
                 })?;
                 self.find_focus(state);
-                // A bound positioning is read here, untracked, as the
-                // layer is placed; one that panics fails this layer's
-                // placement as any of its code does (below).
+                let (probe, marks) = (*self.probe, Rc::clone(&self.marks));
+                let held = self.held.get(&t.path).and_then(|h| h.positioning);
+                let ex = self.extra_mut(node.user)?;
                 let placement = match &t.deferred.bound {
-                    Some(f) => crate::reactive::untracked(|| f()),
-                    None => t.deferred.positioning,
+                    Some(_) if held.is_some() => held.flatten().unwrap_or(t.deferred.positioning),
+                    Some(f) => {
+                        super::binding::PositionBinding::evaluate(&mut ex.positioning, f, probe, &marks, node.user)
+                            .unwrap_or(t.deferred.positioning)
+                    }
+                    None => {
+                        ex.positioning = None;
+                        t.deferred.positioning
+                    }
                 };
-                let part_at = match placement {
-                    Positioning::Over { anchor_part, .. } => frame_bounds_by_key(&frame, owner, anchor_part),
-                    _ => None,
+                let (part_at, layer_part) = match placement {
+                    Positioning::Over { part, anchor_part, .. } => {
+                        let earlier = frame
+                            .ref_index(part)
+                            .and_then(|i| frame.nodes.get(i))
+                            .is_some_and(|n| n.layer < layer);
+                        (
+                            owner.and_then(|i| super::layers::frame_bounds_by_ref(&frame, i, anchor_part)),
+                            (!earlier).then_some(part),
+                        )
+                    }
+                    _ => (None, None),
                 };
                 let reuse = memo.filter(|m| {
                     had && change == engine::Change::None
+                        && (!matches!(placement, Positioning::Over { .. })
+                            || (!self.structure
+                                && self
+                                    .extra(node.user)
+                                    .is_some_and(|e| (e.own | e.below) & need::PLACE == 0)))
                         && m.positioning == placement
                         && m.anchor == anchor
                         && m.part == part_at
+                        && m.layer_part == layer_part
                         && m.viewport == (width, height)
                 });
                 let (origin, opened) = match reuse {
                     Some(m) => (m.origin, m.placed),
-                    None => self.place_layer(node, placement, anchor, part_at, viewport, text),
+                    None => self.place_layer(node, placement, anchor, (part_at, layer_part), viewport, text),
                 };
                 // A layer that is new, or at another place in the order, or
                 // whose nodes came or went, is written anew from its start on.
@@ -464,6 +488,7 @@ impl LayoutTree {
                     positioning: placement,
                     anchor,
                     part: part_at,
+                    layer_part,
                     viewport: (width, height),
                     origin,
                     placed: opened,
@@ -510,6 +535,9 @@ impl LayoutTree {
         // What is shown now, before anything after layout (a list's
         // watcher, a hook) asks for focus.
         if !self.detached {
+            frame
+                .refs
+                .report(|name| eprintln!("gui: multiple live nodes carry {name:?}; using the first in tree order"));
             crate::focus::publish(&frame);
             // Every member has joined: lists watched see them whole.
             crate::reactive::untracked(|| self.lists.end_pass());
@@ -527,6 +555,11 @@ impl LayoutTree {
     pub(super) fn rebuild_from(frame: &mut Frame, start: usize) {
         let start = start.min(frame.nodes.len());
         let mut was = frame.nodes.split_off(start);
+        for (index, b) in frame.behaviour.iter().enumerate().skip(start) {
+            if let Some(name) = b.semantics.node {
+                frame.refs.detach(name, index);
+            }
+        }
         frame.behaviour.truncate(start);
         frame.layers.retain(|l| l.root < start);
         // Of what is dropped, the nodes not kept yet: from `at` on they are.

@@ -38,6 +38,19 @@ survive contact with the code:
 3. **`Positioning::Over` names nodes by `NodeRef`**, and a `Deferred`'s positioning is `impl IntoValue<Positioning>`,
    a layout-phase binding that re-places only its layer. `anchor_part` and `tab_after` keep `ElementKey` until their
    S8 families. K8 deletes the key forms.
+   Amendment (POPFIX, 2026-11-30). Resolve an alignment reference in the current
+   declaring subtree or the current layer, respectively. If the anchor part
+   has left, align against the declarer's anchor box. If the layer part has
+   left, align a zero-sized box at the layer's origin. The layer stays open.
+   Amendment (D132, 2026-11-30). A `NodeRef` is a name the caller owns, not an engine id. It names the node
+   that carries it in the current frame, as React's `ref.current`, an ARIA IDREF and Compose's
+   `FocusRequester` do. A ref the caller attaches to a new mount (an owner-issued ref given to a child inside
+   `show`, the select's `value_part`) resolves to that mount at once. The engine never recycles a ref
+   (`unique_id`), so a ref names a replacement only when caller code attached it there, and that is not a
+   stale handle (class 8 is about engine ids). A node that is leaving (its exit playing) answers no ref. Two
+   live nodes carrying one ref is a misuse that is reported once; layout and accessibility both take the
+   first in tree order. A bound positioning runs under a phase tracker of the layer root (`need::PLACE`),
+   not untracked, so a signal it reads re-places that layer alone and schedules a frame.
 4. **`Div::member(list, impl IntoValue<T>)`.** A closure is a layout-phase binding of the member node. Its last value
    joins the list, and a change marks the list without laying out geometry again. Published lists stay snapshots of
    the laid-out frame.

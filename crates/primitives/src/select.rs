@@ -160,6 +160,8 @@ struct Parts<T: 'static> {
 
 /// A select: made once in its root's setup, `Copy`.
 pub struct Select<T: 'static, M: Choice<T>> {
+    value_part: gui::NodeRef,
+    alignment_parts: gui::Registry<(T, gui::NodeRef)>,
     value: Bound<M>,
     open: Bound<bool>,
     availability: Signal<Availability>,
@@ -225,6 +227,8 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
             .behavior(behavior)
             .select_all(false);
         let select = Self {
+            value_part: gui::NodeRef::new(),
+            alignment_parts: gui::Registry::new(),
             value,
             open,
             availability: Signal::new(Availability::Enabled),
@@ -1123,26 +1127,36 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
         })
     }
 
+    /// The trigger value's alignment target for this select.
+    pub fn value_part(self) -> gui::NodeRef {
+        self.value_part
+    }
+
+    /// Name the option's text for as long as this option is mounted.
+    pub fn alignment_part(self, value: T) -> gui::NodeRef {
+        let part = gui::NodeRef::new();
+        self.alignment_parts.register((value, part));
+        part
+    }
+
     /// Where the list goes, as a closure for [`Self::content_bound`]: in
     /// popper mode as `popper` says; item-aligned, with the anchor option's
-    /// text keyed by [`aligned_key`] of its value laid over `value_part`
+    /// text registered by [`Self::alignment_part`] laid over [`Self::value_part`]
     /// inside the trigger (ADR-0037, A2: the anchor follows a binding,
     /// never a moved key).
-    pub fn positioning(
-        self,
-        aligned: bool,
-        popper: gui::Positioning,
-        value_part: gui::ElementKey,
-        aligned_key: impl Fn(&T) -> gui::ElementKey + 'static,
-    ) -> impl Fn() -> gui::Positioning + 'static {
+    pub fn positioning(self, aligned: bool, popper: gui::Positioning) -> impl Fn() -> gui::Positioning + 'static {
         move || {
             if !aligned {
                 return popper;
             }
-            match self.anchor() {
-                Some(a) => gui::Positioning::Over {
-                    part: aligned_key(&a),
-                    anchor_part: value_part,
+            let part = self.anchor().and_then(|a| {
+                self.alignment_parts
+                    .with(|mut items| items.find(|(v, _)| *v == a).map(|(_, part)| *part))
+            });
+            match part {
+                Some(part) => gui::Positioning::Over {
+                    part,
+                    anchor_part: self.value_part,
                     direction: self.direction(),
                     min_height: self.aligned_min_height(),
                 },

@@ -304,6 +304,7 @@ struct Extra {
     /// What patching and placing it read (ADR-0013).
     resolve: Tracker,
     place: Tracker,
+    positioning: Option<Box<binding::PositionBinding>>,
     /// Its focus handle's id, as the tree indexes it.
     focus_id: Option<FocusId>,
     /// The text field handle it holds the claim of, by its focus id
@@ -370,6 +371,7 @@ impl Extra {
             layers: Vec::new(),
             resolve: Tracker::default(),
             place: Tracker::default(),
+            positioning: None,
             focus_id: None,
             claim: None,
             motion: false,
@@ -682,6 +684,8 @@ struct LayerMemo {
     positioning: Positioning,
     anchor: Option<Bounds>,
     part: Option<Bounds>,
+    /// The layer part can only answer if an earlier layer has not claimed its name.
+    layer_part: Option<crate::NodeRef>,
     viewport: (f32, f32),
     origin: (f32, f32),
     placed: Option<crate::placement::Placement>,
@@ -885,6 +889,7 @@ impl LayoutTree {
                     ex.text_binding.as_deref(),
                     ex.draw_binding.as_deref(),
                     ex.attr_binding.as_deref(),
+                    ex.positioning.as_deref(),
                 )
                 .map(|h| (ex.path.clone(), h))
             })

@@ -65,7 +65,7 @@ impl LayoutTree {
         node: &mut Node,
         placement: Positioning,
         anchor: Option<Bounds>,
-        part_at: Option<Bounds>,
+        alignment: (Option<Bounds>, Option<crate::NodeRef>),
         viewport: Bounds,
         text: &mut TextSystem,
     ) -> ((f32, f32), Option<crate::placement::Placement>) {
@@ -112,15 +112,14 @@ impl LayoutTree {
         let origin = match (placement, anchor) {
             (
                 Positioning::Over {
-                    part,
-                    direction,
-                    min_height,
-                    ..
+                    direction, min_height, ..
                 },
                 Some(a),
             ) => {
+                let (part_at, layer_part) = alignment;
+                let part_bounds = layer_part.and_then(|r| self.bounds_by_ref(node, r, (0.0, 0.0)));
                 let anchor_part = part_at.unwrap_or(a);
-                let part = self.bounds_by_key(node, part).unwrap_or_default();
+                let part = part_bounds.unwrap_or_default();
                 let o = over(a, anchor_part, part, size, viewport, direction, min_height);
                 let mut s = base;
                 s.min_size.width = Len::Px(o.min_width.max(size.0));
@@ -162,34 +161,28 @@ impl LayoutTree {
         node.children.iter().find_map(|c| self.first_scroll(c))
     }
 
-    /// The box of the node keyed `key` in `root`'s subtree, from the root's
-    /// top-left corner, as laid out (not yet placed).
-    fn bounds_by_key(&self, root: &Node, key: ElementKey) -> Option<Bounds> {
-        fn find(tree: &LayoutTree, n: &Node, key: ElementKey, at: (f32, f32)) -> Option<Bounds> {
-            for c in &n.children {
-                let l = c.layout();
-                let here = (at.0 + l.location.x, at.1 + l.location.y);
-                if tree
-                    .extra(c.user)
-                    .and_then(|e| e.path.0.last())
-                    .and_then(|s| s.element_key())
-                    == Some(key)
-                {
-                    return Some(Bounds {
-                        x: here.0,
-                        y: here.1,
-                        width: l.size.width,
-                        height: l.size.height,
-                    });
-                }
-                if let Some(b) = find(tree, c, key, here) {
-                    return Some(b);
-                }
-            }
-            None
+    /// The referenced box relative to the layer's origin, before placement.
+    fn bounds_by_ref(&self, node: &Node, target: crate::NodeRef, at: (f32, f32)) -> Option<Bounds> {
+        if self.extra(node.user)?.behaviour.semantics.node == Some(target) {
+            let size = node.layout().size;
+            return Some(Bounds {
+                x: at.0,
+                y: at.1,
+                width: size.width,
+                height: size.height,
+            });
         }
-        find(self, root, key, (0.0, 0.0))
+        node.children.iter().find_map(|child| {
+            let loc = child.layout().location;
+            self.bounds_by_ref(child, target, (at.0 + loc.x, at.1 + loc.y))
+        })
     }
+}
+
+pub(super) fn frame_bounds_by_ref(frame: &Frame, owner: usize, target: crate::NodeRef) -> Option<Bounds> {
+    let i = frame.ref_index(target)?;
+    let n = frame.nodes.get(i)?;
+    (frame.nodes.get(owner)?.layer == n.layer && frame.is_below(i, owner)).then_some(n.bounds)
 }
 
 /// The box of the node keyed `key` at or below node `anchor` of `frame`,

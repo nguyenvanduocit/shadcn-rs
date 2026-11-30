@@ -396,6 +396,7 @@ pub struct Layer {
 /// the nodes that changed and says which in [`Frame::changes`] (ADR-0013).
 #[derive(Clone, Default)]
 pub struct Frame {
+    pub(super) refs: FrameRefs,
     pub nodes: Vec<FrameNode>,
     /// Shared with the layout tree, which keeps each node's.
     pub(crate) behaviour: Vec<Rc<Behaviour>>,
@@ -413,6 +414,68 @@ pub struct Frame {
     pub(crate) before: Option<Before>,
     /// The nodes that hold a scroll handle.
     pub(crate) handles: Vec<usize>,
+}
+
+/// Frame indices for each attached name, kept in paint order. The common
+/// single-carrier case fits inline. A rebuild can temporarily remove every
+/// carrier, so diagnostics are issued only after the frame is complete.
+#[derive(Clone, Default)]
+pub(super) struct FrameRefs {
+    carriers: foldhash::HashMap<crate::NodeRef, smallvec::SmallVec<[usize; 1]>>,
+    duplicates: foldhash::HashSet<crate::NodeRef>,
+    reported: foldhash::HashSet<crate::NodeRef>,
+}
+
+impl FrameRefs {
+    pub(super) fn detach(&mut self, name: crate::NodeRef, index: usize) {
+        if let Some(v) = self.carriers.get_mut(&name) {
+            if let Ok(i) = v.binary_search(&index) {
+                v.remove(i);
+            }
+            if v.len() < 2 {
+                self.duplicates.remove(&name);
+            }
+            if v.is_empty() {
+                self.carriers.remove(&name);
+            }
+        }
+    }
+
+    pub(super) fn attach(&mut self, name: crate::NodeRef, index: usize) {
+        let v = self.carriers.entry(name).or_default();
+        if let Err(i) = v.binary_search(&index) {
+            v.insert(i, index);
+            if v.len() == 2 {
+                self.duplicates.insert(name);
+            }
+        }
+    }
+
+    pub(super) fn report(&mut self, mut report: impl FnMut(crate::NodeRef)) {
+        self.reported.retain(|r| self.duplicates.contains(r));
+        let mut new: Vec<_> = self.duplicates.difference(&self.reported).copied().collect();
+        new.sort_unstable_by_key(|r| self.carriers.get(r).and_then(|v| v.first()).copied());
+        for name in new {
+            self.reported.insert(name);
+            report(name);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn duplicate_ref_is_reported_once_across_frames_and_rebuilds() {
+    let name = crate::NodeRef::new();
+    let mut refs = FrameRefs::default();
+    let mut reports = Vec::new();
+    for _ in 0..3 {
+        refs.attach(name, 2);
+        refs.attach(name, 0);
+        refs.report(|r| reports.push(r));
+        refs.detach(name, 2);
+        refs.detach(name, 0);
+    }
+    assert_eq!(reports, [name]);
 }
 
 /// A frame's nodes from `at` on as they were when it was last painted,
@@ -480,6 +543,9 @@ impl Before {
 }
 
 impl Frame {
+    pub(crate) fn ref_index(&self, name: crate::NodeRef) -> Option<usize> {
+        self.refs.carriers.get(&name)?.first().copied()
+    }
     /// The window's box it was laid out in ([`Sight`]).
     #[must_use]
     pub fn viewport(&self, _: impl Sight) -> Bounds {

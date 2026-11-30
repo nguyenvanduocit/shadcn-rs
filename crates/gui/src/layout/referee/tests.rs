@@ -30,6 +30,9 @@ struct M {
     hidden: bool,
     /// Declared in a layer of its own (`deferred`).
     layer: bool,
+    /// Alignment reference on this node and the one its deferred layer targets.
+    reference: Option<crate::NodeRef>,
+    over: Option<crate::NodeRef>,
     /// Made by instance `scopes[i]`.
     inst: Option<usize>,
     /// Leaves with an exit animation.
@@ -49,6 +52,8 @@ impl M {
             text,
             hidden: false,
             layer: false,
+            reference: None,
+            over: None,
             inst: None,
             exit: false,
             rows: None,
@@ -132,7 +137,12 @@ impl Pool {
                 if let Some(at) = self.removed.iter().position(|(_, m)| m.n == k)
                     && let Some(parent) = root.numbered(p)
                 {
-                    let (_, m) = self.removed.remove(at);
+                    let (_, mut m) = self.removed.remove(at);
+                    // Exercise both attachment policies. An owner can keep
+                    // its name across remounts or mint a name for each mount.
+                    if m.reference.is_some() && k.is_multiple_of(2) {
+                        m.reference = Some(crate::NodeRef::new());
+                    }
                     parent.kids.push(m);
                 }
             }
@@ -150,6 +160,9 @@ fn shown(hidden: bool) -> Display {
 fn build(m: &M, scopes: &[Scope], boom: Signal<u32>) -> Element {
     let mut el = if m.text {
         let mut t = text("t").display(shown(m.hidden));
+        if let Some(r) = m.reference {
+            t = t.node_ref(r);
+        }
         if let Some(k) = m.key {
             t = t.key(k);
         }
@@ -171,6 +184,9 @@ fn build(m: &M, scopes: &[Scope], boom: Signal<u32>) -> Element {
                     .map(|rows| each(move || rows.clone(), |r| *r, |r| text(r.key().to_string())).into_element()),
             )
             .children(m.kids.iter().map(|k| build(k, scopes, boom)));
+        if let Some(r) = m.reference {
+            d = d.node_ref(r);
+        }
         if m.exit {
             d = d.duration_ms(200.0).exit_animation(Animation::exit().fade(0.0));
         }
@@ -185,7 +201,16 @@ fn build(m: &M, scopes: &[Scope], boom: Signal<u32>) -> Element {
         c.handlers.instance = Some(s.id().owner_id());
     }
     if m.layer {
-        el = deferred(Positioning::At { x: 4.0, y: 4.0 }, el).into_element();
+        let positioning = match (m.reference, m.over) {
+            (Some(part), Some(anchor_part)) => Positioning::Over {
+                part,
+                anchor_part,
+                direction: crate::Direction::Ltr,
+                min_height: 0.0,
+            },
+            _ => Positioning::At { x: 4.0, y: 4.0 },
+        };
+        el = deferred(positioning, el).into_element();
     }
     el
 }
@@ -336,10 +361,18 @@ fn edit_some(root: &mut M, rng: &mut Rng, next: &mut u32, scopes: usize, pool: &
             let declarer = root.clone().at(&up)?.n;
             let n = fresh();
             let mut kid = M::leaf(n, Some(u64::from(n)), false);
+            let anchor = crate::NodeRef::new();
+            kid.reference = Some(anchor);
+            let sibling = fresh();
+            let mut popup = M::leaf(sibling, Some(u64::from(sibling)), false);
+            popup.layer = true;
+            popup.reference = Some(crate::NodeRef::new());
+            popup.over = Some(anchor);
             kid.kids.push(M::leaf(fresh(), Some(u64::from(n) + 1_000_000), true));
             let l = root.at(&p)?;
             l.layer = true;
             l.kids.push(kid);
+            l.kids.push(popup);
             let at = l.n;
             pool.script.extend([
                 Scripted::Hide(declarer),

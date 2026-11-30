@@ -148,6 +148,9 @@ impl LayoutTree {
             let spans = !ex.behaviour.spans.is_empty();
             match write {
                 Write::All => {
+                    if let Some(name) = ex.behaviour.semantics.node {
+                        frame.refs.attach(name, index);
+                    }
                     frame.nodes.push(fresh);
                     frame.behaviour.push(Rc::clone(&ex.behaviour));
                     if spans {
@@ -189,6 +192,14 @@ impl LayoutTree {
                         changed = true;
                     }
                     if fresh_behaviour {
+                        if b.semantics.node != ex.behaviour.semantics.node {
+                            if let Some(old) = b.semantics.node {
+                                frame.refs.detach(old, index);
+                            }
+                            if let Some(new) = ex.behaviour.semantics.node {
+                                frame.refs.attach(new, index);
+                            }
+                        }
                         let handles = b.scroll.is_some() != ex.behaviour.scroll.is_some();
                         *b = Rc::clone(&ex.behaviour);
                         if !changed {

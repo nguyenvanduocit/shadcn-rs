@@ -162,6 +162,56 @@ pub(super) type Node = crate::engine::Ends<crate::reactive::RenderNode>;
 #[derive(Default)]
 pub(super) struct Tracker(pub(super) Option<Node>);
 
+/// The positioning closure and the value it last supplied on this layer root.
+pub(super) struct PositionBinding {
+    read: Rc<dyn Fn() -> crate::Positioning>,
+    tracker: Tracker,
+    value: Option<crate::Positioning>,
+    failed: bool,
+}
+
+impl PositionBinding {
+    pub(super) fn evaluate(
+        slot: &mut Option<Box<Self>>,
+        read: &Rc<dyn Fn() -> crate::Positioning>,
+        probe: crate::reactive::RenderNode,
+        marks: &Marks,
+        u: u32,
+    ) -> Option<crate::Positioning> {
+        let b = slot.get_or_insert_with(|| {
+            Box::new(Self {
+                read: Rc::clone(read),
+                tracker: Tracker::default(),
+                value: None,
+                failed: false,
+            })
+        });
+        if Rc::ptr_eq(read, &b.read)
+            && (b.value.is_some() || b.failed)
+            && !b.tracker.0.as_ref().is_some_and(|t| t.is_marked())
+        {
+            return b.value;
+        }
+        b.read = Rc::clone(read);
+        // Catch inside the tracker so even a first read that panics transfers
+        // its dependencies from the probe and can schedule its recovery.
+        match b
+            .tracker
+            .run(probe, marks, u, need::PLACE, || crate::engine::attempt(|| read()))
+        {
+            Ok(p) => {
+                b.value = Some(p);
+                b.failed = false;
+            }
+            Err(failed) => {
+                b.failed = true;
+                crate::component::contain_binding(failed);
+            }
+        }
+        b.value
+    }
+}
+
 impl Tracker {
     pub(super) fn run<R>(
         &mut self,
@@ -248,6 +298,7 @@ pub(super) type HeldWrite = (usize, Option<Box<dyn crate::value::Mounted>>);
 /// empty or `None` when that binding holds nothing.
 #[derive(Default)]
 pub(super) struct HeldNode {
+    pub(super) positioning: Option<Option<crate::Positioning>>,
     /// The node's held bound writes.
     pub(super) style: Vec<HeldWrite>,
     /// Each span's held bound writes, by its place.
@@ -268,8 +319,10 @@ impl HeldNode {
         text: Option<&TextBinding>,
         draw: Option<&DrawBinding>,
         attrs: Option<&super::attrs::AttrBinding>,
+        positioning: Option<&PositionBinding>,
     ) -> Option<Self> {
         let held = Self {
+            positioning: positioning.filter(|b| b.failed).map(|b| b.value),
             style: style.map(StyleBinding::held).unwrap_or_default(),
             spans: spans
                 .iter()
@@ -287,7 +340,8 @@ impl HeldNode {
             || !held.spans.is_empty()
             || held.text.is_some()
             || held.draw.is_some()
-            || !held.attrs.is_empty())
+            || !held.attrs.is_empty()
+            || held.positioning.is_some())
         .then_some(held)
     }
 }

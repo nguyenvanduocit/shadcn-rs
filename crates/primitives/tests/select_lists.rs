@@ -800,31 +800,32 @@ fn placed_select(props: PlacedProps) -> Element {
         ONE.set(Some(select));
         let focus: Vec<FocusHandle> = FRUITS.iter().map(|_| FocusHandle::new()).collect();
         let placed: Signal<Option<gui::Placement>> = Signal::new(None);
+        let value_part = gui::NodeRef::new();
+        let label_parts = FRUITS.map(|_| gui::NodeRef::new());
         select.refresh();
         move || {
             let (aligned, at) = props.with(|p| (p.aligned, p.at));
             let open = select.is_open();
             let anchor = select.anchor();
-            let options = FRUITS.iter().zip(&focus).map(|((v, l, disabled), f)| {
-                let label = text(*l).named("label");
-                let label = if aligned && anchor.as_deref() == Some(*v) {
-                    label.key(gui::key_of("aligned"))
-                } else {
-                    label
-                };
-                select.item(
-                    div()
-                        .named("option")
-                        .height(30.0)
-                        .width(200.0)
-                        .padding_left(8.0)
-                        .child(label),
-                    (*v).to_owned(),
-                    Rc::from(*l),
-                    *f,
-                    Availability::from_disabled(*disabled),
-                )
-            });
+            let options = FRUITS
+                .iter()
+                .zip(&focus)
+                .zip(label_parts)
+                .map(|(((v, l, disabled), f), part)| {
+                    let label = text(*l).named("label").node_ref(part);
+                    select.item(
+                        div()
+                            .named("option")
+                            .height(30.0)
+                            .width(200.0)
+                            .padding_left(8.0)
+                            .child(label),
+                        (*v).to_owned(),
+                        Rc::from(*l),
+                        *f,
+                        Availability::from_disabled(*disabled),
+                    )
+                });
             let viewport = select.viewport(
                 div()
                     .named("viewport")
@@ -855,8 +856,13 @@ fn placed_select(props: PlacedProps) -> Element {
                 (true, false) => deferred(popper.positioning(), content).placement(placed).into_element(),
                 (true, true) => deferred(
                     Positioning::Over {
-                        part: gui::key_of("aligned"),
-                        anchor_part: gui::key_of("value"),
+                        part: FRUITS
+                            .iter()
+                            .zip(label_parts)
+                            .find(|((v, _, _), _)| Some(*v) == anchor.as_deref())
+                            .map(|(_, part)| part)
+                            .unwrap_or(value_part),
+                        anchor_part: value_part,
                         direction: select.direction(),
                         min_height: select.aligned_min_height(),
                     },
@@ -876,7 +882,7 @@ fn placed_select(props: PlacedProps) -> Element {
                             .height(30.0)
                             .padding_left(12.0)
                             .padding_right(12.0)
-                            .child(text(shown).named("value").key(gui::key_of("value")))
+                            .child(text(shown).named("value").node_ref(value_part))
                             .child(content),
                         open,
                     ),

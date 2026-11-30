@@ -31,7 +31,7 @@ use gui::Properties;
 use gui::component::{once, show};
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
-use gui::{Bind, Div, Element, ElementKey, FocusHandle, Icon, Slot, Style, div, icon, key_of, text_bound};
+use gui::{Bind, Div, Element, FocusHandle, Icon, Slot, Style, div, icon, text_bound};
 
 use crate::checkbox::Class;
 use primitives::Availability;
@@ -70,18 +70,6 @@ pub enum SelectPosition {
     Popper,
     /// Over the trigger, the chosen item (else the first) on the value.
     ItemAligned,
-}
-
-/// The key of the trigger's value, which an item-aligned list lines its item up on.
-fn value_key() -> ElementKey {
-    key_of("select-value")
-}
-
-/// The key of the text of the item choosing `value`, which an item-aligned
-/// list lines up on the value: each item's own, so the anchor follows a
-/// binding and no key moves (ADR-0037, A2).
-fn aligned_key(value: &str) -> ElementKey {
-    key_of(&format!("select-aligned-item/{value}"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -354,7 +342,7 @@ impl<'s, M: SelectModel> SelectCx<'s, M> {
         ScopedPart::new(
             text_bound(move || s.shown().unwrap_or_else(|| placeholder.clone()))
                 .named("select-value")
-                .key(value_key())
+                .node_ref(self.select.value_part())
                 .truncate(true)
                 .nowrap(true)
                 .overflow_x(Overflow::Hidden)
@@ -524,11 +512,7 @@ impl<M: SelectModel> Parts for Select<String, M> {
     fn layer(&self, root: Div, aligned: bool) -> Element {
         let s = *self;
         let popper = primitives::select::POPPER.side_offset(4.0).positioning();
-        s.content_bound(
-            root,
-            s.positioning(aligned, popper, value_key(), |v: &String| aligned_key(v)),
-        )
-        .into_element()
+        s.content_bound(root, s.positioning(aligned, popper)).into_element()
     }
 }
 
@@ -765,7 +749,7 @@ impl<'s, M: SelectModel> SelectItem<'s, M> {
         let chosen = value.clone();
         let item_text = label_text(label.clone()).named("select-item-text");
         let item_text = if cx.position == SelectPosition::ItemAligned {
-            item_text.key(aligned_key(&value))
+            item_text.node_ref(s.alignment_part(value.clone()))
         } else {
             item_text
         };
@@ -843,6 +827,60 @@ mod tests {
             || text("probe").into_element()
         })
         .into_element()
+    }
+
+    #[test]
+    fn item_aligned_select_follows_the_mounted_option_text() {
+        let selected = Signal::new(Some(String::from("b")));
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .padding_top(120.0)
+                    .padding_left(60.0)
+                    .child(
+                        select(selected, |cx| {
+                            vec![
+                                cx.value("Pick"),
+                                cx.content(|c| {
+                                    ["a", "b"]
+                                        .map(|v| c.item(v, v.to_owned()).finish())
+                                        .into_iter()
+                                        .collect()
+                                })
+                                .position(SelectPosition::ItemAligned)
+                                .finish(),
+                            ]
+                        })
+                        .default_open(true)
+                        .width(180.0),
+                    )
+                    .into_element()
+            },
+            480,
+            360,
+            1.0,
+        )
+        .expect("scenario");
+        for (v, ordinal) in [("b", 1), ("a", 0)] {
+            s.act("select", || selected.set(Some(v.to_owned())));
+            s.settle().expect("placed");
+            let bounds = |name, at| {
+                s.last()
+                    .nodes
+                    .iter()
+                    .filter(|n| n.name == Some(name) && !n.look.invisible)
+                    .nth(at)
+                    .expect("shown part")
+                    .bounds(gui::inspect::OUTSIDE)
+            };
+            let item = bounds("select-item-text", ordinal);
+            let trigger = bounds("select-trigger", 0);
+            assert!((item.x - bounds("select-value", 0).x).abs() < 0.5, "{v} left edge");
+            assert!(
+                (item.y + item.height / 2.0 - trigger.y - trigger.height / 2.0).abs() < 0.5,
+                "{v} vertical centre"
+            );
+        }
     }
 
     #[test]

@@ -82,6 +82,7 @@ pub(crate) fn leaving_copy(el: &mut Element, owner: Option<crate::reactive::Owne
         }
         if let Some(c) = el.common_mut() {
             c.held_by = owner;
+            c.fix("node_ref", |a| a.semantics.node = None);
             if root {
                 c.exit_root = owner;
             }

@@ -74,10 +74,10 @@ const WINDOW: NodeId = NodeId(0);
 /// The node refs made, numbered.
 static NEXT_REF: crate::engine::IdKind = crate::engine::IdKind::new("node ref");
 
-/// A node's name for other nodes' relations to it: made once (a
-/// component's setup), given to the node with `.node_ref`, and to others'
-/// `.labelled_by`, `.controls`… A relation to a node not in the tree is
-/// not told.
+/// A caller-owned name for alignment and relations. Attaching the same name
+/// to a new mount transfers it there. Leaving nodes relinquish their names
+/// as their exit starts. Simultaneous live carriers are reported and the
+/// first in frame order owns the name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NodeRef(u64);
 
@@ -105,14 +105,15 @@ struct Told {
 }
 
 impl Told {
-    fn of(r: &Relations, refs: &foldhash::HashMap<NodeRef, NodeId>) -> Self {
-        let ids = |v: &[NodeRef]| v.iter().filter_map(|n| refs.get(n).copied()).collect();
+    fn of(r: &Relations, frame: &Frame, slots: &[Option<Slot>]) -> Self {
+        let resolve = |name| slots.get(frame.ref_index(name)?).copied().flatten().map(|s| s.id);
+        let ids = |v: &[NodeRef]| v.iter().copied().filter_map(resolve).collect();
         Self {
             labelled_by: ids(&r.labelled_by),
             described_by: ids(&r.described_by),
             controls: ids(&r.controls),
             owns: ids(&r.owns),
-            active_descendant: r.active_descendant.and_then(|n| refs.get(&n).copied()),
+            active_descendant: r.active_descendant.and_then(resolve),
         }
     }
 
@@ -344,8 +345,6 @@ struct Read {
     /// How its inputs differ from those last sent (all, when it is new).
     dirty: Dirty,
     focus: Option<FocusId>,
-    /// Its name for relations.
-    node: Option<NodeRef>,
 }
 
 /// The tree a screen reader holds, kept so each frame reads and sends only
@@ -375,10 +374,6 @@ pub struct Accessibility {
     roots: Vec<u32>,
     /// The node each focus handle is on.
     focus: foldhash::HashMap<FocusId, NodeId>,
-    /// Per frame node, its name for relations, as last read.
-    ref_at: Vec<Option<NodeRef>>,
-    /// The node each [`NodeRef`] names.
-    refs: foldhash::HashMap<NodeRef, NodeId>,
     /// The nodes that have relations.
     relating: foldhash::HashSet<NodeId>,
     /// The layers of the frame last read, and its top modal layer's floor
@@ -475,7 +470,7 @@ impl Accessibility {
                 self.runs = self.runs.saturating_sub(k.runs.len());
                 k.runs.clear();
             }
-            k.told = Told::of(&k.inputs.relations, &self.refs);
+            k.told = Told::of(&k.inputs.relations, frame, &self.slots);
             nodes.push((slot.id, build(k)));
         }
         // A node whose relation's target came or went is told again.
@@ -486,7 +481,7 @@ impl Accessibility {
                     self.relating.remove(&id);
                     continue;
                 };
-                let told = Told::of(&k.inputs.relations, &self.refs);
+                let told = Told::of(&k.inputs.relations, frame, &self.slots);
                 if told != k.told && !nodes.iter().any(|(n, _)| *n == id) {
                     k.told = told;
                     nodes.push((id, build(k)));
@@ -553,8 +548,6 @@ impl Accessibility {
         self.slots.clear();
         self.focus_at.clear();
         self.focus.clear();
-        self.ref_at.clear();
-        self.refs.clear();
         self.roots.clear();
         if self.kids.len() < count {
             self.kids.resize_with(count, Vec::new);
@@ -576,15 +569,11 @@ impl Accessibility {
                 if let Some(f) = r.focus {
                     self.focus.insert(f, slot.id);
                 }
-                if let Some(n) = r.node {
-                    self.refs.insert(n, slot.id);
-                }
                 if r.dirty != Dirty::No {
                     emit.push((i, r.dirty));
                 }
             }
             self.focus_at.push(r.focus.filter(|_| r.slot.is_some()));
-            self.ref_at.push(r.node.filter(|_| r.slot.is_some()));
             self.slots.push(r.slot);
         }
         if seen != self.kept.len() {
@@ -668,19 +657,6 @@ impl Accessibility {
                 if let Some(at) = self.focus_at.get_mut(j) {
                     *at = now;
                 }
-                let was_ref = self.ref_at.get(j).copied().flatten();
-                if let (Some(n), Some(o)) = (was_ref, old)
-                    && self.refs.get(&n) == Some(&o.id)
-                {
-                    self.refs.remove(&n);
-                }
-                let now_ref = r.node.filter(|_| r.slot.is_some());
-                if let (Some(n), Some(slot)) = (now_ref, r.slot) {
-                    self.refs.insert(n, slot.id);
-                }
-                if let Some(at) = self.ref_at.get_mut(j) {
-                    *at = now_ref;
-                }
                 let parent = frame.nodes.get(j).and_then(|n| n.parent);
                 match (old, r.slot) {
                     (Some(o), None) => {
@@ -730,7 +706,6 @@ impl Accessibility {
             slot: None,
             dirty: Dirty::No,
             focus: None,
-            node: None,
         };
         let Some(n) = frame.nodes.get(i) else { return NONE };
         let parent = match n.parent {
@@ -815,7 +790,6 @@ impl Accessibility {
             }),
             dirty,
             focus: b.focus.map(|h| h.id()),
-            node: s.node,
         }
     }
 
@@ -874,9 +848,6 @@ impl Accessibility {
         }
         if self.focus != other.focus {
             return Some("the focus map".to_owned());
-        }
-        if self.refs != other.refs {
-            return Some("the node refs".to_owned());
         }
         None
     }

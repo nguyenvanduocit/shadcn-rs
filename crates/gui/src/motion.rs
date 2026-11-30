@@ -1902,6 +1902,7 @@ fn inert(el: &mut Element) {
         return;
     }
     if let Some(c) = el.common_mut() {
+        c.fix("node_ref", |a| a.semantics.node = None);
         c.handlers = crate::element::Handlers::default();
         c.focus = None;
         c.focusable = false;

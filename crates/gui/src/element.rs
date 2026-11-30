@@ -806,8 +806,8 @@ pub enum Positioning {
         /// select and menu contents take as their `max-h`).
         fit_height: bool,
     },
-    /// Over the anchor, moved so the keyed node `part` inside the layer lies
-    /// on the keyed node `anchor_part` inside the anchor: their left edges
+    /// Over the anchor, moved so the referenced node `part` inside the layer lies
+    /// on the referenced node `anchor_part` inside the anchor: their left edges
     /// line up, and `part`'s middle sits on the anchor's middle. At least as
     /// wide as the anchor to its right edge, kept on screen, cut to the
     /// window's height; a layer whose root keeps its offset in a
@@ -817,8 +817,8 @@ pub enum Positioning {
     /// least `min_height` tall (or all of itself), and `part` shows whole:
     /// what the window's bottom edge would cut is made up above.
     Over {
-        part: ElementKey,
-        anchor_part: ElementKey,
+        part: crate::NodeRef,
+        anchor_part: crate::NodeRef,
         direction: crate::Direction,
         min_height: f32,
     },
@@ -2291,10 +2291,8 @@ pub fn deferred(positioning: Positioning, child: impl IntoElement) -> Deferred {
 /// description changes where its layer goes with nothing built again (an
 /// item-aligned select lines up the option chosen now).
 ///
-/// The closure is read untracked as each layout pass places the layer: a
-/// change shows at the next pass that lays the layer out (its opening, a
-/// change inside it). A closure that panics fails the layer's placement
-/// in that pass, as a panic in its layout does.
+/// The layer root tracks the closure's reads. A changed dependency schedules
+/// a frame and invalidates that root's placement.
 #[must_use]
 pub fn deferred_at<M>(positioning: impl crate::value::IntoValue<Positioning, M>, child: impl IntoElement) -> Deferred {
     match positioning.into_value() {
