@@ -55,7 +55,7 @@ FAMILIES = {
 }
 FAMILY_OF = {stem: fam for fam, stems in FAMILIES.items() for stem in stems.split()}
 # Test files of crates/{primitives,shadcn}/tests a family ports with its components; the rest go to PORT-rest.
-FAMILY_TESTS = {"structure": "data", "blocks": "base", "form_controls": "form", "select_lists": "form",
+FAMILY_TESTS = {"structure": "data", "blocks": "base", "form_controls": "form", "select_lists": "form", "form_time_field": "form",
                 "overlays": "overlay", "menus": "menu", "menus_direction": "menu", "dates": "data", "slice": "slice"}
 
 # The K8 deletion list (plan, K8 row) as call-site patterns. Definitions are skipped (SKIP).
