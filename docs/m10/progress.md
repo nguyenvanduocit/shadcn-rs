@@ -288,6 +288,11 @@ Machine rebooted ~08:28; /tmp/m10 wiped. Restored from transcripts (Write/Edit/R
 - Git: origin/master had a1d3d8d (Remit pipeline: 496487e squashed + layout fix for fill_in_hug_row and percent_indefinite, 11 files). Local master moved to it with a mixed reset, working tree untouched; old commit at refs/backup/local-master-2026-11-29. L2 engineer takes the 11 files into the tree.
 - User approved (D063–D065): task GATE before K7/S8; bridge rule; threat model for user code; seeded generator per engine area; one review hunt per task. In AGENTS.md and .claude/skills/review/SKILL.md.
 - Running under session shadcn-rs-35: S9A, K4GREEN, L2 (one engineer each).
+
+## 2026-11-30 (orchestrator: session shadcn-rs-99, user mandate)
+- Done: S9A (25f5c213, vega floor 64 -> 85), K4GREEN (24985d1b, local workspace 92/92 plain + cold). D102: local runs are the source of truth, CI is not a gate.
+- SLICE started (D103), engineer r1 running; claim excludes shadcn select.rs (held by S9B, vega batch 2, Remit pipeline) and every L2 path. K4f held until SLICE's gui step is done.
+- L2 r4/5 stays with shadcn-rs-35. Asked for an architect step before r5: the measure-counting class has repeated since r2 (D084-D095); proposal is a scaling test plus pixel parity in place of exact bridge-region constants.
 - S9A done, 25f5c21: vega ratchet (floor 64 -> 85, 194 baseline rows raised, ratchet validates before writing), vega restyle of 9 components, gui padding-box background clip for fill and image layers. Review: Codex r1 FAIL (3), fixed; Codex verify r2 PASS; Claude r1 PASS. Re-homed to S9: elliptical inner corners (D074), AttachmentDemo 99.9.
 - Checkpoint (K4GREEN r2 + L2 r3), workspace plain and GUI_COLD_CHECK=1 green (92/92 each), fmt, clippy clean (docs/m10/runs/CKPT/):
   - K4GREEN reviewed: Codex + Opus r1 FAIL (window-close work escape), D083 one admission (engine::admit) fixed, both verify r2 FIXED. 25 issues resolved or re-homed. Open: CI green on origin + fresh bench baseline (needs a push).
