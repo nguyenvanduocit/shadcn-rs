@@ -84,7 +84,7 @@ fn classes_8_10_11_four_policy_edits() {
     let after = gui::component::stats();
     let setups = after.setups - before.setups;
     let unmounts = after.unmounts - before.unmounts;
-    assert_eq!((setups, unmounts, bindings), (0, 0, 0));
+    assert_eq!((setups, unmounts, bindings), (0, 0, 4));
     println!("LAYER_POLICY-MEASURE four-flips: setups {setups} unmounts {unmounts} bindings {bindings}");
 }
 

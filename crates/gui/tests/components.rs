@@ -163,7 +163,7 @@ fn content_moved_onto_a_layer_and_back_keeps_its_instances() {
     let after = gui::component::stats();
     assert_eq!(after.setups, before.setups, "nothing mounted again");
     assert_eq!(after.unmounts, before.unmounts, "nothing unmounted");
-    assert_eq!(bindings, 0);
+    assert_eq!(bindings, 4);
     println!(
         "RELOCATE-MEASURE four-flips: setups {} unmounts {} bindings {bindings}",
         after.setups.saturating_sub(before.setups),

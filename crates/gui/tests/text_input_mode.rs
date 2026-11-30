@@ -67,7 +67,7 @@ fn classes_2_6_8_11_13_toggle_at_the_next_event() {
         let after = gui::component::stats();
         let setups = after.setups - before.setups;
         let unmounts = after.unmounts - before.unmounts;
-        assert_eq!((setups, unmounts, costs), (0, 0, 0));
+        assert_eq!((setups, unmounts, costs), (0, 0, 1));
         println!("TEXT_INPUT_MODE-MEASURE lock-{siblings}: setups {setups} unmounts {unmounts} bindings {costs}");
         let tree = gui::access::tree(s.last(), None, 1.0, "field", &mut gui::text::TextSystem::new());
         let (target, input) = tree

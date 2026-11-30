@@ -333,6 +333,7 @@ impl<T: Clone> PhaseBinding<T> {
         {
             return b.value.clone();
         }
+        crate::component::count_binding();
         b.read = Rc::clone(read);
         // Catch inside the tracker so even a first read that panics transfers
         // its dependencies from the probe and can schedule its recovery.
