@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use gui::prelude::*;
 use gui::{Div, Element, Icon, Track, div, icon, key_of, text};
 use shadcn::{
-    BadgeVariant, ButtonSize, ButtonVariant, EmptyMediaVariant, badge, button, empty, empty_content, empty_description,
-    empty_header, empty_media, empty_title, table, table_body, table_cell, table_head, table_header, table_row, theme,
+    BadgeVariant, ButtonSize, ButtonVariant, EmptyMediaVariant, badge, button, table, table_body, table_cell,
+    table_head, table_header, table_row, theme,
 };
 
 use super::catalog::Catalog;
@@ -128,22 +128,28 @@ fn summary(mode: &str, run: &[Judged]) -> Div {
 
 /// The message shown before any verdict has run.
 fn none_yet() -> Div {
-    empty()
-        .border(1.0)
-        .border_color(theme().border)
-        .child(
-            empty_header()
-                .child(empty_media(EmptyMediaVariant::Icon).child(icon(Icon::FlaskConical).size(24.0)))
-                .child(empty_title("No verdict yet"))
-                .child(empty_description(
-                    "Run crates/shadcn/verdict/run.sh to judge every demo against shadcn-vue's own; \
+    shadcn::empty(|empty| {
+        empty
+            .border(1.0)
+            .border_color(theme().border)
+            .header(|header| {
+                header
+                    .media(EmptyMediaVariant::Icon, |media| {
+                        media.child(icon(Icon::FlaskConical).size(24.0))
+                    })
+                    .title("No verdict yet")
+                    .description(
+                        "Run crates/shadcn/verdict/run.sh to judge every demo against shadcn-vue's own; \
                      this page reads what it writes.",
-                )),
-        )
-        .child(empty_content().width(pct(100.0)).child(code(
-            "crates/shadcn/verdict/run.sh         # light\ncrates/shadcn/verdict/run.sh --dark  # dark",
-            "bash",
-        )))
+                    )
+            })
+            .content(|content| {
+                content.width(pct(100.0)).child(code(
+                    "crates/shadcn/verdict/run.sh         # light\ncrates/shadcn/verdict/run.sh --dark  # dark",
+                    "bash",
+                ))
+            })
+    })
 }
 
 /// Which file each run was read from, or that it has none yet.

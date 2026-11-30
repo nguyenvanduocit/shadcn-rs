@@ -1,9 +1,9 @@
 use gui::prelude::*;
 use gui::{Icon, Modifiers, NamedKey, ScenarioError, Signal, TextField, div, icon, text};
 use shadcn::{
-    ButtonVariant, InputGroupAlign, InputGroupButtonSize, Orientation, button_group, button_group_text, input_group,
-    input_group_addon, input_group_button, input_group_input, input_group_text, input_group_textarea, label, separator,
-    spinner, spinner_of, theme,
+    ButtonVariant, InputGroupAlign, InputGroupButtonSize, Orientation, input_group, input_group_addon,
+    input_group_button, input_group_input, input_group_text, input_group_textarea, label, separator, spinner,
+    spinner_of, theme,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -302,20 +302,15 @@ pub fn render() -> Render {
                         .display(Display::Grid)
                         .width(pct(100.0))
                         .max_width(384.0)
-                        .child(button_group(
-                            Orientation::Horizontal,
-                            [
-                                // `ButtonGroupText as-child` on a `Label`: the label's `leading-none`.
-                                button_group_text()
-                                    .line_height(LineHeight::Relative(1.0))
-                                    .child("https://")
-                                    .into_element(),
+                        .child(shadcn::button_group_with(Orientation::Horizontal, |group| {
+                            // `ButtonGroupText as-child` on a `Label`: the label's `leading-none`.
+                            group.text(|cell| cell.line_height(LineHeight::Relative(1.0)).child("https://"));
+                            group.child(
                                 input_group(input_group_input(&f[27]))
-                                    .addon(input_group_addon(END).child(icon(Icon::Link2)))
-                                    .into_element(),
-                                button_group_text().child(".com").into_element(),
-                            ],
-                        )),
+                                    .addon(input_group_addon(END).child(icon(Icon::Link2))),
+                            );
+                            group.text(|cell| cell.child(".com"));
+                        })),
                 ))
                 .child(demo(
                     "InputGroupWithCustomInput.vue",

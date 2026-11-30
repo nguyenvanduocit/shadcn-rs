@@ -8,35 +8,45 @@ use gui::{Div, div};
 use primitives::progress::{DEFAULT_MAX, Progress, ProgressText};
 
 use crate::design::use_design;
-use crate::theme::theme;
+use crate::theme::{ColorRole, Tone, use_theme};
 
 /// A bar filled to `value` percent (0–100; reka's `modelValue`); a value
 /// outside that is read as indeterminate, and reported.
 #[must_use]
 #[track_caller]
-pub fn progress(value: f32) -> Div {
-    let t = theme();
-    let bar = Progress::new(Some(f64::from(value)), DEFAULT_MAX);
+pub fn progress<M>(value: impl gui::value::IntoValue<f32, M>) -> Div {
+    let t = use_theme();
+    let design = use_design();
+    let value = value.into_value();
+    let bar = move || {
+        let raw = match &value {
+            gui::value::Value::Fixed(value) => *value,
+            gui::value::Value::Bound(read) => read(),
+        };
+        Progress::new(Some(f64::from(raw)), DEFAULT_MAX)
+    };
+    let range = bar.clone();
     // Full width, slid left by `100 - value` percent inside the clipping root,
     // so a new value slides it there (`transition-all`).
-    let filled = fraction(bar.fraction());
-    bar.root(div(), ProgressText::default())
-        .named("progress")
-        .background(t.primary.opacity(0.2))
-        .position(Position::Relative)
-        .height(use_design().progress())
-        .width(pct(100.0))
-        .overflow(Overflow::Hidden)
-        .radius(9999.0)
-        .child(
+    gui::stack(|lay| {
+        lay.matching(
             div()
                 .named("progress-indicator")
-                .background(t.primary)
+                .background(t.bind_ink(Tone::role(ColorRole::Primary)))
                 .height(pct(100.0))
                 .width(pct(100.0))
                 .transition(Properties::ALL)
-                .translate_x(Calc::fraction(filled - 1.0)),
-        )
+                .translate_x(move || Calc::fraction(fraction(bar().fraction()) - 1.0)),
+        );
+    })
+    .role(gui::Role::ProgressIndicator)
+    .aria_value_range(move || range().range(ProgressText::default()))
+    .named("progress")
+    .background(move || t.color(ColorRole::Primary).opacity(0.2))
+    .height(move || design.progress())
+    .width(pct(100.0))
+    .overflow(Overflow::Hidden)
+    .radius(9999.0)
 }
 
 /// A fraction of the bar as layout takes it.

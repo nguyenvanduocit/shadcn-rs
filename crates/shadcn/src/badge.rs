@@ -3,7 +3,8 @@
 use gui::prelude::*;
 use gui::{Color, Div, Properties, div};
 
-use crate::theme::theme;
+use crate::design::{BadgeKind, use_design};
+use crate::theme::{ColorRole, use_theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum BadgeVariant {
@@ -17,7 +18,10 @@ pub enum BadgeVariant {
 /// A badge box; add its text and a `size-3` icon with `.child`.
 #[must_use]
 pub fn badge(variant: BadgeVariant) -> Div {
-    let t = theme();
+    let t = use_theme();
+    let design = use_design();
+    let boxed = move || design.badge().kind == BadgeKind::Box;
+    let role = move || t.text(design.badge().text);
     let d = div()
         .named("badge")
         .transition(Properties::COLOR | Properties::SHADOW)
@@ -25,35 +29,52 @@ pub fn badge(variant: BadgeVariant) -> Div {
         .inline(true)
         .align_items(Align::Center)
         .justify_content(Justify::Center)
-        .radius(9999.0)
-        .border(1.0)
-        .padding_x(8.0)
-        .padding_y(2.0)
-        .text_size(12.0)
-        .line_height(16.0)
-        .font_weight(500)
+        .radius(move || t.corner(design.badge().corner))
+        .border(move || if boxed() { 1.0 } else { 0.0 })
+        .height(move || {
+            if boxed() {
+                px(design.badge().height)
+            } else {
+                Length::Auto
+            }
+        })
+        .padding_x(move || if boxed() { design.badge().padding_x } else { 0.0 })
+        .text_size(move || role().size)
+        .line_height(move || role().line_height)
+        .font_weight(move || role().weight)
         .nowrap(true)
         .flex_shrink(0.0)
         .icon_size(12.0)
         .gap(4.0)
         .overflow(Overflow::Hidden);
-    match variant {
-        BadgeVariant::Default => d
-            .border_color(Color::TRANSPARENT)
-            .background(t.primary)
-            .text_color(t.primary_foreground),
-        BadgeVariant::Secondary => d
-            .border_color(Color::TRANSPARENT)
-            .background(t.secondary)
-            .text_color(t.secondary_foreground),
-        BadgeVariant::Destructive => d
-            .border_color(Color::TRANSPARENT)
-            .background(if t.dark {
-                t.destructive.opacity(0.6)
+    d.border_color(move || {
+        if boxed() && variant == BadgeVariant::Outline {
+            t.color(ColorRole::Border)
+        } else {
+            Color::TRANSPARENT
+        }
+    })
+    .background(move || {
+        if !boxed() {
+            return None;
+        }
+        match variant {
+            BadgeVariant::Default => Some(t.color(ColorRole::Primary)),
+            BadgeVariant::Secondary => Some(t.color(ColorRole::Secondary)),
+            BadgeVariant::Destructive => Some(if t.scheme() == crate::Scheme::Dark {
+                t.color(ColorRole::Destructive).opacity(0.6)
             } else {
-                t.destructive
-            })
-            .text_color(Color::WHITE),
-        BadgeVariant::Outline => d.border_color(t.border).text_color(t.foreground),
-    }
+                t.color(ColorRole::Destructive)
+            }),
+            BadgeVariant::Outline => None,
+        }
+    })
+    .text_color(move || match (variant, boxed()) {
+        (BadgeVariant::Default, true) => t.color(ColorRole::PrimaryForeground),
+        (BadgeVariant::Secondary, true) => t.color(ColorRole::SecondaryForeground),
+        (BadgeVariant::Destructive, true) => Color::WHITE,
+        (BadgeVariant::Destructive, false) => t.color(ColorRole::Destructive),
+        (BadgeVariant::Default, false) => t.color(ColorRole::Primary),
+        (BadgeVariant::Secondary, false) | (BadgeVariant::Outline, _) => t.color(ColorRole::Foreground),
+    })
 }

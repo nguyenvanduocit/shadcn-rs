@@ -6,18 +6,22 @@ use gui::prelude::*;
 use std::rc::Rc;
 
 use gui::{Div, Element, Icon, Model, ScenarioError, Side, SideAlign, Signal, Text, component, div, icon, text};
+use shadcn::base_parts::{Content, Parts};
+use shadcn::{CardHeaderScope, CardScope};
+type CardHeader<'s> = Parts<'s, CardHeaderScope>;
+type CardParts<'s> = Parts<'s, CardScope>;
+type CardFooter<'s> = Parts<'s, Content>;
+
 use shadcn::{
     BubbleAlign, BubbleProps, BubbleVariant, Button, ButtonSize, ButtonVariant, InputGroupAlign, InputGroupButtonSize,
     MarkerVariant, MenuItem, MessageProps, MessageScroller, MessageScrollerDefaultScrollPosition,
     MessageScrollerDirection, MessageScrollerProps, MessageScrollerScrollAlign, MessageScrollerScrollOptions,
-    MessageScrollerScrollable, Orientation, Toast, ToastKind, ToggleGroupItem, bubble, bubble_content, button, card,
-    card_action, card_content, card_description, card_footer, card_header, card_title, dropdown_menu,
-    dropdown_menu_content, dropdown_menu_group, dropdown_menu_item, dropdown_menu_label, dropdown_menu_separator,
-    dropdown_menu_trigger, empty, empty_description, empty_header, empty_media_icon, empty_title, hover_card,
-    hover_card_content, hover_card_trigger, input_group_addon, input_group_button, input_group_content, marker,
-    marker_content, message, message_content, message_header, message_scroller, message_scroller_button,
-    message_scroller_provider, message_scroller_viewport, select, slider, tabs, theme, toast, toaster,
-    toggle_group_item, toggle_group_multiple, tooltip, tooltip_content, tooltip_trigger,
+    MessageScrollerScrollable, Orientation, Toast, ToastKind, ToggleGroupItem, bubble, bubble_content, button,
+    dropdown_menu, dropdown_menu_content, dropdown_menu_group, dropdown_menu_item, dropdown_menu_label,
+    dropdown_menu_separator, dropdown_menu_trigger, hover_card, hover_card_content, hover_card_trigger,
+    input_group_addon, input_group_button, input_group_content, marker, message, message_content, message_header,
+    message_scroller, message_scroller_button, message_scroller_provider, message_scroller_viewport, select, slider,
+    tabs, theme, toast, toaster, toggle_group_item, toggle_group_multiple, tooltip, tooltip_content, tooltip_trigger,
 };
 
 use super::demo_chat::{DemoChat, DemoMessage, Role, Turns, animated};
@@ -73,33 +77,38 @@ fn bump(key: Signal<u32>) {
 // ── The card every demo sits in ─────────────────────────────────────────────
 
 /// `CardHeader class="border-b"`, with `gap-1` when `tight`.
-fn header(title: &str, description: &str, tight: bool) -> Div {
-    card_header()
-        .when(tight, |h| h.gap(4.0))
+fn header<'s>(part: CardHeader<'s>, title: &str, description: &str, tight: bool) -> CardHeader<'s> {
+    part.when(tight, |h| h.gap(4.0))
         .border_bottom(1.0)
         .border_color(theme().border)
         .padding_bottom(24.0)
-        .child(card_title(title))
-        .child(card_description(description))
+        .title(title)
+        .description(description)
 }
 
 /// `Card class="h-140 w-full gap-0"`: a header, the thread
 /// (`CardContent class="min-h-0 flex-1 overflow-hidden p-0"`) and a footer.
-fn shell(header: Div, body: impl IntoElement, footer: Option<Div>) -> Div {
-    card()
-        .height(560.0)
-        .width(pct(100.0))
-        .gap(0.0)
-        .child(header)
-        .child(
-            card_content()
-                .min_height(0.0)
-                .flex(Flex::grow(1.0))
-                .overflow(Overflow::Hidden)
-                .padding(0.0)
-                .child(body),
+fn shell(
+    header: impl for<'s> FnOnce(CardHeader<'s>) -> CardHeader<'s>,
+    body: impl IntoElement,
+    finish: impl for<'s> FnOnce(CardParts<'s>) -> CardParts<'s>,
+) -> Div {
+    shadcn::card(|card| {
+        finish(
+            card.height(560.0)
+                .width(pct(100.0))
+                .gap(0.0)
+                .header(header)
+                .content(|content| {
+                    content
+                        .min_height(0.0)
+                        .flex(Flex::grow(1.0))
+                        .overflow(Overflow::Hidden)
+                        .padding(0.0)
+                        .child(body)
+                }),
         )
-        .when_some(footer, Div::child)
+    })
 }
 
 /// `Card class="mx-auto h-140 w-full max-w-sm gap-0"`.
@@ -108,11 +117,8 @@ fn centred(card: Div) -> Div {
 }
 
 /// `CardFooter class="border-t"`.
-fn footer_ruled() -> Div {
-    card_footer()
-        .border_top(1.0)
-        .border_color(theme().border)
-        .padding_top(24.0)
+fn footer_ruled(part: CardFooter<'_>) -> CardFooter<'_> {
+    part.border_top(1.0).border_color(theme().border).padding_top(24.0)
 }
 
 /// The note under a demo: `px-0.5 text-center text-xs text-muted-foreground`.
@@ -126,27 +132,27 @@ fn caption(words: &str) -> Text {
 }
 
 /// An outline icon button resetting the demo, with a "Reset" tooltip.
-fn reset_button(disabled: bool, on: impl Fn() + 'static) -> Div {
-    card_action().child(
-        tooltip()
-            .child(tooltip_trigger(
-                button(ButtonVariant::Outline, ButtonSize::Icon)
-                    .disabled(disabled)
-                    .child(icon(Icon::RotateCw))
-                    .on_click(move |_| on()),
-            ))
-            .child(tooltip_content().child(text("Reset"))),
-    )
+fn reset_button(disabled: bool, on: impl Fn() + 'static) -> impl IntoElement {
+    tooltip()
+        .child(tooltip_trigger(
+            button(ButtonVariant::Outline, ButtonSize::Icon)
+                .disabled(disabled)
+                .child(icon(Icon::RotateCw))
+                .on_click(move |_| on()),
+        ))
+        .child(tooltip_content().child(text("Reset")))
 }
 
 /// What a thread shows before its first message.
 fn empty_thread(title: &str, description: &str) -> Div {
-    empty().height(pct(100.0)).child(
-        empty_header()
-            .child(empty_media_icon(Icon::MessageCircleDashed))
-            .child(empty_title(title))
-            .child(empty_description(description)),
-    )
+    shadcn::empty(|empty| {
+        empty.height(pct(100.0)).header(|header| {
+            header
+                .media_icon(Icon::MessageCircleDashed)
+                .title(title)
+                .description(description)
+        })
+    })
 }
 
 /// `MessageScroller` holding `items` (`meta`: id and anchor, `row`: the
@@ -187,7 +193,7 @@ fn send_button(disabled: bool, on: impl Fn() + 'static) -> Button {
 
 /// The read-only composer: the next scripted turn (or `idle` when none is
 /// left), a menu of attachments that does nothing, `extra`, and send.
-fn composer(chat: &DemoChat, idle: &str, extra: Option<Div>) -> Div {
+fn composer<'s>(footer: CardFooter<'s>, chat: &DemoChat, idle: &str, extra: Option<Div>) -> CardFooter<'s> {
     let t = theme();
     let next = chat.next_message();
     let busy = chat.streaming.get();
@@ -230,7 +236,7 @@ fn composer(chat: &DemoChat, idle: &str, extra: Option<Div>) -> Div {
             .child(icon(Icon::ArrowUp))
             .on_click(move |_| send.send()),
     );
-    card_footer()
+    footer
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .gap(8.0)
@@ -290,12 +296,16 @@ impl Chat {
                 self.props,
                 0,
                 centred(shell(
-                    header(c.title, c.description, true).child(reset_button(
-                        busy || (c.reset_when_empty && messages.is_empty()),
-                        move || chat.reset(),
-                    )),
+                    |part| {
+                        header(part, c.title, c.description, true).action(|action| {
+                            action.child(reset_button(
+                                busy || (c.reset_when_empty && messages.is_empty()),
+                                move || chat.reset(),
+                            ))
+                        })
+                    },
                     body,
-                    Some(composer(&self.chat, c.idle, None)),
+                    |card| card.footer(|footer| composer(footer, &self.chat, c.idle, None)),
                 )),
             ))
             .child(caption(c.caption))
@@ -372,18 +382,26 @@ impl Context {
                 props,
                 self.key.get(),
                 centred(shell(
-                    header(
-                        "Keeping Context Visible",
-                        "New turns keep part of the previous reply in view.",
-                        true,
-                    )
-                    .child(reset_button(busy, move || me.reset())),
+                    |part| {
+                        header(
+                            part,
+                            "Keeping Context Visible",
+                            "New turns keep part of the previous reply in view.",
+                            true,
+                        )
+                        .action(|action| action.child(reset_button(busy, move || me.reset())))
+                    },
                     turns(messages),
-                    Some(composer(
-                        &self.chat,
-                        "No messages queued. Reset the context.",
-                        Some(amount),
-                    )),
+                    |card| {
+                        card.footer(|footer| {
+                            composer(
+                                footer,
+                                &self.chat,
+                                "No messages queued. Reset the context.",
+                                Some(amount),
+                            )
+                        })
+                    },
                 )),
             ))
             .child(caption("Adjust the slider and send. Observe the previous message peek"))
@@ -467,25 +485,35 @@ impl Anchoring {
             .flex_direction(FlexDirection::Column)
             .gap(16.0)
             .child(centred(shell(
-                header("Anchoring Turns", "Choose which role settles near the top edge.", false).child(
-                    card_action().child(
-                        button(ButtonVariant::Outline, ButtonSize::Icon)
-                            .disabled(messages.is_empty())
-                            .child(icon(Icon::RotateCw))
-                            .on_click(move |_| reset.reset()),
-                    ),
-                ),
-                body,
-                Some(
-                    card_footer()
-                        .child(
-                            toggle_group_multiple()
-                                .default_value(vec!["user".to_owned()])
-                                .child(self.toggle("user", "User", Role::User))
-                                .child(self.toggle("assistant", "Assistant", Role::Assistant)),
+                |part| {
+                    header(
+                        part,
+                        "Anchoring Turns",
+                        "Choose which role settles near the top edge.",
+                        false,
+                    )
+                    .action(|action| {
+                        action.child(
+                            button(ButtonVariant::Outline, ButtonSize::Icon)
+                                .disabled(messages.is_empty())
+                                .child(icon(Icon::RotateCw))
+                                .on_click(move |_| reset.reset()),
                         )
-                        .child(send_button(self.next().is_none(), move || send.send())),
-                ),
+                    })
+                },
+                body,
+                |card| {
+                    card.footer(|footer| {
+                        footer
+                            .child(
+                                toggle_group_multiple()
+                                    .default_value(vec!["user".to_owned()])
+                                    .child(self.toggle("user", "User", Role::User))
+                                    .child(self.toggle("assistant", "Assistant", Role::Assistant)),
+                            )
+                            .child(send_button(self.next().is_none(), move || send.send()))
+                    })
+                },
             )))
             .child(
                 caption("Toggle the anchor role, then send messages to compare where turns settle.")
@@ -532,17 +560,15 @@ impl Animation {
             .flex_direction(FlexDirection::Column)
             .gap(16.0)
             .child(centred(shell(
-                header(
-                    "Animation",
-                    "Choose how user messages are animated when they are added to the conversation.",
-                    false,
-                )
-                .child(
-                    card_action()
-                        .display(Display::Flex)
-                        .align_items(Align::Center)
-                        .gap(8.0)
-                        .child(
+                |part| {
+                    header(
+                        part,
+                        "Animation",
+                        "Choose how user messages are animated when they are added to the conversation.",
+                        false,
+                    )
+                    .action(|action| {
+                        action.display(Display::Flex).align_items(Align::Center).gap(8.0).child(
                             button(ButtonVariant::Outline, ButtonSize::Icon)
                                 .disabled(messages.is_empty() || busy)
                                 .child(icon(Icon::RotateCw))
@@ -550,27 +576,30 @@ impl Animation {
                                     chat.reset();
                                     bump(fresh);
                                 }),
-                        ),
-                ),
+                        )
+                    })
+                },
                 body,
-                Some(
-                    footer_ruled()
-                        .child(select(self.preset, |cx| {
-                            vec![
-                                cx.value(""),
-                                cx.content(|g| {
-                                    PRESETS
-                                        .iter()
-                                        .map(move |(id, name)| g.item(*id, *name).finish())
-                                        .collect()
-                                })
-                                .finish(),
-                            ]
-                        }))
-                        .child(send_button(self.chat.next_message().is_none() || busy, move || {
-                            send.send()
-                        })),
-                ),
+                |card| {
+                    card.footer(|footer| {
+                        footer_ruled(footer)
+                            .child(select(self.preset, |cx| {
+                                vec![
+                                    cx.value(""),
+                                    cx.content(|g| {
+                                        PRESETS
+                                            .iter()
+                                            .map(move |(id, name)| g.item(*id, *name).finish())
+                                            .collect()
+                                    })
+                                    .finish(),
+                                ]
+                            }))
+                            .child(send_button(self.chat.next_message().is_none() || busy, move || {
+                                send.send()
+                            }))
+                    })
+                },
             )))
             .child(
                 caption("Select an animation then click send to see it in action.")
@@ -640,9 +669,12 @@ impl Commands {
                 props,
                 0,
                 centred(shell(
-                    header("Commands", "Drive the transcript from outside.", true).child(card_action().child(menu)),
+                    |part| {
+                        header(part, "Commands", "Drive the transcript from outside.", true)
+                            .action(|action| action.child(menu))
+                    },
                     turns(messages),
-                    None,
+                    |card| card,
                 )),
             ))
             .child(
@@ -703,13 +735,14 @@ impl History {
             .flex_direction(FlexDirection::Column)
             .gap(16.0)
             .child(centred(shell(
-                header("Load History", "Prepended messages keep your place.", true).child(reset_button(
-                    messages.len() <= INITIAL_VISIBLE_COUNT,
-                    move || {
-                        reset.messages.set(recent());
-                        bump(reset.key);
-                    },
-                )),
+                |part| {
+                    header(part, "Load History", "Prepended messages keep your place.", true).action(|action| {
+                        action.child(reset_button(messages.len() <= INITIAL_VISIBLE_COUNT, move || {
+                            reset.messages.set(recent());
+                            bump(reset.key);
+                        }))
+                    })
+                },
                 provider(
                     MessageScrollerProps::default(),
                     self.key.get(),
@@ -718,34 +751,34 @@ impl History {
                         |r: &Option<DemoMessage>| r.as_ref().map_or(("end-of-conversation", false), turn_meta),
                         |i, r| match r {
                             Some(m) => turn_row(i, m),
-                            None => marker(
-                                MarkerVariant::Separator,
-                                Element::Empty,
-                                marker_content(MarkerVariant::Separator).child("End of Conversation"),
-                            ),
+                            None => marker(MarkerVariant::Separator, Element::Empty, |content| {
+                                content.child("End of Conversation")
+                            }),
                         },
                     ),
                 ),
-                Some(
-                    footer_ruled()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .align_items(Align::Center)
-                        .gap(8.0)
-                        .child(
-                            button(ButtonVariant::Secondary, ButtonSize::Default)
-                                .width(pct(100.0))
-                                .disabled(!can_load)
-                                .child(if can_load { "Load History" } else { "History Loaded" })
-                                .on_click(move |_| load.load()),
-                        )
-                        .child(
-                            text("Restore earlier messages while keeping your place.")
-                                .text_size(12.0)
-                                .line_height(16.0)
-                                .text_color(t.muted_foreground),
-                        ),
-                ),
+                |card| {
+                    card.footer(|footer| {
+                        footer_ruled(footer)
+                            .display(Display::Flex)
+                            .flex_direction(FlexDirection::Column)
+                            .align_items(Align::Center)
+                            .gap(8.0)
+                            .child(
+                                button(ButtonVariant::Secondary, ButtonSize::Default)
+                                    .width(pct(100.0))
+                                    .disabled(!can_load)
+                                    .child(if can_load { "Load History" } else { "History Loaded" })
+                                    .on_click(move |_| load.load()),
+                            )
+                            .child(
+                                text("Restore earlier messages while keeping your place.")
+                                    .text_size(12.0)
+                                    .line_height(16.0)
+                                    .text_color(t.muted_foreground),
+                            )
+                    })
+                },
             )))
             .child(
                 caption("Click Load History to load the entire conversation")
@@ -819,13 +852,15 @@ fn opening(position: Signal<String>) -> Div {
             MessageScrollerProps::default(),
             0,
             centred(shell(
-                header("Opening Position", "Choose where a saved transcript opens.", true),
+                |part| header(part, "Opening Position", "Choose where a saved transcript opens.", true),
                 turns(messages),
-                Some(
-                    footer_ruled()
-                        .justify_content(Justify::Center)
-                        .child(opening_tabs(position)),
-                ),
+                |card| {
+                    card.footer(|footer| {
+                        footer_ruled(footer)
+                            .justify_content(Justify::Center)
+                            .child(opening_tabs(position))
+                    })
+                },
             )),
         ))
         .child(
@@ -873,23 +908,28 @@ fn scrollable() -> Div {
         ..MessageScrollerProps::default()
     };
     let card = shell(
-        header(
-            "Scroll Status",
-            "Where the reader can scroll to based on current scroll position.",
-            true,
-        ),
+        |part| {
+            header(
+                part,
+                "Scroll Status",
+                "Where the reader can scroll to based on current scroll position.",
+                true,
+            )
+        },
         message_scroller()
             .child(message_scroller_viewport(messages, turn_meta, turn_row).gap(16.0))
             .child(message_scroller_button(MessageScrollerDirection::End)),
-        Some(
-            footer_ruled()
-                .justify_content(Justify::Center)
-                .text_align(TextAlign::Center)
-                .text_size(14.0)
-                .line_height(20.0)
-                .text_color(t.muted_foreground)
-                .child(scrolled(|s| text(scroll_status(s.scrollable())).into_element())),
-        ),
+        |card| {
+            card.footer(|footer| {
+                footer_ruled(footer)
+                    .justify_content(Justify::Center)
+                    .text_align(TextAlign::Center)
+                    .text_size(14.0)
+                    .line_height(20.0)
+                    .text_color(t.muted_foreground)
+                    .child(scrolled(|s| text(scroll_status(s.scrollable())).into_element()))
+            })
+        },
     )
     .overflow(Overflow::Hidden);
     div()
@@ -991,9 +1031,9 @@ impl Visibility {
                     .width(pct(100.0))
                     .max_width(384.0)
                     .child(shell(
-                        header("Transcript Outline", "Track the current anchored turn.", true),
+                        |part| header(part, "Transcript Outline", "Track the current anchored turn.", true),
                         turns(messages),
-                        None,
+                        |card| card,
                     ))
                     // `absolute top-1/2 -right-12 -translate-y-1/2` around the 36px trigger.
                     .child(
@@ -1077,11 +1117,7 @@ fn group_meta<'a>(item: &'a &'static Item) -> (&'a str, bool) {
 
 fn group_row(item: &Item) -> Div {
     match *item {
-        Item::Event { words, .. } => marker(
-            MarkerVariant::Separator,
-            Element::Empty,
-            marker_content(MarkerVariant::Separator).child(words),
-        ),
+        Item::Event { words, .. } => marker(MarkerVariant::Separator, Element::Empty, |content| content.child(words)),
         Item::Said {
             sender,
             assistant,
@@ -1135,48 +1171,55 @@ impl GroupChat {
             .flex_direction(FlexDirection::Column)
             .gap(16.0)
             .child(centred(shell(
-                header(
-                    "Group Chat",
-                    "A group chat with several participants and an assistant. The Marker is marked as a turn.",
-                    true,
-                )
-                .child(reset_button(step == 0, move || {
-                    reset.turn.set(0);
-                    bump(reset.key);
-                })),
+                |part| {
+                    header(
+                        part,
+                        "Group Chat",
+                        "A group chat with several participants and an assistant. The Marker is marked as a turn.",
+                        true,
+                    )
+                    .action(|action| {
+                        action.child(reset_button(step == 0, move || {
+                            reset.turn.set(0);
+                            bump(reset.key);
+                        }))
+                    })
+                },
                 provider(
                     MessageScrollerProps::default(),
                     self.key.get(),
                     thread(items, group_meta, |_, i| group_row(i)),
                 ),
-                Some(
-                    footer_ruled()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .align_items(Align::Center)
-                        .gap(8.0)
-                        .child(
-                            button(ButtonVariant::Secondary, ButtonSize::Default)
-                                .width(pct(100.0))
-                                .disabled(step >= 2)
-                                .child(if step == 0 {
-                                    "Add Rocky"
+                |card| {
+                    card.footer(|footer| {
+                        footer_ruled(footer)
+                            .display(Display::Flex)
+                            .flex_direction(FlexDirection::Column)
+                            .align_items(Align::Center)
+                            .gap(8.0)
+                            .child(
+                                button(ButtonVariant::Secondary, ButtonSize::Default)
+                                    .width(pct(100.0))
+                                    .disabled(step >= 2)
+                                    .child(if step == 0 {
+                                        "Add Rocky"
+                                    } else {
+                                        "Send Message as Rocky"
+                                    })
+                                    .on_click(move |_| advance.turn.update(|t| *t = t.saturating_add(1).min(2))),
+                            )
+                            .child(
+                                text(if step == 0 {
+                                    "This will create a marker and make it the anchor"
                                 } else {
-                                    "Send Message as Rocky"
+                                    "Now send Rocky's reply into the conversation"
                                 })
-                                .on_click(move |_| advance.turn.update(|t| *t = t.saturating_add(1).min(2))),
-                        )
-                        .child(
-                            text(if step == 0 {
-                                "This will create a marker and make it the anchor"
-                            } else {
-                                "Now send Rocky's reply into the conversation"
-                            })
-                            .text_size(12.0)
-                            .line_height(16.0)
-                            .text_color(t.muted_foreground),
-                        ),
-                ),
+                                .text_size(12.0)
+                                .line_height(16.0)
+                                .text_color(t.muted_foreground),
+                            )
+                    })
+                },
             )))
             .child(
                 caption("When a user joins, a marker is created. scrollAnchor on the marker marks it as the next turn")

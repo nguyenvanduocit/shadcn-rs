@@ -2,10 +2,7 @@ use std::time::Duration;
 
 use gui::prelude::*;
 use gui::{Icon, ScenarioError, div, icon, text};
-use shadcn::{
-    ButtonSize, ButtonVariant, avatar, avatar_fallback, avatar_image, button, hover_card, hover_card_content,
-    hover_card_trigger, theme,
-};
+use shadcn::{ButtonSize, ButtonVariant, avatar, button, hover_card, hover_card_content, hover_card_trigger, theme};
 
 use crate::{Render, Shot, demo, page, photo};
 
@@ -27,11 +24,10 @@ pub fn render() -> Render {
                                 .display(Display::Flex)
                                 .justify_content(Justify::Between)
                                 .gap(16.0)
-                                .child(
-                                    avatar()
-                                        .child(avatar_image(vercel.as_ref()))
-                                        .child(avatar_fallback("VC")),
-                                )
+                                .child(avatar(|a| {
+                                    a.image(vercel.as_ref());
+                                    a.fallback("VC");
+                                }))
                                 .child(
                                     div()
                                         .display(Display::Flex)

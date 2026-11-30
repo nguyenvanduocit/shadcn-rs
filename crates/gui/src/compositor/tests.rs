@@ -3510,24 +3510,22 @@ fn a_commits_scroll_bookkeeping_allocates_nothing() {
 /// A list at `left` that is the root of a component keyed 7, itself the
 /// root of a wrapper keyed `key` (or, `None`, unkeyed).
 fn wrapped_list(left: f32, key: Option<u64>) -> crate::element::Element {
-    use crate::component::{Ctx, component};
+    use crate::component::once;
     let inner = |left: f32| {
-        component(left, |cx: Ctx<f32>| {
-            move || {
-                div()
-                    .position(Position::Absolute)
-                    .left(cx.props().get())
-                    .top(0.0)
-                    .width(100.0)
-                    .height(100.0)
-                    .overflow_y(Overflow::Scroll)
-                    .child(div().height(400.0))
-                    .into_element()
-            }
+        once::component(move || {
+            div()
+                .position(Position::Absolute)
+                .left(left)
+                .top(0.0)
+                .width(100.0)
+                .height(100.0)
+                .overflow_y(Overflow::Scroll)
+                .child(div().height(400.0))
+                .into_element()
         })
         .key(7_u64)
     };
-    let wrapper = component(left, move |cx: Ctx<f32>| move || inner(cx.props().get()).into_element());
+    let wrapper = once::component(move || inner(left));
     match key {
         Some(k) => wrapper.key(k).into_element(),
         None => wrapper.into_element(),
@@ -3865,19 +3863,22 @@ fn a_gesture_latched_to_a_list_that_left_and_came_back_by_its_key_scrolls_it_no_
 /// A list made by component `which` (two types), keyed 5: the same path
 /// for either.
 fn list_of_type(which: bool) -> crate::element::Element {
-    use crate::component::component;
-    let list = || {
+    use crate::component::once;
+    fn list() -> crate::element::Element {
         div()
             .width(100.0)
             .height(100.0)
             .overflow_y(Overflow::Scroll)
             .child(div().height(400.0))
             .into_element()
-    };
+    }
+    fn replacement() -> crate::element::Element {
+        list()
+    }
     if which {
-        component((), move |_| move || list()).key(5_u64).into_element()
+        once::component(list).key(5_u64).into_element()
     } else {
-        component(0_u8, move |_| move || list()).key(5_u64).into_element()
+        once::component(replacement).key(5_u64).into_element()
     }
 }
 

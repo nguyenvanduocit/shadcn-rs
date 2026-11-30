@@ -4,7 +4,7 @@
 use gui::prelude::*;
 use gui::{Div, Icon, Text, Track, div, icon, text};
 
-use crate::theme::theme;
+use crate::theme::{ColorRole, Tone, use_theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum AlertVariant {
@@ -17,18 +17,25 @@ pub enum AlertVariant {
 /// (`has-[>svg]:grid-cols-[calc(var(--spacing)*4)_1fr] has-[>svg]:gap-x-3`);
 /// add [`alert_title`] and [`alert_description`] with `.child`.
 #[must_use]
-pub fn alert(variant: AlertVariant, icon_name: Option<Icon>) -> Div {
-    let t = theme();
+fn alert_node(variant: AlertVariant, icon_name: Option<Icon>) -> Div {
+    let t = use_theme();
+    let design = crate::use_design();
     let icon_column = if icon_name.is_some() { 16.0 } else { 0.0 };
     let d = div()
         .named("alert")
         .position(Position::Relative)
         .width(pct(100.0))
-        .radius(10.0)
+        .radius(move || t.corner(design.alert().corner))
         .border(1.0)
-        .border_color(t.border)
-        .padding_x(16.0)
-        .padding_y(12.0)
+        .border_color(t.bind_ink(Tone::role(ColorRole::Border)))
+        .padding_x(move || {
+            let [x, _] = design.density().alert;
+            x
+        })
+        .padding_y(move || {
+            let [_, y] = design.density().alert;
+            y
+        })
         .text_size(14.0)
         .line_height(20.0)
         .display(Display::Grid)
@@ -36,10 +43,10 @@ pub fn alert(variant: AlertVariant, icon_name: Option<Icon>) -> Div {
         .when(icon_name.is_some(), |d| d.column_gap(12.0))
         .row_gap(2.0)
         .align_items(Align::Start)
-        .background(t.card);
+        .background(t.bind_ink(Tone::role(ColorRole::Card)));
     let d = match variant {
-        AlertVariant::Default => d.text_color(t.card_foreground),
-        AlertVariant::Destructive => d.text_color(t.destructive),
+        AlertVariant::Default => d.text_color(t.bind_ink(Tone::role(ColorRole::CardForeground))),
+        AlertVariant::Destructive => d.text_color(t.bind_ink(Tone::role(ColorRole::Destructive))),
     };
     // `[&>svg]:size-4 [&>svg]:translate-y-0.5 [&>svg]:text-current`: the icon
     // takes the alert's colour; its 2px nudge down is a top margin, which
@@ -48,13 +55,18 @@ pub fn alert(variant: AlertVariant, icon_name: Option<Icon>) -> Div {
 }
 
 #[must_use]
-pub fn alert_title(title: impl Into<String>) -> Text {
+fn alert_title(title: impl Into<String>) -> Text {
+    let theme = use_theme();
+    let design = crate::use_design();
+    let role = move || theme.text(design.alert().title);
     text(title)
         .named("alert-title")
         .grid_column_start(2)
         .line_clamp(1)
         .min_height(16.0)
-        .font_weight(500)
+        .font_weight(move || role().weight)
+        .text_size(move || role().size)
+        .line_height(move || role().line_height)
         .tracking(-0.025)
 }
 
@@ -62,11 +74,11 @@ pub fn alert_title(title: impl Into<String>) -> Text {
 /// it takes (`*:data-[slot=alert-description]:text-destructive/90`). A
 /// paragraph in it is `leading_relaxed` (`[&_p]:leading-relaxed`).
 #[must_use]
-pub fn alert_description(variant: AlertVariant) -> Div {
-    let t = theme();
-    let color = match variant {
-        AlertVariant::Default => t.muted_foreground,
-        AlertVariant::Destructive => t.destructive.opacity(0.9),
+fn alert_description(variant: AlertVariant) -> Div {
+    let t = use_theme();
+    let color = move || match variant {
+        AlertVariant::Default => t.color(ColorRole::MutedForeground),
+        AlertVariant::Destructive => t.color(ColorRole::Destructive).opacity(0.9),
     };
     div()
         .named("alert-description")
@@ -74,4 +86,33 @@ pub fn alert_description(variant: AlertVariant) -> Div {
         .grid_column_start(2)
         .text_size(14.0)
         .line_height(20.0)
+}
+
+use crate::base_parts::{Content, Parts, build};
+
+/// The scope for the alert builder.
+pub struct AlertScope(AlertVariant);
+
+#[must_use]
+/// Builds the component from its parent-scoped parts.
+///
+/// ```compile_fail
+/// shadcn::alert(shadcn::AlertVariant::Default, None, |alert| alert.action(|action| action));
+/// ```
+pub fn alert(
+    variant: AlertVariant,
+    icon_name: Option<Icon>,
+    parts: impl for<'s> FnOnce(Parts<'s, AlertScope>) -> Parts<'s, AlertScope>,
+) -> Div {
+    build(alert_node(variant, icon_name), AlertScope(variant), parts)
+}
+
+impl Parts<'_, AlertScope> {
+    pub fn title(self, value: impl Into<String>) -> Self {
+        self.child(alert_title(value))
+    }
+    pub fn description(self, parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>) -> Self {
+        let node = alert_description(self.kind.0);
+        self.child(build(node, Content, parts))
+    }
 }

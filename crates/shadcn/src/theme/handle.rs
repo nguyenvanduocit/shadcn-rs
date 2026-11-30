@@ -9,9 +9,7 @@ use std::rc::Rc;
 use gui::color::Oklch;
 use gui::style::{FontFamily, Shadows};
 use gui::value::{FixedOr, Group, Grouped};
-use gui::{
-    Color, ComponentElement, Computed, Element, IntoElement, Signal, Slot, component, detached, provide, use_context,
-};
+use gui::{Color, ComponentElement, Computed, IntoElement, Signal, detached, provide, use_context};
 
 use super::{
     ColorRole, Fonts, Menu, MenuAccent, Palette, Palettes, Scheme, ShadowScale, ShadowStep, Theme, Tone, TypeScale,
@@ -44,32 +42,6 @@ impl<T: 'static> Whole<T> {
             Self::Derived(c) => c.with(f),
         }
     }
-}
-
-/// A subtree's edit of the value around it. It holds a closure, which cannot be compared, so it compares equal; the
-/// props it sits in never do (their child is a slot), so every parent render stores the new edit. The computed it
-/// feeds reads the props tracked, so it reruns with the new edit on every parent render, and when a signal the edit
-/// read changes; the groups' equality cutoff keeps that from reaching any binding the result did not change.
-pub(crate) struct Edit<T: 'static>(pub(crate) Rc<dyn Fn(&mut T)>);
-
-impl<T: 'static> Clone for Edit<T> {
-    fn clone(&self) -> Self {
-        Self(Rc::clone(&self.0))
-    }
-}
-
-impl<T: 'static> PartialEq for Edit<T> {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-/// What [`with_theme`] and [`crate::design::with_design`] are given. Its child is the parent's slot, so it never
-/// compares equal.
-#[derive(Clone, PartialEq)]
-pub(crate) struct Override<T: 'static> {
-    pub(crate) edit: Edit<T>,
-    pub(crate) child: Slot<Element>,
 }
 
 /// The groups of a theme in scope: computeds a closure reads, and over them the [`Group`]s a setter's mount
@@ -154,7 +126,11 @@ impl ThemeHandle {
 
     /// What `f` takes of the groups (one field, not the whole), untracked.
     fn groups<R>(self, f: impl FnOnce(&Groups) -> R) -> R {
-        self.0.with_untracked(f)
+        if self.0.is_alive() {
+            self.0.with_untracked(f)
+        } else {
+            DEFAULT.with(|d| d.0.with_untracked(f))
+        }
     }
 
     /// The whole theme in scope (subscribing to all of it).
@@ -166,15 +142,22 @@ impl ThemeHandle {
     /// Write the app's theme. Each group stops at equality cutoff, so only what changed reruns; a subtree's override
     /// applies again on top.
     pub fn set(self, theme: Theme) {
-        self.groups(|g| g.root).set(theme);
+        if self.0.is_alive() {
+            self.groups(|g| g.root).set(theme);
+        }
     }
 
     /// Change the app's theme in place: `theme.update(|t| t.scheme = t.scheme.toggled())`.
     pub fn update(self, f: impl FnOnce(&mut Theme)) {
+        if !self.0.is_alive() {
+            return;
+        }
         let root = self.groups(|g| g.root);
         let mut theme = root.get_untracked();
         f(&mut theme);
-        root.set(theme);
+        if self.0.is_alive() {
+            root.set(theme);
+        }
     }
 
     #[must_use]
@@ -438,29 +421,46 @@ pub fn install(theme: Theme, design: Design) -> (ThemeHandle, DesignHandle) {
     (t, d)
 }
 
-/// `child` under the theme around it edited by `edit` (`with_theme(|t| t.scheme = Scheme::Dark, menu)`): a
+/// A child built after its provider installs the override. A component
+/// description already delays its own setup until it mounts.
+pub trait ScopeBody<Kind> {
+    fn into_builder(self) -> impl FnOnce() -> gui::Element + Clone + 'static;
+}
+
+impl ScopeBody<()> for ComponentElement {
+    fn into_builder(self) -> impl FnOnce() -> gui::Element + Clone + 'static {
+        let child = self.into_element();
+        move || child
+    }
+}
+
+impl<E: IntoElement, F: FnOnce() -> E + Clone + 'static> ScopeBody<fn() -> E> for F {
+    fn into_builder(self) -> impl FnOnce() -> gui::Element + Clone + 'static {
+        move || self().into_element()
+    }
+}
+
+/// `child` under the theme around it edited by `edit` (`with_theme(|t| t.scheme = Scheme::Dark, || menu())`): a
 /// computed of the enclosing theme, so a change to the app's theme reaches the subtree with the edit applied again.
-/// `edit` may read signals; the subtree's theme follows them.
+/// The edit can read signals. The child builder runs inside the resulting scope.
+///
+/// ```compile_fail
+/// shadcn::with_theme(|t| t.scheme = shadcn::Scheme::Dark, shadcn::badge(shadcn::BadgeVariant::Default));
+/// ```
 #[must_use]
-pub fn with_theme(edit: impl Fn(&mut Theme) + 'static, child: impl IntoElement) -> ComponentElement {
-    component(
-        Override {
-            edit: Edit(Rc::new(edit)),
-            child: Slot(child.into_element()),
-        },
-        |cx| {
-            let props = cx.props();
-            let outer = use_theme();
-            let whole = Computed::new(move || {
-                let mut t = outer.get();
-                let edit = props.with(|p| p.edit.clone());
-                (edit.0)(&mut t);
-                t
-            });
-            provide(ThemeHandle::derived(outer.groups(|g| g.root), whole));
-            move || props.with(|p| p.child.0.clone())
-        },
-    )
+pub fn with_theme<K>(edit: impl Fn(&mut Theme) + 'static, child: impl ScopeBody<K>) -> ComponentElement {
+    let edit = Rc::new(edit);
+    let child = child.into_builder();
+    gui::component::once::component(move || {
+        let outer = use_theme();
+        let whole = Computed::new(move || {
+            let mut value = outer.get();
+            edit(&mut value);
+            value
+        });
+        provide(ThemeHandle::derived(outer.groups(|g| g.root), whole));
+        child()
+    })
 }
 
 /// The fork tests: forks are built in debug builds only (ADR-0028, F2).

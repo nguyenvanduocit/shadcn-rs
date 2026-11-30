@@ -7,7 +7,7 @@ use gui::prelude::*;
 use gui::style::{BackgroundClip, BackgroundImage, Calc, LinearGradient, Stop, StopColor};
 use gui::{Animation, Color, Easing};
 
-use crate::theme::theme;
+use crate::theme::{Scheme, ThemeHandle, use_theme};
 
 /// The utility and its modifiers (`shimmer-angle-*`, `shimmer-color-*`,
 /// `shimmer-spread-*`, `shimmer-duration-*`, `shimmer-once`, `shimmer-reverse`).
@@ -103,7 +103,7 @@ impl Shimmer {
     }
 
     /// The background image this shimmer paints with, at rest (`background-position: 0 0`).
-    fn image(&self) -> BackgroundImage {
+    fn image(&self, theme: ThemeHandle) -> BackgroundImage {
         let spread = self.spread.map_or(
             Calc {
                 fraction: 0.0,
@@ -119,7 +119,7 @@ impl Shimmer {
         };
         let highlight = self.color.map_or_else(
             || {
-                if theme().dark {
+                if theme.scheme() == Scheme::Dark {
                     // `oklch(from currentColor max(0.8, l + 0.4) c h / alpha + 0.4)`
                     StopColor::Current {
                         lightness_floor: 0.8,
@@ -169,7 +169,8 @@ impl Shimmer {
 pub trait ShimmerExt: Styled {
     #[must_use]
     fn shimmer(self, shimmer: Shimmer) -> Self {
-        self.background_image(shimmer.image())
+        let theme = use_theme();
+        self.background_image(move || shimmer.image(theme))
             .background_clip(BackgroundClip::Text)
             .animation(shimmer.sweep())
     }

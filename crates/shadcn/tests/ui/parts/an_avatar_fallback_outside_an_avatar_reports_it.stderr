@@ -1,0 +1,5 @@
+error[E0425]: cannot find function `avatar_fallback` in crate `shadcn`
+ --> tests/ui/parts/an_avatar_fallback_outside_an_avatar_reports_it.rs:2:38
+  |
+2 |     let _ = gui::div().child(shadcn::avatar_fallback("A"));
+  |                                      ^^^^^^^^^^^^^^^ not found in `shadcn`

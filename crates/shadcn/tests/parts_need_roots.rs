@@ -10,25 +10,24 @@
 
 use gui::prelude::*;
 use gui::{Element, Scenario, div};
-use primitives::avatar::ImageLoad;
 use primitives::context::{MissingRoot, take_missing_roots};
 use shadcn::{
-    MenuItem, MessageScrollerDirection, QuestionnaireItem, SidebarMenuButtonSize, avatar_fallback, avatar_image,
-    carousel_content, carousel_item, carousel_next, carousel_previous, collapsible_content, collapsible_trigger,
-    collapsible_trigger_as, combobox_input, combobox_item_indicator, combobox_items, combobox_list, combobox_trigger,
-    command_input, command_list, context_menu_checkbox_item, context_menu_content, context_menu_item,
-    context_menu_radio_item, context_menu_sub, context_menu_sub_content, context_menu_sub_trigger,
-    context_menu_trigger, dropdown_menu, dropdown_menu_checkbox_item, dropdown_menu_content, dropdown_menu_item,
-    dropdown_menu_radio_item, dropdown_menu_sub, dropdown_menu_sub_content, dropdown_menu_sub_trigger,
-    dropdown_menu_trigger, menubar_checkbox_item, menubar_content, menubar_item, menubar_radio_item, menubar_sub,
-    menubar_sub_content, menubar_sub_trigger, menubar_trigger, message_scroller_button, message_scroller_viewport,
-    navigation_menu, navigation_menu_content, navigation_menu_item, navigation_menu_trigger, questionnaire,
-    questionnaire_choice, questionnaire_error, questionnaire_error_with, questionnaire_input, questionnaire_item,
-    questionnaire_next, questionnaire_previous, questionnaire_progress, questionnaire_reset, questionnaire_skip,
-    questionnaire_submit, resizable_handle, resizable_panel, sidebar, sidebar_content, sidebar_group_action,
-    sidebar_group_label, sidebar_inset, sidebar_menu_action, sidebar_menu_badge, sidebar_menu_sub, sidebar_rail,
-    sidebar_trigger, tags_input_input, tags_input_item, tags_input_item_delete, toggle_group_item,
-    trace_collapsible_content, trace_collapsible_trigger,
+    MenuItem, MessageScrollerDirection, QuestionnaireItem, SidebarMenuButtonSize, carousel_content, carousel_item,
+    carousel_next, carousel_previous, collapsible_content, collapsible_trigger, collapsible_trigger_as, combobox_input,
+    combobox_item_indicator, combobox_items, combobox_list, combobox_trigger, command_input, command_list,
+    context_menu_checkbox_item, context_menu_content, context_menu_item, context_menu_radio_item, context_menu_sub,
+    context_menu_sub_content, context_menu_sub_trigger, context_menu_trigger, dropdown_menu,
+    dropdown_menu_checkbox_item, dropdown_menu_content, dropdown_menu_item, dropdown_menu_radio_item,
+    dropdown_menu_sub, dropdown_menu_sub_content, dropdown_menu_sub_trigger, dropdown_menu_trigger,
+    menubar_checkbox_item, menubar_content, menubar_item, menubar_radio_item, menubar_sub, menubar_sub_content,
+    menubar_sub_trigger, menubar_trigger, message_scroller_button, message_scroller_viewport, navigation_menu,
+    navigation_menu_content, navigation_menu_item, navigation_menu_trigger, questionnaire, questionnaire_choice,
+    questionnaire_error, questionnaire_error_with, questionnaire_input, questionnaire_item, questionnaire_next,
+    questionnaire_previous, questionnaire_progress, questionnaire_reset, questionnaire_skip, questionnaire_submit,
+    resizable_handle, resizable_panel, sidebar, sidebar_content, sidebar_group_action, sidebar_group_label,
+    sidebar_inset, sidebar_menu_action, sidebar_menu_badge, sidebar_menu_sub, sidebar_rail, sidebar_trigger,
+    tags_input_input, tags_input_item, tags_input_item_delete, toggle_group_item, trace_collapsible_content,
+    trace_collapsible_trigger,
 };
 
 /// What `make` reported when mounted: drained before, so only this mount's.
@@ -60,9 +59,6 @@ macro_rules! needs_root {
 }
 
 needs_root! {
-    an_avatar_image_outside_an_avatar_reports_it: [("avatar_image", "avatar")] => avatar_image(ImageLoad::Pending);
-    an_avatar_fallback_outside_an_avatar_reports_it: [("avatar_fallback", "avatar")] => avatar_fallback("A");
-
     a_carousel_content_outside_a_carousel_reports_it: [("carousel_content", "carousel")] => carousel_content();
     a_carousel_item_outside_a_carousel_reports_it: [("carousel_item", "carousel")] => carousel_item();
     a_carousel_previous_outside_a_carousel_reports_it: [("carousel_previous", "carousel")] => carousel_previous();

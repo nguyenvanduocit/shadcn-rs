@@ -3,30 +3,37 @@
 use gui::prelude::*;
 use gui::{Div, div};
 
-use crate::theme::theme;
+use crate::theme::{ColorRole, Tone, use_theme};
 
 /// One key; put its label (text, or an icon at `.size(12.0)` as shadcn's
 /// `[&_svg]:size-3`) in with `.child`.
 #[must_use]
 pub fn kbd() -> Div {
-    let t = theme();
+    let t = use_theme();
+    let design = crate::use_design();
+    let role = move || {
+        t.text(crate::design::TextRole {
+            size: design.kbd().text,
+            ..crate::design::TextRole::step(crate::theme::TextStep::Xs, 500)
+        })
+    };
     div()
         .named("kbd")
-        .background(t.muted)
-        .text_color(t.muted_foreground)
+        .background(t.bind_ink(Tone::role(ColorRole::Muted)))
+        .text_color(t.bind_ink(Tone::role(ColorRole::MutedForeground)))
         .pass_through()
         .display(Display::Flex)
         .inline(true)
-        .height(20.0)
-        .min_width(20.0)
+        .height(move || design.kbd().height)
+        .min_width(move || design.kbd().height)
         .align_items(Align::Center)
         .justify_content(Justify::Center)
         .gap(4.0)
-        .radius(6.0)
-        .padding_x(4.0)
-        .font_family(FontFamily::INTER)
-        .text_size(12.0)
-        .line_height(16.0)
+        .radius(move || t.corner(design.kbd().corner))
+        .padding_x(move || design.kbd().padding_x)
+        .font_family(move || role().family)
+        .text_size(move || role().size)
+        .line_height(move || role().line_height)
         .font_weight(500)
 }
 
@@ -46,8 +53,11 @@ pub fn kbd_group() -> Div {
 /// `/10` in dark).
 #[must_use]
 pub fn kbd_on_tooltip() -> Div {
-    let t = theme();
+    let t = use_theme();
     kbd()
-        .background(t.background.opacity(if t.dark { 0.1 } else { 0.2 }))
-        .text_color(t.background)
+        .background(move || {
+            t.color(ColorRole::Background)
+                .opacity(if t.colors().dark { 0.1 } else { 0.2 })
+        })
+        .text_color(t.bind_ink(Tone::role(ColorRole::Background)))
 }

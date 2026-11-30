@@ -1,26 +1,24 @@
 use gui::prelude::*;
 use gui::{Color, Icon, div, icon};
-use shadcn::{BadgeVariant, badge, theme};
+use shadcn::{BadgeVariant, badge, use_theme};
 
 use crate::{Render, demo, page};
 
 pub fn render() -> Render {
     Box::new(|| {
-        let t = theme();
+        let t = use_theme();
+        let blue = shadcn::Theme::default()
+            .accent(shadcn::theme::Accent::Blue)
+            .colors
+            .light
+            .painted();
         page(
             "Badge",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo(
+            gui::column(|lay| {
+                lay.hug(demo(
                     "BadgeDemo.vue",
-                    div()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .align_items(Align::Center)
-                        .gap(8.0)
-                        .child(
+                    gui::column(|lay| {
+                        lay.hug(
                             div()
                                 .display(Display::Flex)
                                 .width(pct(100.0))
@@ -30,8 +28,8 @@ pub fn render() -> Render {
                                 .child(badge(BadgeVariant::Secondary).child("Secondary"))
                                 .child(badge(BadgeVariant::Destructive).child("Destructive"))
                                 .child(badge(BadgeVariant::Outline).child("Outline")),
-                        )
-                        .child(
+                        );
+                        lay.hug(
                             div()
                                 .display(Display::Flex)
                                 .width(pct(100.0))
@@ -40,10 +38,12 @@ pub fn render() -> Render {
                                 // bg-blue-500 text-white dark:bg-blue-600.
                                 .child(
                                     badge(BadgeVariant::Secondary)
-                                        .background(if t.dark {
-                                            Color::oklch(0.546, 0.245, 262.881)
-                                        } else {
-                                            Color::oklch(0.623, 0.214, 259.815)
+                                        .background(move || {
+                                            if t.scheme() == shadcn::Scheme::Dark {
+                                                blue.get(shadcn::theme::ColorRole::Chart3)
+                                            } else {
+                                                blue.get(shadcn::theme::ColorRole::Chart2)
+                                            }
                                         })
                                         .text_color(Color::WHITE)
                                         .child(icon(Icon::BadgeCheck).size(12.0))
@@ -65,16 +65,22 @@ pub fn render() -> Render {
                                             .child(n)
                                     }),
                                 ),
-                        ),
-                ))
-                .children(
-                    [
-                        ("BadgeSecondary.vue", "Secondary", BadgeVariant::Secondary),
-                        ("BadgeDestructive.vue", "Destructive", BadgeVariant::Destructive),
-                        ("BadgeOutline.vue", "Outline", BadgeVariant::Outline),
-                    ]
-                    .map(|(file, label, v)| demo(file, badge(v).child(label))),
-                ),
+                        );
+                    })
+                    .align_items(Align::Center)
+                    .gap(8.0),
+                ));
+                for child in [
+                    ("BadgeSecondary.vue", "Secondary", BadgeVariant::Secondary),
+                    ("BadgeDestructive.vue", "Destructive", BadgeVariant::Destructive),
+                    ("BadgeOutline.vue", "Outline", BadgeVariant::Outline),
+                ]
+                .map(|(file, label, v)| demo(file, badge(v).child(label)))
+                {
+                    lay.hug(child);
+                }
+            })
+            .gap(32.0),
         )
     })
 }

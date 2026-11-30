@@ -1,0 +1,5 @@
+error[E0425]: cannot find function `avatar_image` in crate `shadcn`
+ --> tests/ui/parts/an_avatar_image_outside_an_avatar_reports_it.rs:4:38
+  |
+4 |     let _ = gui::div().child(shadcn::avatar_image(ImageLoad::Pending));
+  |                                      ^^^^^^^^^^^^ not found in `shadcn`

@@ -1,0 +1,23 @@
+error[E0061]: this method takes 2 arguments but 3 arguments were supplied
+  --> tests/ui/parts/empty_link_in_sibling.rs:7:21
+   |
+ 7 |               content.description_with_link("Help", "Contact", |link| {
+   |  _____________________^^^^^^^^^^^^^^^^^^^^^____________________-
+ 8 | |                 escaped = Some(link);
+ 9 | |                 span("replacement")
+10 | |             })
+   | |_____________- unexpected argument #3 of type `{closure@$DIR/tests/ui/parts/empty_link_in_sibling.rs:7:62: 7:68}`
+   |
+note: method defined here
+  --> src/empty.rs
+   |
+   |     pub fn description_with_link(self, description: impl Into<String>, link: impl Into<Span>) -> Self {
+   |            ^^^^^^^^^^^^^^^^^^^^^
+help: remove the extra argument
+   |
+ 7 -             content.description_with_link("Help", "Contact", |link| {
+ 8 -                 escaped = Some(link);
+ 9 -                 span("replacement")
+10 -             })
+ 7 +             content.description_with_link("Help", "Contact")
+   |

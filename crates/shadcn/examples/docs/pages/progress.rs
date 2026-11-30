@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gui::prelude::*;
-use gui::{ScenarioError, Signal, div, text};
+use gui::{ScenarioError, Signal, text};
 use shadcn::progress;
 
 use crate::{MOTION_MS, Render, Shot, demo, motion_frames, page, section};
@@ -14,30 +14,27 @@ pub fn render() -> Render {
     Box::new(move || {
         page(
             "Progress",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo(
-                    "ProgressDemo.vue",
-                    progress(value.get()).width(Length::Fraction(0.6)),
-                ))
-                .child(section(
+            gui::column(|lay| {
+                lay.hug(demo("ProgressDemo.vue", progress(value).width(Length::Fraction(0.6))));
+                lay.hug(section(
                     "Values",
-                    div()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .gap(16.0)
-                        .width(480.0)
-                        .children([0.0, 25.0, 66.0, 100.0].map(|v| {
-                            div()
-                                .display(Display::Flex)
-                                .align_items(Align::Center)
-                                .gap(16.0)
-                                .child(text(format!("{v}%")).text_size(14.0).line_height(20.0).width(48.0))
-                                .child(progress(v))
-                        })),
-                )),
+                    gui::column(|lay| {
+                        for child in [0.0, 25.0, 66.0, 100.0].map(|v| {
+                            gui::row(|lay| {
+                                lay.hug(text(format!("{v}%")).text_size(14.0).line_height(20.0).width(48.0));
+                                lay.hug(progress(v));
+                            })
+                            .align_items(Align::Center)
+                            .gap(16.0)
+                        }) {
+                            lay.hug(child);
+                        }
+                    })
+                    .gap(16.0)
+                    .width(480.0),
+                ));
+            })
+            .gap(32.0),
         )
     })
 }

@@ -2,9 +2,9 @@ use gui::prelude::*;
 use gui::{Div, Icon, ScenarioError, Signal, div, icon, text};
 use shadcn::{
     BubbleAlign, BubbleProps, BubbleReactionsSide, BubbleVariant, Button, ButtonSize, ButtonVariant, MarkerVariant,
-    MessageProps, avatar, avatar_fallback, bubble, bubble_content, bubble_group, bubble_reactions, button, marker,
-    message, message_avatar, message_content, message_footer, message_group, message_header, theme, tooltip,
-    tooltip_content, tooltip_trigger,
+    MessageProps, avatar, bubble, bubble_content, bubble_group, bubble_reactions, button, marker, message,
+    message_avatar, message_content, message_footer, message_group, message_header, theme, tooltip, tooltip_content,
+    tooltip_trigger,
 };
 
 use super::markdown::markdown;
@@ -34,7 +34,7 @@ fn said(p: MessageProps, variant: BubbleVariant, words: &str) -> Div {
 /// The demos' avatars have no picture here (`/avatars/*.png` are the docs
 /// site's), so their initials show, as reka shows them until a picture loads.
 fn face(p: MessageProps, initials: &str) -> Div {
-    message_avatar(p).child(avatar().child(avatar_fallback(initials)))
+    message_avatar(p).child(avatar(|a| a.fallback(initials)))
 }
 
 fn turn(align: BubbleAlign, footer: bool, initials: &str, body: impl IntoElement) -> Div {
@@ -271,14 +271,12 @@ pub fn render() -> Render {
                                 .child(bubble_reactions(BubbleReactionsSide::Bottom, End).child("👍")),
                         ),
                 ))
-                .child(marker(
-                    MarkerVariant::Default,
-                    gui::Element::Empty,
-                    div()
+                .child(marker(MarkerVariant::Default, gui::Element::Empty, |content| {
+                    content
                         .display(Display::Flex)
                         .child(text("Oliver").font_weight(500))
-                        .child(text("\u{a0}is typing...")),
-                )),
+                        .child(text("\u{a0}is typing..."))
+                })),
         );
         let avatars = demo(
             "MessageAvatarDemo.vue",

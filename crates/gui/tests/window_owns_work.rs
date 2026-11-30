@@ -222,7 +222,7 @@ fn the_live_loop_resizes_in_a_turn_and_setup_runs_in_its_window() {
             move || {
                 let l = Arc::clone(&l);
                 div()
-                    .child(gui::component((), move |_| {
+                    .child(gui::component::once::component(move || {
                         let l = Arc::clone(&l);
                         let _owned_by_the_instance = Effect::new(move || {
                             let Some(s) = env::window_size() else { return };
@@ -237,7 +237,7 @@ fn the_live_loop_resizes_in_a_turn_and_setup_runs_in_its_window() {
                             let at = if r.is_err() { "OUTSIDE a turn" } else { "inside a turn" };
                             l.lock().expect("log").push(format!("component effect: {s:?} {at}"));
                         });
-                        || div().size(10.).into_element()
+                        div().size(10.).into_element()
                     }))
                     .into_element()
             }
@@ -308,10 +308,9 @@ fn closing_a_window_runs_its_unmount_hooks_in_that_window() {
         move || {
             let out = Rc::clone(&out);
             div()
-                .child(gui::component((), move |_| {
-                    let out = Rc::clone(&out);
+                .child(gui::component::once::component(move || {
                     gui::on_unmounted(move || out.set(Some(env::window_visible())));
-                    move || div().size(10.).into_element()
+                    div().size(10.).into_element()
                 }))
                 .into_element()
         },
@@ -440,7 +439,7 @@ fn a_fault_held_in_one_window_leaves_anothers_cold_check_on() {
     let probe = Rc::clone(&sampled);
     let mut b = Scenario::measuring(
         move || {
-            if gui::component::is_cold_render() {
+            if gui::engine::forking() {
                 probe.set(true);
             }
             div().into_element()
@@ -603,14 +602,14 @@ fn a_held_render_with_no_dependencies_leaves_the_check_on() {
                     let first = Rc::clone(&first);
                     move || {
                         // Panics once, having read nothing.
-                        assert!(!first.replace(false) || gui::component::is_cold_render(), "held");
+                        assert!(!first.replace(false) || gui::engine::forking(), "held");
                         gui::text("held").into_element()
                     }
                 }))
                 .child(gui::component((), move |_| {
                     let probe = Rc::clone(&probe);
                     move || {
-                        if gui::component::is_cold_render() {
+                        if gui::engine::forking() {
                             probe.set(probe.get() + 1);
                         }
                         gui::text(format!("n {}", n.get())).into_element()

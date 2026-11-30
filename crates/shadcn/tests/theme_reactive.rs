@@ -5,8 +5,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gui::component::once;
 use gui::prelude::*;
-use gui::{ComponentElement, Effect, Scenario, Signal, component, div, text};
+use gui::{ComponentElement, Effect, Scenario, Signal, div, text};
 use shadcn::design::{AccordionFrame, Corner, use_design, with_design};
 use shadcn::design::{DesignHandle, TextRole, VEGA};
 use shadcn::theme::{
@@ -113,22 +114,20 @@ fn each_group_reruns_only_what_read_it() {
 }
 
 /// A swatch reading the theme and style through bindings only, as S8's components do.
-fn swatch(i: usize) -> ComponentElement {
-    component(i, |_| {
+fn swatch(_: usize) -> ComponentElement {
+    once::component(|| {
         let (t, d) = (use_theme(), use_design());
-        move || {
-            div()
-                .named("swatch")
-                .width(move || d.size().default)
-                .height(24.0)
-                .border(1.0)
-                .background(move || t.ink(Tone::role(ColorRole::Card)))
-                .border_color(move || t.ink(Tone::role(ColorRole::Border)))
-                .radius(move || t.corner(d.corners().popup))
-                .shadow(move || t.shadow(d.elevation().popup.shadow))
-                .child(text("swatch").text_color(move || t.ink(Tone::role(ColorRole::CardForeground))))
-                .into_element()
-        }
+        div()
+            .named("swatch")
+            .width(move || d.size().default)
+            .height(24.0)
+            .border(1.0)
+            .background(move || t.ink(Tone::role(ColorRole::Card)))
+            .border_color(move || t.ink(Tone::role(ColorRole::Border)))
+            .radius(move || t.corner(d.corners().popup))
+            .shadow(move || t.shadow(d.elevation().popup.shadow))
+            .child(text("swatch").text_color(move || t.ink(Tone::role(ColorRole::CardForeground))))
+            .into_element()
     })
 }
 
@@ -141,9 +140,9 @@ fn app<B: IntoElement>(body: impl Fn() -> B + Clone + 'static) -> (impl Fn() -> 
     let render = move || {
         let (keep, body) = (Rc::clone(&keep), body.clone());
         div()
-            .child(component((), move |_| {
+            .child(once::component(move || {
                 keep.set(Some(install(Theme::default(), VEGA)));
-                move || body().into_element()
+                body().into_element()
             }))
             .into_element()
     };
@@ -223,16 +222,14 @@ fn a_subtree_override_follows_an_app_wide_switch() {
     let keep = Rc::clone(&inner);
     let probe = move || {
         let keep = Rc::clone(&keep);
-        component((), move |_| {
+        once::component(move || {
             let (t, d) = (use_theme(), use_design());
             keep.set(Some((t, d)));
-            move || {
-                div()
-                    .named("inner")
-                    .size(10.0)
-                    .background(move || t.ink(Tone::role(ColorRole::Background)))
-                    .into_element()
-            }
+            div()
+                .named("inner")
+                .size(10.0)
+                .background(move || t.ink(Tone::role(ColorRole::Background)))
+                .into_element()
         })
     };
     let (render, installed) = app(move || with_theme(|t| t.radius = 0.0, with_design(|d| d.focus.ring = 1.0, probe())));
@@ -270,9 +267,9 @@ fn an_inverted_menu_stays_dark_in_both_schemes() {
         let keep = Rc::clone(&keep);
         with_theme(
             |t| t.scheme = Scheme::Dark,
-            component((), move |_| {
+            once::component(move || {
                 keep.set(Some(use_theme()));
-                || div().size(4.0).into_element()
+                div().size(4.0).into_element()
             }),
         )
     });
@@ -295,26 +292,22 @@ fn a_subtree_override_follows_a_new_edit_from_its_parent() {
     let (keep, keep_flag) = (Rc::clone(&inner), Rc::clone(&flag));
     let (render, _installed) = app(move || {
         let (keep, keep_flag) = (Rc::clone(&keep), Rc::clone(&keep_flag));
-        // The parent reads its own state in render and passes new edits each time.
-        component((), move |_| {
+        // Each override reads the parent signal through its edit.
+        once::component(move || {
             let dark = Signal::new(false);
             keep_flag.set(Some(dark));
-            let keep = Rc::clone(&keep);
-            move || {
-                let on = dark.get();
-                let keep = Rc::clone(&keep);
-                with_theme(
-                    move |t| t.scheme = if on { Scheme::Dark } else { Scheme::Light },
-                    with_design(
-                        move |d| d.focus.ring = if on { 2.0 } else { 1.0 },
-                        component((), move |_| {
-                            keep.set(Some((use_theme(), use_design())));
-                            || div().size(4.0).into_element()
-                        }),
-                    ),
-                )
-                .into_element()
-            }
+
+            with_theme(
+                move |t| t.scheme = if dark.get() { Scheme::Dark } else { Scheme::Light },
+                with_design(
+                    move |d| d.focus.ring = if dark.get() { 2.0 } else { 1.0 },
+                    once::component(move || {
+                        keep.set(Some((use_theme(), use_design())));
+                        div().size(4.0).into_element()
+                    }),
+                ),
+            )
+            .into_element()
         })
     });
     let mut s = Scenario::measuring(render, 100, 100, 1.0).expect("a scenario");

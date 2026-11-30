@@ -773,12 +773,7 @@ fn aspect_ratio_follows_its_width_and_content_never_sizes_it() {
     let s = scenario(move || {
         div()
             .width(320.0)
-            .child(frame(
-                16.0 / 9.0,
-                div()
-                    .named("ratio")
-                    .child(div().named("tall").width(10.0).height(900.0)),
-            ))
+            .child(frame(16.0 / 9.0, div().named("tall").width(10.0).height(900.0)).named("ratio"))
             .into_element()
     });
     let b = bounds(&s, "ratio").expect("laid out");
@@ -2814,7 +2809,7 @@ fn aspect_ratio_a11y() {
     let mut s = scenario(move || {
         div()
             .width(320.0)
-            .child(frame(4.0 / 3.0, div().named("ratio").child(label("photo", "Photo"))))
+            .child(frame(4.0 / 3.0, label("photo", "Photo")).named("ratio"))
             .into_element()
     });
     insta::assert_snapshot!("aspect_ratio_a11y", a11y(&mut s));

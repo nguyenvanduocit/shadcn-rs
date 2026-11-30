@@ -261,7 +261,7 @@ fn a_handle_a_render_makes_starts_as_its_node_is() {
             let _ = tick.get();
             let i = Interaction::new();
             // The cold check's render of every instance is not one of its own.
-            if !gui::component::is_cold_render() {
+            if !gui::engine::forking() {
                 keep.set(Some(i));
             }
             div()
@@ -313,13 +313,13 @@ fn a_node_runs_each_binding_on_its_own_flags() {
                         .on_click(|_| {})
                         // The cold check's layout runs every binding: not runs of their own.
                         .background(move || {
-                            if !gui::component::is_cold_render() {
+                            if !gui::engine::forking() {
                                 h.set(h.get().saturating_add(1));
                             }
                             if i.hovered() { LIT } else { REST }
                         })
                         .ring(move || {
-                            if !gui::component::is_cold_render() {
+                            if !gui::engine::forking() {
                                 f.set(f.get().saturating_add(1));
                             }
                             i.focus_visible().then_some(Ring::new(3.0, LIT))
@@ -364,7 +364,7 @@ fn a_render_makes_no_signal_for_its_handles() {
                     div()
                         .with_interaction(|d, i| {
                             // The cold check's render of every instance is not one of its own.
-                            if r == 0 && !gui::component::is_cold_render() {
+                            if r == 0 && !gui::engine::forking() {
                                 keep.set(Some(i));
                             }
                             d.background(move || if i.hovered() { LIT } else { REST })

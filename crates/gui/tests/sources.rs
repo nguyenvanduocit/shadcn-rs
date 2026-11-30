@@ -5,12 +5,13 @@
 //! write runs exactly the mounts that read what it wrote.
 
 use gui::app::Scenario;
+use gui::component::{dynamic_view, show};
 use gui::interact::Flag;
 use gui::layout::{Frame, LayoutTree, UiState};
 use gui::prelude::*;
 use gui::reactive::{Signal, graph};
 use gui::value::Group;
-use gui::{Color, Div, Element, Interaction, component, div, text};
+use gui::{Color, Div, Element, Interaction, div, text};
 
 const REST: Color = Color::WHITE;
 const LIT: Color = Color::BLACK;
@@ -490,17 +491,17 @@ fn a_source_follows_its_handle_to_a_replacement_node() {
     let ui = move || {
         div()
             .child(div().named("reader").size(20.0).background(h.hover(REST, LIT)))
-            .child(component((), move |_| {
-                move || {
-                    // Another place: another node, the same handle.
+            .child(dynamic_view(
+                move || second.get(),
+                move |second| {
                     let target = div().interaction(h).size(40.0).child(text("target"));
-                    if second.get() {
-                        div().child(div().child(target)).into_element()
+                    if *second {
+                        div().child(div().child(target))
                     } else {
-                        div().child(target).into_element()
+                        div().child(target)
                     }
-                }
-            }))
+                },
+            ))
             .into_element()
     };
     let mut s = Scenario::measuring(ui, 200, 200, 1.0).expect("a scenario");
@@ -542,15 +543,10 @@ fn binding_one_of_many_unbound_handles_runs_its_readers_alone() {
                         .size(4.0)
                         .background(h.hover(REST, LIT))
                 }))
-                .child(component((), move |_| {
-                    move || {
-                        if shown.get() {
-                            div().interaction(first).size(40.0).child(text("target")).into_element()
-                        } else {
-                            div().into_element()
-                        }
-                    }
-                }))
+                .child(show(
+                    move || shown.get(),
+                    move || div().interaction(first).size(40.0).child(text("target")),
+                ))
                 .into_element()
         }
     };
@@ -575,15 +571,13 @@ fn a_source_follows_a_node_rebuilt_by_a_show_toggle() {
     let ui = move || {
         div()
             .child(div().named("reader").size(20.0).background(h.hover(REST, LIT)))
-            .child(component((), move |_| {
-                move || {
-                    if shown.get() {
-                        div().interaction(h).size(40.0).child(text("target")).into_element()
-                    } else {
-                        div().size(40.0).into_element()
-                    }
-                }
-            }))
+            .child(
+                show(
+                    move || shown.get(),
+                    move || div().interaction(h).size(40.0).child(text("target")),
+                )
+                .or_else(|| div().size(40.0)),
+            )
             .into_element()
     };
     let mut s = Scenario::measuring(ui, 200, 200, 1.0).expect("a scenario");
@@ -614,16 +608,14 @@ fn a_source_rebound_to_another_flag_follows_that_flag() {
     let ring = Signal::new(false);
     let ui = move || {
         div()
-            .child(component((), move |_| {
-                move || {
-                    let bg = if ring.get() {
-                        h.when(Flag::FocusVisible, REST, LIT)
-                    } else {
-                        h.hover(REST, LIT)
-                    };
-                    div().named("reader").size(20.0).background(bg).into_element()
-                }
-            }))
+            .child({
+                let bg = if ring.get() {
+                    h.when(Flag::FocusVisible, REST, LIT)
+                } else {
+                    h.hover(REST, LIT)
+                };
+                div().named("reader").size(20.0).background(bg)
+            })
             .child(div().interaction(h).focusable().size(40.0).child(text("target")))
             .into_element()
     };

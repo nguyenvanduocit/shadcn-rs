@@ -2,17 +2,17 @@
 //! picture, a title, a description and what to do about it.
 
 use gui::prelude::*;
-use gui::{Div, Icon, Span, Text, div, icon, span, text};
+use gui::{Div, Icon, Span, Text, div, icon, text};
 
 use crate::design::use_design;
-use crate::theme::{theme, use_theme};
+use crate::theme::{ColorRole, Tone, use_theme};
 
 /// The centred column. `md:p-12` applies: a native window is a desktop
 /// viewport, past Tailwind's `md` breakpoint. Add `.border(1.0)` for the outline
 /// look (`border border-dashed`).
 #[must_use]
-pub fn empty() -> Div {
-    let t = theme();
+fn empty_node() -> Div {
+    let t = use_theme();
     let d = use_design();
     // `flex w-full min-w-0 flex-1`; `cn-empty`'s `gap-4` is every style's.
     div()
@@ -25,23 +25,23 @@ pub fn empty() -> Div {
         .align_items(Align::Center)
         .justify_content(Justify::Center)
         .gap(16.0)
-        .radius(use_theme().corner(d.empty().corner))
-        .border_color(t.border)
-        .padding(d.density().empty)
+        .radius(move || t.corner(d.empty().corner))
+        .border_color(t.bind_ink(Tone::role(ColorRole::Border)))
+        .padding(move || d.density().empty)
         .text_wrap(WrapStyle::Balance)
         .text_align(TextAlign::Center)
 }
 
 #[must_use]
-pub fn empty_header() -> Div {
-    div()
-        .named("empty-header")
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
-        .max_width(384.0)
-        .align_items(Align::Center)
-        .gap(8.0)
-        .text_align(TextAlign::Center)
+fn empty_header(parts: impl for<'s> FnOnce(EmptyHeader<'s>) -> EmptyHeader<'s>) -> Div {
+    gui::column(|lay| {
+        let _ = parts(EmptyHeader { lay });
+    })
+    .named("empty-header")
+    .max_width(384.0)
+    .align_items(Align::Center)
+    .gap(8.0)
+    .text_align(TextAlign::Center)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -56,8 +56,9 @@ pub enum EmptyMediaVariant {
 /// The picture above the title. For a lucide icon on the tile use
 /// [`empty_media_icon`], which sizes it as shadcn does.
 #[must_use]
-pub fn empty_media(variant: EmptyMediaVariant) -> Div {
-    let t = theme();
+fn empty_media(variant: EmptyMediaVariant) -> Div {
+    let t = use_theme();
+    let design = crate::use_design();
     let d = div()
         .named("empty-media")
         .margin_bottom(8.0)
@@ -67,19 +68,24 @@ pub fn empty_media(variant: EmptyMediaVariant) -> Div {
         .justify_content(Justify::Center);
     match variant {
         EmptyMediaVariant::Default => d,
-        EmptyMediaVariant::Icon => d.background(t.muted).text_color(t.foreground).size(40.0).radius(10.0),
+        EmptyMediaVariant::Icon => d
+            .background(t.bind_ink(Tone::role(ColorRole::Muted)))
+            .text_color(t.bind_ink(Tone::role(ColorRole::Foreground)))
+            .size(move || design.empty().media)
+            .radius(move || t.corner(design.empty().corner)),
     }
 }
 
 /// `icon_name` on the media tile, at `size-6`
 /// (`[&_svg:not([class*='size-'])]:size-6`).
 #[must_use]
-pub fn empty_media_icon(icon_name: Icon) -> Div {
-    empty_media(EmptyMediaVariant::Icon).child(icon(icon_name).size(24.0))
+fn empty_media_icon(icon_name: Icon) -> Div {
+    let design = crate::use_design();
+    empty_media(EmptyMediaVariant::Icon).child(icon(icon_name).size(move || design.empty().glyph))
 }
 
 #[must_use]
-pub fn empty_title(title: impl Into<String>) -> Text {
+fn empty_title(title: impl Into<String>) -> Text {
     text(title)
         .named("empty-title")
         .text_size(18.0)
@@ -89,26 +95,19 @@ pub fn empty_title(title: impl Into<String>) -> Text {
 }
 
 #[must_use]
-pub fn empty_description(description: impl Into<String>) -> Text {
-    let t = theme();
+fn empty_description(description: impl Into<String>) -> Text {
+    let t = use_theme();
     text(description)
         .named("empty-description")
-        .text_color(t.muted_foreground)
+        .text_color(t.bind_ink(Tone::role(ColorRole::MutedForeground)))
         .text_size(14.0)
         .line_height(20.0)
         .line_height(LineHeight::Relative(1.625))
 }
 
-/// A link inside an [`empty_description`], appended with `.span`
-/// (`[&>a]:underline [&>a]:underline-offset-4`); give it its `.on_click`.
-#[must_use]
-pub fn empty_link(label: impl Into<String>) -> Span {
-    span(label).underline(true).underline_offset(4.0)
-}
-
 /// What to do about it: the actions under the header.
 #[must_use]
-pub fn empty_content() -> Div {
+fn empty_content() -> Div {
     div()
         .named("empty-content")
         .display(Display::Flex)
@@ -121,4 +120,72 @@ pub fn empty_content() -> Div {
         .text_wrap(WrapStyle::Balance)
         .text_size(14.0)
         .line_height(20.0)
+}
+
+use crate::base_parts::{Content, Parts, build};
+
+/// The scope for the empty builder.
+pub struct EmptyScope;
+
+/// The scope for the empty header builder.
+pub struct EmptyHeader<'s> {
+    lay: &'s mut gui::Lay<gui::layout::lay::kind::Column>,
+}
+
+/// The scope for the empty content builder.
+pub struct EmptyContentScope;
+
+#[must_use]
+/// Builds the component from its parent-scoped parts.
+///
+/// ```compile_fail
+/// shadcn::empty(|empty| empty.content(|content| content.title("Wrong parent")));
+/// ```
+pub fn empty(parts: impl for<'s> FnOnce(Parts<'s, EmptyScope>) -> Parts<'s, EmptyScope>) -> Div {
+    build(empty_node(), EmptyScope, parts)
+}
+
+impl Parts<'_, EmptyScope> {
+    pub fn header(self, parts: impl for<'s> FnOnce(EmptyHeader<'s>) -> EmptyHeader<'s>) -> Self {
+        self.child(empty_header(parts))
+    }
+    pub fn content(
+        self,
+        parts: impl for<'s> FnOnce(Parts<'s, EmptyContentScope>) -> Parts<'s, EmptyContentScope>,
+    ) -> Self {
+        let node = empty_content();
+        self.child(build(node, EmptyContentScope, parts))
+    }
+}
+
+impl EmptyHeader<'_> {
+    pub fn child(self, child: impl IntoElement) -> Self {
+        self.lay.hug(child);
+        self
+    }
+
+    pub fn media(
+        self,
+        variant: EmptyMediaVariant,
+        parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>,
+    ) -> Self {
+        let node = empty_media(variant);
+        self.child(build(node, Content, parts))
+    }
+    pub fn media_icon(self, value: Icon) -> Self {
+        self.child(empty_media_icon(value))
+    }
+    pub fn title(self, value: impl Into<String>) -> Self {
+        self.child(empty_title(value))
+    }
+    pub fn description(self, value: impl Into<String>) -> Self {
+        self.child(empty_description(value))
+    }
+}
+
+impl Parts<'_, EmptyContentScope> {
+    /// Append a link to the description. Supply a span to configure its click handler.
+    pub fn description_with_link(self, description: impl Into<String>, link: impl Into<Span>) -> Self {
+        self.child(empty_description(description).span(link.into().underline(true).underline_offset(4.0)))
+    }
 }

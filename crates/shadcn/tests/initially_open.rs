@@ -641,7 +641,7 @@ fn switch_checkbox_and_toggle_on_from_the_start() {
 #[test]
 fn a_toaster_a_cold_frame_alone_set_up_takes_no_toast() {
     let mut s = mounted(|| {
-        let ghost = gui::component::is_cold_render().then(shadcn::toaster);
+        let ghost = gui::engine::forking().then(shadcn::toaster);
         div()
             .width(800.0)
             .height(600.0)

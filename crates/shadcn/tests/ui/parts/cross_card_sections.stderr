@@ -1,0 +1,24 @@
+error: lifetime may not live long enough
+  --> tests/ui/parts/cross_card_sections.rs:11:21
+   |
+ 6 |             let mut filled = outer.fill(div(), |parts| parts.content(|body| body.child("outer")));
+   |                 ---------- lifetime `'2` appears in the type of `filled`
+ 7 |             let _ = shadcn::card(|card| {
+ 8 |                 card.section(|inner| {
+   |                               ----- has type `CardSection<'1>`
+...
+11 |                     other
+   |                     ^^^^^ returning this value requires that `'1` must outlive `'2`
+   |
+   = note: requirement occurs because of the type `ScopedPart<'_, CardScope>`, which makes the generic argument `'_` invariant
+   = note: the struct `ScopedPart<'s, Parent>` is invariant over the parameter `'s`
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error: lifetime may not live long enough
+  --> tests/ui/parts/cross_card_sections.rs:11:21
+   |
+ 5 |         card.section(|outer| {
+   |                       ----- has type `CardSection<'1>`
+...
+11 |                     other
+   |                     ^^^^^ returning this value requires that `'1` must outlive `'static`

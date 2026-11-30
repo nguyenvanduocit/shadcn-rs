@@ -971,10 +971,9 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
     /// run.
     #[must_use]
     pub fn trigger_bound(self, d: Div) -> Div {
-        let content = self.linked.content;
         let actionable = move || gui::untracked(|| self.availability.get()).actionable();
-        d.node_ref(self.linked.trigger)
-            .controls(move || if self.open.get() { vec![content] } else { Vec::new() })
+        self.linked
+            .trigger(d, move || self.open.get())
             .disabled(move || self.availability.get() == Availability::Disabled)
             .unavailable(move || self.availability.get() == Availability::Unavailable)
             .role(gui::Role::ComboBox)
@@ -1154,12 +1153,7 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
                     .with(|mut items| items.find(|(v, _)| *v == a).map(|(_, part)| *part))
             });
             match part {
-                Some(part) => gui::Positioning::Over {
-                    part,
-                    anchor_part: self.value_part,
-                    direction: self.direction(),
-                    min_height: self.aligned_min_height(),
-                },
+                Some(part) => crate::popper::over(part, self.value_part, self.direction(), self.aligned_min_height()),
                 None => popper,
             }
         }

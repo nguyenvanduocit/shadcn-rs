@@ -1,6 +1,6 @@
 use gui::prelude::*;
-use gui::{Div, Element, Icon, ScenarioError, Signal, div, icon, text};
-use shadcn::{MarkerVariant, marker, marker_button, marker_content, marker_icon, marker_link, spinner};
+use gui::{Div, Element, Icon, ScenarioError, Signal, div, icon};
+use shadcn::{MarkerVariant, marker, marker_button, marker_link, spinner};
 
 use crate::{Render, Shot, demo, page};
 
@@ -18,16 +18,12 @@ fn column(gap: f32) -> Div {
 }
 
 fn note(variant: MarkerVariant, which: Option<Icon>, words: &str) -> Div {
-    let glyph = which.map_or(Element::Empty, |i| marker_icon(icon(i)).into_element());
-    marker(variant, glyph, marker_content(variant).child(words.to_owned()))
+    let glyph = which.map_or(Element::Empty, |i| icon(i).into_element());
+    marker(variant, glyph, |content| content.child(words.to_owned()))
 }
 
 fn busy(variant: MarkerVariant, words: &str) -> Div {
-    marker(
-        variant,
-        marker_icon(spinner()),
-        marker_content(variant).child(words.to_owned()),
-    )
+    marker(variant, spinner(), |content| content.child(words.to_owned()))
 }
 
 pub fn render() -> Render {
@@ -36,15 +32,13 @@ pub fn render() -> Render {
         let r = reverted;
         page(
             "Marker",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .child(
-                    text(format!("Reverted {} times", reverted.get()))
+            gui::column(|lay| {
+                lay.hug(
+                    gui::text_bound(move || format!("Reverted {} times", reverted.get()))
                         .text_size(14.0)
                         .line_height(20.0),
-                )
-                .child(demo(
+                );
+                lay.hug(demo(
                     "MarkerLinkButtonDemo.vue",
                     column(32.0)
                         .child(marker_link(note(
@@ -56,61 +50,60 @@ pub fn render() -> Render {
                             marker_button(note(V::Default, Some(Icon::RotateCcw), "Revert this change"))
                                 .on_click(move |_| r.update(|n| *n = n.saturating_add(1))),
                         ),
-                ))
-                .child(demo(
+                ));
+                lay.hug(demo(
                     "MarkerDemo.vue",
                     column(32.0)
                         .child(note(V::Default, Some(Icon::GitBranch), "Switched to a new branch"))
                         .child(busy(V::Default, "Thinking..."))
                         .child(note(V::Separator, None, "Conversation compacted"))
                         .child(note(V::Default, Some(Icon::Search), "Explored 4 files")),
-                ))
-                .child(demo(
+                ));
+                lay.hug(demo(
                     "MarkerVariantsDemo.vue",
                     column(32.0)
                         .child(note(V::Default, None, "A default marker for inline notes."))
                         .child(note(V::Separator, None, "A separator marker"))
                         .child(note(V::Border, None, "A border marker for row boundaries.")),
-                ))
-                .child(demo(
+                ));
+                lay.hug(demo(
                     "MarkerStatusDemo.vue",
                     column(32.0)
                         .child(busy(V::Default, "Compacting conversation"))
                         .child(busy(V::Separator, "Running tests")),
-                ))
-                .child(demo(
+                ));
+                lay.hug(demo(
                     "MarkerSeparatorDemo.vue",
                     column(32.0)
                         .child(note(V::Separator, None, "Today"))
                         .child(note(V::Separator, None, "Worked for 42s"))
                         .child(note(V::Separator, None, "Conversation compacted")),
-                ))
-                .child(demo(
+                ));
+                lay.hug(demo(
                     "MarkerBorderDemo.vue",
                     column(12.0)
                         .child(note(V::Border, Some(Icon::GitBranch), "Switched to release-candidate"))
                         .child(note(V::Border, Some(Icon::Search), "Reviewed 8 related files"))
                         .child(note(V::Border, Some(Icon::FileText), "Opened implementation notes")),
-                ))
-                .child(demo(
+                ));
+                lay.hug(demo(
                     "MarkerIconDemo.vue",
                     column(48.0)
                         .child(note(V::Default, Some(Icon::GitBranch), "Switched to a new branch"))
                         .child(note(V::Separator, Some(Icon::Search), "Explored 4 files"))
-                        .child(
-                            note(V::Default, Some(Icon::BookOpenCheck), "Syncing completed")
-                                .display(Display::Flex)
-                                .flex_direction(FlexDirection::Column),
-                        ),
-                ))
-                .child(demo(
+                        .child(shadcn::marker_column(icon(Icon::BookOpenCheck), |content| {
+                            content.child("Syncing completed")
+                        })),
+                ));
+                lay.hug(demo(
                     "MarkerShimmerDemo.vue",
                     column(32.0).child(note(V::Default, None, "Thinking...")).child(note(
                         V::Separator,
                         None,
                         "Reading 4 files",
                     )),
-                )),
+                ));
+            }),
         )
     })
 }

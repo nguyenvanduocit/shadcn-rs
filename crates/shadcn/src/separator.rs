@@ -5,7 +5,7 @@ use gui::prelude::*;
 use gui::{Axis, Div, div};
 use primitives::separator::Separator;
 
-use crate::theme::theme;
+use crate::theme::{ColorRole, Tone, use_theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Orientation {
@@ -27,9 +27,9 @@ impl Orientation {
 
 #[must_use]
 pub fn separator(orientation: Orientation) -> Div {
-    let t = theme();
+    let t = use_theme();
     let d = Separator::new(orientation.axis(), true).apply(div().named("separator"));
-    let d = d.background(t.border).flex_shrink(0.0);
+    let d = d.background(t.bind_ink(Tone::role(ColorRole::Border))).flex_shrink(0.0);
     match orientation {
         Orientation::Horizontal => d.height(1.0).width(pct(100.0)),
         Orientation::Vertical => d.height(pct(100.0)).width(1.0),

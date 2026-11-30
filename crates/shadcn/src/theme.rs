@@ -18,7 +18,7 @@ mod scale;
 mod spec;
 
 use crate::icons::IconSet;
-pub use handle::{Colors, TextStyle, ThemeHandle, install, use_theme, with_theme};
+pub use handle::{Colors, ScopeBody, TextStyle, ThemeHandle, install, use_theme, with_theme};
 pub use ink::{Ink, StateTones, Tone};
 pub use palette::{Accent, BaseColor, ColorRole, Palette, Palettes};
 

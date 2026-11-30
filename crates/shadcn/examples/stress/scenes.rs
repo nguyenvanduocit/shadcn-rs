@@ -12,17 +12,15 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gui::list::{Columns, ListState, Selection, View, Views, Width, virtual_list};
+use gui::list::{Columns, ListState, Selection, View, Views, Width, virtual_each};
 use gui::prelude::*;
 use gui::testing::{RandomTree, Rng, Topology};
-use gui::{
-    Bind, Computed, Div, Effect, Element, Signal, TextField, Track, batch, component, div, key_of, mailbox, text,
-};
+use gui::{Bind, Computed, Div, Effect, Element, Signal, TextField, Track, batch, div, key_of, mailbox, text};
 use shadcn::{
-    BadgeVariant, ButtonSize, ButtonVariant, badge, button, card, card_content, card_description, card_header,
-    card_title, checkbox, dialog, dialog_close, dialog_content, dialog_description, dialog_footer, dialog_header,
-    dialog_title, input, label, progress, switch, table, table_body, table_body_virtual, table_cell, table_head,
-    table_header, table_row, table_row_on, tabs, textarea, theme, toast, toaster,
+    BadgeVariant, ButtonSize, ButtonVariant, badge, button, checkbox, dialog, dialog_close, dialog_content,
+    dialog_description, dialog_footer, dialog_header, dialog_title, input, label, progress, switch, table, table_body,
+    table_body_virtual, table_cell, table_head, table_header, table_row, table_row_on, tabs, textarea, theme, toast,
+    toaster,
 };
 
 use crate::Render;
@@ -515,6 +513,35 @@ fn million_list() -> Render {
 /// its number when it scrolls into view.
 fn list_of(count: u64) -> Render {
     let state = ListState::new(36.0);
+    let rows = virtual_each(
+        &state,
+        move || count,
+        |i| i,
+        |row| {
+            let i = row.key();
+            let th = shadcn::theme::use_theme();
+            let tall = i.is_multiple_of(7);
+            div()
+                .padding_x(16.0)
+                .padding_y(8.0)
+                .border_bottom(1.0)
+                .border_color(th.bind_ink(shadcn::theme::Tone::role(shadcn::theme::ColorRole::Border)))
+                .display(Display::Flex)
+                .flex_direction(FlexDirection::Column)
+                .child(text(format!("Row {i}")).font_weight(500))
+                .when(tall, |d| {
+                    d.child(
+                        text(format!("{i} is a multiple of seven, so this row has a second line"))
+                            .text_size(14.0)
+                            .line_height(20.0)
+                            .text_color(
+                                th.bind_ink(shadcn::theme::Tone::role(shadcn::theme::ColorRole::MutedForeground)),
+                            ),
+                    )
+                })
+                .into_element()
+        },
+    );
     Box::new(move || {
         let t = theme();
         let jump = |label: &'static str, to: f64| {
@@ -523,31 +550,6 @@ fn list_of(count: u64) -> Render {
                 .on_click(move |_| s.scroll_to_fraction(to))
                 .child(label)
         };
-        let rows = virtual_list(
-            &state,
-            count,
-            |i| i,
-            |i| {
-                let tall = i.is_multiple_of(7);
-                div()
-                    .padding_x(16.0)
-                    .padding_y(8.0)
-                    .border_bottom(1.0)
-                    .border_color(t.border)
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .child(text(format!("Row {i}")).font_weight(500))
-                    .when(tall, |d| {
-                        d.child(
-                            text(format!("{i} is a multiple of seven, so this row has a second line"))
-                                .text_size(14.0)
-                                .line_height(20.0)
-                                .text_color(t.muted_foreground),
-                        )
-                    })
-                    .into_element()
-            },
-        );
         div()
             .size(pct(100.0))
             .background(t.background)
@@ -565,7 +567,8 @@ fn list_of(count: u64) -> Render {
                     .child(jump("Go to end", 1.0)),
             )
             .child(
-                rows.flex(Flex::grow(1.0))
+                rows.clone()
+                    .flex(Flex::grow(1.0))
                     .min_height(0.0)
                     .border(1.0)
                     .border_color(t.border)
@@ -1081,14 +1084,11 @@ fn button_grid() -> Render {
                             })
                             .child("Reset"),
                     )
-                    .child(component((), move |_| {
-                        move || {
-                            text(format!("{} clicks", total.get()))
-                                .text_size(14.0)
-                                .line_height(20.0)
-                                .into_element()
-                        }
-                    })),
+                    .child(
+                        gui::text_bound(move || format!("{} clicks", total.get()))
+                            .text_size(14.0)
+                            .line_height(20.0),
+                    ),
             )
             .child(
                 div()
@@ -1104,26 +1104,26 @@ fn button_grid() -> Render {
 }
 
 fn grid_button(i: usize, count: Signal<u32>, all: Signal<u32>) -> Element {
-    component((i, count), move |cx: gui::Ctx<(usize, Signal<u32>)>| {
-        move || {
-            let (i, count) = cx.props().get();
-            let n = count.get();
-            button(
-                if n > 0 {
+    gui::component::once::component(move || {
+        button(
+            move || {
+                if count.get() > 0 {
                     ButtonVariant::Default
                 } else {
                     ButtonVariant::Outline
-                },
-                ButtonSize::Xs,
-            )
-            .width(44.0)
-            .on_click(move |_| {
-                count.update(|n| *n = n.saturating_add(1));
-                all.update(|n| *n = n.saturating_add(1));
-            })
-            .child(if n > 0 { format!("{n}") } else { format!("#{i}") })
-            .into_element()
-        }
+                }
+            },
+            ButtonSize::Xs,
+        )
+        .width(44.0)
+        .on_click(move |_| {
+            count.update(|n| *n = n.saturating_add(1));
+            all.update(|n| *n = n.saturating_add(1));
+        })
+        .child(gui::text_bound(move || match count.get() {
+            0 => format!("#{i}"),
+            n => n.to_string(),
+        }))
     })
     .into_element()
 }
@@ -1544,16 +1544,20 @@ const CARDS: usize = 300;
 
 fn churn() -> Render {
     let mounted = Signal::labeled("cards mounted", false);
-    Box::new(move || {
-        let t = theme();
-        let (on, off) = (mounted, mounted);
-        let cards = mounted.get().then(|| {
+    let cards = gui::component::show(
+        move || mounted.get(),
+        || {
             div()
                 .display(Display::Flex)
                 .flex_wrap(true)
                 .gap(8.0)
                 .children((0..CARDS).map(churn_card))
-        });
+        },
+    )
+    .into_element();
+    Box::new(move || {
+        let t = theme();
+        let (on, off) = (mounted, mounted);
         div()
             .size(pct(100.0))
             .background(t.background)
@@ -1584,7 +1588,7 @@ fn churn() -> Render {
                     .min_height(0.0)
                     .overflow_y(Overflow::Scroll)
                     .overflow_x(Overflow::Hidden)
-                    .child(cards),
+                    .child(cards.clone()),
             )
             .into_element()
     })
@@ -1593,19 +1597,17 @@ fn churn() -> Render {
 /// One card: an instance that makes its own state in setup when it mounts,
 /// so a render (warm or cold) never makes a signal.
 fn churn_card(i: usize) -> Element {
-    component(i, move |cx: gui::Ctx<usize>| {
-        let done = Signal::new(cx.props().get_untracked().checked_rem(3).unwrap_or(0) == 0);
-        move || {
-            let i = cx.props().get();
-            card()
-                .width(220.0)
-                .child(
-                    card_header()
-                        .child(card_title(format!("Card {i}")))
-                        .child(card_description("Mounted with its own state")),
-                )
-                .child(
-                    card_content()
+    gui::component::once::component(move || {
+        let done = Signal::new(i.is_multiple_of(3));
+        shadcn::card(|card| {
+            card.width(220.0)
+                .header(|header| {
+                    header
+                        .title(format!("Card {i}"))
+                        .description("Mounted with its own state")
+                })
+                .content(|content| {
+                    content
                         .display(Display::Flex)
                         .align_items(Align::Center)
                         .gap(8.0)
@@ -1613,10 +1615,10 @@ fn churn_card(i: usize) -> Element {
                         .child(label("Done"))
                         .child(progress(f32::from(
                             u16::try_from(i.checked_rem(100).unwrap_or(0)).unwrap_or(0),
-                        ))),
-                )
-                .into_element()
-        }
+                        )))
+                })
+        })
+        .into_element()
     })
     .into_element()
 }
@@ -1646,28 +1648,24 @@ fn customer(i: usize) -> (String, String, u32) {
     (name, email, amount.saturating_mul(12))
 }
 
-fn kpi(title: &str, value: String, change: &str, progress_value: f32) -> Div {
-    let t = theme();
-    card()
-        .flex(Flex::grow(1.0))
-        .child(
-            card_header()
-                .child(card_description(title.to_owned()))
-                .child(card_title(value)),
-        )
-        .child(
-            card_content()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(8.0)
-                .child(
-                    text(change.to_owned())
-                        .text_size(12.0)
-                        .line_height(16.0)
-                        .text_color(t.muted_foreground),
-                )
-                .child(progress(progress_value)),
-        )
+fn kpi(title: &str, value: gui::Text, change: &str, progress_value: f32) -> Div {
+    let th = shadcn::theme::use_theme();
+    shadcn::card(|card| {
+        card.flex(Flex::grow(1.0))
+            .header(|header| header.description(title.to_owned()).title_text(value))
+            .content(|content| {
+                content
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .gap(8.0)
+                    .child(
+                        text(change.to_owned()).text_size(12.0).line_height(16.0).text_color(
+                            th.bind_ink(shadcn::theme::Tone::role(shadcn::theme::ColorRole::MutedForeground)),
+                        ),
+                    )
+                    .child(progress(progress_value))
+            })
+    })
 }
 
 fn overview(d: &Dashboard) -> Div {
@@ -1683,36 +1681,16 @@ fn overview(d: &Dashboard) -> Div {
     });
     let bars: Vec<Div> = bars.collect();
     let saved = d.saved;
-    // The run-once tabs are built once; what changes inside a panel is an
-    // old instance of its own, rendering as what it reads changes.
     let kpis = move || {
-        component((), move |_| {
-            move || {
-                div()
-                    .display(Display::Flex)
-                    .gap(16.0)
-                    .child(kpi(
-                        "Total Revenue",
-                        "$45,231.89".to_owned(),
-                        "+20.1% from last month",
-                        72.0,
-                    ))
-                    .child(kpi(
-                        "Subscriptions",
-                        "+2,350".to_owned(),
-                        "+180.1% from last month",
-                        55.0,
-                    ))
-                    .child(kpi("Sales", "+12,234".to_owned(), "+19% from last month", 64.0))
-                    .child(kpi(
-                        "Active Now",
-                        format!("+{}", 573_u32.saturating_add(saved.get())),
-                        "+201 since last hour",
-                        31.0,
-                    ))
-                    .into_element()
-            }
-        })
+        let active = gui::text_bound(move || format!("+{}", 573_u32.saturating_add(saved.get())));
+        div()
+            .display(Display::Flex)
+            .gap(16.0)
+            .child(kpi("Total Revenue", text("$45,231.89"), "+20.1% from last month", 72.0))
+            .child(kpi("Subscriptions", text("+2,350"), "+180.1% from last month", 55.0))
+            .child(kpi("Sales", text("+12,234"), "+19% from last month", 64.0))
+            .child(kpi("Active Now", active, "+201 since last hour", 31.0))
+            .into_element()
     };
     div()
         .display(Display::Flex)
@@ -1729,20 +1707,19 @@ fn overview(d: &Dashboard) -> Div {
                 }),
                 cx.content("overview").child(kpis()).finish(),
                 cx.content("analytics")
-                    .child(
-                        card()
-                            .child(card_header().child(card_title("Visitors per hour")))
-                            .child(
-                                card_content().child(
+                    .child(shadcn::card(|card| {
+                        card.header(|header| header.title("Visitors per hour"))
+                            .content(|content| {
+                                content.child(
                                     div()
                                         .display(Display::Flex)
                                         .align_items(Align::End)
                                         .gap(4.0)
                                         .height(200.0)
                                         .children(bars.clone()),
-                                ),
-                            ),
-                    )
+                                )
+                            })
+                    }))
                     .finish(),
                 cx.content("reports")
                     .child(text("No reports yet.").text_size(14.0).line_height(20.0))
@@ -1811,20 +1788,17 @@ fn settings(d: &Dashboard) -> Div {
             .child(label(name))
             .child(switch().model(*on))
     };
-    card()
-        .width(480.0)
-        .child(
-            card_header()
-                .child(card_title("Settings"))
-                .child(card_description("What the app sends you")),
-        )
-        .child(
-            card_content()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .child(row("Email reports", &d.email_reports))
-                .child(row("Dark charts", &d.dark_charts)),
-        )
+    shadcn::card(|card| {
+        card.width(480.0)
+            .header(|header| header.title("Settings").description("What the app sends you"))
+            .content(|content| {
+                content
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .child(row("Email reports", &d.email_reports))
+                    .child(row("Dark charts", &d.dark_charts))
+            })
+    })
 }
 
 fn edit_dialog(d: &Dashboard) -> Element {

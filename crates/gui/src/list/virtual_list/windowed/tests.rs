@@ -12,7 +12,7 @@ use accesskit::{Action, ActionRequest, Role as AccessRole, TreeId};
 
 use super::*;
 use crate::app::Scenario;
-use crate::component::{StructureStats, component, structure_stats};
+use crate::component::{StructureStats, once, structure_stats};
 use crate::element::text_bound;
 use crate::inspect::OUTSIDE;
 use crate::layout::Content;
@@ -460,15 +460,11 @@ fn the_active_row_stays_built_while_scrolled_away() {
     let l = Rc::clone(&log);
     let ui = move || {
         let l = Rc::clone(&l);
-        component((), move |_| {
+        once::component(move || {
             state.active_from(move || active.get());
-            move || {
-                let l = Rc::clone(&l);
-                div()
-                    .width(300.0)
-                    .child(virtual_each(&state, || MILLIONS, |i| i, move |r| row_view(r, &l)).height(400.0))
-                    .into_element()
-            }
+            div()
+                .width(300.0)
+                .child(virtual_each(&state, || MILLIONS, |i| i, move |r| row_view(r, &l)).height(400.0))
         })
         .into_element()
     };

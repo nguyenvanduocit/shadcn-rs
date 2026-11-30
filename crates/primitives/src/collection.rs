@@ -214,12 +214,13 @@ impl<T: Clone + 'static> Collection<T> {
     /// own availability (disabled, unavailable) is bound to the item's.
     #[must_use]
     pub fn item_bound(&self, d: Div, focus: FocusHandle, item: impl Fn() -> Item<T> + 'static) -> Div {
-        let item = Rc::new(item);
-        let (a, b) = (Rc::clone(&item), Rc::clone(&item));
-        d.disabled(move || a().availability == Availability::Disabled)
-            .unavailable(move || b().availability == Availability::Unavailable)
+        // Member values need only Clone. Each recomputation publishes one
+        // shared item; the two boolean bindings do their own equality checks.
+        let item = gui::Computed::new(move || gui::Slot(item()));
+        d.disabled(move || item.with(|i| i.availability == Availability::Disabled))
+            .unavailable(move || item.with(|i| i.availability == Availability::Unavailable))
             .track_focus(focus)
-            .member(&self.0, move || item())
+            .member(&self.0, move || item.get().0)
     }
 
     /// The value of item `index`.

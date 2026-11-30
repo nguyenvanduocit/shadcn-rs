@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use gui::{ComponentElement, Computed, IntoElement, Signal, Slot, component, detached, provide, use_context};
+use gui::{ComponentElement, Computed, Signal, detached, provide, use_context};
 
 use super::{
     AccordionParts, AlertParts, BadgeParts, BySize, CardParts, CheckParts, ChoiceCardParts, CloseParts, CodeBlockParts,
@@ -12,7 +12,7 @@ use super::{
     Focus, InputGroupParts, KbdParts, MenuParts, MenubarParts, Motion, OtpParts, OverlayParts, SelectParts,
     SidebarParts, SliderParts, Spacing, SwitchParts, TableParts, TabsParts, TextRoles, TooltipParts, VEGA,
 };
-use crate::theme::handle::{Edit, Override, Whole};
+use crate::theme::handle::{ScopeBody, Whole};
 
 macro_rules! groups {
     ($($(#[$doc:meta])* $name:ident: $ty:ty = $($path:ident).+;)*) => {
@@ -114,7 +114,11 @@ impl DesignHandle {
     }
 
     fn groups(self) -> Groups {
-        self.0.with_untracked(|g| *g)
+        if self.0.is_alive() {
+            self.0.with_untracked(|g| *g)
+        } else {
+            DEFAULT.with(|d| d.0.with_untracked(|g| *g))
+        }
     }
 
     /// The whole style in scope (subscribing to all of it).
@@ -125,15 +129,22 @@ impl DesignHandle {
 
     /// Switch the app's style. Each group stops at equality cutoff; a subtree's override applies again on top.
     pub fn set(self, design: Design) {
-        self.groups().root.set(design);
+        if self.0.is_alive() {
+            self.groups().root.set(design);
+        }
     }
 
     /// Change the app's style in place.
     pub fn update(self, f: impl FnOnce(&mut Design)) {
+        if !self.0.is_alive() {
+            return;
+        }
         let root = self.groups().root;
         let mut design = root.get_untracked();
         f(&mut design);
-        root.set(design);
+        if self.0.is_alive() {
+            root.set(design);
+        }
     }
 }
 
@@ -150,28 +161,22 @@ pub fn use_design() -> DesignHandle {
     use_context::<DesignHandle>().unwrap_or_else(|| DEFAULT.with(|d| *d))
 }
 
-/// `child` under the style around it edited by `edit` (`with_design(|d| d.field.kind = FieldKind::Underline, form)`):
+/// `child` under the style around it edited by `edit` (`with_design(|d| d.field.kind = FieldKind::Underline, || form())`):
 /// a computed of the enclosing style, so an app-wide style switch reaches the subtree with the edit applied again.
 #[must_use]
-pub fn with_design(edit: impl Fn(&mut Design) + 'static, child: impl IntoElement) -> ComponentElement {
-    component(
-        Override {
-            edit: Edit(Rc::new(edit)),
-            child: Slot(child.into_element()),
-        },
-        |cx| {
-            let props = cx.props();
-            let outer = use_design();
-            let whole = Computed::new(move || {
-                let mut d = outer.get();
-                let edit = props.with(|p| p.edit.clone());
-                (edit.0)(&mut d);
-                d
-            });
-            provide(DesignHandle::derived(outer.groups().root, whole));
-            move || props.with(|p| p.child.0.clone())
-        },
-    )
+pub fn with_design<K>(edit: impl Fn(&mut Design) + 'static, child: impl ScopeBody<K>) -> ComponentElement {
+    let edit = Rc::new(edit);
+    let child = child.into_builder();
+    gui::component::once::component(move || {
+        let outer = use_design();
+        let whole = Computed::new(move || {
+            let mut value = outer.get();
+            edit(&mut value);
+            value
+        });
+        provide(DesignHandle::derived(outer.groups().root, whole));
+        child()
+    })
 }
 
 impl DesignHandle {

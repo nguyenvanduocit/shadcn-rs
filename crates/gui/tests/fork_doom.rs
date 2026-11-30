@@ -510,7 +510,7 @@ mod opus_r11 {
         [Shared("a handle")] static NODE: gui::Signal<u32> = gui::Signal::new(7);
         [Fresh] static PENDING: RefCell<Vec<Explodes>> = RefCell::new(Vec::new());
         [Shared("a test of a Shared init reading whether a render is cold")]
-        static COLD: bool = gui::component::is_cold_render();
+        static COLD: bool = gui::engine::forking();
     }
 
     /// Compares the piece as its drop sees it with the one it holds.

@@ -121,7 +121,7 @@ impl Present {
     /// out.
     #[must_use]
     pub fn stage(self) -> Option<Stage> {
-        self.stage.get()
+        self.stage.is_alive().then(|| self.stage.get()).flatten()
     }
 
     fn reach(self, stage: Stage) {
@@ -129,8 +129,19 @@ impl Present {
             return;
         }
         self.stage.set(Some(stage));
-        let tell = self.tell.get_untracked();
-        tell.call(stage);
+        if self.tell.is_alive() {
+            self.tell.get_untracked().call(stage);
+        }
+    }
+
+    /// Mount the node while present, keeping its identity as it becomes hidden.
+    pub fn view(self, node: Div) -> impl gui::IntoElement {
+        let kept = move || self.presence.is_alive() && self.presence.get() == Presence::Kept;
+        let node = self.report(node.invisible(kept).inert(kept));
+        gui::component::show(
+            move || self.presence.is_alive() && self.presence.get() != Presence::Gone,
+            move || node.clone(),
+        )
     }
 
     /// `d` as `presence` (the value [`Present::new`] reads, now) makes it
@@ -139,18 +150,40 @@ impl Present {
     /// of the part.
     #[must_use]
     pub fn render(self, presence: Presence, d: Div) -> Element {
-        presence.render(d.on_stage(move |stage| {
+        presence.render(self.report(d))
+    }
+
+    fn report(self, d: Div) -> Div {
+        d.on_stage(move |stage| {
             let kept = self.presence.is_alive() && self.presence.get_untracked() == Presence::Kept;
             if !kept || matches!(stage, Stage::Exiting | Stage::Exited) {
                 self.reach(stage);
             }
-        }))
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Presence;
+
+    #[test]
+    fn disposal_during_a_stage_write_drops_the_notification() {
+        let owner = gui::Scope::new();
+        let part = owner.run(|| super::Present::new(|| Presence::Open, |_: gui::Stage| panic!("disposed")));
+        let observer = gui::Scope::new();
+        observer.run(|| {
+            gui::Effect::new(move || {
+                if part.stage().is_some() {
+                    owner.dispose();
+                }
+            })
+        });
+        part.reach(gui::Stage::Entering);
+        part.reach(gui::Stage::Entered);
+        assert_eq!(part.stage(), None);
+        observer.dispose();
+    }
 
     #[test]
     fn open_kept_or_gone() {

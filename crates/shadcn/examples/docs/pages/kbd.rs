@@ -2,7 +2,7 @@ use gui::prelude::*;
 use gui::{Icon, ScenarioError, TextField, div, icon, text};
 use shadcn::{
     ButtonSize, ButtonVariant, InputGroupAlign, Orientation, button, button_group, input_group, input_group_addon,
-    input_group_input, kbd, kbd_group, kbd_on_tooltip, theme, tooltip, tooltip_content, tooltip_trigger,
+    input_group_input, kbd, kbd_group, kbd_on_tooltip, tooltip, tooltip_content, tooltip_trigger, use_theme,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -10,53 +10,48 @@ use crate::{Render, Shot, demo, page};
 pub fn render() -> Render {
     let search = TextField::new("");
     Box::new(move || {
-        let t = theme();
+        let t = use_theme();
         page(
             "Kbd",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo(
+            gui::column(|lay| {
+                lay.hug(demo(
                     "KbdDemo.vue",
-                    div()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .align_items(Align::Center)
-                        .gap(16.0)
-                        .child(kbd_group().children(["⌘", "⇧", "⌥", "⌃"].map(|k| kbd().child(k))))
-                        .child(
+                    gui::column(|lay| {
+                        lay.hug(kbd_group().children(["⌘", "⇧", "⌥", "⌃"].map(|k| kbd().child(k))));
+                        lay.hug(
                             kbd_group()
                                 .child(kbd().child("Ctrl"))
                                 .child(text("+"))
                                 .child(kbd().child("B")),
-                        ),
-                ))
-                .child(demo(
+                        );
+                    })
+                    .align_items(Align::Center)
+                    .gap(16.0),
+                ));
+                lay.hug(demo(
                     "KbdGroupDemo.vue",
-                    div()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .align_items(Align::Center)
-                        .gap(16.0)
-                        .child(
+                    gui::column(|lay| {
+                        lay.hug(
                             // A `<p>` flowing text around an inline group: a space either side.
-                            div()
-                                .display(Display::Flex)
-                                .align_items(Align::Center)
-                                .text_size(14.0)
-                                .line_height(20.0)
-                                .text_color(t.muted_foreground)
-                                .child(text("Use "))
-                                .child(
+                            gui::row(|lay| {
+                                lay.hug(text("Use "));
+                                lay.hug(
                                     kbd_group()
                                         .child(kbd().child("Ctrl + B"))
                                         .child(kbd().child("Ctrl + K")),
-                                )
-                                .child(text(" to open the command palette")),
-                        ),
-                ))
-                .child(demo(
+                                );
+                                lay.hug(text(" to open the command palette"));
+                            })
+                            .align_items(Align::Center)
+                            .text_size(14.0)
+                            .line_height(20.0)
+                            .text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground)),
+                        );
+                    })
+                    .align_items(Align::Center)
+                    .gap(16.0),
+                ));
+                lay.hug(demo(
                     "KbdWithButton.vue",
                     div()
                         .display(Display::Flex)
@@ -75,8 +70,8 @@ pub fn render() -> Render {
                                 .child("Cancel")
                                 .child(kbd().child("Esc")),
                         ),
-                ))
-                .child(demo(
+                ));
+                lay.hug(demo(
                     "KbdWithInputGroup.vue",
                     div()
                         .display(Display::Flex)
@@ -94,8 +89,8 @@ pub fn render() -> Render {
                                         .kbd(kbd().child("K")),
                                 ),
                         ),
-                ))
-                .child(demo(
+                ));
+                lay.hug(demo(
                     "KbdWithTooltip.vue",
                     // `TooltipTrigger as-child`: each button is the group's
                     // item and its tooltip's anchor; each tooltip's anchor
@@ -115,12 +110,12 @@ pub fn render() -> Render {
                                     ))
                                     .child(
                                         tooltip_content().child(
-                                            div()
-                                                .display(Display::Flex)
-                                                .align_items(Align::Center)
-                                                .gap(8.0)
-                                                .child("Save Changes")
-                                                .child(kbd_on_tooltip().child("S")),
+                                            gui::row(|lay| {
+                                                lay.hug("Save Changes");
+                                                lay.hug(kbd_on_tooltip().child("S"));
+                                            })
+                                            .align_items(Align::Center)
+                                            .gap(8.0),
                                         ),
                                     ),
                                 tooltip()
@@ -132,21 +127,23 @@ pub fn render() -> Render {
                                     ))
                                     .child(
                                         tooltip_content().child(
-                                            div()
-                                                .display(Display::Flex)
-                                                .align_items(Align::Center)
-                                                .gap(8.0)
-                                                .child("Print Document")
-                                                .child(
+                                            gui::row(|lay| {
+                                                lay.hug("Print Document");
+                                                lay.hug(
                                                     kbd_group()
                                                         .child(kbd_on_tooltip().child("Ctrl"))
                                                         .child(kbd_on_tooltip().child("P")),
-                                                ),
+                                                );
+                                            })
+                                            .align_items(Align::Center)
+                                            .gap(8.0),
                                         ),
                                     ),
                             ],
                         )),
-                )),
+                ));
+            })
+            .gap(32.0),
         )
     })
 }

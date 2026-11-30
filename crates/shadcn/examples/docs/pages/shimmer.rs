@@ -1,6 +1,6 @@
 use gui::prelude::*;
 use gui::{Color, Div, ScenarioError, Signal, Text, div, text};
-use shadcn::{ButtonSize, ButtonVariant, Shimmer, ShimmerExt, button, theme};
+use shadcn::{ButtonSize, ButtonVariant, Shimmer, ShimmerExt, button, use_theme};
 
 use crate::{Render, Shot, demo, page};
 
@@ -11,11 +11,8 @@ pub fn render() -> Render {
     Box::new(move || {
         page(
             "Shimmer",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo(
+            gui::column(|lay| {
+                lay.hug(demo(
                     "ShimmerDemo.vue",
                     div()
                         .display(Display::Flex)
@@ -27,18 +24,21 @@ pub fn render() -> Render {
                             text(LABEL)
                                 .text_size(14.0)
                                 .line_height(20.0)
-                                .text_color(theme().muted_foreground)
+                                .text_color(
+                                    use_theme()
+                                        .bind_ink(shadcn::theme::Tone::role(shadcn::theme::ColorRole::MutedForeground)),
+                                )
                                 .shimmer(Shimmer::default()),
                         ),
-                ))
-                .child(demo(
+                ));
+                lay.hug(demo(
                     "ShimmerAngleDemo.vue",
                     pair(
                         (Shimmer::default(), "shimmer"),
                         (Shimmer::default().angle(45.0), "shimmer-angle-45"),
                     ),
-                ))
-                .child(demo(
+                ));
+                lay.hug(demo(
                     "ShimmerColorDemo.vue",
                     muted(
                         div()
@@ -49,8 +49,8 @@ pub fn render() -> Render {
                     )
                     .child(text(LABEL).shimmer(Shimmer::default().color(blue_500().opacity(0.6))))
                     .child(text(LABEL).shimmer(Shimmer::default().color(Color::hex(0x0037_8add)))),
-                ))
-                .child(demo(
+                ));
+                lay.hug(demo(
                     "ShimmerDisablingDemo.vue",
                     // `md:shimmer-none`: the verdict's 1280px viewport is past `md`.
                     muted(
@@ -62,37 +62,42 @@ pub fn render() -> Render {
                     )
                     .child(text(LABEL))
                     .child(caption("shimmer md:shimmer-none")),
-                ))
-                .child(demo(
+                ));
+                lay.hug(demo(
                     "ShimmerDurationDemo.vue",
                     pair(
                         (Shimmer::default(), "shimmer"),
                         (Shimmer::default().duration_ms(1000.0), "shimmer-duration-1000"),
                     ),
-                ))
-                .child(demo(
+                ));
+                lay.hug(demo(
                     "ShimmerPlayOnceDemo.vue",
-                    div()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .align_items(Align::Center)
-                        .gap(16.0)
-                        .child(
+                    gui::column(|lay| {
+                        lay.hug(
                             // Vue's `:key="key"`: a new node, a new sweep.
-                            text(LABEL)
-                                .key(replayed.get())
-                                .text_size(14.0)
-                                .line_height(20.0)
-                                .text_color(theme().muted_foreground)
-                                .shimmer(Shimmer::default().duration_ms(1100.0).once()),
-                        )
-                        .child(
+                            gui::component::dynamic_view(
+                                move || replayed.get(),
+                                |_| {
+                                    text(LABEL)
+                                        .text_size(14.0)
+                                        .line_height(20.0)
+                                        .text_color(use_theme().bind_ink(shadcn::theme::Tone::role(
+                                            shadcn::theme::ColorRole::MutedForeground,
+                                        )))
+                                        .shimmer(Shimmer::default().duration_ms(1100.0).once())
+                                },
+                            ),
+                        );
+                        lay.hug(
                             button(ButtonVariant::Outline, ButtonSize::Sm)
                                 .on_click(move |_| replayed.update(|k| *k = k.wrapping_add(1)))
                                 .child("Replay"),
-                        ),
-                ))
-                .child(demo(
+                        );
+                    })
+                    .align_items(Align::Center)
+                    .gap(16.0),
+                ));
+                lay.hug(demo(
                     "ShimmerRTLDemo.vue",
                     muted(
                         div()
@@ -105,45 +110,52 @@ pub fn render() -> Render {
                             .grid_columns(Tracks::repeat(2, Track::Fr(1.0))),
                     )
                     .child(
-                        div()
-                            .display(Display::Flex)
-                            .flex_direction(FlexDirection::Column)
-                            .gap(12.0)
-                            .child(text(LABEL).direction(Direction::Ltr).shimmer(Shimmer::default()))
-                            .child(caption("dir=\"ltr\"")),
+                        gui::column(|lay| {
+                            lay.hug(text(LABEL).direction(Direction::Ltr).shimmer(Shimmer::default()));
+                            lay.hug(caption("dir=\"ltr\""));
+                        })
+                        .gap(12.0),
                     )
                     .child(
-                        div()
-                            .display(Display::Flex)
-                            .flex_direction(FlexDirection::Column)
-                            .gap(12.0)
-                            .child(
+                        gui::column(|lay| {
+                            lay.hug(
                                 text("جارٍ إنشاء الرد\u{2026}")
                                     .direction(Direction::Rtl)
                                     .shimmer(Shimmer::default().reverse()),
-                            )
-                            .child(caption("dir=\"rtl\"")),
+                            );
+                            lay.hug(caption("dir=\"rtl\""));
+                        })
+                        .gap(12.0),
                     ),
-                ))
-                .child(demo(
+                ));
+                lay.hug(demo(
                     "ShimmerSpreadDemo.vue",
                     pair(
                         (Shimmer::default().spread(16.0), "shimmer-spread-4"),
                         (Shimmer::default().spread(96.0), "shimmer-spread-24"),
                     ),
-                )),
+                ));
+            })
+            .gap(32.0),
         )
     })
 }
 
 /// Tailwind's `blue-500`.
 fn blue_500() -> Color {
-    Color::oklch(0.623, 0.214, 259.815)
+    shadcn::Theme::default()
+        .accent(shadcn::theme::Accent::Blue)
+        .colors
+        .light
+        .get(shadcn::theme::ColorRole::Chart2)
+        .into()
 }
 
 /// `text-sm text-muted-foreground`, which the demos set on their root.
 fn muted(d: Div) -> Div {
-    d.text_size(14.0).line_height(20.0).text_color(theme().muted_foreground)
+    d.text_size(14.0)
+        .line_height(20.0)
+        .text_color(use_theme().bind_ink(shadcn::theme::Tone::role(shadcn::theme::ColorRole::MutedForeground)))
 }
 
 /// `<p class="font-mono text-xs">`: the class a column demonstrates.
@@ -158,12 +170,11 @@ fn caption(label: &str) -> Text {
 /// (`mx-auto grid w-full max-w-lg gap-6 text-center sm:grid-cols-2`).
 fn pair(left: (Shimmer, &str), right: (Shimmer, &str)) -> Div {
     let column = |(shimmer, label): (Shimmer, &str)| {
-        div()
-            .display(Display::Flex)
-            .flex_direction(FlexDirection::Column)
-            .gap(12.0)
-            .child(text(LABEL).shimmer(shimmer))
-            .child(caption(label))
+        gui::column(|lay| {
+            lay.hug(text(LABEL).shimmer(shimmer));
+            lay.hug(caption(label));
+        })
+        .gap(12.0)
     };
     muted(
         div()

@@ -3,7 +3,7 @@
 
 use gui::prelude::*;
 use gui::{Div, Icon, div, icon, text};
-use shadcn::{card, card_description, card_header, card_title, theme};
+use shadcn::theme;
 
 use super::catalog::{Catalog, Route};
 use super::fidelity::Verdicts;
@@ -17,25 +17,26 @@ const README: &str = include_str!("../../../README.md");
 fn link_card(nav: &Nav, route: Route, glyph: Icon, title: &str, about: String) -> Div {
     let t = theme();
     let go = nav.clone();
-    card()
-        .flex(Flex::grow(1.0))
-        .gap(12.0)
-        .padding_y(20.0)
-        .cursor(Cursor::Pointer)
-        .focusable()
-        .with_interaction(|mut d, i| {
-            let ring = d.style_mut().ring;
-            let shown = Ring::new(2.0, t.ring);
-            d.background_while(move || i.hovered(), t.accent)
-                .ring(move || if i.focus_visible() { Some(shown) } else { ring })
-        })
-        .on_click(move |_| go.go(route))
-        .child(
-            card_header()
+    shadcn::card(|card| {
+        card.header(|header| {
+            header
                 .child(icon(glyph).size(20.0).margin_bottom(8.0))
-                .child(card_title(title))
-                .child(card_description(about)),
-        )
+                .title(title)
+                .description(about)
+        })
+    })
+    .flex(Flex::grow(1.0))
+    .gap(12.0)
+    .padding_y(20.0)
+    .cursor(Cursor::Pointer)
+    .focusable()
+    .with_interaction(|mut d, i| {
+        let ring = d.style_mut().ring;
+        let shown = Ring::new(2.0, t.ring);
+        d.background_while(move || i.hovered(), t.accent)
+            .ring(move || if i.focus_visible() { Some(shown) } else { ring })
+    })
+    .on_click(move |_| go.go(route))
 }
 
 /// The Introduction page.

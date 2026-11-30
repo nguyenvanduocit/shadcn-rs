@@ -11,6 +11,7 @@
 //! a menu by its trigger). No id is a string, so a caller cannot set one
 //! that clashes.
 
+use gui::value::{IntoValue, Value};
 use gui::{Div, NodeRef};
 
 /// What a trigger's relation to its content is.
@@ -21,6 +22,15 @@ pub enum Points {
     Controls,
     /// The content describes it (`aria-describedby`): a tooltip.
     DescribedBy,
+}
+
+impl Points {
+    fn relate<M>(self, d: Div, targets: impl IntoValue<gui::element::Targets, M>) -> Div {
+        match self {
+            Self::Controls => d.controls(targets),
+            Self::DescribedBy => d.described_by(targets),
+        }
+    }
 }
 
 /// The pair of nodes a trigger and its content are: made once in the root's
@@ -44,14 +54,14 @@ impl Linked {
 
     /// `d` as the trigger, pointing at the content while `open`.
     #[must_use]
-    pub fn trigger(self, d: Div, open: bool) -> Div {
+    pub fn trigger<M>(self, d: Div, open: impl IntoValue<bool, M>) -> Div {
         let d = d.node_ref(self.trigger);
-        if !open {
-            return d;
-        }
-        match self.points {
-            Points::Controls => d.controls(self.content),
-            Points::DescribedBy => d.described_by(self.content),
+        match open.into_value() {
+            Value::Fixed(false) => d,
+            Value::Fixed(true) => self.points.relate(d, self.content),
+            Value::Bound(open) => self
+                .points
+                .relate(d, move || if open() { vec![self.content] } else { Vec::new() }),
         }
     }
 

@@ -10,32 +10,23 @@
 )]
 #![expect(
     clippy::expect_used,
-    clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
-    reason = "a scenario that cannot run, or a node not found, is a failed test; counters are small"
+    reason = "a scenario that cannot run, or a node not found, is a failed test"
 )]
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use accesskit::{Node, NodeId, TreeUpdate};
 use gui::app::Scenario;
 use gui::events::{Modifiers, NamedKey};
 use gui::prelude::*;
-use gui::{
-    Axis, Bind, Direction, Div, Element, FocusHandle, Model, Signal, TextField, component, div, text, text_input,
-    use_model,
-};
-use primitives::date_field::{HourCycle, Piece, Precision, Segment};
-use primitives::direction::ReadDirection;
+use gui::{Axis, Bind, Direction, Div, Element, FocusHandle, Model, Signal, TextField, div, text, text_input};
 use primitives::form::{Checks, FormField, OnChange, form_data, form_reset};
 use primitives::label::{Label, LabelFor};
 use primitives::presence::{Presence, Present};
 use primitives::roving::Nav;
 use primitives::separator::Separator;
-use primitives::time_field::{Time, TimeField, TimeFieldOptions};
 use primitives::typeahead::{RESET, Typeahead, next_match};
 use primitives::visually_hidden::{Hidden, visually_hidden};
 use primitives::{Availability, Item, Keymap, Roving};
@@ -82,8 +73,6 @@ struct Radios {
     after: FocusHandle,
     items: [FocusHandle; 4],
     moved: Rc<RefCell<Vec<&'static str>>>,
-    /// How many times the group's items rendered.
-    renders: Rc<Cell<usize>>,
 }
 
 fn radios(keymap: Keymap, direction: Direction) -> (Scenario, Radios) {
@@ -97,48 +86,39 @@ fn radios(keymap: Keymap, direction: Direction) -> (Scenario, Radios) {
             FocusHandle::new(),
         ],
         moved: Rc::default(),
-        renders: Rc::default(),
     };
     let (before, after, items, moved) = (r.before, r.after, r.items, Rc::clone(&r.moved));
-    let renders = Rc::clone(&r.renders);
     let s = scenario(move || {
         let moved = Rc::clone(&moved);
-        let renders = Rc::clone(&renders);
         div()
             .child(button("before", before))
-            .child(component((), move |_| {
+            .child(gui::component::once::component(move || {
                 let group = Roving::<&'static str>::new(keymap, direction);
                 let moved = Rc::clone(&moved);
-                let renders = Rc::clone(&renders);
-                move || {
-                    // The cold check's render of every instance is not one of its own.
-                    if !gui::component::is_cold_render() {
-                        renders.set(renders.get() + 1);
-                    }
-                    let mut row = div().role(gui::Role::RadioGroup).display(Display::Flex);
-                    for (i, name) in ["A", "B", "C", "D"].into_iter().enumerate() {
-                        let item = Item::new(name, items[i])
-                            .label(name)
-                            .active(name == "B")
-                            .availability(Availability::from_disabled(name == "C"));
-                        let moved = Rc::clone(&moved);
-                        let focus = item.focus;
-                        let d = div()
-                            .role(gui::Role::RadioButton)
-                            .width(40.0)
-                            .height(30.0)
-                            .child(text(name));
-                        // The item's own keys first, the rest to the group.
-                        row = row.child(group.item(d, item).on_key_down(move |ev| {
-                            if ev.is(NamedKey::Enter) {
-                                moved.borrow_mut().push("enter");
-                                return true;
-                            }
-                            group.key(focus, ev).consumed()
-                        }));
-                    }
-                    row.into_element()
+
+                let mut row = div().role(gui::Role::RadioGroup).display(Display::Flex);
+                for (i, name) in ["A", "B", "C", "D"].into_iter().enumerate() {
+                    let item = Item::new(name, items[i])
+                        .label(name)
+                        .active(name == "B")
+                        .availability(Availability::from_disabled(name == "C"));
+                    let moved = Rc::clone(&moved);
+                    let focus = item.focus;
+                    let d = div()
+                        .role(gui::Role::RadioButton)
+                        .width(40.0)
+                        .height(30.0)
+                        .child(text(name));
+                    // The item's own keys first, the rest to the group.
+                    row = row.child(group.item(d, item).on_key_down(move |ev| {
+                        if ev.is(NamedKey::Enter) {
+                            moved.borrow_mut().push("enter");
+                            return true;
+                        }
+                        group.key(focus, ev).consumed()
+                    }));
                 }
+                row.into_element()
             }))
             .child(button("after", after))
             .into_element()
@@ -174,7 +154,7 @@ fn a_roving_group_is_one_tab_stop_entered_at_its_active_item() {
 #[test]
 fn moving_the_tab_stop_renders_none_of_the_groups_items() {
     let (mut s, r) = radios(Keymap::RADIO_GROUP, Direction::Ltr);
-    let at_start = r.renders.get();
+    let at_start = gui::component::stats().renders;
     plain(&mut s, NamedKey::Tab);
     plain(&mut s, NamedKey::Tab);
     assert!(focused(&mut s, r.items[1]));
@@ -189,7 +169,7 @@ fn moving_the_tab_stop_renders_none_of_the_groups_items() {
     shift(&mut s, NamedKey::Tab);
     assert!(focused(&mut s, r.items[1]), "and enters at the active item again");
     assert_eq!(
-        r.renders.get(),
+        gui::component::stats().renders,
         at_start,
         "the stop is bound to the node: no item rendered again"
     );
@@ -246,16 +226,22 @@ fn an_item_focused_from_code_as_it_mounts_is_the_groups_last() {
     let mut s = scenario(move || {
         div()
             .child(button("before", before))
-            .child(component((), move |_| {
+            .child(gui::component::once::component(move || {
                 let group = Roving::<usize>::new(Keymap::ROVING, Direction::Ltr);
-                move || {
-                    let count = if more.get() { 3 } else { 2 };
-                    let mut row = div().display(Display::Flex);
-                    for (i, focus) in items.into_iter().enumerate().take(count) {
-                        row = row.child(group.item(div().width(40.0).height(30.0), Item::new(i, focus)));
-                    }
-                    row.into_element()
-                }
+
+                gui::row(|row| {
+                    let item =
+                        move |index: usize| group.item(div().width(40.0).height(30.0), Item::new(index, items[index]));
+                    row.hug(item(0));
+                    row.hug(item(1));
+                    row.show(
+                        move || more.get(),
+                        move |r| {
+                            r.hug(item(2));
+                        },
+                    );
+                })
+                .into_element()
             }))
             .child(button("after", after))
             .into_element()
@@ -283,15 +269,14 @@ fn a_key_from_a_descendant_is_not_the_groups() {
     let (a, b) = (FocusHandle::new(), FocusHandle::new());
     let mut s = scenario(move || {
         let probe = Rc::clone(&probe);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let group = Roving::<u8>::new(Keymap::ROVING, Direction::Ltr);
             probe.set(Some(group));
-            move || {
-                div()
-                    .child(group.item(div().width(40.0).height(30.0), Item::new(0, a)))
-                    .child(group.item(div().width(40.0).height(30.0), Item::new(1, b)))
-                    .into_element()
-            }
+
+            div()
+                .child(group.item(div().width(40.0).height(30.0), Item::new(0, a)))
+                .child(group.item(div().width(40.0).height(30.0), Item::new(1, b)))
+                .into_element()
         })
         .into_element()
     });
@@ -331,28 +316,27 @@ fn typeahead_forgets_its_search_1000_ms_after_the_last_key() {
     let probe = Rc::clone(&search);
     let mut s = scenario(move || {
         let probe = Rc::clone(&probe);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let t = Typeahead::new();
             probe.set(Some(t));
-            move || {
-                let mut list = div().on_key_down(move |ev| {
-                    let Some(c) = t.typed(ev) else { return false };
-                    let current = handles.iter().position(|h| h.is_focused());
-                    let items = primitives::collection::from_fn(
-                        WORDS.len(),
-                        |_| Availability::Enabled,
-                        |i| std::borrow::Cow::Borrowed(WORDS[i]),
-                    );
-                    if let Some(i) = t.find(c, &items, current) {
-                        handles[i].focus();
-                    }
-                    true
-                });
-                for (w, h) in WORDS.into_iter().zip(handles) {
-                    list = list.child(div().track_focus(h).height(20.0).child(text(w)));
+
+            let mut list = div().on_key_down(move |ev| {
+                let Some(c) = t.typed(ev) else { return false };
+                let current = handles.iter().position(|h| h.is_focused());
+                let items = primitives::collection::from_fn(
+                    WORDS.len(),
+                    |_| Availability::Enabled,
+                    |i| std::borrow::Cow::Borrowed(WORDS[i]),
+                );
+                if let Some(i) = t.find(c, &items, current) {
+                    handles[i].focus();
                 }
-                list.into_element()
+                true
+            });
+            for (w, h) in WORDS.into_iter().zip(handles) {
+                list = list.child(div().track_focus(h).height(20.0).child(text(w)));
             }
+            list.into_element()
         })
         .into_element()
     });
@@ -391,123 +375,66 @@ fn typeahead_forgets_its_search_1000_ms_after_the_last_key() {
     assert_eq!(next_match(&items, "bbb", Some(1)), Some(2), "a repeated letter cycles");
 }
 
-/// What the probe component is given: a `v-model` prop.
-#[derive(Clone, PartialEq)]
-struct Probe {
-    value: Bind<String>,
-}
-
-type Writer = Rc<Cell<Option<gui::UseModel<Probe, String>>>>;
-
-fn probe(props: Signal<Probe>, writer: &Writer) -> Element {
-    let writer = Rc::clone(writer);
-    component(props.get(), move |cx| {
-        let props = cx.props();
-        let value = use_model(props, |p: &Probe| &p.value);
-        writer.set(Some(value));
-        move || text(value.get()).into_element()
-    })
-    .into_element()
+fn probe(bind: Bind<String>) -> (Scenario, gui::component::once::UseModel<String>) {
+    let writer = Rc::new(Cell::new(None));
+    let keep = Rc::clone(&writer);
+    let scenario = scenario(move || {
+        let keep = Rc::clone(&keep);
+        let bind = bind.clone();
+        gui::component::once::component(move || {
+            let value = gui::component::once::use_model(bind);
+            keep.set(Some(value));
+            gui::text_bound(move || value.get().unwrap_or_default())
+        })
+        .into_element()
+    });
+    (scenario, writer.get().expect("the mounted model"))
 }
 
 #[test]
 fn controlled_and_uncontrolled_with_one_equality_rule_and_a_fixed_owner() {
     let heard: Rc<RefCell<Vec<String>>> = Rc::default();
-    let hear = |heard: &Rc<RefCell<Vec<String>>>| {
-        let heard = Rc::clone(heard);
+    let hear = || {
+        let heard = Rc::clone(&heard);
         move |v: String| heard.borrow_mut().push(v)
     };
+    let (mut s, value) = probe(Bind::default_value("a".to_owned()).on_change(hear()));
+    assert!(!value.is_controlled());
+    s.act("write", || {
+        value.set("b".into());
+        value.set("b".into());
+    });
+    s.settle().expect("settled");
+    assert_eq!(value.get_untracked().as_deref(), Some("b"));
+    assert_eq!(*heard.borrow(), ["b"]);
+    drop(s);
+    value.set("late".into());
+    assert_eq!(value.get_untracked(), None);
+    assert_eq!(*heard.borrow(), ["b"]);
 
-    // Uncontrolled: the instance keeps it, from its default.
-    let props = Signal::new(Probe {
-        value: Bind::default_value("a".to_owned()).on_change(hear(&heard)),
-    });
-    let writer: Writer = Rc::default();
-    let w = Rc::clone(&writer);
-    let mut s = scenario(move || probe(props, &w));
-    let m = writer.get().expect("the model");
-    assert!(!m.is_controlled());
-    s.act("write b", || m.set("b".to_owned()));
-    s.act("write b again", || m.set("b".to_owned()));
-    s.settle().expect("settled");
-    assert_eq!(m.get_untracked(), "b");
-    assert_eq!(*heard.borrow(), ["b"], "an equal write is no change");
-    // A caller passing a value later pushes it in, unechoed: still the instance's.
-    s.act("push", || {
-        props.set(Probe {
-            value: Bind::value("pushed".to_owned()).on_change(hear(&heard)),
-        });
-    });
-    s.settle().expect("settled");
-    assert_eq!(m.get_untracked(), "pushed");
-    assert_eq!(*heard.borrow(), ["b"], "a pushed value is not echoed");
-    s.act("write c", || m.set("c".to_owned()));
-    s.settle().expect("settled");
-    assert_eq!(m.get_untracked(), "c", "the owner stays the instance");
-    // A model bound later is pushed in, and then written with the instance's own.
-    let later = Model::local("bound".to_owned());
-    s.act("bind", || {
-        props.set(Probe {
-            value: Bind::model(later.clone()).on_change(hear(&heard)),
-        });
-    });
-    s.settle().expect("settled");
-    assert_eq!(m.get_untracked(), "bound");
-    s.act("write d", || m.set("d".to_owned()));
-    s.settle().expect("settled");
-    assert_eq!(m.get_untracked(), "d", "still the instance's");
-    assert_eq!(
-        later.get_untracked(),
-        "d",
-        "and the caller's model matches what is shown"
-    );
     heard.borrow_mut().clear();
-
-    // Controlled by a plain value: a write only asks.
-    let props = Signal::new(Probe {
-        value: Bind::value("x".to_owned()).on_change(hear(&heard)),
-    });
-    let writer: Writer = Rc::default();
-    let w = Rc::clone(&writer);
-    let mut s = scenario(move || probe(props, &w));
-    let m = writer.get().expect("the model");
-    assert!(m.is_controlled());
-    s.act("ask y", || m.set("y".to_owned()));
+    let (mut s, value) = probe(Bind::value("x".into()).on_change(hear()));
+    assert!(value.is_controlled());
+    s.act("request y", || value.set("y".into()));
     s.settle().expect("settled");
-    assert_eq!(
-        m.get_untracked(),
-        "x",
-        "shown as the caller has it until it writes back"
-    );
+    assert_eq!(value.get_untracked().as_deref(), Some("x"));
     assert_eq!(*heard.borrow(), ["y"]);
-    // The caller dropping its value shows the default; the owner stays the caller.
-    s.act("drop", || {
-        props.set(Probe {
-            value: Bind::default_value("fallback".to_owned()),
-        });
-    });
-    s.settle().expect("settled");
-    assert_eq!(m.get_untracked(), "fallback");
-    heard.borrow_mut().clear();
+    drop(s);
 
-    // Controlled by a model: writes go up.
+    heard.borrow_mut().clear();
     let shared = Model::local("m".to_owned());
-    let props = Signal::new(Probe {
-        value: Bind::model(shared.clone()).on_change(hear(&heard)),
+    let (mut s, value) = probe(Bind::model(shared.clone()).on_change(hear()));
+    s.act("caller writes", || shared.set("pushed".into()));
+    s.settle().expect("settled");
+    assert_eq!(value.get_untracked().as_deref(), Some("pushed"));
+    assert!(heard.borrow().is_empty());
+    s.act("write n", || {
+        value.set("n".into());
+        value.set("n".into());
     });
-    let writer: Writer = Rc::default();
-    let w = Rc::clone(&writer);
-    let mut s = scenario(move || probe(props, &w));
-    let m = writer.get().expect("the model");
-    s.act("write n", || m.set("n".to_owned()));
-    s.act("write n again", || m.set("n".to_owned()));
     s.settle().expect("settled");
     assert_eq!(shared.get_untracked(), "n");
-    assert_eq!(
-        *heard.borrow(),
-        ["n"],
-        "equal writes are no change, whoever owns the value"
-    );
+    assert_eq!(*heard.borrow(), ["n"]);
 }
 
 #[test]
@@ -517,7 +444,7 @@ fn a_form_reset_puts_a_typed_field_back() {
     let probe = Rc::clone(&form);
     let mut s = scenario(move || {
         let probe = Rc::clone(&probe);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let checks = Checks {
                 on_blur: false,
                 on_change: OnChange::Keep,
@@ -531,7 +458,7 @@ fn a_form_reset_puts_a_typed_field_back() {
             })
             .named("title");
             probe.set(Some(title));
-            move || div().child(text_input(&field).width(200.0).height(30.0)).into_element()
+            div().child(text_input(&field).width(200.0).height(30.0)).into_element()
         })
         .into_element()
     });
@@ -551,169 +478,6 @@ fn a_form_reset_puts_a_typed_field_back() {
     );
 }
 
-/// A node's name: its label or its text.
-/// A time field to the second on 24 hours bound to `model`, its
-/// availability and read-only state read from `usable`, in a form whose one
-/// field is it.
-fn time_form(
-    model: Signal<Time>,
-    usable: Signal<(Availability, bool)>,
-) -> (Scenario, TimeField<Bind<Time>>, FormField<Signal<Time>>) {
-    let made = Rc::new(Cell::new(None::<(TimeField<Bind<Time>>, FormField<Signal<Time>>)>));
-    let probe = Rc::clone(&made);
-    let s = scenario(move || {
-        let probe = Rc::clone(&probe);
-        component(Bind::default().with_model(model), move |cx| {
-            let value = use_model(cx.props(), |b: &Bind<Time>| b);
-            let field = TimeField::new(
-                value,
-                move || {
-                    let (availability, readonly) = usable.get();
-                    TimeFieldOptions {
-                        availability,
-                        readonly,
-                        hour_cycle: Some(HourCycle::H23),
-                        ..TimeFieldOptions::default()
-                    }
-                },
-                ReadDirection::fixed(Direction::Ltr),
-            );
-            let checks = Checks {
-                on_blur: false,
-                on_change: OnChange::Keep,
-            };
-            // The form reads the control's own availability: the two agree.
-            let form = FormField::new(model, checks, |_: &Time| Vec::new())
-                .named("at")
-                .availability(move || field.availability());
-            probe.set(Some((field, form)));
-            move || {
-                let mut row = field.root(div().display(Display::Flex));
-                for piece in field.pieces() {
-                    if let Piece::Segment(s) = piece {
-                        row = row.child(field.segment(s, div().width(24.0).height(20.0).child(field.text(s))));
-                    }
-                }
-                row.into_element()
-            }
-        })
-        .into_element()
-    });
-    let (field, form) = made.get().expect("the field");
-    (s, field, form)
-}
-
-#[test]
-fn a_form_reset_empties_a_partly_typed_time_field() {
-    let empty = Time::empty(Precision::Second);
-    let model = Signal::new(empty);
-    let (mut s, field, form) = time_form(model, Signal::new((Availability::Enabled, false)));
-    s.act("focus the hour", || {
-        field.focus_segment(Some(Segment::Hour));
-    });
-    s.settle().expect("settled");
-    s.type_text("1");
-    s.settle().expect("settled");
-    let one = Time::parse("01:--:--");
-    assert_eq!(field.value(), one, "1 waits in the hour");
-    assert_eq!(model.get_untracked(), one, "the model holds what is shown");
-    assert_eq!(
-        model.get_untracked().value(),
-        "",
-        "the input's value is empty while partly typed"
-    );
-    assert_eq!(form_data(&[&form]), [("at".to_owned(), String::new())]);
-    s.act("reset", || form_reset(&[&form]));
-    s.settle().expect("settled");
-    assert_eq!(field.value(), empty, "reset empties the typed hour, as Chrome's does");
-
-    // A caller clearing the field clears it, whatever was typed.
-    s.type_text("2");
-    s.settle().expect("settled");
-    assert_eq!(field.value().hour, Some(2));
-    s.act("clear", || model.set(empty));
-    s.settle().expect("settled");
-    assert_eq!(field.value(), empty);
-    s.act("write", || model.set(Time::parse("10:30:00")));
-    s.settle().expect("settled");
-    assert_eq!(field.value().value(), "10:30:00");
-}
-
-#[test]
-fn time_segments_are_spin_buttons_stepped_by_assistive_technology() {
-    let model = Signal::new(Time::parse("09:--:--"));
-    let (mut s, field, _) = time_form(model, Signal::new((Availability::Enabled, false)));
-    let mut ts = gui::text::TextSystem::new();
-    let focus = s.read(gui::focus::focused);
-    let tree = gui::access::tree(s.last(), focus, 1.0, "w", &mut ts);
-    insta::assert_snapshot!("time_a11y", dump(&tree));
-    let hours = tree
-        .nodes
-        .iter()
-        .find(|(_, n)| n.role() == accesskit::Role::SpinButton && n.label() == Some("Hours"))
-        .map(|(id, n)| {
-            assert!(n.supports_action(accesskit::Action::Increment));
-            *id
-        })
-        .expect("the hour segment");
-    let out = s.send(gui::window::Input::Act(accesskit::ActionRequest {
-        action: accesskit::Action::Increment,
-        target_tree: accesskit::TreeId::ROOT,
-        target_node: hours,
-        data: None,
-    }));
-    s.settle().expect("settled");
-    assert!(out.handled_by.is_some(), "Increment reaches the segment");
-    assert_eq!(field.value().hour, Some(10), "Increment steps as ArrowUp does");
-    assert_eq!(model.get_untracked().hour, Some(10));
-}
-
-#[test]
-fn a_time_field_that_cannot_be_used_is_not_changed_and_its_form_agrees() {
-    let model = Signal::new(Time::parse("09:--:--"));
-    let usable = Signal::new((Availability::Disabled, false));
-    let (mut s, field, form) = time_form(model, usable);
-    s.settle().expect("settled");
-    let mut ts = gui::text::TextSystem::new();
-    let focus = s.read(gui::focus::focused);
-    let tree = gui::access::tree(s.last(), focus, 1.0, "w", &mut ts);
-    insta::assert_snapshot!("time_disabled_a11y", dump(&tree));
-    assert!(form_data(&[&form]).is_empty(), "a disabled field is not sent");
-    plain(&mut s, NamedKey::Tab);
-    assert!(!s.read(|| field.focused()), "a disabled segment takes no focus");
-
-    s.act("unavailable", || usable.set((Availability::Unavailable, false)));
-    s.act("focus the hour", || {
-        field.focus_segment(Some(Segment::Hour));
-    });
-    s.settle().expect("settled");
-    assert!(s.read(|| field.focused()), "an unavailable segment takes focus");
-    plain(&mut s, NamedKey::ArrowUp);
-    s.type_text("5");
-    s.settle().expect("settled");
-    assert_eq!(
-        model.get_untracked(),
-        Time::parse("09:--:--"),
-        "nor arrows nor digits change it"
-    );
-    assert_eq!(form_data(&[&form]), [("at".to_owned(), String::new())], "it is sent");
-
-    s.act("read-only", || usable.set((Availability::Enabled, true)));
-    s.settle().expect("settled");
-    plain(&mut s, NamedKey::ArrowDown);
-    s.type_text("1");
-    s.settle().expect("settled");
-    assert_eq!(
-        model.get_untracked(),
-        Time::parse("09:--:--"),
-        "read-only, it is not changed"
-    );
-    s.act("editable", || usable.set((Availability::Enabled, false)));
-    s.settle().expect("settled");
-    plain(&mut s, NamedKey::ArrowUp);
-    assert_eq!(model.get_untracked().hour, Some(10), "editable again, it steps");
-}
-
 #[test]
 fn presence_tells_its_four_stages_as_the_engine_reaches_them() {
     use gui::{Animation, Stage};
@@ -722,22 +486,21 @@ fn presence_tells_its_four_stages_as_the_engine_reaches_them() {
     let log = Rc::clone(&seen);
     let mut s = scenario(move || {
         let log = Rc::clone(&log);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let log = Rc::clone(&log);
             let present = Present::new(
                 move || Presence::of(open.get(), false),
                 move |st| log.borrow_mut().push(st),
             );
-            move || {
-                let part = div()
-                    .width(50.0)
-                    .height(50.0)
-                    .animation(Some(Animation::enter().fade(0.0)))
-                    .exit_animation(Some(Animation::exit().fade(0.0)));
-                div()
-                    .child(present.render(Presence::of(open.get(), false), part))
-                    .into_element()
-            }
+            div()
+                .child(present.view({
+                    div()
+                        .width(50.0)
+                        .height(50.0)
+                        .animation(Some(Animation::enter().fade(0.0)))
+                        .exit_animation(Some(Animation::exit().fade(0.0)))
+                }))
+                .into_element()
         })
         .into_element()
     });
@@ -785,17 +548,13 @@ fn a_kept_part_tells_its_stages_itself() {
     let log = Rc::clone(&seen);
     let mut s = scenario(move || {
         let log = Rc::clone(&log);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let log = Rc::clone(&log);
             let present = Present::new(
                 move || Presence::of(open.get(), true),
                 move |st| log.borrow_mut().push(st),
             );
-            move || {
-                div()
-                    .child(present.render(Presence::of(open.get(), true), div().width(50.0).height(50.0)))
-                    .into_element()
-            }
+            div().child(present.view(div().width(50.0).height(50.0))).into_element()
         })
         .into_element()
     });
@@ -817,55 +576,9 @@ fn a_kept_part_tells_its_stages_itself() {
     );
 }
 
-fn name(n: &Node) -> Option<String> {
-    n.label().or_else(|| n.value()).map(str::to_owned)
-}
-
-/// The tree from the window down, a line per node: role, name, flags and
-/// relations by their targets' names.
-fn dump(update: &TreeUpdate) -> String {
-    let nodes: HashMap<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
-    let named = |id: &NodeId| {
-        nodes
-            .get(id)
-            .and_then(|n| name(n).or_else(|| Some(format!("{:?}", n.role()))))
-            .unwrap_or_else(|| "?".to_owned())
-    };
-    let mut out = String::new();
-    let mut stack = vec![(NodeId(0), 0_usize)];
-    while let Some((id, depth)) = stack.pop() {
-        let Some(n) = nodes.get(&id) else { continue };
-        let mut line = format!("{}{:?}", "  ".repeat(depth), n.role());
-        if let Some(nm) = name(n) {
-            line.push_str(&format!(" {nm:?}"));
-        }
-        if let Some(o) = n.orientation() {
-            line.push_str(&format!(" {o:?}"));
-        }
-        if let (Some(min), Some(max)) = (n.min_numeric_value(), n.max_numeric_value()) {
-            let now = n.numeric_value().map_or_else(|| "none".to_owned(), |v| v.to_string());
-            line.push_str(&format!(" value={now} in {min}..={max}"));
-            if let Some(t) = n.value() {
-                line.push_str(&format!(" text={t:?}"));
-            }
-        }
-        if n.is_disabled() {
-            line.push_str(" disabled");
-        }
-        for (what, ids) in [("labelled-by", n.labelled_by()), ("controls", n.controls())] {
-            if !ids.is_empty() {
-                let names: Vec<String> = ids.iter().map(named).collect();
-                line.push_str(&format!(" {what}={}", names.join(",")));
-            }
-        }
-        out.push_str(&line);
-        out.push('\n');
-        for c in n.children().iter().rev() {
-            stack.push((*c, depth + 1));
-        }
-    }
-    out
-}
+#[path = "support/blocks_a11y.rs"]
+mod blocks_a11y;
+use blocks_a11y::dump;
 
 #[test]
 fn what_a_screen_reader_is_told() {
@@ -875,47 +588,45 @@ fn what_a_screen_reader_is_told() {
     let usable = Signal::new(Availability::Enabled);
     let mut s = scenario(move || {
         let toggles = Rc::clone(&toggles);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let label = Label::new();
             let group = Roving::<u8>::new(Keymap::TOGGLE_GROUP, Direction::Ltr);
             let toggles = Rc::clone(&toggles);
             let act = gui::Callback::new(move |()| toggles.set(toggles.get() + 1));
-            move || {
-                div()
-                    .child(label.label(
-                        div().width(80.0).height(20.0).child(text("Accept")),
-                        LabelFor::Activate(check, act.clone()),
-                        move || usable.get(),
-                    ))
-                    .child(
-                        label.control(
-                            div()
-                                .role(gui::Role::CheckBox)
-                                .track_focus(check)
-                                .width(16.0)
-                                .height(16.0),
-                        ),
-                    )
-                    .child(Separator::DEFAULT.apply(div().height(1.0)))
-                    .child(Separator::new(Axis::Vertical, false).apply(div().width(1.0).height(20.0)))
-                    .child(
+            div()
+                .child(label.label(
+                    div().width(80.0).height(20.0).child(text("Accept")),
+                    LabelFor::Activate(check, act),
+                    move || usable.get(),
+                ))
+                .child(
+                    label.control(
                         div()
-                            .role(gui::Role::Button)
-                            .focusable()
-                            .child(visually_hidden(div().child(text("Close")), Hidden::Visually)),
-                    )
-                    .child(visually_hidden(div().child(text("Gone")), Hidden::Fully))
-                    .child(
-                        div()
-                            .role(gui::Role::Toolbar)
-                            .child(group.item(div().role(gui::Role::Button).child(text("Bold")), Item::new(0, a)))
-                            .child(group.item(
-                                div().role(gui::Role::Button).child(text("Italic")),
-                                Item::new(1, b).availability(Availability::Disabled),
-                            )),
-                    )
-                    .into_element()
-            }
+                            .role(gui::Role::CheckBox)
+                            .track_focus(check)
+                            .width(16.0)
+                            .height(16.0),
+                    ),
+                )
+                .child(Separator::DEFAULT.apply(div().height(1.0)))
+                .child(Separator::new(Axis::Vertical, false).apply(div().width(1.0).height(20.0)))
+                .child(
+                    div()
+                        .role(gui::Role::Button)
+                        .focusable()
+                        .child(visually_hidden(div().child(text("Close")), Hidden::Visually)),
+                )
+                .child(visually_hidden(div().child(text("Gone")), Hidden::Fully))
+                .child(
+                    div()
+                        .role(gui::Role::Toolbar)
+                        .child(group.item(div().role(gui::Role::Button).child(text("Bold")), Item::new(0, a)))
+                        .child(group.item(
+                            div().role(gui::Role::Button).child(text("Italic")),
+                            Item::new(1, b).availability(Availability::Disabled),
+                        )),
+                )
+                .into_element()
         })
         .into_element()
     });
@@ -1021,32 +732,31 @@ fn toolbar() -> (Scenario, [FocusHandle; 3], Rc<RefCell<Vec<&'static str>>>) {
     let log = Rc::clone(&clicked);
     let s = scenario(move || {
         let log = Rc::clone(&log);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let group = Roving::<&'static str>::new(Keymap::TOOLBAR, Direction::Ltr);
             let log = Rc::clone(&log);
-            move || {
-                let mut row = div().role(gui::Role::Toolbar).display(Display::Flex);
-                for (i, name) in ["X", "Y", "Z"].into_iter().enumerate() {
-                    let availability = if name == "Y" {
-                        Availability::Unavailable
-                    } else {
-                        Availability::Enabled
-                    };
-                    let log = Rc::clone(&log);
-                    let d = div()
-                        .role(gui::Role::Button)
-                        .aria_label(name)
-                        .width(40.0)
-                        .height(30.0)
-                        .child(text(name));
-                    row = row.child(
-                        group
-                            .item(d, Item::new(name, items[i]).label(name).availability(availability))
-                            .on_click(move |_| log.borrow_mut().push(name)),
-                    );
-                }
-                row.into_element()
+
+            let mut row = div().role(gui::Role::Toolbar).display(Display::Flex);
+            for (i, name) in ["X", "Y", "Z"].into_iter().enumerate() {
+                let availability = if name == "Y" {
+                    Availability::Unavailable
+                } else {
+                    Availability::Enabled
+                };
+                let log = Rc::clone(&log);
+                let d = div()
+                    .role(gui::Role::Button)
+                    .aria_label(name)
+                    .width(40.0)
+                    .height(30.0)
+                    .child(text(name));
+                row = row.child(
+                    group
+                        .item(d, Item::new(name, items[i]).label(name).availability(availability))
+                        .on_click(move |_| log.borrow_mut().push(name)),
+                );
             }
+            row.into_element()
         })
         .into_element()
     });
@@ -1094,4 +804,113 @@ fn an_unavailable_item_takes_focus_and_is_read_as_disabled_but_is_not_acted_on()
     }));
     s.settle().expect("settled");
     assert_eq!(*clicked.borrow(), ["X"], "a screen reader's Click does not act on it");
+}
+
+#[test]
+fn a_changed_member_builds_one_item_for_all_three_bindings() {
+    #[derive(Clone)]
+    struct Value;
+    let count = Rc::new(Cell::new(0usize));
+    let calls = Rc::clone(&count);
+    let available = Signal::new(Availability::Enabled);
+    let mut s = scenario(move || {
+        let calls = Rc::clone(&calls);
+        gui::component::once::component(move || {
+            let members = primitives::collection::Collection::new();
+            let focus = FocusHandle::new();
+            members.item_bound(div(), focus, move || {
+                if !gui::engine::forking() {
+                    calls.set(calls.get() + 1);
+                }
+                Item::new(Value, focus).availability(available.get())
+            })
+        })
+        .into_element()
+    });
+    let before = count.get();
+    s.act("disable member", || available.set(Availability::Disabled));
+    s.settle().expect("disabled");
+    assert_eq!(count.get(), before + 1);
+}
+
+#[test]
+fn an_open_popper_follows_its_alignment_handle() {
+    let first = gui::NodeRef::new();
+    let second = gui::NodeRef::new();
+    let part = gui::NodeRef::new();
+    let target = Signal::new(first);
+    let mut s = scenario(move || {
+        gui::component::once::component(move || {
+            let anchor = div()
+                .width(180.0)
+                .child(
+                    div()
+                        .padding_left(12.0)
+                        .child(div().named("first").node_ref(first).size(8.0)),
+                )
+                .child(
+                    div()
+                        .padding_left(36.0)
+                        .child(div().named("second").node_ref(second).size(8.0)),
+                )
+                .child(gui::deferred_at(
+                    move || primitives::popper::over(part, target.get(), Direction::Ltr, 0.0),
+                    div().named("popup").node_ref(part).size(40.0),
+                ));
+            div().padding_left(40.0).child(anchor)
+        })
+        .into_element()
+    });
+    let geometry = |s: &Scenario, name| {
+        let node = s.last().nodes.iter().find(|n| n.name == Some(name)).expect("mounted");
+        (node.id, node.bounds(gui::inspect::OUTSIDE).x)
+    };
+    let (id, x) = geometry(&s, "popup");
+    let (_, first_x) = geometry(&s, "first");
+    let (_, second_x) = geometry(&s, "second");
+    assert!(second_x > first_x);
+    assert!((x - first_x).abs() < f32::EPSILON, "popup {x}, first target {first_x}");
+    s.act("align with second", || target.set(second));
+    s.settle().expect("popup moved");
+    let (after, x) = geometry(&s, "popup");
+    assert_eq!(id, after);
+    assert!(
+        (x - second_x).abs() < f32::EPSILON,
+        "popup {x}, second target {second_x}"
+    );
+}
+
+#[test]
+fn a_kept_content_is_named_only_while_open() {
+    use primitives::relation::{Linked, Points};
+    for points in [Points::Controls, Points::DescribedBy] {
+        let open = Signal::new(false);
+        let mut s = scenario(move || {
+            gui::component::once::component(move || {
+                let pair = Linked::new(points);
+                div()
+                    .child(pair.trigger(div().role(gui::Role::Button).aria_label("Show"), open))
+                    .child(pair.content(div().role(gui::Role::Group).aria_label("Details"), false))
+            })
+            .into_element()
+        });
+        let mut ts = gui::text::TextSystem::new();
+        for expanded in [false, true, false] {
+            s.act("toggle", || open.set(expanded));
+            s.settle().expect("settled");
+            let tree = gui::access::tree(s.last(), None, 1.0, "w", &mut ts);
+            let node = |name| {
+                tree.nodes
+                    .iter()
+                    .find(|(_, n)| n.label() == Some(name))
+                    .expect("mounted")
+            };
+            let targets = match points {
+                Points::Controls => node("Show").1.controls(),
+                Points::DescribedBy => node("Show").1.described_by(),
+            };
+            let content = node("Details").0;
+            assert_eq!(targets, if expanded { std::slice::from_ref(&content) } else { &[] });
+        }
+    }
 }

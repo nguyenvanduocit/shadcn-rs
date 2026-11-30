@@ -20,10 +20,24 @@
 //!   aligned (start, centre, end; the start and end of a top or bottom edge
 //!   swap right to left).
 
-use gui::{Direction, Placement, Positioning, Side, SideAlign};
+use gui::{Direction, NodeRef, Placement, Positioning, Side, SideAlign};
 
 /// reka's arrow, width by height (`shared/component/Arrow.vue`).
 pub const ARROW: (f32, f32) = (10.0, 5.0);
+
+/// Align a part in the popup with a part in its anchor, as for a selected
+/// option's label and the trigger's value. Attach each reference to its
+/// node. Read a changing reference inside [`gui::deferred_at`] so the
+/// open popup follows the new target without remounting.
+#[must_use]
+pub const fn over(part: NodeRef, anchor_part: NodeRef, direction: Direction, min_height: f32) -> Positioning {
+    Positioning::Over {
+        part,
+        anchor_part,
+        direction,
+        min_height,
+    }
+}
 
 /// Where a floating part asks to go, with reka's defaults.
 #[derive(Clone, Copy, Debug, PartialEq)]

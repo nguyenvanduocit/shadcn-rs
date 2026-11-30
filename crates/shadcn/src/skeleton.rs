@@ -4,15 +4,15 @@
 use gui::prelude::*;
 use gui::{Animation, Div, div};
 
-use crate::theme::theme;
+use crate::theme::{ColorRole, use_theme};
 
 /// A placeholder; give it the size of what it stands for, `skeleton().height(16.0).width(250.0)`.
 #[must_use]
 pub fn skeleton() -> Div {
-    let t = theme();
+    let t = use_theme();
     div()
         .named("skeleton")
         .radius(8.0)
-        .background(t.primary.opacity(0.1))
+        .background(move || t.color(ColorRole::Primary).opacity(0.1))
         .animation(Animation::pulse())
 }

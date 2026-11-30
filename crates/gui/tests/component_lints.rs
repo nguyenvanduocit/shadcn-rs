@@ -196,8 +196,6 @@ const SIGNAL_CELLS: &[(&str, &str)] = &[
 /// family by family, and the lint is on for a family from its port.
 #[rustfmt::skip]
 const CAPTURED_CELLS: &[(&str, &str)] = &[
-    ("primitives:avatar.rs: Avatar::image captures told", "an effect's memory of the status it last told the root (a typed `Rc<std::cell::Cell>` the K4g r1 lint now sees): the avatar family's S8 port moves it into a signal (ADR-0028)"),
-    ("primitives:avatar.rs: Fallback::new captures last", "the avatar family's S8 port moves it into a signal (ADR-0028)"),
     ("primitives:drawer.rs: Drawer<P>::new captures counted", "the drawer family's S8 port moves it into a signal (ADR-0028)"),
 ];
 

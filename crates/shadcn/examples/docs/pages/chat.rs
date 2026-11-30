@@ -11,12 +11,11 @@ use shadcn::{
     BubbleAlign, BubbleProps, BubbleVariant, ButtonSize, ButtonVariant, InputGroupAlign, InputGroupButtonSize,
     MarkerVariant, MenuItem, MessageProps, MessageScrollerDirection, MessageScrollerProps, TraceStatus, bubble,
     bubble_content, button, dropdown_menu, dropdown_menu_content, dropdown_menu_item, dropdown_menu_separator,
-    dropdown_menu_trigger, empty, empty_description, empty_header, empty_media_icon, empty_title, hover_card,
-    hover_card_content, hover_card_trigger, input_group, input_group_addon, input_group_button, input_group_textarea,
-    marker, marker_content, message, message_content, message_scroller, message_scroller_button,
-    message_scroller_provider, message_scroller_viewport, progress, spinner, theme, tooltip, tooltip_content,
-    tooltip_trigger, trace, trace_action, trace_collapsible, trace_collapsible_content, trace_collapsible_trigger,
-    trace_end_icon, trace_icon, trace_line, trace_title,
+    dropdown_menu_trigger, hover_card, hover_card_content, hover_card_trigger, input_group, input_group_addon,
+    input_group_button, input_group_textarea, marker, message, message_content, message_scroller,
+    message_scroller_button, message_scroller_provider, message_scroller_viewport, progress, spinner, theme, tooltip,
+    tooltip_content, tooltip_trigger, trace, trace_action, trace_collapsible, trace_collapsible_content,
+    trace_collapsible_trigger, trace_end_icon, trace_icon, trace_line, trace_title,
 };
 
 use super::markdown::markdown;
@@ -104,10 +103,8 @@ impl Checkpoints {
                 };
                 let me = self.clone();
                 let mark = checkpoint.map(|label| {
-                    marker(
-                        MarkerVariant::Separator,
-                        Element::Empty,
-                        marker_content(MarkerVariant::Separator)
+                    marker(MarkerVariant::Separator, Element::Empty, |content| {
+                        content
                             .display(Display::Flex)
                             .align_items(Align::Center)
                             .gap(8.0)
@@ -118,8 +115,8 @@ impl Checkpoints {
                                         .child("Restore")
                                         .on_click(move |_| me.restore(i)),
                                 )
-                            }),
-                    )
+                            })
+                    })
                 });
                 [Some(turn), mark].into_iter().flatten()
             });
@@ -965,14 +962,16 @@ impl Agent {
         let (reset, send) = (self.clone(), self.clone());
         let last = turns.len().saturating_sub(1);
         let body = if turns.is_empty() {
-            empty().height(pct(100.0)).child(
-                empty_header()
-                    .child(empty_media_icon(Icon::MessageCircleDashed))
-                    .child(empty_title("What should we build?"))
-                    .child(empty_description(
-                        "The agent can read your code, run commands and make changes. Press send to start.",
-                    )),
-            )
+            shadcn::empty(|empty| {
+                empty.height(pct(100.0)).header(|header| {
+                    header
+                        .media_icon(Icon::MessageCircleDashed)
+                        .title("What should we build?")
+                        .description(
+                            "The agent can read your code, run commands and make changes. Press send to start.",
+                        )
+                })
+            })
         } else {
             let me = self.clone();
             message_scroller()

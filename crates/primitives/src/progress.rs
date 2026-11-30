@@ -146,16 +146,22 @@ impl Progress {
     /// `d` as the bar: role, range, and the percentage as its value text.
     #[must_use]
     pub fn root(self, d: Div, text: ProgressText) -> Div {
+        d.role(Role::ProgressIndicator).aria_value_range(self.range(text))
+    }
+
+    /// The accessible range presented by this value.
+    #[must_use]
+    pub fn range(self, text: ProgressText) -> ValueRange {
         let percent = self.value.map(|_| {
             let rounded = (self.fraction() * 100.0).round();
             (text.percent)(f64_to_i64(rounded))
         });
-        d.role(Role::ProgressIndicator).aria_value_range(ValueRange {
+        ValueRange {
             now: self.value,
             min: 0.0,
             max: self.max,
             text: percent,
-        })
+        }
     }
 }
 

@@ -16,9 +16,7 @@ use gui::app::Scenario;
 use gui::interact::Flag;
 use gui::prelude::*;
 use gui::reactive::Signal;
-use gui::{
-    Color, Element, FocusHandle, Interaction, ListState, ScrollHandle, component, div, text, text_input, virtual_list,
-};
+use gui::{Color, Element, FocusHandle, Interaction, ListState, ScrollHandle, div, text, text_input, virtual_list};
 
 /// The background of the node named `name` as the last frame painted it.
 fn look(s: &Scenario, name: &str) -> Option<Color> {
@@ -124,19 +122,16 @@ fn a_scroll_handle_reports_the_row_a_focus_handle_moved_to() {
     let other = FocusHandle::new();
     let on_b = Signal::new(false);
     let sh = scroll;
-    // Each row holds a component reading `on_b`, which holds the handle or
-    // not: moving it renders those again, not the rows nor the container.
     let row = move |key: u64, on: bool| {
-        div().key(key).height(30.0).child(component((), move |_| {
-            move || {
-                let holds = on_b.get() == on;
+        div().key(key).height(30.0).child(gui::component::dynamic_view(
+            move || on_b.get() == on,
+            move |holds| {
                 div()
                     .size(20.0)
                     .child(text(format!("row {key}")))
-                    .track_focus(if holds { focus } else { other })
-                    .into_element()
-            }
-        }))
+                    .track_focus(if *holds { focus } else { other })
+            },
+        ))
     };
     let mut s = Scenario::measuring(
         move || -> Element {

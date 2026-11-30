@@ -5,8 +5,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gui::component::once;
 use gui::prelude::*;
-use gui::{Scenario, component, div};
+use gui::{Scenario, div};
 use shadcn::design::{Corner, VEGA};
 use shadcn::theme::{ColorRole, RadiusStep, Scheme, Theme, ThemeHandle, Tone, install};
 
@@ -21,16 +22,14 @@ fn app(swatch: fn(ThemeHandle) -> gui::Div) -> (impl Fn() -> gui::Element, Insta
     let render = move || {
         let keep = Rc::clone(&keep);
         div()
-            .child(component((), move |_| {
+            .child(once::component(move || {
                 let (t, _) = install(Theme::default(), VEGA);
                 keep.set(Some(t));
-                move || {
-                    div()
-                        .display(Display::Flex)
-                        .flex_wrap(true)
-                        .children((0..N).map(|_| swatch(t).named("swatch").size(20.0)))
-                        .into_element()
-                }
+                div()
+                    .display(Display::Flex)
+                    .flex_wrap(true)
+                    .children((0..N).map(|_| swatch(t).named("swatch").size(20.0)))
+                    .into_element()
             }))
             .into_element()
     };

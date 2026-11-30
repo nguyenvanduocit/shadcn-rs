@@ -5,7 +5,7 @@ use gui::{Color, Div, div, text};
 
 use crate::focus::StateLook;
 use crate::separator::{Orientation, separator};
-use crate::theme::theme;
+use crate::theme::{ColorRole, Tone, use_theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ItemVariant {
@@ -34,8 +34,9 @@ pub enum ItemMediaVariant {
 
 /// An item: put [`item_media`], [`item_content`] and [`item_actions`] in it.
 #[must_use]
-pub fn item(variant: ItemVariant, size: ItemSize) -> Div {
-    let t = theme();
+fn item_node(variant: ItemVariant, size: ItemSize) -> Div {
+    let t = use_theme();
+    let design = crate::use_design();
     let d = div()
         .named("item")
         .transition(Properties::COLORS)
@@ -46,14 +47,22 @@ pub fn item(variant: ItemVariant, size: ItemSize) -> Div {
         .border_color(Color::TRANSPARENT)
         .text_size(14.0)
         .line_height(20.0)
-        .radius(8.0)
+        .radius(move || t.corner(design.item()))
         .flex_wrap(true);
     let d = match variant {
         ItemVariant::Default => d,
-        ItemVariant::Outline => d.border_color(t.border),
-        ItemVariant::Muted => d.background(t.muted.opacity(0.5)),
+        ItemVariant::Outline => d.border_color(t.bind_ink(Tone::role(ColorRole::Border))),
+        ItemVariant::Muted => d.background(move || t.color(ColorRole::Muted).opacity(0.5)),
     };
-    let d = d.with_interaction(|d, i| d.focus_ring_on(i, &t));
+    let d = d.with_interaction(|d, i| {
+        d.bound_focus_ring(i, move || {
+            if variant == ItemVariant::Outline {
+                t.color(ColorRole::Border)
+            } else {
+                Color::TRANSPARENT
+            }
+        })
+    });
     match size {
         ItemSize::Default => d.padding(16.0).gap(16.0),
         ItemSize::Sm => d.padding_y(12.0).padding_x(16.0).gap(10.0),
@@ -63,18 +72,26 @@ pub fn item(variant: ItemVariant, size: ItemSize) -> Div {
 /// An item that is a link (`as-child` on an `<a>`): focusable, tinted on
 /// hover; add where it goes with `.on_click`.
 #[must_use]
-pub fn item_link(variant: ItemVariant, size: ItemSize) -> Div {
-    let t = theme();
-    item(variant, size)
+fn item_link_node(variant: ItemVariant, size: ItemSize) -> Div {
+    let t = use_theme();
+    item_node(variant, size)
         .cursor(Cursor::Pointer)
         .focusable()
-        .with_interaction(|d, i| d.background_while(move || i.hovered(), t.accent.opacity(0.5)))
+        .with_interaction(|d, i| {
+            d.background(move || {
+                if i.hovered() {
+                    Some(t.color(ColorRole::Accent).opacity(0.5))
+                } else {
+                    (variant == ItemVariant::Muted).then(|| t.color(ColorRole::Muted).opacity(0.5))
+                }
+            })
+        })
 }
 
 /// The icon, avatar or image at the start of an item.
 #[must_use]
-pub fn item_media(variant: ItemMediaVariant) -> Div {
-    let t = theme();
+fn item_media(variant: ItemMediaVariant) -> Div {
+    let t = use_theme();
     let d = div()
         .named("item-media")
         .display(Display::Flex)
@@ -87,9 +104,9 @@ pub fn item_media(variant: ItemMediaVariant) -> Div {
         ItemMediaVariant::Icon => d
             .size(32.0)
             .border(1.0)
-            .border_color(t.border)
+            .border_color(t.bind_ink(Tone::role(ColorRole::Border)))
             .radius(6.0)
-            .background(t.muted),
+            .background(t.bind_ink(Tone::role(ColorRole::Muted))),
         ItemMediaVariant::Image => d.size(40.0).radius(6.0).overflow(Overflow::Hidden),
     }
 }
@@ -100,7 +117,7 @@ pub fn item_media(variant: ItemMediaVariant) -> Div {
 /// taller title-and-description column. The item cannot see what its
 /// children hold, so its caller picks this over [`item_media`].
 #[must_use]
-pub fn item_media_described(variant: ItemMediaVariant) -> Div {
+fn item_media_described(variant: ItemMediaVariant) -> Div {
     item_media(variant)
         .align_self(Align::Start)
         .position(Position::Relative)
@@ -109,12 +126,11 @@ pub fn item_media_described(variant: ItemMediaVariant) -> Div {
 
 /// Title and description, taking the free width.
 #[must_use]
-pub fn item_content() -> Div {
+fn item_content() -> Div {
     div()
         .named("item-content")
         .display(Display::Flex)
         .flex(Flex::grow(1.0))
-        .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .gap(4.0)
 }
@@ -122,7 +138,7 @@ pub fn item_content() -> Div {
 /// The title: words, or a [`gui::Text`] with styled spans; add a badge
 /// beside it with `.child`.
 #[must_use]
-pub fn item_title(title: impl IntoElement) -> Div {
+fn item_title(title: impl IntoElement) -> Div {
     // `w-fit` in the content column: as wide as its text, not stretched.
     div()
         .named("item-title")
@@ -139,11 +155,11 @@ pub fn item_title(title: impl IntoElement) -> Div {
 
 /// Up to two lines of muted text under the title.
 #[must_use]
-pub fn item_description(description: impl Into<String>) -> impl IntoElement {
-    let t = theme();
+fn item_description(description: impl Into<String>) -> impl IntoElement {
+    let t = use_theme();
     text(description)
         .named("item-description")
-        .text_color(t.muted_foreground)
+        .text_color(t.bind_ink(Tone::role(ColorRole::MutedForeground)))
         .line_clamp(2)
         .text_size(14.0)
         .line_height(20.0)
@@ -153,7 +169,7 @@ pub fn item_description(description: impl Into<String>) -> impl IntoElement {
 
 /// Buttons at the end of an item.
 #[must_use]
-pub fn item_actions() -> Div {
+fn item_actions() -> Div {
     div()
         .named("item-actions")
         .display(Display::Flex)
@@ -163,7 +179,7 @@ pub fn item_actions() -> Div {
 
 /// A full-width row above the rest of the item.
 #[must_use]
-pub fn item_header() -> Div {
+fn item_header() -> Div {
     div()
         .named("item-header")
         .display(Display::Flex)
@@ -175,7 +191,7 @@ pub fn item_header() -> Div {
 
 /// A full-width row below the rest of the item.
 #[must_use]
-pub fn item_footer() -> Div {
+fn item_footer() -> Div {
     div()
         .named("item-footer")
         .display(Display::Flex)
@@ -187,7 +203,7 @@ pub fn item_footer() -> Div {
 
 /// A list of items.
 #[must_use]
-pub fn item_group() -> Div {
+fn item_group_node() -> Div {
     div()
         .named("item-group")
         .display(Display::Flex)
@@ -196,6 +212,105 @@ pub fn item_group() -> Div {
 
 /// The rule between items in a group.
 #[must_use]
-pub fn item_separator() -> Div {
+fn item_separator() -> Div {
     separator(Orientation::Horizontal).named("item-separator").margin_y(0.0)
+}
+
+use crate::base_parts::{Content, Parts, build};
+
+/// The scope for the item builder.
+pub struct ItemScope;
+
+/// The scope for the item content builder.
+pub struct ItemContentScope;
+
+/// The scope for the item group builder.
+pub struct ItemGroupScope;
+
+#[must_use]
+/// Builds the component from its parent-scoped parts.
+///
+/// ```compile_fail
+/// shadcn::item(shadcn::ItemVariant::Default, shadcn::ItemSize::Sm, |item| item.content(|content| content.actions(|actions| actions)));
+/// ```
+pub fn item(
+    variant: ItemVariant,
+    size: ItemSize,
+    parts: impl for<'s> FnOnce(Parts<'s, ItemScope>) -> Parts<'s, ItemScope>,
+) -> Div {
+    build(item_node(variant, size), ItemScope, parts)
+}
+
+#[must_use]
+pub fn item_link(
+    variant: ItemVariant,
+    size: ItemSize,
+    parts: impl for<'s> FnOnce(Parts<'s, ItemScope>) -> Parts<'s, ItemScope>,
+) -> Div {
+    build(item_link_node(variant, size), ItemScope, parts)
+}
+
+#[must_use]
+pub fn item_group(parts: impl for<'s> FnOnce(Parts<'s, ItemGroupScope>) -> Parts<'s, ItemGroupScope>) -> Div {
+    build(item_group_node(), ItemGroupScope, parts)
+}
+
+impl Parts<'_, ItemScope> {
+    pub fn media(
+        self,
+        variant: ItemMediaVariant,
+        parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>,
+    ) -> Self {
+        let node = item_media(variant);
+        self.child(build(node, Content, parts))
+    }
+    pub fn media_described(
+        self,
+        variant: ItemMediaVariant,
+        parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>,
+    ) -> Self {
+        let node = item_media_described(variant);
+        self.child(build(node, Content, parts))
+    }
+    pub fn content(
+        self,
+        parts: impl for<'s> FnOnce(Parts<'s, ItemContentScope>) -> Parts<'s, ItemContentScope>,
+    ) -> Self {
+        let node = item_content();
+        self.child(build(node, ItemContentScope, parts))
+    }
+    pub fn actions(self, parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>) -> Self {
+        let node = item_actions();
+        self.child(build(node, Content, parts))
+    }
+    pub fn header(self, parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>) -> Self {
+        let node = item_header();
+        self.child(build(node, Content, parts))
+    }
+    pub fn footer(self, parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>) -> Self {
+        let node = item_footer();
+        self.child(build(node, Content, parts))
+    }
+}
+
+impl Parts<'_, ItemContentScope> {
+    pub fn title(self, value: impl IntoElement) -> Self {
+        self.child(item_title(value))
+    }
+    pub fn description(self, value: impl Into<String>) -> Self {
+        self.child(item_description(value))
+    }
+    pub fn title_with(
+        self,
+        title: impl IntoElement,
+        parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>,
+    ) -> Self {
+        self.child(build(item_title(title), Content, parts))
+    }
+}
+
+impl Parts<'_, ItemGroupScope> {
+    pub fn separator(self) -> Self {
+        self.child(item_separator())
+    }
 }

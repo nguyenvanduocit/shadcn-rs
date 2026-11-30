@@ -5,9 +5,9 @@ use gui::prelude::*;
 use gui::{Icon, ImageSource, Modifiers, NamedKey, ScenarioError, SideAlign, Signal, div, icon, text};
 use shadcn::theme::{ColorRole, Tone};
 use shadcn::{
-    ButtonSize, ButtonVariant, CommandItem, CommandSection, avatar, avatar_fallback, avatar_image, button, combobox,
-    combobox_input, combobox_item_indicator, combobox_items, combobox_list, combobox_trigger, command, command_input,
-    command_list, popover, popover_content, popover_trigger, theme,
+    ButtonSize, ButtonVariant, CommandItem, CommandSection, avatar, button, combobox, combobox_input,
+    combobox_item_indicator, combobox_items, combobox_list, combobox_trigger, command, command_input, command_list,
+    popover, popover_content, popover_trigger, theme,
 };
 
 use crate::{MOTION_MS, Render, Shot, demo, motion_frames, page, photo};
@@ -155,10 +155,11 @@ pub fn render() -> Render {
             let photos = Rc::clone(&photos);
             move |login: &str| {
                 let source = photos.iter().find(|(u, _)| *u == login).and_then(|(_, p)| p.as_ref());
-                avatar()
-                    .size(20.0)
-                    .child(avatar_image(source))
-                    .child(avatar_fallback(login.chars().take(1).collect::<String>()))
+                avatar(|a| {
+                    a.image(source);
+                    a.fallback(login.chars().take(1).collect::<String>());
+                })
+                .size(20.0)
             }
         };
         let outline = || button(ButtonVariant::Outline, ButtonSize::Default);

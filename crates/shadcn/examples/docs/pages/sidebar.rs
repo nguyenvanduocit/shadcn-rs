@@ -7,9 +7,9 @@ use gui::{Div, Element, Icon, Model, ScenarioError, Signal, TextField, div, icon
 use shadcn::focus::StateLook;
 use shadcn::{
     ButtonSize, ButtonVariant, Orientation, SidebarCollapsible, SidebarMenuButtonProps, SidebarMenuButtonSize,
-    SidebarMenuButtonVariant, SidebarMenuSubButtonSize, SidebarSide, SidebarVariant, avatar, avatar_fallback,
-    breadcrumb, breadcrumb_item, breadcrumb_link, breadcrumb_list, breadcrumb_page, breadcrumb_separator, button,
-    separator, sidebar, sidebar_content, sidebar_footer, sidebar_group, sidebar_group_action, sidebar_group_content,
+    SidebarMenuButtonVariant, SidebarMenuSubButtonSize, SidebarSide, SidebarVariant, avatar, breadcrumb,
+    breadcrumb_item, breadcrumb_link, breadcrumb_list, breadcrumb_page, breadcrumb_separator, button, separator,
+    sidebar, sidebar_content, sidebar_footer, sidebar_group, sidebar_group_action, sidebar_group_content,
     sidebar_group_label, sidebar_header, sidebar_input, sidebar_inset, sidebar_menu, sidebar_menu_action,
     sidebar_menu_badge, sidebar_menu_button, sidebar_menu_item, sidebar_menu_skeleton, sidebar_menu_sub,
     sidebar_menu_sub_button, sidebar_menu_sub_item, sidebar_provider, sidebar_rail, sidebar_separator, sidebar_trigger,
@@ -285,8 +285,8 @@ fn team_switcher() -> Div {
 }
 
 fn nav_user() -> Div {
-    let initials = avatar_fallback("CN").radius(10.0);
-    identity(avatar().radius(10.0).child(initials), "shadcn", "m@example.com")
+    let initials = avatar(|a| a.fallback_with("CN", None, |d| d.radius(10.0))).radius(10.0);
+    identity(initials, "shadcn", "m@example.com")
 }
 
 fn nav_main(demo: &Demo) -> Div {

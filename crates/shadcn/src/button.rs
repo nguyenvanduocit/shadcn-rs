@@ -5,8 +5,8 @@ use gui::style::BackgroundClip;
 use gui::{Div, Element, div};
 
 use crate::design::{DesignHandle, HoverOn, Size, use_design};
-use crate::focus::{StateLook, destructive_ring, focus_ring};
-use crate::theme::{Colors, ThemeHandle, theme, use_theme};
+use crate::focus::StateLook;
+use crate::theme::{ColorRole, Scheme, ThemeHandle, use_theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ButtonVariant {
@@ -34,8 +34,7 @@ pub enum ButtonSize {
 
 /// A button box; add its label and icons with `.child`, its action with `.on_click`. Its metrics, corner,
 /// label text and the tones styles disagree on come from the style in scope ([`use_design`]).
-pub fn button(variant: ButtonVariant, size: ButtonSize) -> Button {
-    let t = theme();
+pub fn button<M>(variant: impl gui::value::IntoValue<ButtonVariant, M>, size: ButtonSize) -> Button {
     let (th, d) = (use_theme(), use_design());
     let (step, square) = metric(size);
     let i = Interaction::new();
@@ -55,11 +54,20 @@ pub fn button(variant: ButtonVariant, size: ButtonSize) -> Button {
         .background_clip(BackgroundClip::PaddingBox)
         .focusable()
         .dim_disabled(i, 0.5);
+    let paint = ButtonPaint {
+        interaction: i,
+        theme: th,
+        design: d,
+    };
+    let base = match variant.into_value() {
+        gui::value::Value::Fixed(v) => paint.apply(base, Some(v), move || v),
+        gui::value::Value::Bound(read) => paint.apply(base, None, move || read()),
+    };
     Button {
-        el: sized(styled(base, i, variant, &t, th, d), size, th, d),
+        el: sized(base, size, th, d),
         interaction: i,
         // Upstream narrows on a marked icon in the text sizes only; a square size keeps its icon centred.
-        beside_icon: (!square).then(|| d.spacing().beside_icon.get(step)),
+        beside_icon: (!square).then_some((d, step)),
         icon_start: false,
         icon_end: false,
     }
@@ -74,7 +82,7 @@ pub struct Button {
     /// What the pointer and keyboard do to it, which its bindings read.
     interaction: Interaction,
     /// The padding on the side of a marked icon; none in a square (icon-only) size.
-    beside_icon: Option<f32>,
+    beside_icon: Option<(DesignHandle, Size)>,
     icon_start: bool,
     icon_end: bool,
 }
@@ -113,9 +121,10 @@ impl Button {
     /// The button's box, its padding decided by its marked icons.
     #[must_use]
     pub fn into_div(self) -> Div {
-        let Some(beside) = self.beside_icon else {
+        let Some((design, step)) = self.beside_icon else {
             return self.el;
         };
+        let beside = move || design.spacing().beside_icon.get(step);
         let el = if self.icon_start {
             self.el.padding_left(beside)
         } else {
@@ -237,72 +246,138 @@ const fn metric(size: ButtonSize) -> (Size, bool) {
     }
 }
 
-fn styled(d: Div, i: Interaction, variant: ButtonVariant, t: &Colors, th: ThemeHandle, design: DesignHandle) -> Div {
-    let t = *t;
-    let colors = design.colors();
-    // Hover reads the node's flag through a source: no tracker per binding.
-    let d = match variant {
-        // `bg-primary hover:bg-primary/80`; styles whose default changes only on links leave it.
-        ButtonVariant::Default => d
-            .background(match colors.default_hover {
-                HoverOn::All => i.hover(t.primary, t.primary.opacity(0.8)),
-                HoverOn::LinksOnly => i.hover(t.primary, t.primary),
-            })
-            .text_color(t.primary_foreground),
-        // `bg-destructive/10 hover:bg-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30
-        // text-destructive`, the same in every style.
-        ButtonVariant::Destructive => d
-            .background(if t.dark {
-                i.hover(t.destructive.opacity(0.2), t.destructive.opacity(0.3))
+#[derive(Clone, Copy)]
+struct ButtonPaint {
+    interaction: Interaction,
+    theme: ThemeHandle,
+    design: DesignHandle,
+}
+
+impl ButtonPaint {
+    fn background(self, variant: ButtonVariant) -> Option<gui::Color> {
+        let (th, i, design) = (self.theme, self.interaction, self.design);
+        match variant {
+            ButtonVariant::Default => {
+                let color = th.color(ColorRole::Primary);
+                Some(
+                    if i.hovered() && matches!(design.colors().default_hover, HoverOn::All) {
+                        color.opacity(0.8)
+                    } else {
+                        color
+                    },
+                )
+            }
+            ButtonVariant::Destructive => {
+                let base = if th.scheme() == Scheme::Dark { 0.2 } else { 0.1 };
+                Some(
+                    th.color(ColorRole::Destructive)
+                        .opacity(if i.hovered() { base + 0.1 } else { base }),
+                )
+            }
+            ButtonVariant::Outline => {
+                let fill = design.colors().outline;
+                Some(th.ink(if i.hovered() { fill.hovered } else { fill.rest }))
+            }
+            ButtonVariant::Secondary => Some(if i.hovered() {
+                th.ink(design.colors().secondary_hover)
             } else {
-                i.hover(t.destructive.opacity(0.1), t.destructive.opacity(0.2))
-            })
-            .text_color(t.destructive),
-        ButtonVariant::Outline => {
-            let fill = colors.outline;
-            d.border_color(if t.dark { t.input } else { t.border })
-                .background(i.hover(th.ink(fill.rest), th.ink(fill.hovered)))
-                .shadow(th.shadow(design.elevation().control))
-                .text_color(i.hover(None, Some(t.foreground)))
+                th.color(ColorRole::Secondary)
+            }),
+            ButtonVariant::Ghost => i.hovered().then(|| {
+                let color = th.color(ColorRole::Muted);
+                if th.scheme() == Scheme::Dark {
+                    color.opacity(0.5)
+                } else {
+                    color
+                }
+            }),
+            ButtonVariant::Link => None,
         }
-        ButtonVariant::Secondary => d
-            .background(i.hover(t.secondary, th.ink(colors.secondary_hover)))
-            .text_color(t.secondary_foreground),
-        // No base colour: a ghost button takes its parent's, as shadcn's does. `hover:bg-muted
-        // dark:hover:bg-muted/50 hover:text-foreground`, the same in every style.
-        ButtonVariant::Ghost => d
-            .background(i.hover(None, Some(if t.dark { t.muted.opacity(0.5) } else { t.muted })))
-            .text_color(i.hover(None, Some(t.foreground))),
-        ButtonVariant::Link => d
-            .text_color(t.primary)
-            .underline_offset(4.0)
-            .underline(i.hover(false, true)),
-    };
-    let ring = if variant == ButtonVariant::Destructive {
-        destructive_ring(gui::Style::default(), &t)
-    } else {
-        focus_ring(gui::Style::default(), &t)
-    };
-    d.ring_while(move || i.focus_visible(), &ring)
+    }
+
+    fn foreground(self, variant: ButtonVariant) -> Option<gui::Color> {
+        let role = match variant {
+            ButtonVariant::Default => ColorRole::PrimaryForeground,
+            ButtonVariant::Destructive => ColorRole::Destructive,
+            ButtonVariant::Secondary => ColorRole::SecondaryForeground,
+            ButtonVariant::Link => ColorRole::Primary,
+            ButtonVariant::Outline | ButtonVariant::Ghost if self.interaction.hovered() => ColorRole::Foreground,
+            ButtonVariant::Outline | ButtonVariant::Ghost => return None,
+        };
+        Some(self.theme.color(role))
+    }
+
+    fn apply(self, d: Div, fixed: Option<ButtonVariant>, variant: impl Fn() -> ButtonVariant + Clone + 'static) -> Div {
+        let (i, th, design) = (self.interaction, self.theme, self.design);
+        let background = variant.clone();
+        let foreground = variant.clone();
+        let border = variant.clone();
+        let mut d = d
+            .when(fixed != Some(ButtonVariant::Link), |d| {
+                d.background(move || self.background(background()))
+            })
+            .text_color(move || self.foreground(foreground()))
+            .bound_focus_ring(i, move || {
+                if border() == ButtonVariant::Outline {
+                    th.color(if th.scheme() == Scheme::Dark {
+                        ColorRole::Input
+                    } else {
+                        ColorRole::Border
+                    })
+                } else {
+                    gui::Color::TRANSPARENT
+                }
+            });
+        if fixed.is_none() || fixed == Some(ButtonVariant::Outline) {
+            let shadow = variant.clone();
+            d = d.shadow(move || {
+                if shadow() == ButtonVariant::Outline {
+                    th.shadow(design.elevation().control)
+                } else {
+                    gui::style::Shadows::new()
+                }
+            });
+        }
+        if fixed.is_none() || fixed == Some(ButtonVariant::Link) {
+            let underline = variant.clone();
+            d = d
+                .underline_offset(4.0)
+                .underline(move || underline() == ButtonVariant::Link && i.hovered());
+        }
+        if fixed.is_none() || fixed == Some(ButtonVariant::Destructive) {
+            d = d.ring(move || {
+                i.focus_visible().then(|| {
+                    let color = if variant() == ButtonVariant::Destructive {
+                        th.color(ColorRole::Destructive)
+                            .opacity(if th.scheme() == Scheme::Dark { 0.4 } else { 0.2 })
+                    } else {
+                        th.color(ColorRole::Ring).opacity(0.5)
+                    };
+                    Ring::new(3.0, color)
+                })
+            });
+        }
+        d
+    }
 }
 
 /// The style's height, padding, gap, corner, label text and icon size for `size`.
 fn sized(d: Div, size: ButtonSize, th: ThemeHandle, design: DesignHandle) -> Div {
     let (step, square) = metric(size);
-    let spacing = design.spacing();
-    let text = th.text(design.text().control.get(step));
+    let spacing = move || design.spacing();
+    let text = move || th.text(design.text().control.get(step));
     let d = d
-        .radius(th.corner(design.corners().control.get(step)))
-        .gap(spacing.gap.get(step))
-        .text_size(text.size)
-        .line_height(text.line_height)
-        .font_weight(text.weight)
-        .icon_size(spacing.glyph.get(step));
-    let height = design.size().get(step);
+        .radius(move || th.corner(design.corners().control.get(step)))
+        .gap(move || spacing().gap.get(step))
+        .text_size(move || text().size)
+        .line_height(move || text().line_height)
+        .font_weight(move || text().weight)
+        .icon_size(move || spacing().glyph.get(step));
+    let height = move || design.size().get(step);
     if square {
         d.size(height)
     } else {
-        d.height(height).padding_x(spacing.control_x.get(step))
+        d.height(height).padding_x(move || spacing().control_x.get(step))
     }
 }
 
@@ -314,9 +389,22 @@ mod tests {
     use crate::design::VEGA;
 
     fn padding_x(b: Button) -> (f32, f32) {
-        let mut d = b.into_div();
-        let p = d.style_mut().padding;
-        (p.left, p.right)
+        let b = b.into_element();
+        let mut s =
+            gui::Scenario::measuring(move || div().child(b.clone()).into_element(), 240, 80, 1.0).expect("scenario");
+        s.settle().expect("mounted");
+        let node = s
+            .last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some("button"))
+            .expect("button");
+        let outer = node.bounds(gui::inspect::OUTSIDE);
+        let inner = node.content_box(gui::inspect::OUTSIDE);
+        (
+            inner.x - outer.x - node.look.border.left,
+            outer.right() - inner.right() - node.look.border.right,
+        )
     }
 
     #[test]

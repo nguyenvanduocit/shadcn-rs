@@ -350,11 +350,9 @@ fn a_kept_child_given_another_slot_lays_its_parent_out_again() {
 
 /// A component of one box named `name`, `w` wide (unsized when 0).
 fn comp(name: &'static str, w: f32) -> gui::ComponentElement {
-    gui::component(name, move |_| {
-        move || {
-            let d = div().named(name);
-            if w > 0.0 { d.width(w) } else { d }.into_element()
-        }
+    gui::component::once::component(move || {
+        let d = div().named(name);
+        if w > 0.0 { d.width(w) } else { d }
     })
 }
 
@@ -409,7 +407,7 @@ fn a_wrapper_components_slot_reaches_the_inner_root() {
         move || {
             let wide = wide.get();
             row(move |r| {
-                let wrapper = gui::component((), |_| move || comp("inner", 5.0).into_element());
+                let wrapper = gui::component::once::component(|| comp("inner", 5.0));
                 if wide {
                     r.fill(1.0, wrapper);
                 } else {
@@ -528,9 +526,7 @@ fn put<C: gui::layout::engine::LineKind + 'static>(r: &mut gui::Lay<C>, k: Key, 
             // A wrapper component: the slot is its inner root's.
             r.fixed(
                 12.0,
-                gui::component((), move |_| {
-                    move || gui::component((), move |_| move || bar(name, 1.0).into_element()).into_element()
-                }),
+                gui::component::once::component(move || gui::component::once::component(move || bar(name, 1.0))),
             );
         }
         7 => {

@@ -29,7 +29,6 @@
 //! **To assistive technology.** The image is an image (`role=img`, which
 //! `gui::Image` is); the root and fallback have no role.
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -120,7 +119,11 @@ impl Avatar {
     /// Where its image is (tracked): what the fallback and the look read.
     #[must_use]
     pub fn status(self) -> Status {
-        self.status.get()
+        if self.status.is_alive() {
+            self.status.get()
+        } else {
+            Status::Idle
+        }
     }
 
     /// The image part of the image `load` gives (read tracked), telling
@@ -140,10 +143,11 @@ impl Avatar {
         };
         // From the first value on: the root learns it before the first
         // frame, so a decoded picture never shows its fallback.
-        let told: Rc<std::cell::Cell<Option<Status>>> = Rc::default();
+        let told = Signal::new(None);
         gui::Effect::new(move || {
             let now = load().status();
-            if told.replace(Some(now)) != Some(now) {
+            if told.get_untracked() != Some(now) {
+                told.set(Some(now));
                 gui::untracked(|| {
                     if self.status.is_alive() {
                         self.status.set(now);
@@ -179,6 +183,9 @@ impl AvatarImage {
     /// part, so a broken or half-drawn picture never shows.
     #[must_use]
     pub fn source(self) -> Option<ImageSource> {
+        if !self.load.is_alive() {
+            return None;
+        }
         let load = self.load.get_untracked();
         load().image().cloned()
     }
@@ -219,12 +226,13 @@ impl Fallback {
             return me;
         };
         let timer = Delay::new();
-        let last: Rc<Cell<Option<bool>>> = Rc::default();
+        let last = Signal::new(None);
         gui::Effect::new(move || {
             let loaded = status().loaded();
-            if last.replace(Some(loaded)) == Some(loaded) {
+            if last.get_untracked() == Some(loaded) {
                 return;
             }
+            last.set(Some(loaded));
             gui::untracked(|| {
                 if me.waited.get() {
                     me.waited.set(false);
@@ -247,6 +255,9 @@ impl Fallback {
     /// has passed.
     #[must_use]
     pub fn shown(self) -> bool {
+        if !self.status.is_alive() {
+            return false;
+        }
         let status = self.status.get_untracked();
         !status().loaded() && self.waited.get()
     }

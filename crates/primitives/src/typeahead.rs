@@ -31,10 +31,10 @@
 
 use std::time::Duration;
 
-use gui::clock::{self, TimerId};
 use gui::{KeyEvent, Signal};
 
 use crate::collection::Items;
+use crate::hover::Delay;
 
 /// How long after the last key the search empties.
 pub const RESET: Duration = Duration::from_millis(1000);
@@ -43,7 +43,7 @@ pub const RESET: Duration = Duration::from_millis(1000);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Typeahead {
     search: Signal<String>,
-    timer: Signal<Option<TimerId>>,
+    timer: Delay,
 }
 
 impl Default for Typeahead {
@@ -59,45 +59,47 @@ impl Typeahead {
     pub fn new() -> Self {
         Self {
             search: Signal::labeled("typeahead", String::new()),
-            timer: Signal::new(None),
+            timer: Delay::new(),
         }
     }
 
     /// The search so far (tracked).
     #[must_use]
     pub fn search(self) -> String {
-        self.search.get()
+        if self.search.is_alive() {
+            self.search.get()
+        } else {
+            String::new()
+        }
     }
 
     /// Whether a search runs: something was typed less than [`RESET`] ago.
     #[must_use]
     pub fn is_searching(self) -> bool {
-        self.search.with_untracked(|s| !s.is_empty())
+        self.search.is_alive() && self.search.with_untracked(|s| !s.is_empty())
     }
 
     /// Add `typed` to the search, which empties [`RESET`] after this.
     pub fn push(self, typed: &str) {
-        self.search.update(|s| s.push_str(typed));
-        if let Some(t) = self.timer.get_untracked() {
-            clock::cancel(t);
+        if !self.search.is_alive() {
+            return;
         }
         let search = self.search;
-        let timer = gui::untracked(|| {
-            clock::after(RESET, move || {
-                if search.is_alive() {
-                    search.set(String::new());
-                }
-            })
+        self.timer.after(RESET, move || {
+            if search.is_alive() {
+                search.set(String::new());
+            }
         });
-        self.timer.set(Some(timer));
+        // Publishing the search may dispose its owner or start another search.
+        self.search.update(|s| s.push_str(typed));
     }
 
     /// Empty the search now (a menu closing, a select opening).
     pub fn reset(self) {
-        if let Some(t) = self.timer.get_untracked() {
-            clock::cancel(t);
+        if !self.search.is_alive() {
+            return;
         }
-        self.timer.set(None);
+        self.timer.cancel();
         self.search.set(String::new());
     }
 
@@ -105,8 +107,14 @@ impl Typeahead {
     /// `current`; `None` leaves focus where it is.
     #[must_use]
     pub fn find<I: Items + ?Sized>(self, typed: &str, items: &I, current: Option<usize>) -> Option<usize> {
+        if !self.search.is_alive() {
+            return None;
+        }
         self.push(typed);
-        self.search.with_untracked(|search| next_match(items, search, current))
+        if !self.search.is_alive() {
+            return None;
+        }
+        next_match(items, &self.search.get_untracked(), current)
     }
 
     /// The character `ev` adds to the search, if it is a search key: one
@@ -185,6 +193,25 @@ mod tests {
             |_| Availability::Enabled,
             move |i| Cow::Borrowed(words.get(i).copied().unwrap_or("")),
         )
+    }
+
+    #[test]
+    fn a_search_observer_can_dispose_the_list_as_a_key_is_typed() {
+        let parent = gui::Scope::new();
+        let t = parent.run(super::Typeahead::new);
+        let observer = gui::Scope::new();
+        observer.run(|| {
+            gui::Effect::new(move || {
+                if t.search() == "a" {
+                    parent.dispose();
+                }
+            })
+        });
+        assert_eq!(t.find("a", &labels(&["Apple"]), None), None);
+        t.push("late");
+        t.reset();
+        assert!(t.search().is_empty());
+        observer.dispose();
     }
 
     #[test]

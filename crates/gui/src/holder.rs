@@ -1064,7 +1064,7 @@ impl<K: Eq + std::hash::Hash + Clone + 'static, V: Copy + 'static> Keyed<K, V> {
     /// Count `n` operations of the live frame: the measure of its work (a
     /// fork reads, and does not copy a memo to count).
     fn count(self, n: u64) {
-        if !crate::component::is_cold_render() {
+        if !crate::engine::forking() {
             self.write(|m| m.work = m.work.saturating_add(n));
         }
     }
@@ -1110,7 +1110,7 @@ impl<K: Eq + std::hash::Hash + Clone + 'static, V: Copy + 'static> Keyed<K, V> {
     /// a cold frame registers may run live).
     #[track_caller]
     pub fn hold(self, key: &K, issue: impl FnOnce() -> V) -> V {
-        if crate::component::is_cold_render() || !crate::reactive::has_owner() {
+        if crate::engine::forking() || !crate::reactive::has_owner() {
             return self.get(key, issue);
         }
         // Issue, count the hold and install its release in one batch: what

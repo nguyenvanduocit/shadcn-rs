@@ -3,13 +3,12 @@ use gui::{Div, FocusHandle, Model, NamedKey, ScenarioError, Signal, div, text};
 use shadcn::{
     ButtonSize, ButtonVariant, DialogProps, Part, Questionnaire, QuestionnaireAnswer, QuestionnaireItem,
     QuestionnaireItemProps, QuestionnaireProgressState, QuestionnaireProps, QuestionnaireShortcuts,
-    QuestionnaireStatus, Toast, ToastKind, button, card, card_action, card_content, card_description, card_footer,
-    card_header, dialog, dialog_close, dialog_content, dialog_description, dialog_footer, dialog_header, dialog_title,
-    dialog_trigger, native_select, native_select_option, questionnaire, questionnaire_actions, questionnaire_choice,
-    questionnaire_choices, questionnaire_description, questionnaire_error, questionnaire_error_with,
-    questionnaire_input, questionnaire_item, questionnaire_next, questionnaire_previous, questionnaire_progress,
-    questionnaire_progress_with, questionnaire_reset, questionnaire_skip, questionnaire_submit, questionnaire_title,
-    theme, toaster,
+    QuestionnaireStatus, Toast, ToastKind, button, dialog, dialog_close, dialog_content, dialog_description,
+    dialog_footer, dialog_header, dialog_title, dialog_trigger, native_select, native_select_option, questionnaire,
+    questionnaire_actions, questionnaire_choice, questionnaire_choices, questionnaire_description, questionnaire_error,
+    questionnaire_error_with, questionnaire_input, questionnaire_item, questionnaire_next, questionnaire_previous,
+    questionnaire_progress, questionnaire_progress_with, questionnaire_reset, questionnaire_skip, questionnaire_submit,
+    questionnaire_title, theme, toaster,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -253,23 +252,30 @@ fn card_questionnaire() -> Part<QuestionnaireProps> {
 
 /// An item laid out as a card's header and content (`QuestionnaireTitle
 /// as-child` on `CardTitle`, and so on).
-fn card_item(name: &str, title: &str, description: &str, entries: &[(&str, &str)]) -> Part<QuestionnaireItemProps> {
-    questionnaire_item(name)
-        .child(
-            card_header()
-                // `as-child` merges the title's `text-base` into `CardTitle`'s
+fn card_item<'s>(
+    section: shadcn::CardSection<'s>,
+    name: &str,
+    title: &str,
+    description: &str,
+    entries: &[(&str, &str)],
+) -> shadcn::FilledCardSection<'s> {
+    section.fill_part(questionnaire_item(name), |card| {
+        card.header(|header| {
+            header // `as-child` merges the title's `text-base` into `CardTitle`'s
                 // `leading-none`, and `text-base`'s 24px line wins (Chrome).
                 .child(questionnaire_title(title.to_owned()).grid_column_start(1))
-                .child(card_description(description.to_owned()))
-                .child(card_action().child(questionnaire_progress())),
-        )
-        .child(card_content().child(choices(entries)).child(questionnaire_error()))
+                .description(description.to_owned())
+                .action(|action| action.child(questionnaire_progress()))
+        })
+        .content(|content| content.child(choices(entries)).child(questionnaire_error()))
+    })
 }
 
 fn card_demo(root: Part<QuestionnaireProps>) -> Part<QuestionnaireProps> {
-    root.margin_x(Length::Auto).max_width(448.0).child(
-        card()
-            .child(card_item(
+    root.margin_x(Length::Auto).max_width(448.0).child(shadcn::card(|card| {
+        card.section(|section| {
+            card_item(
+                section,
                 "task",
                 "What should the agent work on?",
                 "Choose the task that should be handled next.",
@@ -278,8 +284,11 @@ fn card_demo(root: Part<QuestionnaireProps>) -> Part<QuestionnaireProps> {
                     ("refactor", "Refactor the data layer"),
                     ("docs", "Update the integration guide"),
                 ],
-            ))
-            .child(card_item(
+            )
+        })
+        .section(|section| {
+            card_item(
+                section,
                 "output",
                 "What should the final handoff include?",
                 "Pick the level of detail needed for review.",
@@ -288,9 +297,10 @@ fn card_demo(root: Part<QuestionnaireProps>) -> Part<QuestionnaireProps> {
                     ("files", "Summary and changed files"),
                     ("review", "Full review handoff"),
                 ],
-            ))
-            .child(card_footer().child(actions("Create task").width(pct(100.0)))),
-    )
+            )
+        })
+        .footer(|footer| footer.child(actions("Create task").width(pct(100.0))))
+    }))
 }
 
 fn conditional() -> Part<QuestionnaireProps> {
@@ -925,16 +935,17 @@ fn validation(error: &Signal<Option<String>>) -> Part<QuestionnaireProps> {
 
 /// An item as a card's header and content, its title and description the
 /// questionnaire's own (not `as-child`), its progress `{current} / {total}`.
-fn validation_item(
+fn validation_item<'s>(
+    section: shadcn::CardSection<'s>,
     name: &str,
     title: &str,
     description: &str,
     entries: &[(&str, &str)],
     error: Option<String>,
-) -> Part<QuestionnaireItemProps> {
-    questionnaire_item(name)
-        .child(
-            card_header()
+) -> shadcn::FilledCardSection<'s> {
+    section.fill_part(questionnaire_item(name), |card| {
+        card.header(|header| {
+            header
                 .child(questionnaire_title(title.to_owned()).grid_column_start(1))
                 // Not the item's legend here, so it keeps its place under the title.
                 .child(
@@ -942,40 +953,46 @@ fn validation_item(
                         .margin_top(0.0)
                         .grid_column_start(1),
                 )
-                .child(
-                    card_action().child(
+                .action(|action| {
+                    action.child(
                         questionnaire_progress_with(|p| text(format!("{} / {}", p.current, p.total)).into_element())
                             .min_width(0.0),
-                    ),
-                ),
-        )
-        .child(
-            card_content()
+                    )
+                })
+        })
+        .content(|content| {
+            content
                 .child(choices(entries))
-                .child(questionnaire_error_with(error.unwrap_or_default())),
-        )
+                .child(questionnaire_error_with(error.unwrap_or_default()))
+        })
+    })
 }
 
 fn validation_demo(root: Part<QuestionnaireProps>, error: &Signal<Option<String>>) -> Part<QuestionnaireProps> {
-    root.margin_x(Length::Auto).max_width(448.0).child(
-        card()
-            .width(pct(100.0))
-            .child(validation_item(
-                "detail",
-                "How much detail should the answer include?",
-                "Choose the response depth.",
-                &[("summary", "Concise summary"), ("complete", "Complete answer")],
-                error.get(),
-            ))
-            .child(validation_item(
-                "audience",
-                "Who will read the answer?",
-                "Public answers require complete context.",
-                &[("team", "My team"), ("public", "Public audience")],
-                None,
-            ))
-            .child(card_footer().child(actions("Validate answers"))),
-    )
+    root.margin_x(Length::Auto).max_width(448.0).child(shadcn::card(|card| {
+        card.width(pct(100.0))
+            .section(|section| {
+                validation_item(
+                    section,
+                    "detail",
+                    "How much detail should the answer include?",
+                    "Choose the response depth.",
+                    &[("summary", "Concise summary"), ("complete", "Complete answer")],
+                    error.get(),
+                )
+            })
+            .section(|section| {
+                validation_item(
+                    section,
+                    "audience",
+                    "Who will read the answer?",
+                    "Public answers require complete context.",
+                    &[("team", "My team"), ("public", "Public audience")],
+                    None,
+                )
+            })
+            .footer(|footer| footer.child(actions("Validate answers")))
+    }))
 }
 
 pub fn render() -> Render {

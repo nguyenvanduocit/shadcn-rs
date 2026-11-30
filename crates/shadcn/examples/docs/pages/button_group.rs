@@ -2,8 +2,8 @@ use gui::prelude::*;
 use gui::{Icon, ScenarioError, Signal, TextField, div, icon, text};
 use shadcn::{
     Button, ButtonSize, ButtonVariant, InputGroupAlign, InputGroupButtonSize, Orientation, button, button_group,
-    button_group_of_groups, button_group_separator, input, input_group, input_group_addon, input_group_button,
-    input_group_input, select, theme,
+    button_group_of_groups, input, input_group, input_group_addon, input_group_button, input_group_input, select,
+    use_theme,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -30,8 +30,8 @@ pub fn render() -> Render {
     let amount = TextField::new("");
     let currency = Signal::labeled("currency", Some("$".to_owned()));
     Box::new(move || {
-        let t = theme();
-        let muted = t.muted_foreground;
+        let t = use_theme();
+        let muted = move || t.color(shadcn::theme::ColorRole::MutedForeground);
         page(
             "Button Group",
             div()
@@ -63,12 +63,8 @@ pub fn render() -> Render {
                 ))
                 .child(demo(
                     "ButtonGroupSizeDemo.vue",
-                    div()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .align_items(Align::Start)
-                        .gap(32.0)
-                        .child(button_group(
+                    gui::column(|lay| {
+                        lay.hug(button_group(
                             H,
                             [
                                 outline("Small", ButtonSize::Sm),
@@ -76,8 +72,8 @@ pub fn render() -> Render {
                                 outline("Group", ButtonSize::Sm),
                                 outline_icon(Icon::Plus, ButtonSize::IconSm),
                             ],
-                        ))
-                        .child(button_group(
+                        ));
+                        lay.hug(button_group(
                             H,
                             [
                                 outline("Default", ButtonSize::Default),
@@ -85,8 +81,8 @@ pub fn render() -> Render {
                                 outline("Group", ButtonSize::Default),
                                 outline_icon(Icon::Plus, ButtonSize::Default),
                             ],
-                        ))
-                        .child(button_group(
+                        ));
+                        lay.hug(button_group(
                             H,
                             [
                                 outline("Large", ButtonSize::Lg),
@@ -94,7 +90,10 @@ pub fn render() -> Render {
                                 outline("Group", ButtonSize::Lg),
                                 outline_icon(Icon::Plus, ButtonSize::IconLg),
                             ],
-                        )),
+                        ));
+                    })
+                    .align_items(Align::Start)
+                    .gap(32.0),
                 ))
                 .child(demo(
                     "ButtonGroupNestedDemo.vue",
@@ -124,33 +123,19 @@ pub fn render() -> Render {
                 ))
                 .child(demo(
                     "ButtonGroupSeparatorDemo.vue",
-                    button_group(
-                        H,
-                        [
-                            button(ButtonVariant::Secondary, ButtonSize::Sm)
-                                .child("Copy")
-                                .into_element(),
-                            button_group_separator(Orientation::Vertical).into_element(),
-                            button(ButtonVariant::Secondary, ButtonSize::Sm)
-                                .child("Paste")
-                                .into_element(),
-                        ],
-                    ),
+                    shadcn::button_group_with(H, |group| {
+                        group.child(button(ButtonVariant::Secondary, ButtonSize::Sm).child("Copy"));
+                        group.separator();
+                        group.child(button(ButtonVariant::Secondary, ButtonSize::Sm).child("Paste"));
+                    }),
                 ))
                 .child(demo(
                     "ButtonGroupSplitDemo.vue",
-                    button_group(
-                        H,
-                        [
-                            button(ButtonVariant::Secondary, ButtonSize::Default)
-                                .child("Button")
-                                .into_element(),
-                            button_group_separator(Orientation::Vertical).into_element(),
-                            button(ButtonVariant::Secondary, ButtonSize::Icon)
-                                .child(icon(Icon::Plus))
-                                .into_element(),
-                        ],
-                    ),
+                    shadcn::button_group_with(H, |group| {
+                        group.child(button(ButtonVariant::Secondary, ButtonSize::Default).child("Button"));
+                        group.separator();
+                        group.child(button(ButtonVariant::Secondary, ButtonSize::Icon).child(icon(Icon::Plus)));
+                    }),
                 ))
                 .child(demo(
                     "ButtonGroupWithInputDemo.vue",

@@ -362,7 +362,7 @@ fn every_attribute_follows_its_binding(cold: bool) {
     let mut s = Scenario::measuring(
         move || {
             // A cold check renders a root of its own.
-            if !crate::component::is_cold_render() {
+            if !crate::engine::forking() {
                 bump(&counted);
             }
             every_attribute(p, true, refs)
