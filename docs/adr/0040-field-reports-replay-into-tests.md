@@ -1,6 +1,6 @@
 # 0040. Field reports replay into tests
 
-Status: proposed 2026-11-30 (architect, field data loop). Extends ADR-0015 and ADR-0033's input log (format version 3),
+Status: accepted 2026-11-30 (D117, approved by the owner; architect, field data loop). Ledger: FIELD-REC = FIELD-1..3, FIELD-REPLAY = FIELD-4..6. Extends ADR-0015 and ADR-0033's input log (format version 3),
 ADR-0023's frame report and hang log, and ADR-0028's mismatch record ("Sampling in release": the record and its
 diagnostics port are defined here). Changes no component code. Not yet built.
 
