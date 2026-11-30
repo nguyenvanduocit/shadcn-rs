@@ -274,3 +274,131 @@ failure-class tests first, and a seeded generator with a referee. None of them t
 | FIELD-5 | Outputs: `GUI_REPLAY_TO=min|test|seed|bench:<path>`; ddmin with the schedule-free attempt first; the corpus prefix hook in the seeded generators of the dispatch and list-window areas; the bench reader. | A 2 000-line log with a 3-event trigger minimizes to 10 event lines or fewer and still reproduces; the generated test compiles, fails on the recorded commit and passes when the bug is removed; a corpus file is picked up by the generator test (seen in its log) | FIELD-4 |
 | FIELD-6 | `tools/field.py triage` → `docs/field-issues.tsv`; ranking, the `tested`, `regressed` and `k8` statuses; a `clippy.toml` snippet for apps in `docs/field.md`. | `python3 tools/field.py selftest`: sample `index.tsv` files from two apps merge to the expected rows and rank, a `// field: <sig>` test flips a row to `tested`, the same signature in a later build flips it to `regressed` | FIELD-2 |
 | FIELD-7 (after F3, F4) | `mismatch` from F4's sampled check; content-hash digests; `field::Recorded` ports with logged content and replay answers. | Release monkey with a planted mismatch writes one `mismatch` incident that replays to `Reproduced`; a network-style job behind a `Recorded` port replays exactly with the network cut | F2, F3, F4 |
+
+## Replay watchdog (amendment 2026-11-30, architect, D123)
+
+FIELD-REPLAY reached its cap with failure class 25 back twice (`docs/m10/field-replay-r3-claude-verify.md`). The
+watchdog was one wall-clock budget, the log's last stamp + 5 s (`crates/gui/src/field/replay.rs:83-92`, `:25`). It
+covered thread spawn, engine start, setup and playback. At this machine's normal load (17-31 on 10 CPUs), a correct
+47 ms replay ran past it and reported `Hung { frame: 0 }`, which looks the same as a real hang. This amendment changes
+only how replay bounds time. Nothing it supersedes was a standing decision: the deadline was an implementation choice
+under FIELD-4. So this is an amendment, not a new ADR.
+
+**Guarantees, owned by `gui::field::replay`:**
+- (G1) A correct replay never reports `Hung` because the machine is slow or a lock is contended. No replay reports
+  `Hung` while the replay thread is in engine-only code.
+- (G2) If app code never returns (class 22), replay ends within a bounded time and names the hang: the frame, the log
+  line, and whether it was in setup, a turn, or a job's mail.
+- (G3) Minimization has the same result on a quiet machine and on a loaded one. Otherwise it fails and says why. It
+  never quietly returns a different or larger log.
+
+### The rule
+
+1. **What the watchdog measures: time without progress, in credited wall time, in app code only.** The replay thread
+   publishes two values in its `Origins`, both relaxed-cost and replay-only:
+   - `progress`: the log line index from `Driver::before`, plus the frame from `start_frame`.
+   - `phase`: one of `Engine`, `Setup`, `Line(n)` or `Mail(site, nth)`.
+
+   A watchdog loop on the calling thread wakes every `P = 100 ms` (`recv_timeout(P)` on the result channel). It adds
+   `min(elapsed since last wake, 2P)` to a stall counter. It resets the counter to zero whenever `progress` or `phase`
+   has changed. The `2P` cap credits no time to a wake that came late, for example during system sleep or when the
+   watcher itself was descheduled. This is zed's rule: `HangDetector::take_active_time` caps the credited span at
+   `max_elapsed` "so time this thread spent suspended isn't counted"
+   (`references/zed/crates/gpui/src/profiler/hang.rs:200-207`, `:101-128`, test at `:1299`; the monitor passes
+   `interval * 2`, `references/zed/crates/gpui/src/profiler/hang/monitor.rs:97`).
+   - Inside app code (`Setup`, `Line(n)`, `Mail`), the stall limit is `W = 10 s + 4 × (the longest duration on any
+     timing incident in the log)`. The live app recorded that duration as legitimate work, so replay allows for it.
+     W is fixed by the log, the same on every machine.
+   - Inside `Engine` (thread spawn, engine and font start, building the `Scenario` outside the setup call, and the end
+     of the log), there is no hang limit. Only a backstop `B = 120 s` of stall applies.
+   - There is no budget for the whole replay. A long session gets the same per-step bound as a short one.
+
+2. **How a hang is told from a slow machine: by where the thread is stuck, not by how long it took.** Engine code
+   between two log lines is finite and deterministic for a finite log. Only app code can fail to return in an ordinary
+   way (a parked handler, a callback that spins, a timer that keeps rescheduling itself, a job that never sends). The
+   driver already marks every point where it hands control to app code: the setup closure, each `before(index)` line
+   turn, and each mail wait. So `phase` comes from the driver at those points. It is not set at the per-call
+   `UserCode` gate (`crates/gui/src/engine.rs:3637-3662`). That gate is debug-only and on the hot path, and a
+   per-line phase is precise enough for this purpose.
+
+   An engine stall still counts as progress-free time. But under load it only ever reaches `Starved`, after 120 s,
+   never `Hung`. A starved thread and a blocked one both use about zero CPU, so CPU time cannot separate them.
+
+3. **The outcomes.** The `Replayed` enum changes, with no backward compatibility:
+   - `Hung { frame, line, at: Stuck }`, where `Stuck` is `Setup`, `Turn` or `Mail { site, nth }`. It is reported when
+     app code makes no progress for W. The CLI prints `hung in <at> at frame F (line L)` and exits 1.
+   - `Starved { frame, line, waited }` is new. It means engine-only code made no progress for B: either the
+     environment or an engine bug, and never app code. The CLI prints `starved at frame F (line L) after Ns` and exits
+     2, so a script can tell it from a verdict.
+   - **No automatic retry.** Replay is deterministic, so a real hang in app code happens again at the same frame, line
+     and phase. A retry would double the cost of every true hang and teach nothing new. The fix for slowness is that
+     slowness no longer counts outside app code, not a second attempt.
+
+4. **The mail wait has no clock of its own.** Replay does not decide a job's result. Jobs run for real (see "How
+   replay reproduces"), so the wait is a wait on app code. The fixed 1 s `recv` at
+   `crates/gui/src/compositor/replay.rs:1636-1643` is replaced with:
+   - The driver sets `phase = Mail(site, nth)`.
+   - It waits for that address in slices of P, and checks `cancelled` between slices.
+   - It stops when the mail arrives (deliver it), when the mailbox closes with no value (`Diverged`, "mail never
+     arrived", the same as today), or when it is cancelled. A cancel happens when the watchdog reports
+     `Hung { at: Mail }`.
+
+   The non-field replay path, the 5 s branch at the same site, has no watchdog and stays as it is (issue 147).
+
+5. **ddmin trials have three outcomes** (Zeller and Hildebrandt 2002: pass, fail and unresolved; only a failing
+   outcome reduces the input).
+   - A trial that prints `reproduced <sig>` counts as reproduced.
+   - A trial that exits with a classified other outcome (`clean`, `diverged`, `hung`) counts as not reproduced. These
+     outcomes are deterministic.
+   - A trial that exits `starved`, is killed by the parent's backstop (`B + 10 s`), or fails at I/O is unresolved.
+     An unresolved trial is retried once in a fresh process. If it is still unresolved, `export` stops with
+     `minimization unresolved at trial N: <why>`, writes no files and exits 2.
+   - The schedule-free probe (`timed = !reproduces(free)`) follows the same three outcomes.
+   - The parent no longer applies `trial_budget`. The child's own watchdog decides `hung`, and the parent keeps only
+     the backstop that reaps a child that never ends (`replay.rs:738-776`).
+
+   This is the one retry in the design. It is in a killable child process, and it exists so that G3 holds on a busy
+   machine.
+
+### Alternatives
+
+- **One wall budget, made longer (for example last stamp + 60 s).** Rejected. It moves the threshold, but still
+  counts startup and queueing, and the measured slowdown is already 13× (230 ms to 3.07 s). Class 25 asks for a budget
+  that measures only the work.
+- **Separate startup and playback wall budgets.** This is part of the rule: the startup stall gets B, not W. But a
+  playback budget for the whole replay still grows with the log and is eaten by load. A per-step stall window does
+  not have that problem.
+- **CPU time of the replay thread.** Rejected:
+  - `std` has no thread CPU clock. Reading it needs `clock_gettime`/`thread_info` through unsafe code, which would
+    widen ADR-0029's single OS boundary (`gui-display`) for a test utility, or a new dependency.
+  - A thread blocked in a hang and a thread starved by load both use about zero CPU, so it does not separate the two
+    cases G1 needs separated.
+  - It does catch a spinning hang, but the phase rule catches that already.
+- **A deterministic step budget (count turns or work).** Rejected as the hang detector. A hang is one step that never
+  returns, and nothing counts inside it. A timer that keeps rescheduling itself produces turns without end. Counting
+  log lines handles that case, and that is what `progress` is.
+- **A cross-thread "in user code" flag at the `UserCode` gate.** Rejected for now. It would add an atomic store on
+  every effect, computed and handler call in release builds (a hot path; performance-dx-lead would have to sign it
+  off), and it would only move a stall inside engine work during a turn from `Hung` to `Starved`. Per-line phases
+  are enough at W ≥ 10 s.
+- **Retry on `Hung`.** Rejected (rule 3).
+
+### Prior art
+
+- zed's `HangDetector` (cited above) caps credited time per poll, so suspension does not count as a hang.
+- makepad's Metal watchdog (`references/makepad/platform/hal/src/backend/apple/metal/timing.rs:272-284`, message at `:304`) reports a
+  stall it cannot attribute as a diagnostic, never as a verdict ("A runaway shader ... or the GPU starved by another
+  process"). That is the line between `Starved` and `Hung`.
+- nsh's lifecycle watchdog (`references/nsh/crates/nsh-tui-host/tests/host/lifecycle/supervise.rs:129-148`) is one
+  wall deadline for a whole case. That is the shape that failed here.
+- cargo-nextest (from its documentation, not in `references/`) has `slow-timeout = { period, terminate-after }`.
+  It reports SLOW for each period, and TIMEOUT only after N periods. That is the same split between a period without
+  progress and a verdict.
+
+### Revisit when
+
+- A correct replay reports `Hung` at the machine's real load, meaning one app step took more than W. Then raise the
+  W floor or scale it, using the per-phase stall maxima the brief requires.
+- `Starved` shows up in field triage or test runs more than rarely. Then find out which engine-only span is slow
+  (startup is the suspect), and consider the `UserCode`-gate flag with performance-dx-lead.
+- The non-field replay path gets a watchdog. Then apply rule 4 there too.
