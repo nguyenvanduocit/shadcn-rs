@@ -164,13 +164,13 @@ forward! {
     /// As on [`Div`].
     fn role<M>(role: impl gui::value::IntoValue<gui::Role, M>);
     /// As on [`Div`].
-    fn aria_label<M>(label: impl gui::value::IntoValue<String, M>);
+    fn aria_label<M>(label: impl gui::value::IntoValue<Option<String>, M>);
     /// As on [`Div`].
-    fn aria_checked<M>(checked: impl gui::value::IntoValue<gui::Toggled, M>);
+    fn aria_checked<M>(checked: impl gui::value::IntoValue<Option<gui::Toggled>, M>);
     /// As on [`Div`].
-    fn aria_selected<M>(selected: impl gui::value::IntoValue<bool, M>);
+    fn aria_selected<M>(selected: impl gui::value::IntoValue<Option<bool>, M>);
     /// As on [`Div`].
-    fn aria_expanded<M>(expanded: impl gui::value::IntoValue<bool, M>);
+    fn aria_expanded<M>(expanded: impl gui::value::IntoValue<Option<bool>, M>);
     /// As on [`Div`].
     fn aria_pos_in_set<M, N>(
         position: impl gui::value::IntoValue<usize, M>,

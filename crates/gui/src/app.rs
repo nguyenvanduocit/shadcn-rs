@@ -846,6 +846,17 @@ impl Pipeline {
                 Outcome::default()
             }
         };
+        if let Some(label) = out.label_click.take() {
+            out.redraw |= self.refresh();
+            if let Some(control) = self.input_state.focus_label_control(self.tree.frame(), label) {
+                out.redraw |= self.refresh();
+                if let Some(cause) = self.input_state.finish_label_click(self.tree.frame(), control)
+                    && let Some(own) = out.handled_by.replace(cause)
+                {
+                    self.causes.push(own);
+                }
+            }
+        }
         if let Some(cause) = &out.handled_by {
             self.causes.push(cause.clone());
         }

@@ -287,33 +287,62 @@ fn disabled(frame: &Frame, i: usize) -> bool {
     frame.behaviour(i).is_none_or(|b| b.disabled)
 }
 
-/// Whether the press `chain` (the node hit, then its ancestors) went down
-/// on a control below the dragged node `drag`: a text input, or a node
-/// that takes clicks or whose role is a control's and that is neither
-/// disabled nor unavailable (such a one takes no press, so the drag has it).
-fn on_control(frame: &Frame, chain: &[usize], drag: usize) -> bool {
+/// Content that can own a pointer or keyboard interaction inside another control.
+fn interactive(b: &Behaviour) -> bool {
     use accesskit::Role;
-    chain.iter().take_while(|&&i| i != drag).any(|&i| {
-        frame.behaviour(i).is_some_and(|b| {
-            let control = b.handlers.click.is_some()
-                || matches!(
-                    b.semantics.role,
-                    Some(
-                        Role::Button
-                            | Role::Link
-                            | Role::CheckBox
-                            | Role::RadioButton
-                            | Role::Switch
-                            | Role::Slider
-                            | Role::ComboBox
-                            | Role::TextInput
-                            | Role::MultilineTextInput
-                            | Role::Label
-                    )
-                );
-            (b.field.is_some() && !b.disabled) || (control && b.takes_clicks())
-        })
-    })
+    b.focus.is_some()
+        || b.field.is_some()
+        || b.handlers.click.is_some()
+        || b.handlers.key_down.is_some()
+        || matches!(
+            b.semantics.role,
+            Some(
+                Role::Button
+                    | Role::DefaultButton
+                    | Role::DisclosureTriangle
+                    | Role::ColorWell
+                    | Role::Link
+                    | Role::CheckBox
+                    | Role::RadioButton
+                    | Role::Switch
+                    | Role::Slider
+                    | Role::ScrollBar
+                    | Role::SpinButton
+                    | Role::ComboBox
+                    | Role::EditableComboBox
+                    | Role::ListBox
+                    | Role::ListBoxOption
+                    | Role::Tab
+                    | Role::MenuItem
+                    | Role::MenuItemCheckBox
+                    | Role::MenuItemRadio
+                    | Role::MenuListOption
+                    | Role::TreeItem
+                    | Role::TextInput
+                    | Role::MultilineTextInput
+                    | Role::SearchInput
+                    | Role::PasswordInput
+                    | Role::NumberInput
+                    | Role::DateInput
+                    | Role::DateTimeInput
+                    | Role::TimeInput
+                    | Role::WeekInput
+                    | Role::MonthInput
+                    | Role::EmailInput
+                    | Role::PhoneNumberInput
+                    | Role::UrlInput
+                    | Role::Label
+            )
+        )
+}
+
+/// An ancestor may drag from a disabled or unavailable control. A live text
+/// field keeps its existing selection gesture even when unavailable.
+fn on_control(frame: &Frame, chain: impl Iterator<Item = usize>, ancestor: usize) -> bool {
+    chain
+        .take_while(|&i| i != ancestor)
+        .filter_map(|i| frame.behaviour(i))
+        .any(|b| (b.field.is_some() && !b.disabled) || (b.takes_clicks() && interactive(b)))
 }
 
 /// Whether scroll container `i` can still scroll by `pan` along the axis
@@ -863,6 +892,8 @@ struct Pointer {
     /// Where it went down, and where it was last, on screen.
     start: (f32, f32),
     last: (f32, f32),
+    /// A drag that returned to its starting point still suppresses label activation.
+    dragged_label: bool,
     /// The node receiving its drag events (a captured pointer).
     drag: Option<Grip<DragEvent>>,
     /// It went down on a control inside the node it drags.
@@ -912,6 +943,7 @@ impl Pointer {
             pressing: false,
             start: at,
             last: at,
+            dragged_label: false,
             drag: None,
             on_control: false,
             seen: None,
@@ -1133,6 +1165,34 @@ pub struct ImeTarget {
     pub area: Bounds,
 }
 
+/// Identity to revalidate after a click or focus callback changes the frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClickNode {
+    index: usize,
+    id: NodeId,
+}
+
+impl ClickNode {
+    fn at(frame: &Frame, index: usize) -> Option<Self> {
+        Some(Self {
+            index,
+            id: frame.nodes.get(index)?.id,
+        })
+    }
+
+    fn find(self, frame: &Frame) -> Option<usize> {
+        let same = |i: usize| frame.nodes.get(i).is_some_and(|n| n.id == self.id);
+        if same(self.index) {
+            return Some(self.index);
+        }
+        NODES.with(|nodes| {
+            let mut nodes = nodes.borrow_mut();
+            nodes.refresh(frame);
+            nodes.keyed(crate::compositor::NodeKey::of(self.id), same)
+        })
+    }
+}
+
 /// What an input did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
@@ -1140,6 +1200,8 @@ pub struct Outcome {
     pub redraw: bool,
     /// A line for the debug log naming what handled it.
     pub handled_by: Option<String>,
+    /// Original label whose default action follows this dispatch.
+    pub(crate) label_click: Option<ClickNode>,
 }
 
 impl Outcome {
@@ -1147,6 +1209,7 @@ impl Outcome {
         Self {
             redraw: true,
             handled_by: None,
+            label_click: None,
         }
     }
 
@@ -1154,6 +1217,7 @@ impl Outcome {
         Self {
             redraw: true,
             handled_by: Some(what),
+            label_click: None,
         }
     }
 
@@ -1161,6 +1225,7 @@ impl Outcome {
         Self {
             redraw: self.redraw || other.redraw,
             handled_by: self.handled_by.or(other.handled_by),
+            label_click: self.label_click.or(other.label_click),
         }
     }
 }
@@ -1501,13 +1566,31 @@ fn covers(id: NodeId, down: &[NodeId], gone: bool) -> bool {
 /// two that has a click handler, if the press reaches it, no node from
 /// `from` up to that ancestor being disabled or unavailable. Found up the
 /// two chains, whatever the size of the tree.
-fn click_target(frame: &Frame, from: usize, h: usize) -> Option<usize> {
+fn click_target(
+    frame: &Frame,
+    from: usize,
+    h: usize,
+    forwards: impl Fn(usize, &Behaviour) -> bool,
+) -> Option<(usize, bool)> {
     frame.nodes.get(from)?;
     let common = frame.ancestors(h).find(|&i| frame.is_below(from, i))?;
     if !Reach::Activation.reaches(frame, from, common) {
         return None;
     }
-    Reach::Activation.target(frame, common, |b| b.handlers.click.is_some())
+    for i in frame.ancestors(common) {
+        let b = frame.behaviour(i)?;
+        if !Reach::Activation.passes(b) {
+            break;
+        }
+        if b.handlers.label_for.is_some() {
+            if forwards(i, b) {
+                return Some((i, true));
+            }
+        } else if b.handlers.click.is_some() {
+            return Some((i, false));
+        }
+    }
+    None
 }
 
 /// The topmost node under `(x, y)` that takes the pointer in `frame`
@@ -1961,6 +2044,7 @@ impl InputState {
         track_pointer(self.pointer);
         if let Some(p) = self.pointers.iter_mut().find(|p| p.id == PointerId::Mouse) {
             p.last = (x, y);
+            p.dragged_label |= (x - p.start.0).hypot(y - p.start.1) > crate::gesture::SLOP;
         }
         let (h, ..) = self.locate(frame, x, y);
         self.chain_from(frame, h);
@@ -2200,6 +2284,14 @@ impl InputState {
             if let Some(f) = b.focus {
                 return Some(Some((i, f.id())));
             }
+            if let Some(name) = b.handlers.label_for
+                && chain
+                    .first()
+                    .is_some_and(|&h| Self::label_origin(frame, i, frame.ref_index(name), h))
+            {
+                // Label focus is decided on release, after a drag can cancel it.
+                return Some(None);
+            }
             let to = b.handlers.press_focuses.clone()?;
             Some(to().and_then(|h| Some((focused_node(frame, h.id())?, h.id()))))
         }) {
@@ -2312,7 +2404,7 @@ impl InputState {
             && !self.captured(frame, i, id)
             && let Some(grip) = Grip::of(frame, &self.shown(frame), i, drag_of)
         {
-            let on_control = on_control(frame, &chain, i);
+            let on_control = on_control(frame, chain.iter().copied(), i);
             // Where the frame has the press for the node it drags (which
             // the compositor may show otherwise than the node hit), as its
             // moves will have it.
@@ -2339,7 +2431,7 @@ impl InputState {
         out
     }
 
-    pub fn mouse_up(&mut self, frame: &Frame, x: f32, y: f32) -> Outcome {
+    pub(crate) fn mouse_up(&mut self, frame: &Frame, x: f32, y: f32) -> Outcome {
         self.take_in(frame);
         let cancelled = self.cancel_lost(frame);
         if let Some(p) = self.pointers.iter_mut().find(|p| p.id == PointerId::Mouse) {
@@ -2416,19 +2508,92 @@ impl InputState {
         // another), it clicks nothing, as Blink forgets the mouse down
         // node once it is removed; a contact's tap lifting on what is left
         // above it presses that instead ([`Self::tap`]).
-        if let Some(i) = pressed_at.and_then(|d| click_target(frame, d, h))
-            && let Some(f) = frame.behaviour(i).and_then(|b| b.handlers.click.clone())
+        if let Some(down) = pressed_at
+            && let Some((i, forward)) = click_target(frame, down, h, |i, b| {
+                !p.dragged_label
+                    && (x - p.start.0).hypot(y - p.start.1) <= crate::gesture::SLOP
+                    && self.forwards_label(frame, i, b, down, h)
+            })
         {
-            let ((fx, fy), bounds) = shown.event(i, (x, y));
-            f(&ClickEvent {
-                x: fx,
-                y: fy,
-                bounds,
-                modifiers: self.modifiers,
-            });
-            out = Outcome::by(format!("click ({fx:.0},{fy:.0}) -> {}", label(frame, i)));
+            if let Some(cause) = self.click_at(frame, i, (x, y)) {
+                out = Outcome::by(cause);
+            }
+            if forward {
+                out.label_click = ClickNode::at(frame, i);
+            }
         }
         out.merge(self.release_at(frame, h, x, y, pressed_at))
+    }
+
+    fn click_at(&self, frame: &Frame, i: usize, point: (f32, f32)) -> Option<String> {
+        let f = frame.behaviour(i)?.handlers.click.as_ref()?;
+        let ((x, y), bounds) = self.shown(frame).event(i, point);
+        f(&ClickEvent {
+            x,
+            y,
+            bounds,
+            modifiers: self.modifiers,
+        });
+        Some(format!("click ({x:.0},{y:.0}) -> {}", label(frame, i)))
+    }
+
+    fn label_control_is_live(&self, frame: &Frame, i: usize) -> bool {
+        frame.shown(i) && !disabled(frame, i) && !self.layers.blocked(i)
+    }
+
+    fn label_origin(frame: &Frame, label: usize, control: Option<usize>, hit: usize) -> bool {
+        !control.is_some_and(|c| frame.is_below(hit, c))
+            && !frame
+                .ancestors(hit)
+                .take_while(|&k| k != label)
+                .any(|k| frame.behaviour(k).is_some_and(interactive))
+    }
+
+    fn forwards_label(&self, frame: &Frame, i: usize, b: &Behaviour, down: usize, up: usize) -> bool {
+        let control = b.handlers.label_for.and_then(|name| frame.ref_index(name));
+        // Its own callback can create, enable or replace the carrier.
+        (b.handlers.click.is_some() || control.is_some_and(|c| self.label_control_is_live(frame, c)))
+            && Self::label_origin(frame, i, control, down)
+            && (down == up || Self::label_origin(frame, i, control, up))
+    }
+
+    pub(crate) fn focus_label_control(&mut self, frame: &Frame, label: ClickNode) -> Option<(ClickNode, bool)> {
+        self.take_in(frame);
+        let i = label.find(frame)?;
+        let b = frame.behaviour(i)?;
+        let control = frame.ref_index(b.handlers.label_for?)?;
+        if !b.takes_clicks()
+            || !frame.shown(i)
+            || self.layers.blocked(i)
+            || frame.is_below(i, control)
+            || !self.label_control_is_live(frame, control)
+        {
+            return None;
+        }
+        let chain: Vec<_> = frame.ancestors(control).collect();
+        let focus = self.focus_on_press(frame, &chain);
+        if let Ok(to) = focus {
+            focus::set_focus(to, false);
+        }
+        Some((ClickNode::at(frame, control)?, matches!(focus, Ok(Some(_)))))
+    }
+
+    pub(crate) fn finish_label_click(
+        &mut self,
+        frame: &Frame,
+        (control, focused): (ClickNode, bool),
+    ) -> Option<String> {
+        self.take_in(frame);
+        let i = control.find(frame)?;
+        if !self.label_control_is_live(frame, i) {
+            return None;
+        }
+        if let Some((target, _)) = click_target(frame, i, i, |label, b| self.forwards_label(frame, label, b, i, i)) {
+            let shown = self.shown(frame);
+            let b = shown.rect_on_screen(i, shown.bounds(i));
+            return self.click_at(frame, target, (b.x + b.width / 2.0, b.y + b.height / 2.0));
+        }
+        focused.then(|| format!("label focus -> {}", label(frame, i)))
     }
 
     /// Run the nearest `on_release` of node `h`'s chain for a press that
@@ -2811,7 +2976,7 @@ impl InputState {
     /// pan drags a node that takes drags, else scrolls. A contact that goes
     /// down beside another makes neither a tap nor a long press (Chrome's
     /// `CancelTaps`); each may still drag, and the first to pan scrolls.
-    pub fn touch(&mut self, frame: &Frame, text: &mut TextSystem, ev: &TouchEvent) -> Outcome {
+    pub(crate) fn touch(&mut self, frame: &Frame, text: &mut TextSystem, ev: &TouchEvent) -> Outcome {
         self.take_in(frame);
         let cancelled = self.cancel_lost(frame);
         acts_by(Modality::Pointer);
@@ -3132,7 +3297,7 @@ impl InputState {
                 Some((i, grip)) => {
                     let on_control = hit.is_some_and(|h| {
                         let chain: Vec<usize> = frame.ancestors(h).collect();
-                        on_control(frame, &chain, i)
+                        on_control(frame, chain.iter().copied(), i)
                     });
                     let (sx, sy) = self.shown(frame).to_node(i, start);
                     let ev = DragEvent {

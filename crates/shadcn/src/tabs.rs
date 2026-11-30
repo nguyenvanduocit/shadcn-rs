@@ -263,7 +263,11 @@ impl<'s, T: Clone + Eq + Hash + 'static> TabsListCx<'s, T> {
         label: impl IntoValue<String, M>,
         child: impl PartContent,
     ) -> TabsTrigger<'s, T> {
-        self.make_trigger(value, div().aria_label(label).child(child))
+        let root = match label.into_value() {
+            Value::Fixed(name) => div().aria_label(name),
+            Value::Bound(read) => div().aria_label(move || read()),
+        };
+        self.make_trigger(value, root.child(child))
     }
 
     fn make_trigger(self, value: impl Into<T>, root: Div) -> TabsTrigger<'s, T> {

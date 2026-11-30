@@ -57,6 +57,7 @@ pub type PressFocuses = Rc<dyn Fn() -> Option<crate::focus::FocusHandle>>;
 #[derive(Clone, Default)]
 pub struct Handlers {
     pub(crate) click: Option<Handler<ClickEvent>>,
+    pub(crate) label_for: Option<crate::NodeRef>,
     pub(crate) mouse_down: Option<Handler<ClickEvent>>,
     pub(crate) drag: Option<Handler<DragEvent>>,
     pub(crate) key_down: Option<KeyHandler>,
@@ -437,17 +438,35 @@ impl crate::value::Convert<Toggled> for bool {
     }
 }
 
-/// Text given where a `String` is taken (an `aria_label`).
+impl crate::value::Convert<Option<Toggled>> for bool {
+    fn convert(self) -> Option<Toggled> {
+        Some(self.into())
+    }
+}
+
+impl crate::value::Convert<Option<Toggled>> for Option<bool> {
+    fn convert(self) -> Option<Toggled> {
+        self.map(Toggled::from)
+    }
+}
+
+/// Borrowed text for a string-valued attribute.
 impl crate::value::Convert<String> for &str {
     fn convert(self) -> String {
         self.to_owned()
     }
 }
 
-/// Text given where a `String` is taken (an `aria_label`).
+/// Borrowed text for a string-valued attribute.
 impl crate::value::Convert<String> for &String {
     fn convert(self) -> String {
         self.clone()
+    }
+}
+
+impl<T: AsRef<str> + ?Sized> crate::value::Convert<Option<String>> for &T {
+    fn convert(self) -> Option<String> {
+        Some(self.as_ref().to_owned())
     }
 }
 
@@ -1496,27 +1515,33 @@ impl<K> Node<K> {
 
     /// Its name to a screen reader when its content does not say it (`aria-label`).
     #[must_use]
-    pub fn aria_label<M>(self, label: impl crate::value::IntoValue<String, M>) -> Self {
-        self.attr("aria_label", label, |a, v| a.semantics.label = Some(v))
+    pub fn aria_label<M>(self, label: impl crate::value::IntoValue<Option<String>, M>) -> Self {
+        self.attr("aria_label", label, |a, v| a.semantics.label = v)
     }
 
     /// Checked, unchecked or mixed, for a checkbox, switch or radio
     /// (`aria-checked`), and pressed or not for a toggle button (`aria-pressed`).
     #[must_use]
-    pub fn aria_checked<M>(self, checked: impl crate::value::IntoValue<Toggled, M>) -> Self {
-        self.attr("aria_checked", checked, |a, v| a.semantics.checked = Some(v))
+    pub fn aria_checked<M>(self, checked: impl crate::value::IntoValue<Option<Toggled>, M>) -> Self {
+        self.attr("aria_checked", checked, |a, v| a.semantics.checked = v)
+    }
+
+    /// A toggle button's pressed state. Clearing it removes the toggle state.
+    #[must_use]
+    pub fn aria_pressed<M>(self, pressed: impl crate::value::IntoValue<Option<Toggled>, M>) -> Self {
+        self.aria_checked(pressed)
     }
 
     /// The chosen one of its set, for a tab or an option (`aria-selected`).
     #[must_use]
-    pub fn aria_selected<M>(self, selected: impl crate::value::IntoValue<bool, M>) -> Self {
-        self.attr("aria_selected", selected, |a, v| a.semantics.selected = Some(v))
+    pub fn aria_selected<M>(self, selected: impl crate::value::IntoValue<Option<bool>, M>) -> Self {
+        self.attr("aria_selected", selected, |a, v| a.semantics.selected = v)
     }
 
     /// Whether what it controls is open, for a disclosure or menu trigger (`aria-expanded`).
     #[must_use]
-    pub fn aria_expanded<M>(self, expanded: impl crate::value::IntoValue<bool, M>) -> Self {
-        self.attr("aria_expanded", expanded, |a, v| a.semantics.expanded = Some(v))
+    pub fn aria_expanded<M>(self, expanded: impl crate::value::IntoValue<Option<bool>, M>) -> Self {
+        self.attr("aria_expanded", expanded, |a, v| a.semantics.expanded = v)
     }
 
     /// How many rows a virtual list or table has in all, built or not
@@ -1574,8 +1599,8 @@ impl<K> Node<K> {
 
     /// It is the current one of its set (`aria-current`).
     #[must_use]
-    pub fn aria_current<M>(self, current: impl crate::value::IntoValue<AriaCurrent, M>) -> Self {
-        self.attr("aria_current", current, |a, v| a.semantics.announce.current = Some(v))
+    pub fn aria_current<M>(self, current: impl crate::value::IntoValue<Option<AriaCurrent>, M>) -> Self {
+        self.attr("aria_current", current, |a, v| a.semantics.announce.current = v)
     }
 
     /// The text it holds, to a screen reader, when it holds text without
@@ -2028,6 +2053,14 @@ impl<K> Node<K> {
     #[must_use]
     pub fn node_ref(mut self, node: crate::access::NodeRef) -> Self {
         self.common.attrs.semantics.node = Some(node);
+        self
+    }
+
+    /// Activate the current carrier of `control` when this label is clicked.
+    /// Pair with `labelled_by` on the control for its accessible name.
+    #[must_use]
+    pub fn label_for(mut self, control: crate::NodeRef) -> Self {
+        self.common.handlers.label_for = Some(control);
         self
     }
 
