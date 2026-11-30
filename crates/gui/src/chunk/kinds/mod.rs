@@ -35,6 +35,22 @@ pub struct MarkView {
 }
 
 impl MarkView {
+    fn pixel_scales(&self, width: f32, height: f32) -> (f32, f32) {
+        let span = i128::from(self.x1).saturating_sub(i128::from(self.x0)).max(1);
+        (
+            crate::convert::f64_to_f32(f64::from(width) / i128_f64(span)),
+            crate::convert::f64_to_f32(f64::from(height) / (self.y1 - self.y0).abs().max(f64::MIN_POSITIVE)),
+        )
+    }
+
+    fn y_pixel(&self, y: f64, ky: f32) -> f32 {
+        crate::convert::f64_to_f32((self.y1 - y) * f64::from(ky))
+    }
+
+    fn base_pixel(&self, height: f32, ky: f32) -> f32 {
+        self.base.map_or(height, |y| self.y_pixel(y, ky))
+    }
+
     fn put(&self, w: &mut Words) {
         let (a, b) = super::store::split(self.x0);
         let (c, d) = super::store::split(self.x1);
@@ -252,6 +268,75 @@ pub struct BarParams {
 }
 
 impl BarParams {
+    /// The horizontal rectangle and maximum far-end radius, in device pixels.
+    fn geometry(&self, scale: f32) -> BarGeometry {
+        let width = self.width * scale;
+        BarGeometry {
+            width,
+            left: self.offset * scale,
+            radius: (self.radius * scale).min(width * 0.5),
+        }
+    }
+
+    /// Visit only M4 columns whose bars could cover the continuous pointer.
+    /// Within one mark the last painted instance wins an overlap.
+    pub(super) fn hit(
+        &self,
+        data: &super::series::SeriesSnapshot,
+        floor: Option<&super::series::SeriesSnapshot>,
+        bounds: crate::geometry::Bounds,
+        scale: f32,
+        pointer: (f32, f32),
+    ) -> Option<(u32, (f32, f32))> {
+        use super::series::{column, column_boundary, column_count};
+        let shape = self.geometry(scale);
+        let v = self.view;
+        let w = bounds.width * scale;
+        let h = bounds.height * scale;
+        if !(w > 0.0 && h > 0.0 && shape.width > 0.0 && v.x1 > v.x0 && self.color.a > 0.0) {
+            return None;
+        }
+        let frac = (bounds.x * scale).rem_euclid(1.0);
+        let px = (pointer.0 - bounds.x) * scale;
+        let py = (pointer.1 - bounds.y) * scale;
+        let columns = column_count(w, frac).min(MAX_COLUMNS);
+        let boundary = column_boundary(v.x0, v.x1, w, frac);
+        let first = crate::convert::f32_to_u32((px - shape.left - shape.width + frac).floor());
+        let last = crate::convert::f32_to_u32((px - shape.left + frac).floor()).min(columns.saturating_sub(1));
+        let (kx, ky) = v.pixel_scales(w, h);
+        let project_y = |y| v.y_pixel(y, ky);
+        let base = v.base_pixel(h, ky);
+        let mut hi = data.lower_bound(boundary(last.saturating_add(1)));
+        for c in (first..=last).rev() {
+            let lo = data.lower_bound(boundary(c));
+            if lo == hi {
+                continue;
+            }
+            let col = column(data, data.fold(lo, hi));
+            hi = lo;
+            for &index in col.idx.iter().take(usize::try_from(col.count).ok()?).rev() {
+                let (x, y) = data.get(index)?;
+                let dx = i128::from(x).saturating_sub(i128::from(v.x0));
+                let x = crate::convert::f64_to_f32(i128_f64(dx)) * kx;
+                let y = project_y(y);
+                let bottom = floor
+                    .and_then(|s| s.get(index))
+                    .map(|(_, y)| y)
+                    .filter(|y| y.is_finite())
+                    .map_or(base, project_y);
+                if shape.contains(px - x, py, y, bottom) {
+                    return Some((
+                        index,
+                        (
+                            bounds.x + (x + shape.left + shape.width * 0.5) / scale,
+                            bounds.y + y / scale,
+                        ),
+                    ));
+                }
+            }
+        }
+        None
+    }
     #[must_use]
     pub fn words(&self) -> Words {
         let mut w = [0; 64];
@@ -279,6 +364,33 @@ impl BarParams {
             radius: f32::from_bits(at(16)),
             floor: at(17) != 0,
         }
+    }
+}
+
+struct BarGeometry {
+    width: f32,
+    left: f32,
+    radius: f32,
+}
+
+impl BarGeometry {
+    /// Mirror of bars.wgsl and common.wgsl::rrect_sdf. Only the corners
+    /// at the value end have a radius, capped by both half extents.
+    fn contains(&self, x: f32, y: f32, value: f32, floor: f32) -> bool {
+        let half_w = self.width * 0.5;
+        let half_h = (floor - value).abs() * 0.5;
+        if half_h == 0.0 {
+            return false;
+        }
+        let dy = y - (value.min(floor) + half_h);
+        let r = if (dy < 0.0) == (value <= floor) {
+            self.radius.min(half_h).max(0.0)
+        } else {
+            0.0
+        };
+        let qx = (x - (self.left + half_w)).abs() - half_w + r;
+        let qy = dy.abs() - half_h + r;
+        qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) <= r
     }
 }
 
@@ -614,13 +726,13 @@ impl ChunkKind for Bars {
         if !state.live {
             return;
         }
-        let s = frame.scale;
+        let geometry = p.geometry(frame.scale);
         let mut style: Vec<u32> = vec![
             state.m4.n,
             state.m4.cols.saturating_add(1),
-            (p.width * s).to_bits(),
-            (p.offset * s).to_bits(),
-            (p.radius * s).to_bits(),
+            geometry.width.to_bits(),
+            geometry.left.to_bits(),
+            geometry.radius.to_bits(),
             0,
             0,
             0,

@@ -42,7 +42,9 @@ fn vs_bar(@builtin(vertex_index) vertex: u32, @builtin(instance_index) k: u32) -
     let f = bitcast<f32>(p.z);
     let top = min(y, f);
     let h = abs(f - y);
-    let r = min(style.radius, 0.5 * min(style.width, h));
+    // BarParams::geometry already caps radius to half the width.
+    // BarGeometry::contains mirrors this rectangle and rrect_sdf at the pointer.
+    let r = min(style.radius, 0.5 * h);
     if (y <= f) {
         out.radii = vec4<f32>(r, r, 0.0, 0.0);
     } else {

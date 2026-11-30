@@ -2071,7 +2071,11 @@ impl InputState {
             for i in frame.ancestors(h) {
                 if let Some(f) = frame.behaviour(i).and_then(|b| b.handlers.pointer.clone()) {
                     let ((x, y), bounds) = shown.event(i, (x, y));
-                    f(&crate::events::PointerEvent { x, y, bounds });
+                    let drawing = frame.nodes.get(i).and_then(|node| match &node.content {
+                        Content::Drawn(picture) => Some((picture.clone(), laid_content_box(node), frame.scale)),
+                        _ => None,
+                    });
+                    f(&crate::events::PointerEvent { x, y, bounds, drawing });
                 }
             }
         }

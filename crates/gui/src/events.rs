@@ -49,11 +49,13 @@ pub struct ClickEvent {
 
 /// The pointer moving over a node: where (window pixels, as a click's) and
 /// the node's box.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PointerEvent {
     pub x: f32,
     pub y: f32,
     pub bounds: Bounds,
+    /// The receiving node's picture and its content box in event coordinates.
+    pub(crate) drawing: Option<(crate::chunk::Drawing, Bounds, f32)>,
 }
 
 /// The wheel (or a trackpad's scroll) over a node: where the pointer is

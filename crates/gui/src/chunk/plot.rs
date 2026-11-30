@@ -25,8 +25,9 @@ use super::{
 use crate::color::Color;
 use crate::element::{Drawn, drawing};
 use crate::geometry::Bounds;
-use crate::reactive::{Signal, untracked};
+use crate::reactive::Signal;
 use crate::scene::Item;
+use crate::value::{IntoValue, Value};
 
 /// A series of points: x (whole units of the caller's choosing: indices,
 /// milliseconds, nanoseconds) never going back, y a float; a y that is not
@@ -181,10 +182,52 @@ enum RuleAt {
     Y(Vec<f64>),
 }
 
+/// A tracked property compares by the identity of its reader, without evaluating it.
+#[derive(Clone, Default)]
+struct Reader<T>(Option<Rc<dyn Fn() -> T>>);
+
+impl<T> PartialEq for Reader<T> {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+impl<T> std::fmt::Debug for Reader<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() { "bound" } else { "fixed" })
+    }
+}
+
+impl<T> Reader<T> {
+    fn set(&mut self, target: &mut T, value: Value<T>) {
+        self.0 = match value {
+            Value::Bound(f) => Some(f),
+            Value::Fixed(v) => {
+                *target = v;
+                None
+            }
+        };
+    }
+
+    fn resolve(&self, fixed: T) -> T {
+        self.0.as_ref().map_or(fixed, |read| read())
+    }
+}
+
 /// One mark of a plot: what it draws and of which data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mark {
     kind: MarkKind,
+    ink: Reader<Color>,
+    flat_fill: Reader<Color>,
+    width: Reader<f32>,
+    offset: Reader<f32>,
+    centered: bool,
+    edge_requested: bool,
     series: Vec<Series>,
     grid: Option<Grid>,
     floor: Option<Series>,
@@ -204,6 +247,12 @@ fn view_zero() -> MarkView {
 #[must_use]
 pub fn line(s: Series) -> Mark {
     Mark {
+        ink: Reader(None),
+        flat_fill: Reader(None),
+        width: Reader(None),
+        offset: Reader(None),
+        centered: false,
+        edge_requested: true,
         kind: MarkKind::Line(LineParams {
             view: view_zero(),
             color: Color::BLACK,
@@ -226,6 +275,7 @@ pub fn line(s: Series) -> Mark {
 #[must_use]
 pub fn area(s: Series) -> Mark {
     let mut m = line(s);
+    m.edge_requested = false;
     if let MarkKind::Line(p) = &mut m.kind {
         p.width = 0.0;
         p.area = Some((Color::BLACK.opacity(0.4), Color::BLACK.opacity(0.4)));
@@ -237,6 +287,12 @@ pub fn area(s: Series) -> Mark {
 #[must_use]
 pub fn bars(s: Series) -> Mark {
     Mark {
+        ink: Reader(None),
+        flat_fill: Reader(None),
+        width: Reader(None),
+        offset: Reader(None),
+        centered: false,
+        edge_requested: false,
         kind: MarkKind::Bars(BarParams {
             view: view_zero(),
             color: Color::BLACK,
@@ -255,6 +311,12 @@ pub fn bars(s: Series) -> Mark {
 #[must_use]
 pub fn candles(open: Series, high: Series, low: Series, close: Series) -> Mark {
     Mark {
+        ink: Reader(None),
+        flat_fill: Reader(None),
+        width: Reader(None),
+        offset: Reader(None),
+        centered: false,
+        edge_requested: false,
         kind: MarkKind::Candles(CandleParams {
             view: view_zero(),
             width: 7.0,
@@ -272,6 +334,12 @@ pub fn candles(open: Series, high: Series, low: Series, close: Series) -> Mark {
 #[must_use]
 pub fn scatter(s: Series) -> Mark {
     Mark {
+        ink: Reader(None),
+        flat_fill: Reader(None),
+        width: Reader(None),
+        offset: Reader(None),
+        centered: false,
+        edge_requested: false,
         kind: MarkKind::Scatter(ScatterParams {
             view: view_zero(),
             color: Color::BLACK,
@@ -298,6 +366,12 @@ pub fn rule_y(ys: &[f64]) -> Mark {
 
 fn rule(at: RuleAt) -> Mark {
     Mark {
+        ink: Reader(None),
+        flat_fill: Reader(None),
+        width: Reader(None),
+        offset: Reader(None),
+        centered: false,
+        edge_requested: false,
         kind: MarkKind::Rule(RuleParams {
             at,
             color: Color::BLACK,
@@ -314,6 +388,12 @@ fn rule(at: RuleAt) -> Mark {
 #[must_use]
 pub fn heatmap(g: Grid) -> Mark {
     Mark {
+        ink: Reader(None),
+        flat_fill: Reader(None),
+        width: Reader(None),
+        offset: Reader(None),
+        centered: false,
+        edge_requested: false,
         kind: MarkKind::Heatmap(HeatmapParams {
             low: Color::WHITE,
             high: Color::BLACK,
@@ -327,41 +407,56 @@ pub fn heatmap(g: Grid) -> Mark {
 }
 
 impl Mark {
-    /// Its colour: a line's, an area's (flat), bars', dots'.
+    /// On an area, sets the flat fill until a width or stroke setter has
+    /// requested an edge. Subsequent colours target that edge, including
+    /// when its width is zero. Fixed and bound setters follow the same order.
+    /// On a line, bar, dot or rule, sets its ink.
     #[must_use]
-    pub fn color(mut self, c: Color) -> Self {
-        match &mut self.kind {
-            MarkKind::Line(p) => {
-                if p.width > 0.0 || p.area.is_none() {
-                    p.color = c;
+    pub fn color<M>(mut self, color: impl IntoValue<Color, M>) -> Self {
+        if let MarkKind::Line(p) = &mut self.kind
+            && !self.edge_requested
+            && p.area.is_some()
+        {
+            match color.into_value() {
+                Value::Fixed(c) => {
+                    p.area = Some((c, c));
+                    self.flat_fill.0 = None;
                 }
-                if let Some(a) = &mut p.area
-                    && p.width <= 0.0
-                {
-                    *a = (c, c);
-                }
+                Value::Bound(read) => self.flat_fill.0 = Some(read),
             }
-            MarkKind::Bars(p) => p.color = c,
-            MarkKind::Scatter(p) => p.color = c,
-            MarkKind::Rule(p) => p.color = c,
-            MarkKind::Candles(_) | MarkKind::Heatmap(_) => {}
+        } else {
+            self.set_ink(color.into_value());
         }
         self
     }
 
+    fn set_ink(&mut self, color: Value<Color>) {
+        let target = match &mut self.kind {
+            MarkKind::Line(p) => &mut p.color,
+            MarkKind::Bars(p) => &mut p.color,
+            MarkKind::Scatter(p) => &mut p.color,
+            MarkKind::Rule(p) => &mut p.color,
+            MarkKind::Candles(_) | MarkKind::Heatmap(_) => return,
+        };
+        self.ink.set(target, color);
+    }
+
     /// A line's width; a bar's; a candle body's (logical pixels).
     #[must_use]
-    pub fn width(mut self, w: f32) -> Self {
-        match &mut self.kind {
-            MarkKind::Line(p) => p.width = w,
+    pub fn width<M>(mut self, w: impl IntoValue<f32, M>) -> Self {
+        let target = match &mut self.kind {
+            MarkKind::Line(p) => &mut p.width,
             MarkKind::Bars(p) => {
-                p.width = w;
-                p.offset = -w / 2.0;
+                self.centered = true;
+                self.offset.0 = None;
+                &mut p.width
             }
-            MarkKind::Candles(p) => p.width = w,
-            MarkKind::Rule(p) => p.width = w,
-            MarkKind::Scatter(_) | MarkKind::Heatmap(_) => {}
-        }
+            MarkKind::Candles(p) => &mut p.width,
+            MarkKind::Rule(p) => &mut p.width,
+            MarkKind::Scatter(_) | MarkKind::Heatmap(_) => return self,
+        };
+        self.edge_requested = true;
+        self.width.set(target, w.into_value());
         self
     }
 
@@ -369,6 +464,7 @@ impl Mark {
     #[must_use]
     pub fn fill(mut self, top: Color, bottom: Color) -> Self {
         if let MarkKind::Line(p) = &mut self.kind {
+            self.flat_fill.0 = None;
             p.area = Some((top, bottom));
         }
         self
@@ -376,10 +472,12 @@ impl Mark {
 
     /// An area's edge: a line of `color` and `width` along its top.
     #[must_use]
-    pub fn stroke(mut self, color: Color, width: f32) -> Self {
+    pub fn stroke<M>(mut self, color: impl IntoValue<Color, M>, width: f32) -> Self {
         if let MarkKind::Line(p) = &mut self.kind {
-            p.color = color;
+            self.width.0 = None;
+            self.edge_requested = true;
             p.width = width;
+            self.set_ink(color.into_value());
         }
         self
     }
@@ -433,9 +531,10 @@ impl Mark {
     /// Bars moved `offset` right of their point (logical pixels; their left
     /// edge's distance from it).
     #[must_use]
-    pub fn offset(mut self, offset: f32) -> Self {
+    pub fn offset<M>(mut self, offset: impl IntoValue<f32, M>) -> Self {
         if let MarkKind::Bars(p) = &mut self.kind {
-            p.offset = offset;
+            self.centered = false;
+            self.offset.set(&mut p.offset, offset.into_value());
         }
         self
     }
@@ -470,22 +569,13 @@ impl Mark {
         self
     }
 
-    /// How far past the plot's box it may paint (logical pixels).
-    fn reach(&self) -> f32 {
-        match &self.kind {
-            MarkKind::Line(p) => p.width * p.miter_limit.max(1.0) / 2.0 + 1.0,
-            MarkKind::Bars(p) => (p.offset.abs() + p.width).max(0.0) + 1.0,
-            MarkKind::Candles(p) => p.width / 2.0 + 1.0,
-            MarkKind::Scatter(p) => p.radius + 1.0,
-            MarkKind::Heatmap(_) => 0.0,
-            MarkKind::Rule(p) => p.width / 2.0 + 1.0,
-        }
-    }
-
     /// Its data and parameters for `view`, or how its paths are drawn.
     fn resolve(&self, view: MarkView) -> Option<PlotMark> {
         if let MarkKind::Rule(p) = &self.kind {
-            return Some(PlotMark::Rule { rule: p.clone(), view });
+            let mut rule = p.clone();
+            rule.width = self.width.resolve(rule.width);
+            rule.color = self.ink.resolve(rule.color);
+            return Some(PlotMark::Rule { rule, view });
         }
         let mut sources: Vec<Source> = self.series.iter().map(|s| Source::Series(s.snapshot())).collect();
         if let Some(f) = self.floor {
@@ -494,24 +584,79 @@ impl Mark {
         if let Some(g) = self.grid {
             sources.push(Source::Grid(g.snapshot()));
         }
-        let (kind, words) = match &self.kind {
-            MarkKind::Line(p) => (KindId::of::<Lines>(), LineParams { view, ..*p }.words()),
-            MarkKind::Bars(p) => (KindId::of::<Bars>(), BarParams { view, ..*p }.words()),
-            MarkKind::Candles(p) => (KindId::of::<Candles>(), CandleParams { view, ..*p }.words()),
-            MarkKind::Scatter(p) => (KindId::of::<Scatter>(), ScatterParams { view, ..*p }.words()),
-            MarkKind::Heatmap(p) => (KindId::of::<Heatmap>(), p.words()),
+        let (kind, words, reach) = match &self.kind {
+            MarkKind::Line(p) => {
+                let width = self.width.resolve(p.width);
+                let area = self
+                    .flat_fill
+                    .0
+                    .as_ref()
+                    .map(|read| {
+                        let c = read();
+                        (c, c)
+                    })
+                    .or(p.area);
+                (
+                    KindId::of::<Lines>(),
+                    LineParams {
+                        view,
+                        width,
+                        area,
+                        color: self.ink.resolve(p.color),
+                        ..*p
+                    }
+                    .words(),
+                    width * p.miter_limit.max(1.0) / 2.0 + 1.0,
+                )
+            }
+            MarkKind::Bars(p) => {
+                let width = self.width.resolve(p.width);
+                let offset = if self.centered {
+                    -width / 2.0
+                } else {
+                    self.offset.resolve(p.offset)
+                };
+                (
+                    KindId::of::<Bars>(),
+                    BarParams {
+                        view,
+                        width,
+                        offset,
+                        floor: matches!(sources.as_slice(), [Source::Series(data), Source::Series(floor)] if data.aligned_floor(floor)),
+                        color: self.ink.resolve(p.color),
+                        ..*p
+                    }
+                    .words(),
+                    (offset.abs() + width).max(0.0) + 1.0,
+                )
+            }
+            MarkKind::Candles(p) => {
+                let width = self.width.resolve(p.width);
+                (
+                    KindId::of::<Candles>(),
+                    CandleParams { view, width, ..*p }.words(),
+                    width / 2.0 + 1.0,
+                )
+            }
+            MarkKind::Scatter(p) => (
+                KindId::of::<Scatter>(),
+                ScatterParams {
+                    view,
+                    color: self.ink.resolve(p.color),
+                    ..*p
+                }
+                .words(),
+                p.radius + 1.0,
+            ),
+            MarkKind::Heatmap(p) => (KindId::of::<Heatmap>(), p.words(), 0.0),
             MarkKind::Rule(_) => return None,
         };
         Some(PlotMark::Data {
             kind,
             params: words,
             sources,
-            reach: self.reach(),
+            reach,
         })
-    }
-
-    fn is_scatter(&self) -> bool {
-        matches!(self.kind, MarkKind::Scatter(_))
     }
 }
 
@@ -621,9 +766,10 @@ impl Plot {
     }
 
     /// Told the point under the pointer (`None` when there is none or it
-    /// leaves), in the frame it moved: of each line, area and bars the
-    /// point nearest by x, of dots the nearest within the
-    /// [`Self::hover_radius`], and of those the nearest to the pointer.
+    /// leaves), in the frame it moved. A bar is hit within its painted
+    /// shape; overlapping bars use paint order. Lines and areas nominate
+    /// their nearest point by x, and dots nominate the nearest within
+    /// [`Self::hover_radius`].
     /// Each given is told, in the order given.
     #[must_use]
     pub fn on_hover(mut self, f: impl Fn(Option<Hover>) + 'static) -> Self {
@@ -691,34 +837,42 @@ impl Plot {
 
     /// The plot's element (give it a size).
     #[must_use]
-    pub fn build(self) -> Drawn {
-        let spec = Rc::new(self);
-        let draws = Rc::clone(&spec);
+    pub fn build(mut self) -> Drawn {
+        let hover = self.hover.take();
+        let radius = self.hover_radius;
         let el = drawing(move || {
-            let v = draws.resolve();
+            let v = self.resolve();
             let view = MarkView {
                 x0: v.x0,
                 x1: v.x1,
                 y0: v.y0,
                 y1: v.y1,
-                base: draws.base,
+                base: self.base,
             };
-            let marks = draws.marks.iter().filter_map(|m| m.resolve(view)).collect();
-            Drawing::new(PlotPicture { marks })
+            let marks = self.marks.iter().filter_map(|m| m.resolve(view)).collect();
+            Drawing::new(PlotPicture { view, marks })
         });
-        let Some(hover) = spec.hover.clone() else { return el };
+        let Some(hover) = hover else { return el };
         let leave = Rc::clone(&hover);
-        el.on_pointer_move(move |e| hover(untracked(|| spec.hit(e.x, e.y, e.bounds))))
-            .on_hover(move |inside| {
-                if !inside {
-                    leave(None);
-                }
-            })
+        el.on_pointer_move(move |e| {
+            let hit = e
+                .drawing
+                .as_ref()
+                .and_then(|(drawing, area, scale)| drawing.get::<PlotPicture>()?.hit(e.x, e.y, *area, *scale, radius));
+            hover(hit);
+        })
+        .on_hover(move |inside| {
+            if !inside {
+                leave(None);
+            }
+        })
     }
+}
 
+impl PlotPicture {
     /// The point under window pixel `(px, py)` of a plot in `b`.
-    fn hit(&self, px: f32, py: f32, b: Bounds) -> Option<Hover> {
-        let v = self.resolve();
+    fn hit(&self, px: f32, py: f32, b: Bounds, scale: f32, radius: f32) -> Option<Hover> {
+        let v = self.view;
         let span = i128::from(v.x1).saturating_sub(i128::from(v.x0)).max(1);
         let kx = f64::from(b.width.max(1e-3)) / super::kinds::i128_f64(span);
         let ky = f64::from(b.height.max(1e-3)) / (v.y1 - v.y0).abs().max(f64::MIN_POSITIVE);
@@ -735,12 +889,41 @@ impl Plot {
                 b.y + crate::convert::f64_to_f32((v.y1 - yi) * ky),
             )
         };
-        let r = f64::from(self.hover_radius);
+        let r = f64::from(radius);
         let mut best: Option<(f64, Hover)> = None;
         for (k, m) in self.marks.iter().enumerate().rev() {
-            let Some(s) = m.series.first() else { continue };
-            let snap = s.snapshot_untracked();
-            let found = if m.is_scatter() {
+            let PlotMark::Data {
+                kind, params, sources, ..
+            } = m
+            else {
+                continue;
+            };
+            let Some(Source::Series(snap)) = sources.first() else {
+                continue;
+            };
+            if *kind == KindId::of::<Bars>() {
+                let p = BarParams::from_words(params);
+                let floor = match sources.get(1) {
+                    Some(Source::Series(s)) if p.floor => Some(s),
+                    _ => None,
+                };
+                if let Some((index, at)) = p.hit(snap, floor, b, scale, (px, py))
+                    && let Some((x, y)) = snap.get(index)
+                {
+                    if let Some((0.0, above)) = best {
+                        return Some(above);
+                    }
+                    return Some(Hover {
+                        mark: k,
+                        index,
+                        x,
+                        y,
+                        at,
+                    });
+                }
+                continue;
+            }
+            let found = if *kind == KindId::of::<Scatter>() {
                 let reach = f64_to_i64((r / kx).ceil()).max(0);
                 let lo = snap.lower_bound(x.saturating_sub(reach));
                 let hi = snap.lower_bound(x.saturating_add(reach).saturating_add(1));
@@ -837,6 +1020,7 @@ impl RuleParams {
 /// A plot as one frame drew it.
 #[derive(Debug, PartialEq)]
 struct PlotPicture {
+    view: MarkView,
     marks: Vec<PlotMark>,
 }
 

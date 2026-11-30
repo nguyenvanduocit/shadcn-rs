@@ -309,22 +309,15 @@ impl M4State {
         let frac = bx - first_col;
         let cols = column_count(bw, frac).min(MAX_COLUMNS);
         let columns = series.snapshot.columns(view.x0, view.x1, bw, frac);
-        let span = i128::from(view.x1).saturating_sub(i128::from(view.x0)).max(1);
-        let kx = crate::convert::f64_to_f32(f64::from(bw) / super::i128_f64(span));
-        let dy = (view.y1 - view.y0).abs().max(f64::MIN_POSITIVE);
-        let ky = crate::convert::f64_to_f32(f64::from(bh) / dy);
+        let (kx, ky) = view.pixel_scales(bw, bh);
         self.scale = (kx, ky);
         let y1 = split_f(view.y1);
-        let base = view.base.map_or(by + bh, |b| {
-            by + crate::convert::f64_to_f32((view.y1 - b) * f64::from(ky))
-        });
-        let floor_pages = floor.and_then(|f| up.series(f)).map(|f| f.pages.to_vec());
-        let floor_ok = floor_pages.as_ref().is_some_and(|f| {
-            f.len() == series.pages.len()
-                && f.iter()
-                    .zip(series.pages)
-                    .all(|(a, b)| a.len == b.len && a.layout.cap == b.layout.cap && a.at == b.at)
-        });
+        let base = by + view.base_pixel(bh, ky);
+        let floor_pages = floor
+            .and_then(|f| up.series(f))
+            .filter(|f| series.snapshot.aligned_floor(f.snapshot))
+            .map(|f| f.pages.to_vec());
+        let floor_ok = floor_pages.is_some();
         let pages: Vec<ResidentPage> = series.pages.to_vec();
         let mut runs = Vec::new();
         let mut table: Vec<u32> = Vec::new();
@@ -333,7 +326,7 @@ impl M4State {
             let Some((c0, c1)) = columns_of(p, &columns.bounds, columns.before, columns.after) else {
                 continue;
             };
-            let f = floor_pages.as_ref().filter(|_| floor_ok).and_then(|f| f.get(k));
+            let f = floor_pages.as_ref().and_then(|f| f.get(k));
             let lay = p.layout;
             let pp = PageP {
                 len: p.len,

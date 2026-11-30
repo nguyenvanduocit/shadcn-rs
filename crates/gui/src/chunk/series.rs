@@ -307,6 +307,15 @@ impl PartialEq for SeriesSnapshot {
 }
 
 impl SeriesSnapshot {
+    /// M4 can index the floor by the data row when each pair of pages
+    /// covers the same rows. The GPU reads each buffer at its own offsets.
+    pub(crate) fn aligned_floor(&self, floor: &Self) -> bool {
+        self.0.pages.len() == floor.0.pages.len()
+            && self
+                .pages()
+                .zip(floor.pages())
+                .all(|((_, n, at), (_, m, start))| n == m && at == start)
+    }
     /// Whether it holds the same points as `other` (each x, and y to the
     /// bit), whichever series and pages hold them: the cold check's
     /// compare ([`super::Source`]'s). Where its first point lies among all
@@ -647,27 +656,30 @@ impl SeriesSnapshot {
 #[must_use]
 pub fn column_bounds(x0: i64, x1: i64, width: f32, frac: f32) -> Vec<i64> {
     let cols = column_count(width, frac);
+    (0..=cols).map(column_boundary(x0, x1, width, frac)).collect()
+}
+
+/// Used by GPU packing and by a pointer querying only the columns under a bar.
+pub(crate) fn column_boundary(x0: i64, x1: i64, width: f32, frac: f32) -> impl Fn(u32) -> i64 {
     let span = i128_to_f64(i128::from(x1).saturating_sub(i128::from(x0)).max(1));
     let w = f64::from(width.max(1e-3));
     let f = f64::from(frac);
-    (0..=cols)
-        .map(|c| {
-            // Device pixel c starts (c - frac) / width of the way through.
-            let t = (f64::from(c) - f) / w;
-            let at = (t * span).ceil();
-            // Within ±2^62 an i64 holds it, and the sum saturates as the
-            // i128 one would (no 128-bit float conversion, a library call).
-            if at.abs() < 4.611_686_018_427_388e18 {
-                x0.saturating_add(crate::convert::f64_to_i64(at))
+    move |c| {
+        // Device pixel c starts (c - frac) / width of the way through.
+        let t = (f64::from(c) - f) / w;
+        let at = (t * span).ceil();
+        // Within ±2^62 an i64 holds it, and the sum saturates as the
+        // i128 one would (no 128-bit float conversion, a library call).
+        if at.abs() < 4.611_686_018_427_388e18 {
+            x0.saturating_add(crate::convert::f64_to_i64(at))
+        } else {
+            i64::try_from(i128::from(x0).saturating_add(f64_to_i128(at))).unwrap_or(if at < 0.0 {
+                i64::MIN
             } else {
-                i64::try_from(i128::from(x0).saturating_add(f64_to_i128(at))).unwrap_or(if at < 0.0 {
-                    i64::MIN
-                } else {
-                    i64::MAX
-                })
-            }
-        })
-        .collect()
+                i64::MAX
+            })
+        }
+    }
 }
 
 /// The device pixel columns a view of `width` touches from `frac` on.
