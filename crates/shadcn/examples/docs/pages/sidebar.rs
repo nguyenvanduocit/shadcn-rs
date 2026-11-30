@@ -3,17 +3,14 @@
 //! parts sidebar-07 does not use.
 
 use gui::prelude::*;
-use gui::{Div, Element, Icon, Model, ScenarioError, Signal, TextField, div, icon, text};
+use gui::{Div, Element, Icon, ScenarioError, Signal, TextField, div, icon, text};
 use shadcn::focus::StateLook;
 use shadcn::{
-    ButtonSize, ButtonVariant, Orientation, SidebarCollapsible, SidebarMenuButtonProps, SidebarMenuButtonSize,
-    SidebarMenuButtonVariant, SidebarMenuSubButtonSize, SidebarSide, SidebarVariant, avatar, breadcrumb,
-    breadcrumb_item, breadcrumb_link, breadcrumb_list, breadcrumb_page, breadcrumb_separator, button, separator,
-    sidebar, sidebar_content, sidebar_footer, sidebar_group, sidebar_group_action, sidebar_group_content,
-    sidebar_group_label, sidebar_header, sidebar_input, sidebar_inset, sidebar_menu, sidebar_menu_action,
-    sidebar_menu_badge, sidebar_menu_button, sidebar_menu_item, sidebar_menu_skeleton, sidebar_menu_sub,
-    sidebar_menu_sub_button, sidebar_menu_sub_item, sidebar_provider, sidebar_rail, sidebar_separator, sidebar_trigger,
-    theme,
+    ButtonSize, ButtonVariant, Orientation, SidebarCollapsible, SidebarCx, SidebarMenuButtonProps,
+    SidebarMenuButtonSize, SidebarMenuButtonVariant, SidebarMenuSubButtonSize, SidebarPart, SidebarProps, SidebarSide,
+    SidebarVariant, avatar, breadcrumb, breadcrumb_link, breadcrumb_page, button, separator, sidebar_footer,
+    sidebar_group, sidebar_group_content, sidebar_header, sidebar_input, sidebar_menu, sidebar_menu_skeleton,
+    sidebar_menu_sub_button, sidebar_menu_sub_item, sidebar_provider, sidebar_separator, theme,
 };
 
 use crate::{Render, Shot, page};
@@ -52,13 +49,6 @@ struct Demo {
     open_groups: Signal<Vec<&'static str>>,
     active: Signal<&'static str>,
     search: TextField,
-}
-
-impl Demo {
-    /// sidebar-07 collapsed to its icons.
-    fn icon_collapsed(&self) -> bool {
-        self.collapsible.get() == SidebarCollapsible::Icon && !self.open.get()
-    }
 }
 
 pub fn render() -> Render {
@@ -115,42 +105,47 @@ fn sidebar_demo() -> Element {
         ("Search", Icon::Search),
         ("Settings", Icon::Settings),
     ];
-    let menu = sidebar_menu().children(items.map(|(title, glyph)| {
-        sidebar_menu_item().child(
-            sidebar_menu_button(SidebarMenuButtonProps::default())
-                .child(icon(glyph))
-                .child(
-                    text(title)
-                        .truncate(true)
-                        .nowrap(true)
-                        .overflow_x(Overflow::Hidden)
-                        .min_width(0.0),
-                ),
+    sidebar_provider(gui::Bind::default_value(true), SidebarProps::default(), move |cx| {
+        let menu = sidebar_menu().children(items.map(|(title, glyph)| {
+            cx.menu_item().child(
+                cx.menu_button(SidebarMenuButtonProps::default())
+                    .child(icon(glyph))
+                    .child(
+                        text(title)
+                            .truncate(true)
+                            .nowrap(true)
+                            .overflow_x(Overflow::Hidden)
+                            .min_width(0.0),
+                    ),
+            )
+        }));
+        cx.layout(
+            |d| d.height(900.0),
+            [
+                cx.panel(|d| {
+                    d.child(
+                        cx.content().child(
+                            sidebar_group()
+                                .child(cx.group_label().child("Application"))
+                                .child(sidebar_group_content().child(menu)),
+                        ),
+                    )
+                }),
+                cx.inset(|d| {
+                    d.child(
+                        div()
+                            .display(Display::Flex)
+                            .align_items(Align::Center)
+                            .justify_content(Justify::Between)
+                            .padding_x(16.0)
+                            .height(48.0)
+                            .child(cx.trigger()),
+                    )
+                }),
+            ],
         )
-    }));
-    sidebar_provider()
-        .height(900.0)
-        .child(
-            sidebar().child(
-                sidebar_content().child(
-                    sidebar_group()
-                        .child(sidebar_group_label().child("Application"))
-                        .child(sidebar_group_content().child(menu)),
-                ),
-            ),
-        )
-        .child(
-            sidebar_inset().child(
-                div()
-                    .display(Display::Flex)
-                    .align_items(Align::Center)
-                    .justify_content(Justify::Between)
-                    .padding_x(16.0)
-                    .height(48.0)
-                    .child(sidebar_trigger()),
-            ),
-        )
-        .into_element()
+    })
+    .into_element()
 }
 
 /// Buttons choosing the variant, collapse mode and side.
@@ -204,20 +199,30 @@ fn controls(demo: &Demo) -> Div {
 }
 
 fn sidebar_07(demo: &Demo) -> Element {
-    let side = sidebar()
-        .child(sidebar_header().child(team_switcher()))
-        .child(sidebar_content().child(nav_main(demo)).child(nav_projects(demo)))
-        .child(sidebar_footer().child(nav_user()))
-        .child(sidebar_rail());
-    let provider = sidebar_provider()
-        .model(Model::bind(demo.open))
-        .variant(demo.variant.get())
-        .collapsible(demo.collapsible.get())
-        .side(demo.side.get());
-    match demo.side.get() {
-        SidebarSide::Left => provider.child(side).child(inset(demo)),
-        SidebarSide::Right => provider.child(inset(demo)).child(side),
-    }
+    let demo = demo.clone();
+    let (open, side, variant, collapsible) = (demo.open, demo.side, demo.variant, demo.collapsible);
+    sidebar_provider(
+        open,
+        move || SidebarProps {
+            side: side.get(),
+            variant: variant.get(),
+            collapsible: collapsible.get(),
+        },
+        move |cx| {
+            cx.layout(
+                |d| d,
+                [
+                    cx.panel(|d| {
+                        d.child(sidebar_header().child(team_switcher(cx)))
+                            .child(cx.content().child(nav_main(cx, &demo)).child(nav_projects(cx, &demo)))
+                            .child(sidebar_footer().child(nav_user(cx)))
+                            .child(cx.rail())
+                    }),
+                    inset(cx, &demo),
+                ],
+            )
+        },
+    )
     .into_element()
 }
 
@@ -235,10 +240,10 @@ fn tile(label: impl IntoElement) -> Div {
 }
 
 /// Two lines (name over detail) beside a tile, then the up-down chevrons.
-fn identity(tile: impl IntoElement, name: &str, detail: &str) -> Div {
+fn identity(cx: SidebarCx<'_>, tile: impl IntoElement, name: &str, detail: &str) -> Div {
     sidebar_menu().child(
-        sidebar_menu_item().child(
-            sidebar_menu_button(SidebarMenuButtonProps {
+        cx.menu_item().child(
+            cx.menu_button(SidebarMenuButtonProps {
                 size: SidebarMenuButtonSize::Lg,
                 ..SidebarMenuButtonProps::default()
             })
@@ -276,98 +281,97 @@ fn identity(tile: impl IntoElement, name: &str, detail: &str) -> Div {
     )
 }
 
-fn team_switcher() -> Div {
+fn team_switcher(cx: SidebarCx<'_>) -> Div {
     let t = theme();
     let logo = tile(icon(Icon::GalleryVerticalEnd))
         .background(t.sidebar_primary)
         .text_color(t.sidebar_primary_foreground);
-    identity(logo, "Acme Inc", "Enterprise")
+    identity(cx, logo, "Acme Inc", "Enterprise")
 }
 
-fn nav_user() -> Div {
+fn nav_user(cx: SidebarCx<'_>) -> Div {
     let initials = avatar(|a| a.fallback_with("CN", None, |d| d.radius(10.0))).radius(10.0);
-    identity(initials, "shadcn", "m@example.com")
+    identity(cx, initials, "shadcn", "m@example.com")
 }
 
-fn nav_main(demo: &Demo) -> Div {
-    let open = demo.open_groups.get();
-    let current = demo.active.get();
+fn nav_main(cx: SidebarCx<'_>, demo: &Demo) -> Div {
+    let open = demo.open_groups;
+    let current = demo.active;
     sidebar_group()
-        .child(sidebar_group_label().child("Platform"))
+        .child(cx.group_label().child("Platform"))
         .child(sidebar_menu().children(NAV.iter().map(|&(title, glyph, subs)| {
-            let is_open = open.contains(&title);
+            let is_open = move || open.with(|groups| groups.contains(&title));
             let groups = demo.open_groups;
-            let button = sidebar_menu_button(SidebarMenuButtonProps {
-                tooltip: Some(title.to_owned()),
-                ..SidebarMenuButtonProps::default()
-            })
-            .on_click(move |_| {
-                groups.update(|g| {
-                    if g.contains(&title) {
-                        g.retain(|o| *o != title);
-                    } else {
-                        g.push(title);
-                    }
-                });
-            })
-            .child(icon(glyph))
-            .child(
-                text(title)
-                    .truncate(true)
-                    .nowrap(true)
-                    .overflow_x(Overflow::Hidden)
-                    .min_width(0.0),
-            )
-            .child(
-                icon(Icon::ChevronRight)
-                    .margin_left(Length::Auto)
-                    .when(is_open, |i| i.rotate(90.0)),
-            );
-            sidebar_menu_item().child(button).when(is_open, |d| {
-                d.child(sidebar_menu_sub().children(subs.iter().map(|&sub| {
-                    let active = demo.active;
-                    sidebar_menu_sub_item().child(
-                        sidebar_menu_sub_button(SidebarMenuSubButtonSize::Md, sub == current)
-                            .on_click(move |_| active.set(sub))
-                            .child(
-                                text(sub)
-                                    .truncate(true)
-                                    .nowrap(true)
-                                    .overflow_x(Overflow::Hidden)
-                                    .min_width(0.0),
-                            ),
-                    )
-                })))
-            })
-        })))
-}
-
-fn nav_projects(demo: &Demo) -> Div {
-    let t = theme();
-    let current = demo.active.get();
-    let items = PROJECTS.iter().map(|&(name, glyph)| {
-        let active = demo.active;
-        sidebar_menu_item()
-            .child(
-                sidebar_menu_button(SidebarMenuButtonProps {
-                    is_active: name == current,
+            let button = cx
+                .menu_button(SidebarMenuButtonProps {
+                    tooltip: Some(title.to_owned()),
                     ..SidebarMenuButtonProps::default()
                 })
-                .padding_right(32.0)
-                .on_click(move |_| active.set(name))
+                .on_click(move |_| {
+                    groups.update(|g| {
+                        if g.contains(&title) {
+                            g.retain(|o| *o != title);
+                        } else {
+                            g.push(title);
+                        }
+                    });
+                })
                 .child(icon(glyph))
                 .child(
-                    text(name)
+                    text(title)
                         .truncate(true)
                         .nowrap(true)
                         .overflow_x(Overflow::Hidden)
                         .min_width(0.0),
-                ),
+                )
+                .child(
+                    icon(Icon::ChevronRight)
+                        .margin_left(Length::Auto)
+                        .rotate(move || if is_open() { 90.0 } else { 0.0 }),
+                );
+            let sub_menu = cx.menu_sub().children(subs.iter().map(|&sub| {
+                let active = demo.active;
+                sidebar_menu_sub_item().child(
+                    sidebar_menu_sub_button(SidebarMenuSubButtonSize::Md, move || sub == current.get())
+                        .on_click(move |_| active.set(sub))
+                        .child(
+                            text(sub)
+                                .truncate(true)
+                                .nowrap(true)
+                                .overflow_x(Overflow::Hidden)
+                                .min_width(0.0),
+                        ),
+                )
+            }));
+            cx.menu_item()
+                .child(button)
+                .child(gui::component::show(is_open, move || sub_menu.clone()))
+        })))
+}
+
+fn nav_projects(cx: SidebarCx<'_>, demo: &Demo) -> Div {
+    let t = theme();
+    let (open, collapsible) = (demo.open, demo.collapsible);
+    let items = PROJECTS.iter().map(|&(name, glyph)| {
+        let active = demo.active;
+        cx.menu_item()
+            .child(
+                cx.menu_button(SidebarMenuButtonProps::default().is_active(move || name == active.get()))
+                    .padding_right(32.0)
+                    .on_click(move |_| active.set(name))
+                    .child(icon(glyph))
+                    .child(
+                        text(name)
+                            .truncate(true)
+                            .nowrap(true)
+                            .overflow_x(Overflow::Hidden)
+                            .min_width(0.0),
+                    ),
             )
-            .child(sidebar_menu_action(SidebarMenuButtonSize::Default, true).child(icon(Icon::Ellipsis)))
+            .action(SidebarMenuButtonSize::Default, true, icon(Icon::Ellipsis))
     });
-    let more = sidebar_menu_item().child(
-        sidebar_menu_button(SidebarMenuButtonProps::default())
+    let more = cx.menu_item().child(
+        cx.menu_button(SidebarMenuButtonProps::default())
             .when(true, |b| {
                 // Over the button's rest: its hover and press text stay over it.
                 let i = b.node_interaction();
@@ -387,25 +391,38 @@ fn nav_projects(demo: &Demo) -> Div {
             ),
     );
     sidebar_group()
-        .when(demo.icon_collapsed(), |e| e.display(Display::None))
-        .child(sidebar_group_label().child("Projects"))
+        .display(move || {
+            if !open.get() && collapsible.get() == SidebarCollapsible::Icon {
+                Display::None
+            } else {
+                Display::Flex
+            }
+        })
+        .child(cx.group_label().child("Projects"))
         .child(sidebar_menu().children(items).child(more))
 }
 
-fn inset(demo: &Demo) -> impl IntoElement {
+fn inset<'s>(cx: SidebarCx<'s>, demo: &Demo) -> SidebarPart<'s> {
+    let (open, collapsible) = (demo.open, demo.collapsible);
     let t = theme();
     let placeholder = || div().background(t.muted.opacity(0.5)).radius(14.0);
-    let crumbs = breadcrumb().child(
-        breadcrumb_list()
-            .child(breadcrumb_item().child(breadcrumb_link("Building Your Application")))
-            .child(breadcrumb_separator())
-            .child(breadcrumb_item().child(breadcrumb_page("Data Fetching"))),
-    );
-    sidebar_inset()
-        .child(
+    let crumbs = breadcrumb(move |cx| {
+        cx.list()
+            .child(cx.item().child(breadcrumb_link("Building Your Application")))
+            .child(cx.separator())
+            .child(cx.item().child(breadcrumb_page("Data Fetching")))
+    });
+    cx.inset(|d| {
+        d.child(
             div()
                 .display(Display::Flex)
-                .height((if demo.icon_collapsed() { 12.0 } else { 16.0 }) * 4.0)
+                .height(move || {
+                    if !open.get() && collapsible.get() == SidebarCollapsible::Icon {
+                        48.0
+                    } else {
+                        64.0
+                    }
+                })
                 .flex_shrink(0.0)
                 .align_items(Align::Center)
                 .gap(8.0)
@@ -415,7 +432,7 @@ fn inset(demo: &Demo) -> impl IntoElement {
                         .align_items(Align::Center)
                         .gap(8.0)
                         .padding_x(16.0)
-                        .child(sidebar_trigger().margin_left(-4.0))
+                        .child(cx.trigger().margin_left(-4.0))
                         .child(separator(Orientation::Vertical).margin_right(8.0).height(16.0))
                         .child(crumbs),
                 ),
@@ -437,123 +454,134 @@ fn inset(demo: &Demo) -> impl IntoElement {
                 )
                 .child(placeholder().flex(Flex::grow(1.0))),
         )
+    })
 }
 
 /// A fixed (`collapsible: none`) sidebar with an input, a group action,
 /// badges, the outline variant, the three sizes, a small sub menu and skeletons.
 fn parts(demo: &Demo) -> Element {
-    let props = |variant, size| SidebarMenuButtonProps {
-        variant,
-        size,
-        ..SidebarMenuButtonProps::default()
-    };
-    let inbox = sidebar_menu()
-        .child(
-            sidebar_menu_item()
+    let demo = demo.clone();
+    sidebar_provider(
+        gui::Bind::default_value(true),
+        SidebarProps {
+            collapsible: SidebarCollapsible::None,
+            ..Default::default()
+        },
+        move |cx| {
+            let props = |variant, size| SidebarMenuButtonProps {
+                variant,
+                size,
+                ..SidebarMenuButtonProps::default()
+            };
+            let inbox = sidebar_menu()
                 .child(
-                    sidebar_menu_button(SidebarMenuButtonProps {
-                        is_active: true,
-                        ..props(SidebarMenuButtonVariant::Default, SidebarMenuButtonSize::Default)
-                    })
-                    .child(icon(Icon::Inbox))
-                    .child(
-                        text("Inbox")
-                            .truncate(true)
-                            .nowrap(true)
-                            .overflow_x(Overflow::Hidden)
-                            .min_width(0.0),
-                    ),
-                )
-                .child(sidebar_menu_badge(SidebarMenuButtonSize::Default).child("24")),
-        )
-        .child(
-            sidebar_menu_item()
-                .child(
-                    sidebar_menu_button(props(SidebarMenuButtonVariant::Default, SidebarMenuButtonSize::Sm))
-                        .child(icon(Icon::Pencil))
+                    cx.menu_item()
                         .child(
-                            text("Drafts")
-                                .truncate(true)
-                                .nowrap(true)
-                                .overflow_x(Overflow::Hidden)
-                                .min_width(0.0),
-                        ),
+                            cx.menu_button(
+                                props(SidebarMenuButtonVariant::Default, SidebarMenuButtonSize::Default)
+                                    .is_active(true),
+                            )
+                            .child(icon(Icon::Inbox))
+                            .child(
+                                text("Inbox")
+                                    .truncate(true)
+                                    .nowrap(true)
+                                    .overflow_x(Overflow::Hidden)
+                                    .min_width(0.0),
+                            ),
+                        )
+                        .badge(SidebarMenuButtonSize::Default, "24"),
                 )
-                .child(sidebar_menu_badge(SidebarMenuButtonSize::Sm).child("3"))
                 .child(
-                    sidebar_menu_sub()
+                    cx.menu_item()
                         .child(
-                            sidebar_menu_sub_item().child(
-                                sidebar_menu_sub_button(SidebarMenuSubButtonSize::Sm, true).child(
-                                    text("Replies")
+                            cx.menu_button(props(SidebarMenuButtonVariant::Default, SidebarMenuButtonSize::Sm))
+                                .child(icon(Icon::Pencil))
+                                .child(
+                                    text("Drafts")
                                         .truncate(true)
                                         .nowrap(true)
                                         .overflow_x(Overflow::Hidden)
                                         .min_width(0.0),
                                 ),
-                            ),
                         )
+                        .badge(SidebarMenuButtonSize::Sm, "3")
                         .child(
-                            sidebar_menu_sub_item().child(
-                                sidebar_menu_sub_button(SidebarMenuSubButtonSize::Sm, false).child(
-                                    text("Notes")
-                                        .truncate(true)
-                                        .nowrap(true)
-                                        .overflow_x(Overflow::Hidden)
-                                        .min_width(0.0),
+                            cx.menu_sub()
+                                .child(
+                                    sidebar_menu_sub_item().child(
+                                        sidebar_menu_sub_button(SidebarMenuSubButtonSize::Sm, true).child(
+                                            text("Replies")
+                                                .truncate(true)
+                                                .nowrap(true)
+                                                .overflow_x(Overflow::Hidden)
+                                                .min_width(0.0),
+                                        ),
+                                    ),
+                                )
+                                .child(
+                                    sidebar_menu_sub_item().child(
+                                        sidebar_menu_sub_button(SidebarMenuSubButtonSize::Sm, false).child(
+                                            text("Notes")
+                                                .truncate(true)
+                                                .nowrap(true)
+                                                .overflow_x(Overflow::Hidden)
+                                                .min_width(0.0),
+                                        ),
+                                    ),
                                 ),
-                            ),
                         ),
-                ),
-        )
-        .child(
-            sidebar_menu_item().child(
-                sidebar_menu_button(props(SidebarMenuButtonVariant::Outline, SidebarMenuButtonSize::Default))
-                    .child(icon(Icon::Star))
-                    .child(
-                        text("Starred")
-                            .truncate(true)
-                            .nowrap(true)
-                            .overflow_x(Overflow::Hidden)
-                            .min_width(0.0),
-                    ),
-            ),
-        )
-        .child(
-            sidebar_menu_item().child(
-                sidebar_menu_button(props(SidebarMenuButtonVariant::Default, SidebarMenuButtonSize::Lg))
-                    .child(icon(Icon::Download))
-                    .child(
-                        text("Archive (large)")
-                            .truncate(true)
-                            .nowrap(true)
-                            .overflow_x(Overflow::Hidden)
-                            .min_width(0.0),
-                    ),
-            ),
-        );
-    sidebar_provider()
-        .collapsible(SidebarCollapsible::None)
-        .child(
-            sidebar()
-                .child(sidebar_header().child(sidebar_input(&demo.search).placeholder("Search the docs...")))
-                .child(sidebar_separator())
+                )
                 .child(
-                    sidebar_content()
-                        .child(
-                            sidebar_group()
-                                .child(sidebar_group_label().child("Mail"))
-                                .child(sidebar_group_action().child(icon(Icon::Plus)))
-                                .child(sidebar_group_content().child(inbox)),
-                        )
-                        .child(sidebar_group().child(sidebar_group_label().child("Loading")).child(
-                            sidebar_menu().children(
-                                ["one", "two"].map(|id| sidebar_menu_item().child(sidebar_menu_skeleton(id, true))),
+                    cx.menu_item().child(
+                        cx.menu_button(props(SidebarMenuButtonVariant::Outline, SidebarMenuButtonSize::Default))
+                            .child(icon(Icon::Star))
+                            .child(
+                                text("Starred")
+                                    .truncate(true)
+                                    .nowrap(true)
+                                    .overflow_x(Overflow::Hidden)
+                                    .min_width(0.0),
                             ),
-                        )),
-                ),
-        )
-        .into_element()
+                    ),
+                )
+                .child(
+                    cx.menu_item().child(
+                        cx.menu_button(props(SidebarMenuButtonVariant::Default, SidebarMenuButtonSize::Lg))
+                            .child(icon(Icon::Download))
+                            .child(
+                                text("Archive (large)")
+                                    .truncate(true)
+                                    .nowrap(true)
+                                    .overflow_x(Overflow::Hidden)
+                                    .min_width(0.0),
+                            ),
+                    ),
+                );
+            cx.layout(
+                |d| d,
+                [cx.panel(|d| {
+                    d.child(sidebar_header().child(sidebar_input(&demo.search).placeholder("Search the docs...")))
+                        .child(sidebar_separator())
+                        .child(
+                            cx.content()
+                                .child(
+                                    sidebar_group()
+                                        .child(cx.group_label().child("Mail"))
+                                        .child(cx.group_action().child(icon(Icon::Plus)))
+                                        .child(sidebar_group_content().child(inbox)),
+                                )
+                                .child(sidebar_group().child(cx.group_label().child("Loading")).child(
+                                    sidebar_menu().children(
+                                        ["one", "two"].map(|id| cx.menu_item().child(sidebar_menu_skeleton(id, true))),
+                                    ),
+                                )),
+                        )
+                })],
+            )
+        },
+    )
+    .into_element()
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

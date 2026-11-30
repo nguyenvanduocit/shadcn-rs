@@ -7,8 +7,7 @@ use gui::{ScenarioError, Signal, TextField, div};
 use shadcn::{
     Button, ButtonSize, ButtonVariant, FieldOrientation, FormField, NumberFormat, Unset, button, field,
     field_description, field_error, field_group, field_label, form_control, form_description, form_item, form_label,
-    form_message, form_submit, input, native_select, native_select_option, number_field, number_field_content,
-    number_field_decrement, number_field_increment, number_field_input, textarea, toaster,
+    form_message, form_submit, input, native_select, native_select_option, number_field, textarea, toaster,
 };
 
 use super::form_cards::{Json, Library, Pre, failing, is_email, submitted};
@@ -52,8 +51,8 @@ fn text_item(
     description: &str,
     area: bool,
 ) -> gui::Div {
-    let errors = f.errors();
-    let invalid = !errors.is_empty();
+    let f = *f;
+    let invalid = move || f.invalid();
     let control = f.control().control();
     let control = if area {
         textarea().field(control).placeholder(placeholder.to_owned())
@@ -64,7 +63,7 @@ fn text_item(
         .child(form_label(name.to_owned(), invalid))
         .child(form_control(control, invalid))
         .child(form_description(description.to_owned()))
-        .child(form_message(errors.first().map(String::as_str)))
+        .child(form_message(move || f.errors().into_iter().next()))
 }
 
 /// The form's submit button; in a `space-y-*` form it keeps its own width.
@@ -94,7 +93,7 @@ pub fn render() -> Render {
             )
         },
     );
-    let countries = [
+    let countries = vec![
         native_select_option("", "Select a country"),
         native_select_option("us", "United States"),
         native_select_option("uk", "United Kingdom"),
@@ -189,7 +188,7 @@ pub fn render() -> Render {
                 }))
         };
         let native_select_form = {
-            let invalid = country.invalid();
+            let invalid = move || country.invalid();
             let c = country;
             div().width(pct(100.0)).max_width(384.0).child(
                 field_group()
@@ -198,7 +197,7 @@ pub fn render() -> Render {
                             .child(field_label("Country"))
                             .child(native_select(countries.clone()).model(country_select).invalid(invalid))
                             .child(field_description("Select a country"))
-                            .child(field_error(country.errors())),
+                            .child(field_error(move || country.errors())),
                     )
                     .child(
                         field(FieldOrientation::Vertical, false).child(
@@ -214,7 +213,7 @@ pub fn render() -> Render {
             )
         };
         let number_form = {
-            let invalid = payment.invalid();
+            let invalid = move || payment.invalid();
             let p = payment;
             div()
                 .width(Length::Fraction(2.0 / 3.0))
@@ -224,22 +223,20 @@ pub fn render() -> Render {
                 .child(
                     field(FieldOrientation::Vertical, invalid)
                         .width(300.0)
-                        .child(field_label("Payment"))
                         .child(
-                            number_field()
-                                .model(payment_value)
-                                .min(0.0)
-                                .format(NumberFormat::currency("EUR", true))
-                                .gap(8.0)
-                                .child(
-                                    number_field_content()
-                                        .child(number_field_decrement())
-                                        .child(number_field_input())
-                                        .child(number_field_increment()),
-                                ),
+                            number_field("Payment", |parts| {
+                                parts.input();
+                                parts.decrement();
+                                parts.increment();
+                            })
+                            .model(payment_value)
+                            .min(0.0)
+                            .format(NumberFormat::currency("EUR", true))
+                            .label_style(|label| label.line_height(gui::LineHeight::Relative(1.375)))
+                            .gap(12.0),
                         )
                         .child(field_description("Enter value between 10 and 5000."))
-                        .child(field_error(payment.errors())),
+                        .child(field_error(move || payment.errors())),
                 )
                 .child(submit_button(move || {
                     if form_submit(&[&p]) {

@@ -72,7 +72,7 @@ use std::fmt;
 
 use gui::events::{KeyEvent, NamedKey};
 use gui::focus::{self, FocusHandle};
-use gui::{Computed, Derive, Direction, Div, Role, Signal, UseModel, div, text, watch};
+use gui::{Computed, Derive, Direction, Div, Role, Signal, div, text_bound, watch};
 
 use crate::availability::Availability;
 use crate::date::{
@@ -270,7 +270,8 @@ pub struct CalendarGrid {
     /// reka's `placeholder`.
     anchor: Signal<CalendarDate>,
     /// The anchor's cell; it moves with the anchor.
-    focus: FocusHandle,
+    focus: Signal<FocusHandle>,
+    days: gui::Keyed<CalendarDate, FocusHandle>,
     prev: FocusHandle,
     next: FocusHandle,
     /// Read at each key: ArrowLeft and ArrowRight swap right to left.
@@ -307,7 +308,8 @@ impl CalendarGrid {
             first: Signal::labeled("calendar first month", system.start_of_month(anchor)),
             base: Signal::labeled("calendar view base", anchor),
             anchor: Signal::labeled("calendar anchor", anchor),
-            focus: FocusHandle::new(),
+            focus: Signal::new(FocusHandle::new()),
+            days: gui::Keyed::new(),
             prev: FocusHandle::new(),
             next: FocusHandle::new(),
             direction,
@@ -343,7 +345,7 @@ impl CalendarGrid {
     /// The focus handle of the anchor's cell.
     #[must_use]
     pub fn focus_handle(self) -> FocusHandle {
-        self.focus
+        self.focus.get()
     }
 
     /// Make the view from `day`: its month first.
@@ -360,13 +362,24 @@ impl CalendarGrid {
         if !self.in_view_untracked(day) {
             self.show(day);
         }
-        self.anchor.set(day);
+        if self.anchor.get_untracked() != day {
+            let previous = self.focus.get_untracked();
+            let next = self.days.peek(&day).unwrap_or_default();
+            let was_focused = gui::untracked(|| previous.is_focused());
+            gui::batch(|| {
+                self.anchor.set(day);
+                self.focus.set(next);
+            });
+            if was_focused {
+                focus::set_focus(Some(next.id()), gui::untracked(focus::focus_visible));
+            }
+        }
     }
 
     /// Move the anchor to `day` and give its cell focus.
     pub fn focus_day(self, day: CalendarDate, by_keyboard: bool) {
         self.set_anchor(day);
-        focus::set_focus(Some(self.focus.id()), by_keyboard);
+        focus::set_focus(Some(self.focus.get_untracked().id()), by_keyboard);
     }
 
     /// The first day of each month shown (tracked): reka's `grid` values.
@@ -870,10 +883,10 @@ impl CalendarGrid {
     /// (`Calendar/CalendarRoot.vue:349,364-373`). Called in the render.
     #[must_use]
     pub fn root(self, d: Div) -> Div {
-        let label = self.label();
-        d.role(Role::Group)
-            .aria_label(label.clone())
-            .child(visually_hidden(div().role(Role::Heading).aria_level(2), Hidden::Visually).child(text(label)))
+        d.role(Role::Group).aria_label(move || self.label()).child(
+            visually_hidden(div().role(Role::Heading).aria_level(2), Hidden::Visually)
+                .child(text_bound(move || self.label())),
+        )
     }
 
     /// `d` as a month's grid: an application to assistive technology, read
@@ -881,8 +894,9 @@ impl CalendarGrid {
     /// (`Calendar/CalendarGrid.vue:22-25`).
     #[must_use]
     pub fn grid(self, d: Div) -> Div {
-        let (unusable, readonly) = self.with(|o| (o.availability != Availability::Enabled, o.readonly));
-        d.role(Role::Application).unavailable(unusable).aria_readonly(readonly)
+        d.role(Role::Application)
+            .unavailable(move || self.with(|o| o.availability != Availability::Enabled))
+            .aria_readonly(move || self.with(|o| o.readonly))
     }
 
     /// `d` as the row of weekday names, hidden from assistive technology
@@ -902,10 +916,11 @@ impl CalendarGrid {
     /// as disabled when the day is blocked or unavailable. Unlike reka,
     /// `disable_outside_view` disables only the cells outside their month.
     #[must_use]
-    pub fn cell(self, day: Day, selected: bool, d: Div) -> Div {
-        d.role(Role::GridCell)
-            .aria_selected(selected)
-            .unavailable(day.blocked || day.unavailable)
+    pub fn cell<M>(self, day: Day, selected: impl gui::value::IntoValue<Option<bool>, M>, d: Div) -> Div {
+        d.role(Role::GridCell).aria_selected(selected).unavailable(move || {
+            let d = self.day(day.date, day.month);
+            d.blocked || d.unavailable
+        })
     }
 
     /// `d` as the trigger of `day`: a button named by the full date
@@ -924,17 +939,33 @@ impl CalendarGrid {
         on_pick: impl Into<gui::Callback<CalendarDate>>,
     ) -> Div {
         let on_pick = on_pick.into();
-        let label = self.with(|o| o.locale.day_label(o.system, day.date));
-        let anchored = !day.outside_month && day.date == self.anchor.get();
-        let d = day.availability().apply(d.role(Role::Button).aria_label(label));
-        let d = if anchored { d.track_focus(self.focus) } else { d };
+        let date = day.date;
+        let month = day.month;
+        let now = move || self.day(date, month);
+        let d = d
+            .role(Role::Button)
+            .aria_label(move || self.with(|o| o.locale.day_label(o.system, date)))
+            .disabled(move || now().availability() == Availability::Disabled)
+            .unavailable(move || now().availability() == Availability::Unavailable);
+        let d = if day.outside_month {
+            d
+        } else {
+            let handle = self.days.hold(&date, || {
+                if date == self.anchor.get_untracked() {
+                    self.focus.get_untracked()
+                } else {
+                    FocusHandle::new()
+                }
+            });
+            d.track_focus(handle)
+        };
         let pick = on_pick.clone();
         d.tab_stop(is_stop)
             .on_click(move |_| {
                 pick.call(day.date);
                 self.focus_day(day.date, false);
             })
-            .on_key_down(move |ev| match self.key(day, ev) {
+            .on_key_down(move |ev| match self.key(gui::untracked(now), ev) {
                 CellKey::Moved => true,
                 CellKey::Pick => {
                     on_pick.call(day.date);
@@ -966,15 +997,17 @@ impl CalendarGrid {
         } else {
             (self.next, self.prev)
         };
-        let label = self.with(|o| {
-            let s = o.strings();
-            if step < 0 { s.previous_page } else { s.next_page }
-        });
-        let usable = self.can_page_by(step, page.as_ref());
+        let label = move || {
+            self.with(|o| {
+                let s = o.strings();
+                if step < 0 { s.previous_page } else { s.next_page }
+            })
+        };
+        let bound_page = page.clone();
         d.role(Role::Button)
             .aria_label(label)
             .track_focus(own)
-            .disabled(!usable)
+            .disabled(move || !self.can_page_by(step, bound_page.as_ref()))
             .on_click(move |_| {
                 self.page_by(step, page.as_ref());
                 if own.is_focused() && !gui::untracked(|| self.can_page_by(step, page.as_ref())) {
@@ -991,7 +1024,7 @@ fn days_in_month(system: CalendarSystem, day: CalendarDate) -> u8 {
 }
 
 /// What a calendar picks: one day or many. Two types, no `multiple` flag.
-pub trait Picked: Clone + PartialEq + 'static {
+pub trait Picked: Clone + Default + PartialEq + 'static {
     /// Whether `day` is picked.
     fn has(&self, day: CalendarDate) -> bool;
     /// The value after `day` is picked; none when it stays as it is.
@@ -1043,33 +1076,34 @@ impl Picked for Vec<CalendarDate> {
 }
 
 /// A calendar's state: its grid and its value, read and written through
-/// the part's [`UseModel`]. Made once in setup, `Copy`.
-pub struct Calendar<P: 'static, V: 'static> {
+/// the part's bound model. Made once in setup, `Copy`.
+pub struct Calendar<V: 'static> {
     pub grid: CalendarGrid,
-    value: UseModel<P, V>,
+    model: crate::listbox::Bound<V>,
+    value: Computed<V>,
 }
 
-impl<P: 'static, V: 'static> Clone for Calendar<P, V> {
+impl<V: 'static> Clone for Calendar<V> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static, V: 'static> Copy for Calendar<P, V> {}
+impl<V: 'static> Copy for Calendar<V> {}
 
-impl<P: 'static, V: 'static> PartialEq for Calendar<P, V> {
+impl<V: 'static> PartialEq for Calendar<V> {
     fn eq(&self, other: &Self) -> bool {
         self.grid == other.grid
     }
 }
 
-impl<P: 'static, V: 'static> fmt::Debug for Calendar<P, V> {
+impl<V: 'static> fmt::Debug for Calendar<V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Calendar").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static, V: Picked> Calendar<P, V> {
+impl<V: Picked> Calendar<V> {
     /// A calendar showing `value` (the part's `v-model`) with `options`,
     /// its arrows by `direction`, called in the setup that made it. The anchor starts at the last day
     /// picked, else `anchor` (reka's `defaultPlaceholder`), else today; it
@@ -1078,16 +1112,22 @@ impl<P: 'static, V: Picked> Calendar<P, V> {
     #[must_use]
     #[track_caller]
     pub fn new(
-        value: UseModel<P, V>,
+        model: impl crate::listbox::Held<V>,
         options: impl Fn() -> CalendarOptions + 'static,
         anchor: Option<CalendarDate>,
         direction: ReadDirection,
     ) -> Self {
         let options = Computed::new(options);
         let today = gui::untracked(|| options.with(|o| o.today));
-        let start = value.with_untracked_days().last().copied().or(anchor).unwrap_or(today);
+        let model = crate::listbox::Bound::new(model);
+        let value = Computed::new(move || model.get());
+        let start = gui::untracked(|| value.with(V::days))
+            .last()
+            .copied()
+            .or(anchor)
+            .unwrap_or(today);
         let grid = CalendarGrid::new(move || options.get(), start, direction);
-        let calendar = Self { grid, value };
+        let calendar = Self { grid, model, value };
         watch(
             move || value.with(|v| v.days().last().copied()),
             move |last, _| {
@@ -1137,19 +1177,19 @@ impl<P: 'static, V: Picked> Calendar<P, V> {
         if blocked || readonly {
             return;
         }
-        let next = self.value.with_untracked_pick(day, prevent);
+        let next = gui::untracked(|| self.value.with(|v| v.pick(day, prevent)));
         if let Some(next) = next {
             if next.days().is_empty() {
                 self.grid.set_anchor(day);
             }
-            self.value.set(next);
+            self.model.set(next);
         }
     }
 
     /// The Tab stop's fallback when the anchor cannot take it: the first
     /// focusable day, when nothing is picked or a picked day is blocked.
     fn fallback(self) -> Option<CalendarDate> {
-        let days = self.value.get_untracked_days();
+        let days = gui::untracked(|| self.value.with(V::days));
         let blocked = self.grid.peek(|o| days.iter().any(|d| o.blocks(*d)));
         (days.is_empty() || blocked)
             .then(|| self.grid.first_focusable())
@@ -1160,7 +1200,7 @@ impl<P: 'static, V: Picked> Calendar<P, V> {
     /// day, else today, else the first day not blocked (reka's
     /// `initialFocus`, and what a date picker does as it opens).
     pub fn focus_initial(self) {
-        let days = self.value.get_untracked_days();
+        let days = gui::untracked(|| self.value.with(V::days));
         if let Some(day) = self.grid.initial(days) {
             self.grid.focus_day(day, false);
         }
@@ -1169,7 +1209,7 @@ impl<P: 'static, V: Picked> Calendar<P, V> {
     /// `d` as the cell of `day` (see [`CalendarGrid::cell`]).
     #[must_use]
     pub fn cell(self, day: Day, d: Div) -> Div {
-        self.grid.cell(day, self.has(day.date), d)
+        self.grid.cell(day, move || Some(self.has(day.date)), d)
     }
 
     /// `d` as the trigger of `day` (see [`CalendarGrid::trigger`]): it picks.
@@ -1182,26 +1222,5 @@ impl<P: 'static, V: Picked> Calendar<P, V> {
             move || self.grid.is_stop(day.date, month, || self.fallback()),
             move |date| self.pick(date),
         )
-    }
-}
-
-/// Reading a calendar's value without tracking.
-trait ValueDays<V> {
-    fn with_untracked_days(&self) -> Vec<CalendarDate>;
-    fn get_untracked_days(&self) -> Vec<CalendarDate>;
-    fn with_untracked_pick(&self, day: CalendarDate, prevent: bool) -> Option<V>;
-}
-
-impl<P: 'static, V: Picked> ValueDays<V> for UseModel<P, V> {
-    fn with_untracked_days(&self) -> Vec<CalendarDate> {
-        gui::untracked(|| self.with(V::days))
-    }
-
-    fn get_untracked_days(&self) -> Vec<CalendarDate> {
-        self.with_untracked_days()
-    }
-
-    fn with_untracked_pick(&self, day: CalendarDate, prevent: bool) -> Option<V> {
-        gui::untracked(|| self.with(|v| v.pick(day, prevent)))
     }
 }

@@ -10,11 +10,17 @@
 
 use std::rc::Rc;
 
+use gui::layout::engine::typed::{Align as StackAlign, Place as StackPlace};
 use gui::prelude::*;
+
+const SEGMENT_START: StackPlace = StackPlace {
+    x: StackAlign::Start,
+    y: StackAlign::Center,
+};
 use gui::value::Bindings;
 use gui::{
     Bind, Color, Div, Element, InputType, Interaction, Model, Properties, Signal, Slot, Style, TextField, TextInput,
-    component, div, text, text_input, use_model,
+    div, text, text_input,
 };
 use primitives::Availability;
 use primitives::date::DateStrings;
@@ -24,15 +30,15 @@ use primitives::time_field::{Time, TimeField, TimeFieldOptions};
 
 use crate::design::use_design;
 use crate::focus::StateLook;
-use crate::focus::focus_ring;
-use crate::theme::{Colors, theme};
+use crate::form::Prop;
+use crate::theme::{ColorRole, use_theme};
+use gui::value::IntoValue;
 
 /// A one-line text input (`<Input>`): empty, and keeping its own text, until
 /// told otherwise. Style it as any node; its own classes come first.
 #[must_use]
 pub fn input() -> Input {
-    let t = theme();
-    Input::new("input", frame(Style::default(), &t))
+    frame(Input::new("input", Style::default()))
 }
 
 /// A text input being built: [`input`] or [`crate::textarea`].
@@ -44,10 +50,10 @@ pub struct Input {
     style: Style,
     /// The closures given to its setters, bound to the text input's node.
     bindings: Bindings,
-    placeholder: String,
-    input_type: InputType,
-    read_only: bool,
-    disabled: bool,
+    placeholder: Prop<String>,
+    input_type: Prop<InputType>,
+    read_only: Prop<bool>,
+    disabled: Prop<bool>,
     multiline: bool,
     refine: Option<Slot<Refine>>,
 }
@@ -64,10 +70,10 @@ impl Input {
             // A browser's own `input, textarea { text-align: start }`, and its text cursor.
             style: style.text_align(TextAlign::Left).cursor(Cursor::Text),
             bindings: Bindings::default(),
-            placeholder: String::new(),
-            input_type: InputType::Text,
-            read_only: false,
-            disabled: false,
+            placeholder: Prop::fixed(String::new()),
+            input_type: Prop::fixed(InputType::Text),
+            read_only: Prop::fixed(false),
+            disabled: Prop::fixed(false),
             multiline: false,
             refine: None,
         }
@@ -109,28 +115,28 @@ impl Input {
     }
 
     #[must_use]
-    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
-        self.placeholder = text.into();
+    pub fn placeholder<M>(mut self, value: impl IntoValue<String, M>) -> Self {
+        self.placeholder = Prop(value.into_value());
         self
     }
 
     /// `type="password"`: a bullet per character.
     #[must_use]
-    pub fn input_type(mut self, input_type: InputType) -> Self {
-        self.input_type = input_type;
+    pub fn input_type<M>(mut self, value: impl IntoValue<InputType, M>) -> Self {
+        self.input_type = Prop(value.into_value());
         self
     }
 
     /// `readonly`: selected and copied, not edited.
     #[must_use]
-    pub fn read_only(mut self, read_only: bool) -> Self {
-        self.read_only = read_only;
+    pub fn read_only<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.read_only = Prop(value.into_value());
         self
     }
 
     #[must_use]
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+    pub fn disabled<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.disabled = Prop(value.into_value());
         self
     }
 
@@ -154,7 +160,7 @@ impl Input {
     }
 
     fn render(&self, field: &TextField) -> TextInput {
-        let t = theme();
+        let t = use_theme();
         let mut el = text_input(field);
         let (style, bindings) = el.style_and_bindings();
         *style = self.style.clone();
@@ -162,15 +168,34 @@ impl Input {
             *bindings = self.bindings.clone();
         }
         let el = el
+            .disabled(self.disabled.clone())
             .named(self.name)
             .placeholder(self.placeholder.clone())
-            .placeholder_color(t.muted_foreground)
-            .selection_color(t.primary.opacity(0.35))
-            .input_type(self.input_type)
-            .disabled(self.disabled)
-            .with_interaction(|d, i| d.focus_ring_on(i, &t).dim_disabled(i, 0.5).cursor_disabled(i))
+            .placeholder_color(move || t.color(ColorRole::MutedForeground))
+            .selection_color(move || t.color(ColorRole::Primary).opacity(0.35))
+            .input_type(self.input_type.clone())
+            .with_interaction(|mut d, i| {
+                let (style, bindings) = d.style_and_bindings();
+                let style = style.clone();
+                let bindings = bindings.cloned().unwrap_or_default();
+                d.border_color(move || {
+                    if i.focus_visible() {
+                        Some(t.color(ColorRole::Ring))
+                    } else {
+                        let mut style = style.clone();
+                        bindings.apply_to(&mut style);
+                        style.border_color
+                    }
+                })
+                .ring(move || {
+                    i.focus_visible()
+                        .then(|| Ring::new(3.0, t.color(ColorRole::Ring).opacity(0.5)))
+                })
+                .dim_disabled(i, 0.5)
+                .cursor_disabled(i)
+            })
             .when(self.multiline, TextInput::multiline)
-            .when(self.read_only, TextInput::read_only);
+            .read_only(self.read_only.clone());
         match &self.refine {
             Some(f) => f(el),
             None => el,
@@ -186,36 +211,16 @@ impl Styled for Input {
     }
 }
 
-/// Props compare by value; bound properties cannot be compared, so an
-/// input with any re-renders with its parent.
-impl PartialEq for Input {
-    fn eq(&self, other: &Self) -> bool {
-        self.bindings.is_empty()
-            && other.bindings.is_empty()
-            && self.value == other.value
-            && self.field == other.field
-            && self.name == other.name
-            && self.style == other.style
-            && self.placeholder == other.placeholder
-            && self.input_type == other.input_type
-            && self.read_only == other.read_only
-            && self.disabled == other.disabled
-            && self.multiline == other.multiline
-            && self.refine == other.refine
-    }
-}
-
 impl IntoElement for Input {
     fn into_element(self) -> Element {
         let name = self.name;
-        component(self, |cx| {
-            let props = cx.props();
-            let value = use_model(props, |p: &Input| &p.value);
-            let field = props
-                .with_untracked(|p| p.field)
-                .unwrap_or_else(|| TextField::new(value.get_untracked()));
-            crate::part::bind_field(field, value);
-            move || props.with(|p| p.render(&field)).into_element()
+        gui::component::once::component(move || {
+            let value = gui::component::once::use_model(self.value.clone());
+            let field = self
+                .field
+                .unwrap_or_else(|| TextField::new(value.get_untracked().unwrap_or_default()));
+            crate::form::bind_field(field, value);
+            self.render(&field)
         })
         .named(name)
         .into_element()
@@ -228,23 +233,35 @@ impl IntoElement for Input {
 /// value as a [`TimeInput`]: `.model(…)` or `.default_value("10:30:00")`.
 #[must_use]
 pub fn input_time() -> TimeInput {
-    let t = theme();
-    // Chrome's `light-dark(highlight, …)` for the focused field, as it draws
-    // it on the reference's macOS (measured: the light page's highlight, and
-    // the dark page's).
-    let highlight = if t.dark {
-        Color::hex(0x0055_79a1)
-    } else {
-        Color::hex(0x00b3_d7fe)
-    };
-    frame(time_input(), &t)
+    let t = use_theme();
+    frame(time_input())
         .map_field(move |d, i| {
-            d.background_while(move || i.focused(), highlight)
-                .text_color_while(move || i.focused(), Color::BLACK)
+            d.background(move || {
+                i.focused().then(|| {
+                    if t.colors().dark {
+                        Color::hex(0x0055_79a1)
+                    } else {
+                        Color::hex(0x00b3_d7fe)
+                    }
+                })
+            })
+            .text_color_while(move || i.focused(), Color::BLACK)
         })
         // `focus-visible:` matches the input while one of its fields holds focus.
         .map_root(|d| {
-            d.with_interaction(|d, i| d.ring_while(move || i.focus_within(), &focus_ring(Style::default(), &t)))
+            d.with_interaction(|d, i| {
+                d.border_color(move || {
+                    t.color(if i.focus_within() {
+                        ColorRole::Ring
+                    } else {
+                        ColorRole::Input
+                    })
+                })
+                .ring(move || {
+                    i.focus_within()
+                        .then(|| Ring::new(3.0, t.color(ColorRole::Ring).opacity(0.5)))
+                })
+            })
         })
 }
 
@@ -255,37 +272,48 @@ pub fn input_time() -> TimeInput {
 /// opens one sets `chosen`.
 #[must_use]
 pub fn input_file(chosen: Signal<Option<String>>) -> Div {
-    let t = theme();
+    let t = use_theme();
     // One line from the content box's top: the 28px button overhangs the
     // 26px box below, and the name sits on the button's baseline.
     let line = || div().height(28.0).display(Display::Flex).align_items(Align::Center);
-    frame(div().named("input-file"), &t)
+    frame(div().named("input-file"))
         .display(Display::Flex)
         .align_items(Align::Start)
         .focusable()
-        .with_interaction(|d, i| d.focus_ring_on(i, &t).dim_disabled(i, 0.5).cursor_disabled(i))
+        .with_interaction(|d, i| {
+            d.bound_focus_ring(i, move || t.color(ColorRole::Input))
+                .dim_disabled(i, 0.5)
+                .cursor_disabled(i)
+        })
         .child(line().margin_right(4.0).font_weight(500).child("Choose File"))
-        .child(line().child(text(chosen.get().unwrap_or_else(|| "No file chosen".to_owned()))))
+        .child(line().child(gui::text_bound(move || {
+            chosen.get().unwrap_or_else(|| "No file chosen".to_owned())
+        })))
 }
 
 /// The box all three draw: `border-input h-9 w-full min-w-0 rounded-md
 /// border bg-transparent px-3 py-1 md:text-sm shadow-xs dark:bg-input/30`.
-fn frame<S: Styled>(el: S, t: &Colors) -> S {
+fn frame<S: Styled>(el: S) -> S {
+    let t = use_theme();
+    let design = use_design();
     el.transition(Properties::COLOR | Properties::SHADOW)
-        .text_color(t.foreground)
-        .border_color(t.input)
+        .text_color(move || t.color(ColorRole::Foreground))
+        .border_color(move || t.color(ColorRole::Input))
         .height(36.0)
         .width(pct(100.0))
         .min_width(0.0)
         .radius(8.0)
         .border(1.0)
-        .background(if t.dark {
-            t.input.opacity(0.3)
-        } else {
-            Color::TRANSPARENT
+        .background(move || {
+            let colors = t.colors();
+            if colors.dark {
+                colors.input.opacity(0.3)
+            } else {
+                Color::TRANSPARENT
+            }
         })
-        .padding_x(use_design().field().padding[0])
-        .padding_y(use_design().field().padding[1])
+        .padding_x(move || design.field().padding[0])
+        .padding_y(move || design.field().padding[1])
         .text_size(14.0)
         .line_height(20.0)
         .shadow(Shadow {
@@ -309,9 +337,9 @@ pub struct TimeInput {
     value: Bind<Time>,
     root: Div,
     field: Option<SegmentLook>,
-    strings: Option<DateStrings>,
+    strings: Option<Prop<DateStrings>>,
     availability: Rc<dyn Fn() -> Availability>,
-    read_only: bool,
+    read_only: Prop<bool>,
 }
 
 /// What the caller adds to each segment's box, given its [`Interaction`].
@@ -334,15 +362,7 @@ fn time_input() -> TimeInput {
         field: None,
         strings: None,
         availability: Rc::new(|| Availability::Enabled),
-        read_only: false,
-    }
-}
-
-/// Built anew by each render of its parent, it is never equal: the instance
-/// renders again with what its parent passes now.
-impl PartialEq for TimeInput {
-    fn eq(&self, _: &Self) -> bool {
-        false
+        read_only: Prop::fixed(false),
     }
 }
 
@@ -372,8 +392,9 @@ impl TimeInput {
 
     /// `disabled`: no focus, no keys, not sent with a form.
     #[must_use]
-    pub fn disabled(self, disabled: bool) -> Self {
-        self.availability(Availability::from_disabled(disabled))
+    pub fn disabled<M>(self, disabled: impl IntoValue<bool, M>) -> Self {
+        let disabled = Prop(disabled.into_value());
+        self.availability(move || Availability::from_disabled(disabled.get()))
     }
 
     /// Whether it can be used ([`Availability`]), a value or a closure
@@ -392,16 +413,16 @@ impl TimeInput {
 
     /// `readonly`: focused and moved through, its value not changed.
     #[must_use]
-    pub fn read_only(mut self, read_only: bool) -> Self {
-        self.read_only = read_only;
+    pub fn read_only<M>(mut self, read_only: impl IntoValue<bool, M>) -> Self {
+        self.read_only = Prop(read_only.into_value());
         self
     }
 
     /// What a screen reader calls each segment, and an empty one (the
     /// locale's, Chrome's English strings, by default).
     #[must_use]
-    pub fn strings(mut self, strings: DateStrings) -> Self {
-        self.strings = Some(strings);
+    pub fn strings<M>(mut self, strings: impl IntoValue<DateStrings, M>) -> Self {
+        self.strings = Some(Prop(strings.into_value()));
         self
     }
 
@@ -432,72 +453,90 @@ impl Styled for TimeInput {
 
 impl IntoElement for TimeInput {
     fn into_element(self) -> Element {
-        component(self, |cx| {
-            let props = cx.props();
-            let value = use_model(props, |p: &TimeInput| &p.value);
+        gui::component::once::component(move || {
+            let value = gui::component::once::use_model(self.value);
             let segments = TimeField::new(
                 value,
-                move || {
-                    props.with(|p| TimeFieldOptions {
-                        availability: (p.availability)(),
-                        readonly: p.read_only,
-                        hour_cycle: Some(HourCycle::H23),
-                        strings: p.strings.clone(),
-                        ..TimeFieldOptions::default()
-                    })
+                move || TimeFieldOptions {
+                    availability: (self.availability)(),
+                    readonly: self.read_only.get(),
+                    hour_cycle: Some(HourCycle::H23),
+                    strings: self.strings.as_ref().map(Prop::get),
+                    ..TimeFieldOptions::default()
                 },
                 ReadDirection::fixed(gui::Direction::Ltr),
             );
-            move || props.with(|p| render_time(segments, p)).into_element()
+            let fields = segment_row(segments, self.field, false);
+            let sizer = segment_row(segments, None, true).invisible(true);
+            segments
+                .root(self.root)
+                .opacity(move || if segments.availability().dimmed() { 0.5 } else { 1.0 })
+                .cursor(move || {
+                    if segments.availability().dimmed() {
+                        Cursor::NotAllowed
+                    } else {
+                        Cursor::Default
+                    }
+                })
+                .child(gui::stack(|lay| {
+                    lay.child(SEGMENT_START, sizer);
+                    lay.child(SEGMENT_START, fields);
+                }))
         })
         .named("time-input")
         .into_element()
     }
 }
 
-/// The segments in a box as wide as Chrome makes a time input's.
-fn render_time(segments: TimeField<TimeInput>, p: &TimeInput) -> Div {
-    let mut fields = div()
-        .display(Display::Flex)
-        .align_items(Align::Center)
-        .grid_row_start(1)
-        .grid_column_start(1);
-    let mut sizer = div()
-        .display(Display::Flex)
-        .align_items(Align::Center)
-        .grid_row_start(1)
-        .grid_column_start(1)
-        .invisible(true);
-    for piece in segments.pieces() {
-        let s = match piece {
-            Piece::Literal(t) => {
-                // Hidden from assistive technology, as the field's literals are.
-                fields = fields.child(text(t).aria_hidden(true));
-                sizer = sizer.child(text(t));
-                continue;
-            }
-            Piece::Segment(s) => s,
-        };
-        let shown = segments.text(s);
-        let it = Interaction::new();
-        let one = segments.segment(s, div().interaction(it).padding(1.0).child(shown.clone()));
-        fields = fields.child(match &p.field {
-            Some(f) => f(one, it),
-            None => one,
-        });
-        // The widest of what the segment can show, stacked in one cell.
-        let max = segments.bounds(s).1;
-        let widest = ["--".to_owned(), format!("{max:02}"), shown]
-            .map(|t| text(t).grid_row_start(1).grid_column_start(1).into_element());
-        sizer = sizer.child(div().display(Display::Grid).padding_x(SIZING_PADDING).children(widest));
-    }
-    // `disabled:opacity-50 disabled:cursor-not-allowed`, unavailable too.
-    let root = if segments.availability().dimmed() {
-        p.root.clone().opacity(0.5).cursor(Cursor::NotAllowed)
-    } else {
-        p.root.clone()
-    };
-    segments
-        .root(root)
-        .child(div().display(Display::Grid).child(sizer).child(fields))
+/// Each literal is keyed by its position and each spin button by its segment.
+/// Both rows use the same pieces so the invisible row sizes the editor.
+fn segment_row(segments: TimeField, look: Option<SegmentLook>, sizing: bool) -> Div {
+    gui::row(|lay| {
+        lay.each(
+            move || segments.pieces().into_iter().enumerate().collect::<Vec<_>>(),
+            |(index, piece)| match piece {
+                Piece::Literal(_) => (Some(*index), None),
+                Piece::Segment(s) => (None, Some(*s)),
+            },
+            move |lay, row| match row.key() {
+                (_, Some(s)) if sizing => {
+                    lay.hug(
+                        gui::stack(|lay| {
+                            lay.child(SEGMENT_START, text("--"));
+                            lay.child(
+                                SEGMENT_START,
+                                gui::text_bound(move || format!("{:02}", segments.bounds(s).1)),
+                            );
+                            lay.child(SEGMENT_START, gui::text_bound(move || segments.text(s)));
+                        })
+                        .padding_x(SIZING_PADDING),
+                    );
+                }
+                (_, Some(s)) => {
+                    let i = Interaction::new();
+                    let node = segments.segment(
+                        s,
+                        div()
+                            .interaction(i)
+                            .padding(1.0)
+                            .child(gui::text_bound(move || segments.text(s))),
+                    );
+                    lay.hug(match &look {
+                        Some(f) => f(node, i),
+                        None => node,
+                    });
+                }
+                _ => {
+                    lay.hug(
+                        gui::text_bound(move || match row.item().1 {
+                            Piece::Literal(text) => text.to_owned(),
+                            Piece::Segment(_) => String::new(),
+                        })
+                        .aria_hidden(true),
+                    );
+                }
+            },
+        );
+    })
+    .align_items(Align::Center)
 }

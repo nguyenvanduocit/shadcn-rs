@@ -25,11 +25,10 @@ use std::time::Duration;
 use accesskit::{Node, NodeId, TreeUpdate};
 use gui::app::Scenario;
 use gui::events::{Modifiers, NamedKey};
-use gui::list::virtual_list_in;
 use gui::prelude::*;
 use gui::{
-    Bind, Direction, Element, FocusHandle, Positioning, Side, SideAlign, Signal, TextField, component, deferred, div,
-    text, text_input, use_model,
+    Bind, Direction, Element, FocusHandle, Positioning, Side, SideAlign, Signal, TextField, deferred, div, text,
+    text_input,
 };
 use primitives::Availability;
 use primitives::autocomplete::Autocomplete;
@@ -40,7 +39,7 @@ use primitives::filter::Filter;
 use primitives::listbox::{Bound, Held as Keeps, ListConfig, ListCore, ListKey, Options};
 use primitives::select::{PRESS_SLOP, SCROLL_EVERY, Select};
 use primitives::tags_input::{TagsConfig, TagsInput};
-use primitives::tree::{Rows, Tree, TreeConfig, TreeData};
+use primitives::tree::{Tree, TreeConfig, TreeData};
 use primitives::typeahead::RESET;
 
 fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
@@ -293,18 +292,24 @@ impl Stash for Vec<String> {
 
 /// A trigger at the top left, its list below it, the fruits in it.
 fn select_ui<M: Stash>(props: SelectProps<M>) -> Element {
-    component(props, |cx| {
-        let props = cx.props();
-        let value = use_model(props, |p: &SelectProps<M>| &p.value);
-        let open = use_model(props, |p: &SelectProps<M>| &p.open);
-        let select: Select<String, M> = Select::new(Bound::new(value), Bound::new(open), Direction::Ltr);
+    select_with_open(props.value, props.height, move || {
+        Bound::new(gui::component::once::use_model(props.open.clone()))
+    })
+}
+
+fn select_with_open<M: Stash>(
+    value: Bind<M>,
+    height: Option<f32>,
+    open: impl Fn() -> Bound<bool> + Clone + 'static,
+) -> Element {
+    gui::component::once::component(move || {
+        let value = gui::component::once::use_model(value);
+        let select: Select<String, M> = Select::new(Bound::new(value), open(), Direction::Ltr);
         M::stash(select);
         select.set_required(true);
         let focus: Vec<FocusHandle> = FRUITS.iter().map(|_| FocusHandle::new()).collect();
         select.refresh();
-        move || {
-            let open = select.is_open();
-            let height = props.with(|p| p.height);
+        {
             let hide = HIDE_BANANA.get();
             let options = FRUITS.iter().zip(&focus).map(|((v, l, disabled), f)| {
                 let option = div().named("option").height(30.0).width(200.0).child(text(*l));
@@ -312,15 +317,14 @@ fn select_ui<M: Stash>(props: SelectProps<M>) -> Element {
                     Some(h) if *v == "banana" => option.invisible(move || h.get()),
                     _ => option,
                 };
-                select.item(
+                select.item_bound(
                     option,
                     (*v).to_owned(),
-                    Rc::from(*l),
+                    Rc::<str>::from(*l),
                     *f,
                     Availability::from_disabled(*disabled),
                 )
             });
-            let (up, down) = select.can_scroll();
             let viewport = select.viewport(
                 div()
                     .named("viewport")
@@ -332,36 +336,33 @@ fn select_ui<M: Stash>(props: SelectProps<M>) -> Element {
                     .children(options),
                 false,
             );
-            let content = select.content(
+            let content = select.content_bound(
                 div()
                     .named("list")
                     .display(Display::Flex)
                     .flex_direction(FlexDirection::Column)
                     .width(200.0)
                     .when_some(height, |d, h| d.height(h))
-                    .child(up.then(|| select.scroll_button(div().named("up").height(10.0), true)))
+                    .child(gui::component::show(
+                        move || select.can_scroll().0,
+                        move || select.scroll_button(div().named("up").height(10.0), true),
+                    ))
                     .child(viewport)
-                    .child(down.then(|| select.scroll_button(div().named("down").height(10.0), false))),
-                open,
+                    .child(gui::component::show(
+                        move || select.can_scroll().1,
+                        move || select.scroll_button(div().named("down").height(10.0), false),
+                    )),
+                || Positioning::Anchored {
+                    side: Side::Bottom,
+                    align: SideAlign::Start,
+                    offset: 4.0,
+                    match_width: false,
+                    fit_height: false,
+                },
             );
-            let content: Element = if open {
-                deferred(
-                    Positioning::Anchored {
-                        side: Side::Bottom,
-                        align: SideAlign::Start,
-                        offset: 4.0,
-                        match_width: false,
-                        fit_height: false,
-                    },
-                    content,
-                )
-                .into_element()
-            } else {
-                content.into_element()
-            };
-            let shown = text(select.shown().unwrap_or_else(|| "Pick a fruit".to_owned()));
+            let shown = gui::text_bound(move || select.shown().unwrap_or_else(|| "Pick a fruit".to_owned()));
             select
-                .trigger(
+                .trigger_bound(
                     div()
                         .named("trigger")
                         .aria_label("Fruit")
@@ -369,7 +370,6 @@ fn select_ui<M: Stash>(props: SelectProps<M>) -> Element {
                         .height(30.0)
                         .child(shown)
                         .child(content),
-                    open,
                 )
                 .into_element()
         }
@@ -791,29 +791,26 @@ struct PlacedProps {
 /// A select whose list floats with reka's popper and its arrow, or lines
 /// its anchor option's label up on the trigger's value (`aligned`).
 fn placed_select(props: PlacedProps) -> Element {
-    component(props, |cx| {
-        let props = cx.props();
-        let value = use_model(props, |p: &PlacedProps| &p.value);
-        let open = use_model(props, |p: &PlacedProps| &p.open);
-        let direction = props.with_untracked(|p| p.direction);
+    gui::component::once::component(move || {
+        let value = gui::component::once::use_model(props.value);
+        let open = gui::component::once::use_model(props.open);
+        let direction = props.direction;
         let select: Select<String, Option<String>> = Select::new(Bound::new(value), Bound::new(open), direction);
         ONE.set(Some(select));
         let focus: Vec<FocusHandle> = FRUITS.iter().map(|_| FocusHandle::new()).collect();
         let placed: Signal<Option<gui::Placement>> = Signal::new(None);
-        let value_part = gui::NodeRef::new();
-        let label_parts = FRUITS.map(|_| gui::NodeRef::new());
+        let value_part = select.value_part();
+        let label_parts = FRUITS.map(|(value, _, _)| select.alignment_part(value.to_owned()));
         select.refresh();
-        move || {
-            let (aligned, at) = props.with(|p| (p.aligned, p.at));
-            let open = select.is_open();
-            let anchor = select.anchor();
+        {
+            let (aligned, at) = (props.aligned, props.at);
             let options = FRUITS
                 .iter()
                 .zip(&focus)
                 .zip(label_parts)
                 .map(|(((v, l, disabled), f), part)| {
                     let label = text(*l).named("label").node_ref(part);
-                    select.item(
+                    select.item_bound(
                         div()
                             .named("option")
                             .height(30.0)
@@ -821,7 +818,7 @@ fn placed_select(props: PlacedProps) -> Element {
                             .padding_left(8.0)
                             .child(label),
                         (*v).to_owned(),
-                        Rc::from(*l),
+                        Rc::<str>::from(*l),
                         *f,
                         Availability::from_disabled(*disabled),
                     )
@@ -844,47 +841,40 @@ fn placed_select(props: PlacedProps) -> Element {
             let list = if aligned {
                 list
             } else {
-                list.child(Select::<String, Option<String>>::arrow(
-                    div().named("arrow"),
-                    &popper,
-                    placed.get().as_ref(),
+                list.child(gui::component::dynamic_view(
+                    move || {
+                        placed.with(|p| {
+                            p.as_ref()
+                                .and_then(|p| popper.arrow_at(p))
+                                .map(|a| (a.edge, a.offset.to_bits(), a.hidden))
+                        })
+                    },
+                    move |_| {
+                        Select::<String, Option<String>>::arrow(
+                            div().named("arrow"),
+                            &popper,
+                            placed.get_untracked().as_ref(),
+                        )
+                    },
                 ))
             };
-            let content = select.content(list, open);
-            let content: Element = match (open, aligned) {
-                (false, _) => content.into_element(),
-                (true, false) => deferred(popper.positioning(), content).placement(placed).into_element(),
-                (true, true) => deferred(
-                    Positioning::Over {
-                        part: FRUITS
-                            .iter()
-                            .zip(label_parts)
-                            .find(|((v, _, _), _)| Some(*v) == anchor.as_deref())
-                            .map(|(_, part)| part)
-                            .unwrap_or(value_part),
-                        anchor_part: value_part,
-                        direction: select.direction(),
-                        min_height: select.aligned_min_height(),
-                    },
-                    content,
-                )
-                .into_element(),
-            };
-            let shown = select.shown().unwrap_or_else(|| "Pick a fruit".to_owned());
+            let content = select
+                .content_bound(list, select.positioning(aligned, popper.positioning()))
+                .placement(placed);
+            let shown = gui::text_bound(move || select.shown().unwrap_or_else(|| "Pick a fruit".to_owned()));
             div()
                 .padding_left(at.0)
                 .padding_top(at.1)
                 .child(
-                    select.trigger(
+                    select.trigger_bound(
                         div()
                             .named("trigger")
                             .width(200.0)
                             .height(30.0)
                             .padding_left(12.0)
                             .padding_right(12.0)
-                            .child(text(shown).named("value").node_ref(value_part))
+                            .child(shown.named("value").node_ref(value_part))
                             .child(content),
-                        open,
                     ),
                 )
                 .into_element()
@@ -1217,14 +1207,12 @@ fn an_uncontrolled_disabled_select_does_not_open() {
 fn value_open_scenario(open: Signal<bool>, accept: Rc<Cell<bool>>) -> Scenario {
     scenario(move || {
         let accept = Rc::clone(&accept);
-        select_ui::<Option<String>>(SelectProps {
-            value: Bind::default_value(Some("banana".to_owned())),
-            open: Bind::value(open.get()).on_change(move |v| {
-                if accept.get() {
-                    open.set(v);
-                }
-            }),
-            height: None,
+        select_with_open(Bind::default_value(Some("banana".to_owned())), None, move || {
+            Bound::new(Refusing {
+                open,
+                accept: accept.clone(),
+                deferred: gui::Owner::current(),
+            })
         })
     })
 }
@@ -1396,11 +1384,11 @@ fn a_listbox_of_several_selects_ranges_and_all_that_can_be_chosen() {
     let (f, l) = (Rc::clone(&focus), Rc::clone(&list));
     let mut s = scenario(move || {
         let (f, l) = (Rc::clone(&f), Rc::clone(&l));
-        component((), move |_| {
+        gui::component::once::component(move || {
             let listbox = ListCore::new(ListConfig::LISTBOX.behavior(primitives::SelectionBehavior::Replace));
             l.set(Some(listbox));
             let bound = Bound::new(value);
-            move || {
+            {
                 let items = fruit_items(&f);
                 let rows = items.iter().enumerate().map(|(at, i)| {
                     let v = i.value.clone();
@@ -1414,7 +1402,7 @@ fn a_listbox_of_several_selects_ranges_and_all_that_can_be_chosen() {
                             at,
                             &i.value,
                             i.availability,
-                            value.with(|c| c.contains(&v)),
+                            move || value.with(|c| c.contains(&v)),
                             || {},
                         )
                         .tab_stop(false)
@@ -1540,6 +1528,7 @@ fn combobox_ui_with<M: StashCombo>(value: Signal<M>, open: Signal<bool>, config:
 #[derive(Clone)]
 struct Refusing {
     open: Signal<bool>,
+    deferred: Option<gui::Owner>,
     accept: Rc<Cell<bool>>,
 }
 
@@ -1560,7 +1549,12 @@ impl Keeps<bool> for Refusing {
 
     fn set(&self, value: bool) {
         if self.accept.get() {
-            self.open.set(value);
+            let open = self.open;
+            if let Some(owner) = self.deferred {
+                owner.after_layout(move || open.set(value));
+            } else {
+                open.set(value);
+            }
         }
     }
 }
@@ -1570,7 +1564,7 @@ fn combobox_ui_held<M: StashCombo, H: Keeps<bool> + Clone>(
     open: H,
     config: ComboboxConfig,
 ) -> Element {
-    component((), move |_| {
+    gui::component::once::component(move || {
         let field = TextField::new("");
         let combobox: Combobox<String, M> =
             Combobox::new(Bound::new(value), Bound::new(open.clone()), field, config, M::display);
@@ -1579,22 +1573,13 @@ fn combobox_ui_held<M: StashCombo, H: Keeps<bool> + Clone>(
             let shown: Rc<dyn Options<String>> = Rc::new(Shown::under(&combobox.term()));
             shown
         }));
-        move || {
-            let open = combobox.is_open();
+        {
+            let open = move || combobox.is_open();
             let input = combobox
                 .input(text_input(&field).named("field").width(200.0).height(30.0), open)
                 .on_key_down(move |ev| combobox.key(ev, false));
-            let list = open.then(|| {
-                let shown = Shown::under(&combobox.term());
-                let rows = shown.0.iter().enumerate().map(|(i, (v, l, d))| {
-                    combobox.option(
-                        div().named("option").height(30.0).width(200.0).child(text(*l)),
-                        i,
-                        &(*v).to_owned(),
-                        Availability::from_disabled(*d),
-                        false,
-                    )
-                });
+            let list = gui::component::show(open, move || {
+                let rows = fruit_options(combobox);
                 deferred(
                     Positioning::Anchored {
                         side: Side::Bottom,
@@ -1603,7 +1588,7 @@ fn combobox_ui_held<M: StashCombo, H: Keeps<bool> + Clone>(
                         match_width: false,
                         fit_height: false,
                     },
-                    combobox.content(combobox.popup(div().named("list")).children(rows)),
+                    combobox.content(combobox.popup(div().named("list")).child(rows)),
                 )
             });
             div()
@@ -1613,6 +1598,23 @@ fn combobox_ui_held<M: StashCombo, H: Keeps<bool> + Clone>(
         }
     })
     .into_element()
+}
+
+fn fruit_options<M: StashCombo>(combo: Combobox<String, M>) -> impl IntoElement {
+    gui::component::each(
+        move || Shown::under(&combo.term()).0.into_iter().enumerate().collect(),
+        |(index, (value, _, _))| (*index, *value),
+        move |row| {
+            let (index, (value, label, disabled)) = row.item_untracked();
+            combo.option(
+                div().named("option").height(30.0).width(200.0).child(text(label)),
+                index,
+                &value.to_owned(),
+                Availability::from_disabled(disabled),
+                false,
+            )
+        },
+    )
 }
 
 fn combo() -> Combobox<String, Option<String>> {
@@ -1630,6 +1632,7 @@ fn type_caller_refuses_close_reopen_by_click_highlights_the_chosen_option() {
     let accept = Rc::new(Cell::new(false));
     let held = Refusing {
         open,
+        deferred: None,
         accept: Rc::clone(&accept),
     };
     let config = ComboboxConfig {
@@ -1835,16 +1838,16 @@ fn a_combobox_trigger_controls_the_open_list_and_is_disabled_with_it() {
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let field = TextField::new("");
             let combobox: Combobox<String, Option<String>> =
                 Combobox::new(Bound::new(value), Bound::new(open), field, ComboboxConfig::REKA, |_| {
                     String::new()
                 });
             h.set(Some(combobox));
-            move || {
-                let open = combobox.is_open();
-                let list = open.then(|| combobox.content(div().named("list").size(50.0)));
+            {
+                let open = move || combobox.is_open();
+                let list = gui::component::show(open, move || combobox.content(div().named("list").size(50.0)));
                 div()
                     .child(combobox.input(text_input(&field).named("field").width(200.0).height(30.0), open))
                     .child(combobox.trigger(div().named("trigger").size(30.0), open, "Show popup"))
@@ -1896,7 +1899,7 @@ fn an_autocomplete_value_is_its_text() {
     let a = Rc::clone(&ac);
     let mut s = scenario(move || {
         let a = Rc::clone(&a);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let field = TextField::new("");
             let auto = Autocomplete::new(Bound::new(value), Bound::new(open), field);
             a.set(Some(auto));
@@ -1905,13 +1908,12 @@ fn an_autocomplete_value_is_its_text() {
                 let shown: Rc<dyn Options<String>> = Rc::new(Shown::under(&c.term()));
                 shown
             }));
-            move || {
-                let open = c.is_open();
+            {
+                let open = move || c.is_open();
                 let input = c
                     .input(text_input(&field).named("field").width(200.0).height(30.0), open)
                     .on_key_down(move |ev| c.key(ev, false));
-                let list = open.then(|| {
-                    let shown = Shown::under(&c.term());
+                let list = gui::component::show(open, move || {
                     deferred(
                         Positioning::Anchored {
                             side: Side::Bottom,
@@ -1920,16 +1922,7 @@ fn an_autocomplete_value_is_its_text() {
                             match_width: false,
                             fit_height: false,
                         },
-                        c.content(c.popup(div().named("list")))
-                            .children(shown.0.iter().enumerate().map(|(i, (v, l, d))| {
-                                c.option(
-                                    div().named("option").height(30.0).child(text(*l)),
-                                    i,
-                                    &(*v).to_owned(),
-                                    Availability::from_disabled(*d),
-                                    false,
-                                )
-                            })),
+                        c.content(c.popup(div().named("list"))).child(fruit_options(c)),
                     )
                 });
                 div().child(input).child(list).into_element()
@@ -1985,18 +1978,23 @@ fn tags_scenario(tags: Signal<Vec<String>>, config: TagsConfig) -> (Scenario, Ta
     let config = Rc::new(config);
     let s = scenario(move || {
         let (h, config) = (Rc::clone(&h), Rc::clone(&config));
-        component((), move |_| {
+        gui::component::once::component(move || {
             let field = TextField::new("");
             let input = TagsInput::strings(Bound::new(tags), field, (*config).clone(), Direction::Ltr.into());
             h.set(Some(input));
-            move || {
-                let items = input.tags().into_iter().enumerate().map(|(i, t)| {
-                    input
-                        .item(div().named("tag").child(text(t)), i)
-                        .child(input.delete(div().named("delete").size(10.0), i))
-                });
+            {
+                let items = gui::component::each(
+                    move || input.tags().into_iter().enumerate().collect(),
+                    |(i, _)| *i,
+                    move |row| {
+                        let index = row.key();
+                        input
+                            .item(div().named("tag").child(gui::text_bound(move || row.item().1)), index)
+                            .child(input.delete(div().named("delete").size(10.0), index))
+                    },
+                );
                 div()
-                    .children(items)
+                    .child(items)
                     .child(
                         text_input(&field)
                             .named("field")
@@ -2160,7 +2158,7 @@ fn focus_moving_into_the_list_the_field_controls_adds_no_draft() {
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let field = TextField::new("");
             let config = TagsConfig {
                 add_on_blur: true,
@@ -2169,7 +2167,7 @@ fn focus_moving_into_the_list_the_field_controls_adds_no_draft() {
             let input = TagsInput::strings(Bound::new(tags), field, config, Direction::Ltr.into());
             let (option, outside) = (FocusHandle::new(), FocusHandle::new());
             h.set(Some((input, option, outside)));
-            move || {
+            {
                 div()
                     .child(
                         text_input(&field)
@@ -2354,7 +2352,7 @@ fn tree_scenario_with(
     let h = Rc::clone(&held);
     let s = scenario(move || {
         let h = Rc::clone(&h);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let tree: TestTree = Tree::new(
                 data(),
                 Bound::new(value),
@@ -2363,15 +2361,17 @@ fn tree_scenario_with(
                 Direction::Ltr.into(),
             );
             h.set(Some(tree));
-            move || {
-                let rows: Rc<Rows<Node3, &'static str>> = tree.rows();
-                let built: Vec<_> = rows
-                    .iter()
-                    .enumerate()
-                    .map(|(i, r)| tree.row(div().named("row").height(24.0).child(text(r.label.clone())), &rows, i))
-                    .collect();
-                tree.root(div().named("tree")).children(built).into_element()
-            }
+            tree.root(div().named("tree")).child(gui::component::each(
+                move || tree.rows().iter().map(|r| r.key).collect(),
+                Clone::clone,
+                move |row| {
+                    tree.row_by_key(row.key(), |record| {
+                        div().named("row").height(24.0).child(gui::text_bound(move || {
+                            record.with(|r, _| r.label.clone()).unwrap_or_default()
+                        }))
+                    })
+                },
+            ))
         })
         .into_element()
     });
@@ -2390,7 +2390,7 @@ fn a_tree_shows_new_data_without_being_made_again() {
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let data = TreeData {
                 roots: Rc::new(move || {
                     roots
@@ -2420,15 +2420,17 @@ fn a_tree_shows_new_data_without_being_made_again() {
                 Direction::Ltr.into(),
             );
             h.set(Some(tree));
-            move || {
-                let rows: Rc<Rows<Node3, &'static str>> = tree.rows();
-                let built: Vec<_> = rows
-                    .iter()
-                    .enumerate()
-                    .map(|(i, r)| tree.row(div().named("row").height(24.0).child(text(r.label.clone())), &rows, i))
-                    .collect();
-                tree.root(div().named("tree")).children(built).into_element()
-            }
+            tree.root(div().named("tree")).child(gui::component::each(
+                move || tree.rows().iter().map(|r| r.key).collect(),
+                Clone::clone,
+                move |row| {
+                    tree.row_by_key(row.key(), |record| {
+                        div().named("row").height(24.0).child(gui::text_bound(move || {
+                            record.with(|r, _| r.label.clone()).unwrap_or_default()
+                        }))
+                    })
+                },
+            ))
         })
         .into_element()
     });
@@ -2623,7 +2625,7 @@ fn command_scenario_of(
     let h = Rc::clone(&held);
     let s = scenario(move || {
         let (h, picked, sections) = (Rc::clone(&h), Rc::clone(&picked), Arc::clone(&sections));
-        component((), move |_| {
+        gui::component::once::component(move || {
             let search = TextField::new("");
             let chosen = Signal::new(String::new());
             let cmd = Command::new(
@@ -2641,29 +2643,38 @@ fn command_scenario_of(
             let footer = Arc::new(Vec::new());
             let data = Arc::clone(&sections);
             let model = cmd.list_setup(move || (Arc::clone(&data), Arc::clone(&footer)), 30.0, None);
-            move || {
-                let flat = model.flat.get();
-                let data = &*flat.0;
+            {
+                let flat = model.flat;
                 model.state.fit_rows(Some(300.0));
-                let options = options_of(&data.rows);
-                let on = cmd.highlighted_in(data);
-                let on = on.and_then(|i| data.item(i).map(|r| r.value.clone()));
-                let body = virtual_list_in(
+                let options = gui::Computed::new(move || options_of(&flat.get().0.rows));
+                let row_model = model.clone();
+                let body = gui::list::virtual_each_in(
                     &model.state,
-                    u64::try_from(data.rows.len()).unwrap_or(u64::MAX),
-                    |i| data.key(usize::try_from(i).unwrap_or(usize::MAX)),
-                    |i| {
-                        let i = usize::try_from(i).unwrap_or(usize::MAX);
-                        match data.rows.get(i) {
+                    move || flat.with(|f| u64::try_from(f.0.rows.len()).unwrap_or(u64::MAX)),
+                    move |i| flat.with(|f| f.0.key(usize::try_from(i).unwrap_or(usize::MAX))),
+                    move |row| {
+                        let record = flat.with_untracked(|f| {
+                            f.0.rows
+                                .get(usize::try_from(row.index_untracked()).unwrap_or(usize::MAX))
+                                .copied()
+                        });
+                        match record {
                             Some(CommandRow::Item { section, item, .. }) => {
-                                let it = &sections[*section].items()[*item];
+                                let it = &sections[section].items()[item];
                                 cmd.option(
                                     div().named("item").height(30.0).child(text(it.value.clone())),
-                                    &model,
+                                    &row_model,
                                     it,
-                                    sections[*section].heading(),
-                                    on.as_deref() == Some(it.value.as_str()),
-                                    options.get(i).copied().flatten(),
+                                    sections[section].heading(),
+                                    (false, section, item),
+                                    move || {
+                                        options.with(|places| {
+                                            places
+                                                .get(usize::try_from(row.index()).unwrap_or(usize::MAX))
+                                                .copied()
+                                                .flatten()
+                                        })
+                                    },
                                 )
                                 .into_element()
                             }
@@ -2875,32 +2886,29 @@ gui::engine_local! {
 fn listbox_scenario(value: Signal<Option<String>>, filter: bool) -> Scenario {
     use primitives::listbox::Listbox;
     scenario(move || {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let list: Listbox<String, Option<String>> = Listbox::new(Bound::new(value), ListConfig::LISTBOX);
             LISTBOX.set(Some(list));
             let field = TextField::new("");
             if filter {
                 list.set_filter(field);
             }
-            let focus: Vec<FocusHandle> = FRUITS.iter().map(|_| FocusHandle::new()).collect();
-            move || {
-                let term = field.edit.with(|e| e.text().to_owned());
-                let search = Filter::default();
-                let search = search.search(&term);
-                let options = FRUITS
-                    .iter()
-                    .zip(&focus)
-                    .filter(|((_, l, _), _)| search.contains(l))
-                    .map(|((v, l, d), f)| {
+            {
+                let options = gui::component::each(
+                    move || field.edit.with(|e| Shown::under(e.text()).0),
+                    |fruit| fruit.0,
+                    move |row| {
+                        let (value, label, disabled) = row.item_untracked();
                         list.item(
-                            div().named("option").height(30.0).width(200.0).child(text(*l)),
-                            (*v).to_owned(),
-                            Rc::from(*l),
-                            *f,
-                            Availability::from_disabled(*d),
+                            div().named("option").height(30.0).width(200.0).child(text(label)),
+                            value.to_owned(),
+                            Rc::from(label),
+                            FocusHandle::new(),
+                            Availability::from_disabled(disabled),
                         )
-                    });
-                let content = list.content(div().named("list").width(200.0).children(options));
+                    },
+                );
+                let content = list.content(div().named("list").width(200.0).child(options));
                 let root = div()
                     .child(div().named("before").size(20.0).focusable())
                     .when(filter, |d| {
@@ -3040,20 +3048,20 @@ fn virtual_listbox(
     let h = Rc::clone(&held);
     let s = scenario(move || {
         let h = Rc::clone(&h);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let list: Listbox<usize, Option<usize>> = Listbox::new(Bound::new(value), ListConfig::LISTBOX.hover(hover));
             h.set(Some(list));
             let state = gui::list::ListState::new(30.0);
             list.set_virtual(state, Rc::new(million));
-            move || {
+            {
                 let options = million();
                 let n = u64::try_from(options.len()).unwrap_or(u64::MAX);
-                let body = virtual_list_in(
+                let body = gui::list::virtual_each_in(
                     &state,
-                    n,
+                    move || n,
                     |i| i,
-                    |i| {
-                        let i = usize::try_from(i).unwrap_or(usize::MAX);
+                    move |row| {
+                        let i = usize::try_from(row.index()).unwrap_or(usize::MAX);
                         list.virtual_option(
                             div().named("option").height(30.0).child(text(format!("option {i}"))),
                             &*options,
@@ -3177,6 +3185,45 @@ fn a_combobox_closes_as_focus_leaves_it() {
 }
 
 #[test]
+fn a_popup_search_field_never_claims_the_openers_reference() {
+    let mut s = scenario(|| {
+        gui::component::once::component(|| {
+            let field = TextField::new("");
+            let combo: Combobox<String, Option<String>> = Combobox::new(
+                Bound::new(Signal::new(None)),
+                Bound::new(Signal::new(true)),
+                field,
+                ComboboxConfig::REKA,
+                |_| String::new(),
+            );
+            div()
+                .child(combo.input(text_input(&field).aria_label("Search"), true))
+                .child(combo.button(div().aria_label("Open"), true))
+                .child(
+                    div()
+                        .role(gui::Role::Button)
+                        .aria_label("Probe")
+                        .controls(combo.linked().trigger),
+                )
+        })
+        .into_element()
+    });
+    let focus = s.read(gui::focus::focused);
+    let tree = gui::access::tree(s.last(), focus, 1.0, "w", &mut gui::text::TextSystem::new());
+    let (opener, _) = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some("Open"))
+        .expect("opener");
+    let (_, probe) = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some("Probe"))
+        .expect("probe");
+    assert_eq!(probe.controls(), &[*opener]);
+}
+
+#[test]
 fn a_combobox_popup_holding_focus_gives_it_to_the_trigger_as_it_goes() {
     let value: Signal<Option<String>> = Signal::new(None);
     let open = Signal::new(false);
@@ -3184,7 +3231,7 @@ fn a_combobox_popup_holding_focus_gives_it_to_the_trigger_as_it_goes() {
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let field = TextField::new("");
             let combobox: Combobox<String, Option<String>> =
                 Combobox::new(Bound::new(value), Bound::new(open), field, ComboboxConfig::REKA, |_| {
@@ -3195,11 +3242,10 @@ fn a_combobox_popup_holding_focus_gives_it_to_the_trigger_as_it_goes() {
                 let shown: Rc<dyn Options<String>> = Rc::new(Shown::under(&combobox.term()));
                 shown
             }));
-            move || {
-                let open = combobox.is_open();
+            {
+                let open = move || combobox.is_open();
                 // The field is inside the list, a button opens it (shadcn's).
-                let list = open.then(|| {
-                    let shown = Shown::under(&combobox.term());
+                let list = gui::component::show(open, move || {
                     deferred(
                         Positioning::Anchored {
                             side: Side::Bottom,
@@ -3215,17 +3261,7 @@ fn a_combobox_popup_holding_focus_gives_it_to_the_trigger_as_it_goes() {
                                     .input(text_input(&field).named("field").width(200.0).height(30.0), open)
                                     .on_key_down(move |ev| combobox.key(ev, false)),
                             )
-                            .child(combobox.content(div()).children(shown.0.iter().enumerate().map(
-                                |(i, (v, l, d))| {
-                                    combobox.option(
-                                        div().named("option").height(30.0).child(text(*l)),
-                                        i,
-                                        &(*v).to_owned(),
-                                        Availability::from_disabled(*d),
-                                        false,
-                                    )
-                                },
-                            ))),
+                            .child(combobox.content(div()).child(fruit_options(combobox))),
                     )
                 });
                 combobox
@@ -3252,16 +3288,17 @@ fn a_combobox_popup_holding_focus_gives_it_to_the_trigger_as_it_goes() {
     );
 }
 
+gui::engine_local! {
+    [Fork] static TREE_CHILD_READS: Cell<usize> = Cell::new(0);
+}
+
 /// A tree of `roots` roots of `kids` leaves each, every root open, and a
 /// count of the times its children were asked.
-fn wide_tree(roots: usize, kids: usize, asked: Rc<Cell<usize>>) -> TreeData<(usize, usize), (usize, usize)> {
+fn wide_tree(roots: usize, kids: usize) -> TreeData<(usize, usize), (usize, usize)> {
     TreeData {
         roots: Rc::new(move || (0..roots).map(|r| (r, usize::MAX)).collect()),
         children: Rc::new(move |n: &(usize, usize)| {
-            // The live reads: a cold check computes every computed again.
-            if !gui::component::is_cold_render() {
-                asked.set(asked.get() + 1);
-            }
+            TREE_CHILD_READS.set(TREE_CHILD_READS.get() + 1);
             (n.1 == usize::MAX).then(|| (0..kids).map(|k| (n.0, k)).collect())
         }),
         key: Rc::new(|n: &(usize, usize)| *n),
@@ -3273,16 +3310,16 @@ fn wide_tree(roots: usize, kids: usize, asked: Rc<Cell<usize>>) -> TreeData<(usi
 #[test]
 fn a_tree_of_a_million_rows_reads_its_rows_once() {
     type Key = (usize, usize);
-    let asked = Rc::new(Cell::new(0_usize));
+    TREE_CHILD_READS.set(0);
     let value: Signal<Vec<Key>> = Signal::new(Vec::new());
     let expanded: Signal<Vec<Key>> = Signal::new((0..1000).map(|r| (r, usize::MAX)).collect());
     let held: Held<Tree<Key, Key, Vec<Key>>> = Rc::default();
-    let (h, a) = (Rc::clone(&held), Rc::clone(&asked));
+    let h = Rc::clone(&held);
     let mut s = scenario(move || {
-        let (h, a) = (Rc::clone(&h), Rc::clone(&a));
-        component((), move |_| {
+        let h = Rc::clone(&h);
+        gui::component::once::component(move || {
             let tree: Tree<Key, Key, Vec<Key>> = Tree::new(
-                wide_tree(1000, 999, Rc::clone(&a)),
+                wide_tree(1000, 999),
                 Bound::new(value),
                 Bound::new(expanded),
                 TreeConfig::default(),
@@ -3291,15 +3328,19 @@ fn a_tree_of_a_million_rows_reads_its_rows_once() {
             h.set(Some(tree));
             let state = gui::list::ListState::new(24.0);
             tree.attach_list(&state);
-            move || {
-                let rows = tree.rows();
-                tree.virtual_list(&state, &rows, |r, _| {
-                    div().named("row").height(24.0).child(text(r.label.clone()))
-                })
-                .height(480.0)
-                .width(300.0)
-                .into_element()
-            }
+            tree.virtual_list(
+                &state,
+                |&(parent, child)| {
+                    (u64::try_from(parent).unwrap() << 32) | u64::from(u32::try_from(child).unwrap_or(u32::MAX))
+                },
+                |row| {
+                    let label = move || row.with(|r, _| r.label.clone()).unwrap_or_default();
+                    div().named("row").height(24.0).child(gui::text_bound(label))
+                },
+            )
+            .height(480.0)
+            .width(300.0)
+            .into_element()
         })
         .into_element()
     });
@@ -3308,17 +3349,17 @@ fn a_tree_of_a_million_rows_reads_its_rows_once() {
     assert!(visible(&s, "row") < 60, "a few rows built");
     plain(&mut s, NamedKey::Tab);
     assert!(gui::untracked(|| tree.is_highlighted(&(0, usize::MAX))));
-    let walked = asked.get();
+    let walked = TREE_CHILD_READS.get();
     plain(&mut s, NamedKey::ArrowDown);
     plain(&mut s, NamedKey::End);
-    assert_eq!(asked.get(), walked, "keys read the rows, never the data");
+    assert_eq!(TREE_CHILD_READS.get(), walked, "keys read the rows, never the data");
     assert!(gui::untracked(|| tree.is_highlighted(&(999, 998))), "End: the last row");
     assert!(s.locate("999.998").is_ok(), "brought into view");
     let row = gui::untracked(|| tree.rows().index_of(&(999, 998))).expect("the row");
     assert_eq!(row, 999_999);
     plain(&mut s, NamedKey::Enter);
     assert_eq!(value.get_untracked(), [(999, 998)]);
-    assert_eq!(asked.get(), walked, "choosing reads no data");
+    assert_eq!(TREE_CHILD_READS.get(), walked, "choosing reads no data");
 }
 
 #[test]
@@ -3425,8 +3466,8 @@ fn a_virtual_tree_scrolled_through_keeps_focus_for_the_rows_it_shows() {
     let (h, l) = (Rc::clone(&held), Rc::clone(&list));
     let mut s = scenario(move || {
         let (h, l) = (Rc::clone(&h), Rc::clone(&l));
-        component((), move |_| {
-            let mut data = wide_tree(100, 99, Rc::new(Cell::new(0)));
+        gui::component::once::component(move || {
+            let mut data = wide_tree(100, 99);
             data.roots = Rc::new(move || (0..roots.get()).map(|r| (r, usize::MAX)).collect());
             let tree: Tree<Key, Key, Vec<Key>> = Tree::new(
                 data,
@@ -3439,15 +3480,19 @@ fn a_virtual_tree_scrolled_through_keeps_focus_for_the_rows_it_shows() {
             let state = gui::list::ListState::new(24.0);
             tree.attach_list(&state);
             l.set(Some(state));
-            move || {
-                let rows = tree.rows();
-                tree.virtual_list(&state, &rows, |r, _| {
-                    div().named("row").height(24.0).child(text(r.label.clone()))
-                })
-                .height(480.0)
-                .width(300.0)
-                .into_element()
-            }
+            tree.virtual_list(
+                &state,
+                |&(parent, child)| {
+                    (u64::try_from(parent).unwrap() << 32) | u64::from(u32::try_from(child).unwrap_or(u32::MAX))
+                },
+                |row| {
+                    let label = move || row.with(|r, _| r.label.clone()).unwrap_or_default();
+                    div().named("row").height(24.0).child(gui::text_bound(label))
+                },
+            )
+            .height(480.0)
+            .width(300.0)
+            .into_element()
         })
         .into_element()
     });
@@ -3500,9 +3545,9 @@ fn parent_timer(log: &Rc<RefCell<Vec<String>>>, shown: Signal<bool>) -> impl Fn(
 /// when it unmounts.
 fn clicking_child(act: impl Fn() + 'static) -> Element {
     let act = Rc::new(act);
-    component((), move |_| {
+    gui::component::once::component(move || {
         let act = Rc::clone(&act);
-        move || {
+        {
             let act = Rc::clone(&act);
             div().width(100.0).height(30.0).on_click(move |_| act()).into_element()
         }
@@ -3516,7 +3561,7 @@ fn a_commands_pick_runs_as_the_root_that_gave_it_and_outlives_the_row_that_picke
     let l = Rc::clone(&log);
     let mut s = scenario(move || {
         let l = Rc::clone(&l);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let shown = Signal::new(true);
             let search = TextField::new("");
             let started = parent_timer(&l, shown);
@@ -3530,17 +3575,18 @@ fn a_commands_pick_runs_as_the_root_that_gave_it_and_outlives_the_row_that_picke
             );
             let sections = Arc::new(vec![CommandSection::group(None, [CommandItem::new("Apple")])]);
             let list = cmd.list_setup(move || (Arc::clone(&sections), Arc::default()), 30.0, None);
-            move || {
-                let list = list.clone();
+            {
                 div()
                     .width(400.0)
                     .height(100.0)
-                    .child(if shown.get() {
-                        // The row is a child's: its click picks.
-                        clicking_child(move || cmd.pick(&list, &CommandItem::new("Apple")))
-                    } else {
-                        div().into_element()
-                    })
+                    .child(gui::component::show(
+                        move || shown.get(),
+                        move || {
+                            // The row is a child's: its click picks.
+                            let list = list.clone();
+                            clicking_child(move || cmd.pick(&list, &CommandItem::new("Apple")))
+                        },
+                    ))
                     .into_element()
             }
         })
@@ -3559,7 +3605,7 @@ fn a_tags_inputs_on_add_runs_as_the_root_that_gave_it_and_outlives_the_part_that
     let l = Rc::clone(&log);
     let mut s = scenario(move || {
         let l = Rc::clone(&l);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let shown = Signal::new(true);
             let started = parent_timer(&l, shown);
             let tags = Signal::new(Vec::<String>::new());
@@ -3571,16 +3617,17 @@ fn a_tags_inputs_on_add_runs_as_the_root_that_gave_it_and_outlives_the_part_that
             );
             // The notification prop, given in the root's setup.
             input.on_add(move |_: String| started());
-            move || {
+            {
                 div()
                     .width(400.0)
                     .height(100.0)
-                    .child(if shown.get() {
-                        // The part that adds is a child's.
-                        clicking_child(move || input.paste("rust"))
-                    } else {
-                        div().into_element()
-                    })
+                    .child(gui::component::show(
+                        move || shown.get(),
+                        move || {
+                            // The part that adds is a child's.
+                            clicking_child(move || input.paste("rust"))
+                        },
+                    ))
                     .into_element()
             }
         })
@@ -3605,7 +3652,7 @@ fn a_combobox_list_part_replaced_in_one_update_keeps_its_options() {
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let field = TextField::new("");
             let combobox: Combobox<String, Option<String>> = Combobox::new(
                 Bound::new(value),
@@ -3623,20 +3670,16 @@ fn a_combobox_list_part_replaced_in_one_update_keeps_its_options() {
             });
             let part = move || {
                 let source = Rc::clone(&source);
-                component((), move |_| {
+                gui::component::once::component(move || {
                     combobox.set_source(Rc::clone(&source));
-                    || div().into_element()
+                    div()
                 })
                 .into_element()
             };
-            move || {
+            {
                 div()
                     .child(combobox.input(text_input(&field).named("field").width(200.0).height(30.0), false))
-                    .child(
-                        div()
-                            .key(gui::key_of(if which.get() { "second" } else { "first" }))
-                            .child(part()),
-                    )
+                    .child(gui::component::dynamic_view(move || which.get(), move |_| part()))
                     .into_element()
             }
         })
@@ -3663,7 +3706,7 @@ fn a_virtual_listbox_list_replaced_in_one_update_keeps_its_data() {
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let list: Listbox<usize, Option<usize>> = Listbox::new(Bound::new(value), ListConfig::LISTBOX);
             h.set(Some(list));
             // One list state and one source both lists give.
@@ -3671,17 +3714,17 @@ fn a_virtual_listbox_list_replaced_in_one_update_keeps_its_data() {
             let source: Rc<dyn Fn() -> Rc<dyn Options<usize>>> = Rc::new(million);
             let part = move || {
                 let source = Rc::clone(&source);
-                component((), move |_| {
+                gui::component::once::component(move || {
                     list.set_virtual(state, Rc::clone(&source));
-                    move || {
+                    {
                         let options = million();
                         let n = u64::try_from(options.len()).unwrap_or(u64::MAX);
-                        let body = virtual_list_in(
+                        let body = gui::list::virtual_each_in(
                             &state,
-                            n,
+                            move || n,
                             |i| i,
-                            |i| {
-                                let i = usize::try_from(i).unwrap_or(usize::MAX);
+                            move |row| {
+                                let i = usize::try_from(row.index()).unwrap_or(usize::MAX);
                                 list.virtual_option(
                                     div().named("option").height(30.0).child(text(format!("option {i}"))),
                                     &*options,
@@ -3698,15 +3741,7 @@ fn a_virtual_listbox_list_replaced_in_one_update_keeps_its_data() {
                 })
                 .into_element()
             };
-            move || {
-                div()
-                    .child(
-                        div()
-                            .key(gui::key_of(if which.get() { "second" } else { "first" }))
-                            .child(part()),
-                    )
-                    .into_element()
-            }
+            gui::component::dynamic_view(move || which.get(), move |_| part())
         })
         .into_element()
     });
@@ -3737,17 +3772,17 @@ fn a_list_state_reused_after_its_listbox_left_calls_nothing_of_it() {
     let mut s = scenario(move || {
         let state = st;
         if boxed.get() {
-            component((), move |_| {
+            gui::component::once::component(move || {
                 let list: Listbox<usize, Option<usize>> = Listbox::new(Bound::new(value), ListConfig::LISTBOX);
                 list.set_virtual(state, Rc::new(million));
-                move || {
+                {
                     let options = million();
-                    let body = virtual_list_in(
+                    let body = gui::list::virtual_each_in(
                         &state,
-                        1000,
+                        move || 1000,
                         |i| i,
-                        |i| {
-                            let i = usize::try_from(i).unwrap_or(usize::MAX);
+                        move |row| {
+                            let i = usize::try_from(row.index()).unwrap_or(usize::MAX);
                             list.virtual_option(div().named("option").height(30.0), &*options, i)
                                 .into_element()
                         },
@@ -3760,9 +3795,9 @@ fn a_list_state_reused_after_its_listbox_left_calls_nothing_of_it() {
             })
             .into_element()
         } else {
-            virtual_list_in(
+            gui::list::virtual_each_in(
                 &state,
-                1000,
+                move || 1000,
                 |i| i,
                 |_| div().named("row").height(30.0).into_element(),
                 |v| v,
@@ -3793,30 +3828,35 @@ fn an_option_replaced_by_one_of_the_same_value_keeps_the_highlight() {
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let list: Listbox<String, Option<String>> = Listbox::new(Bound::new(value), ListConfig::LISTBOX);
             h.set(Some(list));
             let other = FocusHandle::new();
-            move || {
-                let apple = which.get().map(|second| {
-                    div()
-                        .key(gui::key_of(if second { "second" } else { "first" }))
-                        .child(component((), move |_| {
-                            let focus = FocusHandle::new();
-                            gui::on_unmounted(move || list.option_unmounted(&"apple".to_owned()));
-                            move || {
-                                list.item(
-                                    div().named("option").height(30.0).width(200.0).child(text("Apple")),
-                                    "apple".to_owned(),
-                                    Rc::from("Apple"),
-                                    focus,
-                                    Availability::Enabled,
-                                )
+            {
+                let apple = gui::component::dynamic_view(
+                    move || which.get(),
+                    move |which| {
+                        which.map(|second| {
+                            div()
+                                .key(gui::key_of(if second { "second" } else { "first" }))
+                                .child(gui::component::once::component(move || {
+                                    let focus = FocusHandle::new();
+                                    gui::on_unmounted(move || list.option_unmounted(&"apple".to_owned()));
+                                    {
+                                        list.item(
+                                            div().named("option").height(30.0).width(200.0).child(text("Apple")),
+                                            "apple".to_owned(),
+                                            Rc::from("Apple"),
+                                            focus,
+                                            Availability::Enabled,
+                                        )
+                                        .into_element()
+                                    }
+                                }))
                                 .into_element()
-                            }
-                        }))
-                        .into_element()
-                });
+                        })
+                    },
+                );
                 let pear = list.item(
                     div().named("option").height(30.0).width(200.0).child(text("Pear")),
                     "pear".to_owned(),
@@ -3854,8 +3894,8 @@ fn tree_rows_that_come_and_go_leave_nothing_behind() {
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component((), move |_| {
-            let mut data = wide_tree(0, 0, Rc::new(Cell::new(0)));
+        gui::component::once::component(move || {
+            let mut data = wide_tree(0, 0);
             data.roots = Rc::new(move || {
                 let from = first.get();
                 (from..from + 3).map(|r| (r, usize::MAX)).collect()
@@ -3868,15 +3908,17 @@ fn tree_rows_that_come_and_go_leave_nothing_behind() {
                 Direction::Ltr.into(),
             );
             h.set(Some(tree));
-            move || {
-                let rows = tree.rows();
-                let built: Vec<_> = rows
-                    .iter()
-                    .enumerate()
-                    .map(|(i, r)| tree.row(div().named("row").height(24.0).child(text(r.label.clone())), &rows, i))
-                    .collect();
-                tree.root(div().named("tree")).children(built).into_element()
-            }
+            tree.root(div().named("tree")).child(gui::component::each(
+                move || tree.rows().iter().map(|r| r.key).collect(),
+                Clone::clone,
+                move |row| {
+                    tree.row_by_key(row.key(), |record| {
+                        div().named("row").height(24.0).child(gui::text_bound(move || {
+                            record.with(|r, _| r.label.clone()).unwrap_or_default()
+                        }))
+                    })
+                },
+            ))
         })
         .into_element()
     });
@@ -3909,9 +3951,9 @@ fn a_tree_whose_virtual_list_left_keeps_its_keys_off_that_list() {
     let (h, l) = (Rc::clone(&held), Rc::clone(&list));
     let mut s = scenario(move || {
         let (h, l) = (Rc::clone(&h), Rc::clone(&l));
-        component((), move |_| {
+        gui::component::once::component(move || {
             let tree: Tree<Key, Key, Vec<Key>> = Tree::new(
-                wide_tree(100, 0, Rc::new(Cell::new(0))),
+                wide_tree(100, 0),
                 Bound::new(value),
                 Bound::new(expanded),
                 TreeConfig::default(),
@@ -3919,33 +3961,50 @@ fn a_tree_whose_virtual_list_left_keeps_its_keys_off_that_list() {
             );
             h.set(Some(tree));
             let l = Rc::clone(&l);
-            move || {
-                if virtual_rows.get() {
-                    let l = Rc::clone(&l);
-                    component((), move |_| {
-                        let state = gui::list::ListState::new(24.0);
-                        tree.attach_list(&state);
-                        l.set(Some(state));
-                        move || {
-                            let rows = tree.rows();
-                            tree.virtual_list(&state, &rows, |r, _| {
-                                div().named("row").height(24.0).child(text(r.label.clone()))
-                            })
+            gui::component::dynamic_view(
+                move || virtual_rows.get(),
+                move |show_list| {
+                    if *show_list {
+                        let l = Rc::clone(&l);
+                        gui::component::once::component(move || {
+                            let state = gui::list::ListState::new(24.0);
+                            tree.attach_list(&state);
+                            l.set(Some(state));
+                            tree.virtual_list(
+                                &state,
+                                |&(parent, child)| {
+                                    (u64::try_from(parent).unwrap() << 32)
+                                        | u64::from(u32::try_from(child).unwrap_or(u32::MAX))
+                                },
+                                |row| {
+                                    let label = move || row.with(|r, _| r.label.clone()).unwrap_or_default();
+                                    div().named("row").height(24.0).child(gui::text_bound(label))
+                                },
+                            )
                             .height(240.0)
                             .width(300.0)
                             .into_element()
-                        }
-                    })
-                    .into_element()
-                } else {
-                    let rows = tree.rows();
-                    let built: Vec<_> = (0..rows.len())
-                        .filter_map(|i| rows.get(i).map(|r| (i, r)))
-                        .map(|(i, r)| tree.row(div().named("row").height(4.0).child(text(r.label.clone())), &rows, i))
-                        .collect();
-                    tree.root(div().named("tree")).children(built).into_element()
-                }
-            }
+                        })
+                        .into_element()
+                    } else {
+                        let body = gui::component::each(
+                            move || {
+                                let rows = tree.rows();
+                                (0..rows.len()).filter_map(|i| rows.get(i).map(|r| r.key)).collect()
+                            },
+                            |key| *key,
+                            move |item| {
+                                tree.row_by_key(item.key(), |row| {
+                                    div().named("row").height(4.0).child(gui::text_bound(move || {
+                                        row.with(|r, _| r.label.clone()).unwrap_or_default()
+                                    }))
+                                })
+                            },
+                        );
+                        tree.root(div().named("tree")).child(body).into_element()
+                    }
+                },
+            )
         })
         .into_element()
     });
@@ -3982,7 +4041,7 @@ fn twin_tree(roots: Signal<Vec<u8>>, held: &Held<Tree<Twin, Twin, Vec<Twin>>>) -
     let expanded: Signal<Vec<Twin>> = Signal::new(Vec::new());
     scenario(move || {
         let h = Rc::clone(&h);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let data = TreeData {
                 roots: Rc::new(move || roots.get().into_iter().map(Twin).collect()),
                 children: Rc::new(|_: &Twin| None),
@@ -3998,14 +4057,17 @@ fn twin_tree(roots: Signal<Vec<u8>>, held: &Held<Tree<Twin, Twin, Vec<Twin>>>) -
                 Direction::Ltr.into(),
             );
             h.set(Some(tree));
-            move || {
-                let rows = tree.rows();
-                let built: Vec<_> = (0..rows.len())
-                    .filter_map(|i| rows.get(i).map(|r| (i, r)))
-                    .map(|(i, r)| tree.row(div().named("row").height(24.0).child(text(r.label.clone())), &rows, i))
-                    .collect();
-                tree.root(div().named("tree")).children(built).into_element()
-            }
+            tree.root(div().named("tree")).child(gui::component::each(
+                move || tree.rows().iter().map(|r| r.key.clone()).collect(),
+                Clone::clone,
+                move |row| {
+                    tree.row_by_key(row.key(), |record| {
+                        div().named("row").height(24.0).child(gui::text_bound(move || {
+                            record.with(|r, _| r.label.clone()).unwrap_or_default()
+                        }))
+                    })
+                },
+            ))
         })
         .into_element()
     })
@@ -4016,13 +4078,14 @@ fn twin_tree(roots: Signal<Vec<u8>>, held: &Held<Tree<Twin, Twin, Vec<Twin>>>) -
 /// identity, so each component mounts and renders its row.
 #[test]
 fn virtual_rows_whose_keys_hash_alike_each_render_their_component() {
+    let has_child = Signal::new(true);
     let value: Signal<Vec<Twin>> = Signal::new(Vec::new());
     let expanded: Signal<Vec<Twin>> = Signal::new(Vec::new());
     let mut s = scenario(move || {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let data = TreeData {
                 roots: Rc::new(|| vec![Twin(1), Twin(2)]),
-                children: Rc::new(|_: &Twin| None),
+                children: Rc::new(move |node: &Twin| (node.0 == 1 && has_child.get()).then(|| vec![Twin(3)])),
                 key: Rc::new(Twin::clone),
                 label: Rc::new(|n: &Twin| format!("row {}", n.0)),
                 availability: Rc::new(|_: &Twin| Availability::Enabled),
@@ -4036,24 +4099,45 @@ fn virtual_rows_whose_keys_hash_alike_each_render_their_component() {
             );
             let state = gui::list::ListState::new(24.0);
             tree.attach_list(&state);
-            move || {
-                let rows = tree.rows();
-                tree.virtual_list(&state, &rows, |r, _| {
-                    let label = r.label.clone();
-                    div().named("row").height(24.0).child(component((), move |_| {
-                        move || text(format!("inner {label}")).into_element()
-                    }))
-                })
-                .height(240.0)
-                .width(300.0)
-                .into_element()
-            }
+            tree.virtual_list(
+                &state,
+                |key| u64::from(key.0),
+                |row| {
+                    let label = move || row.with(|r, _| r.label.clone()).unwrap_or_default();
+                    div()
+                        .named("row")
+                        .height(24.0)
+                        .child(gui::component::once::component(move || {
+                            gui::text_bound(move || format!("inner {}", label()))
+                        }))
+                },
+            )
+            .height(240.0)
+            .width(300.0)
+            .into_element()
         })
         .into_element()
     });
     s.settle().expect("settled");
     assert!(s.locate("inner row 1").is_ok(), "the first row's component rendered");
     assert!(s.locate("inner row 2").is_ok(), "the second row's component rendered");
+    let states = |s: &mut Scenario| {
+        let focus = s.read(gui::focus::focused);
+        gui::access::tree(s.last(), focus, 1.0, "tree", &mut gui::text::TextSystem::new())
+            .nodes
+            .into_iter()
+            .filter(|(_, n)| n.role() == accesskit::Role::TreeItem)
+            .map(|(id, n)| (id, n.is_expanded()))
+            .collect::<Vec<_>>()
+    };
+    let before = states(&mut s);
+    assert!(before.iter().any(|(_, expanded)| *expanded == Some(false)));
+    s.act("branch becomes a leaf", || has_child.set(false));
+    s.settle().expect("settled");
+    assert_eq!(
+        states(&mut s),
+        before.into_iter().map(|(id, _)| (id, None)).collect::<Vec<_>>()
+    );
 }
 
 /// Two rows whose keys hash alike but are not equal are focused through

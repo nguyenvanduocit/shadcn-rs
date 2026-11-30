@@ -51,7 +51,7 @@
 use std::fmt;
 
 use gui::events::{KeyEvent, NamedKey};
-use gui::{Computed, Derive, Div, Signal, UseModel, watch};
+use gui::{Computed, Derive, Div, Signal, watch};
 
 use crate::availability::Availability;
 use crate::calendar::{CalendarGrid, CalendarOptions, Day};
@@ -150,11 +150,11 @@ pub struct RangeDay {
 }
 
 /// A range calendar's state: its grid, its range (read and written through
-/// the part's [`UseModel`]), the pointed day, the last day pressed and the
+/// the part's bound model), the pointed day, the last day pressed and the
 /// last whole range. Made once in setup, `Copy`.
-pub struct RangeCalendar<P: 'static> {
+pub struct RangeCalendar {
     pub grid: CalendarGrid,
-    value: UseModel<P, DateRange>,
+    value: crate::listbox::Bound<DateRange>,
     calendar: Computed<CalendarOptions>,
     range: Computed<RangeOptions>,
     /// reka's `focusedValue`: what the preview runs to.
@@ -165,27 +165,27 @@ pub struct RangeCalendar<P: 'static> {
     valid: Signal<DateRange>,
 }
 
-impl<P: 'static> Clone for RangeCalendar<P> {
+impl Clone for RangeCalendar {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for RangeCalendar<P> {}
+impl Copy for RangeCalendar {}
 
-impl<P: 'static> PartialEq for RangeCalendar<P> {
+impl PartialEq for RangeCalendar {
     fn eq(&self, other: &Self) -> bool {
         self.grid == other.grid
     }
 }
 
-impl<P: 'static> fmt::Debug for RangeCalendar<P> {
+impl fmt::Debug for RangeCalendar {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RangeCalendar").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static> RangeCalendar<P> {
+impl RangeCalendar {
     /// A range calendar showing `value` (the part's `v-model`) with
     /// `calendar` and `range` options, its arrows by `direction`, called in
     /// the setup that made it. The anchor starts at the start, else
@@ -193,7 +193,7 @@ impl<P: 'static> RangeCalendar<P> {
     #[must_use]
     #[track_caller]
     pub fn new(
-        value: UseModel<P, DateRange>,
+        value: impl crate::listbox::Held<DateRange>,
         calendar: impl Fn() -> CalendarOptions + 'static,
         range: impl Fn() -> RangeOptions + 'static,
         anchor: Option<CalendarDate>,
@@ -201,6 +201,7 @@ impl<P: 'static> RangeCalendar<P> {
     ) -> Self {
         let calendar = Computed::new(calendar);
         let range = Computed::new(range);
+        let value = crate::listbox::Bound::new(value);
         let first = value.get_untracked();
         let today = gui::untracked(|| calendar.with(|o| o.today));
         let pointed = Signal::labeled("range pointed", None);
@@ -215,7 +216,7 @@ impl<P: 'static> RangeCalendar<P> {
                 // rule reaches it; the options it sits in compare equal.
                 o.is_blocked = Some(Derive::new(move |d: CalendarDate| {
                     own.as_ref().is_some_and(|f| f.call(d))
-                        || range.with(|rule| this_value.with(|v| blocked_by_length(rule, *v, d)))
+                        || range.with(|rule| blocked_by_length(rule, this_value.get(), d))
                 }));
                 o
             },
@@ -475,8 +476,7 @@ impl<P: 'static> RangeCalendar<P> {
     /// `d` as the cell of `day`: selected while in the range.
     #[must_use]
     pub fn cell(self, day: Day, d: Div) -> Div {
-        let selected = self.day(day.date).selected;
-        self.grid.cell(day, selected, d)
+        self.grid.cell(day, move || Some(self.day(day.date).selected), d)
     }
 
     /// `d` as the trigger of `day`: a toggle button, pressed while in the
@@ -484,7 +484,7 @@ impl<P: 'static> RangeCalendar<P> {
     #[must_use]
     pub fn trigger(self, day: Day, d: Div) -> Div {
         let month = day.month;
-        let pressed = self.day(day.date).selected;
+        let pressed = move || self.day(day.date).selected;
         self.grid
             .trigger(
                 day,

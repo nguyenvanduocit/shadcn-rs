@@ -9,10 +9,13 @@
 use gui::prelude::*;
 use gui::{Animation, Div, Element, Icon, Text, component, div, icon, text};
 
-use crate::collapsible::{CollapsibleContext, CollapsibleProps, collapsible};
 use crate::focus::StateLook;
 use crate::part::Part;
+use crate::part::{PartProps, part_root};
 use crate::theme::theme;
+use gui::{Bind, Derive, Signal};
+use primitives::collapsible::Collapsible;
+use primitives::listbox::{Held, HeldFork};
 
 /// A step's state; `None` on [`trace_line`] is a finished step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,17 +126,108 @@ pub fn trace_description(description: impl Into<String>) -> Text {
         .text_color(theme().muted_foreground.opacity(0.7))
 }
 
+/// The trace root's legacy slot follows the caller while the disclosure
+/// reads the current chat state at its point of use.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TraceCollapsibleProps {
+    bind: Bind<bool>,
+    shown: Option<Derive<(), bool>>,
+}
+
+struct TraceOpen {
+    props: Signal<PartProps<TraceCollapsibleProps>>,
+    model: gui::UseModel<PartProps<TraceCollapsibleProps>, bool>,
+}
+
+impl Held<bool> for TraceOpen {
+    fn fork_policy(&self) -> HeldFork {
+        HeldFork::Signals
+    }
+    fn get(&self) -> bool {
+        let shown = self.props.with(|p| p.props.shown.clone());
+        shown.map_or_else(|| self.model.get(), |f| f.call(()))
+    }
+    fn get_untracked(&self) -> bool {
+        gui::untracked(|| self.get())
+    }
+    fn set(&self, value: bool) {
+        let (shown, bind) = self
+            .props
+            .with_untracked(|p| (p.props.shown.is_some(), p.props.bind.clone()));
+        if shown {
+            if self.get_untracked() != value {
+                bind.emit(value);
+            }
+        } else {
+            self.model.set(value);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CollapsibleContext(Collapsible);
+
+impl CollapsibleContext {
+    fn is_open(&self) -> bool {
+        self.0.is_open()
+    }
+    fn find<P: 'static>(props: Signal<PartProps<P>>, part: &'static str) -> Option<Self> {
+        part_root(props, part, "collapsible")
+    }
+}
+
+impl Part<TraceCollapsibleProps> {
+    pub fn model(self, open: impl Into<gui::Model<bool>>) -> Self {
+        self.with_props(|p| {
+            p.shown = None;
+            p.bind = std::mem::take(&mut p.bind).with_model(open);
+        })
+    }
+    pub fn default_open(self, open: bool) -> Self {
+        self.with_props(|p| {
+            p.shown = None;
+            p.bind = std::mem::take(&mut p.bind).with_default(open);
+        })
+    }
+    pub fn open<M>(self, open: impl gui::value::IntoValue<bool, M>) -> Self {
+        let open = open.into_value();
+        self.with_props(|p| {
+            p.shown = Some(Derive::new(move |()| match &open {
+                gui::value::Value::Fixed(v) => *v,
+                gui::value::Value::Bound(f) => f(),
+            }))
+        })
+    }
+    pub fn on_change(self, f: impl Into<gui::Callback<bool>>) -> Self {
+        self.with_props(|p| p.bind = std::mem::take(&mut p.bind).on_change(f))
+    }
+}
+
 /// A step that opens; holds a [`trace_collapsible_trigger`] and its
 /// [`trace_collapsible_content`]. Closed at first; `.default_open(true)` or
-/// `.model(…)` as any [`collapsible`].
+/// `.model(…)` as any disclosure.
 #[must_use]
-pub fn trace_collapsible() -> Part<CollapsibleProps> {
-    collapsible()
-        .map_root(|d| d.named("trace-collapsible"))
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
-        .width(pct(100.0))
-        .min_width(0.0)
+pub fn trace_collapsible() -> Part<TraceCollapsibleProps> {
+    Part::new(
+        TraceCollapsibleProps::default(),
+        div().named("trace-collapsible"),
+        |p| {
+            component(p, |cx| {
+                let props = cx.props();
+                let model = gui::use_model(props, |p| &p.props.bind);
+                gui::provide(CollapsibleContext(Collapsible::new(
+                    TraceOpen { props, model },
+                    || primitives::Availability::Enabled,
+                    || false,
+                )));
+                move || props.with(|p| p.slot.0.clone()).into_element()
+            })
+        },
+    )
+    .display(Display::Flex)
+    .flex_direction(FlexDirection::Column)
+    .width(pct(100.0))
+    .min_width(0.0)
 }
 
 /// The step's `line` and a chevron that turns down while open; pressing it

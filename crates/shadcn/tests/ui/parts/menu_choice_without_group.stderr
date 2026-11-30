@@ -10,11 +10,11 @@ error[E0277]: the trait bound `MenuEntry<primitives::dropdown_menu::DropdownMenu
             &str
             AvatarRoot
             Button
+            CalendarRoot<DateRange, RangeCalendarSettings>
+            CalendarRoot<std::option::Option<CalendarDate>, SingleCalendar>
             Checkbox
+            ComboboxRoot<M>
             CommandList
-            FieldStack
-            HoverCardRoot
-            InputGroup
           and $N others
   = note: required for `MenuEntry<primitives::dropdown_menu::DropdownMenu, String>` to implement `RowOf<primitives::dropdown_menu::DropdownMenu>`
 note: required by a bound in `MenuPanel::<F>::child`

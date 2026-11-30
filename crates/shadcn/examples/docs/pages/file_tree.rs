@@ -4,13 +4,10 @@
 use std::collections::HashMap;
 
 use gui::prelude::*;
-use gui::{Element, Icon, Model, ScenarioError, Signal, div, icon};
-use shadcn::{
-    Button, ButtonSize, ButtonVariant, button, collapsible, collapsible_content, collapsible_trigger_as, theme,
-};
+use gui::{Element, Icon, ScenarioError, Signal, div, icon};
+use shadcn::{Button, ButtonSize, ButtonVariant, CollapsibleOptions, button, collapsible, theme};
 
 use crate::{Render, Shot, demo, page};
-use shadcn::focus::StateLook;
 
 /// A file or a folder of them.
 enum Node {
@@ -91,46 +88,53 @@ fn node(tree: &Tree, n: &Node) -> Element {
             let Some(open) = tree.open.get(path) else {
                 return Element::Empty;
             };
-            let expanded = open.get();
-            collapsible()
-                .model(Model::bind(*open))
-                .child(collapsible_trigger_as(
-                    row()
-                        .when(expanded, |b| {
-                            // `aria-expanded:bg-transparent aria-expanded:hover:bg-muted`.
-                            // Its own hover, in place of the ghost button's.
-                            let hover = if t.dark { t.muted.opacity(0.5) } else { t.muted };
-                            let i = b.interaction();
-                            b.background_while(move || i.hovered(), hover)
-                                .text_color(None::<gui::Color>)
-                        })
-                        .child(icon(Icon::ChevronRight).rotate(if expanded { 90.0 } else { 0.0 }))
-                        .child(icon(Icon::Folder))
-                        .child(*name),
-                ))
-                .child(
-                    collapsible_content().child(
+            let open = *open;
+            let name = *name;
+            let rows = children.iter().map(|c| node(tree, c)).collect::<Vec<_>>();
+            collapsible(open, CollapsibleOptions::default(), move |cx| {
+                let button = row();
+                let i = button.interaction();
+                let control = button
+                    .text_color(move || (!open.get() && i.hovered()).then(|| theme().foreground))
+                    .child(icon(Icon::ChevronRight).rotate(move || if open.get() { 90.0 } else { 0.0 }))
+                    .child(icon(Icon::Folder))
+                    .child(name);
+                cx.column([
+                    cx.trigger(control),
+                    cx.content(
                         div()
                             .margin_left(16.0)
                             .display(Display::Flex)
                             .flex_direction(FlexDirection::Column)
-                            .children(children.iter().map(|c| node(tree, c))),
+                            .children(rows),
                     ),
-                )
-                .into_element()
+                ])
+            })
+            .into_element()
         }
         Node::File { name, path } => {
-            let current = tree.selected.get() == *path;
             let selected = tree.selected;
             let path = *path;
-            row()
-                .when(current, |b| {
-                    // Over the ghost button's rest: its hover fill stays over it.
-                    let i = b.node_interaction();
-                    let b = b.background(t.accent).text_color(t.accent_foreground);
-                    match i {
-                        Some(i) if t.dark => b.background_while(move || i.hovered(), t.accent.opacity(0.5)),
-                        _ => b,
+            let button = row();
+            let i = button.interaction();
+            button
+                .background(move || {
+                    let current = selected.get() == path;
+                    if current && !(t.dark && i.hovered()) {
+                        Some(t.accent)
+                    } else if current {
+                        Some(t.accent.opacity(0.5))
+                    } else if i.hovered() {
+                        Some(if t.dark { t.muted.opacity(0.5) } else { t.muted })
+                    } else {
+                        None
+                    }
+                })
+                .text_color(move || {
+                    if selected.get() == path {
+                        Some(t.accent_foreground)
+                    } else {
+                        i.hovered().then_some(t.foreground)
                     }
                 })
                 .on_click(move |_| selected.set(path))

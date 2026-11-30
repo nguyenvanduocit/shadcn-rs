@@ -634,29 +634,29 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Combobox<T, M> {
     /// (`open`, what the look's render read), naming the highlighted
     /// option as its active descendant.
     #[must_use]
-    pub fn input<K>(self, d: Node<K>, open: bool) -> Node<K> {
-        let d = d
-            .node_ref(self.linked.trigger)
-            .role(gui::Role::ComboBox)
-            .aria_expanded(open)
-            .aria_auto_complete(gui::AutoComplete::List);
-        let d = if self.availability.get().actionable() {
-            d
-        } else {
-            d.disabled(true)
-        };
-        let d = if open {
-            d.controls(self.linked.content)
-                .active_descendant(self.list.has_highlight().then(|| self.list.active()))
-        } else {
-            d
-        };
-        let config = self.config();
-        if config.open_on_click {
-            d.on_click(move |_| self.show())
-        } else {
-            d
-        }
+    pub fn input<K, Mk>(self, d: Node<K>, open: impl gui::value::IntoValue<bool, Mk>) -> Node<K> {
+        let open = open.into_value();
+        let open = gui::Computed::new(move || match &open {
+            gui::value::Value::Fixed(b) => *b,
+            gui::value::Value::Bound(read) => read(),
+        });
+        d.role(gui::Role::ComboBox)
+            .aria_expanded(move || open.get())
+            .aria_auto_complete(gui::AutoComplete::List)
+            .disabled(move || !self.availability.get().actionable())
+            .controls(move || if open.get() { vec![self.linked.content] } else { vec![] })
+            .active_descendant(move || {
+                if !open.get() || !self.list.has_highlight() {
+                    return None;
+                }
+                let source = self.state.with_untracked(|s| s.source).get()?;
+                self.list.active_in(&*source())
+            })
+            .on_click(move |_| {
+                if self.config().open_on_click {
+                    self.show();
+                }
+            })
     }
 
     /// `d` as the floating part that holds the list (reka's
@@ -703,7 +703,8 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Combobox<T, M> {
         availability: crate::availability::Availability,
         refocus: bool,
     ) -> Div {
-        let chosen = self.holds(value);
+        let selected = value.clone();
+        let chosen = move || self.holds(&selected);
         let picked = value.clone();
         self.list.option(d, index, value, availability, chosen, move || {
             self.choose_value(&picked, refocus);
@@ -725,32 +726,37 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Combobox<T, M> {
     /// the list; a click opens or closes it; Enter, Space, ArrowDown and
     /// ArrowUp open it.
     #[must_use]
-    pub fn button(self, d: Div, open: bool) -> Div {
-        let availability = self.availability.get();
-        let d = self
-            .linked
-            .trigger(availability.apply(d), open)
+    pub fn button<K>(self, d: Div, open: impl gui::value::IntoValue<bool, K>) -> Div {
+        let open = open.into_value();
+        let open = gui::Computed::new(move || match &open {
+            gui::value::Value::Fixed(b) => *b,
+            gui::value::Value::Bound(read) => read(),
+        });
+        self.linked
+            .trigger(d, move || open.get())
+            .disabled(move || self.availability.get() == Availability::Disabled)
+            .unavailable(move || self.availability.get() == Availability::Unavailable)
             .track_focus(self.trigger)
-            .aria_expanded(open)
-            .aria_has_popup(gui::HasPopup::Listbox);
-        if !availability.actionable() {
-            return d;
-        }
-        d.on_click(move |_| {
-            if self.open.get_untracked() {
-                self.close(false);
-            } else {
+            .aria_expanded(move || open.get())
+            .aria_has_popup(gui::HasPopup::Listbox)
+            .on_click(move |_| {
+                if !self.usable() {
+                    return;
+                }
+                if self.open.get_untracked() {
+                    self.close(false);
+                } else {
+                    self.show();
+                }
+            })
+            .on_key_down(move |ev| {
+                let opens = crate::keymap::activates(ev) || ev.is(NamedKey::ArrowDown) || ev.is(NamedKey::ArrowUp);
+                if self.open.get_untracked() || !opens {
+                    return false;
+                }
                 self.show();
-            }
-        })
-        .on_key_down(move |ev| {
-            let opens = crate::keymap::activates(ev) || ev.is(NamedKey::ArrowDown) || ev.is(NamedKey::ArrowUp);
-            if self.open.get_untracked() || !opens {
-                return false;
-            }
-            self.show();
-            true
-        })
+                true
+            })
     }
 
     /// `d` as the trigger: out of the Tab order, expanded and controlling
@@ -759,34 +765,43 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Combobox<T, M> {
     /// ArrowDown or ArrowUp in it, open, moves focus to the field. `name` is
     /// its name to assistive technology (reka's "Show popup").
     #[must_use]
-    pub fn trigger(self, d: Div, open: bool, name: &str) -> Div {
-        let availability = self.availability.get();
-        let d = availability
-            .apply(d)
+    pub fn trigger<K, N>(
+        self,
+        d: Div,
+        open: impl gui::value::IntoValue<bool, K>,
+        name: impl gui::value::IntoValue<Option<String>, N>,
+    ) -> Div {
+        let open = open.into_value();
+        let open = gui::Computed::new(move || match &open {
+            gui::value::Value::Fixed(b) => *b,
+            gui::value::Value::Bound(read) => read(),
+        });
+        d.disabled(move || self.availability.get() == Availability::Disabled)
+            .unavailable(move || self.availability.get() == Availability::Unavailable)
             .track_focus(self.trigger)
             .tab_stop(false)
             .aria_label(name)
-            .aria_expanded(open)
-            .aria_has_popup(gui::HasPopup::Listbox);
-        let d = if open { d.controls(self.linked.content) } else { d };
-        if !availability.actionable() {
-            return d;
-        }
-        d.on_click(move |_| {
-            if self.open.get_untracked() {
-                self.close(false);
-            } else {
-                self.show();
-            }
-        })
-        .on_key_down(move |ev| {
-            let nav = ev.is(NamedKey::ArrowDown) || ev.is(NamedKey::ArrowUp);
-            if nav && self.open.get_untracked() && !self.config().focus_on_open {
-                self.field.focus.focus();
-                return true;
-            }
-            false
-        })
+            .aria_expanded(move || open.get())
+            .aria_has_popup(gui::HasPopup::Listbox)
+            .controls(move || if open.get() { vec![self.linked.content] } else { vec![] })
+            .on_click(move |_| {
+                if !self.usable() {
+                    return;
+                }
+                if self.open.get_untracked() {
+                    self.close(false);
+                } else {
+                    self.show();
+                }
+            })
+            .on_key_down(move |ev| {
+                let nav = ev.is(NamedKey::ArrowDown) || ev.is(NamedKey::ArrowUp);
+                if nav && self.open.get_untracked() && !self.config().focus_on_open {
+                    self.field.focus.focus();
+                    return true;
+                }
+                false
+            })
     }
 
     /// The cancel button: empties the text (and the value, when the config

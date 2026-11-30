@@ -26,11 +26,27 @@ use crate::form::{FormData, Submit};
 /// `!pressed` through `set`. It sets no key handler.
 #[must_use]
 pub fn root(d: Div, pressed: bool, availability: Availability, set: impl Fn(bool) + 'static) -> Div {
-    availability
-        .apply(d.role(Role::Button).aria_checked(pressed).focusable())
+    root_live(d, move || pressed, move || availability, set)
+}
+
+/// A bound toggle reads its value both for accessibility and at activation.
+#[must_use]
+pub fn root_live(
+    d: Div,
+    pressed: impl Fn() -> bool + Clone + 'static,
+    availability: impl Fn() -> Availability + Clone + 'static,
+    set: impl Fn(bool) + 'static,
+) -> Div {
+    let disabled = availability.clone();
+    let unavailable = availability.clone();
+    d.role(Role::Button)
+        .aria_checked(pressed.clone())
+        .focusable()
+        .disabled(move || disabled() == Availability::Disabled)
+        .unavailable(move || unavailable() == Availability::Unavailable)
         .on_click(move |_| {
-            if availability.actionable() {
-                set(!pressed);
+            if availability().actionable() {
+                set(!pressed());
             }
         })
 }

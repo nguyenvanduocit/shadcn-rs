@@ -138,7 +138,7 @@ use gui::prelude::*;
 use gui::style::Calc;
 use gui::{
     Axis, Bounds, Direction, Div, DragEvent, DragPhase, FocusHandle, Interaction, KeyEvent, Live, Members, NamedKey,
-    NodeRef, Signal, UseModel,
+    NodeRef, Signal,
 };
 
 use crate::availability::Availability;
@@ -146,7 +146,7 @@ use crate::collection::Item;
 use crate::direction::ReadDirection;
 use crate::hover::Delay;
 use crate::keymap::{Arrows, Keymap, Wrap};
-use crate::relation::{Linked, Points};
+use crate::listbox::{Bound, Held};
 use crate::roving::{Nav, Roving};
 
 /// How often a rotation steps unless the caller says otherwise
@@ -219,9 +219,7 @@ pub fn snaps(count: usize, per_view: f32) -> usize {
     // Every slide start short of the end, then the end itself; the epsilon
     // keeps a start that lands on the end from counting twice.
     let short = (end / per_view - 1e-3).ceil().max(0.0);
-    (0..count)
-        .take_while(|&i| float(i) < short)
-        .count()
+    prefix_len(count, |i| float(i) < short)
         .saturating_add(1)
         .min(count.max(1))
 }
@@ -301,17 +299,30 @@ fn starts(count: usize, per_view: f32, looping: bool, anchor: f32) -> Vec<f32> {
         .collect()
 }
 
-/// The first snap whose view holds the whole of slide `i`: the snap its
-/// tab panel is named by.
+/// Size of the initial range for which a monotonic predicate holds.
+fn prefix_len(mut end: usize, predicate: impl Fn(usize) -> bool) -> usize {
+    let mut start = 0_usize;
+    while start < end {
+        let mid = start.saturating_add(end.saturating_sub(start) / 2);
+        if predicate(mid) {
+            start = mid.saturating_add(1);
+        } else {
+            end = mid;
+        }
+    }
+    start
+}
+
+/// The first snap whose viewport covers the complete slide.
 fn snap_of(i: usize, count: usize, per_view: f32) -> usize {
     let n = snaps(count, per_view);
     let start = float(i) * per_view;
-    (0..n)
-        .find(|&k| {
-            let p = snap_position(k, count, per_view);
-            start >= p - 1e-3 && start + per_view <= p + 1.0 + 1e-3
-        })
-        .unwrap_or_else(|| n.saturating_sub(1))
+    let k = prefix_len(n, |k| snap_position(k, count, per_view) + 1.0 + 1e-3 < start + per_view);
+    if k < n && start >= snap_position(k, count, per_view) - 1e-3 {
+        k
+    } else {
+        n.saturating_sub(1)
+    }
 }
 
 /// The velocity of `samples` (ms, px) over the window before `now`, in px
@@ -595,8 +606,8 @@ struct State {
 }
 
 /// A carousel's state: made once in its root's setup, `Copy`.
-pub struct Carousel<P: 'static> {
-    index: UseModel<P, usize>,
+pub struct Carousel {
+    index: Bound<usize>,
     /// Which lap of a going-round track the snap shown is in.
     lap: Signal<i32>,
     /// Where the slides of a going-round track are placed around, in
@@ -604,10 +615,9 @@ pub struct Carousel<P: 'static> {
     /// drag, the rest.
     anchor: Signal<f32>,
     slides: Signal<Members<SlideKey>>,
-    /// Each snap's tab and panel nodes, for a group of indicators: issued
-    /// as the snap is first asked for, held by its indicator and its slides
-    /// while each is on screen, let go as the last of them leaves.
-    links: gui::Keyed<usize, (NodeRef, NodeRef)>,
+    /// Tabs laid out in the indicator strip, published after layout for panel labels.
+    tabs: Signal<Members<(usize, NodeRef)>>,
+    tab_nodes: Signal<Vec<(usize, NodeRef)>>,
     /// The slides as last laid out, in order.
     order: Signal<Vec<SlideKey>>,
     /// Each slide's height as last laid out.
@@ -633,8 +643,6 @@ pub struct Carousel<P: 'static> {
     held: Signal<bool>,
     /// The root's box in the window, as last laid out.
     bounds: Signal<Option<Bounds>>,
-    /// Groups of indicators mounted: the slides are tab panels.
-    tabbed: Signal<usize>,
     roving: Roving<usize>,
     tick: Delay,
     fling: Delay,
@@ -646,45 +654,46 @@ pub struct Carousel<P: 'static> {
     state: Signal<State>,
 }
 
-impl<P: 'static> Clone for Carousel<P> {
+impl Clone for Carousel {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for Carousel<P> {}
+impl Copy for Carousel {}
 
-impl<P: 'static> PartialEq for Carousel<P> {
+impl PartialEq for Carousel {
     fn eq(&self, other: &Self) -> bool {
         self.state == other.state
     }
 }
 
-impl<P: 'static> std::fmt::Debug for Carousel<P> {
+impl std::fmt::Debug for Carousel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Carousel").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static> Carousel<P> {
+impl Carousel {
     /// A carousel on the snap `index` holds (the part's `v-model`), with
     /// the caller's `options` read when used, rotating as `rotation` says
     /// from the start, its keys turning in `direction`. Called in setup.
     #[must_use]
     #[track_caller]
     pub fn new(
-        index: UseModel<P, usize>,
+        index: impl Held<usize>,
         options: impl Fn() -> CarouselOptions + 'static,
         rotation: Option<Rotation>,
         direction: impl Into<ReadDirection>,
     ) -> Self {
         let direction = direction.into();
         let me = Self {
-            index,
+            index: Bound::new(index),
             lap: Signal::labeled("carousel lap", 0),
             anchor: Signal::labeled("carousel anchor", 0.0),
             slides: Signal::new(Members::new()),
-            links: gui::Keyed::new(),
+            tabs: Signal::new(Members::new()),
+            tab_nodes: Signal::labeled("carousel tab nodes", Vec::new()),
             order: Signal::labeled("carousel slides", Vec::new()),
             heights: Signal::labeled("carousel slide heights", HashMap::new()),
             viewport: Signal::labeled("carousel viewport", 0.0),
@@ -699,7 +708,6 @@ impl<P: 'static> Carousel<P> {
             hovered: Signal::labeled("carousel hovered", false),
             held: Signal::labeled("carousel held", false),
             bounds: Signal::labeled("carousel bounds", None),
-            tabbed: Signal::labeled("carousel indicator groups", 0),
             roving: Roving::new(Keymap::new(Arrows::Both, Wrap::Around), direction),
             tick: Delay::new(),
             fling: Delay::new(),
@@ -726,6 +734,13 @@ impl<P: 'static> Carousel<P> {
                 prune_work: WorldCell::new("a carousel's prune work (tests)", 0),
             }),
         };
+        me.tabs.with_untracked(|tabs| {
+            tabs.on_laid_out(move |nodes| {
+                if me.tab_nodes.is_alive() && me.tab_nodes.with_untracked(|old| old.as_slice() != nodes) {
+                    me.tab_nodes.set(nodes.to_vec());
+                }
+            })
+        });
         let at = gui::untracked(|| me.index());
         me.state.with_untracked(|s| s.settled.set(at));
         // The slides in order, written once a pass when they changed: none
@@ -858,7 +873,7 @@ impl<P: 'static> Carousel<P> {
     }
 
     fn rtl(self) -> bool {
-        self.state.with_untracked(|s| s.direction.get()) == Direction::Rtl
+        self.state.with_untracked(|s| s.direction).tracked() == Direction::Rtl
     }
 
     /// How many slides there are, as last laid out (tracked).
@@ -1407,13 +1422,7 @@ impl<P: 'static> Carousel<P> {
         let Some(incoming) = rest.iter().position(|&s| s).or_else(|| shown.iter().position(|&s| s)) else {
             return;
         };
-        let into = if self.tabbed.get_untracked() > 0 {
-            let snap = self.snap_of_slide(incoming);
-            self.links.peek(&snap).map(|(_, content)| content)
-        } else {
-            None
-        }
-        .or_else(|| order.get(incoming).map(|k| k.meta.node));
+        let into = order.get(incoming).map(|k| k.meta.node);
         let root = self.state.with_untracked(|s| s.focus);
         if let Some(into) = into {
             gui::focus::hand_on(from, into, Some(root));
@@ -1437,9 +1446,8 @@ impl<P: 'static> Carousel<P> {
     /// `on_measured`.
     #[must_use]
     pub fn root(self, d: Div) -> Div {
-        let (name, focus, interaction) = self
-            .state
-            .with_untracked(|s| (s.names.carousel.clone(), s.focus, s.interaction));
+        let (focus, interaction) = self.state.with_untracked(|s| (s.focus, s.interaction));
+        let name = move || self.state.with(|s| s.names.carousel.clone());
         d.role(gui::Role::Region)
             .aria_role_description(name)
             .track_focus(focus)
@@ -1517,14 +1525,9 @@ impl<P: 'static> Carousel<P> {
     /// ([`Self::height`], bound to the node). Sets `on_measured`, `on_drag`
     /// and `on_wheel` (and `height` with [`CarouselOptions::auto_height`]).
     #[must_use]
-    pub fn content(self, d: Div) -> Div {
+    pub fn content(self, d: Div) -> gui::Element {
         let node = self.state.with_untracked(|s| s.content);
-        let live = if self.rotating() { Live::Off } else { Live::Polite };
-        let d = if self.options().auto_height {
-            d.height(move || self.height().map_or(Length::Auto, Length::Px))
-        } else {
-            d
-        };
+        let live = move || if self.rotating() { Live::Off } else { Live::Polite };
         d.node_ref(node)
             .aria_live(live)
             .on_measured(move |b| {
@@ -1538,6 +1541,13 @@ impl<P: 'static> Carousel<P> {
             })
             .on_drag(move |e| self.drag(e))
             .on_wheel(move |w| self.wheel(w.dx, w.dy))
+            .into_element()
+            .restyle(move |mut style| {
+                if let Some(height) = self.height() {
+                    style.height = Length::Px(height);
+                }
+                style
+            })
     }
 
     /// The track's place now at rest, px from its start among every lap,
@@ -1858,7 +1868,7 @@ impl<P: 'static> Carousel<P> {
         self.heights
             .with_untracked(HashMap::len)
             .max(order)
-            .max(self.links.len())
+            .max(self.tab_nodes.with_untracked(Vec::len))
     }
 
     /// Where slide `key` is among the slides, as last laid out (tracked).
@@ -1882,26 +1892,23 @@ impl<P: 'static> Carousel<P> {
 
     /// Where slide `key` is moved from its place in the row (tracked), a
     /// fraction of its own length: onto the first slide when they fade,
-    /// into its lap on a going-round track, else nowhere.
-    fn slide_shift(self, key: SlideKey) -> Calc {
+    /// or into its lap on a going-round track.
+    fn slide_shift(self, key: SlideKey, options: CarouselOptions) -> Calc {
         let Some(i) = self.slide_index(key) else {
             return Calc::px(0.0);
         };
-        let o = self.options();
         // Towards the end along the axis: the right, or the left right to left.
-        let dir = if o.orientation == Axis::Horizontal && self.rtl() {
+        let dir = if options.orientation == Axis::Horizontal && self.rtl() {
             -1.0
         } else {
             1.0
         };
-        if o.fade {
+        if options.fade {
             return Calc::fraction(-dir * float(i));
         }
-        if !self.looping() {
-            return Calc::px(0.0);
-        }
-        let lap = slide_lap(i, self.count(), o.per_view, self.anchor.get());
-        Calc::fraction(dir * real(lap) * float(self.count()))
+        let count = self.count();
+        let lap = slide_lap(i, count, options.per_view, self.anchor.get());
+        Calc::fraction(dir * real(lap) * float(count))
     }
 
     /// `d` as slide `key` (made by [`Self::slide_key`] in its setup): a
@@ -1914,70 +1921,67 @@ impl<P: 'static> Carousel<P> {
     /// nothing. Sets `interaction`, `on_measured` (and `translate`,
     /// `opacity` and `align_self` as the options ask).
     #[must_use]
-    pub fn slide(self, d: Div, key: SlideKey) -> Div {
-        let (name, label, meta) = self
-            .state
-            .with_untracked(|s| (s.names.slide.clone(), Rc::clone(&s.names.slide_label), Some(key.meta)));
-        let slides = self.slides.get_untracked();
-        let index = self.slide_index(key);
-        let count = self.count();
-        let o = self.options();
-        let d = match index {
-            Some(i) if self.tabbed.get() > 0 => {
-                let snap = self.snap_of_slide(i);
-                self.link(snap).content(d.role(gui::Role::TabPanel), true)
-            }
-            Some(i) => d
-                .role(gui::Role::Group)
-                .aria_role_description(name)
-                .aria_label(label(i.saturating_add(1), count)),
-            None => d.role(gui::Role::Group).aria_role_description(name),
-        };
-        let d = match meta {
-            Some(m) if self.tabbed.get() == 0 => d.node_ref(m.node).interaction(m.interaction),
-            Some(m) => d.interaction(m.interaction),
-            None => d,
-        };
-        // Out of view, it sleeps: still a slide to scroll to.
-        let d = if self.in_view(key) { d } else { d.dormant(true) };
-        let d = if o.fade || o.wrap {
-            let shift = move || self.slide_shift(key);
-            match o.orientation {
-                Axis::Horizontal => d.translate_x(shift),
-                Axis::Vertical => d.translate_y(shift),
-            }
-        } else {
-            d
-        };
-        let d = if o.fade {
-            d.opacity(move || if self.is_current(key) { 1.0 } else { 0.0 })
-        } else {
-            d
-        };
-        let d = if o.auto_height && o.orientation == Axis::Horizontal {
-            d.align_self(Align::Start)
-        } else {
-            d
-        };
-        d.member(&slides, key).on_measured(move |b| {
-            if self.heights.is_alive() && self.heights.with_untracked(|h| h.get(&key) != Some(&b.height)) {
-                self.heights.update(|h| {
-                    h.insert(key, b.height);
-                });
-            }
-        })
+    pub fn slide(self, d: Div, key: SlideKey) -> gui::Element {
+        let d = d
+            .role(gui::Role::Group)
+            .aria_role_description(move || self.state.with(|s| s.names.slide.clone()))
+            .aria_label(move || {
+                self.slide_index(key).map_or_else(String::new, |i| {
+                    let label = self.state.with(|s| s.names.slide_label.clone());
+                    label(i.saturating_add(1), self.count())
+                })
+            });
+        self.slide_node(d, key)
     }
 
-    /// The nodes of `snap`'s tab and panel, held while the calling render's
-    /// output may be on screen.
-    #[track_caller]
-    fn link(self, snap: usize) -> Linked {
-        let (trigger, content) = self.links.hold(&snap, || (NodeRef::new(), NodeRef::new()));
-        Linked {
-            trigger,
-            content,
-            points: Points::Controls,
-        }
+    /// A slide shown as a tab panel in a carousel with an indicator strip.
+    pub fn tab_panel(self, d: Div, key: SlideKey) -> gui::Element {
+        let d = d.role(gui::Role::TabPanel).labelled_by(move || {
+            let snap = self.slide_index(key).map(|i| self.snap_of_slide(i));
+            self.tab_nodes.with(|tabs| {
+                tabs.iter()
+                    .find(|(i, _)| Some(*i) == snap)
+                    .map(|(_, node)| *node)
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            })
+        });
+        self.slide_node(d, key)
+    }
+
+    fn slide_node(self, d: Div, key: SlideKey) -> gui::Element {
+        let slides = self.slides.get_untracked();
+        let d = d
+            .node_ref(key.meta.node)
+            .interaction(key.meta.interaction)
+            .dormant(move || !self.in_view(key));
+        d.member(&slides, key)
+            .on_measured(move |b| {
+                if self.heights.is_alive() && self.heights.with_untracked(|h| h.get(&key) != Some(&b.height)) {
+                    self.heights.update(|h| {
+                        h.insert(key, b.height);
+                    });
+                }
+            })
+            .into_element()
+            .restyle(move |mut style| {
+                let o = self.options();
+                if o.fade || self.looping() {
+                    let [x, y] = &mut style.transform.translate;
+                    let offset = match o.orientation {
+                        Axis::Horizontal => x,
+                        Axis::Vertical => y,
+                    };
+                    *offset = self.slide_shift(key, o);
+                }
+                if o.fade {
+                    style.opacity = if self.is_current(key) { 1.0 } else { 0.0 };
+                }
+                if o.auto_height && o.orientation == Axis::Horizontal {
+                    style.align_self = Some(Align::Start);
+                }
+                style
+            })
     }
 
     /// What Previous (or Next) is now (tracked): what its look dims by.
@@ -1994,39 +1998,32 @@ impl<P: 'static> Carousel<P> {
     /// controlling the content, it steps when it can. Sets `on_click`.
     #[must_use]
     pub fn step_button(self, d: Div, next: bool) -> Div {
-        let (name, content) = self.state.with_untracked(|s| {
-            let name = if next { &s.names.next } else { &s.names.previous };
-            (name.clone(), s.content)
-        });
-        self.step_availability(next)
-            .apply(d.role(gui::Role::Button).focusable().aria_label(name).controls(content))
+        let content = self.state.with_untracked(|s| s.content);
+        let name = move || {
+            self.state.with(|s| {
+                if next {
+                    s.names.next.clone()
+                } else {
+                    s.names.previous.clone()
+                }
+            })
+        };
+        d.role(gui::Role::Button)
+            .focusable()
+            .aria_label(name)
+            .controls(content)
+            .disabled(move || self.step_availability(next) == Availability::Disabled)
+            .unavailable(move || self.step_availability(next) == Availability::Unavailable)
             .on_click(move |_| {
                 self.step(next);
                 self.interacted();
             })
     }
 
-    /// A group of indicators mounts: from now on the slides are tab panels.
-    /// Called in the group's setup; its scope's end takes it back.
-    pub fn join_indicators(self) {
-        // Counted from its mount to its unmount (a setup, as a render,
-        // writes only what it made): an unmount undoes only a mount that
-        // counted.
-        gui::while_mounted(move || {
-            self.tabbed.update(|n| *n = n.saturating_add(1));
-            move || {
-                if self.tabbed.is_alive() {
-                    self.tabbed.update(|n| *n = n.saturating_sub(1));
-                }
-            }
-        });
-    }
-
-    /// `d` as the group of indicators (after [`Self::join_indicators`] in
-    /// its setup): a tab list named for choosing a slide.
+    /// `d` as the group of indicators (a tab list): a tab list named for choosing a slide.
     #[must_use]
     pub fn indicators(self, d: Div) -> Div {
-        let name = self.state.with_untracked(|s| s.names.indicators.clone());
+        let name = move || self.state.with(|s| s.names.indicators.clone());
         d.role(gui::Role::TabList).aria_label(name)
     }
 
@@ -2038,41 +2035,62 @@ impl<P: 'static> Carousel<P> {
     /// shows its snap. Sets `on_click` (and `on_key_down` in a group).
     #[must_use]
     pub fn indicator(self, d: Div, snap: usize, focus: FocusHandle) -> Div {
-        let current = self.index() == snap;
-        let d = if self.tabbed.get() > 0 {
-            let name = self.state.with_untracked(|s| (s.names.tab)(snap.saturating_add(1)));
-            let d = self
-                .link(snap)
-                .trigger(d.role(gui::Role::Tab).aria_selected(current), true);
-            let item = Item::new(snap, focus).active(current);
-            // Its own keys, not the group's plain roving (handlers add up).
-            self.roving
-                .member(d.aria_label(name), item)
-                .on_key_down(move |ev| match self.roving.key(focus, ev) {
-                    Nav::Moved(to) => {
-                        self.go(to);
-                        self.interacted();
-                        true
+        let content = self.state.with_untracked(|s| s.content);
+        let d = d
+            .role(gui::Role::Button)
+            .track_focus(focus)
+            .focusable()
+            .controls(content)
+            .aria_label(move || (self.state.with(|s| s.names.indicator.clone()))(snap.saturating_add(1)))
+            .unavailable(move || self.index() == snap);
+        self.go_button(d, snap)
+    }
+
+    /// A tab selecting a snap. Its relations follow the current order of the slides.
+    pub fn tab_indicator(self, d: Div, snap: usize, focus: FocusHandle) -> Div {
+        let node = NodeRef::new();
+        let tabs = self.tabs.get_untracked();
+        let d = d
+            .role(gui::Role::Tab)
+            .node_ref(node)
+            .member(&tabs, (snap, node))
+            .aria_label(move || (self.state.with(|s| s.names.tab.clone()))(snap.saturating_add(1)))
+            .aria_selected(move || self.index() == snap)
+            .controls(move || {
+                let o = self.options();
+                let single = o.fade || self.looping();
+                self.order.with(|order| {
+                    if single {
+                        return order.get(snap).map(|k| k.meta.node).into_iter().collect::<Vec<_>>();
                     }
-                    nav => nav.consumed(),
+                    // The slides assigned to each tab are contiguous in display order.
+                    let start = prefix_len(order.len(), |i| snap_of(i, order.len(), o.per_view) < snap);
+                    order
+                        .iter()
+                        .skip(start)
+                        .enumerate()
+                        .take_while(|(offset, _)| {
+                            snap_of(start.saturating_add(*offset), order.len(), o.per_view) == snap
+                        })
+                        .map(|(_, k)| k.meta.node)
+                        .collect()
                 })
-        } else {
-            let (name, content) = self
-                .state
-                .with_untracked(|s| ((s.names.indicator)(snap.saturating_add(1)), s.content));
-            let availability = if current {
-                Availability::Unavailable
-            } else {
-                Availability::Enabled
-            };
-            availability.apply(
-                d.role(gui::Role::Button)
-                    .track_focus(focus)
-                    .focusable()
-                    .aria_label(name)
-                    .controls(content),
-            )
-        };
+            });
+        let d = self
+            .roving
+            .member_bound(d, focus, move || Item::new(snap, focus).active(self.index() == snap))
+            .on_key_down(move |ev| match self.roving.key(focus, ev) {
+                Nav::Moved(to) => {
+                    self.go(to);
+                    self.interacted();
+                    true
+                }
+                nav => nav.consumed(),
+            });
+        self.go_button(d, snap)
+    }
+
+    fn go_button(self, d: Div, snap: usize) -> Div {
         d.on_click(move |_| {
             self.go(snap);
             self.interacted();
@@ -2081,26 +2099,31 @@ impl<P: 'static> Carousel<P> {
 
     /// `d`, the look's button, as the rotation button: named for what it
     /// does now, controlling the content; it stops a playing rotation and
-    /// plays a stopped one. `None` without a rotation. Sets `on_click`.
+    /// plays a stopped one. It is absent without a rotation. Sets `on_click`.
     #[must_use]
-    pub fn rotation_button(self, d: Div) -> Option<Div> {
-        self.rotation.get()?;
-        let playing = self.playing();
-        let (name, content) = self.state.with_untracked(|s| {
-            let name = if playing {
-                &s.names.stop_rotation
-            } else {
-                &s.names.start_rotation
-            };
-            (name.clone(), s.content)
-        });
-        Some(
-            d.role(gui::Role::Button)
-                .focusable()
-                .aria_label(name)
-                .controls(content)
-                .on_click(move |_| self.playing.set(!self.playing.get_untracked())),
+    pub fn rotation_button(self, d: Div) -> gui::Element {
+        gui::component::show(
+            move || self.rotation.get().is_some(),
+            move || {
+                let content = self.state.with_untracked(|s| s.content);
+                let name = move || {
+                    self.state.with(|s| {
+                        if self.playing() {
+                            s.names.stop_rotation.clone()
+                        } else {
+                            s.names.start_rotation.clone()
+                        }
+                    })
+                };
+                d.clone()
+                    .role(gui::Role::Button)
+                    .focusable()
+                    .aria_label(name)
+                    .controls(content)
+                    .on_click(move |_| self.playing.set(!self.playing.get_untracked()))
+            },
         )
+        .into_element()
     }
 }
 

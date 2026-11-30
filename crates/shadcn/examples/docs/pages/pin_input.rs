@@ -1,12 +1,10 @@
 use gui::prelude::*;
 use gui::{Modifiers, NamedKey, ScenarioError, Signal, div, text};
-use shadcn::{
-    Part, PinInputProps, PinKind, input_otp_group, label, pin_input, pin_input_separator, pin_input_slot, theme,
-};
+use shadcn::{PinInputRoot, PinKind, input_otp_group, label, pin_input, pin_input_separator, pin_input_slot, theme};
 
 use crate::{Render, Shot, demo, page};
 
-fn group(range: std::ops::Range<usize>) -> gui::Div {
+fn group(range: std::ops::Range<usize>) -> shadcn::CodeGroup<primitives::pin_input::PinInput> {
     input_otp_group(range.map(pin_input_slot))
 }
 
@@ -14,7 +12,7 @@ pub fn render() -> Render {
     let simple = Signal::labeled("pin", Vec::<Option<String>>::new());
     Box::new(move || {
         let t = theme();
-        let labelled = |name: &str, body: Part<PinInputProps>| {
+        let labelled = |name: &str, body: PinInputRoot| {
             div()
                 .display(Display::Grid)
                 .gap(8.0)

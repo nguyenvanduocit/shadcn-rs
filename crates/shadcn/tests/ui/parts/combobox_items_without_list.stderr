@@ -1,0 +1,23 @@
+error[E0277]: the trait bound `ComboboxItems: IntoElement` is not satisfied
+ --> tests/ui/parts/combobox_items_without_list.rs:6:30
+  |
+6 |     let _ = gui::div().child(items);
+  |                        ----- ^^^^^ the trait `IntoElement` is not implemented for `ComboboxItems`
+  |                        |
+  |                        required by a bound introduced by this call
+  |
+  = help: the following other types implement trait `IntoElement`:
+            &str
+            AvatarRoot
+            CalendarRoot<DateRange, RangeCalendarSettings>
+            CalendarRoot<std::option::Option<CalendarDate>, SingleCalendar>
+            Checkbox
+            ComboboxRoot<M>
+            CommandList
+            ComponentElement
+          and $N others
+note: required by a bound in `gui::element::Node::<Vec<gui::Element>>::child`
+ --> $WORKSPACE/crates/gui/src/element.rs
+  |
+  |     pub fn child(mut self, child: impl IntoElement) -> Self {
+  |                                        ^^^^^^^^^^^ required by this bound in `Node::<Vec<Element>>::child`

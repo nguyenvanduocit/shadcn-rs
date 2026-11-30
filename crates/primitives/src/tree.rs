@@ -66,7 +66,7 @@ use std::rc::Rc;
 
 use gui::events::{KeyEvent, NamedKey};
 use gui::focus::FocusId;
-use gui::list::{ListState, virtual_list_in};
+use gui::list::{ListState, virtual_each};
 use gui::{Computed, Direction, Div, Element, FocusHandle, IntoElement, Signal, Toggled};
 
 use crate::availability::Availability;
@@ -193,6 +193,36 @@ impl<N, K: Clone + Eq + Hash> Options<K> for Rows<N, K> {
 /// Rows compared by pointer (a computed's cutoff: a million rows are never
 /// compared).
 struct Shared<R>(Rc<R>);
+
+/// A mounted tree row. Bindings resolve its current data by key, including
+/// when its parent or position changes while it stays in the window.
+pub struct TreeRow<N: 'static, K: 'static> {
+    rows: Computed<Shared<Rows<N, K>>>,
+    key: Signal<K>,
+}
+
+impl<N, K> Copy for TreeRow<N, K> {}
+
+impl<N, K> Clone for TreeRow<N, K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<N, K: Eq + Hash + Clone> TreeRow<N, K> {
+    /// Read the live row and its position. A removed row has no value.
+    pub fn with<T>(self, read: impl FnOnce(&Row<N, K>, usize) -> T) -> Option<T> {
+        if !self.key.is_alive() || !self.rows.is_alive() {
+            return None;
+        }
+        self.key.with_untracked(|key| {
+            self.rows.with(|rows| {
+                let index = rows.0.index_of(key)?;
+                Some(read(rows.0.get(index)?, index))
+            })
+        })
+    }
+}
 
 impl<R> PartialEq for Shared<R> {
     fn eq(&self, other: &Self) -> bool {
@@ -599,72 +629,85 @@ impl<N: Clone + 'static, K: Clone + PartialEq + Eq + Hash + 'static, M: Choice<K
     /// setup, [`Tree::attach_list`]), `build` making each row's look (given
     /// to [`Tree::row`]): only the rows in view are built, the highlighted
     /// one kept built while scrolled away, and the keys reach rows never
-    /// built. Called in the part's render; `rows` is what it read
-    /// ([`Tree::rows`]).
+    /// built. Call in setup. `key` gives each record a stable list identity.
     #[must_use]
     pub fn virtual_list(
         self,
         state: &ListState,
-        rows: &Rc<Rows<N, K>>,
-        build: impl Fn(&Row<N, K>, usize) -> Div,
+        key: impl Fn(&K) -> gui::ElementKey + 'static,
+        build: impl Fn(TreeRow<N, K>) -> Div + 'static,
     ) -> Div {
-        let n = u64::try_from(rows.len()).unwrap_or(u64::MAX);
-        let key = |i: u64| {
-            rows.get(usize::try_from(i).unwrap_or(usize::MAX))
-                .map_or(0, |r| self.focus_of(&r.key).id().key())
-        };
-        let row = |i: u64| -> Element {
-            let i = usize::try_from(i).unwrap_or(usize::MAX);
-            match rows.get(i) {
-                Some(r) => self.row(build(r, i), rows, i).into_element(),
-                None => Element::Empty,
-            }
-        };
-        let list = virtual_list_in(state, n, key, row, |v| v);
+        let list = virtual_each(
+            state,
+            move || u64::try_from(self.rows().len()).unwrap_or(u64::MAX),
+            move |i| {
+                self.rows()
+                    .get(usize::try_from(i).unwrap_or(usize::MAX))
+                    .map_or(0, |r| key(&r.key))
+            },
+            move |item| {
+                let rows = self.rows_untracked();
+                let Some(record) = rows.get(usize::try_from(item.index_untracked()).unwrap_or(usize::MAX)) else {
+                    return Element::Empty;
+                };
+                self.row_by_key(record.key.clone(), &build).into_element()
+            },
+        );
         self.root(list)
     }
 
-    /// `d` as the row at `index` of `rows`: a tree item to assistive
-    /// technology (selected, open while it has children, its level and its
-    /// place among its siblings), focusable, the tree's one Tab stop when it
-    /// is the focused or last focused row (else the first); it takes the
-    /// tree's keys, and a click chooses it and opens or closes it. `rows` is
-    /// what the look's render read ([`Tree::rows`]).
+    /// A retained row whose label, position, selection and availability follow its key.
+    pub fn row_by_key(self, key: K, build: impl FnOnce(TreeRow<N, K>) -> Div) -> Div {
+        let row = TreeRow {
+            rows: self.rows,
+            key: Signal::new(key.clone()),
+        };
+        let focus = self.focus_of(&key);
+        let member = key.clone();
+        let laid = self.state.with_untracked(|s| s.laid.clone());
+        let d = laid.item_bound(build(row), focus, move || {
+            crate::collection::Item::new(member.clone(), focus)
+                .availability(row.with(|r, _| r.availability).unwrap_or(Availability::Disabled))
+        });
+        let mine = key.clone();
+        let d = d
+            .role(gui::Role::TreeItem)
+            .aria_selected(move || self.value.get().holds(&mine))
+            .aria_level(move || row.with(|r, _| r.level).unwrap_or(1))
+            .aria_pos_in_set(
+                move || row.with(|r, _| r.position.0).unwrap_or(1),
+                move || row.with(|r, _| r.position.1).unwrap_or(1),
+            )
+            .tab_stop(move || {
+                row.with(|r, index| {
+                    let rows = self.rows_untracked();
+                    self.stop
+                        .get_untracked()
+                        .filter(|k| rows.index_of(k).is_some())
+                        .map_or_else(
+                            || {
+                                crate::keymap::step(&*rows, None, crate::keymap::Intent::First, Wrap::Stop)
+                                    == Some(index)
+                            },
+                            |k| k == r.key,
+                        )
+                })
+                .unwrap_or(false)
+            });
+        let d = d.aria_expanded(move || row.with(|r, _| r.has_children.then_some(r.open)).flatten());
+        self.row_events(d, key, focus)
+    }
+
+    /// Bind a row to the record at this position when the description is built.
     #[must_use]
     pub fn row(self, d: Div, rows: &Rows<N, K>, index: usize) -> Div {
-        let Some(row) = rows.get(index) else { return d };
-        let focus = self.focus_of(&row.key);
-        let laid = self.state.with_untracked(|s| s.laid.clone());
-        let d = laid.item(d, crate::collection::Item::new(row.key.clone(), focus));
-        let chosen = self.value.get().holds(&row.key);
-        let first = crate::keymap::step(rows, None, crate::keymap::Intent::First, Wrap::Stop)
-            .and_then(|i| rows.get(i))
-            .map(|r| r.key.clone());
-        // The stop is read when Tab looks: moving focus renders no row. A
-        // stop whose node left the data gives way to the first row.
-        let (tree, mine) = (self, row.key.clone());
-        let is_stop = move || {
-            tree.stop.is_alive()
-                && tree
-                    .stop
-                    .get_untracked()
-                    .filter(|k| tree.rows_untracked().index_of(k).is_some())
-                    .map_or(first.as_ref() == Some(&mine), |k| k == mine)
-        };
-        let d = row
-            .availability
-            .apply(d)
-            .role(gui::Role::TreeItem)
-            .aria_selected(chosen)
-            .aria_level(row.level)
-            .aria_pos_in_set(row.position.0, row.position.1)
-            .track_focus(focus)
-            .tab_stop(is_stop);
-        let d = if row.has_children { d.aria_expanded(row.open) } else { d };
-        if !row.availability.focusable() {
-            return d;
+        match rows.get(index) {
+            Some(record) => self.row_by_key(record.key.clone(), |_| d),
+            None => d,
         }
-        let key = row.key.clone();
+    }
+
+    fn row_events(self, d: Div, key: K, focus: FocusHandle) -> Div {
         let id: FocusId = focus.id();
         let me = self;
         let watch_key = key.clone();

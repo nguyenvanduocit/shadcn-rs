@@ -403,12 +403,12 @@ impl<T: Clone + PartialEq + 'static> TagsInput<T> {
     }
 
     fn tag_availability(self, index: usize) -> Availability {
-        let root = self.availability.get_untracked();
+        let root = self.availability.get();
         if root != Availability::Enabled {
             return root;
         }
         self.state
-            .with_untracked(|s| s.tag_availability.clone())
+            .with(|s| s.tag_availability.clone())
             .map_or(Availability::Enabled, |f| f(index))
     }
 
@@ -639,13 +639,13 @@ impl<T: Clone + PartialEq + 'static> TagsInput<T> {
     /// is applied.
     #[must_use]
     pub fn root(self, d: Div) -> Div {
-        let field = self.field;
-        let availability = self.availability.get();
-        let d = availability.apply(d);
-        if !availability.actionable() {
-            return d;
-        }
-        d.on_click(move |_| field.focus.focus())
+        d.disabled(move || self.availability() == Availability::Disabled)
+            .unavailable(move || self.availability() == Availability::Unavailable)
+            .on_click(move |_| {
+                if self.availability.get_untracked().actionable() {
+                    self.field.focus.focus();
+                }
+            })
     }
 
     /// `d` as the list the field controls (its suggestions): focus moving
@@ -667,31 +667,46 @@ impl<T: Clone + PartialEq + 'static> TagsInput<T> {
     /// [`TagsInput::selected`]), its availability applied.
     #[must_use]
     pub fn item(self, d: Div, index: usize) -> Div {
-        let d = self.tag_availability(index).apply(d);
-        if self.selected.get() == Some(index) {
-            d.aria_current(gui::AriaCurrent::True)
-        } else {
-            d
-        }
+        self.item_at(d, move || index)
+    }
+
+    /// The current row index follows reordering while the tag keeps its node.
+    pub fn item_at(self, d: Div, index: impl Fn() -> usize + Clone + 'static) -> Div {
+        let disabled = index.clone();
+        let unavailable = index.clone();
+        d.disabled(move || self.tag_availability(disabled()) == Availability::Disabled)
+            .unavailable(move || self.tag_availability(unavailable()) == Availability::Unavailable)
+            .aria_current(move || (self.selected() == Some(index())).then_some(gui::AriaCurrent::True))
     }
 
     /// `d` as the delete button of the tag at `index`: out of the Tab order,
     /// named for its action, a click removes the tag.
     #[must_use]
     pub fn delete(self, d: Div, index: usize) -> Div {
-        let (names, shown) = self.state.with_untracked(|s| (s.names, Rc::clone(&s.shown)));
-        let tag = self
-            .tags
-            .get_untracked()
-            .get(index)
-            .map(|t| shown(t))
-            .unwrap_or_default();
-        self.tag_availability(index)
-            .apply(d)
+        self.delete_at(
+            d,
+            move || index,
+            move || {
+                let shown = self.state.with(|s| Rc::clone(&s.shown));
+                self.tags.get().get(index).map(|v| shown(v)).unwrap_or_default()
+            },
+        )
+    }
+
+    pub fn delete_at(
+        self,
+        d: Div,
+        index: impl Fn() -> usize + Clone + 'static,
+        text: impl Fn() -> String + 'static,
+    ) -> Div {
+        let disabled = index.clone();
+        let unavailable = index.clone();
+        d.disabled(move || self.tag_availability(disabled()) == Availability::Disabled)
+            .unavailable(move || self.tag_availability(unavailable()) == Availability::Unavailable)
             .tab_stop(false)
             .role(gui::Role::Button)
-            .aria_label((names.remove)(&tag))
-            .on_click(move |_| self.remove(index))
+            .aria_label(move || self.state.with(|s| (s.names.remove)(&text())))
+            .on_click(move |_| self.remove(index()))
     }
 
     /// The focus the field takes.

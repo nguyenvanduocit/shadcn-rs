@@ -12,15 +12,11 @@ use gui::prelude::*;
 use gui::{Element, Scenario, div};
 use primitives::context::{MissingRoot, take_missing_roots};
 use shadcn::{
-    MessageScrollerDirection, QuestionnaireItem, SidebarMenuButtonSize, carousel_content, carousel_item, carousel_next,
-    carousel_previous, collapsible_content, collapsible_trigger, collapsible_trigger_as, combobox_input,
-    combobox_item_indicator, combobox_items, combobox_list, combobox_trigger, command_input, command_list,
-    message_scroller_button, message_scroller_viewport, questionnaire, questionnaire_choice, questionnaire_error,
-    questionnaire_error_with, questionnaire_input, questionnaire_item, questionnaire_next, questionnaire_previous,
-    questionnaire_progress, questionnaire_reset, questionnaire_skip, questionnaire_submit, resizable_handle,
-    resizable_panel, sidebar, sidebar_content, sidebar_group_action, sidebar_group_label, sidebar_inset,
-    sidebar_menu_action, sidebar_menu_badge, sidebar_menu_sub, sidebar_rail, sidebar_trigger, tags_input_input,
-    tags_input_item, tags_input_item_delete, toggle_group_item, trace_collapsible_content, trace_collapsible_trigger,
+    MessageScrollerDirection, QuestionnaireItem, command_input, command_list, message_scroller_button,
+    message_scroller_viewport, questionnaire, questionnaire_choice, questionnaire_error, questionnaire_error_with,
+    questionnaire_input, questionnaire_item, questionnaire_next, questionnaire_previous, questionnaire_progress,
+    questionnaire_reset, questionnaire_skip, questionnaire_submit, trace_collapsible_content,
+    trace_collapsible_trigger,
 };
 
 /// What `make` reported when mounted: drained before, so only this mount's.
@@ -52,21 +48,8 @@ macro_rules! needs_root {
 }
 
 needs_root! {
-    a_carousel_content_outside_a_carousel_reports_it: [("carousel_content", "carousel")] => carousel_content();
-    a_carousel_item_outside_a_carousel_reports_it: [("carousel_item", "carousel")] => carousel_item();
-    a_carousel_previous_outside_a_carousel_reports_it: [("carousel_previous", "carousel")] => carousel_previous();
-    a_carousel_next_outside_a_carousel_reports_it: [("carousel_next", "carousel")] => carousel_next();
 
-    a_combobox_trigger_outside_a_combobox_reports_it: [("combobox_trigger", "combobox")] => combobox_trigger(div());
-    a_combobox_list_outside_a_combobox_reports_it: [("combobox_list", "combobox")] => combobox_list();
-    a_combobox_item_indicator_outside_a_combobox_reports_it: [("combobox_item_indicator", "combobox")] => combobox_item_indicator("a");
 
-    a_combobox_input_outside_a_combobox_reports_it: [("combobox_input", "combobox")] => combobox_input("");
-    a_combobox_items_outside_a_combobox_reports_it: [("combobox_items", "combobox")] => combobox_items(Vec::<shadcn::CommandSection>::new(), |_, d| d);
-
-    a_collapsible_trigger_outside_a_collapsible_reports_it: [("collapsible_trigger", "collapsible")] => collapsible_trigger();
-    a_collapsible_trigger_as_outside_a_collapsible_reports_it: [("collapsible_trigger_as", "collapsible")] => collapsible_trigger_as(div());
-    a_collapsible_content_outside_a_collapsible_reports_it: [("collapsible_content", "collapsible")] => collapsible_content();
 
     a_questionnaire_error_with_alone_reports_its_own_name: [("questionnaire_error_with", "questionnaire"), ("questionnaire_error_with", "questionnaire_item")] => questionnaire_error_with("x");
 
@@ -91,25 +74,8 @@ needs_root! {
     a_questionnaire_submit_outside_a_questionnaire_reports_it: [("questionnaire_submit", "questionnaire")] => questionnaire_submit("a");
     a_questionnaire_reset_outside_a_questionnaire_reports_it: [("questionnaire_reset", "questionnaire")] => questionnaire_reset(div());
 
-    a_resizable_panel_outside_a_group_reports_it: [("resizable_panel", "resizable_panel_group")] => resizable_panel(0);
-    a_resizable_handle_outside_a_group_reports_it: [("resizable_handle", "resizable_panel_group")] => resizable_handle(0, false);
 
-    a_sidebar_outside_a_provider_reports_it: [("sidebar", "sidebar_provider")] => sidebar();
-    a_sidebar_trigger_outside_a_provider_reports_it: [("sidebar_trigger", "sidebar_provider")] => sidebar_trigger();
-    a_sidebar_rail_outside_a_provider_reports_it: [("sidebar_rail", "sidebar_provider")] => sidebar_rail();
-    a_sidebar_inset_outside_a_provider_reports_it: [("sidebar_inset", "sidebar_provider")] => sidebar_inset();
-    a_sidebar_content_outside_a_provider_reports_it: [("sidebar_content", "sidebar_provider")] => sidebar_content();
-    a_sidebar_group_label_outside_a_provider_reports_it: [("sidebar_group_label", "sidebar_provider")] => sidebar_group_label();
-    a_sidebar_group_action_outside_a_provider_reports_it: [("sidebar_group_action", "sidebar_provider")] => sidebar_group_action();
-    a_sidebar_menu_sub_outside_a_provider_reports_it: [("sidebar_menu_sub", "sidebar_provider")] => sidebar_menu_sub();
-    a_sidebar_menu_action_outside_a_provider_reports_it: [("sidebar_menu_action", "sidebar_provider")] => sidebar_menu_action(SidebarMenuButtonSize::Default, false);
-    a_sidebar_menu_badge_outside_a_provider_reports_it: [("sidebar_menu_badge", "sidebar_provider")] => sidebar_menu_badge(SidebarMenuButtonSize::Default);
 
-    a_tags_input_item_outside_a_tags_input_reports_it: [("tags_input_item", "tags_input")] => tags_input_item("a");
-    a_tags_input_item_delete_outside_a_tags_input_reports_it: [("tags_input_item_delete", "tags_input")] => tags_input_item_delete("a");
-    a_tags_input_input_outside_a_tags_input_reports_it: [("tags_input_input", "tags_input")] => tags_input_input();
-
-    a_toggle_group_item_outside_a_group_reports_it: [("toggle_group_item", "toggle_group")] => toggle_group_item("a");
 
 }
 
@@ -138,21 +104,21 @@ fn questionnaire_parts_in_a_questionnaire_without_an_item_report_the_item() {
 fn different_orphans_and_different_places_are_each_reported() {
     let got = reports(|| {
         div()
-            .child(carousel_next())
-            .child(carousel_previous())
-            .child(carousel_next())
+            .child(command_input(""))
+            .child(command_list(Vec::<shadcn::CommandSection>::new(), |_, d| d))
+            .child(command_input(""))
             .into_element()
     });
     assert_eq!(
         pairs(&got),
         vec![
-            ("carousel_next", "carousel"),
-            ("carousel_previous", "carousel"),
-            ("carousel_next", "carousel"),
+            ("command_input", "command"),
+            ("command_list", "command"),
+            ("command_input", "command"),
         ]
     );
     assert_ne!(got[0].at, got[2].at, "one part, two places in the caller's code");
-    let again = reports(|| carousel_content().into_element());
+    let again = reports(|| command_input("").into_element());
     assert_eq!(again.len(), 1, "a later mount reports only what it did");
 }
 
@@ -164,9 +130,9 @@ fn an_orphan_is_reported_once_however_often_it_is_set_up() {
         let mut parts = div();
         for _ in 0..3 {
             // One place in the source, three instances.
-            parts = parts.child(carousel_item());
+            parts = parts.child(command_input(""));
         }
         parts.into_element()
     });
-    assert_eq!(pairs(&got), vec![("carousel_item", "carousel")]);
+    assert_eq!(pairs(&got), vec![("command_input", "command")]);
 }

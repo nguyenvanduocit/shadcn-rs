@@ -7,7 +7,7 @@ use shadcn::{
 
 use crate::{Render, Shot, demo, page};
 
-fn slots(range: std::ops::Range<usize>) -> gui::Div {
+fn slots(range: std::ops::Range<usize>) -> shadcn::CodeGroup<primitives::input_otp::Otp> {
     input_otp_group(range.map(input_otp_slot))
 }
 
@@ -17,8 +17,10 @@ pub fn render() -> Render {
     let submitted = Signal::labeled("submitted", false);
     Box::new(move || {
         let entered = controlled.get();
-        let form_error = (submitted.get() && form.with(|v| v.chars().count() < 6))
-            .then_some("Your one-time password must be 6 characters.");
+        let form_error = move || {
+            (submitted.get() && form.with(|v| v.chars().count() < 6))
+                .then_some("Your one-time password must be 6 characters.")
+        };
         let submit = submitted;
         page(
             "Input OTP",
@@ -73,15 +75,17 @@ pub fn render() -> Render {
                         .gap(24.0)
                         .child(
                             field_group().child(
-                                field(FieldOrientation::Vertical, form_error.is_some())
+                                field(FieldOrientation::Vertical, move || form_error().is_some())
                                     .child(field_label("One-Time Password"))
                                     .child(input_otp().model(form).child(input_otp_group(
-                                        (0..6).map(|i| input_otp_slot(i).invalid(form_error.is_some())),
+                                        (0..6).map(|i| input_otp_slot(i).invalid(move || form_error().is_some())),
                                     )))
                                     .child(field_description(
                                         "Please enter the one-time password sent to your phone.",
                                     ))
-                                    .child(field_error(form_error)),
+                                    .child(field_error(move || {
+                                        form_error().into_iter().map(str::to_owned).collect::<Vec<_>>()
+                                    })),
                             ),
                         )
                         .child(

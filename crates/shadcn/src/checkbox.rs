@@ -8,14 +8,16 @@
 
 use std::rc::Rc;
 
-use gui::Color;
+use crate::form::Prop;
+use gui::component::once;
 use gui::prelude::*;
-use gui::{Bind, Div, Element, Icon, Model, Slot, component, div, icon, use_model};
+use gui::value::IntoValue;
+use gui::{Bind, Div, Element, Icon, Model, Slot, icon};
 pub use primitives::checkbox::CheckedState;
 use primitives::{Availability, checkbox};
 
 use crate::focus::StateLook;
-use crate::theme::theme;
+use crate::theme::{ColorRole, use_theme};
 
 /// Classes a caller adds after a control's own (Vue's `class` prop), run in
 /// the control's render: what it reads there renders the control again.
@@ -28,20 +30,22 @@ pub type Class = Slot<Rc<dyn Fn(Div) -> Div>>;
 pub fn checkbox() -> Checkbox {
     Checkbox {
         checked: Bind::default(),
-        indeterminate: false,
-        disabled: false,
-        required: false,
+        shown: None,
+        indeterminate: Prop::fixed(false),
+        disabled: Prop::fixed(false),
+        required: Prop::fixed(false),
         class: None,
     }
 }
 
 /// A [`checkbox`] being built.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub struct Checkbox {
     checked: Bind<bool>,
-    indeterminate: bool,
-    disabled: bool,
-    required: bool,
+    shown: Option<Prop<CheckedState>>,
+    indeterminate: Prop<bool>,
+    disabled: Prop<bool>,
+    required: Prop<bool>,
     class: Option<Class>,
 }
 
@@ -49,6 +53,7 @@ impl Checkbox {
     /// Bound both ways to `model` (`v-model`).
     #[must_use]
     pub fn model(mut self, model: impl Into<Model<bool>>) -> Self {
+        self.shown = None;
         self.checked = self.checked.with_model(model);
         self
     }
@@ -56,24 +61,23 @@ impl Checkbox {
     /// Showing `checked`, which the caller keeps (`:model-value`): a click
     /// only calls [`Checkbox::on_change`].
     #[must_use]
-    pub fn checked(mut self, checked: impl Into<CheckedState>) -> Self {
-        let state = checked.into();
-        self.indeterminate = state == CheckedState::Indeterminate;
-        self.checked = self.checked.with_value(state == CheckedState::Checked);
+    pub fn checked<M>(mut self, checked: impl IntoValue<CheckedState, M>) -> Self {
+        self.shown = Some(Prop(checked.into_value()));
         self
     }
 
     /// Kept by the checkbox, starting at `checked` (`default-value`).
     #[must_use]
     pub fn default_checked(mut self, checked: bool) -> Self {
+        self.shown = None;
         self.checked = self.checked.with_default(checked);
         self
     }
 
     /// Showing the indeterminate mark while unchecked.
     #[must_use]
-    pub fn indeterminate(mut self, indeterminate: bool) -> Self {
-        self.indeterminate = indeterminate;
+    pub fn indeterminate<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.indeterminate = Prop(value.into_value());
         self
     }
 
@@ -85,8 +89,8 @@ impl Checkbox {
     }
 
     #[must_use]
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+    pub fn disabled<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.disabled = Prop(value.into_value());
         self
     }
 
@@ -94,54 +98,47 @@ impl Checkbox {
     /// the check itself is the form field's rule
     /// (`primitives::checkbox::required`).
     #[must_use]
-    pub fn required(mut self, required: bool) -> Self {
-        self.required = required;
+    pub fn required<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.required = Prop(value.into_value());
         self
     }
 
     /// Classes after the checkbox's own, its state's included.
     #[must_use]
     pub fn class(mut self, f: impl Fn(Div) -> Div + 'static) -> Self {
-        self.class = Some(Slot(Rc::new(f)));
+        self.class = Some(match self.class {
+            Some(previous) => Slot(Rc::new(move |node| f(previous(node)))),
+            None => Slot(Rc::new(f)),
+        });
         self
-    }
-}
-
-impl Checkbox {
-    fn render(&self, on: bool, set: impl Fn(bool) + 'static) -> Element {
-        let state = match (on, self.indeterminate) {
-            (true, _) => CheckedState::Checked,
-            (false, true) => CheckedState::Indeterminate,
-            (false, false) => CheckedState::Unchecked,
-        };
-        let d = checkbox::root(
-            look(state),
-            state,
-            Availability::from_disabled(self.disabled),
-            self.required,
-            move |next| set(next.is_checked()),
-        );
-        match &self.class {
-            Some(f) => f(d),
-            None => d,
-        }
-        .into_element()
     }
 }
 
 impl IntoElement for Checkbox {
     fn into_element(self) -> Element {
-        // A value the caller keeps: nothing to hold, so no instance.
-        if let Some(&on) = self.checked.as_value() {
-            let bind = self.checked.clone();
-            return self.render(on, move |v| bind.emit(v));
-        }
-        component(self, |cx| {
-            let props = cx.props();
-            let checked = use_model(props, |p: &Checkbox| &p.checked);
-            move || {
-                let on = checked.get();
-                props.with(|p| p.render(on, move |v| checked.set(v)))
+        once::component(move || {
+            let (shown, change) =
+                crate::form::control_model(self.checked, self.shown, |v| CheckedState::from(v.unwrap_or_default()));
+            let state = gui::Computed::new(move || {
+                let state = shown.get();
+                if state == CheckedState::Unchecked && self.indeterminate.get() {
+                    CheckedState::Indeterminate
+                } else {
+                    state
+                }
+            });
+            let d = checkbox::root_live(
+                look(state),
+                move || state.get(),
+                move || Availability::from_disabled(self.disabled.get()),
+                self.required,
+                move |v| {
+                    change.call(v.is_checked());
+                },
+            );
+            match self.class {
+                Some(class) => class(d),
+                None => d,
             }
         })
         .named("checkbox")
@@ -149,42 +146,48 @@ impl IntoElement for Checkbox {
     }
 }
 
-/// The box for `state`.
-fn look(state: CheckedState) -> Div {
-    let t = theme();
+fn look(state: gui::Computed<CheckedState>) -> Div {
+    let t = use_theme();
     let i = Interaction::new();
-    let base = div()
-        .named("checkbox")
-        .interaction(i)
-        .transition(Properties::SHADOW)
-        .display(Display::Flex)
-        .align_items(Align::Center)
-        .justify_content(Justify::Center)
-        .size(16.0)
-        .flex_shrink(0.0)
-        .radius(4.0)
-        .border(1.0)
-        .border_color(t.input)
-        .shadow(Shadow {
-            x: 0.0,
-            y: 1.0,
-            blur: 2.0,
-            spread: 0.0,
-            color: Color::BLACK.opacity(0.05),
+    gui::row(|lay| {
+        lay.show(
+            move || state.get().shows_indicator(),
+            |lay| {
+                lay.hug(icon(Icon::Check).named("checkbox-indicator").size(14.0).pass_through());
+            },
+        );
+    })
+    .named("checkbox")
+    .interaction(i)
+    .transition(Properties::SHADOW)
+    .align_items(Align::Center)
+    .justify_content(Justify::Center)
+    .size(16.0)
+    .flex_shrink(0.0)
+    .radius(4.0)
+    .border(1.0)
+    .background(move || state.get().is_checked().then(|| t.color(ColorRole::Primary)))
+    .text_color(move || state.get().is_checked().then(|| t.color(ColorRole::PrimaryForeground)))
+    .border_color(move || {
+        t.color(if state.get().is_checked() {
+            ColorRole::Primary
+        } else if i.focus_visible() {
+            ColorRole::Ring
+        } else {
+            ColorRole::Input
         })
-        .dim_disabled(i, 0.5)
-        .cursor_disabled(i);
-    let indicator = || icon(Icon::Check).named("checkbox-indicator").size(14.0);
-    match state {
-        // `data-[state=checked]:border-primary` outranks `focus-visible:border-ring`.
-        CheckedState::Checked => base
-            .background(t.primary)
-            .text_color(t.primary_foreground)
-            .border_color(t.primary)
-            .ring(move || i.focus_visible().then(|| Ring::new(3.0, t.ring.opacity(0.5))))
-            .child(indicator()),
-        // The indicator shows, but the `checked` fill and colour do not.
-        CheckedState::Indeterminate => base.focus_ring_on(i, &t).child(indicator()),
-        CheckedState::Unchecked => base.focus_ring_on(i, &t),
-    }
+    })
+    .ring(move || {
+        i.focus_visible()
+            .then(|| Ring::new(3.0, t.color(ColorRole::Ring).opacity(0.5)))
+    })
+    .shadow(Shadow {
+        x: 0.0,
+        y: 1.0,
+        blur: 2.0,
+        spread: 0.0,
+        color: gui::Color::BLACK.opacity(0.05),
+    })
+    .dim_disabled(i, 0.5)
+    .cursor_disabled(i)
 }

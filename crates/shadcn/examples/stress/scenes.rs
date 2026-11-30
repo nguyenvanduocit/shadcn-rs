@@ -637,6 +637,41 @@ fn big_table() -> Render {
             order,
         );
     });
+    let body = gui::component::once::component(move || {
+        table_body_virtual(
+            &list,
+            move || u64::try_from(view.with(View::len)).unwrap_or(0),
+            move |p| {
+                u64::from(
+                    view.with(|v| v.row(usize::try_from(p).unwrap_or(usize::MAX)))
+                        .unwrap_or(0),
+                )
+            },
+            move |item| {
+                let row = item.key();
+                let (id, email, amount, status) = payment(usize::try_from(row).unwrap_or(0));
+                let selected = move || selection.with(|s| s.contains(row));
+                let on = Signal::new(selected());
+                gui::watch(selected, move |new, _| on.set(*new));
+                table_row_on(
+                    &columns,
+                    on,
+                    [
+                        table_cell(checkbox().model(on).on_change(move |_| {
+                            selection.update(|s| s.toggle(row));
+                        })),
+                        table_cell(id).font_family(FontFamily::GEIST_MONO),
+                        table_cell(email),
+                        table_cell(format!("${amount}.00")),
+                        table_cell(status_badge(status)),
+                    ],
+                )
+            },
+        )
+        .flex(Flex::grow(1.0))
+        .min_height(0.0)
+    })
+    .into_element();
     Box::new(move || {
         let t = theme();
         let shown = view.with(View::len);
@@ -659,37 +694,6 @@ fn big_table() -> Render {
                 table_head("Amount"),
                 table_head("Status"),
             ],
-        );
-        let cols = columns;
-        let body = table_body_virtual(
-            &list,
-            u64::try_from(shown).unwrap_or(0),
-            move |p| {
-                u64::from(
-                    view.with(|v| v.row(usize::try_from(p).unwrap_or(usize::MAX)))
-                        .unwrap_or(0),
-                )
-            },
-            move |p| {
-                let row = view
-                    .with(|v| v.row(usize::try_from(p).unwrap_or(usize::MAX)))
-                    .unwrap_or(0);
-                let (id, email, amount, status) = payment(usize::try_from(row).unwrap_or(0));
-                let on = selection.with(|s| s.contains(u64::from(row)));
-                table_row_on(
-                    &cols,
-                    on,
-                    [
-                        table_cell(checkbox().checked(on).on_change(move |_| {
-                            selection.update(|s| s.toggle(u64::from(row)));
-                        })),
-                        table_cell(id).font_family(FontFamily::GEIST_MONO),
-                        table_cell(email),
-                        table_cell(format!("${amount}.00")),
-                        table_cell(status_badge(status)),
-                    ],
-                )
-            },
         );
         div()
             .size(pct(100.0))
@@ -748,7 +752,7 @@ fn big_table() -> Render {
                     .flex(Flex::grow(1.0))
                     .min_height(0.0)
                     .child(table_header([head]))
-                    .child(body.flex(Flex::grow(1.0)).min_height(0.0)),
+                    .child(body.clone()),
             )
             .into_element()
     })
@@ -841,9 +845,9 @@ fn data_table() -> Render {
             let (id, email, amount, status) = data.get(i)?;
             let picked = selected;
             Some(
-                table_row(&tracks, everything)
+                table_row(&tracks, all)
                     .key(key_of(id))
-                    .child(table_cell(checkbox().checked(everything).on_change(move |on| {
+                    .child(table_cell(checkbox().checked(all).on_change(move |on| {
                         picked.update(|n| *n = if on { n.saturating_add(1) } else { n.saturating_sub(1) });
                     })))
                     .child(table_cell(id.clone()).font_family(FontFamily::GEIST_MONO))

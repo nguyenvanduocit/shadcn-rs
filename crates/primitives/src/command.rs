@@ -428,6 +428,7 @@ pub struct CommandList {
     /// come from their thread for a long one.
     pub flat: Signal<Flat>,
     pub state: ListState,
+    nodes: gui::Keyed<(bool, usize, usize), NodeRef>,
     pub on_select: Option<Callback<CommandItem>>,
 }
 
@@ -447,6 +448,7 @@ pub struct Command {
     query: Computed<String>,
     list: ListCore<String>,
     lists: Signal<Members<CommandList>>,
+    first: Signal<Option<CommandList>>,
     on_pick: Signal<OnPick>,
     holds: Signal<Holds>,
     /// The list's node, which the search field controls.
@@ -493,10 +495,17 @@ impl Command {
             query,
             list,
             lists: Signal::new(Members::new()),
+            first: Signal::new(None),
             on_pick: Signal::new(on_pick),
             holds: Signal::new(holds),
             node: NodeRef::new(),
         };
+        me.lists().on_laid_out(move |lists| {
+            let first = lists.first();
+            if me.first.with_untracked(|previous| previous.as_ref().map(|p| p.flat)) != first.map(|list| list.flat) {
+                me.first.update(|previous| *previous = first.cloned());
+            }
+        });
         // A new search highlights its first item.
         watch(move || query.get(), move |_, _| me.list.clear());
         me
@@ -703,7 +712,12 @@ impl Command {
                     .and_then(|i| f.0.reach.get(i).and_then(|n| n.row))
             })
         });
-        let list = CommandList { flat, state, on_select };
+        let list = CommandList {
+            flat,
+            state,
+            on_select,
+            nodes: gui::Keyed::new(),
+        };
         // Once laid out, the list shows its highlighted item: what its
         // owner highlighted as it opened (a combobox, its chosen option,
         // after the first layout tells the options) is in view.
@@ -749,20 +763,22 @@ impl Command {
         list: &CommandList,
         item: &CommandItem,
         group: Option<&str>,
-        highlighted: bool,
-        set: Option<(usize, usize)>,
+        key: (bool, usize, usize),
+        set: impl Fn() -> Option<(usize, usize)> + Clone + 'static,
     ) -> Div {
         let holds = self.holds.with_untracked(Rc::clone);
-        let d = d.role(gui::Role::ListBoxOption).aria_selected(holds(item));
+        let selected = item.clone();
+        let d = d
+            .role(gui::Role::ListBoxOption)
+            .aria_selected(move || holds(&selected))
+            .node_ref(list.nodes.hold(&key, NodeRef::new));
         let d = match group {
             Some(g) if !g.is_empty() => d.aria_description(g),
             _ => d,
         };
-        let d = match set {
-            Some((at, of)) => d.aria_pos_in_set(at, of),
-            None => d,
-        };
-        let d = if highlighted { d.node_ref(self.list.active()) } else { d };
+        let position = set.clone();
+        let size = set.clone();
+        let d = d.aria_pos_in_set(move || position().map_or(1, |p| p.0), move || size().map_or(1, |p| p.1));
         if item.disabled {
             return d.disabled(true);
         }
@@ -774,8 +790,8 @@ impl Command {
                 // Found by its place, never by a walk of a million rows.
                 let at = rows
                     .0
-                    .index_at(set, &hovered, false)
-                    .or_else(|| rows.0.index_at(set, &hovered, true))
+                    .index_at(set(), &hovered, false)
+                    .or_else(|| rows.0.index_at(set(), &hovered, true))
                     .or_else(|| rows.0.position(&hovered));
                 if let Some(i) = at {
                     self.list.highlight(&*rows.0, i, false);
@@ -796,7 +812,23 @@ impl Command {
             .aria_expanded(true)
             .aria_auto_complete(gui::AutoComplete::List)
             .controls(self.node)
-            .active_descendant(Some(self.list.active()))
+            .active_descendant(move || {
+                let list = self.first.get()?;
+                if !list.flat.is_alive() {
+                    return None;
+                }
+                list.flat.with(|flat| {
+                    let reach = flat.0.reach.get(self.highlighted_in(&flat.0)?)?;
+                    Some(list.nodes.get(
+                        &(
+                            reach.footer,
+                            usize::try_from(reach.section).ok()?,
+                            usize::try_from(reach.item).ok()?,
+                        ),
+                        NodeRef::new,
+                    ))
+                })
+            })
     }
 }
 

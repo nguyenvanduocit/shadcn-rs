@@ -51,9 +51,8 @@
 
 use std::rc::Rc;
 
-use gui::prelude::*;
-
-use gui::{AriaCurrent, Div, Signal, UseModel};
+use gui::component::once::UseModel;
+use gui::{AriaCurrent, Div, Signal};
 
 use crate::availability::Availability;
 
@@ -209,39 +208,39 @@ struct State {
 }
 
 /// A pagination's state: made once in its root's setup, `Copy`.
-pub struct Pagination<P: 'static> {
-    page: UseModel<P, usize>,
+pub struct Pagination {
+    page: UseModel<usize>,
     state: Signal<State>,
 }
 
-impl<P: 'static> Clone for Pagination<P> {
+impl Clone for Pagination {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for Pagination<P> {}
+impl Copy for Pagination {}
 
-impl<P: 'static> PartialEq for Pagination<P> {
+impl PartialEq for Pagination {
     fn eq(&self, other: &Self) -> bool {
         self.state == other.state
     }
 }
 
-impl<P: 'static> std::fmt::Debug for Pagination<P> {
+impl std::fmt::Debug for Pagination {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Pagination").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static> Pagination<P> {
+impl Pagination {
     /// A pagination on the page `page` holds (the part's `v-model:page`),
     /// with the caller's `options` read when used. Called in setup: a
     /// clamping pagination corrects an out-of-range page from here on, its
     /// first value included (reka's `immediate` watch).
     #[must_use]
     #[track_caller]
-    pub fn new(page: UseModel<P, usize>, options: impl Fn() -> PaginationOptions + 'static) -> Self {
+    pub fn new(page: UseModel<usize>, options: impl Fn() -> PaginationOptions + 'static) -> Self {
         let options: Rc<dyn Fn() -> PaginationOptions> = Rc::new(options);
         let me = Self {
             page,
@@ -254,7 +253,7 @@ impl<P: 'static> Pagination<P> {
         // corrected before the first frame shows it.
         gui::Effect::new(move || {
             let o = options();
-            let at = page.get();
+            let Some(at) = page.get() else { return };
             if o.clamp {
                 let fixed = at.clamp(1, o.page_count());
                 if fixed != at {
@@ -267,7 +266,9 @@ impl<P: 'static> Pagination<P> {
 
     /// Tell a screen reader the buttons by `names` from now on.
     pub fn set_names(self, names: PaginationNames) {
-        self.state.update(|s| s.names = names);
+        if self.state.is_alive() {
+            self.state.update(|s| s.names = names);
+        }
     }
 
     /// The caller's options now (tracked through what its closure reads).
@@ -280,7 +281,7 @@ impl<P: 'static> Pagination<P> {
     /// The current page (tracked).
     #[must_use]
     pub fn page(self) -> usize {
-        self.page.get()
+        self.page.get().unwrap_or(1)
     }
 
     /// How many pages there are (tracked).
@@ -298,6 +299,9 @@ impl<P: 'static> Pagination<P> {
 
     /// The user went to `page`: kept within the pages there are.
     pub fn go(self, page: usize) {
+        if !self.state.is_alive() {
+            return;
+        }
         let count = gui::untracked(|| self.page_count());
         self.page.set(page.clamp(1, count));
     }
@@ -350,10 +354,12 @@ impl<P: 'static> Pagination<P> {
     /// current when it is, pressed it goes there. Sets `on_click`.
     #[must_use]
     pub fn page_button(self, d: Div, page: usize) -> Div {
-        let name = self.state.with_untracked(|s| Rc::clone(&s.names.page))(page);
-        let d = d.role(gui::Role::Button).focusable().aria_label(name);
-        let d = self.options().availability.apply(d);
-        d.when(self.is_current(page), |d| d.aria_current(AriaCurrent::Page))
+        d.role(gui::Role::Button)
+            .focusable()
+            .aria_label(move || self.state.with(|s| Rc::clone(&s.names.page))(page))
+            .disabled(move || self.options().availability == Availability::Disabled)
+            .unavailable(move || self.options().availability == Availability::Unavailable)
+            .aria_current(move || self.is_current(page).then_some(AriaCurrent::Page))
             .on_click(move |_| self.go(page))
     }
 
@@ -361,16 +367,20 @@ impl<P: 'static> Pagination<P> {
     /// end, pressed it moves the page. Sets `on_click`.
     #[must_use]
     pub fn step_button(self, d: Div, step: Step) -> Div {
-        let name = self.state.with_untracked(|s| match step {
-            Step::First => s.names.first.clone(),
-            Step::Previous => s.names.previous.clone(),
-            Step::Next => s.names.next.clone(),
-            Step::Last => s.names.last.clone(),
-        });
-        let target = self.target(step);
-        self.step_availability(step)
-            .apply(d.role(gui::Role::Button).focusable().aria_label(name))
-            .on_click(move |_| self.go(target))
+        let name = move || {
+            self.state.with(|s| match step {
+                Step::First => s.names.first.clone(),
+                Step::Previous => s.names.previous.clone(),
+                Step::Next => s.names.next.clone(),
+                Step::Last => s.names.last.clone(),
+            })
+        };
+        d.role(gui::Role::Button)
+            .focusable()
+            .aria_label(name)
+            .disabled(move || self.step_availability(step) == Availability::Disabled)
+            .unavailable(move || self.step_availability(step) == Availability::Unavailable)
+            .on_click(move |_| self.go(self.target(step)))
     }
 }
 

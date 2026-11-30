@@ -22,11 +22,11 @@ use std::time::Duration;
 
 use accesskit::{Node, NodeId, TreeUpdate};
 use gui::app::{Scenario, ScenarioError};
-use gui::component::once;
+use gui::component::{dynamic_view, each, once, show};
 use gui::events::{Modifiers, NamedKey};
 use gui::list::ListState;
 use gui::prelude::*;
-use gui::{Axis, Bind, Bounds, Direction, Div, Element, FocusHandle, Signal, component, div, text, use_model};
+use gui::{Axis, Bind, Bounds, Direction, Div, Element, FocusHandle, Signal, div, text};
 use primitives::Availability;
 use primitives::accordion::{Accordion, AccordionOptions, SectionItem};
 use primitives::aspect_ratio::frame;
@@ -37,6 +37,10 @@ use primitives::pagination::{Entry, Pagination, PaginationOptions, Step};
 use primitives::scroll_area::{Bars, LINE_STEP, Policy, ScrollArea, ScrollAreaOptions, VirtualizerOptions};
 use primitives::splitter::{Constraints, Splitter, SplitterOptions};
 use primitives::tabs::{Activation, Tabs, TabsOptions};
+
+gui::engine_local! {
+    [Fork] static BODY_RUNS: Cell<usize> = Cell::new(0);
+}
 
 /// `f` in a window, in a box of its own: the window's root fills it, the
 /// box sizes to what is inside.
@@ -185,21 +189,16 @@ fn label(name: &'static str, s: &str) -> Div {
 
 type Held<T> = Rc<Cell<Option<T>>>;
 
-fn collapsible(
-    open: Bind<bool>,
-    disabled: Signal<bool>,
-    keep: Signal<bool>,
-    held: &Held<Collapsible<Bind<bool>>>,
-) -> Element {
+fn collapsible(open: Bind<bool>, disabled: Signal<bool>, keep: Signal<bool>, held: &Held<Collapsible>) -> Element {
     let held = Rc::clone(held);
-    component(open, move |cx| {
+    gui::component::once::component(move || {
         let c = Collapsible::new(
-            use_model(cx.props(), |b: &Bind<bool>| b),
+            gui::component::once::use_model(open),
             move || Availability::from_disabled(disabled.get()),
             move || keep.get(),
         );
         held.set(Some(c));
-        move || {
+        {
             div()
                 .child(c.trigger(label("trigger", "Toggle")))
                 .child(c.content(label("content", "Body")))
@@ -212,7 +211,7 @@ fn collapsible(
 #[test]
 fn collapsible_opens_by_its_trigger_unless_disabled() {
     let (disabled, keep) = (Signal::new(false), Signal::new(false));
-    let held: Held<Collapsible<Bind<bool>>> = Rc::default();
+    let held: Held<Collapsible> = Rc::default();
     let h = Rc::clone(&held);
     let mut s = scenario(move || collapsible(Bind::default_value(false), disabled, keep, &h));
     let c = held.get().expect("made");
@@ -244,7 +243,7 @@ fn collapsible_controlled_by_a_value_only_asks() {
     let heard: Rc<RefCell<Vec<bool>>> = Rc::default();
     let h2 = Rc::clone(&heard);
     let (disabled, keep) = (Signal::new(false), Signal::new(false));
-    let held: Held<Collapsible<Bind<bool>>> = Rc::default();
+    let held: Held<Collapsible> = Rc::default();
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h2 = Rc::clone(&h2);
@@ -264,7 +263,7 @@ fn collapsible_controlled_by_a_value_only_asks() {
 #[test]
 fn collapsible_a11y() {
     let (disabled, keep) = (Signal::new(false), Signal::new(false));
-    let held: Held<Collapsible<Bind<bool>>> = Rc::default();
+    let held: Held<Collapsible> = Rc::default();
     let h = Rc::clone(&held);
     let mut s = scenario(move || collapsible(Bind::default_value(true), disabled, keep, &h));
     insta::assert_snapshot!("collapsible_a11y_open", a11y(&mut s));
@@ -281,10 +280,10 @@ struct Sections {
 
 fn accordion(open: Bind<Option<&'static str>>, options: Signal<AccordionOptions>, held: &Held<Sections>) -> Element {
     let held = Rc::clone(held);
-    component(open, move |cx| {
+    gui::component::once::component(move || {
         let accordion = Accordion::single(
-            use_model(cx.props(), |b: &Bind<Option<&'static str>>| b),
-            move || options.get(),
+            gui::component::once::use_model(open),
+            gui::value::Value::Bound(Rc::new(move || options.get())),
             Direction::Ltr,
         );
         held.set(Some(Sections { accordion }));
@@ -299,16 +298,14 @@ fn accordion(open: Bind<Option<&'static str>>, options: Signal<AccordionOptions>
             section("b", Availability::Disabled),
             section("c", Availability::Enabled),
         ];
-        move || {
-            div()
-                .children(sections.iter().zip(["A", "B", "C"]).map(|(sec, name)| {
-                    div()
-                        .child(sec.header(div()).child(sec.trigger(label("trigger", name))))
-                        .child(sec.content(label("content", &format!("{name} body"))))
-                        .into_element()
-                }))
-                .into_element()
-        }
+        div()
+            .children(sections.iter().zip(["A", "B", "C"]).map(|(sec, name)| {
+                div()
+                    .child(sec.header(div()).child(sec.trigger(label("trigger", name))))
+                    .child(sec.content(label("content", &format!("{name} body"))))
+                    .into_element()
+            }))
+            .into_element()
     })
     .into_element()
 }
@@ -543,24 +540,38 @@ fn tabs_a11y() {
 
 // ----------------------------------------------------------------- Pagination
 
-fn pagination(page: Bind<usize>, options: Signal<PaginationOptions>, held: &Held<Pagination<Bind<usize>>>) -> Element {
+fn pagination(page: Bind<usize>, options: Signal<PaginationOptions>, held: &Held<Pagination>) -> Element {
     let held = Rc::clone(held);
-    component(page, move |cx| {
-        let p = Pagination::new(use_model(cx.props(), |b: &Bind<usize>| b), move || options.get());
+    once::component(move || {
+        let p = Pagination::new(once::use_model(page), move || options.get());
         held.set(Some(p));
-        move || {
-            let pages = p.entries().into_iter().map(|e| match e {
+        let pages = each(
+            move || {
+                let mut gaps = 0_usize;
+                p.entries()
+                    .into_iter()
+                    .map(|e| {
+                        if e == Entry::Ellipsis {
+                            gaps += 1;
+                            (e, gaps)
+                        } else {
+                            (e, 0)
+                        }
+                    })
+                    .collect()
+            },
+            |entry| *entry,
+            move |row| match row.key().0 {
                 Entry::Page(n) => p.page_button(label("page", &n.to_string()), n).into_element(),
                 Entry::Ellipsis => label("ellipsis", "…").into_element(),
-            });
-            p.root(div().display(Display::Flex))
-                .child(p.step_button(label("step", "First"), Step::First))
-                .child(p.step_button(label("step", "Prev"), Step::Previous))
-                .children(pages)
-                .child(p.step_button(label("step", "Next"), Step::Next))
-                .child(p.step_button(label("step", "Last"), Step::Last))
-                .into_element()
-        }
+            },
+        );
+        p.root(div().display(Display::Flex))
+            .child(p.step_button(label("step", "First"), Step::First))
+            .child(p.step_button(label("step", "Prev"), Step::Previous))
+            .child(pages)
+            .child(p.step_button(label("step", "Next"), Step::Next))
+            .child(p.step_button(label("step", "Last"), Step::Last))
     })
     .into_element()
 }
@@ -578,7 +589,7 @@ fn ten_pages() -> PaginationOptions {
 #[test]
 fn pagination_steps_and_pages_within_the_count() {
     let options = Signal::new(ten_pages());
-    let held: Held<Pagination<Bind<usize>>> = Rc::default();
+    let held: Held<Pagination> = Rc::default();
     let h = Rc::clone(&held);
     let mut s = scenario(move || pagination(Bind::default_value(1), options, &h));
     let p = held.get().expect("made");
@@ -633,7 +644,7 @@ fn pagination_clamps_a_page_written_out_of_range_when_asked() {
     let heard: Rc<RefCell<Vec<usize>>> = Rc::default();
     let clamped = |clamp: bool, heard: &Rc<RefCell<Vec<usize>>>| {
         let options = Signal::new(PaginationOptions { clamp, ..ten_pages() });
-        let held: Held<Pagination<Bind<usize>>> = Rc::default();
+        let held: Held<Pagination> = Rc::default();
         let (h, h2) = (Rc::clone(&held), Rc::clone(heard));
         let s = scenario(move || {
             let h2 = Rc::clone(&h2);
@@ -681,7 +692,7 @@ fn pagination_clamps_a_page_written_out_of_range_when_asked() {
 #[test]
 fn pagination_a11y() {
     let options = Signal::new(ten_pages());
-    let held: Held<Pagination<Bind<usize>>> = Rc::default();
+    let held: Held<Pagination> = Rc::default();
     let h = Rc::clone(&held);
     let mut s = scenario(move || pagination(Bind::default_value(1), options, &h));
     insta::assert_snapshot!("pagination_a11y", a11y(&mut s));
@@ -702,7 +713,7 @@ fn avatar_status_follows_the_load_and_the_fallback_waits_its_delay() {
         let h = Rc::clone(&h);
         let t2 = Rc::clone(&t2);
         let picture = picture.clone();
-        component((), move |_| {
+        once::component(move || {
             let t2 = Rc::clone(&t2);
             let picture = picture.clone();
             let avatar = Avatar::new();
@@ -718,10 +729,10 @@ fn avatar_status_follows_the_load_and_the_fallback_waits_its_delay() {
             let late = Fallback::new(Some(Duration::from_millis(600)), move || avatar.status());
             let now = Fallback::new(Some(Duration::ZERO), move || avatar.status());
             h.set(Some((avatar, late, now)));
-            move || {
+            {
                 div()
-                    .when(late.shown(), |d| d.child(label("late", "Late")))
-                    .when(now.shown(), |d| d.child(label("now", "Now")))
+                    .child(show(move || late.shown(), || label("late", "Late")))
+                    .child(show(move || now.shown(), || label("now", "Now")))
                     .into_element()
             }
         })
@@ -794,12 +805,12 @@ fn scroll_area_scrolls_by_chromes_keys_and_chains_at_the_edge() {
     let (i2, o2) = (Rc::clone(&inner_handle), Rc::clone(&outer_handle));
     let mut s = scenario(move || {
         let (i2, o2) = (Rc::clone(&i2), Rc::clone(&o2));
-        component((), move |_| {
+        once::component(move || {
             let outer = ScrollArea::new(ScrollAreaOptions::default, Direction::Ltr);
             let inner = ScrollArea::new(ScrollAreaOptions::default, Direction::Ltr);
             o2.set(Some(outer));
             i2.set(Some(inner));
-            move || {
+            {
                 outer
                     .viewport(div().named("outer").height(300.0).width(400.0))
                     .child(
@@ -856,7 +867,7 @@ fn scroll_area_keys_scroll_the_view_physically_right_to_left() {
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component((), move |_| {
+        once::component(move || {
             let area = ScrollArea::new(
                 || ScrollAreaOptions {
                     bars: Bars::Both,
@@ -865,7 +876,7 @@ fn scroll_area_keys_scroll_the_view_physically_right_to_left() {
                 Direction::Rtl,
             );
             h.set(Some(area));
-            move || {
+            {
                 area.viewport(
                     div()
                         .named("viewport")
@@ -896,11 +907,10 @@ fn scroll_area_keys_scroll_the_view_physically_right_to_left() {
 #[test]
 fn scroll_area_a_scroll_moves_the_thumb_with_no_render() {
     let held: Held<ScrollArea> = Rc::default();
-    let renders: Rc<Cell<usize>> = Rc::default();
-    let (h, r) = (Rc::clone(&held), Rc::clone(&renders));
+    let h = Rc::clone(&held);
     let mut s = scenario(move || {
-        let (h, r) = (Rc::clone(&h), Rc::clone(&r));
-        component((), move |_| {
+        let h = Rc::clone(&h);
+        once::component(move || {
             let area = ScrollArea::new(
                 || ScrollAreaOptions {
                     policy: Policy::Always,
@@ -909,29 +919,24 @@ fn scroll_area_a_scroll_moves_the_thumb_with_no_render() {
                 Direction::Ltr,
             );
             h.set(Some(area));
-            let r = Rc::clone(&r);
-            move || {
-                let r = Rc::clone(&r);
-                let bar = component((), move |_| {
-                    let r = Rc::clone(&r);
-                    move || {
-                        // The cold check's render of every instance is not one of its own.
-                        if !gui::component::is_cold_render() {
-                            r.set(r.get() + 1);
-                        }
-                        let thumb = area.thumb(div().named("thumb").width(8.0), Axis::Vertical);
-                        area.scrollbar(
-                            div()
-                                .named("bar")
-                                .position(Position::Absolute)
-                                .top(0.0)
-                                .bottom(0.0)
-                                .right(0.0)
-                                .width(10.0)
-                                .when_some(thumb, Div::child),
-                            Axis::Vertical,
-                        )
-                    }
+            {
+                let bar = once::component(move || {
+                    BODY_RUNS.with(|n| n.set(n.get() + 1));
+                    let thumb = show(
+                        move || area.has_thumb(Axis::Vertical),
+                        move || area.thumb(div().named("thumb").width(8.0), Axis::Vertical),
+                    );
+                    area.scrollbar(
+                        div()
+                            .named("bar")
+                            .position(Position::Absolute)
+                            .top(0.0)
+                            .bottom(0.0)
+                            .right(0.0)
+                            .width(10.0)
+                            .child(thumb),
+                        Axis::Vertical,
+                    )
                 })
                 .into_element();
                 area.root(div().position(Position::Relative).width(200.0).height(100.0))
@@ -949,12 +954,12 @@ fn scroll_area_a_scroll_moves_the_thumb_with_no_render() {
     s.wait(Duration::from_millis(50));
     s.settle().expect("settled");
     let top = bounds(&s, "thumb").expect("a thumb").y;
-    let before = renders.get();
+    let before = BODY_RUNS.with(Cell::get);
     s.act("scroll", || area.handle().scroll_to((0.0, 450.0)));
     s.settle().expect("settled");
     let moved = bounds(&s, "thumb").expect("a thumb").y;
     assert!(moved > top + 30.0, "the thumb moved: {top} -> {moved}");
-    assert_eq!(renders.get(), before, "a scroll renders nothing");
+    assert_eq!(BODY_RUNS.with(Cell::get), before, "a scroll renders nothing");
 }
 
 /// A finger `id` on the window at `(x, y)`.
@@ -976,7 +981,7 @@ fn scroll_area_a_bar_follows_the_finger_that_took_it_and_no_other() {
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component((), move |_| {
+        once::component(move || {
             let area = ScrollArea::new(
                 || ScrollAreaOptions {
                     policy: Policy::Always,
@@ -985,8 +990,11 @@ fn scroll_area_a_bar_follows_the_finger_that_took_it_and_no_other() {
                 Direction::Ltr,
             );
             h.set(Some(area));
-            move || {
-                let thumb = area.thumb(div().named("thumb").width(8.0), Axis::Vertical);
+            {
+                let thumb = show(
+                    move || area.has_thumb(Axis::Vertical),
+                    move || area.thumb(div().named("thumb").width(8.0), Axis::Vertical),
+                );
                 let bar = area.scrollbar(
                     div()
                         .named("bar")
@@ -995,7 +1003,7 @@ fn scroll_area_a_bar_follows_the_finger_that_took_it_and_no_other() {
                         .bottom(0.0)
                         .right(0.0)
                         .width(10.0)
-                        .when_some(thumb, Div::child),
+                        .child(thumb),
                     Axis::Vertical,
                 );
                 area.root(div().position(Position::Relative).width(200.0).height(100.0))
@@ -1042,7 +1050,7 @@ fn scroll_area_virtualizer_builds_the_rows_in_view_and_keeps_the_focused_ones() 
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component((), move |_| {
+        once::component(move || {
             let area = ScrollArea::new(
                 || ScrollAreaOptions {
                     policy: Policy::Always,
@@ -1052,13 +1060,17 @@ fn scroll_area_virtualizer_builds_the_rows_in_view_and_keeps_the_focused_ones() 
             );
             let list = area.virtualizer(VirtualizerOptions::default());
             *h.borrow_mut() = Some((area, list));
-            move || {
-                let thumb = area.thumb(div().named("thumb").width(8.0), Axis::Vertical);
+            {
+                let thumb = show(
+                    move || area.has_thumb(Axis::Vertical),
+                    move || area.thumb(div().named("thumb").width(8.0), Axis::Vertical),
+                );
                 let rows = area
                     .virtual_viewport(
-                        ROWS,
+                        || ROWS,
                         |i| i,
-                        |i| {
+                        |row| {
+                            let i = row.key();
                             div()
                                 .focusable()
                                 .height(28.0)
@@ -1070,10 +1082,7 @@ fn scroll_area_virtualizer_builds_the_rows_in_view_and_keeps_the_focused_ones() 
                     .height(140.0);
                 area.root(div().position(Position::Relative).width(200.0).height(140.0))
                     .child(rows)
-                    .child(area.scrollbar(
-                        div().named("bar").width(10.0).when_some(thumb, Div::child),
-                        Axis::Vertical,
-                    ))
+                    .child(area.scrollbar(div().named("bar").width(10.0).child(thumb), Axis::Vertical))
                     .into_element()
             }
         })
@@ -1142,16 +1151,21 @@ fn scroll_area_virtualizer_builds_the_rows_in_view_and_keeps_the_focused_ones() 
 #[test]
 fn scroll_area_virtualizer_a11y() {
     let mut s = scenario(|| {
-        component((), |_| {
+        once::component(move || {
             let area = ScrollArea::new(ScrollAreaOptions::default, Direction::Ltr);
             let _list = area.virtualizer(VirtualizerOptions::default());
-            move || {
+            {
                 area.root(div().position(Position::Relative).width(200.0).height(84.0))
                     .child(
                         area.virtual_viewport(
-                            1000,
+                            || 1000,
                             |i| i,
-                            |i| div().height(28.0).child(text(format!("row {i}"))).into_element(),
+                            |row| {
+                                div()
+                                    .height(28.0)
+                                    .child(text(format!("row {}", row.key())))
+                                    .into_element()
+                            },
                             |v| v,
                         )
                         .height(84.0)
@@ -1183,7 +1197,7 @@ fn scroll_area_virtualizer_a11y() {
 
 // ------------------------------------------------------------------- Splitter
 
-type SplitHeld = Held<(Splitter<Bind<Vec<f64>>>, [FocusHandle; 2])>;
+type SplitHeld = Held<(Splitter, [FocusHandle; 2])>;
 
 fn splitter(layout: Bind<Vec<f64>>, direction: Direction, held: &SplitHeld) -> Element {
     splitter_with(layout, direction, held, None)
@@ -1192,13 +1206,9 @@ fn splitter(layout: Bind<Vec<f64>>, direction: Direction, held: &SplitHeld) -> E
 /// [`splitter`] with the handle after panel `disabled` disabled.
 fn splitter_with(layout: Bind<Vec<f64>>, direction: Direction, held: &SplitHeld, disabled: Option<usize>) -> Element {
     let held = Rc::clone(held);
-    component(layout, move |cx| {
-        let sp = Splitter::new(
-            use_model(cx.props(), |b: &Bind<Vec<f64>>| b),
-            SplitterOptions::default,
-            direction,
-        );
-        sp.register(
+    once::component(move || {
+        let sp = Splitter::new(once::use_model(layout), SplitterOptions::default, direction);
+        let node0 = sp.register(
             0,
             Constraints {
                 min: 20.0,
@@ -1207,8 +1217,8 @@ fn splitter_with(layout: Bind<Vec<f64>>, direction: Direction, held: &SplitHeld,
                 ..Constraints::default()
             },
         );
-        sp.register(1, Constraints::default());
-        sp.register(
+        let node1 = sp.register(1, Constraints::default());
+        let node2 = sp.register(
             2,
             Constraints {
                 min: 10.0,
@@ -1218,7 +1228,7 @@ fn splitter_with(layout: Bind<Vec<f64>>, direction: Direction, held: &SplitHeld,
         );
         let focus = [FocusHandle::new(), FocusHandle::new()];
         held.set(Some((sp, focus)));
-        move || {
+        {
             let handle = |i: usize| {
                 let availability = if disabled == Some(i) {
                     Availability::Disabled
@@ -1228,11 +1238,11 @@ fn splitter_with(layout: Bind<Vec<f64>>, direction: Direction, held: &SplitHeld,
                 sp.handle(div().named("handle").width(2.0).focusable(), i, availability, focus[i])
             };
             sp.group(div().named("group").display(Display::Flex).width(604.0).height(100.0))
-                .child(sp.panel(div().named("p0").flex(Flex::grow(1.0)), 0))
+                .child(sp.panel(div().named("p0").flex(Flex::grow(1.0)), 0).node_ref(node0))
                 .child(handle(0))
-                .child(sp.panel(div().named("p1").flex(Flex::grow(1.0)), 1))
+                .child(sp.panel(div().named("p1").flex(Flex::grow(1.0)), 1).node_ref(node1))
                 .child(handle(1))
-                .child(sp.panel(div().named("p2").flex(Flex::grow(1.0)), 2))
+                .child(sp.panel(div().named("p2").flex(Flex::grow(1.0)), 2).node_ref(node2))
                 .into_element()
         }
     })
@@ -1376,54 +1386,31 @@ fn splitter_disabled_handle_keeps_focus_moves_nothing_and_f6_passes_it() {
 /// A horizontal group of two panels, each its own instance counting its
 /// renders, the first at least 40 %: the first holds a box that hears the
 /// pointer's hover, the second a vertical group of two (its own instance).
-type Nested = Held<(Splitter<Bind<Vec<f64>>>, Splitter<Bind<Vec<f64>>>)>;
+type Nested = Held<(Splitter, Splitter)>;
 
-fn counted_panel(
-    sp: Splitter<Bind<Vec<f64>>>,
-    index: usize,
-    renders: &Rc<Cell<usize>>,
-    child: Option<Element>,
-) -> Element {
-    let renders = Rc::clone(renders);
-    component(index, move |cx| {
-        let index = cx.props().get_untracked();
-        let renders = Rc::clone(&renders);
-        let child = child.clone();
-        move || {
-            // The cold check's render of every instance is not one of its own.
-            if !gui::component::is_cold_render() {
-                renders.set(renders.get() + 1);
-            }
-            let d = div().named(if index == 0 { "p0" } else { "p1" }).flex(Flex::grow(1.0));
-            let d = match child.clone() {
-                Some(c) => d.child(c),
-                None => d,
-            };
-            sp.panel(d, index).into_element()
-        }
+fn counted_panel(sp: Splitter, index: usize, child: Option<Element>) -> Element {
+    once::component(move || {
+        BODY_RUNS.with(|n| n.set(n.get() + 1));
+        let panel = div()
+            .named(if index == 0 { "p0" } else { "p1" })
+            .flex(Flex::grow(1.0))
+            .child(child);
+        sp.panel(panel, index)
     })
     .into_element()
 }
 
-fn nested_splitters(held: &Nested, renders: &Rc<Cell<usize>>, hovered: &Rc<Cell<bool>>) -> Element {
-    nested_splitters_while(held, renders, hovered, None)
+fn nested_splitters(held: &Nested, hovered: &Rc<Cell<bool>>) -> Element {
+    nested_splitters_while(held, hovered, None)
 }
 
 /// [`nested_splitters`], the inner splitter mounted while `inner_shown`
 /// holds (always without one).
-fn nested_splitters_while(
-    held: &Nested,
-    renders: &Rc<Cell<usize>>,
-    hovered: &Rc<Cell<bool>>,
-    inner_shown: Option<Signal<bool>>,
-) -> Element {
-    let (held, renders, hovered) = (Rc::clone(held), Rc::clone(renders), Rc::clone(hovered));
-    component(Bind::default_value(vec![50.0, 50.0]), move |cx| {
-        let outer = Splitter::new(
-            use_model(cx.props(), |b: &Bind<Vec<f64>>| b),
-            SplitterOptions::default,
-            Direction::Ltr,
-        );
+fn nested_splitters_while(held: &Nested, hovered: &Rc<Cell<bool>>, inner_shown: Option<Signal<bool>>) -> Element {
+    let (held, hovered) = (Rc::clone(held), Rc::clone(hovered));
+    once::component(move || {
+        let layout = Bind::default_value(vec![50.0, 50.0]);
+        let outer = Splitter::new(once::use_model(layout), SplitterOptions::default, Direction::Ltr);
         outer.register(
             0,
             Constraints {
@@ -1433,8 +1420,8 @@ fn nested_splitters_while(
         );
         outer.register(1, Constraints::default());
         let focus = FocusHandle::new();
-        let (held, renders, hovered) = (Rc::clone(&held), Rc::clone(&renders), Rc::clone(&hovered));
-        move || {
+        let (held, hovered) = (Rc::clone(&held), Rc::clone(&hovered));
+        {
             let held = Rc::clone(&held);
             let h2 = Rc::clone(&hovered);
             let hears = div()
@@ -1442,9 +1429,10 @@ fn nested_splitters_while(
                 .size(pct(100.0))
                 .on_hover(move |inside| h2.set(inside))
                 .into_element();
-            let inner = component(Bind::default_value(vec![50.0, 50.0]), move |cx| {
+            let inner = once::component(move || {
+                let layout = Bind::default_value(vec![50.0, 50.0]);
                 let inner = Splitter::new(
-                    use_model(cx.props(), |b: &Bind<Vec<f64>>| b),
+                    once::use_model(layout),
                     || SplitterOptions {
                         orientation: Axis::Vertical,
                         ..SplitterOptions::default()
@@ -1455,7 +1443,7 @@ fn nested_splitters_while(
                 inner.register(1, Constraints::default());
                 held.set(Some((outer, inner)));
                 let focus = FocusHandle::new();
-                move || {
+                {
                     inner
                         .group(
                             div()
@@ -1475,24 +1463,14 @@ fn nested_splitters_while(
             // Behind a component of its own that renders as the signal
             // changes: the panel holding it renders once.
             let inner = match inner_shown {
-                Some(shown) => component((), move |_| {
-                    let inner = inner.clone();
-                    move || {
-                        if shown.get() {
-                            inner.clone()
-                        } else {
-                            div().into_element()
-                        }
-                    }
-                })
-                .into_element(),
+                Some(shown) => show(move || shown.get(), move || inner.clone()).into_element(),
                 None => inner,
             };
             outer
                 .group(div().named("outer").display(Display::Flex).width(604.0).height(202.0))
-                .child(counted_panel(outer, 0, &renders, Some(hears)))
+                .child(counted_panel(outer, 0, Some(hears)))
                 .child(outer.handle(div().named("outer-handle").width(2.0), 0, Availability::Enabled, focus))
-                .child(counted_panel(outer, 1, &renders, Some(inner)))
+                .child(counted_panel(outer, 1, Some(inner)))
                 .into_element()
         }
     })
@@ -1503,10 +1481,9 @@ fn nested_splitters_while(
 fn splitter_handles_crossing_drag_together_in_two_dimensions() {
     use gui::window::Input;
     let held: Nested = Rc::default();
-    let renders: Rc<Cell<usize>> = Rc::default();
     let hovered: Rc<Cell<bool>> = Rc::default();
-    let (h, r, v) = (Rc::clone(&held), Rc::clone(&renders), Rc::clone(&hovered));
-    let mut s = scenario(move || nested_splitters(&h, &r, &v));
+    let (h, v) = (Rc::clone(&held), Rc::clone(&hovered));
+    let mut s = scenario(move || nested_splitters(&h, &v));
     let (outer, inner) = held.get().expect("made");
     let o = bounds(&s, "outer-handle").expect("laid out");
     let i = bounds(&s, "inner-handle").expect("laid out");
@@ -1532,10 +1509,10 @@ fn splitter_handles_crossing_drag_together_in_two_dimensions() {
     );
     assert_eq!(inner.cursor(0), gui::Cursor::ResizeNorthSouth);
     // A press where they cross drags both, each along its axis.
-    let before = renders.get();
+    let before = BODY_RUNS.with(Cell::get);
     pointer(&mut s, Input::PointerMoved { x, y });
     pointer(&mut s, Input::MouseDown { x, y });
-    let start_renders = renders.get();
+    let start_renders = BODY_RUNS.with(Cell::get);
     for d in [6.0, 12.0, 18.0, 24.0, 30.0] {
         pointer(&mut s, Input::PointerMoved { x: x + d, y: y + d });
     }
@@ -1547,7 +1524,7 @@ fn splitter_handles_crossing_drag_together_in_two_dimensions() {
     assert!((ol[0] - (50.0 + 30.0 / room_x * 100.0)).abs() < 1e-6, "{ol:?}");
     assert!((il[0] - (50.0 + 30.0 / room_y * 100.0)).abs() < 1e-6, "{il:?}");
     assert_eq!(
-        renders.get(),
+        BODY_RUNS.with(Cell::get),
         start_renders,
         "the moves lay the panels out and render none (the press rendered them: {before} -> {start_renders})"
     );
@@ -1560,7 +1537,7 @@ fn splitter_handles_crossing_drag_together_in_two_dimensions() {
     );
     assert_eq!((outer.dragging(), inner.dragging()), (None, None));
     assert!(
-        renders.get() <= start_renders + 2,
+        BODY_RUNS.with(Cell::get) <= start_renders + 2,
         "the drag's end renders each panel once"
     );
 }
@@ -1569,11 +1546,10 @@ fn splitter_handles_crossing_drag_together_in_two_dimensions() {
 fn a_splitter_unmounted_while_it_drags_across_lets_its_partner_go() {
     use gui::window::Input;
     let held: Nested = Rc::default();
-    let renders: Rc<Cell<usize>> = Rc::default();
     let hovered: Rc<Cell<bool>> = Rc::default();
     let inner_shown = Signal::new(true);
-    let (h, r, v) = (Rc::clone(&held), Rc::clone(&renders), Rc::clone(&hovered));
-    let mut s = scenario(move || nested_splitters_while(&h, &r, &v, Some(inner_shown)));
+    let (h, v) = (Rc::clone(&held), Rc::clone(&hovered));
+    let mut s = scenario(move || nested_splitters_while(&h, &v, Some(inner_shown)));
     let (outer, inner) = held.get().expect("made");
     let i = bounds(&s, "inner-handle").expect("laid out");
     // Pressed where the handles cross, inside the inner group: the inner
@@ -1610,10 +1586,9 @@ fn a_splitter_unmounted_while_it_drags_across_lets_its_partner_go() {
 fn splitter_panels_take_no_pointer_while_a_drag_runs() {
     use gui::window::Input;
     let held: Nested = Rc::default();
-    let renders: Rc<Cell<usize>> = Rc::default();
     let hovered: Rc<Cell<bool>> = Rc::default();
-    let (h, r, v) = (Rc::clone(&held), Rc::clone(&renders), Rc::clone(&hovered));
-    let mut s = scenario(move || nested_splitters(&h, &r, &v));
+    let (h, v) = (Rc::clone(&held), Rc::clone(&hovered));
+    let mut s = scenario(move || nested_splitters(&h, &v));
     let o = bounds(&s, "outer-handle").expect("laid out");
     let (x, y) = (o.x + 1.0, o.y + 20.0);
     pointer(&mut s, Input::PointerMoved { x: 100.0, y });
@@ -1665,7 +1640,7 @@ fn splitter_a11y() {
 
 // ------------------------------------------------------------------- Carousel
 
-type CarouselHeld = Held<Carousel<Bind<usize>>>;
+type CarouselHeld = Held<Carousel>;
 
 /// What a carousel test sets: its options, whether it has a group of
 /// indicators, and who hears a press on a slide's control.
@@ -1678,8 +1653,6 @@ struct CarouselSetup {
     lone_indicators: bool,
     opened: Rc<Cell<usize>>,
     settled: Rc<RefCell<Vec<usize>>>,
-    /// The carousel's renders.
-    renders: Rc<Cell<usize>>,
     /// Each slide's control is a Tab stop, focused through these.
     focusable: bool,
     focus: Rc<RefCell<Vec<FocusHandle>>>,
@@ -1692,18 +1665,17 @@ struct CarouselSetup {
 }
 
 /// A group of indicators: its own instance, so it joins and leaves.
-fn indicator_group(c: Carousel<Bind<usize>>) -> Element {
-    component((), move |_| {
-        c.join_indicators();
-        let focus: Vec<FocusHandle> = (0..4).map(|_| FocusHandle::new()).collect();
-        move || {
-            c.indicators(div().named("dots").display(Display::Flex))
-                .children((0..c.snaps()).map(|k| {
-                    c.indicator(label("dot", &format!("Dot {}", k + 1)), k, focus[k])
-                        .into_element()
-                }))
-                .into_element()
-        }
+fn indicator_group(c: Carousel) -> Element {
+    once::component(move || {
+        c.indicators(div().named("dots").display(Display::Flex))
+            .child(gui::component::each(
+                move || (0..c.snaps()).collect::<Vec<_>>(),
+                |k| *k,
+                move |row| {
+                    let k = row.key();
+                    c.tab_indicator(label("dot", &format!("Dot {}", k + 1)), k, FocusHandle::new())
+                },
+            ))
     })
     .into_element()
 }
@@ -1711,14 +1683,9 @@ fn indicator_group(c: Carousel<Bind<usize>>) -> Element {
 fn carousel(index: Bind<usize>, setup: &CarouselSetup, held: &CarouselHeld) -> Element {
     let held = Rc::clone(held);
     let setup = setup.clone();
-    component(index, move |cx| {
+    once::component(move || {
         let options = setup.options;
-        let c = Carousel::new(
-            use_model(cx.props(), |b: &Bind<usize>| b),
-            move || options,
-            setup.rotation,
-            Direction::Ltr,
-        );
+        let c = Carousel::new(once::use_model(index), move || options, setup.rotation, Direction::Ltr);
         let heard = Rc::clone(&setup.settled);
         c.on_settle(move |k| heard.borrow_mut().push(k));
         let keys: Vec<_> = (0..4).map(|_| c.slide_key()).collect();
@@ -1729,12 +1696,9 @@ fn carousel(index: Bind<usize>, setup: &CarouselSetup, held: &CarouselHeld) -> E
         let dot_focus: Vec<FocusHandle> = (0..4).map(|_| FocusHandle::new()).collect();
         let handles: Vec<FocusHandle> = (0..4).map(|_| FocusHandle::new()).collect();
         *setup.focus.borrow_mut() = handles.clone();
-        let (renders, focusable, heights) = (Rc::clone(&setup.renders), setup.focusable, setup.heights);
-        move || {
-            // The cold check's render of every instance is not one of its own.
-            if !gui::component::is_cold_render() {
-                renders.set(renders.get() + 1);
-            }
+        let (focusable, heights) = (setup.focusable, setup.heights);
+        {
+            BODY_RUNS.with(|n| n.set(n.get() + 1));
             let slides = keys.iter().enumerate().map(|(n, &k)| {
                 let opened = Rc::clone(&opened);
                 let open = label("open", &format!("Open {}", n + 1)).on_click(move |_| opened.set(opened.get() + 1));
@@ -1743,7 +1707,13 @@ fn carousel(index: Bind<usize>, setup: &CarouselSetup, held: &CarouselHeld) -> E
                 } else {
                     open
                 };
-                c.slide(
+                let slide = if indicators {
+                    Carousel::tab_panel
+                } else {
+                    Carousel::slide
+                };
+                slide(
+                    c,
                     div()
                         .named("slide")
                         .width(300.0)
@@ -1768,23 +1738,23 @@ fn carousel(index: Bind<usize>, setup: &CarouselSetup, held: &CarouselHeld) -> E
             };
             let mut root = c
                 .root(div().named("root").width(300.0))
-                .child(
-                    c.content(div().named("content").overflow(Overflow::Hidden))
-                        .child(track),
-                )
+                .child(c.content(div().named("content").overflow(Overflow::Hidden).child(track)))
                 .child(c.step_button(label("prev", "Prev"), false))
                 .child(c.step_button(label("next", "Next"), true));
-            if let Some(b) = c.rotation_button(label("rotate", "Rotate")) {
-                root = root.child(b);
-            }
+            root = root.child(c.rotation_button(label("rotate", "Rotate")));
             if indicators {
                 root = root.child(indicator_group(c));
             }
             if lone {
-                root = root.children((0..c.snaps()).map(|k| {
-                    c.indicator(label("dot", &format!("Dot {}", k + 1)), k, dot_focus[k])
-                        .into_element()
-                }));
+                root = root.child(gui::component::each(
+                    move || (0..c.snaps()).collect::<Vec<_>>(),
+                    |k| *k,
+                    move |row| {
+                        let k = row.key();
+                        c.indicator(label("dot", &format!("Dot {}", k + 1)), k, dot_focus[k])
+                            .into_element()
+                    },
+                ));
             }
             root.into_element()
         }
@@ -1923,24 +1893,21 @@ fn carousel_counts_its_slides_once_a_pass_down_to_none() {
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component(Bind::default_value(0), move |cx| {
+        once::component(move || {
             let c = Carousel::new(
-                use_model(cx.props(), |b: &Bind<usize>| b),
+                once::use_model(Bind::default_value(0)),
                 CarouselOptions::default,
                 None,
                 Direction::Ltr,
             );
             h.set(Some(c));
-            let keys: Vec<_> = (0..3).map(|_| c.slide_key()).collect();
-            move || {
-                let slides = keys[..shown.get()].iter().map(|&k| {
-                    c.slide(div().width(300.0).height(24.0).flex_shrink(0.0), k)
-                        .into_element()
-                });
-                c.root(div().width(300.0))
-                    .child(c.content(div()).child(div().display(Display::Flex).children(slides)))
-                    .into_element()
-            }
+            let slides = gui::component::each(
+                move || (0..shown.get()).collect::<Vec<_>>(),
+                |k| *k,
+                move |_| c.slide(div().width(300.0).height(24.0).flex_shrink(0.0), c.slide_key()),
+            );
+            c.root(div().width(300.0))
+                .child(c.content(div().child(div().display(Display::Flex).child(slides))))
         })
         .into_element()
     });
@@ -2059,7 +2026,6 @@ fn carousel_auto_scrolls_at_its_speed_and_rests_on_a_snap_when_paused() {
         rotation: Some(Rotation::scroll(60.0)),
         ..CarouselSetup::default()
     };
-    let renders = Rc::clone(&setup.renders);
     let mut s = scenario(move || carousel(Bind::default_value(0), &setup, &h));
     let c = held.get().expect("made");
     s.hover(700.0, 500.0);
@@ -2067,11 +2033,11 @@ fn carousel_auto_scrolls_at_its_speed_and_rests_on_a_snap_when_paused() {
     // The first frame brings the second slide into view (no longer inert):
     // one render; the frames after it move the track alone.
     frames(&mut s, 0.0, 0.016);
-    let before = renders.get();
+    let before = BODY_RUNS.with(Cell::get);
     frames(&mut s, 0.016, 0.984);
     let px = c.offset().px;
     assert!((-64.0..=-56.0).contains(&px), "60 px a second: {px}");
-    assert_eq!(renders.get(), before, "a scroll frame renders nothing");
+    assert_eq!(BODY_RUNS.with(Cell::get), before, "a scroll frame renders nothing");
     frames(&mut s, 1.0, 1.6);
     assert_eq!(c.index(), 1, "past half a slide, the next is current");
     // The mouse over it: it rests on the nearest snap.
@@ -2119,6 +2085,98 @@ fn carousel_auto_height_follows_the_slides_in_view() {
 }
 
 #[test]
+fn carousel_auto_height_restores_the_callers_live_viewport_height() {
+    let auto = Signal::new(false);
+    let height = Signal::new(70.0);
+    let mut s = scenario(move || {
+        once::component(move || {
+            let c = Carousel::new(
+                once::use_model(Bind::default_value(0)),
+                move || CarouselOptions {
+                    auto_height: auto.get(),
+                    ..Default::default()
+                },
+                None,
+                Direction::Ltr,
+            );
+            let slide = c.slide(div().height(24.0).width(200.0), c.slide_key());
+            c.root(div().width(200.0))
+                .child(c.content(div().named("viewport").height(move || height.get()).child(slide)))
+        })
+        .into_element()
+    });
+    let viewport = |s: &Scenario| bounds(s, "viewport").expect("viewport").height;
+    assert_eq!(viewport(&s), 70.0);
+    s.act("follow slide", || auto.set(true));
+    s.settle().expect("settled");
+    assert_eq!(viewport(&s), 24.0);
+    s.act("caller resizes", || height.set(96.0));
+    s.settle().expect("settled");
+    assert_eq!(viewport(&s), 24.0);
+    s.act("return to caller height", || auto.set(false));
+    s.settle().expect("settled");
+    assert_eq!(viewport(&s), 96.0);
+}
+
+#[test]
+fn a_carousel_slide_restores_its_callers_translation_and_opacity_after_fading() {
+    let fade = Signal::new(false);
+    let caller_x = Signal::new(12.0);
+    let caller_opacity = Signal::new(0.5);
+    let mut scene = scenario(move || {
+        once::component(move || {
+            let carousel = Carousel::new(
+                once::use_model(Bind::default_value(0)),
+                move || CarouselOptions {
+                    fade: fade.get(),
+                    ..Default::default()
+                },
+                None,
+                Direction::Ltr,
+            );
+            let slide = carousel.slide(
+                div()
+                    .named("custom-slide")
+                    .size(24.0)
+                    .translate_x(caller_x)
+                    .translate_y(4.0)
+                    .opacity(caller_opacity),
+                carousel.slide_key(),
+            );
+            carousel
+                .root(div().width(200.0))
+                .child(carousel.content(div().named("viewport").child(slide)))
+        })
+        .into_element()
+    });
+    let read = |s: &Scenario| {
+        let slide = s
+            .last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some("custom-slide"))
+            .expect("slide");
+        let b = slide.bounds(gui::inspect::OUTSIDE);
+        let viewport = bounds(s, "viewport").expect("viewport");
+        (slide.id, b.x - viewport.x, b.y - viewport.y, slide.look.opacity)
+    };
+    let (id, x, y, opacity) = read(&scene);
+    assert_eq!((x, y, opacity), (12.0, 4.0, 0.5));
+    scene.act("fade", || fade.set(true));
+    scene.settle().expect("settled");
+    assert_eq!(read(&scene), (id, 0.0, 4.0, 1.0));
+    scene.act("update caller styles", || {
+        caller_x.set(18.0);
+        caller_opacity.set(0.25);
+    });
+    scene.settle().expect("settled");
+    assert_eq!(read(&scene), (id, 0.0, 4.0, 1.0));
+    scene.act("restore caller styles", || fade.set(false));
+    scene.settle().expect("settled");
+    assert_eq!(read(&scene), (id, 18.0, 4.0, 0.25));
+}
+
+#[test]
 fn carousel_hands_focus_on_to_the_slide_coming_in() {
     let held: CarouselHeld = Rc::default();
     let h = Rc::clone(&held);
@@ -2149,7 +2207,6 @@ fn carousel_a_drag_moves_with_no_render() {
     let held: CarouselHeld = Rc::default();
     let h = Rc::clone(&held);
     let setup = CarouselSetup::default();
-    let renders = Rc::clone(&setup.renders);
     let mut s = scenario(move || carousel(Bind::default_value(0), &setup, &h));
     let c = held.get().expect("made");
     let b = bounds(&s, "content").expect("laid out");
@@ -2159,13 +2216,13 @@ fn carousel_a_drag_moves_with_no_render() {
     s.at(0.1);
     pointer(&mut s, Input::PointerMoved { x: x - 10.0, y });
     assert!(c.dragging());
-    let started = renders.get();
+    let started = BODY_RUNS.with(Cell::get);
     for (n, t) in [(20.0, 0.2), (40.0, 0.3), (60.0, 0.4)] {
         s.at(t);
         pointer(&mut s, Input::PointerMoved { x: x - n, y });
     }
     assert_eq!(c.offset().px, -60.0, "the track follows");
-    assert_eq!(renders.get(), started, "a drag's moves render nothing");
+    assert_eq!(BODY_RUNS.with(Cell::get), started, "a drag's moves render nothing");
     pointer(&mut s, Input::MouseUp { x: x - 60.0, y });
 }
 
@@ -2549,24 +2606,22 @@ fn carousel_lone_indicators_go_to_their_slide_and_control_the_content() {
 
 fn accordion_many(open: Bind<Vec<&'static str>>, held: &Held<Sections>) -> Element {
     let held = Rc::clone(held);
-    component(open, move |cx| {
+    gui::component::once::component(move || {
         let accordion = Accordion::multiple(
-            use_model(cx.props(), |b: &Bind<Vec<&'static str>>| b),
-            AccordionOptions::default,
+            gui::component::once::use_model(open),
+            gui::value::Value::Fixed(AccordionOptions::default()),
             Direction::Ltr,
         );
         held.set(Some(Sections { accordion }));
         let sections = ["a", "b", "c"].map(|v| accordion.section(SectionItem::new(v)));
-        move || {
-            div()
-                .children(sections.iter().zip(["A", "B", "C"]).map(|(sec, name)| {
-                    div()
-                        .child(sec.header(div()).child(sec.trigger(label("trigger", name))))
-                        .child(sec.content(label("content", &format!("{name} body"))))
-                        .into_element()
-                }))
-                .into_element()
-        }
+        div()
+            .children(sections.iter().zip(["A", "B", "C"]).map(|(sec, name)| {
+                div()
+                    .child(sec.header(div()).child(sec.trigger(label("trigger", name))))
+                    .child(sec.content(label("content", &format!("{name} body"))))
+                    .into_element()
+            }))
+            .into_element()
     })
     .into_element()
 }
@@ -2766,14 +2821,14 @@ fn tabs_controlled_by_a_value_only_asks() {
 #[test]
 fn avatar_a11y() {
     let mut s = scenario(move || {
-        component((), move |_| {
+        once::component(move || {
             let avatar = Avatar::new();
             let _image = avatar.image(|| ImageLoad::Failed, |_| {});
             let fallback = Fallback::new(None, move || avatar.status());
-            move || {
+            {
                 div()
                     .named("avatar")
-                    .when(fallback.shown(), |d| d.child(label("fallback", "CN")))
+                    .child(show(move || fallback.shown(), || label("fallback", "CN")))
                     .into_element()
             }
         })
@@ -2788,13 +2843,13 @@ fn avatar_without_an_image_is_idle_and_shows_its_fallback() {
     let h = Rc::clone(&held);
     let s = scenario(move || {
         let h = Rc::clone(&h);
-        component((), move |_| {
+        once::component(move || {
             let avatar = Avatar::new();
             h.set(Some(avatar));
             let fallback = Fallback::new(None, move || avatar.status());
-            move || {
+            {
                 div()
-                    .when(fallback.shown(), |d| d.child(label("fallback", "CN")))
+                    .child(show(move || fallback.shown(), || label("fallback", "CN")))
                     .into_element()
             }
         })
@@ -2821,22 +2876,35 @@ type AreaHeld = Held<ScrollArea>;
 
 /// A 300 by 200 area over content `w` by `h`, its bars 10 px thick, their
 /// thumbs filling them across.
-fn area(options: Signal<ScrollAreaOptions>, direction: Direction, (w, h): (f32, f32), held: &AreaHeld) -> Element {
+fn area(
+    options: Signal<ScrollAreaOptions>,
+    direction: impl Into<primitives::direction::ReadDirection>,
+    (w, h): (f32, f32),
+    held: &AreaHeld,
+) -> Element {
     let held = Rc::clone(held);
-    component((), move |_| {
+    let direction = direction.into();
+    once::component(move || {
         let a = ScrollArea::new(move || options.get(), direction);
         held.set(Some(a));
-        move || {
-            let bar = |axis: Axis, name: &'static str| {
+        {
+            let bar = move |axis: Axis, name: &'static str| {
                 let d = div().named(name).display(Display::Flex);
                 let d = match axis {
                     Axis::Vertical => d.width(10.0),
                     Axis::Horizontal => d.height(10.0),
                 };
-                let thumb = a.thumb(div().named("thumb").flex_grow(1.0), axis);
-                a.scrollbar(d.child(thumb), axis)
+                let thumb = show(
+                    move || a.has_thumb(axis),
+                    move || a.thumb(div().named("thumb").flex_grow(1.0), axis),
+                )
+                .into_element();
+                show(
+                    move || a.shown(axis),
+                    move || a.scrollbar(d.clone().child(thumb.clone()), axis),
+                )
             };
-            let mut root = a
+            let root = a
                 .root(
                     div()
                         .named("area")
@@ -2848,17 +2916,13 @@ fn area(options: Signal<ScrollAreaOptions>, direction: Direction, (w, h): (f32, 
                     a.viewport(div().named("viewport").size(pct(100.0)))
                         .child(div().named("body").width(w).height(h)),
                 );
-            let bars = a.options().bars;
-            if bars.vertical() {
-                root = root.child(bar(Axis::Vertical, "vbar"));
-            }
-            if bars.horizontal() {
-                root = root.child(bar(Axis::Horizontal, "hbar"));
-            }
-            if let Some(c) = a.corner(div().named("corner")) {
-                root = root.child(c);
-            }
-            root.into_element()
+            root.child(bar(Axis::Vertical, "vbar"))
+                .child(bar(Axis::Horizontal, "hbar"))
+                .child(show(
+                    move || a.corner_size().is_some(),
+                    move || a.corner(div().named("corner")),
+                ))
+                .into_element()
         }
     })
     .into_element()
@@ -2940,10 +3004,10 @@ fn scroll_area_auto_shows_10_ms_after_the_content_overflows() {
     let tall = Signal::new(100.0_f32);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component((), move |_| {
+        once::component(move || {
             let a = ScrollArea::new(move || options.get(), Direction::Ltr);
             h.set(Some(a));
-            move || {
+            {
                 a.root(
                     div()
                         .named("area")
@@ -3085,6 +3149,43 @@ fn scroll_area_corner_and_right_to_left_placement() {
 }
 
 #[test]
+fn scroll_area_switches_direction_and_axes_on_the_mounted_viewport() {
+    let opts = area_options(Policy::Always, Bars::Both);
+    let direction = Signal::new(Direction::Ltr);
+    let mut s = scenario(move || {
+        once::component(move || {
+            let scope = primitives::direction::provide_direction(direction);
+            scope.root(div()).child(area(
+                opts,
+                primitives::use_direction(None),
+                (1000.0, 1000.0),
+                &Rc::default(),
+            ))
+        })
+        .into_element()
+    });
+    let v = |s: &Scenario| {
+        let root = bounds(s, "area")?;
+        s.last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some("vbar"))
+            .map(|n| (n.id, n.bounds(gui::inspect::OUTSIDE).x - root.x))
+    };
+    let (id, right) = v(&s).expect("vertical bar");
+    s.act("change reading direction", || direction.set(Direction::Rtl));
+    s.settle().expect("settled");
+    let (same, left) = v(&s).expect("vertical bar");
+    assert_eq!(id, same);
+    assert!(left < right, "right {right}, left {left}");
+    s.act("horizontal only", || opts.update(|o| o.bars = Bars::Horizontal));
+    s.settle().expect("settled");
+    assert!(v(&s).is_none());
+    assert!(has(&s, "hbar"));
+    assert!(!has(&s, "corner"));
+}
+
+#[test]
 fn scroll_area_a11y() {
     let options = area_options(Policy::Always, Bars::Both);
     let held: AreaHeld = Rc::default();
@@ -3107,7 +3208,7 @@ struct SplitHeard {
     expanded: Rc<Cell<usize>>,
 }
 
-type PxHeld = Held<(Splitter<Bind<Vec<f64>>>, FocusHandle)>;
+type PxHeld = Held<(Splitter, FocusHandle)>;
 
 /// Two panels in a group `width` wide (a 4 px handle between): the first
 /// 120 px by default, 60 px at least, collapsible to 0; the second in
@@ -3120,14 +3221,11 @@ fn px_splitter(
 ) -> Element {
     use primitives::splitter::{Panel, Unit};
     let (held, heard) = (Rc::clone(held), heard.clone());
-    component(Bind::default_value(Vec::new()), move |cx| {
+    once::component(move || {
+        let layout = Bind::default_value(Vec::new());
         let layouts = Rc::clone(&heard.layouts);
-        let mut sp = Splitter::new(
-            use_model(cx.props(), |b: &Bind<Vec<f64>>| b),
-            SplitterOptions::default,
-            Direction::Ltr,
-        )
-        .on_layout(move |l: Vec<f64>| layouts.borrow_mut().push(l));
+        let mut sp = Splitter::new(once::use_model(layout), SplitterOptions::default, Direction::Ltr)
+            .on_layout(move |l: Vec<f64>| layouts.borrow_mut().push(l));
         if let Some(storage) = storage.clone() {
             sp = sp.persist("test", storage);
         }
@@ -3162,7 +3260,7 @@ fn px_splitter(
         );
         let focus = FocusHandle::new();
         held.set(Some((sp, focus)));
-        move || {
+        {
             sp.group(
                 div()
                     .named("group")
@@ -3328,7 +3426,7 @@ fn splitter_handle_reach_cursor_and_context_menu() {
     pointer(&mut s, Input::MouseUp { x: b.x - 400.0, y });
 }
 
-type LeavingSplitter = Splitter<(Bind<Vec<f64>>, bool)>;
+type LeavingSplitter = Splitter;
 
 #[test]
 fn splitter_forgets_what_it_kept_of_a_panel_that_left() {
@@ -3337,32 +3435,24 @@ fn splitter_forgets_what_it_kept_of_a_panel_that_left() {
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component((Bind::default_value(Vec::<f64>::new()), shown.get()), move |cx| {
-            let props = cx.props();
-            let sp = Splitter::new(
-                use_model(props, |b: &(Bind<Vec<f64>>, bool)| &b.0),
-                SplitterOptions::default,
-                Direction::Ltr,
-            );
+        once::component(move || {
+            let layout = Bind::default_value(Vec::<f64>::new());
+            let sp = Splitter::new(once::use_model(layout), SplitterOptions::default, Direction::Ltr);
             let focus = [FocusHandle::new(), FocusHandle::new()];
             h.set(Some((sp, focus)));
             let panel = move |i: usize| {
-                component(i, move |cx| {
-                    let i = cx.props().with_untracked(|i| *i);
+                once::component(move || {
                     sp.register(i, Constraints::default());
-                    move || sp.panel(div().named("panel").flex(Flex::grow(1.0)), i).into_element()
+                    sp.panel(div().named("panel").flex(Flex::grow(1.0)), i).into_element()
                 })
                 .into_element()
             };
-            move || {
-                let mut group = sp
+            {
+                let group = sp
                     .group(div().display(Display::Flex).width(602.0).height(50.0))
                     .child(panel(0))
                     .child(sp.handle(div().width(2.0).focusable(), 0, Availability::Enabled, focus[0]));
-                if props.with(|p| p.1) {
-                    group = group.child(panel(1));
-                }
-                group.into_element()
+                group.child(show(move || shown.get(), move || panel(1))).into_element()
             }
         })
         .into_element()
@@ -3384,34 +3474,26 @@ fn splitter_keeps_a_panel_replaced_at_its_index_in_one_update() {
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component((Bind::default_value(Vec::<f64>::new()), true), move |cx| {
-            let props = cx.props();
-            let sp = Splitter::new(
-                use_model(props, |b: &(Bind<Vec<f64>>, bool)| &b.0),
-                SplitterOptions::default,
-                Direction::Ltr,
-            );
+        once::component(move || {
+            let layout = Bind::default_value(Vec::<f64>::new());
+            let sp = Splitter::new(once::use_model(layout), SplitterOptions::default, Direction::Ltr);
             let focus = [FocusHandle::new(), FocusHandle::new()];
             h.set(Some((sp, focus)));
             let panel = move |i: usize| {
-                component(i, move |cx| {
-                    let i = cx.props().with_untracked(|i| *i);
+                once::component(move || {
                     sp.register(i, Constraints::default());
-                    move || sp.panel(div().named("panel").flex(Flex::grow(1.0)), i).into_element()
+                    sp.panel(div().named("panel").flex(Flex::grow(1.0)), i).into_element()
                 })
                 .into_element()
             };
-            move || {
+            {
                 sp.group(div().display(Display::Flex).width(602.0).height(50.0))
                     .child(panel(0))
                     .child(sp.handle(div().width(2.0).focusable(), 0, Availability::Enabled, focus[0]))
-                    .child(
-                        div()
-                            .key(gui::key_of(if which.get() { "second" } else { "first" }))
-                            .display(Display::Flex)
-                            .flex(Flex::grow(1.0))
-                            .child(panel(1)),
-                    )
+                    .child(dynamic_view(
+                        move || which.get(),
+                        move |_| div().display(Display::Flex).flex(Flex::grow(1.0)).child(panel(1)),
+                    ))
                     .into_element()
             }
         })
@@ -3428,64 +3510,65 @@ fn splitter_keeps_a_panel_replaced_at_its_index_in_one_update() {
 /// it is none of the family's groups, which the pointer moving over the
 /// family tells of what it reaches.
 #[test]
-fn splitter_a_nested_group_a_cold_frame_alone_set_up_is_not_the_familys() {
-    let held: Held<Splitter<Bind<Vec<f64>>>> = Rc::default();
-    let h = Rc::clone(&held);
+fn splitter_a_nested_group_a_cold_frame_alone_set_up_is_not_the_familys() -> Result<(), ScenarioError> {
+    // Construct the parent in a test scope so both the live view and the fork inherit
+    // its provided family. A fork-only construction is deliberate fault injection.
+    let scope = gui::Scope::new();
+    let (sp, nodes) = scope.run(|| {
+        let sp = Splitter::new(
+            once::use_model(Bind::default_value(Vec::<f64>::new())),
+            SplitterOptions::default,
+            Direction::Ltr,
+        );
+        (
+            sp,
+            [
+                sp.register(0, Constraints::default()),
+                sp.register(1, Constraints::default()),
+            ],
+        )
+    });
     let mut s = scenario(move || {
-        let h = Rc::clone(&h);
-        component(Bind::default_value(Vec::<f64>::new()), move |cx| {
-            let sp = Splitter::new(
-                use_model(cx.props(), |b: &Bind<Vec<f64>>| b),
-                SplitterOptions::default,
-                Direction::Ltr,
-            );
-            h.set(Some(sp));
-            let focus = FocusHandle::new();
-            let panel = move |i: usize| {
-                component(i, move |cx| {
-                    let i = cx.props().with_untracked(|i| *i);
-                    sp.register(i, Constraints::default());
-                    move || {
-                        // In the panel, a group only the cold frame sets up.
-                        let ghost = gui::component::is_cold_render().then(|| {
-                            component(Bind::default_value(Vec::<f64>::new()), |cx| {
-                                let _nested = Splitter::new(
-                                    use_model(cx.props(), |b: &Bind<Vec<f64>>| b),
-                                    SplitterOptions::default,
-                                    Direction::Ltr,
-                                );
-                                || Element::Empty
-                            })
-                            .into_element()
-                        });
-                        sp.panel(div().named("panel").flex(Flex::grow(1.0)), i)
-                            .children(ghost)
-                            .into_element()
-                    }
-                })
-                .into_element()
+        once::component(move || {
+            let panel = |i| {
+                sp.panel(div().named("panel").flex(Flex::grow(1.0)), i)
+                    .node_ref(nodes[i])
             };
-            move || {
-                sp.group(div().named("group").display(Display::Flex).width(602.0).height(50.0))
-                    .child(panel(0))
-                    .child(sp.handle(div().width(2.0).focusable(), 0, Availability::Enabled, focus))
-                    .child(panel(1))
-                    .into_element()
-            }
+            sp.group(div().named("group").display(Display::Flex).width(602.0).height(50.0))
+                .child(panel(0))
+                .child(sp.handle(
+                    div().width(2.0).focusable(),
+                    0,
+                    Availability::Enabled,
+                    FocusHandle::new(),
+                ))
+                .child(panel(1))
         })
         .into_element()
     });
     s.check_cold(true);
     for name in ["one", "two", "three"] {
-        s.frame(name).expect("a checked frame");
+        #[cfg(debug_assertions)]
+        gui::testing::in_check(|| {
+            gui::Scope::new().run(|| {
+                let _nested = Splitter::new(
+                    once::use_model(Bind::default_value(Vec::<f64>::new())),
+                    SplitterOptions::default,
+                    Direction::Ltr,
+                );
+            });
+        });
+        s.frame(name)?;
     }
     let b = bounds(&s, "group").expect("the group");
     s.hover(b.x + 301.0, b.y + 25.0);
-    s.settle().expect("settled");
+    s.settle()?;
     s.hover(b.x + 100.0, b.y + 25.0);
-    s.settle().expect("settled");
-    let sp = held.get().expect("made");
+    s.settle()?;
     assert_eq!(sp.layout(), [50.0, 50.0], "the group is as it was");
+    drop(s);
+    scope.dispose();
+    Ok(())
 }
 
 /// A handle whose panel never mounts names no panel it controls, and the
@@ -3495,27 +3578,29 @@ fn splitter_a_nested_group_a_cold_frame_alone_set_up_is_not_the_familys() {
 #[test]
 fn a_splitter_handle_whose_panel_never_mounts_leaves_no_entry() {
     let at = Signal::new(1_usize);
-    let held: Held<Splitter<Bind<Vec<f64>>>> = Rc::default();
+    let held: Held<Splitter> = Rc::default();
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component(Bind::default_value(vec![100.0]), move |cx| {
-            let sp = Splitter::new(
-                use_model(cx.props(), |b: &Bind<Vec<f64>>| b),
-                SplitterOptions::default,
-                Direction::Ltr,
-            );
+        once::component(move || {
+            let layout = Bind::default_value(vec![100.0]);
+            let sp = Splitter::new(once::use_model(layout), SplitterOptions::default, Direction::Ltr);
             sp.register(0, Constraints::default());
             let focus = FocusHandle::new();
             h.set(Some(sp));
-            move || {
+            {
                 sp.group(div().display(Display::Flex).width(300.0).height(50.0))
                     .child(sp.panel(div().named("p0"), 0))
-                    .child(sp.handle(
-                        div().named("handle").width(2.0).focusable(),
-                        at.get(),
-                        Availability::Enabled,
-                        focus,
+                    .child(dynamic_view(
+                        move || at.get(),
+                        move |index| {
+                            sp.handle(
+                                div().named("handle").width(2.0).focusable(),
+                                *index,
+                                Availability::Enabled,
+                                focus,
+                            )
+                        },
                     ))
                     .into_element()
             }
@@ -3693,11 +3778,13 @@ fn tabs_let_go_of_a_thousand_values_in_linear_work() {
 }
 
 /// A slide of its own instance, so its key is made at its mount.
-fn churned_slide(c: Carousel<Bind<usize>>, n: usize) -> Element {
-    component((), move |_| {
+fn churned_slide(c: Carousel, n: usize, tabbed: bool) -> Element {
+    once::component(move || {
         let key = c.slide_key();
-        move || {
-            c.slide(
+        {
+            let slide = if tabbed { Carousel::tab_panel } else { Carousel::slide };
+            slide(
+                c,
                 div()
                     .named("slide")
                     .width(300.0)
@@ -3719,29 +3806,30 @@ fn carousel_slides_that_come_and_go_leave_nothing_behind() {
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component(Bind::default_value(0_usize), move |cx| {
+        once::component(move || {
             let options = CarouselOptions {
                 auto_height: true,
                 ..CarouselOptions::default()
             };
             let c = Carousel::new(
-                use_model(cx.props(), |b: &Bind<usize>| b),
+                once::use_model(Bind::default_value(0_usize)),
                 move || options,
                 None,
                 Direction::Ltr,
             );
             h.set(Some(c));
-            move || {
+            {
                 let track = div()
                     .named("track")
                     .display(Display::Flex)
                     .translate_x(move || c.offset())
-                    .children((0..count.get()).map(|n| churned_slide(c, n)));
+                    .child(gui::component::each(
+                        move || (0..count.get()).collect::<Vec<_>>(),
+                        |n| *n,
+                        move |row| churned_slide(c, row.key(), true),
+                    ));
                 c.root(div().named("root").width(300.0))
-                    .child(
-                        c.content(div().named("content").overflow(Overflow::Hidden))
-                            .child(track),
-                    )
+                    .child(c.content(div().named("content").overflow(Overflow::Hidden).child(track)))
                     .child(indicator_group(c))
                     .into_element()
             }
@@ -3782,29 +3870,30 @@ fn a_carousel_lets_go_of_heights_in_linear_work() {
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component(Bind::default_value(0_usize), move |cx| {
+        once::component(move || {
             let options = CarouselOptions {
                 auto_height: true,
                 ..CarouselOptions::default()
             };
             let c = Carousel::new(
-                use_model(cx.props(), |b: &Bind<usize>| b),
+                once::use_model(Bind::default_value(0_usize)),
                 move || options,
                 None,
                 Direction::Ltr,
             );
             h.set(Some(c));
-            move || {
+            {
                 let track = div()
                     .named("track")
                     .display(Display::Flex)
                     .translate_x(move || c.offset())
-                    .children((0..count.get()).map(|n| churned_slide(c, n)));
+                    .child(gui::component::each(
+                        move || (0..count.get()).collect::<Vec<_>>(),
+                        |n| *n,
+                        move |row| churned_slide(c, row.key(), false),
+                    ));
                 c.root(div().named("root").width(300.0))
-                    .child(
-                        c.content(div().named("content").overflow(Overflow::Hidden))
-                            .child(track),
-                    )
+                    .child(c.content(div().named("content").overflow(Overflow::Hidden).child(track)))
                     .into_element()
             }
         })
@@ -3832,34 +3921,43 @@ fn a_scroll_area_lets_go_of_the_list_its_leaving_child_made() {
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
-        component((), move |_| {
+        once::component(move || {
             let area = ScrollArea::new(ScrollAreaOptions::default, Direction::Ltr);
             h.set(Some(area));
-            move || {
+            {
                 let root = area.root(div().position(Position::Relative).width(200.0).height(84.0));
-                if virtual_rows.get() {
-                    root.child(component((), move |_| {
-                        let _list = area.virtualizer(VirtualizerOptions::default());
-                        move || {
-                            area.virtual_viewport(
-                                1000,
-                                |i| i,
-                                |i| div().height(28.0).child(text(format!("row {i}"))).into_element(),
-                                |v| v,
-                            )
-                            .height(84.0)
-                            .max_height(84.0)
+                root.child(dynamic_view(
+                    move || virtual_rows.get(),
+                    move |is_virtual| {
+                        if *is_virtual {
+                            once::component(move || {
+                                let _list = area.virtualizer(VirtualizerOptions::default());
+                                {
+                                    area.virtual_viewport(
+                                        || 1000,
+                                        |i| i,
+                                        |row| {
+                                            div()
+                                                .height(28.0)
+                                                .child(text(format!("row {}", row.key())))
+                                                .into_element()
+                                        },
+                                        |v| v,
+                                    )
+                                    .height(84.0)
+                                    .max_height(84.0)
+                                    .into_element()
+                                }
+                            })
                             .into_element()
+                        } else {
+                            area.viewport(div().named("viewport").size(pct(100.0)))
+                                .child(div().named("body").width(100.0).height(1000.0))
+                                .into_element()
                         }
-                    }))
-                    .into_element()
-                } else {
-                    root.child(
-                        area.viewport(div().named("viewport").size(pct(100.0)))
-                            .child(div().named("body").width(100.0).height(1000.0)),
-                    )
-                    .into_element()
-                }
+                    },
+                ))
+                .into_element()
             }
         })
         .into_element()
@@ -3881,10 +3979,10 @@ fn a_scroll_area_lets_go_of_the_list_its_leaving_child_made() {
 
 /// A part that makes the area a virtualizer, its list kept for the test.
 fn list_maker(area: ScrollArea, made: Rc<RefCell<Option<ListState>>>) -> Element {
-    component((), move |_| {
+    once::component(move || {
         let list = area.virtualizer(VirtualizerOptions::default());
         *made.borrow_mut() = Some(list);
-        || Element::Empty
+        Element::Empty
     })
     .into_element()
 }
@@ -3899,16 +3997,21 @@ fn a_virtual_viewport_follows_the_list_a_sibling_makes_and_replaces() {
     let m = Rc::clone(&made);
     let mut s = scenario(move || {
         let m = Rc::clone(&m);
-        component((), move |_| {
+        once::component(move || {
             let area = ScrollArea::new(ScrollAreaOptions::default, Direction::Ltr);
             let m = Rc::clone(&m);
-            move || {
-                let viewport = component((), move |_| {
-                    move || {
+            {
+                let viewport = once::component(move || {
+                    {
                         area.virtual_viewport(
-                            1000,
+                            || 1000,
                             |i| i,
-                            |i| div().height(28.0).child(text(format!("row {i}"))).into_element(),
+                            |row| {
+                                div()
+                                    .height(28.0)
+                                    .child(text(format!("row {}", row.key())))
+                                    .into_element()
+                            },
                             |v| v,
                         )
                         .height(84.0)
@@ -3917,13 +4020,16 @@ fn a_virtual_viewport_follows_the_list_a_sibling_makes_and_replaces() {
                     }
                 });
                 // Keyed by which part it is: a new one replaces the list.
-                let part = match maker.get() {
-                    0 => None,
-                    n => Some(div().key(u64::from(n)).child(list_maker(area, Rc::clone(&m)))),
-                };
+                let part = dynamic_view(
+                    move || maker.get(),
+                    move |n| match *n {
+                        0 => None,
+                        n => Some(div().key(u64::from(n)).child(list_maker(area, Rc::clone(&m)))),
+                    },
+                );
                 area.root(div().position(Position::Relative).width(200.0).height(84.0))
                     .child(viewport)
-                    .children(part)
+                    .child(part)
                     .into_element()
             }
         })

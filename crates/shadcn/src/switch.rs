@@ -10,12 +10,14 @@ use std::rc::Rc;
 
 use gui::prelude::*;
 use gui::style::Calc;
-use gui::{Bind, Color, Div, Element, Model, Slot, component, div, use_model};
+use gui::{Bind, Color, Div, Element, Model, Slot, div};
 use primitives::{Availability, switch as part};
 
 use crate::checkbox::Class;
 use crate::focus::StateLook;
-use crate::theme::theme;
+use crate::form::Prop;
+use crate::theme::use_theme;
+use gui::value::IntoValue;
 
 /// A switch (`<Switch>`): off and kept by itself until given a value. A
 /// click, or Space while focused, flips it.
@@ -23,18 +25,20 @@ use crate::theme::theme;
 pub fn switch() -> Switch {
     Switch {
         checked: Bind::default(),
-        disabled: false,
-        required: false,
+        shown: None,
+        disabled: Prop::fixed(false),
+        required: Prop::fixed(false),
         class: None,
     }
 }
 
 /// A [`switch`] being built.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub struct Switch {
     checked: Bind<bool>,
-    disabled: bool,
-    required: bool,
+    shown: Option<Prop<bool>>,
+    disabled: Prop<bool>,
+    required: Prop<bool>,
     class: Option<Class>,
 }
 
@@ -42,6 +46,7 @@ impl Switch {
     /// Bound both ways to `model` (`v-model`).
     #[must_use]
     pub fn model(mut self, model: impl Into<Model<bool>>) -> Self {
+        self.shown = None;
         self.checked = self.checked.with_model(model);
         self
     }
@@ -49,14 +54,15 @@ impl Switch {
     /// Showing `checked`, which the caller keeps (`:model-value`): a click
     /// only calls [`Switch::on_change`].
     #[must_use]
-    pub fn checked(mut self, checked: bool) -> Self {
-        self.checked = self.checked.with_value(checked);
+    pub fn checked<M>(mut self, checked: impl IntoValue<bool, M>) -> Self {
+        self.shown = Some(Prop(checked.into_value()));
         self
     }
 
     /// Kept by the switch, starting at `checked` (`default-value`).
     #[must_use]
     pub fn default_checked(mut self, checked: bool) -> Self {
+        self.shown = None;
         self.checked = self.checked.with_default(checked);
         self
     }
@@ -69,55 +75,46 @@ impl Switch {
     }
 
     #[must_use]
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+    pub fn disabled<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.disabled = Prop(value.into_value());
         self
     }
 
     /// A form needs it on (`required`): told to assistive technology; the
     /// check itself is the form field's rule (`primitives::switch::required`).
     #[must_use]
-    pub fn required(mut self, required: bool) -> Self {
-        self.required = required;
+    pub fn required<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.required = Prop(value.into_value());
         self
     }
 
     /// Classes after the switch's own, its state's included.
     #[must_use]
     pub fn class(mut self, f: impl Fn(Div) -> Div + 'static) -> Self {
-        self.class = Some(Slot(Rc::new(f)));
+        self.class = Some(match self.class {
+            Some(previous) => Slot(Rc::new(move |node| f(previous(node)))),
+            None => Slot(Rc::new(f)),
+        });
         self
-    }
-
-    fn render(&self, on: bool, set: impl Fn(bool) + 'static) -> Element {
-        let d = part::root(
-            look(on),
-            on,
-            Availability::from_disabled(self.disabled),
-            self.required,
-            set,
-        );
-        match &self.class {
-            Some(f) => f(d),
-            None => d,
-        }
-        .into_element()
     }
 }
 
 impl IntoElement for Switch {
     fn into_element(self) -> Element {
-        // A value the caller keeps: nothing to hold, so no instance.
-        if let Some(&on) = self.checked.as_value() {
-            let bind = self.checked.clone();
-            return self.render(on, move |v| bind.emit(v));
-        }
-        component(self, |cx| {
-            let props = cx.props();
-            let checked = use_model(props, |p: &Switch| &p.checked);
-            move || {
-                let on = checked.get();
-                props.with(|p| p.render(on, move |v| checked.set(v)))
+        gui::component::once::component(move || {
+            let (on, change) = crate::form::control_model(self.checked, self.shown, |v| v.unwrap_or_default());
+            let d = part::root_live(
+                look(on),
+                move || on.get(),
+                move || Availability::from_disabled(self.disabled.get()),
+                self.required,
+                move |v| {
+                    change.call(v);
+                },
+            );
+            match self.class {
+                Some(f) => f(d),
+                None => d,
             }
         })
         .named("switch")
@@ -126,17 +123,23 @@ impl IntoElement for Switch {
 }
 
 /// The track and thumb, on or off.
-fn look(on: bool) -> Div {
-    let t = theme();
-    let track = match (on, t.dark) {
-        (true, _) => t.primary,
-        (false, false) => t.input,
-        (false, true) => t.input.opacity(0.8),
+fn look(on: gui::Computed<bool>) -> Div {
+    let theme = use_theme();
+    let track = move || {
+        let t = theme.colors();
+        match (on.get(), t.dark) {
+            (true, _) => t.primary,
+            (false, false) => t.input,
+            (false, true) => t.input.opacity(0.8),
+        }
     };
-    let thumb = match (on, t.dark) {
-        (_, false) => t.background,
-        (false, true) => t.foreground,
-        (true, true) => t.primary_foreground,
+    let thumb = move || {
+        let t = theme.colors();
+        match (on.get(), t.dark) {
+            (_, false) => t.background,
+            (false, true) => t.foreground,
+            (true, true) => t.primary_foreground,
+        }
     };
     let i = Interaction::new();
     div()
@@ -160,7 +163,17 @@ fn look(on: bool) -> Div {
         })
         .background(track)
         .transition(Properties::ALL)
-        .focus_ring_on(i, &t)
+        .border_color(move || {
+            if i.focus_visible() {
+                theme.colors().ring
+            } else {
+                Color::TRANSPARENT
+            }
+        })
+        .ring(move || {
+            i.focus_visible()
+                .then(|| Ring::new(3.0, theme.colors().ring.opacity(0.5)))
+        })
         .dim_disabled(i, 0.5)
         .cursor_disabled(i)
         .child(
@@ -172,22 +185,23 @@ fn look(on: bool) -> Div {
                 .background(thumb)
                 .transition(Properties::TRANSFORM)
                 // `translate-x-[calc(100%-2px)]`: the thumb's width less 2px.
-                .when(on, |d| {
-                    d.translate_x(Calc {
-                        fraction: 1.0,
-                        px: -2.0,
-                        ch: 0.0,
-                    })
+                .translate_x(move || {
+                    if on.get() {
+                        Calc {
+                            fraction: 1.0,
+                            px: -2.0,
+                            ch: 0.0,
+                        }
+                    } else {
+                        Calc::fraction(0.0)
+                    }
                 }),
         )
 }
 
 impl crate::form::FormControl for Switch {
-    fn invalid(self, invalid: bool) -> Self {
-        if invalid {
-            self.class(|el| crate::form::FormControl::invalid(el, true))
-        } else {
-            self
-        }
+    fn invalid<K>(self, invalid: impl gui::value::IntoValue<bool, K>) -> Self {
+        let invalid = crate::form::Prop(invalid.into_value());
+        self.class(move |el| crate::form::FormControl::invalid(el, invalid.clone()))
     }
 }

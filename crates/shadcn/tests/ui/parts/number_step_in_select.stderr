@@ -1,0 +1,11 @@
+error[E0599]: no method named `increment` found for struct `SelectCx<'s, M>` in the current scope
+ --> tests/ui/parts/number_step_in_select.rs:4:16
+  |
+4 |         select.increment();
+  |                ^^^^^^^^^
+  |
+help: there is a method `instrument` with a similar name, but with different arguments
+ --> $CARGO/tracing-$VERSION/src/instrument.rs
+  |
+  |     fn instrument(self, span: Span) -> Instrumented<Self> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

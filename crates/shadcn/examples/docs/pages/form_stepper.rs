@@ -2,15 +2,15 @@
 //! schema checked before the stepper moves on.
 
 use gui::prelude::*;
-use gui::{InputType, Model, ScenarioError, Signal, TextField, div};
+use gui::{InputType, ScenarioError, Signal, TextField, div};
 use shadcn::{
-    ButtonSize, ButtonVariant, FieldOrientation, FormEntry, FormField, Part, StepState, StepperItem, Unset, button,
+    ButtonSize, ButtonVariant, FieldOrientation, FormEntry, FormField, StepOptions, StepperOptions, Unset, button,
     field, field_error, field_group, field_label, form_control, form_submit, input, select, stepper as stepper_root,
-    stepper_description, stepper_item, stepper_title, theme, toaster,
+    toaster,
 };
 
 use super::form_cards::{Json, Library, Pre, failing, is_email, submitted};
-use super::stepper::{line, round_trigger};
+use super::stepper::horizontal_item;
 use crate::{Render, Shot, demo, page};
 
 const STEPS: [(usize, &str, &str); 3] = [
@@ -105,27 +105,17 @@ impl Fields {
     }
 }
 
-/// The step's round button ([`round_trigger`]); a step ahead is disabled
-/// while the current one fails its schema.
-fn trigger(item: StepperItem, current: usize, current_valid: bool) -> Part<()> {
-    let ahead = item.step > current;
-    round_trigger(item).map_root(|b| {
-        b.when(item.state != StepState::Completed && ahead && !current_valid, |b| {
-            b.disabled(true)
-        })
-    })
-}
-
 /// A labelled input holding `kind` (its `type`), with its errors.
 fn text_input(name: &str, f: &Text, kind: InputType) -> gui::Element {
-    let invalid = f.invalid();
+    let f = *f;
+    let invalid = move || f.invalid();
     field(FieldOrientation::Vertical, invalid)
         .child(field_label(name.to_owned()))
         .child(form_control(
             input().field(f.control().control()).input_type(kind),
             invalid,
         ))
-        .child(field_error(f.errors()))
+        .child(field_error(move || f.errors()))
         .into_element()
 }
 
@@ -134,46 +124,19 @@ pub fn render() -> Render {
     let fields = Fields::new();
     Box::new(move || {
         let step = stepper.get();
-        let valid = fields.valid(step);
         let last = STEPS.len();
-        let header = stepper_root()
-            .model(Model::bind(stepper))
+        let header = stepper_root(stepper, StepperOptions::default(), move |cx| {
+            cx.group(STEPS.map(|entry| {
+                horizontal_item(&cx, entry, last, move || {
+                    let current = stepper.get();
+                    StepOptions {
+                        disabled: entry.0 > current && !fields.valid(current),
+                        ..Default::default()
+                    }
+                })
+            }))
             .width(pct(100.0))
-            .children(STEPS.map(|(n, title, description)| {
-                stepper_item(n)
-                    .position(Position::Relative)
-                    .display(Display::Flex)
-                    .width(pct(100.0))
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .align_items(Align::Center)
-                    .justify_content(Justify::Center)
-                    .fill(move |item, d| {
-                        let t = theme();
-                        let active = item.state == StepState::Active;
-                        d.when(n != last, |d| d.child(line(item)))
-                            .child(trigger(item, step, valid))
-                            .child(
-                                div()
-                                    .margin_top(20.0)
-                                    .display(Display::Flex)
-                                    .flex_direction(FlexDirection::Column)
-                                    .align_items(Align::Center)
-                                    .text_align(TextAlign::Center)
-                                    // `text-sm lg:text-base`: the reference renders at desktop width.
-                                    .child(
-                                        stepper_title(item, title)
-                                            .text_size(16.0)
-                                            .line_height(24.0)
-                                            .font_weight(600)
-                                            .when(active, |d| d.text_color(t.primary)),
-                                    )
-                                    // `text-xs lg:text-sm`; its `text-primary` loses to
-                                    // `text-muted-foreground` in the stylesheet's order.
-                                    .child(stepper_description(item, description).text_size(14.0).line_height(20.0)),
-                            )
-                    })
-            }));
+        });
         let body = match step {
             1 => field_group()
                 .margin_top(16.0)
@@ -185,7 +148,7 @@ pub fn render() -> Render {
                 .child(text_input("Confirm Password", &fields.confirm, InputType::Password)),
             _ => {
                 let drink = fields.drink;
-                let invalid = drink.invalid();
+                let invalid = move || drink.invalid();
                 field_group().margin_top(16.0).child(
                     field(FieldOrientation::Vertical, invalid)
                         .child(field_label("Drink"))
@@ -206,7 +169,7 @@ pub fn render() -> Render {
                             .width(pct(100.0))
                             .invalid(move || drink.invalid()),
                         )
-                        .child(field_error(fields.drink.errors())),
+                        .child(field_error(move || drink.errors())),
                 )
             }
         };

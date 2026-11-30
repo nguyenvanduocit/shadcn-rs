@@ -1,9 +1,8 @@
 use gui::prelude::*;
 use gui::{Color, Modifiers, NamedKey, ScenarioError, Signal, div, text};
-use shadcn::{label, radio_group, radio_group_item, theme};
+use shadcn::{label, radio_group, theme};
 
 use crate::{Render, Shot, demo, page, section};
-use shadcn::focus::StateLook;
 
 /// The centre of the `nth` node named `name` in the last frame.
 fn spot(s: &Shot, name: &str, nth: usize) -> Result<(f32, f32), ScenarioError> {
@@ -46,16 +45,16 @@ pub fn render() -> Render {
         } else {
             Color::oklch(0.982, 0.018, 155.826)
         };
-        let row = |pick: Option<Signal<Option<String>>>, value: &str, name: &str| {
-            let owned = value.to_owned();
-            div()
-                .display(Display::Flex)
+        let row = |name: &'static str| {
+            move |control: gui::Div, pair: shadcn::ControlLabel| {
+                gui::row(|lay| {
+                    lay.hug(control);
+                    lay.hug(pair.label(label(name)));
+                })
                 .align_items(Align::Center)
                 .gap(8.0)
-                .child(radio_group_item(value))
-                .child(label(name).when_some(pick, |l, pick| l.on_click(move |_| pick.set(Some(owned.clone())))))
+            }
         };
-        let chosen = plan.get();
         page(
             "Radio Group",
             div()
@@ -66,58 +65,63 @@ pub fn render() -> Render {
                     "RadioGroupDemo.vue",
                     radio_group()
                         .model(density)
-                        .child(row(Some(density), "default", "Default"))
-                        .child(row(Some(density), "comfortable", "Comfortable"))
-                        .child(row(Some(density), "compact", "Compact")),
+                        .item("default", row("Default"))
+                        .item("comfortable", row("Comfortable"))
+                        .item("compact", row("Compact")),
                 ))
                 .child(section(
                     "Plans",
-                    radio_group()
-                        .model(plan)
-                        .max_width(384.0)
-                        .children(PLANS.map(|(id, name, description)| {
-                            let on = chosen.as_deref() == Some(id);
-                            let pick = plan;
-                            div()
-                                .named("plan")
-                                .display(Display::Flex)
-                                .align_items(Align::Start)
-                                .gap(12.0)
-                                .radius(10.0)
-                                .border(1.0)
-                                .border_color(if on { green } else { t.border })
-                                .when(on, |d| d.background(green_bg))
-                                .when(!on, |d| {
-                                    d.with_interaction(|d, i| {
-                                        d.background_while(move || i.hovered(), t.accent.opacity(0.5))
-                                    })
-                                })
-                                .padding(16.0)
-                                .text_size(14.0)
-                                .line_height(20.0)
-                                .on_click(move |_| pick.set(Some(id.to_owned())))
-                                .child(radio_group_item(id).shadow(Shadows::new()))
-                                .child(
+                    PLANS.into_iter().fold(
+                        radio_group().model(plan).max_width(384.0),
+                        |group, (id, name, description)| {
+                            group.item(id, move |control, pair| {
+                                let on = move || plan.get().as_deref() == Some(id);
+                                pair.label(
                                     div()
-                                        .display(Display::Grid)
-                                        .gap(4.0)
-                                        .font_weight(400)
-                                        .child(text(name).font_weight(500))
+                                        .named("plan")
+                                        .display(Display::Flex)
+                                        .align_items(Align::Start)
+                                        .gap(12.0)
+                                        .radius(10.0)
+                                        .border(1.0)
+                                        .border_color(move || if on() { green } else { t.border })
+                                        .with_interaction(|d, i| {
+                                            d.background(move || {
+                                                if on() {
+                                                    Some(green_bg)
+                                                } else {
+                                                    i.hovered().then(|| t.accent.opacity(0.5))
+                                                }
+                                            })
+                                        })
+                                        .padding(16.0)
+                                        .text_size(14.0)
+                                        .line_height(20.0)
+                                        .child(control.shadow(Shadows::new()))
                                         .child(
-                                            text(description)
-                                                .line_height(LineHeight::Relative(1.375))
-                                                .text_color(t.muted_foreground),
+                                            div()
+                                                .display(Display::Grid)
+                                                .gap(4.0)
+                                                .font_weight(400)
+                                                .child(text(name).font_weight(500))
+                                                .child(
+                                                    text(description)
+                                                        .line_height(LineHeight::Relative(1.375))
+                                                        .text_color(t.muted_foreground),
+                                                ),
                                         ),
                                 )
-                        })),
+                            })
+                        },
+                    ),
                 ))
                 .child(section(
                     "Disabled",
                     radio_group()
                         .default_value("on")
                         .disabled(true)
-                        .child(row(None, "on", "On"))
-                        .child(row(None, "off", "Off")),
+                        .item("on", row("On"))
+                        .item("off", row("Off")),
                 )),
         )
     })

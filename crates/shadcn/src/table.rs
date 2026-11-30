@@ -11,12 +11,14 @@
 //! groups, rows, column headers and cells; a virtual body says how many
 //! rows it has in all and each row where it is among them (ADR-0021).
 
-use gui::list::{Columns, ListState, virtual_list};
+use std::rc::Rc;
+
+use gui::list::{Columns, ListRow, ListState, virtual_each};
 use gui::prelude::*;
 use gui::{Div, ElementKey, Track, div, text};
 
-use crate::focus::StateLook;
-use crate::theme::theme;
+use crate::theme::{ColorRole, use_theme};
+use gui::value::{IntoValue, Value};
 
 /// The table (`<table>` in its `overflow-auto` container): `w-full text-sm`,
 /// caption last as `caption-bottom` puts it.
@@ -37,24 +39,24 @@ pub fn table() -> Div {
 
 /// `<thead>`: every row keeps its bottom border.
 #[must_use]
-pub fn table_header(rows: impl IntoIterator<Item = Div>) -> Div {
+pub fn table_header(rows: impl IntoIterator<Item = TableRow>) -> Div {
     div()
         .named("table-header")
         .role(gui::Role::RowGroup)
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
-        .children(rows)
+        .children(rows.into_iter().map(TableRow::mounted))
 }
 
 /// `<tbody>`: the last row has no border (`[&_tr:last-child]:border-0`).
 #[must_use]
-pub fn table_body(rows: impl IntoIterator<Item = Div>) -> Div {
+pub fn table_body(rows: impl IntoIterator<Item = TableRow>) -> Div {
     div()
         .named("table-body")
         .role(gui::Role::RowGroup)
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
-        .children(without_last_border(rows))
+        .children(without_last_border(rows).into_iter().map(TableRow::mounted))
 }
 
 /// `<tbody>` of `rows` rows, `row(i)` built only for those in view and the
@@ -65,76 +67,184 @@ pub fn table_body(rows: impl IntoIterator<Item = Div>) -> Div {
 #[must_use]
 pub fn table_body_virtual(
     state: &ListState,
-    rows: u64,
-    key: impl Fn(u64) -> ElementKey,
-    row: impl Fn(u64) -> Div,
+    rows: impl Fn() -> u64 + 'static,
+    key: impl Fn(u64) -> ElementKey + 'static,
+    row: impl Fn(ListRow) -> TableRow + 'static,
 ) -> Div {
-    virtual_list(state, rows, key, move |i| {
-        row(i)
-            .when(i.saturating_add(1) == rows, |e| e.border(0.0))
-            .into_element()
-    })
+    let count = Rc::new(rows);
+    let length = Rc::clone(&count);
+    virtual_each(
+        state,
+        move || length(),
+        key,
+        move |item| {
+            let count = Rc::clone(&count);
+            row(item).mount(move || item.index().saturating_add(1) == count())
+        },
+    )
     .named("table-body")
     .role(gui::Role::RowGroup)
 }
 
 /// `<tr>` of `cells` on the column model `columns`; `selected` is `data-state=selected`.
 #[must_use]
-pub fn table_row_on<E: IntoElement>(columns: &Columns, selected: bool, cells: impl IntoIterator<Item = E>) -> Div {
-    table_row(&columns.tracks(), selected).children(columns.cells(cells))
+pub fn table_row_on<E: IntoElement, M>(
+    columns: &Columns,
+    selected: impl IntoValue<bool, M>,
+    cells: impl IntoIterator<Item = E>,
+) -> TableRow {
+    let columns = *columns;
+    table_row(&[], selected)
+        .grid_columns(move || columns.tracks())
+        .children(columns.cells(cells))
 }
 
 /// `<tfoot>`: muted, bordered on top, its last row without a bottom border.
 #[must_use]
-pub fn table_footer(rows: impl IntoIterator<Item = Div>) -> Div {
-    let t = theme();
+pub fn table_footer(rows: impl IntoIterator<Item = TableRow>) -> Div {
+    let t = use_theme();
     div()
         .named("table-footer")
         .role(gui::Role::RowGroup)
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
-        .background(t.muted.opacity(0.5))
+        .background(move || t.color(ColorRole::Muted).opacity(0.5))
         .border_top(1.0)
-        .border_color(t.border)
+        .border_color(move || t.color(ColorRole::Border))
         .font_weight(500)
-        .children(without_last_border(rows))
+        .children(without_last_border(rows).into_iter().map(TableRow::mounted))
 }
 
-fn without_last_border(rows: impl IntoIterator<Item = Div>) -> Vec<Div> {
-    let rows: Vec<Div> = rows.into_iter().collect();
+fn without_last_border(rows: impl IntoIterator<Item = TableRow>) -> Vec<TableRow> {
+    let rows: Vec<TableRow> = rows.into_iter().collect();
     let last = rows.len().checked_sub(1);
     rows.into_iter()
         .enumerate()
-        .map(|(i, row)| row.when(Some(i) == last, |e| e.border(0.0)))
+        .map(|(i, row)| row.when(Some(i) == last, |e| e.border_bottom(0.0)))
         .collect()
 }
 
-/// `<tr>` on `columns`; `selected` is `data-state=selected`.
-#[must_use]
-pub fn table_row(columns: &[Track], selected: bool) -> Div {
-    let t = theme();
+/// The row and its cells. Its interaction is attached when the row mounts.
+#[derive(Clone)]
+pub struct TableRow {
+    root: Div,
+    selected: Value<bool>,
+    key: Option<ElementKey>,
+}
+
+impl TableRow {
+    pub fn child(mut self, cell: impl IntoElement) -> Self {
+        self.root = self.root.child(cell);
+        self
+    }
+    pub fn children<E: IntoElement>(mut self, cells: impl IntoIterator<Item = E>) -> Self {
+        self.root = self.root.children(cells);
+        self
+    }
+    pub fn key(mut self, key: ElementKey) -> Self {
+        self.key = Some(key);
+        self
+    }
+    pub fn named(mut self, name: &'static str) -> Self {
+        self.root = self.root.named(name);
+        self
+    }
+    pub fn on_click(mut self, handle: impl Fn(&gui::ClickEvent) + 'static) -> Self {
+        self.root = self.root.on_click(handle);
+        self
+    }
+    fn mount(self, last: impl Fn() -> bool + 'static) -> gui::Element {
+        let theme = use_theme();
+        let selected = self.selected;
+        let interaction = self.root.node_interaction().unwrap_or_default();
+        self.root
+            .interaction(interaction)
+            .into_element()
+            .restyle(move |mut style| {
+                let active = match &selected {
+                    Value::Fixed(active) => *active,
+                    Value::Bound(read) => read(),
+                };
+                if active {
+                    style.background = Some(theme.color(ColorRole::Muted));
+                } else if interaction.hovered() {
+                    style.background = Some(theme.color(ColorRole::Muted).opacity(0.5));
+                }
+                if last() {
+                    style.border_widths.bottom = 0.0;
+                }
+                style
+            })
+    }
+}
+impl Fluent for TableRow {}
+impl Styled for TableRow {
+    fn style_and_bindings(&mut self) -> (&mut gui::Style, Option<&mut gui::value::Bindings>) {
+        self.root.style_and_bindings()
+    }
+}
+impl TableRow {
+    fn mounted(self) -> gui::Element {
+        let key = self.key;
+        let row = gui::component::once::component(move || self.mount(|| false));
+        match key {
+            Some(k) => row.key(k),
+            None => row,
+        }
+        .into_element()
+    }
+}
+
+/// A grid row with a live selection. Each cell shares the caller's column tracks.
+pub fn table_row<M>(columns: &[Track], selected: impl IntoValue<bool, M>) -> TableRow {
+    let selected = selected.into_value();
+    let root = div().named("table-row").role(gui::Role::Row);
+    let root = match selected.clone() {
+        Value::Fixed(active) => root.when(active, |d| d.aria_selected(true)),
+        Value::Bound(read) => root.aria_selected(move || read().then_some(true)),
+    };
+    let theme = use_theme();
+    TableRow {
+        root: root
+            .background(gui::Color::TRANSPARENT)
+            .transition(Properties::COLORS)
+            .display(Display::Grid)
+            .grid_columns(columns.to_vec())
+            .border_bottom(1.0)
+            .border_color(move || theme.color(ColorRole::Border)),
+        selected,
+        key: None,
+    }
+}
+
+/// A changing group of rows retains its cells and interaction state by record key.
+pub fn table_body_each<T, K>(
+    items: impl Fn() -> Vec<T> + 'static,
+    key: impl Fn(&T) -> K + 'static,
+    build: impl Fn(gui::component::Row<T, K>) -> TableRow + 'static,
+) -> Div
+where
+    T: Eq + Clone + 'static,
+    K: Eq + Clone + std::hash::Hash + std::fmt::Debug + 'static,
+{
+    let records = gui::Computed::new(items);
+    let rows = gui::component::each(
+        move || records.get(),
+        key,
+        move |row| build(row).mount(move || row.index().saturating_add(1) == records.with(Vec::len)),
+    );
     div()
-        .named("table-row")
-        .role(gui::Role::Row)
-        .when(selected, |d| d.aria_selected(true))
-        .transition(Properties::COLORS)
-        .display(Display::Grid)
-        .grid_columns(columns.to_vec())
-        .border_bottom(1.0)
-        .border_color(t.border)
-        .with_interaction(|d, i| {
-            if selected {
-                d.background(t.muted)
-            } else {
-                d.background_while(move || i.hovered(), t.muted.opacity(0.5))
-            }
-        })
+        .named("table-body")
+        .role(gui::Role::RowGroup)
+        .display(Display::Flex)
+        .flex_direction(FlexDirection::Column)
+        .child(rows)
 }
 
 /// `<th>`: a column heading, left-aligned until a class says otherwise.
 #[must_use]
 pub fn table_head(content: impl IntoElement) -> Div {
-    let t = theme();
+    let t = use_theme();
     div()
         .named("table-head")
         .role(gui::Role::ColumnHeader)
@@ -144,7 +254,7 @@ pub fn table_head(content: impl IntoElement) -> Div {
         .height(40.0)
         .padding_x(8.0)
         .text_align(TextAlign::Left)
-        .text_color(t.foreground)
+        .text_color(move || t.color(ColorRole::Foreground))
         .font_weight(500)
         .nowrap(true)
         .child(content)
@@ -166,8 +276,8 @@ pub fn table_cell(content: impl IntoElement) -> Div {
 
 /// A row with one cell across every column, for a table with no rows.
 #[must_use]
-pub fn table_empty(columns: &[Track], content: impl IntoElement) -> Div {
-    let t = theme();
+pub fn table_empty(columns: &[Track], content: impl IntoElement) -> TableRow {
+    let t = use_theme();
     let span = u16::try_from(columns.len()).unwrap_or(u16::MAX);
     table_row(columns, false).child(
         table_cell(
@@ -182,19 +292,23 @@ pub fn table_empty(columns: &[Track], content: impl IntoElement) -> Div {
         .padding(16.0)
         .text_size(14.0)
         .line_height(20.0)
-        .text_color(t.foreground),
+        .text_color(move || t.color(ColorRole::Foreground)),
     )
 }
 
 /// `<caption>`: centred under the table.
 #[must_use]
-pub fn table_caption(caption: impl Into<String>) -> impl IntoElement {
-    let t = theme();
-    text(caption)
+pub fn table_caption<M>(caption: impl IntoValue<String, M>) -> impl IntoElement {
+    let t = use_theme();
+    let caption = match caption.into_value() {
+        Value::Fixed(label) => text(label),
+        Value::Bound(read) => gui::text_bound(move || read()),
+    };
+    caption
         .named("table-caption")
         .margin_top(16.0)
         .text_size(14.0)
         .line_height(20.0)
         .text_align(TextAlign::Center)
-        .text_color(t.muted_foreground)
+        .text_color(move || t.color(ColorRole::MutedForeground))
 }

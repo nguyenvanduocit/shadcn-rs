@@ -4,7 +4,7 @@ use shadcn::{
     ButtonSize, ButtonVariant, CheckedState, MenuItem, button, checkbox, dropdown_menu, dropdown_menu_checkbox_item,
     dropdown_menu_content, dropdown_menu_item, dropdown_menu_label, dropdown_menu_separator, dropdown_menu_trigger,
     input, table, table_body, table_caption, table_cell, table_empty, table_footer, table_head, table_header,
-    table_row, theme,
+    table_row,
 };
 
 use crate::{Render, Shot, demo, page, section};
@@ -32,7 +32,7 @@ const PAYMENTS: [(&str, u32, &str, &str); 5] = [
 const PAGE_SIZE: usize = 10;
 
 /// The columns, in order, and whether the "Columns" menu can hide each.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Column {
     Select,
     Status,
@@ -60,6 +60,7 @@ impl Column {
 
 /// What the data table keeps: TanStack's filter, sorting, selection,
 /// visibility and page state, and each row's actions menu.
+#[derive(Clone, Copy)]
 struct DataTable {
     filter: TextField,
     /// `Some(true)` sorts emails descending.
@@ -141,32 +142,51 @@ fn capitalize(word: &str) -> String {
         .unwrap_or_default()
 }
 
-fn data_table(dt: &DataTable) -> Div {
-    let t = theme();
-    let columns: Vec<Column> = Column::ALL.into_iter().filter(|&c| dt.visible(c)).collect();
-    let tracks: Vec<Track> = columns.iter().map(|c| c.track()).collect();
-    let rows = dt.filtered();
-    let start = dt.page.get().saturating_mul(PAGE_SIZE);
-    let page: Vec<usize> = rows.iter().copied().skip(start).take(PAGE_SIZE).collect();
-    let page_ids: Vec<&'static str> = page.iter().filter_map(|&i| PAYMENTS.get(i).map(|p| p.0)).collect();
-    let picked = page_ids.iter().filter(|id| dt.is_selected(id)).count();
-    let all_state = if picked > 0 && picked == page_ids.len() {
-        CheckedState::Checked
-    } else if picked > 0 {
-        CheckedState::Indeterminate
-    } else {
-        CheckedState::Unchecked
-    };
+fn data_table(dt: &DataTable) -> impl IntoElement {
+    let dt = *dt;
+    gui::component::once::component(move || payments_view(dt))
+}
 
-    let head = |c: Column| -> Element {
+fn payments_view(dt: DataTable) -> Div {
+    let t = shadcn::use_theme();
+    let columns = move || Column::ALL.into_iter().filter(|&c| dt.visible(c)).collect::<Vec<_>>();
+    let tracks = move || columns().into_iter().map(Column::track).collect::<Vec<_>>();
+    let filtered = gui::Computed::new(move || dt.filtered());
+    let page = gui::Computed::new(move || {
+        filtered.with(|rows| {
+            rows.iter()
+                .copied()
+                .skip(dt.page.get().saturating_mul(PAGE_SIZE))
+                .take(PAGE_SIZE)
+                .collect::<Vec<_>>()
+        })
+    });
+    let page_ids = move || {
+        page.with(|rows| {
+            rows.iter()
+                .filter_map(|&i| PAYMENTS.get(i).map(|p| p.0))
+                .collect::<Vec<_>>()
+        })
+    };
+    let all_state = move || {
+        let ids = page_ids();
+        let picked = ids.iter().filter(|id| dt.is_selected(id)).count();
+        if picked == 0 {
+            CheckedState::Unchecked
+        } else if picked == ids.len() {
+            CheckedState::Checked
+        } else {
+            CheckedState::Indeterminate
+        }
+    };
+    let head = move |c: Column| -> Element {
         match c {
             Column::Select => {
                 let set = dt.selected;
-                let ids = page_ids.clone();
                 table_head(
                     checkbox()
                         .checked(all_state)
-                        .on_change(move |on| select(&set, &ids, on)),
+                        .on_change(move |on| select(&set, &page_ids(), on)),
                 )
                 .padding_right(0.0)
                 .into_element()
@@ -187,7 +207,7 @@ fn data_table(dt: &DataTable) -> Div {
             Column::Actions => table_head(Element::Empty).into_element(),
         }
     };
-    let cell = |c: Column, i: usize| -> Element {
+    let cell = move |c: Column, i: usize| -> Element {
         let Some(&(id, amount, status, email)) = PAYMENTS.get(i) else {
             return Element::Empty;
         };
@@ -196,7 +216,7 @@ fn data_table(dt: &DataTable) -> Div {
                 let set = dt.selected;
                 table_cell(
                     checkbox()
-                        .checked(dt.is_selected(id))
+                        .checked(move || dt.is_selected(id))
                         .on_change(move |on| select(&set, &[id], on)),
                 )
                 .padding_right(0.0)
@@ -244,28 +264,32 @@ fn data_table(dt: &DataTable) -> Div {
         }
     };
 
-    let body = if page.is_empty() {
-        // A row and a cell across every column (`colspan`, `h-24 text-center`), not `TableEmpty`.
-        let span = u16::try_from(tracks.len()).unwrap_or(u16::MAX);
-        vec![
-            table_row(&tracks, false).child(
+    let body = shadcn::table_body_each(
+        move || {
+            page.with(|rows| {
+                if rows.is_empty() {
+                    vec![None]
+                } else {
+                    rows.iter().copied().map(Some).collect()
+                }
+            })
+        },
+        |id| *id,
+        move |row| match row.key() {
+            None => table_row(&[], false).grid_columns(tracks).child(
                 table_cell("No results.")
-                    .grid_column_span(span)
+                    .grid_column_span(move || u16::try_from(columns().len()).unwrap_or(u16::MAX))
                     .height(96.0)
                     .text_align(TextAlign::Center),
             ),
-        ]
-    } else {
-        page.iter()
-            .map(|&i| {
-                let selected = PAYMENTS.get(i).is_some_and(|p| dt.is_selected(p.0));
-                table_row(&tracks, selected).children(columns.iter().map(|&c| cell(c, i)))
-            })
-            .collect()
-    };
+            Some(i) => table_row(&[], move || PAYMENTS.get(i).is_some_and(|p| dt.is_selected(p.0)))
+                .grid_columns(tracks)
+                .child(gui::component::each(columns, |c| *c, move |c| cell(c.key(), i))),
+        },
+    );
     let hideable = [("status", dt.status), ("email", dt.email), ("amount", dt.amount)];
-    let can_prev = dt.page.get() > 0;
-    let can_next = start.saturating_add(PAGE_SIZE) < rows.len();
+    let can_prev = move || dt.page.get() > 0;
+    let can_next = move || dt.page.get().saturating_add(1).saturating_mul(PAGE_SIZE) < filtered.with(Vec::len);
     let (prev, next) = (dt.page, dt.page);
     div()
         .width(pct(100.0))
@@ -296,13 +320,17 @@ fn data_table(dt: &DataTable) -> Div {
                 ),
         )
         .child(
-            div().radius(8.0).border(1.0).border_color(t.border).child(
-                table()
-                    .child(table_header([
-                        table_row(&tracks, false).children(columns.iter().map(|&c| head(c)))
-                    ]))
-                    .child(table_body(body)),
-            ),
+            div()
+                .radius(8.0)
+                .border(1.0)
+                .border_color(move || t.color(shadcn::theme::ColorRole::Border))
+                .child(
+                    table()
+                        .child(table_header([table_row(&[], false)
+                            .grid_columns(tracks)
+                            .child(gui::component::each(columns, |c| *c, move |c| head(c.key())))]))
+                        .child(body),
+                ),
         )
         .child(
             div()
@@ -316,14 +344,18 @@ fn data_table(dt: &DataTable) -> Div {
                         .flex(Flex::grow(1.0))
                         .text_size(14.0)
                         .line_height(20.0)
-                        .text_color(t.muted_foreground)
-                        .child(format!(
-                            "{} of {} row(s) selected.",
-                            rows.iter()
-                                .filter(|&&i| PAYMENTS.get(i).is_some_and(|p| dt.is_selected(p.0)))
-                                .count(),
-                            rows.len()
-                        )),
+                        .text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground))
+                        .child(gui::text_bound(move || {
+                            filtered.with(|rows| {
+                                format!(
+                                    "{} of {} row(s) selected.",
+                                    rows.iter()
+                                        .filter(|&&i| PAYMENTS.get(i).is_some_and(|p| dt.is_selected(p.0)))
+                                        .count(),
+                                    rows.len()
+                                )
+                            })
+                        })),
                 )
                 .child(
                     div()
@@ -331,13 +363,13 @@ fn data_table(dt: &DataTable) -> Div {
                         .gap(8.0)
                         .child(
                             button(ButtonVariant::Outline, ButtonSize::Sm)
-                                .disabled(!can_prev)
+                                .disabled(move || !can_prev())
                                 .on_click(move |_| prev.update(|p| *p = p.saturating_sub(1)))
                                 .child("Previous"),
                         )
                         .child(
                             button(ButtonVariant::Outline, ButtonSize::Sm)
-                                .disabled(!can_next)
+                                .disabled(move || !can_next())
                                 .on_click(move |_| next.update(|p| *p = p.saturating_add(1)))
                                 .child("Next"),
                         ),

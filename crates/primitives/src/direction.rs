@@ -65,6 +65,14 @@ impl ReadDirection {
         }
     }
 
+    /// The direction now, subscribing the placement or style that reads it.
+    #[must_use]
+    pub fn tracked(self) -> Direction {
+        self.own
+            .or_else(|| self.provided.filter(Signal::is_alive).map(|source| source.get()))
+            .unwrap_or_default()
+    }
+
     /// The direction now (untracked: keys read it, nothing renders by it).
     #[must_use]
     pub fn get(self) -> Direction {

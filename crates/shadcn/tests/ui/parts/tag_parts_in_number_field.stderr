@@ -1,0 +1,5 @@
+error[E0599]: no method named `delete` found for mutable reference `&mut NumberFieldParts<'_>` in the current scope
+ --> tests/ui/parts/tag_parts_in_number_field.rs:3:15
+  |
+3 |         parts.delete();
+  |               ^^^^^^ method not found in `&mut NumberFieldParts<'_>`

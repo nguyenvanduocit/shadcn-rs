@@ -9,12 +9,13 @@ use std::rc::Rc;
 use gui::Color;
 use gui::Properties;
 use gui::prelude::*;
-use gui::{Bind, Div, Element, FocusHandle, Icon, Model, NamedKey, Slot, component, div, icon, text, use_model};
+use gui::{Bind, Div, Element, FocusHandle, Icon, Model, NamedKey, Slot, div, icon, text_bound};
 
 use crate::design::use_design;
 use crate::focus::StateLook;
-use crate::focus::{destructive_ring, focus_ring};
-use crate::theme::theme;
+use crate::form::Prop;
+use crate::theme::use_theme;
+use gui::value::IntoValue;
 
 /// One `<option>` or `<optgroup>` of a native select.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,7 +51,7 @@ pub fn native_select_opt_group(label: &str, options: impl IntoIterator<Item = Na
 }
 
 /// One option as the box knows it.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct Choice {
     value: String,
     /// Its text as Chromium sizes and shows it: four spaces in front inside
@@ -89,25 +90,27 @@ type BoxClass = Slot<Rc<dyn Fn(Div, Div) -> (Div, Div)>>;
 /// `v-model`), or shows one the caller keeps (`value`, `:model-value`);
 /// `on_change` hears each change.
 #[must_use]
-pub fn native_select(entries: impl IntoIterator<Item = NativeSelectEntry>) -> NativeSelect {
+pub fn native_select<M>(entries: impl IntoValue<Vec<NativeSelectEntry>, M>) -> NativeSelect {
     NativeSelect {
         value: Bind::default(),
-        entries: entries.into_iter().collect(),
-        disabled: false,
-        invalid: false,
+        shown: None,
+        entries: Prop(entries.into_value()),
+        disabled: Prop::fixed(false),
+        invalid: Prop::fixed(false),
         focus: None,
         class: None,
     }
 }
 
 /// A [`native_select`] being built.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub struct NativeSelect {
     value: Bind<String>,
-    entries: Vec<NativeSelectEntry>,
-    disabled: bool,
+    shown: Option<Prop<String>>,
+    entries: Prop<Vec<NativeSelectEntry>>,
+    disabled: Prop<bool>,
     /// `aria-invalid`: a destructive border and ring.
-    invalid: bool,
+    invalid: Prop<bool>,
     focus: Option<FocusHandle>,
     class: Option<BoxClass>,
 }
@@ -116,6 +119,7 @@ impl NativeSelect {
     /// Bound both ways to `model` (`v-model`).
     #[must_use]
     pub fn model(mut self, model: impl Into<Model<String>>) -> Self {
+        self.shown = None;
         self.value = self.value.with_model(model);
         self
     }
@@ -123,14 +127,15 @@ impl NativeSelect {
     /// Showing `value`, which the caller keeps (`:model-value`): a change
     /// only calls [`NativeSelect::on_change`].
     #[must_use]
-    pub fn value(mut self, value: impl Into<String>) -> Self {
-        self.value = self.value.with_value(value.into());
+    pub fn value<M>(mut self, value: impl IntoValue<String, M>) -> Self {
+        self.shown = Some(Prop(value.into_value()));
         self
     }
 
     /// Kept by the select, starting at `value` (`default-value`).
     #[must_use]
     pub fn default_value(mut self, value: impl Into<String>) -> Self {
+        self.shown = None;
         self.value = self.value.with_default(value.into());
         self
     }
@@ -143,15 +148,15 @@ impl NativeSelect {
     }
 
     #[must_use]
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+    pub fn disabled<M>(mut self, disabled: impl IntoValue<bool, M>) -> Self {
+        self.disabled = Prop(disabled.into_value());
         self
     }
 
     /// `aria-invalid`: a destructive border and ring.
     #[must_use]
-    pub fn invalid(mut self, invalid: bool) -> Self {
-        self.invalid = invalid;
+    pub fn invalid<M>(mut self, invalid: impl IntoValue<bool, M>) -> Self {
+        self.invalid = Prop(invalid.into_value());
         self
     }
 
@@ -172,59 +177,85 @@ impl NativeSelect {
 
 impl IntoElement for NativeSelect {
     fn into_element(self) -> Element {
-        // A value the caller keeps: nothing to hold, so no instance.
-        if let Some(value) = self.value.as_value() {
-            let bind = self.value.clone();
-            return render(&self, value, move |v| bind.emit(v)).into_element();
-        }
-        component(self, |cx| {
-            let props = cx.props();
-            let value = use_model(props, |p: &NativeSelect| &p.value);
-            move || {
-                let current = value.get();
-                props.with(|p| render(p, &current, move |v| value.set(v)).into_element())
-            }
-        })
-        .named("native_select")
-        .into_element()
+        gui::component::once::component(move || render(&self))
+            .named("native_select")
+            .into_element()
     }
 }
 
 /// The select showing `value`; `on_change` takes the value an arrow key moves to.
-fn render(p: &NativeSelect, value: &str, on_change: impl Fn(String) + 'static) -> Div {
-    let t = theme();
-    let (invalid, disabled) = (p.invalid, p.disabled);
-    let all = choices(&p.entries, false);
-    let enabled: Vec<String> = all.iter().filter(|c| c.enabled).map(|c| c.value.clone()).collect();
-    let current = value.to_owned();
-    let labels = all.iter().map(|c| {
-        text(c.text.clone())
-            .grid_column_start(1)
-            .grid_row_start(1)
-            .nowrap(true)
-            .when(c.value != value, |l| l.invisible(true))
+fn render(p: &NativeSelect) -> Div {
+    let theme = use_theme();
+    let design = use_design();
+    let invalid = gui::Computed::new({
+        let prop = p.invalid.clone();
+        move || prop.get()
     });
+    let disabled = gui::Computed::new({
+        let prop = p.disabled.clone();
+        move || prop.get()
+    });
+    let supplied = p.shown.as_ref().map(|prop| prop.map(|v| Some(v.clone())));
+    let (selected, change) = crate::form::control_model(p.value.clone(), supplied, |v| v);
+    let entries = p.entries.clone();
+    let all = gui::Computed::new(move || choices(&entries.get(), false));
+    let enabled = gui::Computed::new(move || {
+        all.with(|choices| {
+            choices
+                .iter()
+                .filter(|choice| choice.enabled)
+                .map(|choice| choice.value.clone())
+                .collect::<Vec<_>>()
+        })
+    });
+    let labels = gui::component::each(
+        move || {
+            // Values may repeat in separate option groups. Their occurrence in
+            // display order distinguishes them without keying on localized text.
+            let mut occurrences = std::collections::HashMap::<String, usize>::new();
+            all.with(|choices| {
+                choices
+                    .iter()
+                    .map(|choice| {
+                        let ordinal = occurrences.entry(choice.value.clone()).or_default();
+                        let key = (choice.value.clone(), *ordinal);
+                        *ordinal = ordinal.saturating_add(1);
+                        (key, choice.text.clone())
+                    })
+                    .collect()
+            })
+        },
+        |(key, _)| key.clone(),
+        move |row| {
+            let (key, _) = row.key();
+            let hidden = gui::Computed::new(move || selected.with(|v| v.as_ref() != Some(&key)));
+            text_bound(move || row.with_item(|(_, label)| label.clone()))
+                .grid_column_start(1)
+                .grid_row_start(1)
+                .nowrap(true)
+                .invisible(move || hidden.get())
+        },
+    );
     let i = Interaction::new();
     let field = div()
         .transition(Properties::COLOR | Properties::SHADOW)
         .display(Display::Grid)
-        .border_color(if invalid { t.destructive } else { t.input })
         .height(36.0)
         .width(pct(100.0))
         .min_width(0.0)
         .radius(8.0)
         .border(1.0)
-        .background(if t.dark {
-            t.input.opacity(0.3)
-        } else {
-            gui::Color::TRANSPARENT
+        .background(move || {
+            let t = theme.colors();
+            if t.dark {
+                t.input.opacity(if !disabled.get() && i.hovered() { 0.5 } else { 0.3 })
+            } else {
+                Color::TRANSPARENT
+            }
         })
-        .when(t.dark && !disabled, |d| {
-            d.background_while(move || i.hovered(), t.input.opacity(0.5))
-        })
-        .padding_left(use_design().field().padding[0])
-        .padding_y(use_design().field().padding[1])
-        .padding_right(use_design().select().native_end)
+        .padding_left(move || design.field().padding[0])
+        .padding_y(move || design.field().padding[1])
+        .padding_right(move || design.select().native_end)
         .text_size(14.0)
         .line_height(20.0)
         .shadow(Shadow {
@@ -235,29 +266,44 @@ fn render(p: &NativeSelect, value: &str, on_change: impl Fn(String) + 'static) -
             color: Color::BLACK.opacity(0.05),
         })
         .align_items(Align::Center)
-        .ring_while(
-            move || i.focus_visible(),
-            &if invalid {
-                destructive_ring(gui::Style::default(), &t).border_color(t.destructive)
+        .border_color(move || {
+            let t = theme.colors();
+            if invalid.get() {
+                t.destructive
+            } else if i.focus_visible() {
+                t.ring
             } else {
-                focus_ring(gui::Style::default(), &t)
-            },
-        )
-        .children(labels);
+                t.input
+            }
+        })
+        .ring(move || {
+            i.focus_visible().then(|| {
+                let t = theme.colors();
+                Ring::new(
+                    3.0,
+                    if invalid.get() {
+                        t.destructive.opacity(if t.dark { 0.4 } else { 0.2 })
+                    } else {
+                        t.ring.opacity(0.5)
+                    },
+                )
+            })
+        })
+        .child(labels);
     // Vue's `top-1/2 -translate-y-1/2`: centred on the box whatever its height.
     let chevron = div()
         .position(Position::Absolute)
         .top(0.0)
         .bottom(0.0)
-        .right(use_design().select().native_icon_end)
+        .right(move || design.select().native_icon_end)
         .display(Display::Flex)
         .align_items(Align::Center)
         .pass_through()
         .child(
             icon(Icon::ChevronDown)
                 .named("native-select-icon")
-                .text_color(t.muted_foreground)
-                .opacity(use_design().select().native_icon_opacity)
+                .text_color(move || theme.colors().muted_foreground)
+                .opacity(move || design.select().native_icon_opacity)
                 .pass_through(),
         );
     let (field, chevron) = match &p.class {
@@ -268,7 +314,8 @@ fn render(p: &NativeSelect, value: &str, on_change: impl Fn(String) + 'static) -
     let field = field
         .named("native-select")
         .interaction(i)
-        .disabled(disabled)
+        .disabled(move || disabled.get())
+        .aria_invalid(move || invalid.get())
         .cursor_disabled(i)
         .focusable()
         .when_some(p.focus, Div::track_focus)
@@ -277,27 +324,34 @@ fn render(p: &NativeSelect, value: &str, on_change: impl Fn(String) + 'static) -
             if !forward && !ev.is(NamedKey::ArrowUp) {
                 return false;
             }
-            let at = enabled.iter().position(|v| *v == current);
-            let next = match (at, forward) {
-                (None, _) => Some(0),
-                (Some(i), true) => i.checked_add(1),
-                (Some(i), false) => i.checked_sub(1),
-            };
-            if let Some(v) = next.and_then(|i| enabled.get(i)) {
-                on_change(v.clone());
+            let next_value = enabled.with(|enabled| {
+                let at = selected.with(|current| {
+                    current
+                        .as_ref()
+                        .and_then(|v| enabled.iter().position(|choice| choice == v))
+                });
+                let next = match (at, forward) {
+                    (None, _) => Some(0),
+                    (Some(i), true) => i.checked_add(1),
+                    (Some(i), false) => i.checked_sub(1),
+                };
+                next.and_then(|i| enabled.get(i).cloned())
+            });
+            if let Some(v) = next_value {
+                change.call(v);
             }
             true
         });
     div()
         .named("native-select-wrapper")
         .position(Position::Relative)
-        .when(disabled, |d| d.opacity(0.5))
+        .opacity(move || if disabled.get() { 0.5 } else { 1.0 })
         .child(field)
         .child(chevron)
 }
 
 impl crate::form::FormControl for NativeSelect {
-    fn invalid(self, invalid: bool) -> Self {
-        Self { invalid, ..self }
+    fn invalid<K>(self, invalid: impl gui::value::IntoValue<bool, K>) -> Self {
+        self.invalid(invalid)
     }
 }

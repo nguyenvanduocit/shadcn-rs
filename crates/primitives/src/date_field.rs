@@ -74,7 +74,7 @@ use std::fmt;
 
 use gui::events::{KeyEvent, NamedKey};
 use gui::focus::FocusHandle;
-use gui::{Computed, Derive, Direction, Div, Role, Signal, UseModel, ValueRange, watch};
+use gui::{Computed, Derive, Direction, Div, Role, Signal, ValueRange, watch};
 
 use crate::time_field::Time;
 
@@ -82,6 +82,7 @@ use crate::availability::Availability;
 use crate::date::{CalendarDate, CalendarLocale, CalendarSystem, DatePart, DateStrings, digit_value};
 use crate::direction::ReadDirection;
 use crate::form::{FormData, Submit};
+use crate::listbox::{Bound, Held};
 
 /// One editable part of a date or time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -523,30 +524,30 @@ impl Submit for DateRangeEntry {
 /// Where a field's entry is kept: a value of its own, one end of a range's
 /// (the two fields of a range read and write one value, so they never
 /// disagree), or a time's ([`crate::time_field`]). Each reads and writes
-/// through its part's [`UseModel`] and nowhere else.
-enum Source<P: 'static> {
-    Whole(UseModel<P, DateEntry>),
-    Start(UseModel<P, DateRangeEntry>),
-    End(UseModel<P, DateRangeEntry>),
-    Time(UseModel<P, Time>),
+/// through its part's [`Bound`] and nowhere else.
+enum Source {
+    Whole(Bound<DateEntry>),
+    Start(Bound<DateRangeEntry>),
+    End(Bound<DateRangeEntry>),
+    Time(Bound<Time>),
 }
 
-impl<P: 'static> Clone for Source<P> {
+impl Clone for Source {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for Source<P> {}
+impl Copy for Source {}
 
-impl<P: 'static> Source<P> {
+impl Source {
     /// The entry (tracked).
     fn get(self) -> DateEntry {
         match self {
             Self::Whole(m) => m.get(),
-            Self::Start(m) => m.with(|r| r.start),
-            Self::End(m) => m.with(|r| r.end),
-            Self::Time(m) => m.with(|t| t.entry()),
+            Self::Start(m) => m.get().start,
+            Self::End(m) => m.get().end,
+            Self::Time(m) => m.get().entry(),
         }
     }
 
@@ -585,8 +586,8 @@ enum Moved {
 /// A date field's state: its value, read and written through the part's
 /// [`UseModel`] and nowhere else, the digits being typed, the day period
 /// waiting for an hour, and each segment's focus. Made once in setup, `Copy`.
-pub struct DateField<P: 'static> {
-    value: Source<P>,
+pub struct DateField {
+    value: Source,
     options: Computed<DateFieldOptions>,
     /// `aria-invalid`: what the field's kind makes invalid of its value.
     invalid: Computed<bool>,
@@ -605,39 +606,40 @@ pub struct DateField<P: 'static> {
     direction: ReadDirection,
 }
 
-impl<P: 'static> Clone for DateField<P> {
+impl Clone for DateField {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for DateField<P> {}
+impl Copy for DateField {}
 
-impl<P: 'static> PartialEq for DateField<P> {
+impl PartialEq for DateField {
     fn eq(&self, other: &Self) -> bool {
         self.typed == other.typed
     }
 }
 
-impl<P: 'static> fmt::Debug for DateField<P> {
+impl fmt::Debug for DateField {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DateField").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static> DateField<P> {
+impl DateField {
     /// Segments showing `value` (the part's `v-model`) with `options`, its
     /// arrows by `direction`, called in the setup that made it. What was
     /// typed is forgotten whenever focus moves.
     #[must_use]
     #[track_caller]
     pub fn new(
-        value: UseModel<P, DateEntry>,
+        value: impl Held<DateEntry>,
         options: impl Fn() -> DateFieldOptions + 'static,
         direction: ReadDirection,
     ) -> Self {
+        let value = Bound::new(value);
         let options = Computed::new(options);
-        let invalid = Computed::new(move || value.with(|v| v.date()).is_some_and(|d| options.with(|o| o.bad(d))));
+        let invalid = Computed::new(move || value.get().date().is_some_and(|d| options.with(|o| o.bad(d))));
         Self::build(Source::Whole(value), options, invalid, false, direction)
     }
 
@@ -649,10 +651,11 @@ impl<P: 'static> DateField<P> {
     #[must_use]
     #[track_caller]
     pub fn range(
-        value: UseModel<P, DateRangeEntry>,
+        value: impl Held<DateRangeEntry>,
         options: impl Fn() -> DateFieldOptions + 'static,
         direction: ReadDirection,
     ) -> (Self, Self) {
+        let value = Bound::new(value);
         let options = Computed::new(options);
         let invalid = Computed::new(move || {
             let r = value.get();
@@ -674,7 +677,7 @@ impl<P: 'static> DateField<P> {
     /// The time segments of `value` with `options` and `invalid` (a time
     /// field's own bounds): [`crate::time_field::TimeField`]'s engine.
     pub(crate) fn time(
-        value: UseModel<P, Time>,
+        value: Bound<Time>,
         options: Computed<DateFieldOptions>,
         invalid: Computed<bool>,
         direction: ReadDirection,
@@ -685,7 +688,7 @@ impl<P: 'static> DateField<P> {
     /// The time segments of a dated `value` (a date-time whose day stays as
     /// it is): [`crate::time_field::TimeField::over`]'s engine.
     pub(crate) fn time_of(
-        value: UseModel<P, DateEntry>,
+        value: Bound<DateEntry>,
         options: Computed<DateFieldOptions>,
         invalid: Computed<bool>,
         direction: ReadDirection,
@@ -694,7 +697,7 @@ impl<P: 'static> DateField<P> {
     }
 
     fn build(
-        value: Source<P>,
+        value: Source,
         options: Computed<DateFieldOptions>,
         invalid: Computed<bool>,
         time_only: bool,
@@ -1134,10 +1137,9 @@ impl<P: 'static> DateField<P> {
     /// segments take no focus, so it stays where it is.
     #[must_use]
     pub fn root(self, d: Div) -> Div {
-        let availability = self.options.with(|o| o.availability);
         d.role(Role::Group)
-            .unavailable(availability != Availability::Enabled)
-            .aria_invalid(self.invalid())
+            .unavailable(move || self.availability() != Availability::Enabled)
+            .aria_invalid(move || self.invalid())
             .press_focuses(move || {
                 if self.focused() {
                     return None;
@@ -1167,38 +1169,41 @@ impl<P: 'static> DateField<P> {
     #[must_use]
     pub fn segment(self, s: Segment, d: Div) -> Div {
         let handle = self.focus.get(s.index()).copied().unwrap_or_default();
-        let v = self.value.get();
-        let (strings, availability, readonly) = self.options.with(|o| {
-            (
-                o.strings.clone().unwrap_or_else(|| o.locale.strings()),
-                o.availability,
-                o.readonly,
-            )
-        });
-        let name = match s {
-            Segment::Year => strings.year,
-            Segment::Month => strings.month,
-            Segment::Day => strings.day,
-            Segment::Hour => strings.hour,
-            Segment::Minute => strings.minute,
-            Segment::Second => strings.second,
-            Segment::DayPeriod => strings.day_period,
+        let name = move || {
+            let strings = self.strings();
+            match s {
+                Segment::Year => strings.year,
+                Segment::Month => strings.month,
+                Segment::Day => strings.day,
+                Segment::Hour => strings.hour,
+                Segment::Minute => strings.minute,
+                Segment::Second => strings.second,
+                Segment::DayPeriod => strings.day_period,
+            }
         };
-        let (min, max) = self.span(s, v);
-        let now = self.shown_value(s, v);
-        let text = if now.is_some() { self.text(s) } else { strings.blank };
-        availability
-            .apply(d.track_focus(handle))
+        d.track_focus(handle)
+            .disabled(move || self.availability() == Availability::Disabled)
+            .unavailable(move || self.availability() == Availability::Unavailable)
             .role(Role::SpinButton)
             .aria_label(name)
-            .aria_value_range(ValueRange {
-                now: now.map(f64::from),
-                min: f64::from(min),
-                max: f64::from(max),
-                text: Some(text),
+            .aria_value_range(move || {
+                let v = self.value.get();
+                let (min, max) = self.span(s, v);
+                let now = self.shown_value(s, v);
+                let text = if now.is_some() {
+                    self.text(s)
+                } else {
+                    self.strings().blank
+                };
+                ValueRange {
+                    now: now.map(f64::from),
+                    min: f64::from(min),
+                    max: f64::from(max),
+                    text: Some(text),
+                }
             })
-            .aria_invalid(self.invalid())
-            .aria_readonly(readonly)
+            .aria_invalid(move || self.invalid())
+            .aria_readonly(move || self.options.with(|o| o.readonly))
             .on_key_down(move |ev| self.key(s, ev))
     }
 

@@ -3,8 +3,7 @@ use gui::{ScenarioError, Signal, div, span};
 use shadcn::{
     ButtonSize, ButtonVariant, FieldLegendVariant, FieldOrientation, FieldStack, Orientation, button, checkbox, field,
     field_checkbox_group, field_choices, field_content, field_description, field_group, field_label, field_label_card,
-    field_legend, field_separator, field_set, field_title, input, radio_group, radio_group_item, select, slider,
-    switch, textarea,
+    field_legend, field_separator, field_set, field_title, input, radio_group, select, slider, switch, textarea,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -13,19 +12,12 @@ const V: FieldOrientation = FieldOrientation::Vertical;
 const H: FieldOrientation = FieldOrientation::Horizontal;
 const R: FieldOrientation = FieldOrientation::Responsive;
 
-/// A label that flips its checkbox, as `<label for>` does.
-fn label_for(name: &str, checked: &Signal<bool>) -> gui::Div {
-    let flip = *checked;
-    field_label(name.to_owned())
-        .font_weight(400)
-        .on_click(move |_| flip.update(|c| *c = !*c))
-}
-
 /// A checkbox beside its label, in a horizontal field.
 fn check(name: &str, checked: &Signal<bool>) -> FieldStack {
+    let pair = shadcn::ControlLabel::new();
     field(H, false)
-        .child(checkbox().model(*checked))
-        .child(label_for(name, checked))
+        .child(checkbox().model(*checked).class(move |d| pair.control(d)))
+        .child(pair.label(field_label(name.to_owned()).font_weight(400)))
 }
 
 /// A select of `values` (each its own label) with nothing chosen.
@@ -189,20 +181,19 @@ pub fn render() -> Render {
                 ),
         );
 
-        let chosen = compute.get();
-        let card = |value: &'static str, title: &str, description: &str| {
-            let choose = compute;
-            field_label_card(
-                field(H, false)
-                    .child(
-                        field_content()
-                            .child(field_title(title))
-                            .child(field_description(description)),
-                    )
-                    .child(radio_group_item(value)),
-                chosen.as_deref() == Some(value),
-            )
-            .on_click(move |_| choose.set(Some(value.to_owned())))
+        let card = move |value: &'static str, title: &'static str, description: &'static str| {
+            move |control, pair: shadcn::ControlLabel| {
+                pair.label(field_label_card(
+                    field(H, false)
+                        .child(
+                            field_content()
+                                .child(field_title(title))
+                                .child(field_description(description)),
+                        )
+                        .child(control),
+                    move || compute.get().as_deref() == Some(value),
+                ))
+            }
         };
         let choice_demo = div().width(pct(100.0)).max_width(448.0).child(
             field_group().child(
@@ -212,16 +203,22 @@ pub fn render() -> Render {
                     .child(field_choices(
                         radio_group()
                             .model(compute)
-                            .child(card(
+                            .item(
                                 "kubernetes",
-                                "Kubernetes",
-                                "Run GPU workloads on a K8s configured cluster.",
-                            ))
-                            .child(card(
+                                card(
+                                    "kubernetes",
+                                    "Kubernetes",
+                                    "Run GPU workloads on a K8s configured cluster.",
+                                ),
+                            )
+                            .item(
                                 "vm",
-                                "Virtual Machine",
-                                "Access a VM configured cluster to run GPU workloads.",
-                            )),
+                                card(
+                                    "vm",
+                                    "Virtual Machine",
+                                    "Access a VM configured cluster to run GPU workloads.",
+                                ),
+                            ),
                     )),
             ),
         );
@@ -253,10 +250,12 @@ pub fn render() -> Render {
                 ),
         );
 
-        let radio = |value: &str, name: &str| {
-            field(H, false)
-                .child(radio_group_item(value))
-                .child(field_label(name.to_owned()).font_weight(400))
+        let radio = |name: &'static str| {
+            move |control, pair: shadcn::ControlLabel| {
+                field(H, false)
+                    .child(control)
+                    .child(pair.label(field_label(name).font_weight(400)))
+            }
         };
         let radio_demo = div().width(pct(100.0)).max_width(448.0).child(
             field_set()
@@ -266,9 +265,9 @@ pub fn render() -> Render {
                 ))
                 .child(field_choices(
                     radio_group()
-                        .child(radio("monthly", "Monthly ($9.99/month)"))
-                        .child(radio("yearly", "Yearly ($99.99/year)"))
-                        .child(radio("lifetime", "Lifetime ($299.99)")),
+                        .item("monthly", radio("Monthly ($9.99/month)"))
+                        .item("yearly", radio("Yearly ($99.99/year)"))
+                        .item("lifetime", radio("Lifetime ($299.99)")),
                 )),
         );
 

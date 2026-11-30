@@ -12,10 +12,11 @@ use gui::{Color, Div, Element, FocusHandle, InputType, NamedKey, Style, TextFiel
 
 use crate::button::{ButtonSize, ButtonVariant, button};
 use crate::design::use_design;
-use crate::focus::{StateLook, destructive_ring, focus_ring};
+use crate::form::Prop;
 use crate::input::{Input, input};
 use crate::textarea::textarea;
-use crate::theme::{theme, use_theme};
+use crate::theme::use_theme;
+use gui::value::IntoValue;
 
 /// Where an addon sits (`align`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -31,20 +32,35 @@ pub enum InputGroupAlign {
     BlockEnd,
 }
 
+impl InputGroupAlign {
+    fn block(self) -> bool {
+        matches!(self, Self::BlockStart | Self::BlockEnd)
+    }
+    fn order(self) -> u8 {
+        match self {
+            Self::BlockStart => 0,
+            Self::InlineStart => 1,
+            Self::InlineEnd => 3,
+            Self::BlockEnd => 4,
+        }
+    }
+}
+
 /// The input or textarea of a group.
 pub struct InputGroupControl {
     el: Input,
     focus: FocusHandle,
     multiline: bool,
-    invalid: bool,
+    invalid: Prop<bool>,
+    disabled: Prop<bool>,
     /// The padding it was made with: a side the caller changed since wins
     /// over the group's rules, as shadcn's demos do with `!pl-1`.
-    made_with: gui::style::Edges<f32>,
+    made_with: Prop<gui::style::Edges<f32>>,
 }
 
 impl InputGroupControl {
     #[must_use]
-    pub fn placeholder(self, text: impl Into<String>) -> Self {
+    pub fn placeholder<M>(self, text: impl gui::value::IntoValue<String, M>) -> Self {
         Self {
             el: self.el.placeholder(text),
             ..self
@@ -54,23 +70,26 @@ impl InputGroupControl {
     /// `aria-invalid`: the group's border turns destructive, and its focus
     /// ring with it (`has-[[data-slot][aria-invalid=true]]`).
     #[must_use]
-    pub fn invalid(self, invalid: bool) -> Self {
-        Self { invalid, ..self }
+    pub fn invalid<M>(self, invalid: impl IntoValue<bool, M>) -> Self {
+        Self {
+            invalid: Prop(invalid.into_value()),
+            ..self
+        }
     }
 
     /// Disable the control alone (`<InputGroupInput disabled>`); the addons
     /// keep their colour, as they dim only for [`InputGroup::disabled`].
     #[must_use]
-    pub fn disabled(self, disabled: bool) -> Self {
+    pub fn disabled<M>(self, disabled: impl IntoValue<bool, M>) -> Self {
         Self {
-            el: self.el.disabled(disabled),
+            disabled: Prop(disabled.into_value()),
             ..self
         }
     }
 
     /// What the control holds (`<InputGroupInput type>`).
     #[must_use]
-    pub fn input_type(self, input_type: InputType) -> Self {
+    pub fn input_type<M>(self, input_type: impl IntoValue<InputType, M>) -> Self {
         Self {
             el: self.el.input_type(input_type),
             ..self
@@ -121,21 +140,30 @@ pub fn input_group_input(field: &TextField) -> InputGroupControl {
 /// A textarea that is the group's control.
 #[must_use]
 pub fn input_group_textarea(field: &TextField) -> InputGroupControl {
+    let design = use_design();
     control(
         frameless(textarea().field(*field).named("input-group-control"))
-            .padding_y(use_design().input_group().textarea_y),
+            .padding_y(move || design.input_group().textarea_y),
         field.focus,
         true,
     )
 }
 
 fn control(mut el: Input, focus: FocusHandle, multiline: bool) -> InputGroupControl {
-    let made_with = el.style_mut().padding;
+    let (style, bindings) = el.style_and_bindings();
+    let base = style.clone();
+    let bindings = bindings.cloned().unwrap_or_default();
+    let made_with = Prop(gui::value::Value::Bound(std::rc::Rc::new(move || {
+        let mut style = base.clone();
+        bindings.apply_to(&mut style);
+        style.padding
+    })));
     InputGroupControl {
         el,
         focus,
         multiline,
-        invalid: false,
+        invalid: Prop::fixed(false),
+        disabled: Prop::fixed(false),
         made_with,
     }
 }
@@ -158,7 +186,7 @@ fn frameless(el: Input) -> Input {
 /// One addon; fill it with `.child`, and add a button or a key with
 /// `.button` / `.kbd` so the addon tucks it towards the frame's edge.
 pub struct InputGroupAddon {
-    align: InputGroupAlign,
+    align: Prop<InputGroupAlign>,
     el: Div,
     has_button: bool,
     has_kbd: bool,
@@ -205,11 +233,15 @@ impl Styled for InputGroupAddon {
 
 /// An addon at `align`.
 #[must_use]
-pub fn input_group_addon(align: InputGroupAlign) -> InputGroupAddon {
-    let t = theme();
+pub fn input_group_addon<M>(align: impl IntoValue<InputGroupAlign, M>) -> InputGroupAddon {
+    let align = Prop(align.into_value());
+    let design = use_design();
+    let left = align.clone();
+    let right = align.clone();
+    let t = use_theme();
     let el = div()
         .named("input-group-addon")
-        .text_color(t.muted_foreground)
+        .text_color(move || t.colors().muted_foreground)
         .display(Display::Flex)
         .height(Length::Auto)
         .cursor(Cursor::Text)
@@ -220,14 +252,19 @@ pub fn input_group_addon(align: InputGroupAlign) -> InputGroupAddon {
         .text_size(14.0)
         .line_height(20.0)
         .font_weight(500);
-    let el = match align {
-        InputGroupAlign::InlineStart => el.padding_left(use_design().input_group().inline_x),
-        InputGroupAlign::InlineEnd => el.padding_right(use_design().input_group().inline_x),
-        InputGroupAlign::BlockStart | InputGroupAlign::BlockEnd => el
-            .width(pct(100.0))
-            .justify_content(Justify::Start)
-            .padding_x(use_design().input_group().block_x),
-    };
+    let el = el
+        .width(align.map(|a| if a.block() { pct(100.0) } else { Length::Auto }))
+        .justify_content(align.map(|a| if a.block() { Justify::Start } else { Justify::Center }))
+        .padding_left(move || match left.get() {
+            InputGroupAlign::InlineStart => design.input_group().inline_x,
+            InputGroupAlign::InlineEnd => 0.0,
+            _ => design.input_group().block_x,
+        })
+        .padding_right(move || match right.get() {
+            InputGroupAlign::InlineEnd => design.input_group().inline_x,
+            InputGroupAlign::InlineStart => 0.0,
+            _ => design.input_group().block_x,
+        });
     InputGroupAddon {
         align,
         el,
@@ -241,7 +278,7 @@ pub struct InputGroup {
     root: Div,
     body: Body,
     addons: Vec<InputGroupAddon>,
-    disabled: bool,
+    disabled: Prop<bool>,
 }
 
 /// What a group frames besides its addons.
@@ -265,13 +302,16 @@ pub fn input_group_content(content: Div) -> InputGroup {
 }
 
 fn frame(body: Body) -> InputGroup {
-    let t = theme();
+    let t = use_theme();
     InputGroup {
         root: div()
             .named("input-group")
             .transition(Properties::COLOR | Properties::SHADOW)
-            .border_color(t.input)
-            .when(t.dark, |d| d.background(t.input.opacity(0.3)))
+            .border_color(move || t.colors().input)
+            .background(move || {
+                let t = t.colors();
+                t.dark.then(|| t.input.opacity(0.3))
+            })
             .position(Position::Relative)
             .display(Display::Flex)
             .width(pct(100.0))
@@ -289,7 +329,7 @@ fn frame(body: Body) -> InputGroup {
             .min_width(0.0),
         body,
         addons: Vec::new(),
-        disabled: false,
+        disabled: Prop::fixed(false),
     }
 }
 
@@ -302,8 +342,11 @@ impl InputGroup {
 
     /// Disable the control and dim the addons (`data-disabled="true"`).
     #[must_use]
-    pub fn disabled(self, disabled: bool) -> Self {
-        Self { disabled, ..self }
+    pub fn disabled<M>(self, disabled: impl IntoValue<bool, M>) -> Self {
+        Self {
+            disabled: Prop(disabled.into_value()),
+            ..self
+        }
     }
 }
 
@@ -317,126 +360,191 @@ impl Styled for InputGroup {
 
 impl IntoElement for InputGroup {
     fn into_element(self) -> Element {
-        let t = theme();
+        let t = use_theme();
         let Self {
             root,
             body,
             addons,
             disabled,
         } = self;
-        let has = |a: InputGroupAlign| addons.iter().any(|x| x.align == a);
-        let (block_start, block_end) = (has(InputGroupAlign::BlockStart), has(InputGroupAlign::BlockEnd));
-        let root = root
-            .when(block_start || block_end, |d| d.height(Length::Auto))
-            .when(block_start || block_end, |d| {
-                d.display(Display::Flex).flex_direction(FlexDirection::Column)
-            });
+        let positions: Vec<_> = addons.iter().map(|addon| addon.align.clone()).collect();
+        let fixed = positions.iter().all(|p| matches!(p.0, gui::value::Value::Fixed(_)));
+        let read = move || positions.iter().map(Prop::get).collect::<Vec<_>>();
+        let positions = if fixed {
+            Prop::fixed(read())
+        } else {
+            Prop(gui::value::Value::Bound(std::rc::Rc::new(read)))
+        };
+        let multiline = matches!(&body, Body::Control(c) if c.multiline);
+        let focus = match &body {
+            Body::Control(c) => Some(c.focus),
+            Body::Content(_) => None,
+        };
+        let mut children: Vec<Element> = addons
+            .into_iter()
+            .map(|a| {
+                let disabled = disabled.clone();
+                place(a, focus, disabled)
+            })
+            .collect();
         let control = match body {
             Body::Control(control) => *control,
             Body::Content(content) => {
-                let (mut above, mut below) = (Vec::new(), Vec::new());
-                for a in addons {
-                    let list = if a.align == InputGroupAlign::BlockStart {
-                        &mut above
-                    } else {
-                        &mut below
-                    };
-                    list.push(place(a, None).when(disabled, |a| a.opacity(0.5)).into_element());
-                }
-                return root.children(above).child(*content).children(below).into_element();
+                children.push((*content).into_element());
+                return ordered(root, children, positions, true, false);
             }
         };
-        let (inline_start, inline_end) = (has(InputGroupAlign::InlineStart), has(InputGroupAlign::InlineEnd));
         let one_line = !control.multiline;
-        let root = root.when(control.multiline, |d| d.height(Length::Auto));
         // The control's `:focus-visible` (a text control shows focus however
         // it came), bound to the frame's border and ring: focus moving
         // reruns those bindings, not this render.
         let focus = control.focus;
-        let root = if control.invalid {
-            let ring = destructive_ring(Style::default(), &t).border_color(t.destructive);
-            root.border_color(t.destructive)
-                .ring_while(move || focus.is_focused(), &ring)
-        } else {
-            root.ring_while(move || focus.is_focused(), &focus_ring(Style::default(), &t))
-        };
-        let InputGroupControl {
-            mut el,
-            focus,
-            made_with,
-            ..
-        } = control;
-        let own = el.style_mut().padding;
-        let beside = use_design().input_group().control_beside;
-        let field = el
-            .when(disabled, |c| c.disabled(true))
-            .when(one_line && inline_start && own.left == made_with.left, |c| {
-                c.padding_left(beside)
+        let invalid = control.invalid;
+        let border = invalid.clone();
+        let aria = invalid.clone();
+        let root = root
+            .border_color(move || {
+                let t = t.colors();
+                if border.get() {
+                    t.destructive
+                } else if focus.is_focused() {
+                    t.ring
+                } else {
+                    t.input
+                }
             })
-            .when(one_line && inline_end && own.right == made_with.right, |c| {
-                c.padding_right(beside)
-            })
-            .when(one_line && block_start && own.bottom == made_with.bottom, |c| {
-                c.padding_bottom(12.0)
-            })
-            .when(one_line && block_end && own.top == made_with.top, |c| {
-                c.padding_top(12.0)
-            })
-            // In the column a block addon makes, the input's `flex-1` basis
-            // overrides its `h-9`: it is as tall as its text, and a browser
-            // input's text box is the font's own height (Inter's 1.21em, 17px
-            // at text-sm), not its line height.
-            .when(one_line && (block_start || block_end), |c| {
-                c.height(Length::Auto).line_height(17.0)
+            .ring(move || {
+                focus.is_focused().then(|| {
+                    let t = t.colors();
+                    let color = if invalid.get() {
+                        t.destructive.opacity(if t.dark { 0.4 } else { 0.2 })
+                    } else {
+                        t.ring.opacity(0.5)
+                    };
+                    Ring::new(3.0, color)
+                })
             });
-        let (mut above, mut before, mut after, mut below) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for a in addons {
-            let list = match a.align {
-                InputGroupAlign::BlockStart => &mut above,
-                InputGroupAlign::InlineStart => &mut before,
-                InputGroupAlign::InlineEnd => &mut after,
-                InputGroupAlign::BlockEnd => &mut below,
-            };
-            list.push(place(a, Some(focus)).when(disabled, |a| a.opacity(0.5)).into_element());
-        }
-        root.children(above)
-            .children(before)
-            .child(field)
-            .children(after)
-            .children(below)
-            .into_element()
+        let InputGroupControl { el, made_with, .. } = control;
+        let placement = positions.clone();
+        let design = use_design();
+        let group_disabled = disabled;
+        let field = el
+            .disabled(move || group_disabled.get() || control.disabled.get())
+            .map(move |el| el.aria_invalid(aria.clone()))
+            .into_element();
+        let field = if one_line {
+            field.restyle(move |style| {
+                let a = placement.get();
+                let own = style.padding;
+                let made_with = made_with.get();
+                let beside = design.input_group().control_beside;
+                style
+                    .when(
+                        own.left == made_with.left && a.contains(&InputGroupAlign::InlineStart),
+                        |s| s.padding_left(beside),
+                    )
+                    .when(
+                        own.right == made_with.right && a.contains(&InputGroupAlign::InlineEnd),
+                        |s| s.padding_right(beside),
+                    )
+                    .when(
+                        own.bottom == made_with.bottom && a.contains(&InputGroupAlign::BlockStart),
+                        |s| s.padding_bottom(12.0),
+                    )
+                    .when(
+                        own.top == made_with.top && a.contains(&InputGroupAlign::BlockEnd),
+                        |s| s.padding_top(12.0),
+                    )
+                    .when(a.iter().any(|p| p.block()), |s| {
+                        s.height(Length::Auto).line_height(17.0)
+                    })
+            })
+        } else {
+            field
+        };
+        children.push(field);
+        ordered(root, children, positions, false, multiline)
     }
 }
 
+/// Keep the control and its addons mounted as their visual and focus order changes.
+fn ordered(
+    root: Div,
+    children: Vec<Element>,
+    positions: Prop<Vec<InputGroupAlign>>,
+    content: bool,
+    multiline: bool,
+) -> Element {
+    let order = move |positions: &[InputGroupAlign]| {
+        let mut ids: Vec<_> = (0..=positions.len()).collect();
+        ids.sort_by_key(|&id| {
+            positions.get(id).map_or(2, |a| {
+                if content && *a != InputGroupAlign::BlockStart {
+                    3
+                } else {
+                    a.order()
+                }
+            })
+        });
+        ids
+    };
+    let frame = positions.clone();
+    let root = match positions.0 {
+        gui::value::Value::Fixed(positions) => root
+            .children(order(&positions).into_iter().filter_map(|id| children.get(id).cloned()))
+            .into_element(),
+        gui::value::Value::Bound(read) => root
+            .child(gui::component::each(
+                move || order(&read()),
+                |id| *id,
+                move |row| children.get(row.key()).cloned(),
+            ))
+            .into_element(),
+    };
+    root.restyle(move |style| {
+        let block = frame.get().iter().any(|a| a.block());
+        style
+            .when(block || multiline, |s| s.height(Length::Auto))
+            .when(block, |s| s.flex_direction(FlexDirection::Column))
+    })
+}
+
 /// An addon's spacing by its place and content; a click on it focuses the control.
-fn place(addon: InputGroupAddon, focus: Option<FocusHandle>) -> Div {
+fn place(addon: InputGroupAddon, focus: Option<FocusHandle>, disabled: Prop<bool>) -> Element {
     let InputGroupAddon {
         align,
-        mut el,
+        el,
         has_button,
         has_kbd,
     } = addon;
-    let border_b = el.style_mut().border_widths.bottom > 0.0;
-    let border_t = el.style_mut().border_widths.top > 0.0;
-    let parts = use_design().input_group();
-    let pull = if has_button {
-        parts.pull_button
-    } else if has_kbd {
-        parts.pull_kbd
-    } else {
-        0.0
-    };
-    let block = parts.block_y;
-    let el = match align {
-        InputGroupAlign::InlineStart => el.margin_left(pull),
-        InputGroupAlign::InlineEnd => el.margin_right(pull),
-        InputGroupAlign::BlockStart => el.padding_top(block).when(border_b, |e| e.padding_bottom(block)),
-        InputGroupAlign::BlockEnd => el.padding_bottom(block).when(border_t, |e| e.padding_top(block)),
-    };
-    match focus {
+    let design = use_design();
+    let el = match focus {
         Some(focus) => el.on_click(move |_| focus.focus()),
         None => el,
-    }
+    };
+    el.into_element().restyle(move |s| {
+        let parts = design.input_group();
+        let pull = if has_button {
+            parts.pull_button
+        } else if has_kbd {
+            parts.pull_kbd
+        } else {
+            0.0
+        };
+        let block = parts.block_y;
+        let s = s.when(disabled.get(), |s| s.opacity(0.5));
+        let borders = s.border_widths;
+        match align.get() {
+            InputGroupAlign::InlineStart => s.margin_left(pull),
+            InputGroupAlign::InlineEnd => s.margin_right(pull),
+            InputGroupAlign::BlockStart => s
+                .padding_top(block)
+                .when(borders.bottom > 0.0, |s| s.padding_bottom(block)),
+            InputGroupAlign::BlockEnd => s
+                .padding_bottom(block)
+                .when(borders.top > 0.0, |s| s.padding_top(block)),
+        }
+    })
 }
 
 /// A button's size inside a group.
@@ -451,12 +559,13 @@ pub enum InputGroupButtonSize {
 
 /// A small button for an addon (ghost, `xs` by default in shadcn).
 #[must_use]
-pub fn input_group_button(variant: ButtonVariant, size: InputGroupButtonSize) -> Div {
-    let (th, parts) = (use_theme(), use_design().input_group());
-    let (xs, sm) = (parts.button_xs, parts.button_sm);
+pub fn input_group_button<V, S>(
+    variant: impl IntoValue<ButtonVariant, V>,
+    size: impl IntoValue<InputGroupButtonSize, S>,
+) -> Div {
     // The button's own box (its 1 px clear border included), each size's
     // metrics over it; an icon child narrows nothing (no `data-icon`).
-    let b = button(variant, ButtonSize::Default)
+    let mut b = button(variant, ButtonSize::Default)
         .into_div()
         .named("input-group-button")
         .text_size(14.0)
@@ -465,6 +574,28 @@ pub fn input_group_button(variant: ButtonVariant, size: InputGroupButtonSize) ->
         .display(Display::Flex)
         .gap(8.0)
         .align_items(Align::Center);
+    let size = Prop(size.into_value());
+    let theme = use_theme();
+    let design = use_design();
+    let (style, bindings) = b.style_and_bindings();
+    let base = style.clone();
+    let bindings = bindings.cloned().unwrap_or_default();
+    let sizes = gui::Computed::new(move || {
+        let mut base = base.clone();
+        bindings.apply_to(&mut base);
+        let style = size_button(base, size.get(), theme, design);
+        (style.width, style.height, style.padding, style.row_gap, style.shape)
+    });
+    b.width(move || sizes.with(|v| v.0))
+        .height(move || sizes.with(|v| v.1))
+        .padding(move || sizes.with(|v| v.2))
+        .gap(move || sizes.with(|v| v.3))
+        .shape(move || sizes.with(|v| v.4))
+}
+
+fn size_button(b: Style, size: InputGroupButtonSize, th: crate::ThemeHandle, design: crate::DesignHandle) -> Style {
+    let parts = design.input_group();
+    let (xs, sm) = (parts.button_xs, parts.button_sm);
     match size {
         InputGroupButtonSize::Xs => b
             .height(xs.height)
@@ -487,10 +618,10 @@ pub fn input_group_button(variant: ButtonVariant, size: InputGroupButtonSize) ->
 /// Muted text in an addon (a unit, a prefix); icons in it are `size-4`.
 #[must_use]
 pub fn input_group_text() -> Div {
-    let t = theme();
+    let t = use_theme();
     div()
         .named("input-group-text")
-        .text_color(t.muted_foreground)
+        .text_color(move || t.colors().muted_foreground)
         .display(Display::Flex)
         .align_items(Align::Center)
         .gap(8.0)

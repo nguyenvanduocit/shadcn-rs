@@ -1,9 +1,6 @@
 use gui::prelude::*;
 use gui::{Model, ScenarioError, Signal, div, text};
-use shadcn::{
-    pagination, pagination_content, pagination_ellipsis, pagination_first, pagination_last, pagination_list,
-    pagination_next, pagination_previous,
-};
+use shadcn::{PaginationOptions, pagination};
 
 use crate::{Render, Shot, demo, page, section};
 
@@ -23,25 +20,40 @@ pub fn render() -> Render {
                         .display(Display::Flex)
                         .flex_direction(FlexDirection::Column)
                         .gap(24.0)
-                        .child(
-                            pagination().total(30, 10).model(Model::bind(shown)).child(
-                                pagination_content()
-                                    .child(pagination_previous())
-                                    .child(pagination_list())
-                                    .child(pagination_ellipsis())
-                                    .child(pagination_next()),
-                            ),
-                        ),
+                        .child(pagination(
+                            Model::bind(shown),
+                            PaginationOptions {
+                                total: 30,
+                                items_per_page: 10,
+                                siblings: 1,
+                                ..Default::default()
+                            },
+                            |p| {
+                                p.previous();
+                                p.pages();
+                                p.ellipsis();
+                                p.next();
+                            },
+                        )),
                 ))
                 .child(section(
                     "20 pages, edges shown",
-                    pagination().total(200, 10).default_page(10).show_edges(true).child(
-                        pagination_content()
-                            .child(pagination_first())
-                            .child(pagination_previous())
-                            .child(pagination_list())
-                            .child(pagination_next())
-                            .child(pagination_last()),
+                    pagination(
+                        gui::Bind::default_value(10),
+                        PaginationOptions {
+                            total: 200,
+                            items_per_page: 10,
+                            siblings: 1,
+                            show_edges: true,
+                            ..Default::default()
+                        },
+                        |p| {
+                            p.first();
+                            p.previous();
+                            p.pages();
+                            p.next();
+                            p.last();
+                        },
                     ),
                 ))
                 .child(

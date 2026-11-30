@@ -311,9 +311,8 @@ impl PartialEq for CommandList {
 }
 
 impl CommandList {
-    /// Name the public part that made it and the root it needs, for a report.
-    pub(crate) fn reported_as(mut self, part: &'static str, root: &'static str) -> Self {
-        self.reported_as = (part, root);
+    pub(crate) fn with_sections(mut self, sections: Arc<Vec<CommandSection>>) -> Self {
+        self.sections = sections;
         self
     }
 
@@ -372,121 +371,7 @@ impl IntoElement for CommandList {
                 let empty: Box<dyn Fn() -> gui::Element> = Box::new(|| gui::Element::Empty);
                 return empty;
             };
-            let cmd = ctx.cmd;
-            let model = cmd.list_setup(
-                move || props.with(|p| (Arc::clone(&p.sections), Arc::clone(&p.footer))),
-                ROW,
-                // A handle: the `on_select` passed last, when it is picked.
-                Some(cx.event_opt(|p| p.on_select.as_ref())),
-            );
-            if let Some(f) = &ctx.on_list {
-                f.call(model.clone());
-            }
-            // Built once (ADR-0026, the slice's virtual-list page): the rows
-            // are a windowed each keyed by their place in the data, each
-            // built as it comes into view; what changes in a row (its
-            // place in its group, its highlight, its place among the
-            // options) is read by its own `dynamic_view`, so a highlight
-            // moved rebuilds the two rows it touches and nothing else.
-            let flat = model.flat;
-            let state = model.state;
-            let (max_h, names) = props.with_untracked(|p| (p.max_h, p.names));
-            state.fit_rows(Some(max_h.unwrap_or(f32::INFINITY)));
-            let on = gui::Computed::new(move || {
-                let f = flat.get();
-                let data = &*f.0;
-                cmd.highlighted_in(data)
-                    .and_then(|i| data.item(i).map(|n| n.value.clone()))
-            });
-            // Each option's place among the options (headings and separators
-            // are not), worked out once per search.
-            let options = gui::Computed::new(move || Places(Rc::new(options_of(&flat.get().0.rows))));
-            let row_model = model.clone();
-            let view = move |row: ListRow| {
-                let model = row_model.clone();
-                gui::component::dynamic_view(
-                    move || {
-                        let i = usize::try_from(row.index()).unwrap_or(usize::MAX);
-                        let r = flat.with(|f| f.0.rows.get(i).copied());
-                        let set = options.with(|o| o.0.get(i).copied().flatten());
-                        let lit = match r {
-                            Some(Row::Item { section, item, .. }) => props.with_untracked(|p| {
-                                let value = p.sections.get(section).and_then(|s| s.items().get(item));
-                                value.is_some_and(|v| on.with(|o| o.as_deref() == Some(v.value.as_str())))
-                            }),
-                            _ => false,
-                        };
-                        (r, set, lit)
-                    },
-                    move |&(r, set, lit)| {
-                        let Some(r) = r else {
-                            return gui::Element::Empty;
-                        };
-                        let (sections, row) = props.with_untracked(|p| (Arc::clone(&p.sections), Rc::clone(&p.row.0)));
-                        let value = match r {
-                            Row::Item { section, item, .. } => sections
-                                .get(section)
-                                .and_then(|s| s.items().get(item))
-                                .map(|v| v.value.clone()),
-                            _ => None,
-                        };
-                        let look = Rows {
-                            cmd,
-                            list: &model,
-                            on: value.as_deref().filter(|_| lit),
-                            row: &*row,
-                            names,
-                        };
-                        look.build(&sections, &r, set).into_element()
-                    },
-                )
-            };
-            let body = virtual_each_in(
-                &state,
-                move || flat.with(|f| u64::try_from(f.0.rows.len()).unwrap_or(u64::MAX)),
-                move |i| flat.with(|f| f.0.key(usize::try_from(i).unwrap_or(usize::MAX))),
-                view,
-                |viewport| viewport.overflow_x(Overflow::Hidden),
-            )
-            .named(names.list)
-            .width(pct(100.0));
-            let body = cmd.list_node(body, &model);
-            // The footer's rows (a combobox's "Create …"): few, built again
-            // as the search or the highlight changes them.
-            let tail_model = model;
-            let tail = gui::component::dynamic_view(
-                move || {
-                    let tail = flat.with(|f| f.0.tail.clone());
-                    (tail, on.get())
-                },
-                move |(tail, on): &(Vec<Row>, Option<String>)| {
-                    let (footer, row) = props.with_untracked(|p| (Arc::clone(&p.footer), Rc::clone(&p.row.0)));
-                    let look = Rows {
-                        cmd,
-                        list: &tail_model,
-                        on: on.as_deref(),
-                        row: &*row,
-                        names,
-                    };
-                    let places = options_of(tail);
-                    let rows: Vec<gui::Element> = tail
-                        .iter()
-                        .enumerate()
-                        .map(|(i, r)| look.build(&footer, r, places.get(i).copied().flatten()).into_element())
-                        .collect();
-                    div()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .children(rows)
-                        .into_element()
-                },
-            );
-            let built = div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .child(body)
-                .child(tail)
-                .into_element();
+            let built = CommandList::mount(props, ctx, Some(cx.event_opt(|p| p.on_select.as_ref())));
             Box::new(move || built.clone())
         })
         .named("command-list")
@@ -494,11 +379,137 @@ impl IntoElement for CommandList {
     }
 }
 
+impl CommandList {
+    /// Mount the virtual viewport with the command that owns its search and highlight.
+    pub(crate) fn mount(
+        props: gui::Signal<Self>,
+        ctx: CommandContext,
+        on_select: Option<Callback<CommandItem>>,
+    ) -> gui::Element {
+        let cmd = ctx.cmd;
+        let model = cmd.list_setup(
+            move || props.with(|p| (Arc::clone(&p.sections), Arc::clone(&p.footer))),
+            ROW,
+            on_select,
+        );
+        if let Some(f) = &ctx.on_list {
+            f.call(model.clone());
+        }
+        let flat = model.flat;
+        let state = model.state;
+        let (max_h, names) = props.with_untracked(|p| (p.max_h, p.names));
+        state.fit_rows(Some(max_h.unwrap_or(f32::INFINITY)));
+        gui::watch(
+            move || props.with(|p| p.max_h),
+            move |height, _| state.fit_rows(Some(height.unwrap_or(f32::INFINITY))),
+        );
+        let on = gui::Computed::new(move || {
+            let f = flat.get();
+            let data = &*f.0;
+            cmd.highlighted_in(data)
+                .and_then(|i| data.item(i).map(|n| n.value.clone()))
+        });
+        // Each option's place among the options (headings and separators
+        // are not), worked out once per search.
+        let options = gui::Computed::new(move || Places(Rc::new(options_of(&flat.get().0.rows))));
+        let row_model = model.clone();
+        let view = move |row: ListRow| {
+            let model = row_model.clone();
+            // Give the virtual wrapper a semantic root. A component here would
+            // otherwise be announced as an extra option around the actual item.
+            let details = gui::component::dynamic_view(
+                move || {
+                    let i = usize::try_from(row.index()).unwrap_or(usize::MAX);
+                    let record = flat.with(|f| f.0.rows.get(i).copied());
+                    let content = props.with(|p| match record {
+                        Some(Row::Item { section, item, .. }) => p
+                            .sections
+                            .get(section)
+                            .map(|s| (s.heading().map(str::to_owned), s.items().get(item).cloned())),
+                        Some(Row::Heading { section }) => {
+                            p.sections.get(section).map(|s| (s.heading().map(str::to_owned), None))
+                        }
+                        Some(Row::Empty { section }) => p.sections.get(section).map(|s| match s {
+                            CommandSection::Empty(message) => (Some(message.clone()), None),
+                            _ => (None, None),
+                        }),
+                        _ => None,
+                    });
+                    (record, options.with(|o| o.0.get(i).copied().flatten()), content)
+                },
+                move |(record, set, _)| {
+                    let Some(record) = record else {
+                        return gui::Element::Empty;
+                    };
+                    props.with_untracked(|p| {
+                        Rows {
+                            cmd,
+                            list: &model,
+                            on,
+                            footer: false,
+                            row: &*p.row.0,
+                            names,
+                        }
+                        .build(&p.sections, record, *set)
+                        .into_element()
+                    })
+                },
+            );
+            div().role(gui::Role::GenericContainer).child(details)
+        };
+        let body = virtual_each_in(
+            &state,
+            move || flat.with(|f| u64::try_from(f.0.rows.len()).unwrap_or(u64::MAX)),
+            move |i| flat.with(|f| f.0.key(usize::try_from(i).unwrap_or(usize::MAX))),
+            view,
+            |viewport| viewport.overflow_x(Overflow::Hidden),
+        )
+        .named(names.list)
+        .width(pct(100.0));
+        let body = cmd.list_node(body, &model);
+        // The footer's rows (a combobox's "Create …"): few, built again
+        // as the search or the highlight changes them.
+        let tail_model = model;
+        let tail = gui::component::dynamic_view(
+            move || (flat.with(|f| f.0.tail.clone()), props.with(|p| Arc::clone(&p.footer))),
+            move |(tail, _): &(Vec<Row>, Arc<Vec<CommandSection>>)| {
+                let (footer, row) = props.with_untracked(|p| (Arc::clone(&p.footer), Rc::clone(&p.row.0)));
+                let look = Rows {
+                    cmd,
+                    list: &tail_model,
+                    on,
+                    footer: true,
+                    row: &*row,
+                    names,
+                };
+                let places = options_of(tail);
+                let rows: Vec<gui::Element> = tail
+                    .iter()
+                    .enumerate()
+                    .map(|(i, r)| look.build(&footer, r, places.get(i).copied().flatten()).into_element())
+                    .collect();
+                div()
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .children(rows)
+                    .into_element()
+            },
+        );
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .child(body)
+            .child(tail)
+            .into_element()
+    }
+}
+
 /// What building a row reads.
 struct Rows<'a> {
     cmd: Command,
     list: &'a ListModel,
-    on: Option<&'a str>,
+    on: gui::Computed<Option<String>>,
+    footer: bool,
     row: &'a dyn Fn(&CommandItem, Div) -> Div,
     names: Names,
 }
@@ -550,7 +561,10 @@ impl Rows<'_> {
                     return div();
                 };
                 let group = sections.get(section).and_then(CommandSection::heading);
-                group_part(section, first, last).child((self.row)(it, self.item_row(it, group, set)))
+                group_part(section, first, last).child((self.row)(
+                    it,
+                    self.item_row(it, group, (self.footer, section, item), set),
+                ))
             }
             Row::Separator { .. } => command_separator().named(names.separator).role(gui::Role::Splitter),
             Row::Empty { section } => {
@@ -566,17 +580,25 @@ impl Rows<'_> {
     }
 
     /// An item's row: the accent while highlighted, dimmed while disabled.
-    fn item_row(&self, item: &CommandItem, group: Option<&str>, set: Option<(usize, usize)>) -> Div {
-        let on = !item.disabled && self.on == Some(item.value.as_str());
+    fn item_row(
+        &self,
+        item: &CommandItem,
+        group: Option<&str>,
+        key: (bool, usize, usize),
+        set: Option<(usize, usize)>,
+    ) -> Div {
+        let highlighted = self.on;
+        let value = item.value.clone();
+        let lit = gui::Computed::new(move || highlighted.with(|on| on.as_ref() == Some(&value)));
         let th = use_theme();
         let d = command_item_row()
             .named(self.names.item)
             .when(item.disabled, |d| d.opacity(0.5))
-            .when(on, |d| {
-                d.background(th.bind_ink(Tone::role(ColorRole::Accent)))
-                    .text_color(th.bind_ink(Tone::role(ColorRole::AccentForeground)))
+            .when(!item.disabled, |d| {
+                d.background(move || lit.get().then(|| th.color(ColorRole::Accent)))
+                    .text_color(move || lit.get().then(|| th.color(ColorRole::AccentForeground)))
             });
-        self.cmd.option(d, self.list, item, group, on, set)
+        self.cmd.option(d, self.list, item, group, key, move || set)
     }
 }
 

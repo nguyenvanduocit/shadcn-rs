@@ -6,182 +6,186 @@
 //! arrow keys move to the next or previous item and check it, wrapping;
 //! Home and End only move focus, as reka's (`primitives::radio_group`).
 
-use gui::Properties;
 use gui::prelude::*;
-use gui::{Bind, Color, FocusHandle, Model, component, div, provide, use_model};
+use gui::value::IntoValue;
+use gui::{Bind, Color, Div, Element, FocusHandle, Model, Properties, div};
 use primitives::radio_group::RadioGroup;
 use primitives::{Availability, use_direction};
 
 use crate::design::RadioChecked;
 use crate::focus::StateLook;
-use crate::part::{Part, PartProps};
-use crate::theme::theme;
+use crate::form::Prop;
 
-/// What [`radio_group`] is given.
-#[derive(Clone, PartialEq, Default)]
-pub struct RadioGroupProps {
-    value: Bind<Option<String>>,
-    disabled: bool,
-    required: bool,
-}
+type MakeRow = std::rc::Rc<dyn Fn(RadioGroup<String>, Prop<bool>) -> Element>;
 
-/// What the items below a [`radio_group`] read.
-#[derive(Clone, Copy)]
-struct RadioGroupContext {
-    group: RadioGroup<PartProps<RadioGroupProps>, String>,
-    props: gui::Signal<PartProps<RadioGroupProps>>,
-}
-
-impl RadioGroupContext {
-    fn disabled(&self) -> bool {
-        self.props.with(|p| p.props.disabled)
+/// A radio group. Each item supplies its own control to its row builder.
+#[must_use]
+pub fn radio_group() -> RadioGroupRoot {
+    RadioGroupRoot {
+        value: Bind::default(),
+        disabled: Prop::fixed(false),
+        required: Prop::fixed(false),
+        root: div().gap(12.0),
+        name: "radio-group",
+        rows: Vec::new(),
     }
 }
 
-/// The group's grid; its items go in with `.child`, each beside its label.
-/// Nothing is checked, and the group keeps its own value, until told otherwise.
-#[must_use]
-pub fn radio_group() -> Part<RadioGroupProps> {
-    Part::new(
-        RadioGroupProps::default(),
-        div().named("radio-group").display(Display::Grid).gap(12.0),
-        |p| {
-            component(p, |cx| {
-                let props = cx.props();
-                let group = RadioGroup::new(
-                    use_model(props, |p: &PartProps<RadioGroupProps>| &p.props.value),
-                    use_direction(None),
-                );
-                provide(RadioGroupContext { group, props });
-                move || {
-                    let (slot, required) = props.with(|p| (p.slot.0.clone(), p.props.required));
-                    group.root(slot, None, required).into_element()
+pub struct RadioGroupRoot {
+    value: Bind<Option<String>>,
+    disabled: Prop<bool>,
+    required: Prop<bool>,
+    root: Div,
+    name: &'static str,
+    rows: Vec<MakeRow>,
+}
+
+impl Fluent for RadioGroupRoot {}
+impl Styled for RadioGroupRoot {
+    fn style_and_bindings(&mut self) -> (&mut gui::Style, Option<&mut gui::value::Bindings>) {
+        self.root.style_and_bindings()
+    }
+}
+
+impl RadioGroupRoot {
+    pub fn model(mut self, model: impl Into<Model<Option<String>>>) -> Self {
+        self.value = self.value.with_model(model);
+        self
+    }
+
+    pub fn default_value(mut self, value: impl Into<String>) -> Self {
+        self.value = self.value.with_default(Some(value.into()));
+        self
+    }
+
+    pub fn on_change(mut self, f: impl Into<gui::Callback<Option<String>>>) -> Self {
+        self.value = self.value.on_change(f);
+        self
+    }
+
+    pub fn disabled<M>(mut self, disabled: impl IntoValue<bool, M>) -> Self {
+        self.disabled = Prop(disabled.into_value());
+        self
+    }
+
+    pub fn required<M>(mut self, required: impl IntoValue<bool, M>) -> Self {
+        self.required = Prop(required.into_value());
+        self
+    }
+
+    pub fn named(mut self, name: &'static str) -> Self {
+        self.name = name;
+        self
+    }
+
+    /// Place a radio in its row. The association names the radio and
+    /// forwards a label press to the radio's mounted control.
+    pub fn item<M, E: IntoElement>(
+        mut self,
+        value: impl IntoValue<String, M>,
+        row: impl Fn(Div, crate::ControlLabel) -> E + 'static,
+    ) -> Self {
+        let value = Prop(value.into_value());
+        self.rows.push(std::rc::Rc::new(move |group, disabled| {
+            let pair = crate::ControlLabel::new();
+            let source = value.clone();
+            let value = gui::Computed::new(move || source.get());
+            let checked = gui::Computed::new(move || group.checked(&value.get()));
+            let control = group.item_bound(
+                radio(checked),
+                move || value.get(),
+                FocusHandle::new(),
+                move || Availability::from_disabled(disabled.get()),
+            );
+            row(pair.control(control), pair).into_element()
+        }));
+        self
+    }
+}
+
+impl IntoElement for RadioGroupRoot {
+    fn into_element(self) -> Element {
+        gui::component::once::component(move || {
+            let group = RadioGroup::new(gui::component::once::use_model(self.value), use_direction(None));
+            let root = gui::column(|lay| {
+                for row in self.rows {
+                    lay.hug(row(group, self.disabled.clone()));
                 }
             })
-        },
-    )
-}
-
-impl Part<RadioGroupProps> {
-    /// The checked value, kept by the caller (`v-model`).
-    #[must_use]
-    pub fn model(self, model: impl Into<Model<Option<String>>>) -> Self {
-        self.with_props(|p| p.value = p.value.clone().with_model(model))
-    }
-
-    /// The value checked first, when no model is given (`default-value`).
-    #[must_use]
-    pub fn default_value(self, value: impl Into<String>) -> Self {
-        let value = value.into();
-        self.with_props(|p| p.value = p.value.clone().with_default(Some(value)))
-    }
-
-    /// Call `f` with the value each check makes (`@update:model-value`).
-    #[must_use]
-    pub fn on_change(self, f: impl Into<gui::Callback<Option<String>>>) -> Self {
-        self.with_props(|p| p.value = p.value.clone().on_change(f))
-    }
-
-    /// Every item disabled.
-    #[must_use]
-    pub fn disabled(self, disabled: bool) -> Self {
-        self.with_props(|p| p.disabled = disabled)
-    }
-
-    /// A form needs one checked (`required`): told to assistive
-    /// technology; the check itself is the form field's rule.
-    #[must_use]
-    pub fn required(self, required: bool) -> Self {
-        self.with_props(|p| p.required = required)
+            .named(self.name);
+            let root = crate::form::with_style_from(root, self.root);
+            group.root(root, None, self.required)
+        })
+        .into_element()
     }
 }
 
-/// What a [`radio_group_item`] is given: the value it checks.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RadioGroupItemProps {
-    value: String,
-}
-
-/// The radio of the item `value`; a click, or Space while focused, checks it.
-#[must_use]
-pub fn radio_group_item(value: impl Into<String>) -> Part<RadioGroupItemProps> {
-    let t = theme();
+fn radio(checked: gui::Computed<bool>) -> Div {
+    let t = crate::use_theme();
+    let design = crate::use_design();
     let i = Interaction::new();
-    let root = div()
-        .named("radio-group-item")
-        .interaction(i)
-        .transition(Properties::COLOR | Properties::SHADOW)
-        .position(Position::Relative)
-        .display(Display::Flex)
-        .align_items(Align::Center)
-        .justify_content(Justify::Center)
-        .aspect_ratio(1.0)
-        .size(16.0)
-        .flex_shrink(0.0)
-        .radius(9999.0)
-        .border(1.0)
-        .border_color(t.input)
-        .text_color(t.primary)
-        .background(if t.dark {
+    let filled = move || matches!(design.check().radio_checked, RadioChecked::Filled(_));
+    gui::stack(|lay| {
+        lay.show(
+            move || checked.get(),
+            move |lay| {
+                use gui::layout::engine::typed::{Align, Place};
+                lay.child(
+                    Place {
+                        x: Align::Center,
+                        y: Align::Center,
+                    },
+                    div()
+                        .named("radio-group-indicator")
+                        .pass_through()
+                        .radius(9999.0)
+                        .size(move || match design.check().radio_checked {
+                            RadioChecked::Filled(size) | RadioChecked::Dot(size) => size,
+                        })
+                        .background(move || {
+                            if filled() {
+                                t.colors().primary_foreground
+                            } else {
+                                t.colors().primary
+                            }
+                        }),
+                );
+            },
+        );
+    })
+    .named("radio-group-item")
+    .interaction(i)
+    .transition(Properties::COLOR | Properties::SHADOW)
+    .aspect_ratio(1.0)
+    .size(16.0)
+    .flex_shrink(0.0)
+    .radius(9999.0)
+    .border(1.0)
+    .text_color(move || t.colors().primary)
+    .background(move || {
+        let t = t.colors();
+        if checked.get() && filled() {
+            t.primary
+        } else if t.dark {
             t.input.opacity(0.3)
         } else {
             Color::TRANSPARENT
-        })
-        .shadow(Shadow {
-            x: 0.0,
-            y: 1.0,
-            blur: 2.0,
-            spread: 0.0,
-            color: Color::BLACK.opacity(0.05),
-        })
-        .focus_ring_on(i, &t)
-        .dim_disabled(i, 0.5)
-        .cursor_disabled(i);
-    Part::new(RadioGroupItemProps { value: value.into() }, root, |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let group = primitives::context::use_root::<RadioGroupContext>("radio_group_item", "radio_group");
-            let focus = FocusHandle::new();
-            move || {
-                let (value, root) = props.with(|p| (p.props.value.clone(), p.slot.0.clone()));
-                let Some(g) = group else {
-                    return root.into_element();
-                };
-                let t = theme();
-                let checked = g.group.checked(&value);
-                let availability = Availability::from_disabled(g.disabled());
-                let (dot, fill) = match crate::design::use_design().check().radio_checked {
-                    RadioChecked::Dot(size) => (size, None),
-                    RadioChecked::Filled(size) => (size, Some(t.primary)),
-                };
-                g.group
-                    .item(root, value, focus, availability)
-                    .when(checked, |d| {
-                        let d = match fill {
-                            Some(c) => d.background(c).border_color(c),
-                            None => d,
-                        };
-                        d.child(
-                            div()
-                                .named("radio-group-indicator")
-                                .pass_through()
-                                .size(dot)
-                                .radius(9999.0)
-                                .background(if fill.is_some() {
-                                    t.primary_foreground
-                                } else {
-                                    t.primary
-                                }),
-                        )
-                    })
-                    .into_element()
-            }
-        })
+        }
     })
-}
-
-impl crate::form::FormControl for Part<RadioGroupItemProps> {
-    fn invalid(self, invalid: bool) -> Self {
-        self.map_root(|d| crate::form::FormControl::invalid(d, invalid))
-    }
+    .shadow(Shadow {
+        x: 0.0,
+        y: 1.0,
+        blur: 2.0,
+        spread: 0.0,
+        color: Color::BLACK.opacity(0.05),
+    })
+    .bound_focus_ring(i, move || {
+        if checked.get() && filled() {
+            t.colors().primary
+        } else {
+            t.colors().input
+        }
+    })
+    .dim_disabled(i, 0.5)
+    .cursor_disabled(i)
 }

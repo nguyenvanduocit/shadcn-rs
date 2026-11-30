@@ -113,7 +113,7 @@ use gui::engine::WorldCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gui::list::{ListLayout, ListState, virtual_list_in};
+use gui::list::{ListLayout, ListRow, ListState, virtual_each_in};
 use gui::prelude::*;
 use gui::{
     Div, DragEvent, DragPhase, Element, ElementKey, KeyEvent, NamedKey, ScrollHandle, ScrollLayout, Signal, WheelEvent,
@@ -501,21 +501,28 @@ impl ScrollArea {
     #[must_use]
     pub fn virtual_viewport(
         self,
-        rows: u64,
-        key: impl Fn(u64) -> ElementKey,
-        row: impl Fn(u64) -> Element,
-        look: impl FnOnce(Div) -> Div,
+        rows: impl Fn() -> u64 + Clone + 'static,
+        key: impl Fn(u64) -> ElementKey + Clone + 'static,
+        row: impl Fn(ListRow) -> Element + Clone + 'static,
+        look: impl Fn(Div) -> Div + 'static,
     ) -> Div {
-        let Some(list) = self.list_tracked() else {
-            return look(gui::div());
-        };
         let focus = self.state.with_untracked(|s| s.focus);
-        virtual_list_in(&list, rows, key, row, move |v| {
-            look(v).track_focus(focus).on_key_down(move |ev| {
-                let bars = gui::untracked(|| self.options()).bars;
-                self.key_virtual(bars, ev, focus.is_focused())
-            })
-        })
+        gui::div()
+            .position(Position::Relative)
+            .child(gui::component::dynamic_view(
+                move || self.list_tracked(),
+                move |list| {
+                    let Some(list) = list else { return look(gui::div()) };
+                    virtual_each_in(list, rows.clone(), key.clone(), row.clone(), |viewport| {
+                        look(viewport).track_focus(focus).on_key_down(move |ev| {
+                            let bars = gui::untracked(|| self.options()).bars;
+                            self.key_virtual(bars, ev, focus.is_focused())
+                        })
+                    })
+                    .position(Position::Absolute)
+                    .inset(0.0)
+                },
+            ))
     }
 
     /// The virtualizer was laid out: the bars read its offset over its
@@ -586,7 +593,7 @@ impl ScrollArea {
     }
 
     fn rtl(self) -> bool {
-        self.state.with_untracked(|s| s.direction.get()) == Direction::Rtl
+        self.state.with_untracked(|s| s.direction).tracked() == Direction::Rtl
     }
 
     /// The viewport was laid out: what the bars read follows, and a scroll
@@ -754,10 +761,9 @@ impl ScrollArea {
     pub fn viewport(self, d: Div) -> Div {
         let axis = |on: bool| if on { Overflow::Scroll } else { Overflow::Hidden };
         let (handle, focus) = self.state.with_untracked(|s| (s.handle, s.focus));
-        let bars = self.options().bars;
         let keys = handle;
-        d.overflow_y(axis(bars.vertical()))
-            .overflow_x(axis(bars.horizontal()))
+        d.overflow_y(move || axis(self.options().bars.vertical()))
+            .overflow_x(move || axis(self.options().bars.horizontal()))
             .scrollbar_hidden(true)
             .track_scroll(&handle)
             .track_focus(focus)
@@ -795,22 +801,18 @@ impl ScrollArea {
             Axis::Vertical => (pad.top, pad.bottom, border.top + border.bottom),
         };
         let bar = self.bar(axis);
-        let rtl = self.rtl();
         let corner = move |w: bool| self.corner_size().map_or(0.0, |(cw, ch)| if w { cw } else { ch });
         let d = d.position(Position::Absolute).aria_hidden(true);
         let d = match axis {
-            Axis::Vertical => {
-                let d = d.top(0.0).bottom(move || Length::Px(corner(false)));
-                if rtl { d.left(0.0) } else { d.right(0.0) }
-            }
-            Axis::Horizontal => {
-                let d = d.bottom(0.0);
-                if rtl {
-                    d.right(0.0).left(move || Length::Px(corner(true)))
-                } else {
-                    d.left(0.0).right(move || Length::Px(corner(true)))
-                }
-            }
+            Axis::Vertical => d
+                .top(0.0)
+                .bottom(move || Length::Px(corner(false)))
+                .left(move || if self.rtl() { Length::Px(0.0) } else { Length::Auto })
+                .right(move || if self.rtl() { Length::Auto } else { Length::Px(0.0) }),
+            Axis::Horizontal => d
+                .bottom(0.0)
+                .left(move || Length::Px(if self.rtl() { corner(true) } else { 0.0 }))
+                .right(move || Length::Px(if self.rtl() { 0.0 } else { corner(true) })),
         };
         let d = d
             .on_measured(move |b| {
@@ -853,7 +855,6 @@ impl ScrollArea {
             return None;
         }
         let at = move || self.thumb_at(axis).unwrap_or_default();
-        let rtl = self.rtl();
         let d = d.flex_shrink(0.0).aria_hidden(true);
         Some(match axis {
             Axis::Vertical => d
@@ -861,7 +862,7 @@ impl ScrollArea {
                 .translate_y(move || Calc::px(at().offset)),
             Axis::Horizontal => d
                 .width(move || Length::Px(at().length))
-                .translate_x(move || Calc::px(if rtl { -at().offset } else { at().offset })),
+                .translate_x(move || Calc::px(if self.rtl() { -at().offset } else { at().offset })),
         })
     }
 
@@ -869,14 +870,17 @@ impl ScrollArea {
     /// none unless both show.
     #[must_use]
     pub fn corner(self, d: Div) -> Option<Div> {
-        let (w, h) = self.corner_size()?;
+        self.corner_size()?;
         let d = d
             .position(Position::Absolute)
             .bottom(0.0)
-            .width(w)
-            .height(h)
+            .width(move || self.corner_size().map_or(0.0, |size| size.0))
+            .height(move || self.corner_size().map_or(0.0, |size| size.1))
             .aria_hidden(true);
-        Some(if self.rtl() { d.left(0.0) } else { d.right(0.0) })
+        Some(
+            d.left(move || if self.rtl() { Length::Px(0.0) } else { Length::Auto })
+                .right(move || if self.rtl() { Length::Auto } else { Length::Px(0.0) }),
+        )
     }
 
     /// The scroll offset of `axis` the pointer `along` the bar (from its

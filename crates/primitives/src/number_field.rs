@@ -73,7 +73,8 @@
 
 use std::time::Duration;
 
-use gui::{Div, DragPhase, Key, KeyEvent, NamedKey, Role, Signal, TextField, TextInput, UseModel, ValueRange, watch};
+use crate::listbox::{Bound, Held};
+use gui::{Div, DragPhase, Key, KeyEvent, NamedKey, Role, Signal, TextField, TextInput, ValueRange, watch};
 
 use crate::availability::Availability;
 use crate::number_format::NumberFormat;
@@ -364,8 +365,8 @@ struct Contact {
 }
 
 /// A number field: made once in its root's setup, `Copy`.
-pub struct NumberField<P: 'static> {
-    value: UseModel<P, f64>,
+pub struct NumberField {
+    value: Bound<f64>,
     /// The input's text: the value formatted, or a draft.
     field: TextField,
     config: Signal<NumberConfig>,
@@ -378,27 +379,28 @@ pub struct NumberField<P: 'static> {
     names: Signal<NumberNames>,
 }
 
-impl<P: 'static> Clone for NumberField<P> {
+impl Clone for NumberField {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for NumberField<P> {}
+impl Copy for NumberField {}
 
-impl<P: 'static> std::fmt::Debug for NumberField<P> {
+impl std::fmt::Debug for NumberField {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NumberField").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static> NumberField<P> {
+impl NumberField {
     /// A field showing `value` (its `v-model`) by `config`; called in setup.
     /// What was typed commits when the input loses focus; a value written
     /// from outside (a form's reset) shows formatted.
     #[must_use]
     #[track_caller]
-    pub fn new(value: UseModel<P, f64>, config: NumberConfig) -> Self {
+    pub fn new(value: impl Held<f64>, config: NumberConfig) -> Self {
+        let value = Bound::new(value);
         let field = TextField::new(config.format.format(value.get_untracked()));
         let n = Self {
             value,
@@ -574,30 +576,22 @@ impl<P: 'static> NumberField<P> {
     /// input). It sets the node's key handler.
     #[must_use]
     pub fn input(self, input: TextInput) -> TextInput {
-        let c = self.config.get();
-        let now = self.value.get();
-        let described = self.names.with(|n| n.field.clone());
-        let input = input
-            .role(Role::SpinButton)
-            .aria_role_description(described)
-            .aria_value_range(ValueRange {
-                now: (!now.is_nan()).then_some(now),
-                min: c.min.unwrap_or(f64::NEG_INFINITY),
-                max: c.max.unwrap_or(f64::INFINITY),
-                text: None,
-            });
-        let input = match c.availability {
-            Availability::Enabled => input,
-            Availability::Unavailable => input.unavailable(true),
-            Availability::Disabled => input.disabled(true),
-        };
-        // Focusable and not to be written: typing is refused by the input.
-        let input = if c.availability.focusable() && !c.writable() {
-            input.read_only(true)
-        } else {
-            input
-        };
         input
+            .role(Role::SpinButton)
+            .aria_role_description(move || self.names.with(|n| n.field.clone()))
+            .aria_value_range(move || {
+                let c = self.config.get();
+                let now = self.value.get();
+                ValueRange {
+                    now: (!now.is_nan()).then_some(now),
+                    min: c.min.unwrap_or(f64::NEG_INFINITY),
+                    max: c.max.unwrap_or(f64::INFINITY),
+                    text: None,
+                }
+            })
+            .disabled(move || self.config.with(|c| c.availability == Availability::Disabled))
+            .unavailable(move || self.config.with(|c| c.availability == Availability::Unavailable))
+            .read_only(move || self.config.with(|c| c.availability.focusable() && !c.writable()))
             .on_key_down(move |ev| self.key(ev))
             .on_wheel(move |ev| self.wheel(ev))
     }
@@ -706,14 +700,15 @@ impl<P: 'static> NumberField<P> {
     /// repeating while held, once for assistive technology's press.
     #[must_use]
     pub fn button(self, d: Div, dir: StepDirection) -> Div {
-        let can = self.can_step(dir);
-        let name = self.names.with(|n| match dir {
-            StepDirection::Up => n.increase.clone(),
-            StepDirection::Down => n.decrease.clone(),
-        });
+        let name = move || {
+            self.names.with(|n| match dir {
+                StepDirection::Up => n.increase.clone(),
+                StepDirection::Down => n.decrease.clone(),
+            })
+        };
         d.role(Role::Button)
             .aria_label(name)
-            .disabled(!can)
+            .disabled(move || !self.can_step(dir))
             .on_touch(move |ev| self.touch(dir, ev))
             .on_mouse_down(move |_| {
                 self.pointer.set(true);

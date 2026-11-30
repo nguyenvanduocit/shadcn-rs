@@ -1,0 +1,21 @@
+error[E0277]: the trait bound `CodePart<primitives::input_otp::Otp>: From<CodeGroup<primitives::pin_input::PinInput>>` is not satisfied
+ --> tests/ui/parts/pin_slot_in_otp.rs:2:39
+  |
+2 |     let _ = shadcn::input_otp().child(shadcn::input_otp_group([shadcn::pin_input_slot(0)]));
+  |                                 ----- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `From<CodeGroup<primitives::pin_input::PinInput>>` is not implemented for `CodePart<primitives::input_otp::Otp>`
+  |                                 |
+  |                                 required by a bound introduced by this call
+  |
+help: the trait `From<CodeGroup<primitives::pin_input::PinInput>>` is not implemented for `CodePart<primitives::input_otp::Otp>`
+      but trait `From<CodeGroup<primitives::input_otp::Otp>>` is implemented for it
+ --> src/input_otp.rs
+  |
+  | impl<C> From<CodeGroup<C>> for CodePart<C> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: for that trait implementation, expected `primitives::input_otp::Otp`, found `primitives::pin_input::PinInput`
+  = note: required for `CodeGroup<primitives::pin_input::PinInput>` to implement `Into<CodePart<primitives::input_otp::Otp>>`
+note: required by a bound in `InputOtpRoot::child`
+ --> src/input_otp.rs
+  |
+  |     pub fn child(mut self, part: impl Into<crate::input_otp::CodePart<Otp>>) -> Self {
+  |                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `InputOtpRoot::child`

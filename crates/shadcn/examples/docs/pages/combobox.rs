@@ -5,9 +5,8 @@ use gui::prelude::*;
 use gui::{Icon, ImageSource, Modifiers, NamedKey, ScenarioError, SideAlign, Signal, div, icon, text};
 use shadcn::theme::{ColorRole, Tone};
 use shadcn::{
-    ButtonSize, ButtonVariant, CommandItem, CommandSection, avatar, button, combobox, combobox_input,
-    combobox_item_indicator, combobox_items, combobox_list, combobox_trigger, command, command_input, command_list,
-    popover, theme,
+    ButtonSize, ButtonVariant, CommandItem, CommandSection, avatar, button, combobox, combobox_items, combobox_list,
+    command, command_input, command_list, popover, theme,
 };
 
 use crate::{MOTION_MS, Render, Shot, demo, motion_frames, page, photo};
@@ -73,20 +72,18 @@ fn combobox_demo_row_follows_the_scheme() {
     fn fixture() -> gui::Element {
         let selected = Signal::new(vec![String::from("Next.js")]);
         let data = Arc::new(vec![CommandSection::group(None, [CommandItem::new("Next.js")])]);
-        combobox::<Option<String>>()
-            .open(Signal::new(true))
-            .child(combobox_trigger(
-                button(ButtonVariant::Outline, ButtonSize::Default).child("Framework"),
-            ))
-            .child(
-                combobox_list()
-                    .child(combobox_input("Search"))
-                    .child(combobox_items(data, move |item, row| {
-                        row.child(framework_tick(selected, &item.value))
-                            .child(item.value.clone())
-                    })),
-            )
-            .into_element()
+        combobox::<Option<String>>(
+            button(ButtonVariant::Outline, ButtonSize::Default).child("Framework"),
+            combobox_list(
+                "Search",
+                combobox_items(data, move |item, row, _indicator| {
+                    row.child(framework_tick(selected, &item.value))
+                        .child(item.value.clone())
+                }),
+            ),
+        )
+        .open(Signal::new(true))
+        .into_element()
     }
     let names = ["framework-tick", "combobox-item"];
     scheme::assert_scheme_switch(fixture, &names);
@@ -164,128 +161,94 @@ pub fn render() -> Render {
         };
         let outline = || button(ButtonVariant::Outline, ButtonSize::Default);
 
-        let chosen = framework.get();
-        let demo_combobox = combobox()
-            .model(framework)
-            .child(combobox_trigger(
-                outline()
-                    .width(200.0)
-                    .justify_content(Justify::Between)
-                    .child(chosen.unwrap_or_else(|| String::from("Select framework...")))
-                    .child(icon(Icon::ChevronsUpDown).opacity(0.5)),
-            ))
-            .child(
-                combobox_list()
-                    .child(combobox_input("Search framework..."))
-                    .child(combobox_items(Arc::clone(&frameworks_list), |item, row| {
-                        row.child(item.value.clone())
-                            .child(combobox_item_indicator(&item.value))
-                    })),
-            );
+        let demo_combobox = combobox(
+            outline()
+                .width(200.0)
+                .justify_content(Justify::Between)
+                .child(gui::text_bound(move || {
+                    framework.get().unwrap_or_else(|| String::from("Select framework..."))
+                }))
+                .child(icon(Icon::ChevronsUpDown).opacity(0.5)),
+            combobox_list(
+                "Search framework...",
+                combobox_items(Arc::clone(&frameworks_list), |item, row, indicator| {
+                    row.child(item.value.clone()).child(indicator)
+                }),
+            ),
+        )
+        .model(framework);
 
-        let picked = frameworks.get();
-        let many_combobox = combobox()
-            .model(frameworks)
-            .child(combobox_trigger(
-                outline()
-                    .width(280.0)
-                    .justify_content(Justify::Between)
-                    .child(
-                        text(if picked.is_empty() {
-                            String::from("Select frameworks...")
-                        } else {
-                            picked.join(", ")
+        let many_combobox = combobox(
+            outline()
+                .width(280.0)
+                .justify_content(Justify::Between)
+                .child(
+                    gui::text_bound(move || {
+                        frameworks.with(|picked| {
+                            if picked.is_empty() {
+                                String::from("Select frameworks...")
+                            } else {
+                                picked.join(", ")
+                            }
                         })
-                        .truncate(true)
-                        .nowrap(true)
-                        .overflow_x(Overflow::Hidden)
-                        .min_width(0.0),
-                    )
-                    .child(icon(Icon::ChevronsUpDown).opacity(0.5)),
-            ))
-            .child(
-                combobox_list()
-                    .align(SideAlign::Start)
-                    .width(280.0)
-                    .child(combobox_input("Search framework..."))
-                    .child(combobox_items(Arc::clone(&frameworks_list), move |item, row| {
-                        row.child(framework_tick(frameworks, &item.value))
-                            .child(item.value.clone())
-                    })),
-            );
+                    })
+                    .truncate(true)
+                    .nowrap(true)
+                    .overflow_x(Overflow::Hidden)
+                    .min_width(0.0),
+                )
+                .child(icon(Icon::ChevronsUpDown).opacity(0.5)),
+            combobox_list(
+                "Search framework...",
+                combobox_items(Arc::clone(&frameworks_list), move |item, row, _indicator| {
+                    row.child(framework_tick(frameworks, &item.value))
+                        .child(item.value.clone())
+                }),
+            )
+            .align(SideAlign::Start)
+            .width(280.0),
+        )
+        .model(frameworks);
 
-        let zone = timezone.get();
-        let region = zone
-            .as_deref()
-            .and_then(|z| TIMEZONES.iter().find(|(_, zones)| zones.contains(&z)))
-            .map(|(region, _)| *region);
         let tz_trigger = outline()
             .height(48.0)
             .width(200.0)
             .justify_content(Justify::Between)
             .padding_x(10.0)
-            .child(zone.map_or_else(
-                || div().child("Select timezone"),
-                |z| {
-                    div()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .align_items(Align::Start)
-                        .gap(2.0)
-                        .child(
-                            text(region.unwrap_or_default())
-                                .text_color(t.muted_foreground)
-                                .text_size(12.0)
-                                .line_height(16.0)
-                                .font_weight(400),
-                        )
-                        .child(text(z))
+            .child(gui::component::dynamic_view(
+                move || timezone.get(),
+                move |zone| {
+                    zone.as_deref().map_or_else(
+                        || div().child("Select timezone"),
+                        |z| {
+                            div()
+                                .display(Display::Flex)
+                                .flex_direction(FlexDirection::Column)
+                                .align_items(Align::Start)
+                                .gap(2.0)
+                                .child(
+                                    text(
+                                        TIMEZONES
+                                            .iter()
+                                            .find(|(_, zones)| zones.contains(&z))
+                                            .map_or("", |(region, _)| *region),
+                                    )
+                                    .text_color(t.muted_foreground)
+                                    .text_size(12.0)
+                                    .line_height(16.0)
+                                    .font_weight(400),
+                                )
+                                .child(text(z))
+                        },
+                    )
                 },
             ))
             .child(icon(Icon::ChevronDown).text_color(t.muted_foreground));
-        let tz_combobox = combobox().model(timezone).child(combobox_trigger(tz_trigger)).child(
-            combobox_list()
-                .align(SideAlign::Start)
-                .width(288.0)
-                .child(combobox_input("Search timezone..."))
-                .child(
-                    combobox_items(Arc::clone(&timezones_list), move |item, row| {
-                        if item.null {
-                            return row
-                                .child(
-                                    icon(Icon::PlusCircle)
-                                        .text_color(th.bind_ink(Tone::role(ColorRole::MutedForeground))),
-                                )
-                                .child(item.value.clone());
-                        }
-                        row.child(item.value.clone())
-                            .child(combobox_item_indicator(&item.value))
-                    })
-                    .max_h_px(260.0)
-                    .footer(Arc::clone(&create_timezone)),
-                ),
-        );
-
-        let who = user.get();
-        let user_trigger = outline()
-            .width(200.0)
-            .justify_content(Justify::Between)
-            .child(who.map_or_else(
-                || div().child("Select user..."),
-                |login| {
-                    div()
-                        .display(Display::Flex)
-                        .align_items(Align::Center)
-                        .gap(8.0)
-                        .child(face(&login))
-                        .child(login)
-                },
-            ))
-            .child(icon(Icon::ChevronsUpDown).opacity(0.5));
-        let user_combobox = combobox().model(user).child(combobox_trigger(user_trigger)).child(
-            combobox_list()
-                .child(combobox_input("Search user..."))
-                .child(combobox_items(Arc::clone(&users_list), move |item, row| {
+        let tz_combobox = combobox(
+            tz_trigger,
+            combobox_list(
+                "Search timezone...",
+                combobox_items(Arc::clone(&timezones_list), move |item, row, indicator| {
                     if item.null {
                         return row
                             .child(
@@ -293,11 +256,54 @@ pub fn render() -> Render {
                             )
                             .child(item.value.clone());
                     }
-                    row.child(face(&item.value))
-                        .child(item.value.clone())
-                        .child(combobox_item_indicator(&item.value))
-                })),
-        );
+                    row.child(item.value.clone()).child(indicator)
+                })
+                .max_h_px(260.0)
+                .footer(Arc::clone(&create_timezone)),
+            )
+            .align(SideAlign::Start)
+            .width(288.0),
+        )
+        .model(timezone);
+
+        let trigger_face = face.clone();
+        let user_trigger = outline()
+            .width(200.0)
+            .justify_content(Justify::Between)
+            .child(gui::component::dynamic_view(
+                move || user.get(),
+                move |who| {
+                    who.as_deref().map_or_else(
+                        || div().child("Select user..."),
+                        |login| {
+                            div()
+                                .display(Display::Flex)
+                                .align_items(Align::Center)
+                                .gap(8.0)
+                                .child(trigger_face(login))
+                                .child(login.to_owned())
+                        },
+                    )
+                },
+            ))
+            .child(icon(Icon::ChevronsUpDown).opacity(0.5));
+        let user_combobox = combobox(
+            user_trigger,
+            combobox_list(
+                "Search user...",
+                combobox_items(Arc::clone(&users_list), move |item, row, indicator| {
+                    if item.null {
+                        return row
+                            .child(
+                                icon(Icon::PlusCircle).text_color(th.bind_ink(Tone::role(ColorRole::MutedForeground))),
+                            )
+                            .child(item.value.clone());
+                    }
+                    row.child(face(&item.value)).child(item.value.clone()).child(indicator)
+                }),
+            ),
+        )
+        .model(user);
 
         let listbox_label = gui::text_bound(move || {
             listbox_value.with(|current| {
@@ -313,12 +319,15 @@ pub fn render() -> Render {
                 .iter()
                 .find(|(v, _)| *v == item.value)
                 .map_or("", |(_, l)| *l);
-            let on = listbox_value.with(|v| v.as_deref() == Some(item.value.as_str()));
-            row.child(label).child(
-                icon(Icon::Check)
-                    .margin_left(Length::Auto)
-                    .opacity(if on { 1.0 } else { 0.0 }),
-            )
+            let value = item.value.clone();
+            row.child(label)
+                .child(icon(Icon::Check).margin_left(Length::Auto).opacity(move || {
+                    if listbox_value.with(|v| v.as_ref() == Some(&value)) {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                }))
         })
         .on_select(move |item: CommandItem| {
             let value = item.value;

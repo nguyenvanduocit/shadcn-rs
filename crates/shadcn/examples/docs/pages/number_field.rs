@@ -1,9 +1,6 @@
 use gui::prelude::*;
 use gui::{Modifiers, NamedKey, ScenarioError, div};
-use shadcn::{
-    NumberFieldProps, NumberFormat, Part, SignDisplay, label, number_field, number_field_content,
-    number_field_decrement, number_field_increment, number_field_input,
-};
+use shadcn::{NumberFieldRoot, NumberFormat, SignDisplay, number_field};
 
 use crate::{Render, Shot, demo, page, section};
 
@@ -19,56 +16,46 @@ fn spot(s: &Shot, name: &str, nth: usize) -> Result<(f32, f32), ScenarioError> {
         .ok_or_else(|| ScenarioError::TextNotFound(format!("{name} #{nth}")))
 }
 
-fn field(name: &str, root: Part<NumberFieldProps>) -> Part<NumberFieldProps> {
-    root.child(label(name)).child(
-        number_field_content()
-            .child(number_field_decrement())
-            .child(number_field_input())
-            .child(number_field_increment()),
-    )
+fn field(name: &str) -> NumberFieldRoot {
+    number_field(name, |parts| {
+        parts.input();
+        parts.decrement();
+        parts.increment();
+    })
 }
 
 pub fn render() -> Render {
     let plain = NumberFormat::default();
     Box::new(move || {
-        let age = || number_field().default_value(18.0);
+        let age = || field("Age").default_value(18.0);
         page(
             "Number Field",
             div()
                 .display(Display::Flex)
                 .flex_direction(FlexDirection::Column)
                 .gap(32.0)
-                .child(demo("NumberFieldDemo.vue", field("Age", age().min(0.0))))
-                .child(demo("NumberFieldDisabledDemo.vue", field("Age", age().disabled(true))))
+                .child(demo("NumberFieldDemo.vue", age().min(0.0)))
+                .child(demo("NumberFieldDisabledDemo.vue", age().disabled(true)))
                 .child(demo(
                     "NumberFieldCurrencyDemo.vue",
-                    field(
-                        "Balance",
-                        number_field()
-                            .default_value(1500.0)
-                            .format(NumberFormat::currency("EUR", true)),
-                    ),
+                    field("Balance")
+                        .default_value(1500.0)
+                        .format(NumberFormat::currency("EUR", true)),
                 ))
                 .child(demo(
                     "NumberFieldDecimalDemo.vue",
-                    field(
-                        "Number",
-                        number_field().default_value(5.0).format(NumberFormat {
-                            sign: SignDisplay::ExceptZero,
-                            min_fraction: 1,
-                            ..plain.clone()
-                        }),
-                    ),
+                    field("Number").default_value(5.0).format(NumberFormat {
+                        sign: SignDisplay::ExceptZero,
+                        min_fraction: 1,
+                        ..plain.clone()
+                    }),
                 ))
                 .child(demo(
                     "NumberFieldPercentageDemo.vue",
-                    field(
-                        "Percent",
-                        number_field()
-                            .default_value(0.05)
-                            .step(0.01)
-                            .format(NumberFormat::percent()),
-                    ),
+                    field("Percent")
+                        .default_value(0.05)
+                        .step(0.01)
+                        .format(NumberFormat::percent()),
                 ))
                 .child(section(
                     "Bounded decimals, grouped thousands",
@@ -76,9 +63,14 @@ pub fn render() -> Render {
                         .display(Display::Flex)
                         .gap(24.0)
                         .child(
-                            field("Ratio", number_field().default_value(0.5).min(0.0).max(1.0).step(0.1)).width(160.0),
+                            field("Ratio")
+                                .default_value(0.5)
+                                .min(0.0)
+                                .max(1.0)
+                                .step(0.1)
+                                .width(160.0),
                         )
-                        .child(field("Amount", number_field().default_value(1234.0)).width(160.0)),
+                        .child(field("Amount").default_value(1234.0).width(160.0)),
                 )),
         )
     })
@@ -96,8 +88,6 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     for _ in 0..8 {
         s.click(x, y);
     }
-    // Today the input, laid out after the − button, takes these clicks: gui
-    // does not lift absolutely placed boxes above their in-flow siblings.
     s.frame("ratio minus to the minimum: 0, minus disabled")?;
     s.click(0.0, 0.0);
     s.press(NamedKey::Tab, Modifiers::default());

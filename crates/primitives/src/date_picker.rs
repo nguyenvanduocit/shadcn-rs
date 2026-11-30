@@ -41,32 +41,33 @@ use std::fmt;
 use gui::events::{KeyEvent, NamedKey};
 use gui::focus::{AutoFocus, FocusHandle, FocusScope};
 use gui::layer::{Dismiss, DismissPolicy, Layer};
-use gui::{Computed, Direction, Div, Model, Role, Signal, UseModel, watch};
+use gui::{Computed, Direction, Div, Model, Role, Signal, watch};
 
 use crate::availability::Availability;
 use crate::date::CalendarDate;
 use crate::date_field::{DateEntry, DateField, DateFieldOptions, DateRangeEntry};
 use crate::direction::ReadDirection;
+use crate::listbox::{Bound, Held};
 use crate::range_calendar::DateRange;
 
 /// The open state, the trigger and the layer both pickers share.
-struct Popup<P: 'static> {
-    open: UseModel<P, bool>,
+struct Popup {
+    open: Bound<bool>,
     trigger: FocusHandle,
     /// The field's (it owns it).
     availability: Computed<Availability>,
     direction: ReadDirection,
 }
 
-impl<P: 'static> Clone for Popup<P> {
+impl Clone for Popup {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for Popup<P> {}
+impl Copy for Popup {}
 
-impl<P: 'static> Popup<P> {
+impl Popup {
     fn set_open(self, open: bool) {
         if open && gui::untracked(|| self.availability.get()) != Availability::Enabled {
             return;
@@ -114,41 +115,43 @@ impl<P: 'static> Popup<P> {
 
 /// A date picker's state: the entry its field types, the day its calendar
 /// shows, the open state, and the trigger. Made once in setup, `Copy`.
-pub struct DatePicker<P: 'static> {
-    pub field: DateField<P>,
-    value: UseModel<P, DateEntry>,
+pub struct DatePicker {
+    pub field: DateField,
+    value: Bound<DateEntry>,
     date: Signal<Option<CalendarDate>>,
-    popup: Popup<P>,
+    popup: Popup,
 }
 
-impl<P: 'static> Clone for DatePicker<P> {
+impl Clone for DatePicker {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for DatePicker<P> {}
+impl Copy for DatePicker {}
 
-impl<P: 'static> fmt::Debug for DatePicker<P> {
+impl fmt::Debug for DatePicker {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DatePicker").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static> DatePicker<P> {
+impl DatePicker {
     /// A picker over `field` (made on `value`, the part's `v-model`) and
     /// `open` (its open state), `close_on_select` read at each pick, called
     /// in setup. A picker whose field cannot be used does not open.
     #[must_use]
     #[track_caller]
     pub fn new(
-        field: DateField<P>,
-        value: UseModel<P, DateEntry>,
-        open: UseModel<P, bool>,
+        field: DateField,
+        value: impl Held<DateEntry>,
+        open: impl Held<bool>,
         close_on_select: impl Fn() -> bool + 'static,
         direction: ReadDirection,
     ) -> Self {
-        let date = Signal::labeled("picker date", gui::untracked(|| value.with(|e| e.date())));
+        let value = Bound::new(value);
+        let open = Bound::new(open);
+        let date = Signal::labeled("picker date", gui::untracked(|| value.get().date()));
         let popup = Popup {
             open,
             trigger: FocusHandle::new(),
@@ -163,7 +166,7 @@ impl<P: 'static> DatePicker<P> {
             popup,
         };
         // The entry's day is the calendar's.
-        watch(move || value.with(|e| e.date()), move |d, _| date.set(*d));
+        watch(move || value.get().date(), move |d, _| date.set(*d));
         // The calendar's day goes into the entry, keeping its time.
         watch(
             move || date.get(),
@@ -238,29 +241,29 @@ impl<P: 'static> DatePicker<P> {
 /// A date range picker's state: two fields over one entry, the range its
 /// calendar shows, the open state, and the trigger. Made once in setup,
 /// `Copy`.
-pub struct DateRangePicker<P: 'static> {
-    pub start: DateField<P>,
-    pub end: DateField<P>,
-    value: UseModel<P, DateRangeEntry>,
+pub struct DateRangePicker {
+    pub start: DateField,
+    pub end: DateField,
+    value: Bound<DateRangeEntry>,
     range: Signal<DateRange>,
-    popup: Popup<P>,
+    popup: Popup,
 }
 
-impl<P: 'static> Clone for DateRangePicker<P> {
+impl Clone for DateRangePicker {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for DateRangePicker<P> {}
+impl Copy for DateRangePicker {}
 
-impl<P: 'static> fmt::Debug for DateRangePicker<P> {
+impl fmt::Debug for DateRangePicker {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DateRangePicker").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static> DateRangePicker<P> {
+impl DateRangePicker {
     /// A range picker over `value` (the part's `v-model`), its two fields
     /// made here with `options` ([`DateField::range`]), and `open`, called
     /// in setup. The arrows run through the start's segments, the end's,
@@ -269,14 +272,16 @@ impl<P: 'static> DateRangePicker<P> {
     #[must_use]
     #[track_caller]
     pub fn new(
-        value: UseModel<P, DateRangeEntry>,
+        value: impl Held<DateRangeEntry> + Copy,
         options: impl Fn() -> DateFieldOptions + 'static,
-        open: UseModel<P, bool>,
+        open: impl Held<bool>,
         close_on_select: impl Fn() -> bool + 'static,
         direction: ReadDirection,
     ) -> Self {
         let (start, end) = DateField::range(value, options, direction);
-        let range = Signal::labeled("picker range", gui::untracked(|| value.with(|e| e.range())));
+        let value = Bound::new(value);
+        let open = Bound::new(open);
+        let range = Signal::labeled("picker range", gui::untracked(|| value.get().range()));
         let popup = Popup {
             open,
             trigger: FocusHandle::new(),
@@ -291,7 +296,7 @@ impl<P: 'static> DateRangePicker<P> {
             range,
             popup,
         };
-        watch(move || value.with(|e| e.range()), move |r, _| range.set(*r));
+        watch(move || value.get().range(), move |r, _| range.set(*r));
         watch(
             move || range.get(),
             move |r, _| {

@@ -34,17 +34,18 @@
 //!   group sends nothing (`RadioGroupRoot.vue:109-115`). `Option<String>`'s
 //!   [`crate::form::Submit`] encodes it so.
 
-use gui::{Axis, Div, FocusHandle, Role, Signal, UseModel};
+use gui::{Axis, Div, FocusHandle, Role, Signal};
 
 use crate::availability::Availability;
 use crate::collection::Item;
 use crate::direction::ReadDirection;
 use crate::keymap::{Arrows, Intent, Keymap, Wrap};
+use crate::listbox::{Bound, Held};
 use crate::roving::{Nav, Roving};
 
 /// A radio group: made once in its root's setup, `Copy`.
-pub struct RadioGroup<P: 'static, T: 'static> {
-    value: UseModel<P, Option<T>>,
+pub struct RadioGroup<T: 'static> {
+    value: Bound<Option<T>>,
     roving: Roving<T>,
     /// The keymap the arrows are read by, the roving group's own: which
     /// keys check depends on the intent they have.
@@ -52,29 +53,29 @@ pub struct RadioGroup<P: 'static, T: 'static> {
     direction: ReadDirection,
 }
 
-impl<P: 'static, T: 'static> Clone for RadioGroup<P, T> {
+impl<T: 'static> Clone for RadioGroup<T> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static, T: 'static> Copy for RadioGroup<P, T> {}
+impl<T: 'static> Copy for RadioGroup<T> {}
 
-impl<P: 'static, T: 'static> std::fmt::Debug for RadioGroup<P, T> {
+impl<T: 'static> std::fmt::Debug for RadioGroup<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RadioGroup").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static, T: Clone + PartialEq + 'static> RadioGroup<P, T> {
+impl<T: Clone + PartialEq + 'static> RadioGroup<T> {
     /// A group writing `value` (its `v-model`), navigated in `direction`;
     /// called in setup.
     #[must_use]
     #[track_caller]
-    pub fn new(value: UseModel<P, Option<T>>, direction: impl Into<ReadDirection>) -> Self {
+    pub fn new(value: impl Held<Option<T>>, direction: impl Into<ReadDirection>) -> Self {
         let direction = direction.into();
         Self {
-            value,
+            value: Bound::new(value),
             roving: Roving::new(Keymap::RADIO_GROUP, direction),
             keymap: Signal::labeled("radio group keymap", Keymap::RADIO_GROUP),
             direction,
@@ -103,7 +104,7 @@ impl<P: 'static, T: Clone + PartialEq + 'static> RadioGroup<P, T> {
     /// Whether `value` is checked (tracked).
     #[must_use]
     pub fn checked(self, value: &T) -> bool {
-        self.value.with(|v| v.as_ref() == Some(value))
+        self.value.get().as_ref() == Some(value)
     }
 
     /// Check `value`, as a click on its item does.
@@ -114,7 +115,7 @@ impl<P: 'static, T: Clone + PartialEq + 'static> RadioGroup<P, T> {
     /// `d` as the group's root: a `radiogroup`, its orientation told when
     /// one is set, `required` or not.
     #[must_use]
-    pub fn root(self, d: Div, orientation: Option<Axis>, required: bool) -> Div {
+    pub fn root<M>(self, d: Div, orientation: Option<Axis>, required: impl gui::value::IntoValue<bool, M>) -> Div {
         let d = d.role(Role::RadioGroup).aria_required(required);
         match orientation {
             Some(o) => d.aria_orientation(o),
@@ -129,14 +130,27 @@ impl<P: 'static, T: Clone + PartialEq + 'static> RadioGroup<P, T> {
     /// node's key handler.
     #[must_use]
     pub fn item(self, d: Div, value: T, focus: FocusHandle, availability: Availability) -> Div {
-        let checked = self.checked(&value);
-        let item = Item::new(value.clone(), focus)
-            .active(checked)
-            .availability(availability);
-        let d = d.role(Role::RadioButton).aria_checked(checked);
-        // Its own keys, not the group's plain roving (handlers add up).
+        self.item_bound(d, move || value.clone(), focus, move || availability)
+    }
+
+    /// Track a mounted radio's value, availability and checked state in place.
+    pub fn item_bound(
+        self,
+        d: Div,
+        value: impl Fn() -> T + 'static,
+        focus: FocusHandle,
+        availability: impl Fn() -> Availability + 'static,
+    ) -> Div {
+        let current = gui::Computed::new(value);
+        let usable = gui::Computed::new(availability);
+        let checked = gui::Computed::new(move || self.checked(&current.get()));
+        let d = d.role(Role::RadioButton).aria_checked(move || checked.get());
         self.roving
-            .member(d, item)
+            .member_bound(d, focus, move || {
+                Item::new(current.get(), focus)
+                    .active(checked.get())
+                    .availability(usable.get())
+            })
             .on_key_down(move |ev| {
                 // WAI-ARIA: Enter does not check a radio, only Space does.
                 if ev.is(gui::NamedKey::Enter) {
@@ -156,8 +170,8 @@ impl<P: 'static, T: Clone + PartialEq + 'static> RadioGroup<P, T> {
                 }
             })
             .on_click(move |_| {
-                if availability.actionable() {
-                    self.check(value.clone());
+                if usable.get().actionable() {
+                    self.check(current.get());
                 }
             })
     }

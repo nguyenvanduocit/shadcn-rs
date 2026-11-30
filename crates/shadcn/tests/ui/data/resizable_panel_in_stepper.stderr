@@ -1,0 +1,15 @@
+error[E0271]: type mismatch resolving `<[ScopedPart<'_, ResizableParent>; 1] as IntoIterator>::Item == ScopedPart<'_, StepParent>`
+ --> tests/ui/data/resizable_panel_in_stepper.rs:4:17
+  |
+4 |     steps.group([split.panel(0, PanelConstraints::default(), "panel")])
+  |           ----- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `ScopedPart<'_, StepParent>`, found `ScopedPart<'_, ResizableParent>`
+  |           |
+  |           required by a bound introduced by this call
+  |
+  = note: expected struct `ScopedPart<'_, StepParent>`
+             found struct `ScopedPart<'_, ResizableParent>`
+note: required by a bound in `StepperCx::<'s>::group`
+ --> src/stepper.rs
+  |
+  |     pub fn group(&self, steps: impl IntoIterator<Item = StepPart<'s>>) -> Div {
+  |                                                  ^^^^^^^^^^^^^^^^^^^ required by this bound in `StepperCx::<'s>::group`

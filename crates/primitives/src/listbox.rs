@@ -587,6 +587,7 @@ pub struct ListCore<T: 'static> {
     state: Signal<State<T>>,
     /// The highlighted option's node, for a field's active descendant.
     active: NodeRef,
+    indexed_nodes: gui::Keyed<usize, NodeRef>,
 }
 
 impl<T: 'static> Clone for ListCore<T> {
@@ -621,6 +622,7 @@ impl<T: Clone + PartialEq + 'static> ListCore<T> {
             typeahead: Typeahead::new(),
             state: Signal::new(State { config, veto: None }),
             active: NodeRef::new(),
+            indexed_nodes: gui::Keyed::new(),
         }
     }
 
@@ -654,6 +656,12 @@ impl<T: Clone + PartialEq + 'static> ListCore<T> {
     #[must_use]
     pub fn active(self) -> NodeRef {
         self.active
+    }
+
+    /// Resolve the highlighted row through its current position in the data.
+    pub fn active_in<O: Options<T> + ?Sized>(self, options: &O) -> Option<NodeRef> {
+        self.index_tracked(options)
+            .map(|index| self.indexed_nodes.get(&index, NodeRef::new))
     }
 
     /// The highlighted option's value (tracked).
@@ -921,21 +929,24 @@ impl<T: Clone + PartialEq + 'static> ListCore<T> {
     /// hover, keeping its index, so reading the highlight stays O(1)) and a
     /// click runs `choose`. `chosen` is what the row's render read.
     #[must_use]
-    pub fn option(
+    pub fn option<M>(
         self,
         d: Div,
         index: usize,
         value: &T,
         availability: Availability,
-        chosen: bool,
+        chosen: impl gui::value::IntoValue<bool, M>,
         choose: impl Fn() + 'static,
     ) -> Div {
-        let highlighted = self.is_highlighted(value);
+        let chosen = chosen.into_value();
         let d = availability
             .apply(d)
             .role(gui::Role::ListBoxOption)
-            .aria_selected(chosen);
-        let d = if highlighted { d.node_ref(self.active) } else { d };
+            .aria_selected(move || match &chosen {
+                gui::value::Value::Fixed(v) => *v,
+                gui::value::Value::Bound(read) => read(),
+            })
+            .node_ref(self.indexed_nodes.hold(&index, NodeRef::new));
         if !availability.actionable() {
             return d;
         }
@@ -1069,6 +1080,7 @@ pub struct Listbox<T: 'static, M: Choice<T>> {
     filter: Signal<Option<TextField>>,
     content: FocusHandle,
     node: NodeRef,
+    option_nodes: gui::Keyed<FocusId, NodeRef>,
     /// Focus is coming in by a pointer press or by the list itself (a
     /// caller's value, on a virtual list): no entry by Tab.
     pressed: Signal<bool>,
@@ -1117,6 +1129,7 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Listbox<T, M> {
             filter: Signal::new(None),
             content: FocusHandle::new(),
             node: NodeRef::new(),
+            option_nodes: gui::Keyed::new(),
             pressed: Signal::new(false),
             user: Signal::new(false),
             keep_focus: Signal::new(false),
@@ -1425,42 +1438,38 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Listbox<T, M> {
     /// highlights it when the list highlights on hover (no focus moved).
     #[must_use]
     pub fn item(self, d: Div, value: T, label: Rc<str>, focus: FocusHandle, availability: Availability) -> Div {
-        let availability = match self.availability.get() {
+        let avail = move || match self.availability.get() {
             Availability::Enabled => availability,
             root => root,
         };
-        let chosen = self.value.get().holds(&value);
-        let highlighted = self.core.is_highlighted(&value);
+        let chosen_value = value.clone();
+        let chosen = gui::Computed::new(move || self.value.get().holds(&chosen_value));
         let field = self.filter.get().is_some();
         let items = self.items();
+        let member = value.clone();
         let d = items
-            .item(
-                d,
-                Item::new(value.clone(), focus)
-                    .label(label)
-                    .availability(availability)
-                    .active(chosen),
-            )
+            .item_bound(d, focus, move || {
+                Item::new(member.clone(), focus)
+                    .label(label.clone())
+                    .availability(avail())
+                    .active(chosen.get())
+            })
             .role(gui::Role::ListBoxOption)
-            .aria_selected(chosen);
+            .aria_selected(move || chosen.get());
         let d = if field {
-            let d = d.tab_stop(false);
-            if highlighted { d.node_ref(self.core.active()) } else { d }
+            d.tab_stop(false)
+                .node_ref(self.option_nodes.hold(&focus.id(), NodeRef::new))
         } else {
-            let core = self.core;
             let mine = value.clone();
-            d.tab_stop(move || core.is_highlighted_untracked(&mine))
+            d.tab_stop(move || self.core.is_highlighted_untracked(&mine))
         };
-        if !availability.actionable() {
-            return d;
-        }
         let me = self;
         let id = focus.id();
         let hover = self.core.config().hover;
         let hovered = value;
         d.when(hover, |d| {
             d.on_hover(move |inside| {
-                if inside {
+                if inside && gui::untracked(avail).actionable() {
                     let items = me.items();
                     if let Some(i) = items.index_of(id) {
                         me.core.highlight_at(i, hovered.clone());
@@ -1469,6 +1478,9 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Listbox<T, M> {
             })
         })
         .on_click(move |_| {
+            if !gui::untracked(avail).actionable() {
+                return;
+            }
             let items = me.items();
             if let Some(i) = items.index_of(id) {
                 items.with(|list| {
@@ -1537,14 +1549,20 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Listbox<T, M> {
     #[must_use]
     pub fn filter<K>(self, d: Node<K>) -> Node<K> {
         let me = self;
-        let availability = self.availability.get();
         let d = d
             .role(gui::Role::ComboBox)
             .aria_expanded(true)
             .aria_auto_complete(gui::AutoComplete::List)
             .controls(self.node)
-            .active_descendant(self.core.has_highlight().then(|| self.core.active()));
-        let d = if availability.actionable() { d } else { d.disabled(true) };
+            .active_descendant(move || {
+                self.items().with(|items| {
+                    self.core
+                        .index_tracked(items)
+                        .and_then(|at| items.get(at))
+                        .and_then(|item| self.option_nodes.peek(&item.focus.id()))
+                })
+            })
+            .disabled(move || !self.availability.get().actionable());
         d.on_key_down(move |ev| {
             let composing = me
                 .filter
@@ -1582,21 +1600,16 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Listbox<T, M> {
     /// and the row reached is brought into view. Its render reads the data.
     #[must_use]
     pub fn virtual_content(self, d: Div) -> Div {
-        let Some((_, source)) = self.virtual_list() else {
-            return d;
-        };
-        let options = source();
-        let at = self.core.index_tracked(&*options);
         let me = self;
-        let d = self
-            .availability
-            .get()
-            .apply(d)
+        let held = self.parts.with_untracked(|p| p.virtual_list);
+        let d = d
+            .disabled(move || self.availability.get() == Availability::Disabled)
+            .unavailable(move || self.availability.get() == Availability::Unavailable)
             .role(gui::Role::ListBox)
             .aria_multiselectable(M::MULTIPLE)
             .node_ref(self.node)
             .track_focus(self.content)
-            .active_descendant(at.map(|_| self.core.active()));
+            .active_descendant(move || held.with(|list| list.and_then(|v| self.core.active_in(&*(v.source)()))));
         self.pressed_in(d).on_key_down(move |ev| {
             let taken = me.with_options(|o| me.key(ev, o));
             me.reveal();
@@ -1616,7 +1629,8 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Listbox<T, M> {
             Availability::Enabled => options.availability(index),
             root => root,
         };
-        let chosen = self.value.get().holds(&value);
+        let chosen_value = value.clone();
+        let chosen = move || self.value.get().holds(&chosen_value);
         let len = options.len();
         let me = self;
         let picked = value.clone();

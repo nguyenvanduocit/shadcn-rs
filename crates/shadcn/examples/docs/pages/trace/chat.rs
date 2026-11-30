@@ -99,10 +99,11 @@ impl Chat {
     }
 
     /// A collapsible row whose open state the chat keeps under `key`.
-    fn row(&self, key: &str, default: bool) -> shadcn::Part<shadcn::CollapsibleProps> {
+    fn row(&self, key: &str, default: bool) -> shadcn::Part<shadcn::TraceCollapsibleProps> {
         let (chat, key_owned) = (self.clone(), key.to_owned());
+        let (reader, read_key) = (chat.clone(), key_owned.clone());
         trace_collapsible()
-            .open(self.is_open(key, default))
+            .open(move || reader.is_open(&read_key, default))
             .on_change(move |open| chat.set_open(&key_owned, open))
     }
 

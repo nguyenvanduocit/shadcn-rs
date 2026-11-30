@@ -1,9 +1,8 @@
 use gui::prelude::*;
-use gui::{Icon, Model, ScenarioError, Shadow, Signal, div, icon, text};
+use gui::{Icon, ScenarioError, Shadow, Signal, div, icon, text};
 use shadcn::{
-    ButtonSize, ButtonVariant, Orientation, Part, StepState, StepperItem, StepperProps, button, stepper,
-    stepper_description, stepper_indicator, stepper_item, stepper_separator, stepper_title, stepper_trigger,
-    stepper_trigger_as, theme,
+    ButtonSize, ButtonVariant, StepOptions, StepPart, StepState, StepperCx, StepperItem, StepperOptions, button,
+    stepper, stepper_description, stepper_indicator, stepper_separator, stepper_title, theme,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -40,10 +39,7 @@ const DEMO_STEPS: [(usize, &str, &str); 4] = [
     (4, "Checkout", "Confirm your order"),
 ];
 
-/// The horizontal demos' line from step `step` to the next: `absolute
-/// left-[calc(50%+20px)] right-[calc(-50%+10px)] top-5 h-0.5 rounded-full`.
-pub(super) fn line(item: StepperItem) -> gui::Div {
-    let t = theme();
+fn line(item: StepperItem) -> gui::Div {
     stepper_separator(item)
         .position(Position::Absolute)
         .left(Length::Fraction(0.5))
@@ -54,76 +50,124 @@ pub(super) fn line(item: StepperItem) -> gui::Div {
         .height(2.0)
         .flex_shrink(0.0)
         .radius(9999.0)
-        .when(item.state == StepState::Completed, |d| d.background(t.primary))
+        .background(move || {
+            if item.state() == StepState::Completed {
+                theme().primary
+            } else {
+                theme().muted
+            }
+        })
 }
 
-/// The demos' trigger: a round icon button, filled once reached, ringed
-/// while active, marked with a check, a circle or a dot.
-pub(super) fn round_trigger(item: StepperItem) -> Part<()> {
-    let t = theme();
-    let state = item.state;
-    let mark = match state {
-        StepState::Completed => icon(Icon::Check).size(20.0),
-        StepState::Active => icon(Icon::Circle),
-        StepState::Inactive => icon(Icon::Dot),
-    };
-    stepper_trigger_as(
-        button(
-            if state == StepState::Inactive {
+fn round_trigger(item: StepperItem) -> gui::Div {
+    button(
+        move || {
+            if item.state() == StepState::Inactive {
                 ButtonVariant::Outline
             } else {
                 ButtonVariant::Default
-            },
-            ButtonSize::Icon,
-        )
-        .radius(9999.0)
-        .flex_shrink(0.0)
-        // `ring-2 ring-ring ring-offset-2 ring-offset-background`.
-        .when(state == StepState::Active, |b| {
-            // The default variant has no shadow of its own.
-            b.shadow([
-                Shadow {
-                    x: 0.0,
-                    y: 0.0,
-                    blur: 0.0,
-                    spread: 4.0,
-                    color: t.ring,
-                },
-                Shadow {
-                    x: 0.0,
-                    y: 0.0,
-                    blur: 0.0,
-                    spread: 2.0,
-                    color: t.background,
-                },
-            ])
-        })
-        .child(mark),
+            }
+        },
+        ButtonSize::Icon,
     )
+    .radius(9999.0)
+    .flex_shrink(0.0)
+    .shadow(move || -> gui::Shadows {
+        if item.state() != StepState::Active {
+            return Default::default();
+        }
+        let t = theme();
+        [
+            Shadow {
+                x: 0.0,
+                y: 0.0,
+                blur: 0.0,
+                spread: 4.0,
+                color: t.ring,
+            },
+            Shadow {
+                x: 0.0,
+                y: 0.0,
+                blur: 0.0,
+                spread: 2.0,
+                color: t.background,
+            },
+        ]
+        .into()
+    })
+    .child(gui::component::dynamic_view(
+        move || item.state(),
+        |state| match state {
+            StepState::Completed => icon(Icon::Check).size(20.0),
+            StepState::Active => icon(Icon::Circle),
+            StepState::Inactive => icon(Icon::Dot),
+        },
+    ))
+    .into()
 }
 
-/// `StepperVertical.vue`: steps down a column, a line from each trigger to the next.
-fn vertical() -> Part<StepperProps> {
-    let last = VERTICAL_STEPS.len();
-    stepper()
-        .orientation(Orientation::Vertical)
-        .margin_x(Length::Auto)
-        .width(pct(100.0))
-        .max_width(448.0)
-        .justify_content(Justify::Start)
-        .gap(40.0)
-        .children(VERTICAL_STEPS.map(|(step, title, description)| {
-            stepper_item(step)
-                .position(Position::Relative)
-                .width(pct(100.0))
-                .align_items(Align::Start)
-                .gap(24.0)
-                .fill(move |item, d| {
-                    let t = theme();
-                    let active = item.state == StepState::Active;
-                    d.when(step != last, |d| {
-                        // `absolute left-[18px] top-[38px] h-[105%] w-0.5 rounded-full`.
-                        d.child(
+fn labels(item: StepperItem, title: &'static str, description: &'static str) -> gui::Div {
+    gui::column(|c| {
+        c.hug(
+            stepper_title(item, title)
+                .text_size(16.0)
+                .line_height(24.0)
+                .text_color(move || (item.state() == StepState::Active).then(|| theme().primary)),
+        );
+        c.hug(stepper_description(item, description).text_size(14.0).line_height(20.0));
+    })
+}
+
+pub(super) fn horizontal_item<'s, M>(
+    cx: &StepperCx<'s>,
+    step: (usize, &'static str, &'static str),
+    last: usize,
+    options: impl gui::value::IntoValue<StepOptions, M>,
+) -> StepPart<'s> {
+    let (step, title, description) = step;
+    let row = |d: gui::Div| {
+        d.position(Position::Relative)
+            .display(Display::Flex)
+            .width(pct(100.0))
+            .flex_direction(FlexDirection::Column)
+            .align_items(Align::Center)
+            .justify_content(Justify::Center)
+            .gap(8.0)
+    };
+    cx.item(step, options, row, |parts| {
+        let item = parts.item();
+        if step != last {
+            parts.child(line(item));
+        }
+        parts.trigger(round_trigger(item));
+        parts.child(
+            labels(item, title, description)
+                .margin_top(20.0)
+                .text_align(TextAlign::Center),
+        );
+    })
+}
+
+fn vertical() -> gui::ComponentElement {
+    stepper(
+        gui::Bind::default_value(1),
+        StepperOptions {
+            axis: gui::Axis::Vertical,
+            ..Default::default()
+        },
+        |cx| {
+            cx.group(VERTICAL_STEPS.map(|(step, title, description)| {
+                let row = |d: gui::Div| {
+                    d.position(Position::Relative)
+                        .width(pct(100.0))
+                        .display(Display::Flex)
+                        .align_items(Align::Start)
+                        .gap(24.0)
+                };
+                cx.item(step, StepOptions::default(), row, |parts| {
+                    let item = parts.item();
+                    if step != VERTICAL_STEPS.len() {
+                        parts.child(
                             stepper_separator(item)
                                 .position(Position::Absolute)
                                 .left(gui::px(18.0))
@@ -132,117 +176,89 @@ fn vertical() -> Part<StepperProps> {
                                 .width(2.0)
                                 .flex_shrink(0.0)
                                 .radius(9999.0)
-                                .when(item.state == StepState::Completed, |d| d.background(t.primary)),
-                        )
-                    })
-                    .child(round_trigger(item))
-                    .child(
-                        div()
-                            .display(Display::Flex)
-                            .flex_direction(FlexDirection::Column)
-                            .gap(4.0)
-                            .child(
-                                // `text-sm lg:text-base`: the reference renders at desktop width.
-                                stepper_title(item, title)
-                                    .text_size(16.0)
-                                    .line_height(24.0)
-                                    .font_weight(600)
-                                    .when(active, |d| d.text_color(t.primary)),
-                            )
-                            // `text-xs lg:text-sm`; its `text-primary` loses to
-                            // `text-muted-foreground` in the stylesheet's order.
-                            .child(stepper_description(item, description).text_size(14.0).line_height(20.0)),
-                    )
+                                .background(move || {
+                                    if item.state() == StepState::Completed {
+                                        theme().primary
+                                    } else {
+                                        theme().muted
+                                    }
+                                }),
+                        );
+                    }
+                    parts.trigger(round_trigger(item));
+                    parts.child(labels(item, title, description).gap(4.0));
                 })
-        }))
+            }))
+            .margin_x(Length::Auto)
+            .width(pct(100.0))
+            .max_width(448.0)
+            .gap(40.0)
+        },
+    )
 }
 
 pub fn render() -> Render {
     let horizontal = Signal::labeled("stepper step", 1_usize);
     let indicator = Signal::labeled("stepper step", 1_usize);
     Box::new(move || {
-        let last = STEPS.len();
-        let steps = stepper()
-            .model(Model::bind(horizontal))
-            .width(pct(100.0))
-            .align_items(Align::Start)
-            .gap(8.0)
-            .children(STEPS.map(|(step, title, description)| {
-                stepper_item(step)
-                    .position(Position::Relative)
-                    .display(Display::Flex)
-                    .width(pct(100.0))
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .align_items(Align::Center)
-                    .justify_content(Justify::Center)
-                    .fill(move |item, d| {
-                        let t = theme();
-                        d.when(step != last, |d| d.child(line(item)))
-                            .child(round_trigger(item))
-                            .child(
-                                div()
-                                    .margin_top(20.0)
-                                    .display(Display::Flex)
-                                    .flex_direction(FlexDirection::Column)
-                                    .align_items(Align::Center)
-                                    .text_align(TextAlign::Center)
-                                    .child(
-                                        // `text-sm lg:text-base`: the reference renders at desktop width.
-                                        stepper_title(item, title)
-                                            .text_size(16.0)
-                                            .line_height(24.0)
-                                            .font_weight(600)
-                                            .when(item.state == StepState::Active, |d| d.text_color(t.primary)),
-                                    )
-                                    .child(
-                                        // `text-xs lg:text-sm`; its `text-primary` loses to
-                                        // `text-muted-foreground` in the stylesheet's order.
-                                        stepper_description(item, description).text_size(14.0).line_height(20.0),
-                                    ),
-                            )
-                    })
-            }));
-        let demo_last = DEMO_STEPS.len();
-        let indicators = stepper()
-            .model(Model::bind(indicator))
+        let steps = stepper(horizontal, StepperOptions::default(), |cx| {
+            cx.group(STEPS.map(|step| horizontal_item(&cx, step, STEPS.len(), StepOptions::default())))
+                .width(pct(100.0))
+                .align_items(Align::Start)
+        });
+        let indicators = stepper(indicator, StepperOptions::default(), |cx| {
+            cx.group(DEMO_STEPS.map(|(step, title, description)| {
+                let row = |d: gui::Div| {
+                    d.position(Position::Relative)
+                        .width(pct(100.0))
+                        .display(Display::Flex)
+                        .flex_direction(FlexDirection::Column)
+                        .align_items(Align::Center)
+                        .justify_content(Justify::Center)
+                        .gap(8.0)
+                };
+                cx.item(step, StepOptions::default(), row, |parts| {
+                    let item = parts.item();
+                    let mark = match step {
+                        1 => icon(Icon::BookUser).into_element(),
+                        2 => icon(Icon::Truck).into_element(),
+                        3 => icon(Icon::CreditCard).into_element(),
+                        _ => text(step.to_string()).into_element(),
+                    };
+                    let control = div()
+                        .named("stepper-trigger")
+                        .padding(4.0)
+                        .display(Display::Flex)
+                        .flex_direction(FlexDirection::Column)
+                        .align_items(Align::Center)
+                        .text_align(TextAlign::Center)
+                        .gap(4.0)
+                        .radius(8.0)
+                        .child(
+                            stepper_indicator(item)
+                                .background(move || match item.state() {
+                                    StepState::Inactive => theme().muted,
+                                    StepState::Active => theme().primary,
+                                    StepState::Completed => theme().accent,
+                                })
+                                .child(mark),
+                        );
+                    parts.trigger(control);
+                    if step != DEMO_STEPS.len() {
+                        parts.child(line(item));
+                    }
+                    parts.child(
+                        gui::column(|c| {
+                            c.hug(stepper_title(item, title));
+                            c.hug(stepper_description(item, description));
+                        })
+                        .align_items(Align::Center),
+                    );
+                })
+            }))
             .width(640.0)
             .align_items(Align::Start)
-            .gap(8.0)
-            .children(DEMO_STEPS.map(|(step, title, description)| {
-                stepper_item(step)
-                    .position(Position::Relative)
-                    .display(Display::Flex)
-                    .width(pct(100.0))
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .align_items(Align::Center)
-                    .justify_content(Justify::Center)
-                    .fill(move |item, d| {
-                        let t = theme();
-                        d.child(
-                            stepper_trigger().child(
-                                stepper_indicator(item)
-                                    .when(item.state == StepState::Inactive, |d| d.background(t.muted))
-                                    .child(match step {
-                                        1 => icon(Icon::BookUser).into_element(),
-                                        2 => icon(Icon::Truck).into_element(),
-                                        3 => icon(Icon::CreditCard).into_element(),
-                                        _ => text(step.to_string()).into_element(),
-                                    }),
-                            ),
-                        )
-                        .when(step != demo_last, |d| d.child(line(item)))
-                        .child(
-                            div()
-                                .display(Display::Flex)
-                                .flex_direction(FlexDirection::Column)
-                                .align_items(Align::Center)
-                                .child(stepper_title(item, title))
-                                .child(stepper_description(item, description)),
-                        )
-                    })
-            }));
+        });
         page(
             "Stepper",
             div()

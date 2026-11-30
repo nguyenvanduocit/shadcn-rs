@@ -5,9 +5,8 @@
 use gui::prelude::*;
 use gui::{Color, Div, Icon, InputType, ScenarioError, TextField, div, icon, text};
 use shadcn::{
-    ButtonSize, ButtonVariant, FieldOrientation, FormField, InputGroupAlign, button, card, card_content,
-    card_description, card_footer, card_header, card_title, field, field_error, field_group, field_label, form_reset,
-    form_submit, input_group, input_group_addon, input_group_input, progress, theme, toaster,
+    ButtonSize, ButtonVariant, FieldOrientation, FormField, InputGroupAlign, button, field, field_error, field_group,
+    field_label, form_reset, form_submit, input_group, input_group_addon, input_group_input, progress, theme, toaster,
 };
 
 use super::form_cards::{self, Cards, Files, Json, Library, Pre, failing, submitted};
@@ -88,8 +87,8 @@ impl PasswordCard {
 
     fn view(&self) -> Div {
         let t = theme();
-        let f = &self.password;
-        let invalid = f.invalid();
+        let f = self.password;
+        let invalid = move || f.invalid();
         let value = f.control().text();
         let met = REQUIREMENTS.iter().filter(|(_, _, test)| test(&value)).count();
         let all_met = met == REQUIREMENTS.len();
@@ -122,48 +121,44 @@ impl PasswordCard {
                 t.muted_foreground
             })),
         );
-        let (submit, reset) = (*f, *f);
-        card()
-            .width(pct(100.0))
-            .max_width(448.0)
-            .child(
-                card_header()
-                    .border_bottom(1.0)
-                    .border_color(t.border)
-                    .padding_bottom(24.0)
-                    .child(card_title("Create Password"))
-                    .child(card_description("Choose a strong password to secure your account.")),
-            )
-            .child(
-                card_content().child(
-                    field_group().child(
-                        field(FieldOrientation::Vertical, invalid)
-                            .child(field_label("Password"))
-                            .child(group)
-                            .child(
-                                div()
-                                    .display(Display::Flex)
-                                    .flex_direction(FlexDirection::Column)
-                                    .gap(8.0)
-                                    .child(progress(percent).background(strength_color(met)))
-                                    .child(
-                                        div()
-                                            .display(Display::Flex)
-                                            .flex_direction(FlexDirection::Column)
-                                            .gap(6.0)
-                                            .children(rows),
-                                    ),
-                            )
-                            .child(field_error(f.errors())),
-                    ),
-                ),
-            )
-            .child(
-                card_footer()
-                    .border_top(1.0)
-                    .border_color(t.border)
-                    .padding_top(24.0)
-                    .child(
+        let (submit, reset) = (f, f);
+        shadcn::card(|card| {
+            card.width(pct(100.0))
+                .max_width(448.0)
+                .header(|header| {
+                    header
+                        .border_bottom(1.0)
+                        .border_color(t.border)
+                        .padding_bottom(24.0)
+                        .title("Create Password")
+                        .description("Choose a strong password to secure your account.")
+                })
+                .content(|content| {
+                    content.child(
+                        field_group().child(
+                            field(FieldOrientation::Vertical, invalid)
+                                .child(field_label("Password"))
+                                .child(group)
+                                .child(
+                                    div()
+                                        .display(Display::Flex)
+                                        .flex_direction(FlexDirection::Column)
+                                        .gap(8.0)
+                                        .child(progress(percent).background(strength_color(met)))
+                                        .child(
+                                            div()
+                                                .display(Display::Flex)
+                                                .flex_direction(FlexDirection::Column)
+                                                .gap(6.0)
+                                                .children(rows),
+                                        ),
+                                )
+                                .child(field_error(move || f.errors())),
+                        ),
+                    )
+                })
+                .footer(|footer| {
+                    footer.border_top(1.0).border_color(t.border).padding_top(24.0).child(
                         field(FieldOrientation::Vertical, false)
                             .child(
                                 button(ButtonVariant::Default, ButtonSize::Default)
@@ -182,8 +177,9 @@ impl PasswordCard {
                                     .child("Reset")
                                     .on_click(move |_| form_reset(&[&reset])),
                             ),
-                    ),
-            )
+                    )
+                })
+        })
     }
 }
 

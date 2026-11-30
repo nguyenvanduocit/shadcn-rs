@@ -28,11 +28,10 @@ use gui::{
     Signal, div, icon, key_of, text,
 };
 use shadcn::{
-    ButtonSize, ButtonVariant, CommandItem, CommandSection, Orientation, SidebarCollapsible, SidebarMenuButtonProps,
-    SidebarMenuButtonSize, breadcrumb, breadcrumb_item, breadcrumb_link, breadcrumb_list, breadcrumb_page,
-    breadcrumb_separator, button, command, command_input, command_list, dialog, kbd, kbd_group, separator, sidebar,
-    sidebar_content, sidebar_group, sidebar_group_content, sidebar_group_label, sidebar_header, sidebar_inset,
-    sidebar_menu, sidebar_menu_button, sidebar_menu_item, sidebar_provider, sidebar_trigger, theme,
+    ButtonSize, ButtonVariant, CommandItem, CommandSection, Orientation, SidebarCx, SidebarMenuButtonProps,
+    SidebarMenuButtonSize, SidebarPart, SidebarProps, breadcrumb, breadcrumb_link, breadcrumb_page, button, command,
+    command_input, command_list, dialog, kbd, kbd_group, separator, sidebar_group, sidebar_group_content,
+    sidebar_header, sidebar_menu, sidebar_provider, theme,
 };
 
 use self::catalog::{Catalog, Route};
@@ -141,11 +140,13 @@ fn is_search_key(e: &KeyEvent) -> bool {
 }
 
 /// The docs app and what it keeps between frames.
+#[derive(Clone)]
 struct Docs {
     catalog: Rc<Catalog>,
     nav: Nav,
     search: Search,
     verdicts: Signal<Rc<Verdicts>>,
+    reload: Signal<u64>,
 }
 
 impl Docs {
@@ -160,19 +161,15 @@ impl Docs {
             search: Search {
                 dialog: Signal::labeled("search open", false),
             },
+            reload: Signal::new(0),
             verdicts: Signal::labeled("verdicts", Rc::new(Verdicts::read())),
         }
     }
 
     fn render(&self) -> Element {
-        let route = self.nav.route.get();
-        let body = match route {
-            Route::Page(i) => page_view(Rc::clone(&self.catalog), self.nav.clone(), self.verdicts, i),
-            _ => {
-                let parts = self.parts(route);
-                body(&self.nav, parts).into_element()
-            }
-        };
+        let app = self.clone();
+        let current = self.nav.route;
+        let reload = self.reload;
         let search = self.search.clone();
         let t = theme();
         div()
@@ -187,12 +184,27 @@ impl Docs {
                 }
                 hit
             })
-            .child(
-                sidebar_provider()
-                    .collapsible(SidebarCollapsible::Offcanvas)
-                    .child(self.side(route))
-                    .child(sidebar_inset().min_height(0.0).child(self.header(route)).child(body)),
-            )
+            .child(sidebar_provider(
+                gui::Bind::default_value(true),
+                SidebarProps::default(),
+                move |cx| {
+                    let pages = app.clone();
+                    let body = gui::component::dynamic_view(
+                        move || (current.get(), reload.get()),
+                        move |&(route, _)| match route {
+                            Route::Page(i) => page_view(pages.catalog.clone(), pages.nav.clone(), pages.verdicts, i),
+                            _ => body(&pages.nav, pages.parts(route)).into_element(),
+                        },
+                    );
+                    cx.layout(
+                        |d| d,
+                        [
+                            app.side(cx),
+                            cx.inset(|d| d.min_height(0.0).child(app.header(cx)).child(body)),
+                        ],
+                    )
+                },
+            ))
             .child(self.palette())
             .into_element()
     }
@@ -205,8 +217,10 @@ impl Docs {
             Route::Theming => theming::parts(&source::module_doc(include_str!("../../../src/theme.rs"))),
             Route::Fidelity => {
                 let signal = self.verdicts;
+                let reload = self.reload;
                 fidelity::parts(&self.catalog, &verdicts, &self.nav, move || {
                     signal.set(Rc::new(Verdicts::read()));
+                    reload.update(|n| *n = n.saturating_add(1));
                 })
             }
             Route::Page(_) => Vec::new(),
@@ -215,37 +229,35 @@ impl Docs {
         parts
     }
 
-    fn side(&self, current: Route) -> impl IntoElement {
-        let t = theme();
+    fn side<'s>(&self, cx: SidebarCx<'s>) -> SidebarPart<'s> {
+        let current = self.nav.route;
+        let t = shadcn::use_theme();
         let item = |route: Route| {
             let title = self.catalog.title(route);
             let nav = self.nav.clone();
-            sidebar_menu_item().child(
-                sidebar_menu_button(SidebarMenuButtonProps {
-                    is_active: route == current,
-                    ..SidebarMenuButtonProps::default()
-                })
-                .height(30.0)
-                .on_click(move |_| nav.go(route))
-                .child(
-                    text(title)
-                        .truncate(true)
-                        .nowrap(true)
-                        .overflow_x(Overflow::Hidden)
-                        .min_width(0.0),
-                ),
+            cx.menu_item().child(
+                cx.menu_button(SidebarMenuButtonProps::default().is_active(move || route == current.get()))
+                    .height(30.0)
+                    .on_click(move |_| nav.go(route))
+                    .child(
+                        text(title)
+                            .truncate(true)
+                            .nowrap(true)
+                            .overflow_x(Overflow::Hidden)
+                            .min_width(0.0),
+                    ),
             )
         };
         let group = |label: &str, routes: &[Route]| {
             sidebar_group()
                 .padding_y(4.0)
-                .child(sidebar_group_label().child(label.to_owned()))
+                .child(cx.group_label().child(label.to_owned()))
                 .child(sidebar_group_content().child(sidebar_menu().gap(2.0).children(routes.iter().map(|&r| item(r)))))
         };
         let home = self.nav.clone();
         let brand = sidebar_menu().child(
-            sidebar_menu_item().child(
-                sidebar_menu_button(SidebarMenuButtonProps {
+            cx.menu_item().child(
+                cx.menu_button(SidebarMenuButtonProps {
                     size: SidebarMenuButtonSize::Lg,
                     ..SidebarMenuButtonProps::default()
                 })
@@ -258,8 +270,8 @@ impl Docs {
                         .align_items(Align::Center)
                         .justify_content(Justify::Center)
                         .radius(10.0)
-                        .background(t.sidebar_primary)
-                        .text_color(t.sidebar_primary_foreground)
+                        .background(move || t.color(shadcn::theme::ColorRole::SidebarPrimary))
+                        .text_color(move || t.color(shadcn::theme::ColorRole::SidebarPrimaryForeground))
                         .child(icon(Icon::Layers)),
                 )
                 .child(
@@ -273,34 +285,46 @@ impl Docs {
                             text(format!("Docs · {} components", self.catalog.components.len()))
                                 .text_size(12.0)
                                 .line_height(16.0)
-                                .text_color(t.muted_foreground),
+                                .text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground)),
                         ),
                 ),
             ),
         );
-        sidebar().child(sidebar_header().child(brand)).child(
-            sidebar_content()
-                .gap(0.0)
-                .padding_bottom(16.0)
-                .child(group("Getting Started", &self.catalog.getting_started))
-                .child(group("Components", &self.catalog.components)),
-        )
+        cx.panel(|d| {
+            d.child(sidebar_header().child(brand)).child(
+                cx.content()
+                    .gap(0.0)
+                    .padding_bottom(16.0)
+                    .child(group("Getting Started", &self.catalog.getting_started))
+                    .child(group("Components", &self.catalog.components)),
+            )
+        })
     }
 
-    fn header(&self, route: Route) -> Div {
-        let t = theme();
+    fn header(&self, cx: SidebarCx<'_>) -> Div {
+        let t = shadcn::use_theme();
         let crumbs = {
             let nav = self.nav.clone();
-            breadcrumb().child(
-                breadcrumb_list()
+            let group_catalog = self.catalog.clone();
+            let title_catalog = self.catalog.clone();
+            let current = nav.route;
+            breadcrumb(move |cx| {
+                cx.list()
                     .child(
-                        breadcrumb_item().child(breadcrumb_link("Docs").on_click(move |_| nav.go(Route::Introduction))),
+                        cx.item()
+                            .child(breadcrumb_link("Docs").on_click(move |_| nav.go(Route::Introduction))),
                     )
-                    .child(breadcrumb_separator())
-                    .child(breadcrumb_item().child(text(self.catalog.group(route))))
-                    .child(breadcrumb_separator())
-                    .child(breadcrumb_item().child(breadcrumb_page(self.catalog.title(route)))),
-            )
+                    .child(cx.separator())
+                    .child(
+                        cx.item()
+                            .child(gui::text_bound(move || group_catalog.group(current.get()).to_owned())),
+                    )
+                    .child(cx.separator())
+                    .child(
+                        cx.item()
+                            .child(breadcrumb_page(move || title_catalog.title(current.get()))),
+                    )
+            })
         };
         let search = self.search.clone();
         let find = button(ButtonVariant::Outline, ButtonSize::Sm);
@@ -311,11 +335,22 @@ impl Docs {
             .width(256.0)
             .justify_content(Justify::Start)
             .font_weight(400)
-            .text_color(t.muted_foreground)
-            .text_color_while(move || i.hovered(), t.accent_foreground)
-            .when(!t.dark, |b| {
-                b.background(t.muted.opacity(0.5))
-                    .background_while(move || i.hovered(), t.accent)
+            .text_color(move || {
+                t.color(if i.hovered() {
+                    shadcn::theme::ColorRole::AccentForeground
+                } else {
+                    shadcn::theme::ColorRole::MutedForeground
+                })
+            })
+            .background(move || {
+                let c = t.colors();
+                if i.hovered() {
+                    c.accent
+                } else if c.dark {
+                    c.background
+                } else {
+                    c.muted.opacity(0.5)
+                }
             })
             .on_click(move |_| search.open())
             .child(icon(Icon::Search))
@@ -331,7 +366,10 @@ impl Docs {
             .named("theme-toggle")
             .size(32.0)
             .on_click(move |_| themes.update(|t| t.scheme = t.scheme.toggled()))
-            .child(icon(if t.dark { Icon::Sun } else { Icon::Moon }));
+            .child(gui::component::dynamic_view(
+                move || t.colors().dark,
+                |dark| icon(if *dark { Icon::Sun } else { Icon::Moon }),
+            ));
         div()
             .named("docs-header")
             .display(Display::Flex)
@@ -341,8 +379,8 @@ impl Docs {
             .flex_shrink(0.0)
             .padding_x(16.0)
             .border_bottom(1.0)
-            .border_color(t.border)
-            .child(sidebar_trigger().margin_left(-4.0))
+            .border_color(move || t.color(shadcn::theme::ColorRole::Border))
+            .child(cx.trigger().margin_left(-4.0))
             .child(separator(Orientation::Vertical).height(16.0).margin_right(8.0))
             .child(crumbs)
             .child(

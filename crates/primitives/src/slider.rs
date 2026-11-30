@@ -59,13 +59,13 @@
 //!   while disabled (`FormField::availability(move || slider.availability())`).
 
 use gui::{
-    Axis, Bounds, Direction, Div, DragEvent, DragPhase, FocusHandle, Key, KeyEvent, NamedKey, Role, Signal, UseModel,
-    ValueRange,
+    Axis, Bounds, Direction, Div, DragEvent, DragPhase, FocusHandle, Key, KeyEvent, NamedKey, Role, Signal, ValueRange,
 };
 
 use crate::availability::Availability;
 use crate::direction::ReadDirection;
 use crate::form::{FormData, FormValue, Submit};
+use crate::listbox::{Bound, Held};
 
 /// A slider's numbers and the way it runs (reka's `min`, `max`, `step`,
 /// `minStepsBetweenThumbs`, `orientation`, `inverted`).
@@ -340,8 +340,9 @@ struct Drag {
 type Commit = Option<gui::Callback<Vec<f64>>>;
 
 /// A slider: made once in its root's setup, `Copy`.
-pub struct Slider<P: 'static> {
-    value: UseModel<P, Vec<f64>>,
+pub struct Slider {
+    value: Bound<Vec<f64>>,
+    values: gui::Computed<Vec<f64>>,
     config: Signal<SliderConfig>,
     availability: Signal<Availability>,
     /// Whether the thumbs stay inside the track, and their length along it.
@@ -357,29 +358,31 @@ pub struct Slider<P: 'static> {
     names: Signal<SliderNames>,
 }
 
-impl<P: 'static> Clone for Slider<P> {
+impl Clone for Slider {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for Slider<P> {}
+impl Copy for Slider {}
 
-impl<P: 'static> std::fmt::Debug for Slider<P> {
+impl std::fmt::Debug for Slider {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Slider").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static> Slider<P> {
+impl Slider {
     /// A slider writing `value` (its `v-model`) in `direction`; called in
     /// setup. Its thumbs are inside the track and 16 px long until told
     /// otherwise ([`Self::set_thumb`]).
     #[must_use]
     #[track_caller]
-    pub fn new(value: UseModel<P, Vec<f64>>, direction: impl Into<ReadDirection>) -> Self {
+    pub fn new(value: impl Held<Vec<f64>>, direction: impl Into<ReadDirection>) -> Self {
+        let value = Bound::new(value);
         let slider = Self {
             value,
+            values: gui::Computed::new(move || value.get()),
             config: Signal::labeled("slider config", SliderConfig::default()),
             availability: Signal::labeled("slider availability", Availability::Enabled),
             thumb: Signal::labeled("slider thumb", (true, 16.0)),
@@ -392,7 +395,7 @@ impl<P: 'static> Slider<P> {
         };
         // A thumb there is no more lets go of its focus.
         gui::watch(
-            move || slider.value.with(Vec::len),
+            move || slider.values.with(Vec::len),
             move |n, _| {
                 let n = *n;
                 slider.focus.retain(|&i, _| i < n);
@@ -440,6 +443,18 @@ impl<P: 'static> Slider<P> {
         self.value.get()
     }
 
+    /// The number of mounted thumbs.
+    pub fn count(self) -> usize {
+        self.values.with(Vec::len)
+    }
+
+    /// The position of a thumb along the track, tracked by its placement binding.
+    pub fn fraction(self, index: usize) -> f64 {
+        let config = self.config.get();
+        self.values
+            .with(|values| values.get(index).map_or(0.0, |v| fraction(*v, &config)))
+    }
+
     /// Its numbers (tracked).
     #[must_use]
     pub fn config(self) -> SliderConfig {
@@ -460,13 +475,19 @@ impl<P: 'static> Slider<P> {
         Slide::of(c.orientation, c.inverted, self.direction.get())
     }
 
+    /// The same physical start edge as the input handlers, tracked for thumb placement.
+    pub fn slide_tracked(self) -> Slide {
+        let config = self.config.get();
+        Slide::of(config.orientation, config.inverted, self.direction.tracked())
+    }
+
     /// The span the range part fills, as fractions from the start: from the
     /// start to the value with one thumb, from the lowest to the highest
     /// value with more (`SliderRange.vue:19-24`) (tracked).
     #[must_use]
     pub fn range(self) -> (f64, f64) {
         let c = self.config.get();
-        self.value.with(|v| match v.as_slice() {
+        self.values.with(|v| match v.as_slice() {
             [] => (0.0, 0.0),
             [one] => (0.0, fraction(*one, &c)),
             [first, .., last] => (fraction(*first, &c), fraction(*last, &c)),
@@ -488,7 +509,7 @@ impl<P: 'static> Slider<P> {
 
     /// The thumb focused through `focus`, among the thumbs there are.
     fn thumb_of(self, focus: gui::focus::FocusId) -> Option<usize> {
-        let thumbs = gui::untracked(|| self.value.with(Vec::len));
+        let thumbs = gui::untracked(|| self.values.with(Vec::len));
         (0..thumbs).find(|&i| self.focus_of(i).id() == focus)
     }
 
@@ -594,38 +615,38 @@ impl<P: 'static> Slider<P> {
     /// set says. It has no role of its own (its thumbs are the controls).
     #[must_use]
     pub fn root(self, d: Div) -> Div {
-        let availability = self.availability.get();
-        availability.apply(d).on_drag(move |ev| {
-            // A slider disabled mid-drag gets the drag's cancel, to let go.
-            if availability.actionable() || ev.phase == DragPhase::Cancel {
-                self.drag_event(ev);
-            }
-        })
+        d.disabled(move || self.availability.get() == Availability::Disabled)
+            .unavailable(move || self.availability.get() == Availability::Unavailable)
+            .on_drag(move |ev| {
+                // A slider disabled mid-drag gets the drag's cancel, to let go.
+                if self.availability.get_untracked().actionable() || ev.phase == DragPhase::Cancel {
+                    self.drag_event(ev);
+                }
+            })
     }
 
-    /// `d` as thumb `i` of `n`: a focusable `slider` with its value, range,
+    /// `d` as thumb `i`: a focusable `slider` with its value, range,
     /// orientation and default name, disabled with the slider, and its
     /// keys. It sets the node's key handler.
     #[must_use]
-    pub fn thumb(self, d: Div, i: usize, n: usize) -> Div {
-        let c = self.config.get();
-        let now = self.value.with(|v| v.get(i).copied());
-        let name = self.names.with(|names| names.of(i, n));
+    pub fn thumb(self, d: Div, i: usize) -> Div {
         let d = d
             .role(Role::Slider)
-            .aria_value_range(ValueRange {
-                now,
-                min: c.min,
-                max: c.max,
-                text: None,
+            .aria_value_range(move || {
+                let c = self.config.get();
+                ValueRange {
+                    now: self.values.with(|v| v.get(i).copied()),
+                    min: c.min,
+                    max: c.max,
+                    text: None,
+                }
             })
-            .aria_orientation(c.orientation)
+            .aria_orientation(move || self.config.get().orientation)
             .track_focus(self.focus_of(i));
-        let d = match name {
-            Some(name) => d.aria_label(name),
-            None => d,
-        };
-        self.availability.get().apply(d).on_key_down(move |ev| self.key(i, ev))
+        d.aria_label(move || self.names.with(|names| names.of(i, self.count())))
+            .disabled(move || self.availability.get() == Availability::Disabled)
+            .unavailable(move || self.availability.get() == Availability::Unavailable)
+            .on_key_down(move |ev| self.key(i, ev))
     }
 }
 
@@ -641,7 +662,7 @@ impl Submit for SliderValues {
 }
 
 /// A form reads, checks and resets the values; it focuses no one thumb.
-impl<P: 'static> FormValue for Slider<P> {
+impl FormValue for Slider {
     type Value = SliderValues;
 
     fn value(&self) -> SliderValues {

@@ -48,9 +48,7 @@ fn a_tags_inputs_key_handler_runs_as_the_caller_and_outlives_the_input_that_call
                 div()
                     .width(400.0)
                     .child(if shown.get() {
-                        tags_input()
-                            .child(tags_input_input().placeholder("Type").on_key_down(keys))
-                            .into_element()
+                        tags_input(tags_input_input().placeholder("Type").on_key_down(keys)).into_element()
                     } else {
                         div().into_element()
                     })
@@ -105,17 +103,21 @@ fn a_replaced_tags_input_key_handler_is_never_called_again() {
     let l = Rc::clone(&log);
     let mut s = scenario(move || {
         let l = Rc::clone(&l);
-        let who = if second.get() { "new" } else { "old" };
-        let keys = move |ev: KeyEvent| {
-            if !ev.is(NamedKey::ArrowDown) {
-                return false;
-            }
-            l.borrow_mut().push(who);
-            true
+        let handler = |who| {
+            let l = Rc::clone(&l);
+            gui::Callback::new(move |ev: KeyEvent| {
+                if !ev.is(NamedKey::ArrowDown) {
+                    return false;
+                }
+                l.borrow_mut().push(who);
+                true
+            })
         };
+        let (old, new) = (handler("old"), handler("new"));
+        let keys = move || if second.get() { new.clone() } else { old.clone() };
         div()
             .width(400.0)
-            .child(tags_input().child(tags_input_input().placeholder("Type").on_key_down(keys)))
+            .child(tags_input(tags_input_input().placeholder("Type").key_handler(keys)))
             .into_element()
     });
     s.click_text("Type").expect("the input is on screen");
@@ -199,9 +201,7 @@ fn a_sidebar_menu_buttons_click_opens_its_group() {
 /// still does its own (the popover opens, the collapsible shows).
 #[test]
 fn a_primitive_layering_a_click_on_the_callers_node_keeps_the_callers() {
-    use shadcn::{
-        ButtonSize, ButtonVariant, button, collapsible, collapsible_content, collapsible_trigger_as, popover, tooltip,
-    };
+    use shadcn::{ButtonSize, ButtonVariant, CollapsibleOptions, button, collapsible, popover, tooltip};
     let log: Rc<RefCell<Vec<&'static str>>> = Rc::default();
     let l = Rc::clone(&log);
     let mut s = scenario(move || {
@@ -211,17 +211,18 @@ fn a_primitive_layering_a_click_on_the_callers_node_keeps_the_callers() {
                 .on_click(move |_| l.borrow_mut().push(who))
                 .child(who)
         };
+        let folded: gui::Div = clicked("Folded").into();
         div()
             .width(600.0)
             .child(tooltip(clicked("Tipped"), gui::text("Tip")))
             .child(popover(clicked("Popped"), |panel| {
                 panel.child(gui::text("Popover body"))
             }))
-            .child(
-                collapsible()
-                    .child(collapsible_trigger_as(clicked("Folded")))
-                    .child(collapsible_content().child(gui::text("Folded body"))),
-            )
+            .child(collapsible(
+                gui::Bind::default_value(false),
+                CollapsibleOptions::default(),
+                move |cx| cx.column([cx.trigger(folded), cx.content(gui::text("Folded body"))]),
+            ))
             .into_element()
     });
     s.click_text("Tipped").expect("the tooltip's trigger");

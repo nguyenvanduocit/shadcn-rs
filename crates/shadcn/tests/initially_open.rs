@@ -13,19 +13,16 @@ use std::sync::Arc;
 use gui::prelude::*;
 use gui::{Bind, Element, Scenario, Signal, div, text};
 use shadcn::{
-    ButtonSize, ButtonVariant, CalendarDate, CommandItem, CommandSection, DateRange, DrawerDirection, MenuItem,
-    Orientation, SheetSide, SnapPoint, ToggleSize, ToggleVariant, accordion, accordion_content, accordion_item,
-    accordion_multiple, accordion_trigger, alert_dialog, button, calendar, checkbox, collapsible, collapsible_content,
-    collapsible_trigger_as, combobox, combobox_input, combobox_items, combobox_list, combobox_trigger, dialog, drawer,
-    dropdown_menu, dropdown_menu_checkbox_item, dropdown_menu_content, dropdown_menu_item, dropdown_menu_radio_group,
+    AccordionOptions, ButtonSize, ButtonVariant, CalendarDate, CollapsibleOptions, CommandItem, CommandSection,
+    DateRange, DrawerDirection, MenuItem, Orientation, PaginationOptions, SectionItem, SheetSide, SnapPoint,
+    StepOptions, StepperOptions, ToggleSize, ToggleVariant, accordion, accordion_multiple, alert_dialog, button,
+    calendar, checkbox, collapsible, combobox, combobox_items, combobox_list, dialog, drawer, dropdown_menu,
+    dropdown_menu_checkbox_item, dropdown_menu_content, dropdown_menu_item, dropdown_menu_radio_group,
     dropdown_menu_radio_item, dropdown_menu_trigger, hover_card, input_otp, input_otp_group, input_otp_slot, menubar,
     menubar_content, menubar_item, menubar_menu, menubar_trigger, navigation_menu, navigation_menu_content,
-    navigation_menu_item, navigation_menu_list, navigation_menu_trigger, number_field, number_field_content,
-    number_field_decrement, number_field_increment, number_field_input, pagination, pagination_content,
-    pagination_list, pagination_next, pagination_previous, pin_input, pin_input_slot, popover, radio_group,
-    radio_group_item, range_calendar, select, sheet, sidebar, sidebar_content, sidebar_inset, sidebar_provider,
-    sidebar_trigger, slider, stepper, stepper_item, stepper_title, switch, tabs, tags_input, tags_input_input,
-    tags_input_item, tags_input_item_delete, tags_input_item_text, toggle, toggle_group, toggle_group_item,
+    navigation_menu_item, navigation_menu_list, navigation_menu_trigger, number_field, pagination, pin_input,
+    pin_input_slot, popover, radio_group, range_calendar, select, sheet, sidebar_provider, slider, stepper,
+    stepper_title, switch, tabs, tags_input, tags_input_input, toggle, toggle_group, toggle_group_item,
     toggle_group_multiple, tooltip,
 };
 
@@ -170,11 +167,10 @@ fn sheet_open_from_the_start() {
 #[test]
 fn collapsible_open_from_the_start() {
     let s = mounted(|| {
-        collapsible()
-            .default_open(true)
-            .child(collapsible_trigger_as(outline("Toggle")))
-            .child(collapsible_content().child(text("Hidden part")))
-            .into_element()
+        collapsible(gui::Bind::default_value(true), CollapsibleOptions::default(), |cx| {
+            cx.column([cx.trigger(outline("Toggle")), cx.content(text("Hidden part"))])
+        })
+        .into_element()
     });
     assert!(shows(&s, "Hidden part"));
 }
@@ -281,11 +277,16 @@ fn select_open_from_the_start_with_a_value() {
 #[test]
 fn sidebar_open_from_the_start() {
     let s = mounted(|| {
-        sidebar_provider()
-            .default_open(true)
-            .child(sidebar().child(sidebar_content().child(text("Projects"))))
-            .child(sidebar_inset().child(sidebar_trigger()))
-            .into_element()
+        sidebar_provider(gui::Bind::default_value(true), shadcn::SidebarProps::default(), |cx| {
+            cx.layout(
+                |d| d,
+                [
+                    cx.panel(|d| d.child(cx.content().child(text("Projects")))),
+                    cx.inset(|d| d.child(cx.trigger())),
+                ],
+            )
+        })
+        .into_element()
     });
     assert!(shows(&s, "Projects"));
 }
@@ -350,20 +351,24 @@ fn navigation_menu_without_a_viewport_open_from_the_start() {
 #[test]
 fn accordion_with_a_section_open_from_the_start() {
     let s = mounted(|| {
-        accordion()
-            .collapsible(true)
-            .default_value("item-1")
-            .child(
-                accordion_item("item-1")
-                    .child(accordion_trigger("First"))
-                    .child(accordion_content().child(text("First body"))),
-            )
-            .child(
-                accordion_item("item-2")
-                    .child(accordion_trigger("Second"))
-                    .child(accordion_content().child(text("Second body"))),
-            )
-            .into_element()
+        accordion(
+            gui::Bind::default_value(Some("item-1".to_owned())),
+            AccordionOptions {
+                collapsible: true,
+                ..Default::default()
+            },
+            |root| {
+                vec![
+                    root.item(SectionItem::new("item-1".to_owned()), |item| {
+                        vec![item.trigger("First"), item.content(text("First body"))]
+                    }),
+                    root.item(SectionItem::new("item-2".to_owned()), |item| {
+                        vec![item.trigger("Second"), item.content(text("Second body"))]
+                    }),
+                ]
+            },
+        )
+        .into_element()
     });
     assert!(shows(&s, "First body"));
 }
@@ -371,19 +376,21 @@ fn accordion_with_a_section_open_from_the_start() {
 #[test]
 fn accordion_of_several_with_sections_open_from_the_start() {
     let s = mounted(|| {
-        accordion_multiple()
-            .default_value(&["item-1", "item-2"])
-            .child(
-                accordion_item("item-1")
-                    .child(accordion_trigger("First"))
-                    .child(accordion_content().child(text("First body"))),
-            )
-            .child(
-                accordion_item("item-2")
-                    .child(accordion_trigger("Second"))
-                    .child(accordion_content().child(text("Second body"))),
-            )
-            .into_element()
+        accordion_multiple(
+            gui::Bind::default_value(vec!["item-1".to_owned(), "item-2".to_owned()]),
+            AccordionOptions::default(),
+            |root| {
+                vec![
+                    root.item(SectionItem::new("item-1".to_owned()), |item| {
+                        vec![item.trigger("First"), item.content(text("First body"))]
+                    }),
+                    root.item(SectionItem::new("item-2".to_owned()), |item| {
+                        vec![item.trigger("Second"), item.content(text("Second body"))]
+                    }),
+                ]
+            },
+        )
+        .into_element()
     });
     assert!(shows(&s, "First body") && shows(&s, "Second body"));
 }
@@ -411,18 +418,16 @@ fn combobox_open_from_the_start_with_a_value() {
     ]);
     let open = Signal::new(true);
     let s = mounted(move || {
-        combobox()
-            .default_value(Some("Nuxt.js".to_owned()))
-            .open(open)
-            .child(combobox_trigger(outline("Select framework...")))
-            .child(
-                combobox_list()
-                    .child(combobox_input("Search framework..."))
-                    .child(combobox_items(Arc::clone(&list), |item, row| {
-                        row.child(item.value.clone())
-                    })),
-            )
-            .into_element()
+        combobox(
+            outline("Select framework..."),
+            combobox_list(
+                "Search framework...",
+                combobox_items(Arc::clone(&list), |item, row, _indicator| row.child(item.value.clone())),
+            ),
+        )
+        .default_value(Some("Nuxt.js".to_owned()))
+        .open(open)
+        .into_element()
     });
     assert!(shows(&s, "Next.js"), "the list is open");
 }
@@ -453,8 +458,12 @@ fn radio_group_with_an_option_chosen_from_the_start() {
     let s = mounted(|| {
         radio_group()
             .default_value("on")
-            .child(div().child(radio_group_item("on")).child(text("On")))
-            .child(div().child(radio_group_item("off")).child(text("Off")))
+            .item("on", |control, label| {
+                div().child(control).child(label.label(shadcn::label("On")))
+            })
+            .item("off", |control, label| {
+                div().child(control).child(label.label(shadcn::label("Off")))
+            })
             .into_element()
     });
     assert!(shows(&s, "On"));
@@ -463,13 +472,17 @@ fn radio_group_with_an_option_chosen_from_the_start() {
 #[test]
 fn stepper_at_a_step_from_the_start() {
     let s = mounted(|| {
-        stepper()
-            .default_value(2)
-            .children(
-                [(1, "Address"), (2, "Shipping"), (3, "Payment")]
-                    .map(|(step, title)| stepper_item(step).fill(move |item, d| d.child(stepper_title(item, title)))),
-            )
-            .into_element()
+        stepper(gui::Bind::default_value(2), StepperOptions::default(), |cx| {
+            cx.group([(1, "Address"), (2, "Shipping"), (3, "Payment")].map(|(step, title)| {
+                cx.item(
+                    step,
+                    StepOptions::default(),
+                    |d| d,
+                    |p| p.child(stepper_title(p.item(), title)),
+                )
+            }))
+        })
+        .into_element()
     });
     assert!(shows(&s, "Shipping"));
 }
@@ -477,16 +490,21 @@ fn stepper_at_a_step_from_the_start() {
 #[test]
 fn pagination_at_a_page_from_the_start() {
     let s = mounted(|| {
-        pagination()
-            .total(200, 10)
-            .default_page(10)
-            .child(
-                pagination_content()
-                    .child(pagination_previous())
-                    .child(pagination_list())
-                    .child(pagination_next()),
-            )
-            .into_element()
+        pagination(
+            gui::Bind::default_value(10),
+            PaginationOptions {
+                total: 200,
+                items_per_page: 10,
+                siblings: 1,
+                ..Default::default()
+            },
+            |p| {
+                p.previous();
+                p.pages();
+                p.next();
+            },
+        )
+        .into_element()
     });
     assert_eq!(current_pages(&s), ["Page 10"], "page 10 is the current page");
 }
@@ -523,16 +541,9 @@ fn range_calendar_with_a_range_chosen_from_the_start() {
 #[test]
 fn tags_input_with_tags_from_the_start() {
     let s = mounted(|| {
-        tags_input()
+        tags_input(tags_input_input().placeholder("Fruits..."))
             .default_value(["Apple", "Banana"])
             .width(300.0)
-            .children(["Apple", "Banana"].map(|tag| {
-                tags_input_item(tag)
-                    .key(gui::key_of(tag))
-                    .child(tags_input_item_text(tag))
-                    .child(tags_input_item_delete(tag))
-            }))
-            .child(tags_input_input().placeholder("Fruits..."))
             .into_element()
     });
     assert!(shows(&s, "Apple"));
@@ -574,15 +585,13 @@ fn slider_at_a_value_from_the_start() {
 #[test]
 fn number_field_at_a_value_from_the_start() {
     let s = mounted(|| {
-        number_field()
-            .default_value(18.0)
-            .child(
-                number_field_content()
-                    .child(number_field_decrement())
-                    .child(number_field_input())
-                    .child(number_field_increment()),
-            )
-            .into_element()
+        number_field("Quantity", |parts| {
+            parts.input();
+            parts.decrement();
+            parts.increment();
+        })
+        .default_value(18.0)
+        .into_element()
     });
     assert!(shows(&s, "18"));
 }

@@ -1,11 +1,8 @@
 use std::time::Duration;
 
 use gui::prelude::*;
-use gui::{Div, Element, Model, ScenarioError, Signal, div, text};
-use shadcn::{
-    CarouselProps, Orientation, Part, card, card_content, carousel, carousel_content, carousel_item, carousel_next,
-    carousel_previous, carousel_snaps, theme,
-};
+use gui::{Div, Element, ScenarioError, Signal, div, text};
+use shadcn::{CarouselProps, Orientation, carousel, carousel_snaps, theme};
 
 use crate::{Render, Shot, demo, page};
 
@@ -15,32 +12,39 @@ const SLIDES: usize = 5;
 /// The slide every carousel demo shows: its number on a card. `square` is
 /// `aspect-square`; `number` styles the `<span>` (its text size).
 fn slide(n: usize, square: bool, number: impl FnOnce(gui::Text) -> gui::Text) -> Div {
-    div().padding(4.0).child(
-        card().child(
-            card_content()
+    div().padding(4.0).child(shadcn::card(|card| {
+        card.content(|content| {
+            content
                 .display(Display::Flex)
                 .when(square, |e| e.aspect_ratio(1.0))
                 .align_items(Align::Center)
                 .justify_content(Justify::Center)
                 .padding(24.0)
-                .child(number(text(n.to_string()).font_weight(600))),
-        ),
-    )
+                .child(number(text(n.to_string()).font_weight(600)))
+        })
+    }))
 }
 
 /// `<Carousel>` with its `<CarouselContent>` of numbered slides and both arrows.
 fn numbered(
-    root: Part<CarouselProps>,
-    track: impl FnOnce(Part<()>) -> Part<()>,
-    item: impl Fn(Part<()>) -> Part<()>,
-    content: impl Fn(usize) -> Div,
-) -> Part<CarouselProps> {
-    let slides = (1..=SLIDES).map(|n| item(carousel_item()).child(content(n)));
-    root.width(pct(100.0))
-        .max_width(320.0)
-        .child(track(carousel_content()).children(slides))
-        .child(carousel_previous())
-        .child(carousel_next())
+    index: gui::Bind<usize>,
+    props: CarouselProps,
+    max_width: f32,
+    track: impl FnOnce(Div) -> Div + Clone + 'static,
+    item: impl Fn(Div) -> Div + Clone + 'static,
+    content: impl Fn(usize) -> Div + Clone + 'static,
+) -> gui::ComponentElement {
+    carousel(index, props, move |cx| {
+        let track = cx.content(track, |parts| {
+            (1..=SLIDES)
+                .map(|n| parts.item(|slide| item(slide).child(content(n))))
+                .collect()
+        });
+        cx.region(
+            |d| d.width(pct(100.0)).max_width(max_width),
+            [track, cx.previous(), cx.next()],
+        )
+    })
 }
 
 fn big(n: usize) -> Div {
@@ -53,11 +57,22 @@ pub fn render() -> Render {
     Box::new(move || {
         let t = theme();
         let demos: [Element; 6] = [
-            demo("CarouselDemo.vue", numbered(carousel(), |d| d, |d| d, big)).into_element(),
+            demo(
+                "CarouselDemo.vue",
+                numbered(Default::default(), CarouselProps::default(), 320.0, |d| d, |d| d, big),
+            )
+            .into_element(),
             demo(
                 "CarouselApi.vue",
                 div()
-                    .child(numbered(carousel().model(Model::bind(api)), |d| d, |d| d, big))
+                    .child(numbered(
+                        gui::Bind::model(api),
+                        CarouselProps::default(),
+                        320.0,
+                        |d| d,
+                        |d| d,
+                        big,
+                    ))
                     .child(
                         div()
                             .padding_y(8.0)
@@ -65,24 +80,42 @@ pub fn render() -> Render {
                             .text_size(14.0)
                             .line_height(20.0)
                             .text_color(t.muted_foreground)
-                            .child(format!(
-                                "Slide {} of {}",
-                                api.get().saturating_add(1),
-                                carousel_snaps(SLIDES, 1.0)
-                            )),
+                            .child(gui::text_bound(move || {
+                                format!(
+                                    "Slide {} of {}",
+                                    api.get().saturating_add(1),
+                                    carousel_snaps(SLIDES, 1.0)
+                                )
+                            })),
                     ),
             )
             .into_element(),
             demo(
                 "CarouselPlugin.vue",
                 // `stopOnMouseEnter`, and the demo's own `@mouseleave` plays it again.
-                numbered(carousel().autoplay(Duration::from_secs(2), true), |d| d, |d| d, big),
+                numbered(
+                    Default::default(),
+                    CarouselProps {
+                        autoplay: Some(Duration::from_secs(2)),
+                        stop_on_mouse_enter: true,
+                        ..Default::default()
+                    },
+                    320.0,
+                    |d| d,
+                    |d| d,
+                    big,
+                ),
             )
             .into_element(),
             demo(
                 "CarouselSize.vue",
                 numbered(
-                    carousel().basis(1.0 / 3.0),
+                    Default::default(),
+                    CarouselProps {
+                        basis: 1.0 / 3.0,
+                        ..Default::default()
+                    },
+                    320.0,
                     |d| d,
                     |d| d,
                     |n| slide(n, true, |t: gui::Text| t.text_size(30.0).line_height(36.0)),
@@ -92,18 +125,28 @@ pub fn render() -> Render {
             demo(
                 "CarouselSpacing.vue",
                 numbered(
-                    carousel().basis(1.0 / 3.0),
+                    Default::default(),
+                    CarouselProps {
+                        basis: 1.0 / 3.0,
+                        ..Default::default()
+                    },
+                    384.0,
                     |d| d.margin_left(-4.0),
                     |d| d.padding_left(4.0),
                     |n| slide(n, true, |t: gui::Text| t.text_size(24.0).line_height(32.0)),
-                )
-                .max_width(384.0),
+                ),
             )
             .into_element(),
             demo(
                 "CarouselOrientation.vue",
                 numbered(
-                    carousel().orientation(Orientation::Vertical).basis(0.5),
+                    Default::default(),
+                    CarouselProps {
+                        orientation: Orientation::Vertical,
+                        basis: 0.5,
+                        ..Default::default()
+                    },
+                    320.0,
                     |d| d.margin_top(-4.0).height(200.0),
                     |d| d.padding(4.0),
                     |n| slide(n, false, |t: gui::Text| t.text_size(30.0).line_height(36.0)),

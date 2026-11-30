@@ -1,6 +1,6 @@
 use gui::prelude::*;
 use gui::{Modifiers, NamedKey, ScenarioError, text};
-use shadcn::{accordion, accordion_content, accordion_item, accordion_trigger};
+use shadcn::{AccordionOptions, SectionItem, accordion};
 
 use crate::{Render, Shot, demo, motion_frames, page};
 
@@ -32,29 +32,29 @@ const ITEMS: [(&str, &str, [&str; 2]); 3] = [
 ];
 
 pub fn render() -> Render {
-    Box::new(move || {
-        let last = ITEMS.len().saturating_sub(1);
-        page(
-            "Accordion",
-            demo(
-                "AccordionDemo.vue",
-                accordion()
-                    .collapsible(true)
-                    .default_value("item-1")
-                    .width(pct(100.0))
-                    .children(ITEMS.iter().enumerate().map(|(i, (value, title, [first, second]))| {
-                        accordion_item(*value)
-                            .when(i == last, |d| d.border(0.0))
-                            .child(accordion_trigger(*title))
-                            .child(
-                                accordion_content()
-                                    .child(text(*first))
-                                    .child(text(*second).margin_top(8.0)),
-                            )
-                    })),
-            ),
-        )
-    })
+    let sections = accordion(
+        gui::Bind::default_value(Some("item-1".to_owned())),
+        AccordionOptions {
+            collapsible: true,
+            ..Default::default()
+        },
+        |root| {
+            ITEMS
+                .iter()
+                .map(|&(value, title, [first, second])| {
+                    root.item(SectionItem::new(value.to_owned()), |item| {
+                        vec![
+                            item.trigger(title),
+                            // Vega's paragraph margins collapse to 16 px between paragraphs.
+                            item.content(gui::div().child(text(first)).child(text(second).margin_top(16.0))),
+                        ]
+                    })
+                })
+                .collect()
+        },
+    )
+    .width(pct(100.0));
+    Box::new(move || page("Accordion", demo("AccordionDemo.vue", sections.clone())))
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

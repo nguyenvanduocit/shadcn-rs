@@ -1,6 +1,6 @@
 use gui::prelude::*;
 use gui::{Icon, Modifiers, NamedKey, ScenarioError, div, icon, text};
-use shadcn::{ButtonSize, ButtonVariant, button, collapsible, collapsible_content, collapsible_trigger_as, theme};
+use shadcn::{ButtonSize, ButtonVariant, CollapsibleOptions, button, collapsible, theme};
 
 use crate::{Render, Shot, demo, page};
 
@@ -24,12 +24,11 @@ pub fn render() -> Render {
             "Collapsible",
             demo(
                 "CollapsibleDemo.vue",
-                collapsible()
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .width(350.0)
-                    .gap(8.0)
-                    .child(
+                collapsible(gui::Bind::default_value(false), CollapsibleOptions::default(), |cx| {
+                    let button = button(ButtonVariant::Ghost, ButtonSize::Icon)
+                        .size(32.0)
+                        .child(icon(Icon::ChevronsUpDown));
+                    let heading = cx.trigger_in(button, |trigger| {
                         div()
                             .display(Display::Flex)
                             .align_items(Align::Center)
@@ -42,21 +41,22 @@ pub fn render() -> Render {
                                     .line_height(20.0)
                                     .font_weight(600),
                             )
-                            .child(collapsible_trigger_as(
-                                button(ButtonVariant::Ghost, ButtonSize::Icon)
-                                    .size(32.0)
-                                    .child(icon(Icon::ChevronsUpDown)),
-                            )),
-                    )
-                    .child(repository("@radix-ui/primitives"))
-                    .child(
-                        collapsible_content()
-                            .display(Display::Flex)
-                            .flex_direction(FlexDirection::Column)
-                            .gap(8.0)
-                            .child(repository("@radix-ui/colors"))
-                            .child(repository("@stitches/react")),
-                    ),
+                            .child(trigger)
+                    });
+                    cx.column([
+                        heading,
+                        cx.child(repository("@radix-ui/primitives")),
+                        cx.content(
+                            gui::column(|rows| {
+                                rows.hug(repository("@radix-ui/colors"));
+                                rows.hug(repository("@stitches/react"));
+                            })
+                            .gap(8.0),
+                        ),
+                    ])
+                    .width(350.0)
+                    .gap(8.0)
+                }),
             ),
         )
     })

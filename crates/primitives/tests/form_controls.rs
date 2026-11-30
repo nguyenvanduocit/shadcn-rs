@@ -23,9 +23,7 @@ use accesskit::{Node, NodeId, TreeUpdate};
 use gui::app::Scenario;
 use gui::events::{Modifiers, NamedKey};
 use gui::prelude::*;
-use gui::{
-    Axis, Bind, Direction, Div, Element, FocusHandle, NodeRef, Signal, component, div, text, text_input, use_model,
-};
+use gui::{Axis, Bind, Direction, Div, Element, FocusHandle, NodeRef, Signal, div, text, text_input};
 use primitives::Availability;
 use primitives::checkbox::{self, CheckboxGroup, CheckedState};
 use primitives::form::{Checks, FormField, OnChange, form_data, form_reset, form_submit};
@@ -128,21 +126,29 @@ fn checkbox_switch_and_toggle_take_space_enter_as_the_platform_does() {
     let usable = Signal::new(Availability::Enabled);
     let (cb, sw, tg) = (FocusHandle::new(), FocusHandle::new(), FocusHandle::new());
     let mut s = scenario(move || {
-        component((), move |_| {
-            move || {
-                let a = usable.get();
-                div()
-                    .child(checkbox::root(boxed("Check", cb), state.get(), a, false, move |n| {
-                        state.set(n)
-                    }))
-                    .child(switch::root(boxed("Switch", sw), on.get(), a, false, move |n| {
-                        on.set(n)
-                    }))
-                    .child(toggle::root(boxed("Bold", tg), pressed.get(), a, move |n| {
-                        pressed.set(n)
-                    }))
-                    .into_element()
-            }
+        gui::component::once::component(move || {
+            gui::column(|lay| {
+                lay.hug(checkbox::root_live(
+                    boxed("Check", cb),
+                    move || state.get(),
+                    move || usable.get(),
+                    false,
+                    move |n| state.set(n),
+                ));
+                lay.hug(switch::root_live(
+                    boxed("Switch", sw),
+                    move || on.get(),
+                    move || usable.get(),
+                    false,
+                    move |n| on.set(n),
+                ));
+                lay.hug(toggle::root_live(
+                    boxed("Bold", tg),
+                    move || pressed.get(),
+                    move || usable.get(),
+                    move |n| pressed.set(n),
+                ));
+            })
         })
         .into_element()
     });
@@ -203,17 +209,17 @@ fn checkbox_switch_and_toggle_take_space_enter_as_the_platform_does() {
 #[test]
 fn a_checkbox_group_holds_one_list_its_limit_and_its_parent() {
     let values = Signal::new(Vec::<&'static str>::new());
-    let made = Rc::new(Cell::new(None::<CheckboxGroup<Bind<Vec<&'static str>>, &'static str>>));
+    let made = Rc::new(Cell::new(None::<CheckboxGroup<&'static str>>));
     let probe = Rc::clone(&made);
     let boxes = [FocusHandle::new(), FocusHandle::new(), FocusHandle::new()];
     let nodes = [NodeRef::new(), NodeRef::new(), NodeRef::new()];
     let all_focus = FocusHandle::new();
     let mut s = scenario(move || {
         let probe = Rc::clone(&probe);
-        component(Bind::model(values), move |cx| {
-            let group = CheckboxGroup::new(use_model(cx.props(), |b: &Bind<Vec<&'static str>>| b), Direction::Ltr);
+        gui::component::once::component(move || {
+            let group = CheckboxGroup::new(gui::component::once::use_model(Bind::model(values)), Direction::Ltr);
             probe.set(Some(group));
-            move || {
+            {
                 let all: Rc<[(&'static str, NodeRef)]> = Rc::from([("a", nodes[0]), ("b", nodes[1]), ("c", nodes[2])]);
                 let usable: Rc<dyn Fn(&&'static str) -> bool> = Rc::new(|_| true);
                 let mut col =
@@ -261,7 +267,7 @@ fn a_checkbox_group_holds_one_list_its_limit_and_its_parent() {
 }
 
 /// A radio group of `&str` bound by a `Bind`.
-type Radios = RadioGroup<Bind<Option<&'static str>>, &'static str>;
+type Radios = RadioGroup<&'static str>;
 
 /// Radios A to D, C disabled, bound by `bind`; the group and their focus.
 fn radios(bind: Bind<Option<&'static str>>, direction: Direction) -> (Scenario, Radios, [FocusHandle; 4]) {
@@ -275,16 +281,19 @@ fn radios(bind: Bind<Option<&'static str>>, direction: Direction) -> (Scenario, 
     let probe = Rc::clone(&made);
     let s = scenario(move || {
         let probe = Rc::clone(&probe);
-        component(bind.clone(), move |cx| {
-            let group = RadioGroup::new(use_model(cx.props(), |b: &Bind<Option<&'static str>>| b), direction);
-            probe.set(Some(group));
+        gui::component::once::component({
+            let bind = bind.clone();
             move || {
-                let mut row = group.root(div().display(Display::Flex), None, false);
-                for (i, v) in ["A", "B", "C", "D"].into_iter().enumerate() {
-                    let usable = Availability::from_disabled(v == "C");
-                    row = row.child(group.item(boxed(v, items[i]).width(40.0), v, items[i], usable));
+                let group = RadioGroup::new(gui::component::once::use_model(bind), direction);
+                probe.set(Some(group));
+                {
+                    let mut row = group.root(div().display(Display::Flex), None, false);
+                    for (i, v) in ["A", "B", "C", "D"].into_iter().enumerate() {
+                        let usable = Availability::from_disabled(v == "C");
+                        row = row.child(group.item(boxed(v, items[i]).width(40.0), v, items[i], usable));
+                    }
+                    row.into_element()
                 }
-                row.into_element()
             }
         })
         .into_element()
@@ -328,12 +337,9 @@ fn a_radio_group_steps_over_a_radio_not_shown() {
     let value = Signal::new(Some("B"));
     let items = [FocusHandle::new(), FocusHandle::new(), FocusHandle::new()];
     let mut s = scenario(move || {
-        component(Bind::model(value), move |cx| {
-            let group = RadioGroup::new(
-                use_model(cx.props(), |b: &Bind<Option<&'static str>>| b),
-                Direction::Ltr,
-            );
-            move || {
+        gui::component::once::component(move || {
+            let group = RadioGroup::new(gui::component::once::use_model(Bind::model(value)), Direction::Ltr);
+            {
                 let mut row = group.root(div().display(Display::Flex), None, false);
                 for (i, v) in ["B", "C", "D"].into_iter().enumerate() {
                     let item = boxed(v, items[i]).width(40.0).invisible(v == "C");
@@ -371,23 +377,20 @@ fn a_toggle_group_of_one_may_be_emptied_and_one_of_many_toggles_each() {
     let f2 = [FocusHandle::new(), FocusHandle::new(), FocusHandle::new()];
     let mut s = scenario(move || {
         div()
-            .child(component(Bind::model(one), move |cx| {
-                let g = ToggleGroup::new(
-                    use_model(cx.props(), |b: &Bind<Option<&'static str>>| b),
-                    Direction::Ltr,
-                );
-                move || {
+            .child(gui::component::once::component(move || {
+                let g = ToggleGroup::new(gui::component::once::use_model(Bind::model(one)), Direction::Ltr);
+                {
                     g.root(div().display(Display::Flex))
                         .child(g.item(boxed("left", f1[0]), "left", f1[0], Availability::Enabled))
                         .child(g.item(boxed("right", f1[1]), "right", f1[1], Availability::Enabled))
                         .into_element()
                 }
             }))
-            .child(component(Bind::model(many), move |cx| {
-                let g = ToggleGroup::new(use_model(cx.props(), |b: &Bind<Vec<&'static str>>| b), Direction::Ltr);
+            .child(gui::component::once::component(move || {
+                let g = ToggleGroup::new(gui::component::once::use_model(Bind::model(many)), Direction::Ltr);
                 // The caller's setting, followed by an effect (a render writes nothing).
                 gui::Effect::new(move || g.set_roving(rove.get()));
-                move || {
+                {
                     let mut row = g.root(div().display(Display::Flex));
                     for (i, v) in ["bold", "italic", "under"].into_iter().enumerate() {
                         row = row.child(g.item(boxed(v, f2[i]), v, f2[i], Availability::Enabled));
@@ -436,12 +439,9 @@ fn entries(value: Signal<Option<&'static str>>, pressed: Signal<Vec<&'static str
     let s = scenario(move || {
         div()
             .child(boxed("before", f[0]).focusable())
-            .child(component(Bind::model(value), move |cx| {
-                let group = RadioGroup::new(
-                    use_model(cx.props(), |b: &Bind<Option<&'static str>>| b),
-                    Direction::Ltr,
-                );
-                move || {
+            .child(gui::component::once::component(move || {
+                let group = RadioGroup::new(gui::component::once::use_model(Bind::model(value)), Direction::Ltr);
+                {
                     let mut row = group.root(div().display(Display::Flex), None, false);
                     for (i, v) in ["A", "B", "C"].into_iter().enumerate() {
                         let usable = Availability::from_disabled(v == "A");
@@ -450,9 +450,9 @@ fn entries(value: Signal<Option<&'static str>>, pressed: Signal<Vec<&'static str
                     row.into_element()
                 }
             }))
-            .child(component(Bind::model(pressed), move |cx| {
-                let g = ToggleGroup::new(use_model(cx.props(), |b: &Bind<Vec<&'static str>>| b), Direction::Ltr);
-                move || {
+            .child(gui::component::once::component(move || {
+                let g = ToggleGroup::new(gui::component::once::use_model(Bind::model(pressed)), Direction::Ltr);
+                {
                     let mut row = g.root(div().display(Display::Flex));
                     for (i, v) in ["bold", "italic", "under"].into_iter().enumerate() {
                         row = row.child(g.item(boxed(v, f[4 + i]), v, f[4 + i], Availability::Enabled));
@@ -507,35 +507,40 @@ fn tab_enters_a_radio_group_at_the_checked_item_and_a_toggle_group_at_the_presse
 type Commits = Log<Vec<f64>>;
 
 /// A slider over `config` bound to `value`, 200 px wide, its thumbs 16 px.
-fn slider(
-    value: Signal<Vec<f64>>,
-    config: SliderConfig,
-    direction: Direction,
-) -> (Scenario, Slider<Bind<Vec<f64>>>, Commits) {
+fn slider(value: Signal<Vec<f64>>, config: SliderConfig, direction: Direction) -> (Scenario, Slider, Commits) {
     let made = Rc::new(Cell::new(None));
     let probe = Rc::clone(&made);
     let (log, commits) = heard();
     let s = scenario(move || {
         let probe = Rc::clone(&probe);
         let log = Rc::clone(&log);
-        component(Bind::model(value), move |cx| {
-            let sl = Slider::new(use_model(cx.props(), |b: &Bind<Vec<f64>>| b), direction);
+        gui::component::once::component(move || {
+            let sl = Slider::new(gui::component::once::use_model(Bind::model(value)), direction);
             sl.set_config(config);
             sl.set_thumb(true, 16.0);
             sl.set_on_commit(move |v| log.borrow_mut().push(v));
             probe.set(Some(sl));
-            move || {
-                let n = sl.values().len();
-                let mut root = sl.root(div().named("track").width(200.0).height(20.0).display(Display::Flex));
-                for i in 0..n {
-                    root = root.child(sl.thumb(div().width(16.0).height(16.0), i, n));
-                }
-                div().child(root).into_element()
-            }
+            div().child(slider_track(sl, 200.0, 16.0).named("track"))
         })
         .into_element()
     });
     (s, made.get().expect("the slider"), commits)
+}
+
+fn slider_track(sl: Slider, width: f32, thumb_size: f32) -> Div {
+    sl.root(
+        gui::row(|lay| {
+            lay.each(
+                move || (0..sl.count()).collect(),
+                |i| *i,
+                move |lay, row| {
+                    lay.hug(sl.thumb(square(thumb_size), row.key()));
+                },
+            );
+        })
+        .width(width)
+        .height(20.0),
+    )
 }
 
 fn percent() -> SliderConfig {
@@ -698,16 +703,16 @@ fn a_slider_disabled_mid_drag_lets_go_and_writes_no_more() {
 }
 
 /// A number field over `config`, bound to `value`, with its two buttons.
-fn number(value: Signal<f64>, config: NumberConfig) -> (Scenario, NumberField<Bind<f64>>) {
+fn number(value: Signal<f64>, config: NumberConfig) -> (Scenario, NumberField) {
     let made = Rc::new(Cell::new(None));
     let probe = Rc::clone(&made);
     let s = scenario(move || {
         let probe = Rc::clone(&probe);
         let config = config.clone();
-        component(Bind::model(value), move |cx| {
-            let n = NumberField::new(use_model(cx.props(), |b: &Bind<f64>| b), config.clone());
+        gui::component::once::component(move || {
+            let n = NumberField::new(gui::component::once::use_model(Bind::model(value)), config.clone());
             probe.set(Some(n));
-            move || {
+            {
                 n.root(div().display(Display::Flex))
                     .child(n.button(div().width(24.0).height(24.0).child(text("-")), StepDirection::Down))
                     .child(n.input(text_input(&n.field()).width(120.0).height(24.0)))
@@ -720,7 +725,7 @@ fn number(value: Signal<f64>, config: NumberConfig) -> (Scenario, NumberField<Bi
     (s, made.get().expect("the field"))
 }
 
-fn shown(n: NumberField<Bind<f64>>) -> String {
+fn shown(n: NumberField) -> String {
     n.field().edit.with_untracked(|e| e.text().to_owned())
 }
 
@@ -909,9 +914,12 @@ fn a_field_unmounted_while_a_finger_holds_its_button_repeats_no_more() {
     let value = Signal::new(0.0);
     let mounted = Signal::new(true);
     let mut s = scenario(move || {
-        let field = component(Bind::model(value), move |cx| {
-            let n = NumberField::new(use_model(cx.props(), |b: &Bind<f64>| b), NumberConfig::default());
-            move || {
+        let field = gui::component::once::component(move || {
+            let n = NumberField::new(
+                gui::component::once::use_model(Bind::model(value)),
+                NumberConfig::default(),
+            );
+            {
                 n.root(div().display(Display::Flex))
                     .child(n.button(div().width(24.0).height(24.0).child(text("+")), StepDirection::Up))
                     .into_element()
@@ -1106,26 +1114,27 @@ fn pin(value: Signal<Vec<Option<String>>>, config: PinConfig) -> (Scenario, [Foc
     let (log, done) = heard();
     let s = scenario(move || {
         let log = Rc::clone(&log);
-        component(Bind::model(value), move |cx| {
+        gui::component::once::component(move || {
             let p = PinInput::new(
-                use_model(cx.props(), |b: &Bind<Vec<Option<String>>>| b),
+                gui::component::once::use_model(Bind::model(value)),
                 config,
                 Direction::Ltr,
             );
             p.set_on_complete(move |code| log.borrow_mut().push(code));
-            move || {
-                let mut row = div().display(Display::Flex);
+            gui::row(|lay| {
                 for (i, f) in slots.into_iter().enumerate() {
-                    let shown = p.char_at(i).unwrap_or_else(|| "_".to_owned());
-                    row = row.child(p.slot(
-                        div().width(30.0).height(30.0).child(text(shown)),
-                        i,
-                        f,
-                        Availability::Enabled,
-                    ));
+                    lay.hug(
+                        p.slot(
+                            div()
+                                .size(30.0)
+                                .child(gui::text_bound(move || p.char_at(i).unwrap_or_else(|| "_".to_owned()))),
+                            i,
+                            f,
+                            Availability::Enabled,
+                        ),
+                    );
                 }
-                row.into_element()
-            }
+            })
         })
         .into_element()
     });
@@ -1199,31 +1208,28 @@ fn an_otp_takes_its_pattern_in_order_and_says_when_full() {
     let mut s = scenario(move || {
         let probe = Rc::clone(&probe);
         let log = Rc::clone(&log);
-        component(Bind::model(value), move |cx| {
+        gui::component::once::component(move || {
             let config = OtpConfig {
                 max_length: 4,
                 pattern: OtpPattern::Digits,
                 ..OtpConfig::default()
             };
-            let otp = Otp::new(use_model(cx.props(), |b: &Bind<String>| b), config);
+            let otp = Otp::new(gui::component::once::use_model(Bind::model(value)), config);
             otp.set_on_complete(move |c| log.borrow_mut().push(c));
             probe.set(Some(otp));
-            move || {
-                let mut row = otp.root(div().display(Display::Flex));
+            otp.root(gui::row(|lay| {
                 for i in 0..4 {
-                    row = row.child(
+                    lay.hug(
                         div()
-                            .width(30.0)
-                            .height(30.0)
-                            .child(text(otp.char_at(i).unwrap_or_default())),
+                            .size(30.0)
+                            .child(gui::text_bound(move || otp.char_at(i).unwrap_or_default())),
                     );
                 }
-                row.into_element()
-            }
+            }))
         })
         .into_element()
     });
-    let otp: Otp<Bind<String>> = made.get().expect("the code");
+    let otp: Otp = made.get().expect("the code");
     focus(&mut s, otp.focus());
     typed(&mut s, "1a2");
     assert_eq!(value.get_untracked(), "12");
@@ -1275,14 +1281,17 @@ fn an_input_method_types_into_a_pin_and_an_otp() {
     let probe = Rc::clone(&made);
     let mut s = scenario(move || {
         let probe = Rc::clone(&probe);
-        component(Bind::model(otp_value), move |cx| {
-            let otp = Otp::new(use_model(cx.props(), |b: &Bind<String>| b), OtpConfig::default());
+        gui::component::once::component(move || {
+            let otp = Otp::new(
+                gui::component::once::use_model(Bind::model(otp_value)),
+                OtpConfig::default(),
+            );
             probe.set(Some(otp));
-            move || otp.root(div().width(120.0).height(30.0)).into_element()
+            otp.root(div().width(120.0).height(30.0)).into_element()
         })
         .into_element()
     });
-    let otp: Otp<Bind<String>> = made.get().expect("the code");
+    let otp: Otp = made.get().expect("the code");
     focus(&mut s, otp.focus());
     ime(
         &mut s,
@@ -1298,25 +1307,21 @@ fn an_input_method_types_into_a_pin_and_an_otp() {
 }
 
 /// A stepper of three steps, step 2 disabled when `two_off`.
-fn stepper(
-    value: Signal<usize>,
-    linear: bool,
-    two_off: Signal<bool>,
-) -> (Scenario, Stepper<Bind<usize>>, [FocusHandle; 3]) {
+fn stepper(value: Signal<usize>, linear: bool, two_off: Signal<bool>) -> (Scenario, Stepper, [FocusHandle; 3]) {
     let triggers = [FocusHandle::new(), FocusHandle::new(), FocusHandle::new()];
     let made = Rc::new(Cell::new(None));
     let probe = Rc::clone(&made);
     let s = scenario(move || {
         let probe = Rc::clone(&probe);
-        component(Bind::model(value), move |cx| {
-            let st = Stepper::new(use_model(cx.props(), |b: &Bind<usize>| b), Direction::Ltr);
+        gui::component::once::component(move || {
+            let st = Stepper::new(gui::component::once::use_model(Bind::model(value)), Direction::Ltr);
             st.set_layout(linear, Axis::Horizontal);
             probe.set(Some(st));
-            move || {
+            {
                 let mut root = st.root(div().display(Display::Flex));
                 for (i, f) in triggers.into_iter().enumerate() {
                     let step = i + 1;
-                    let own = Availability::from_disabled(step == 2 && two_off.get());
+                    let own = move || Availability::from_disabled(step == 2 && two_off.get());
                     let label = ["one", "two", "three"][i];
                     root = root.child(st.item(div(), step).child(st.trigger(boxed(label, f), step, f, own)));
                 }
@@ -1434,14 +1439,14 @@ fn a_form_sends_a_slider_and_a_pin_checks_and_resets_them_and_skips_them_disable
     let slots = [FocusHandle::new(), FocusHandle::new(), FocusHandle::new()];
     let mut s = scenario(move || {
         let probe = Rc::clone(&probe);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let sl = Slider::new(
-                use_model(Signal::new(Bind::default_value(vec![20.0, 80.0])), |b| b),
+                gui::component::once::use_model(Bind::default_value(vec![20.0, 80.0])),
                 Direction::Ltr,
             );
             let start = vec![Some("1".to_owned()), None, Some("3".to_owned())];
             let pin = PinInput::new(
-                use_model(Signal::new(Bind::default_value(start)), |b| b),
+                gui::component::once::use_model(Bind::default_value(start)),
                 PinConfig::default(),
                 Direction::Ltr,
             );
@@ -1462,18 +1467,14 @@ fn a_form_sends_a_slider_and_a_pin_checks_and_resets_them_and_skips_them_disable
             .named("pin")
             .availability(move || pin.config().availability);
             *probe.borrow_mut() = Some((range, code, sl, pin));
-            move || {
-                let n = sl.values().len();
-                let mut track = sl.root(div().width(200.0).height(20.0).display(Display::Flex));
-                for i in 0..n {
-                    track = track.child(sl.thumb(div().width(16.0).height(16.0), i, n));
-                }
-                let mut row = div().display(Display::Flex);
-                for (i, f) in slots.into_iter().enumerate() {
-                    row = row.child(pin.slot(square(20.0), i, f, Availability::Enabled));
-                }
-                div().child(track).child(row).into_element()
-            }
+            gui::column(|lay| {
+                lay.hug(slider_track(sl, 200.0, 16.0));
+                lay.hug(gui::row(|lay| {
+                    for (i, f) in slots.into_iter().enumerate() {
+                        lay.hug(pin.slot(square(20.0), i, f, Availability::Enabled));
+                    }
+                }));
+            })
         })
         .into_element()
     });
@@ -1612,11 +1613,7 @@ fn told<R: Fn() -> Div + 'static>(setup: impl Fn() -> R + 'static) -> String {
     let setup = Rc::new(setup);
     let mut s = scenario(move || {
         let setup = Rc::clone(&setup);
-        component((), move |_| {
-            let render = setup();
-            move || render().into_element()
-        })
-        .into_element()
+        gui::component::once::component(move || setup()()).into_element()
     });
     s.act("relayout", || {});
     s.settle().expect("settled");
@@ -1633,7 +1630,7 @@ fn square(side: f32) -> Div {
 fn a_screen_reader_is_told_a_checkbox_its_group_and_its_limit() {
     let tree = told(|| {
         let group = CheckboxGroup::new(
-            use_model(Signal::new(Bind::value(vec!["a", "b"])), |b| b),
+            gui::component::once::use_model(Bind::value(vec!["a", "b"])),
             Direction::Ltr,
         );
         group.set_max(Some(2));
@@ -1702,7 +1699,7 @@ fn a_screen_reader_is_told_a_switch_and_a_toggle() {
 #[test]
 fn a_screen_reader_is_told_a_radio_group() {
     let tree = told(|| {
-        let radio = RadioGroup::new(use_model(Signal::new(Bind::value(Some("x"))), |b| b), Direction::Ltr);
+        let radio = RadioGroup::new(gui::component::once::use_model(Bind::value(Some("x"))), Direction::Ltr);
         let f = [FocusHandle::new(), FocusHandle::new()];
         move || {
             radio
@@ -1717,7 +1714,7 @@ fn a_screen_reader_is_told_a_radio_group() {
 #[test]
 fn a_screen_reader_is_told_a_toggle_group() {
     let tree = told(|| {
-        let group = ToggleGroup::new(use_model(Signal::new(Bind::value(vec!["b"])), |b| b), Direction::Ltr);
+        let group = ToggleGroup::new(gui::component::once::use_model(Bind::value(vec!["b"])), Direction::Ltr);
         let f = [FocusHandle::new(), FocusHandle::new()];
         move || {
             group
@@ -1730,10 +1727,44 @@ fn a_screen_reader_is_told_a_toggle_group() {
 }
 
 #[test]
+fn a_mounted_thumb_loses_its_range_name_when_the_other_thumb_leaves() {
+    let values = Signal::new(vec![20.0, 60.0]);
+    let mut s = scenario(move || {
+        gui::component::once::component(move || {
+            let slider = Slider::new(gui::component::once::use_model(Bind::model(values)), Direction::Ltr);
+            slider.root(gui::row(|lay| {
+                lay.each(
+                    move || (0..values.with(Vec::len)).collect(),
+                    |i| *i,
+                    move |lay, row| {
+                        lay.hug(slider.thumb(square(16.0), row.key()));
+                    },
+                );
+            }))
+        })
+        .into_element()
+    });
+    let mut ts = gui::text::TextSystem::new();
+    let first = |s: &mut Scenario, ts: &mut gui::text::TextSystem| {
+        access_tree(s, ts)
+            .nodes
+            .into_iter()
+            .find(|(_, n)| n.role() == gui::Role::Slider)
+            .map(|(id, n)| (id, n.label().map(str::to_owned)))
+            .expect("first thumb")
+    };
+    let (id, label) = first(&mut s, &mut ts);
+    assert_eq!(label.as_deref(), Some("Minimum"));
+    s.act("remove second thumb", || values.set(vec![20.0]));
+    s.settle().expect("settled");
+    assert_eq!(first(&mut s, &mut ts), (id, None));
+}
+
+#[test]
 fn a_screen_reader_is_told_a_slider_enabled_and_disabled() {
     let tree = told(|| {
         let slider = |values: Vec<f64>| {
-            let sl = Slider::new(use_model(Signal::new(Bind::value(values)), |b| b), Direction::Ltr);
+            let sl = Slider::new(gui::component::once::use_model(Bind::value(values)), Direction::Ltr);
             sl.set_config(SliderConfig {
                 orientation: Axis::Horizontal,
                 ..percent()
@@ -1747,12 +1778,12 @@ fn a_screen_reader_is_told_a_slider_enabled_and_disabled() {
                 .child(
                     range
                         .root(div().width(200.0).height(20.0).display(Display::Flex))
-                        .child(range.thumb(square(16.0), 0, 2))
-                        .child(range.thumb(square(16.0), 1, 2)),
+                        .child(range.thumb(square(16.0), 0))
+                        .child(range.thumb(square(16.0), 1)),
                 )
                 .child(
                     off.root(div().width(200.0).height(20.0).display(Display::Flex))
-                        .child(off.thumb(square(16.0), 0, 1)),
+                        .child(off.thumb(square(16.0), 0)),
                 )
         }
     });
@@ -1762,7 +1793,7 @@ fn a_screen_reader_is_told_a_slider_enabled_and_disabled() {
 #[test]
 fn a_screen_reader_is_told_a_number_field_bounded_or_not() {
     let tree = told(|| {
-        let field = |config: NumberConfig| NumberField::new(use_model(Signal::new(Bind::value(3.0)), |b| b), config);
+        let field = |config: NumberConfig| NumberField::new(gui::component::once::use_model(Bind::value(3.0)), config);
         let bounded = field(NumberConfig {
             min: Some(0.0),
             max: Some(10.0),
@@ -1770,7 +1801,7 @@ fn a_screen_reader_is_told_a_number_field_bounded_or_not() {
         });
         let open = field(NumberConfig::default());
         move || {
-            let one = |n: NumberField<Bind<f64>>| {
+            let one = |n: NumberField| {
                 n.root(div().display(Display::Flex))
                     .child(n.button(square(20.0), StepDirection::Down))
                     .child(n.input(text_input(&n.field()).width(80.0).height(20.0)))
@@ -1786,18 +1817,18 @@ fn a_screen_reader_is_told_a_number_field_bounded_or_not() {
 fn a_screen_reader_is_told_a_pin_and_an_otp_with_what_they_hold() {
     let tree = told(|| {
         let pin = PinInput::new(
-            use_model(Signal::new(Bind::value(vec![Some("1".to_owned())])), |b| b),
+            gui::component::once::use_model(Bind::value(vec![Some("1".to_owned())])),
             PinConfig::default(),
             Direction::Ltr,
         );
         let otp = Otp::new(
-            use_model(Signal::new(Bind::value("42".to_owned())), |b| b),
+            gui::component::once::use_model(Bind::value("42".to_owned())),
             OtpConfig::default(),
         );
         // A labelled code is named by its label only.
         let label = Label::new();
         let labelled = Otp::new(
-            use_model(Signal::new(Bind::value(String::new())), |b| b),
+            gui::component::once::use_model(Bind::value(String::new())),
             OtpConfig {
                 label: Some(label),
                 ..OtpConfig::default()
@@ -1842,7 +1873,7 @@ fn a_screen_reader_is_told_progress_determinate_or_not() {
 #[test]
 fn a_screen_reader_is_told_a_stepper_and_its_status() {
     let tree = told(|| {
-        let st = Stepper::new(use_model(Signal::new(Bind::value(2_usize)), |b| b), Direction::Ltr);
+        let st = Stepper::new(gui::component::once::use_model(Bind::value(2_usize)), Direction::Ltr);
         let f = [FocusHandle::new(), FocusHandle::new(), FocusHandle::new()];
         move || {
             let mut steps = st.root(div().display(Display::Flex));
@@ -1877,35 +1908,32 @@ fn steps_that_come_and_go_leave_nothing_behind() {
     let probe = Rc::clone(&made);
     let mut s = scenario(move || {
         let probe = Rc::clone(&probe);
-        component(Bind::model(Signal::new(1_usize)), move |cx| {
-            let st = Stepper::new(use_model(cx.props(), |b: &Bind<usize>| b), Direction::Ltr);
+        gui::component::once::component(move || {
+            let st = Stepper::new(gui::component::once::use_model(Bind::value(1_usize)), Direction::Ltr);
             st.set_layout(false, Axis::Horizontal);
             probe.set(Some(st));
-            let focus = [FocusHandle::new(), FocusHandle::new(), FocusHandle::new()];
-            move || {
-                let from = first.get();
-                let mut root = st.root(div().display(Display::Flex));
-                for (i, f) in focus.into_iter().enumerate() {
-                    let step = from + i;
-                    let labels = st.labels(step);
-                    root = root.child(
-                        st.item(div(), step)
-                            .child(st.trigger(
-                                div().track_focus(f).width(80.0).height(24.0),
-                                step,
-                                f,
-                                Availability::Enabled,
-                            ))
-                            .child(labels.title(text(format!("Title {step}"))))
-                            .child(labels.description(text(format!("About {step}")))),
-                    );
-                }
-                root.child(st.status(div())).into_element()
-            }
+            st.root(gui::row(|lay| {
+                lay.each(
+                    move || (first.get()..first.get() + 3).collect(),
+                    |step| *step,
+                    move |lay, row| {
+                        let step = row.key();
+                        let f = FocusHandle::new();
+                        let labels = st.labels(step);
+                        lay.hug(
+                            st.item(div(), step)
+                                .child(st.trigger(div().width(80.0).height(24.0), step, f, Availability::Enabled))
+                                .child(labels.title(text(format!("Title {step}"))))
+                                .child(labels.description(text(format!("About {step}")))),
+                        );
+                    },
+                );
+                lay.hug(st.status(div()));
+            }))
         })
         .into_element()
     });
-    let st: Stepper<Bind<usize>> = made.get().expect("the stepper");
+    let st: Stepper = made.get().expect("the stepper");
     let mut most = 0;
     for n in 1..=1000 {
         s.act("steps come and go", || first.set(n));
@@ -1924,15 +1952,13 @@ fn steps_that_come_and_go_leave_nothing_behind() {
 
 /// Step 1's title and description, of an instance of their own rendered
 /// once.
-fn own_labels(st: Stepper<Bind<usize>>) -> Element {
-    component((), move |_| {
-        move || {
-            let labels = st.labels(1);
-            div()
-                .child(labels.title(text("Title 1")))
-                .child(labels.description(text("About 1")))
-                .into_element()
-        }
+fn own_labels(st: Stepper) -> Element {
+    gui::component::once::component(move || {
+        let labels = st.labels(1);
+        div()
+            .child(labels.title(text("Title 1")))
+            .child(labels.description(text("About 1")))
+            .into_element()
     })
     .into_element()
 }
@@ -1946,22 +1972,24 @@ fn a_step_trigger_that_leaves_for_a_layout_is_named_by_its_labels_again() {
     let shown = Signal::new(true);
     let tick = Signal::new(0_u32);
     let mut s = scenario(move || {
-        component(Bind::model(Signal::new(1_usize)), move |cx| {
-            let st = Stepper::new(use_model(cx.props(), |b: &Bind<usize>| b), Direction::Ltr);
+        gui::component::once::component(move || {
+            let st = Stepper::new(gui::component::once::use_model(Bind::value(1_usize)), Direction::Ltr);
             st.set_layout(false, Axis::Horizontal);
             let f = FocusHandle::new();
-            move || {
-                tick.get();
-                let trigger = shown.get().then(|| {
-                    st.trigger(
-                        div().track_focus(f).width(80.0).height(24.0),
-                        1,
-                        f,
-                        Availability::Enabled,
-                    )
-                });
+            {
+                let trigger = gui::component::show(
+                    move || shown.get(),
+                    move || {
+                        st.trigger(
+                            div().track_focus(f).width(80.0).height(24.0),
+                            1,
+                            f,
+                            Availability::Enabled,
+                        )
+                    },
+                );
                 st.root(div().display(Display::Flex))
-                    .child(st.item(div(), 1).children(trigger))
+                    .child(st.item(div(), 1).child(trigger))
                     .child(own_labels(st))
                     .into_element()
             }
@@ -1989,26 +2017,18 @@ fn slider_thumbs_that_come_and_go_leave_nothing_behind() {
     let probe = Rc::clone(&made);
     let mut s = scenario(move || {
         let probe = Rc::clone(&probe);
-        component(Bind::model(values), move |cx| {
-            let sl = Slider::new(use_model(cx.props(), |b: &Bind<Vec<f64>>| b), Direction::Ltr);
+        gui::component::once::component(move || {
+            let sl = Slider::new(gui::component::once::use_model(Bind::model(values)), Direction::Ltr);
             sl.set_config(SliderConfig {
                 orientation: Axis::Horizontal,
                 ..percent()
             });
             probe.set(Some(sl));
-            move || {
-                let n = sl.values().len();
-                (0..n)
-                    .fold(
-                        sl.root(div().width(400.0).height(20.0).display(Display::Flex)),
-                        |r, i| r.child(sl.thumb(square(4.0), i, n)),
-                    )
-                    .into_element()
-            }
+            slider_track(sl, 400.0, 4.0)
         })
         .into_element()
     });
-    let sl: Slider<Bind<Vec<f64>>> = made.get().expect("the slider");
+    let sl: Slider = made.get().expect("the slider");
     let mut most = 0;
     for round in 1..=1000_u32 {
         let n = if round.is_multiple_of(2) { 50 } else { 1 };

@@ -242,7 +242,7 @@ impl<M: SelectModel> Styled for SelectRoot<M> {
 }
 
 impl<M: SelectModel> crate::form::FormControl for SelectRoot<M> {
-    fn invalid(self, invalid: bool) -> Self {
+    fn invalid<K>(self, invalid: impl gui::value::IntoValue<bool, K>) -> Self {
         self.invalid(invalid)
     }
 }
@@ -316,9 +316,8 @@ impl<M: SelectModel> IntoElement for SelectRoot<M> {
                 })
                 .children(body(select))
                 .child(
-                    icon(Icon::ChevronDown)
-                        .opacity(0.5)
-                        .text_color(th.bind_ink(Tone::role(ColorRole::MutedForeground))),
+                    // vega `cn-select-trigger-icon`: `text-muted-foreground size-4`, no opacity (style-vega.css:963).
+                    icon(Icon::ChevronDown).text_color(th.bind_ink(Tone::role(ColorRole::MutedForeground))),
                 );
             select.trigger_bound(root)
         })

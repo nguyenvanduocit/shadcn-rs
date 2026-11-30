@@ -27,12 +27,13 @@
 //!   not send on their own (`Toggle.vue:106`). `Option<String>` and
 //!   `Vec<String>`'s [`crate::form::Submit`] encode them so.
 
-use gui::{Div, FocusHandle, Role, Signal, UseModel};
+use gui::{Div, FocusHandle, Role, Signal};
 
 use crate::availability::Availability;
 use crate::collection::Item;
 use crate::direction::ReadDirection;
 use crate::keymap::Keymap;
+use crate::listbox::{Bound, Held};
 use crate::roving::Roving;
 use crate::toggle;
 
@@ -76,36 +77,36 @@ impl<T: Clone + PartialEq + 'static> Pressing<T> for Vec<T> {
 }
 
 /// A toggle group: made once in its root's setup, `Copy`.
-pub struct ToggleGroup<P: 'static, V: 'static, T: 'static> {
-    value: UseModel<P, V>,
+pub struct ToggleGroup<V: 'static, T: 'static> {
+    value: Bound<V>,
     roving: Roving<T>,
     /// Whether the group is one Tab stop navigated by the arrows.
     rove: Signal<bool>,
 }
 
-impl<P: 'static, V: 'static, T: 'static> Clone for ToggleGroup<P, V, T> {
+impl<V: 'static, T: 'static> Clone for ToggleGroup<V, T> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static, V: 'static, T: 'static> Copy for ToggleGroup<P, V, T> {}
+impl<V: 'static, T: 'static> Copy for ToggleGroup<V, T> {}
 
-impl<P: 'static, V: 'static, T: 'static> std::fmt::Debug for ToggleGroup<P, V, T> {
+impl<V: 'static, T: 'static> std::fmt::Debug for ToggleGroup<V, T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ToggleGroup").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static, V: Pressing<T>, T: Clone + PartialEq + 'static> ToggleGroup<P, V, T> {
+impl<V: Pressing<T> + Default, T: Clone + PartialEq + 'static> ToggleGroup<V, T> {
     /// A group writing `value` (its `v-model`), navigated in `direction`;
     /// called in setup. It roves, wraps and takes both axes until told
     /// otherwise.
     #[must_use]
     #[track_caller]
-    pub fn new(value: UseModel<P, V>, direction: impl Into<ReadDirection>) -> Self {
+    pub fn new(value: impl Held<V>, direction: impl Into<ReadDirection>) -> Self {
         Self {
-            value,
+            value: Bound::new(value),
             roving: Roving::new(Keymap::TOGGLE_GROUP, direction),
             rove: Signal::labeled("toggle group roves", true),
         }
@@ -125,7 +126,7 @@ impl<P: 'static, V: Pressing<T>, T: Clone + PartialEq + 'static> ToggleGroup<P, 
     /// Whether `value` is pressed (tracked).
     #[must_use]
     pub fn pressed(self, value: &T) -> bool {
-        self.value.with(|v| v.holds(value))
+        self.value.get().holds(value)
     }
 
     /// Press `value`, as a click on its item does.
@@ -161,19 +162,39 @@ impl<P: 'static, V: Pressing<T>, T: Clone + PartialEq + 'static> ToggleGroup<P, 
         availability: Availability,
         after: impl Fn() + 'static,
     ) -> Div {
-        let pressed = self.pressed(&value);
-        let flip = value.clone();
-        let d = toggle::root(d, pressed, availability, move |_| {
-            self.flip(&flip);
-            after();
-        });
-        let item = Item::new(value, focus).active(pressed).availability(availability);
-        if self.rove.get() {
-            self.roving.item(d, item)
-        } else {
-            // Still one of the group's items (in order), but each a Tab stop, no arrows.
-            self.roving.member(d, item).tab_stop(true)
-        }
+        self.item_bound(d, move || value.clone(), focus, move || availability, after)
+    }
+
+    /// Track the item's value and availability, including changes to roving mode.
+    pub fn item_bound(
+        self,
+        d: Div,
+        value: impl Fn() -> T + 'static,
+        focus: FocusHandle,
+        availability: impl Fn() -> Availability + 'static,
+        after: impl Fn() + 'static,
+    ) -> Div {
+        let value = gui::Computed::new(value);
+        let usable = gui::Computed::new(availability);
+        let pressed = gui::Computed::new(move || self.pressed(&value.get()));
+        let d = toggle::root_live(
+            d,
+            move || pressed.get(),
+            move || usable.get(),
+            move |_| {
+                self.flip(&value.get());
+                after();
+            },
+        );
+        self.roving
+            .items()
+            .item_bound(d, focus, move || {
+                Item::new(value.get(), focus)
+                    .active(pressed.get())
+                    .availability(usable.get())
+            })
+            .tab_stop(move || self.rove.is_alive() && (!self.rove.get() || self.roving.tab_stop() == Some(focus.id())))
+            .on_key_down(move |event| self.rove.get() && self.roving.key(focus, event).consumed())
     }
 
     /// The items, in tree order as last laid out (a look joining their

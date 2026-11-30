@@ -39,7 +39,7 @@ pub fn render() -> Render {
                             .model(value)
                             .today(today())
                             .number_of_months(2)
-                            .disable_days_outside_current_view()
+                            .disable_days_outside_current_view(true)
                             .radius(8.0)
                             .border(1.0)
                             .border_color(t.border)

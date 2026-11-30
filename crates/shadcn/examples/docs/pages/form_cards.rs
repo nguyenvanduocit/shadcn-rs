@@ -9,12 +9,11 @@ use gui::{Color, Div, Icon, ScenarioError, Signal, TextField, div, icon, text};
 use crate::{Shot, demo};
 use shadcn::{
     Button, ButtonSize, ButtonVariant, Checks, FieldLegendVariant, FieldOrientation, FieldStack, FormEntry, FormField,
-    FormValue, InputGroupAlign, InputGroupButtonSize, OnChange, SelectPosition, Toast, ToastKind, button, card,
-    card_content, card_description, card_footer, card_header, card_title, checkbox, field, field_checkbox_group,
-    field_choices, field_content, field_description, field_error, field_group, field_label, field_label_card,
-    field_legend, field_separator, field_set, field_title, form_control, form_reset, form_submit, input, input_group,
-    input_group_addon, input_group_button, input_group_input, input_group_text, input_group_textarea, radio_group,
-    radio_group_item, select, switch, textarea, theme,
+    FormValue, InputGroupAlign, InputGroupButtonSize, OnChange, SelectPosition, Toast, ToastKind, button, checkbox,
+    field, field_checkbox_group, field_choices, field_content, field_description, field_error, field_group,
+    field_label, field_label_card, field_legend, field_separator, field_set, field_title, form_control, form_reset,
+    form_submit, input, input_group, input_group_addon, input_group_button, input_group_input, input_group_text,
+    input_group_textarea, radio_group, select, switch, textarea, theme,
 };
 
 const V: FieldOrientation = FieldOrientation::Vertical;
@@ -147,37 +146,7 @@ pub fn submitted(values: &Json, pre: Pre) {
     });
 }
 
-/// The messages of the checks that fail.
-pub fn failing(checks: &[(bool, &str)]) -> Vec<String> {
-    checks
-        .iter()
-        .filter(|(ok, _)| !ok)
-        .map(|(_, message)| (*message).to_owned())
-        .collect()
-}
-
-/// An address zod's and valibot's `email()` accept: a dot-free-edged local
-/// part, `@`, and dotted labels ending in a TLD of two letters or more.
-pub fn is_email(v: &str) -> bool {
-    let Some((local, domain)) = v.rsplit_once('@') else {
-        return false;
-    };
-    let local_ok = !local.is_empty()
-        && !local.starts_with('.')
-        && !local.ends_with('.')
-        && !local.contains("..")
-        && local.chars().all(|c| c.is_ascii_alphanumeric() || "_'+-.".contains(c));
-    let labels: Vec<&str> = domain.split('.').collect();
-    let domain_ok = labels.len() >= 2
-        && labels.iter().all(|l| {
-            l.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
-                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-        })
-        && labels
-            .last()
-            .is_some_and(|tld| tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()));
-    local_ok && domain_ok
-}
+pub use shadcn::form::{failing, is_email};
 
 /// `^\w+$`: letters, digits and underscores, at least one.
 fn is_word(v: &str) -> bool {
@@ -194,25 +163,26 @@ fn shell(
     footer: impl IntoElement,
 ) -> Div {
     let t = theme();
-    card()
-        .width(pct(100.0))
-        .max_width(width)
-        .when_some(header, |c, (title, description)| {
-            c.child(
-                card_header()
-                    .when(divided, |h| {
-                        h.border_bottom(1.0).border_color(t.border).padding_bottom(24.0)
-                    })
-                    .child(card_title(title.to_owned()))
-                    .child(card_description(description.to_owned())),
-            )
-        })
-        .child(card_content().child(content))
-        .child(
-            card_footer()
-                .when(divided, |f| f.border_top(1.0).border_color(t.border).padding_top(24.0))
-                .child(footer),
-        )
+    shadcn::card(|card| {
+        card.width(pct(100.0))
+            .max_width(width)
+            .when_some(header, |c, (title, description)| {
+                c.header(|header| {
+                    header
+                        .when(divided, |h| {
+                            h.border_bottom(1.0).border_color(t.border).padding_bottom(24.0)
+                        })
+                        .title(title.to_owned())
+                        .description(description.to_owned())
+                })
+            })
+            .content(|section| section.child(content))
+            .footer(|section| {
+                section
+                    .when(divided, |f| f.border_top(1.0).border_color(t.border).padding_top(24.0))
+                    .child(footer)
+            })
+    })
 }
 
 fn outline(label: &str) -> Button {
@@ -228,12 +198,6 @@ fn reset_then(save: &str, reset: impl Fn() + 'static, submit: impl Fn() + 'stati
     field(H, false)
         .child(outline("Reset").on_click(move |_| reset()))
         .child(primary(save).on_click(move |_| submit()))
-}
-
-/// A label that flips its checkbox or switch, as `<label for>` does.
-fn label_for(name: &str, checked: &Signal<bool>) -> Div {
-    let flip = *checked;
-    field_label(name.to_owned()).on_click(move |_| flip.update(|c| *c = !*c))
 }
 
 // --- Profile Settings (`*Input`) ---
@@ -260,9 +224,9 @@ impl InputCard {
     }
 
     pub fn view(&self) -> Div {
-        let u = &self.username;
-        let invalid = u.invalid();
-        let (reset, submit) = (*u, *u);
+        let u = self.username;
+        let invalid = move || u.invalid();
+        let (reset, submit) = (u, u);
         shell(
             448.0,
             Some(("Profile Settings", "Update your profile information below.")),
@@ -274,7 +238,7 @@ impl InputCard {
                     .child(field_description(
                         "This is your public display name. Must be between 3 and 10 characters. Must only contain letters, numbers, and underscores.",
                     ))
-                    .child(field_error(u.errors())),
+                    .child(field_error(move || u.errors())),
             ),
             reset_then(
                 "Save",
@@ -317,10 +281,10 @@ impl BugCard {
     }
 
     pub fn view(&self) -> Div {
-        let (title, description) = (&self.title, &self.description);
-        let (title_invalid, description_invalid) = (title.invalid(), description.invalid());
-        let typed = description.control().text().chars().count();
-        let (reset, submit) = ((*title, *description), (*title, *description));
+        let (title, description) = (self.title, self.description);
+        let (title_invalid, description_invalid) = (move || title.invalid(), move || description.invalid());
+        let typed = move || description.control().text().chars().count();
+        let (reset, submit) = ((title, description), (title, description));
         shell(
             448.0,
             Some(("Bug Report", "Help us improve by reporting bugs you encounter.")),
@@ -335,7 +299,7 @@ impl BugCard {
                                 .placeholder("Login button not working on mobile"),
                             title_invalid,
                         ))
-                        .child(field_error(title.errors())),
+                        .child(field_error(move || title.errors())),
                 )
                 .child(
                     field(V, description_invalid)
@@ -348,14 +312,16 @@ impl BugCard {
                                     .invalid(description_invalid),
                             )
                             .addon(
-                                input_group_addon(InputGroupAlign::BlockEnd)
-                                    .child(input_group_text().child(format!("{typed}/100 characters"))),
+                                input_group_addon(InputGroupAlign::BlockEnd).child(
+                                    input_group_text()
+                                        .child(gui::text_bound(move || format!("{}/100 characters", typed()))),
+                                ),
                             ),
                         )
                         .child(field_description(
                             "Include steps to reproduce, expected behavior, and what actually happened.",
                         ))
-                        .child(field_error(description.errors())),
+                        .child(field_error(move || description.errors())),
                 ),
             reset_then(
                 "Submit",
@@ -396,9 +362,9 @@ impl TextareaCard {
     }
 
     pub fn view(&self) -> Div {
-        let about = &self.about;
-        let invalid = about.invalid();
-        let (reset, submit) = (*about, *about);
+        let about = self.about;
+        let invalid = move || about.invalid();
+        let (reset, submit) = (about, about);
         shell(
             448.0,
             Some((
@@ -419,7 +385,7 @@ impl TextareaCard {
                     .child(field_description(
                         "Tell us more about yourself. This will be used to help us personalize your experience.",
                     ))
-                    .child(field_error(about.errors())),
+                    .child(field_error(move || about.errors())),
             ),
             reset_then(
                 "Save",
@@ -453,9 +419,10 @@ impl SwitchCard {
     }
 
     pub fn view(&self) -> Div {
-        let f = &self.two_factor;
-        let invalid = f.invalid();
-        let (reset, submit) = (*f, *f);
+        let pair = shadcn::ControlLabel::new();
+        let f = self.two_factor;
+        let invalid = move || f.invalid();
+        let (reset, submit) = (f, f);
         shell(
             448.0,
             Some(("Security Settings", "Manage your account security preferences.")),
@@ -464,13 +431,13 @@ impl SwitchCard {
                 field(H, invalid)
                     .child(
                         field_content()
-                            .child(label_for("Multi-factor authentication", &f.control()))
+                            .child(pair.label(field_label("Multi-factor authentication")))
                             .child(field_description(
                                 "Enable multi-factor authentication to secure your account.",
                             ))
-                            .child(field_error(f.errors())),
+                            .child(field_error(move || f.errors())),
                     )
-                    .child(switch().model(f.control())),
+                    .child(switch().model(f.control()).class(move |d| pair.control(d))),
             ),
             reset_then(
                 "Save",
@@ -522,7 +489,7 @@ impl SelectCard {
 
     pub fn view(&self) -> Div {
         let f = self.language;
-        let invalid = f.invalid();
+        let invalid = move || f.invalid();
         let (reset, submit) = (f, f);
         // `orientation="responsive"` lays the field out in a row once its
         // group is `@md` (28rem) wide; this card's content is 29rem.
@@ -536,7 +503,7 @@ impl SelectCard {
                         field_content()
                             .child(field_label("Spoken Language"))
                             .child(field_description("For best results, select the language you speak."))
-                            .child(field_error(f.errors())),
+                            .child(field_error(move || f.errors())),
                     )
                     .child(
                         select(f.control(), |cx| {
@@ -591,20 +558,25 @@ const PLANS: [(&str, &str, &str); 3] = [
 ];
 
 /// A choice card: a labelled radio, the whole card choosing it.
-fn choice(plan: Signal<Option<String>>, value: &'static str, title: &str, description: &str, invalid: bool) -> Div {
-    let choose = plan;
-    let checked = plan.get().as_deref() == Some(value);
-    field_label_card(
-        field(H, invalid)
-            .child(
-                field_content()
-                    .child(field_title(title.to_owned()))
-                    .child(field_description(description.to_owned())),
-            )
-            .child(form_control(radio_group_item(value), invalid)),
-        checked,
-    )
-    .on_click(move |_| choose.set(Some(value.to_owned())))
+fn choice(
+    plan: Signal<Option<String>>,
+    value: &'static str,
+    title: &'static str,
+    description: &'static str,
+    invalid: impl Fn() -> bool + Clone + 'static,
+) -> impl Fn(Div, shadcn::ControlLabel) -> Div {
+    move |control, pair| {
+        pair.label(field_label_card(
+            field(H, invalid.clone())
+                .child(
+                    field_content()
+                        .child(field_title(title))
+                        .child(field_description(description)),
+                )
+                .child(form_control(control, invalid.clone())),
+            move || plan.get().as_deref() == Some(value),
+        ))
+    }
 }
 
 pub struct RadioCard {
@@ -626,10 +598,9 @@ impl RadioCard {
     }
 
     pub fn view(&self) -> Div {
-        let f = &self.plan;
+        let f = self.plan;
         let g = f.control();
-        let invalid = f.invalid();
-        let (reset, submit) = (*f, *f);
+        let (reset, submit) = (f, f);
         shell(
             448.0,
             Some(("Subscription Plan", "See pricing and features for each plan.")),
@@ -647,10 +618,10 @@ impl RadioCard {
                             } else {
                                 description
                             };
-                            r.child(choice(g, id, title, description, invalid))
+                            r.item(*id, choice(g, id, title, description, move || f.invalid()))
                         },
                     )))
-                    .child(field_error(f.errors())),
+                    .child(field_error(move || f.errors())),
             ),
             reset_then(
                 "Save",
@@ -709,10 +680,14 @@ impl FormValue for Checklist {
 }
 
 /// A checkbox beside its label, in a horizontal field.
-fn check(name: &str, checked: &Signal<bool>, invalid: bool) -> FieldStack {
+fn check(name: &str, checked: &Signal<bool>, invalid: impl Fn() -> bool + Copy + 'static) -> FieldStack {
+    let pair = shadcn::ControlLabel::new();
     field(H, invalid)
-        .child(form_control(checkbox().model(*checked), invalid))
-        .child(label_for(name, checked).font_weight(400))
+        .child(form_control(
+            checkbox().model(*checked).class(move |d| pair.control(d)),
+            invalid,
+        ))
+        .child(pair.label(field_label(name.to_owned()).font_weight(400)))
 }
 
 pub struct CheckboxCard {
@@ -735,8 +710,8 @@ impl CheckboxCard {
     }
 
     pub fn view(&self) -> Div {
-        let f = &self.tasks;
-        let invalid = f.invalid();
+        let f = self.tasks;
+        let invalid = move || f.invalid();
         let list = f.control();
         let task = |id: &str, name: &str| list.of(id).map(|on| check(name, &on, invalid));
         let tasks = field_set()
@@ -755,12 +730,12 @@ impl CheckboxCard {
             field_group()
                 .gap(16.0)
                 .child(tasks)
-                .child(field_error(f.errors()))
+                .child(field_error(move || f.errors()).into_element())
                 .into_element()
         } else {
-            tasks.child(field_error(f.errors())).into_element()
+            tasks.child(field_error(move || f.errors())).into_element()
         };
-        let (responses, reset, submit) = (self.responses, *f, *f);
+        let (responses, reset, submit) = (self.responses, f, f);
         shell(
             448.0,
             Some(("Notifications", "Manage your notification preferences.")),
@@ -846,8 +821,8 @@ impl ArrayCard {
         let library = self.library;
         let emails = self.emails.get();
         let count = emails.len();
-        let rows = emails.iter().enumerate().map(|(i, f)| {
-            let invalid = f.invalid();
+        let rows = emails.iter().copied().enumerate().map(|(i, f)| {
+            let invalid = move || f.invalid();
             let list = self.emails;
             let remove = input_group_addon(InputGroupAlign::InlineEnd).button(
                 input_group_button(ButtonVariant::Ghost, InputGroupButtonSize::IconXs)
@@ -866,7 +841,7 @@ impl ArrayCard {
                     .invalid(invalid),
             );
             let group = if count > 1 { group.addon(remove) } else { group };
-            field(H, invalid).child(field_content().child(group).child(field_error(f.errors())))
+            field(H, invalid).child(field_content().child(group).child(field_error(move || f.errors())))
         });
         let add = {
             let list = self.emails;
@@ -952,15 +927,20 @@ impl ComplexCard {
     pub fn view(&self) -> Div {
         let tanstack = self.library == Library::TanStack;
         let (billing, addons) = (self.billing, self.addons);
-        let (billing_invalid, addons_invalid) = (billing.invalid(), addons.invalid());
+        let (billing_invalid, addons_invalid) = (move || billing.invalid(), move || addons.invalid());
         let list = addons.control();
+        let notifications = shadcn::ControlLabel::new();
         let addon_rows = ADDONS.iter().filter_map(|(id, title, description)| {
             list.of(id).map(|on| {
+                let pair = shadcn::ControlLabel::new();
                 field(H, addons_invalid)
-                    .child(form_control(checkbox().model(on), addons_invalid))
+                    .child(form_control(
+                        checkbox().model(on).class(move |d| pair.control(d)),
+                        addons_invalid,
+                    ))
                     .child(
                         field_content()
-                            .child(label_for(title, &on))
+                            .child(pair.label(field_label((*title).to_owned())))
                             .child(field_description((*description).to_owned())),
                     )
             })
@@ -974,20 +954,14 @@ impl ComplexCard {
                     .child(field_choices(
                         radio_group()
                             .model(self.plan)
-                            .child(choice(
-                                self.plan,
+                            .item(
                                 "basic",
-                                "Basic",
-                                "For individuals and small teams",
-                                false,
-                            ))
-                            .child(choice(
-                                self.plan,
+                                choice(self.plan, "basic", "Basic", "For individuals and small teams", || false),
+                            )
+                            .item(
                                 "pro",
-                                "Pro",
-                                "For businesses with higher demands",
-                                false,
-                            )),
+                                choice(self.plan, "pro", "Pro", "For businesses with higher demands", || false),
+                            ),
                     )),
             )
             .child(field_separator(None))
@@ -1011,7 +985,7 @@ impl ComplexCard {
                         .invalid(move || billing.invalid() && !tanstack),
                     )
                     .child(field_description("Choose how often you want to be billed."))
-                    .child(field_error(billing.errors())),
+                    .child(field_error(move || billing.errors())),
             )
             .child(field_separator(None))
             .child(
@@ -1019,17 +993,21 @@ impl ComplexCard {
                     .child(field_legend("Add-ons", None))
                     .child(field_description("Select additional features you'd like to include."))
                     .child(addon_rows.fold(field_checkbox_group(), |g, row| g.child(row)))
-                    .child(field_error(addons.errors())),
+                    .child(field_error(move || addons.errors())),
             )
             .child(field_separator(None))
             .child(
                 field(H, false)
                     .child(
                         field_content()
-                            .child(label_for("Email Notifications", &self.email_notifications))
+                            .child(notifications.label(field_label("Email Notifications")))
                             .child(field_description("Receive email updates about your subscription")),
                     )
-                    .child(switch().model(self.email_notifications)),
+                    .child(
+                        switch()
+                            .model(self.email_notifications)
+                            .class(move |d| notifications.control(d)),
+                    ),
             );
         let submit = {
             let (plan, billing, addons, email) = (self.plan, billing, addons, self.email_notifications);

@@ -8,58 +8,39 @@
 //! (`default_value`) or the caller's (`model`, `v-model`); this module draws
 //! it.
 
-use gui::Properties;
+use crate::form::Prop;
+use gui::component::{Row, once};
 use gui::prelude::*;
-use gui::{
-    Bind, Color, Div, Element, Icon, KeyEvent, Model, Style, TextField, component, div, icon, provide, text,
-    text_input, use_model,
-};
-
+use gui::value::IntoValue;
+use gui::{Bind, Color, Div, Element, Icon, KeyEvent, Model, TextField, div, icon, text_input};
 use primitives::Availability;
 use primitives::listbox::Bound;
 pub use primitives::tags_input::Delimiter;
 use primitives::tags_input::{TagsConfig, TagsInput};
+use std::rc::Rc;
 
-use crate::focus::{StateLook, destructive_ring, focus_ring};
-use crate::part::{Part, PartProps, part_root};
-use crate::theme::theme;
-
-/// What [`tags_input`] is given.
-#[derive(Clone, Default, PartialEq)]
-pub struct TagsInputProps {
+#[derive(Clone)]
+pub struct TagsInputRoot {
     tags: Bind<Vec<String>>,
     text: Bind<String>,
-    invalid: bool,
-    disabled: bool,
-    /// How it adds (reka's `delimiter`, `max`, `addOnPaste`, `addOnTab`,
-    /// `addOnBlur`, `duplicate`, and whether Enter adds).
-    config: TagsConfig,
+    field: TagsInputInput,
+    suffix: Option<Element>,
+    root: Div,
+    item: Rc<dyn Fn(TagParts) -> Div>,
+    invalid: Prop<bool>,
+    disabled: Prop<bool>,
+    delimiter: Prop<Delimiter>,
+    max: Prop<usize>,
+    add_on_enter: Prop<bool>,
+    add_on_tab: Prop<bool>,
+    add_on_paste: Prop<bool>,
+    add_on_blur: Prop<bool>,
+    duplicate: Prop<bool>,
 }
 
-/// What the parts below a [`tags_input`] read.
-#[derive(Clone, Copy)]
-struct TagsInputContext {
-    tags: TagsInput<String>,
-}
-
-impl TagsInputContext {
-    /// The field's keys: the tags input's table.
-    fn key(self, ev: &KeyEvent) -> bool {
-        self.tags.key(ev)
-    }
-
-    /// The place of `tag` among the tags (tracked).
-    fn index_of(self, tag: &str) -> Option<usize> {
-        self.tags.tags().iter().position(|t| t == tag)
-    }
-}
-
-/// The box (`<TagsInput>`): its items and its [`tags_input_input`] go in
-/// with `.child`. Its tags are its own (`default_value`) or the caller's
-/// (`model`, `v-model`, which a caller listing them binds).
-#[must_use]
-pub fn tags_input() -> Part<TagsInputProps> {
-    let t = theme();
+/// A wrapping list of keyed tags and the draft field used to add them.
+pub fn tags_input(field: TagsInputInput) -> TagsInputRoot {
+    let t = crate::use_theme();
     let root = div()
         .named("tags-input")
         .transition(Properties::COLOR | Properties::SHADOW)
@@ -69,8 +50,8 @@ pub fn tags_input() -> Part<TagsInputProps> {
         .align_items(Align::Center)
         .radius(8.0)
         .border(1.0)
-        .border_color(t.input)
-        .background(t.background)
+        .border_color(move || t.colors().input)
+        .background(move || t.colors().background)
         .padding_x(8.0)
         .padding_y(4.0)
         .text_size(14.0)
@@ -83,294 +64,268 @@ pub fn tags_input() -> Part<TagsInputProps> {
             color: Color::BLACK.opacity(0.05),
         })
         .cursor(Cursor::Text);
-    Part::new(TagsInputProps::default(), root, |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let text = use_model(props, |p: &PartProps<TagsInputProps>| &p.props.text);
-            let field = TextField::new(text.get_untracked());
-            // The typed text up to the caller's model, and back.
-            crate::part::bind_field(field, text);
+
+    TagsInputRoot {
+        root,
+        field,
+        tags: Bind::default(),
+        text: Bind::default(),
+        suffix: None,
+        item: Rc::new(|part| {
+            gui::row(|lay| {
+                lay.hug(part.text());
+                lay.hug(part.delete());
+            })
+        }),
+        invalid: Prop::fixed(false),
+        disabled: Prop::fixed(false),
+        delimiter: Prop::fixed(Delimiter::Char(',')),
+        max: Prop::fixed(0),
+        add_on_enter: Prop::fixed(true),
+        add_on_tab: Prop::fixed(false),
+        add_on_paste: Prop::fixed(false),
+        add_on_blur: Prop::fixed(false),
+        duplicate: Prop::fixed(false),
+    }
+}
+
+impl Fluent for TagsInputRoot {}
+impl Styled for TagsInputRoot {
+    fn style_and_bindings(&mut self) -> (&mut gui::Style, Option<&mut gui::value::Bindings>) {
+        self.root.style_and_bindings()
+    }
+}
+impl TagsInputRoot {
+    pub fn model(mut self, model: impl Into<Model<Vec<String>>>) -> Self {
+        self.tags = self.tags.with_model(model);
+        self
+    }
+    pub fn default_value<S: Into<String>>(mut self, values: impl IntoIterator<Item = S>) -> Self {
+        self.tags = self.tags.with_default(values.into_iter().map(Into::into).collect());
+        self
+    }
+    pub fn on_change(mut self, callback: impl Into<gui::Callback<Vec<String>>>) -> Self {
+        self.tags = self.tags.on_change(callback);
+        self
+    }
+    pub fn text(mut self, text: impl Into<Model<String>>) -> Self {
+        self.text = self.text.with_model(text);
+        self
+    }
+    pub fn suffix(mut self, suffix: impl IntoElement) -> Self {
+        self.suffix = Some(suffix.into_element());
+        self
+    }
+    pub fn items(mut self, view: impl Fn(TagParts) -> Div + 'static) -> Self {
+        self.item = Rc::new(view);
+        self
+    }
+    pub fn invalid<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.invalid = Prop(value.into_value());
+        self
+    }
+    pub fn disabled<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.disabled = Prop(value.into_value());
+        self
+    }
+    pub fn delimiter<M>(mut self, value: impl IntoValue<Delimiter, M>) -> Self {
+        self.delimiter = Prop(value.into_value());
+        self
+    }
+    pub fn max<M>(mut self, value: impl IntoValue<usize, M>) -> Self {
+        self.max = Prop(value.into_value());
+        self
+    }
+    pub fn add_on_enter<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.add_on_enter = Prop(value.into_value());
+        self
+    }
+    pub fn add_on_tab<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.add_on_tab = Prop(value.into_value());
+        self
+    }
+    pub fn add_on_paste<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.add_on_paste = Prop(value.into_value());
+        self
+    }
+    pub fn add_on_blur<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.add_on_blur = Prop(value.into_value());
+        self
+    }
+    pub fn duplicate<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.duplicate = Prop(value.into_value());
+        self
+    }
+}
+
+impl IntoElement for TagsInputRoot {
+    fn into_element(self) -> Element {
+        once::component(move || {
+            let text = once::use_model(self.text);
+            let field = TextField::new(text.get_untracked().unwrap_or_default());
+            crate::form::bind_field(field, text);
+            let config = move || TagsConfig {
+                delimiter: self.delimiter.get(),
+                max: self.max.get(),
+                add_on_enter: self.add_on_enter.get(),
+                add_on_tab: self.add_on_tab.get(),
+                add_on_paste: self.add_on_paste.get(),
+                add_on_blur: self.add_on_blur.get(),
+                duplicates: self.duplicate.get(),
+            };
             let tags = TagsInput::strings(
-                Bound::new(use_model(props, |p: &PartProps<TagsInputProps>| &p.props.tags)),
+                Bound::new(once::use_model(self.tags)),
                 field,
-                props.with_untracked(|p| p.props.config.clone()),
+                gui::untracked(&config),
                 primitives::use_direction(None),
             );
-            let disabled = move || Availability::from_disabled(props.with(|p| p.props.disabled));
-            tags.set_availability(gui::untracked(disabled));
-            gui::watch(disabled, move |now, _| tags.set_availability(*now));
-            gui::watch(
-                move || props.with(|p| p.props.config.clone()),
-                move |now, _| tags.set_config(now.clone()),
+            gui::watch(config, move |v, _| tags.set_config(v.clone()));
+            let availability = move || Availability::from_disabled(self.disabled.get());
+            tags.set_availability(gui::untracked(&availability));
+            gui::watch(availability, move |v, _| tags.set_availability(*v));
+            let t = crate::use_theme();
+            let invalid = gui::Computed::new(move || self.invalid.get());
+            let rows = gui::component::each(
+                move || {
+                    let mut occurrences = std::collections::HashMap::<String, usize>::new();
+                    tags.tags()
+                        .into_iter()
+                        .map(|tag| {
+                            let index = occurrences.entry(tag.clone()).or_default();
+                            let key = (tag, *index);
+                            *index = index.saturating_add(1);
+                            key
+                        })
+                        .collect()
+                },
+                Clone::clone,
+                move |row| {
+                    let item = (self.item)(TagParts { tags, row })
+                        .named("tags-input-item")
+                        .height(20.0)
+                        .align_items(Align::Center)
+                        .radius(8.0)
+                        .background(move || t.colors().secondary)
+                        .text_color(move || t.colors().secondary_foreground)
+                        .ring(move || {
+                            (tags.selected() == Some(row.index())).then(|| Ring::new(2.0, t.colors().ring).offset(2.0))
+                        });
+                    tags.item_at(item, move || row.index())
+                },
             );
-            provide(TagsInputContext { tags });
-            move || {
-                let t = theme();
-                let (invalid, root) = props.with(|p| (p.props.invalid, p.slot.0.clone()));
-                let d = tags.root(root);
-                // `focus-within:` and `aria-invalid:` are states of the box,
-                // not of the field that holds focus: the box's own
-                // `focus_within`, bound to its border and ring.
-                d.with_interaction(|d, i| {
-                    if invalid {
-                        let ring = destructive_ring(Style::default(), &t).border_color(t.destructive);
-                        d.border_color(t.destructive)
-                            .ring_while(move || i.focus_within(), &ring)
-                    } else {
-                        d.ring_while(move || i.focus_within(), &focus_ring(Style::default(), &t))
-                    }
+            tags.root(self.root)
+                .aria_invalid(move || invalid.get())
+                .with_interaction(move |d, i| {
+                    d.border_color(move || {
+                        let t = t.colors();
+                        if invalid.get() {
+                            t.destructive
+                        } else if i.focus_within() {
+                            t.ring
+                        } else {
+                            t.input
+                        }
+                    })
+                    .ring(move || {
+                        i.focus_within().then(|| {
+                            let t = t.colors();
+                            Ring::new(
+                                3.0,
+                                if invalid.get() {
+                                    t.destructive.opacity(if t.dark { 0.4 } else { 0.2 })
+                                } else {
+                                    t.ring.opacity(0.5)
+                                },
+                            )
+                        })
+                    })
                 })
-                .into_element()
-            }
+                .child(rows)
+                .child(self.field.mount(tags))
+                .child(self.suffix)
         })
-    })
-}
-
-impl Part<TagsInputProps> {
-    /// The tags, kept by the caller (`v-model`).
-    #[must_use]
-    pub fn model(self, model: impl Into<Model<Vec<String>>>) -> Self {
-        self.with_props(|p| p.tags = p.tags.clone().with_model(model))
-    }
-
-    /// The tags it starts with when no model is given (`default-value`).
-    #[must_use]
-    pub fn default_value<S: Into<String>>(self, tags: impl IntoIterator<Item = S>) -> Self {
-        let tags: Vec<String> = tags.into_iter().map(Into::into).collect();
-        self.with_props(|p| p.tags = p.tags.clone().with_default(tags))
-    }
-
-    /// Call `f` with the tags after each change (`@update:model-value`).
-    #[must_use]
-    pub fn on_change(self, f: impl Into<gui::Callback<Vec<String>>>) -> Self {
-        self.with_props(|p| p.tags = p.tags.clone().on_change(f))
-    }
-
-    /// The text typed in its field, kept by the caller. A listbox's filter
-    /// (`ListboxFilter v-model="searchTerm" as-child`) binds the same model
-    /// as its [`command`](crate::command)'s [`search`](Part::search), so
-    /// what is typed filters that list.
-    #[must_use]
-    pub fn text(self, text: impl Into<Model<String>>) -> Self {
-        self.with_props(|p| p.text = p.text.clone().with_model(text))
-    }
-
-    /// Destructive (`aria-invalid`), as a form decides.
-    #[must_use]
-    pub fn invalid(self, invalid: bool) -> Self {
-        self.with_props(|p| p.invalid = invalid)
-    }
-
-    /// Whether Enter adds the typed text as a tag (`true`; a field whose
-    /// Enter picks from a listbox, `@keydown.enter.prevent`, says `false`).
-    #[must_use]
-    pub fn add_on_enter(self, adds: bool) -> Self {
-        self.with_props(|p| p.config.add_on_enter = adds)
-    }
-
-    /// What separates tags typed or pasted at once (`delimiter`; `,`).
-    #[must_use]
-    pub fn delimiter(self, delimiter: Delimiter) -> Self {
-        self.with_props(|p| p.config.delimiter = delimiter)
-    }
-
-    /// The most tags it holds (`max`; 0, the default, is no limit).
-    #[must_use]
-    pub fn max(self, max: usize) -> Self {
-        self.with_props(|p| p.config.max = max)
-    }
-
-    /// A paste adds its pieces as tags (`add-on-paste`).
-    #[must_use]
-    pub fn add_on_paste(self, adds: bool) -> Self {
-        self.with_props(|p| p.config.add_on_paste = adds)
-    }
-
-    /// Tab adds the typed text (`add-on-tab`).
-    #[must_use]
-    pub fn add_on_tab(self, adds: bool) -> Self {
-        self.with_props(|p| p.config.add_on_tab = adds)
-    }
-
-    /// The field losing focus adds the typed text (`add-on-blur`).
-    #[must_use]
-    pub fn add_on_blur(self, adds: bool) -> Self {
-        self.with_props(|p| p.config.add_on_blur = adds)
-    }
-
-    /// The same tag may be added twice (`duplicate`).
-    #[must_use]
-    pub fn duplicate(self, duplicate: bool) -> Self {
-        self.with_props(|p| p.config.duplicates = duplicate)
-    }
-
-    /// Not usable (`disabled`): nothing adds, removes or selects a tag.
-    #[must_use]
-    pub fn disabled(self, disabled: bool) -> Self {
-        self.with_props(|p| p.disabled = disabled)
+        .into_element()
     }
 }
 
-/// The tag `tag`; its text and delete button go in with `.child`. While the
-/// keyboard selects it, it carries the ring (`data-[state=active]:ring-2
-/// ring-ring ring-offset-2`).
-#[must_use]
-#[track_caller]
-pub fn tags_input_item(tag: impl Into<String>) -> Part<String> {
-    let t = theme();
-    let root = div()
-        .named("tags-input-item")
-        .display(Display::Flex)
-        .height(20.0)
-        .align_items(Align::Center)
-        .radius(8.0)
-        .background(t.secondary)
-        .text_color(t.secondary_foreground);
-    Part::new(tag.into(), root, |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let ctx = part_root::<_, TagsInputContext>(props, "tags_input_item", "tags_input");
-            move || {
-                let (tag, root) = props.with(|p| (p.props.clone(), p.slot.0.clone()));
-                let Some(ctx) = ctx else {
-                    return root.into_element();
-                };
-                let Some(index) = ctx.index_of(&tag) else {
-                    return root.into_element();
-                };
-                let t = theme();
-                let selected = ctx.tags.selected() == Some(index);
-                ctx.tags
-                    .item(root, index)
-                    .when(selected, |d| d.ring(Ring::new(2.0, t.ring).offset(2.0)))
-                    .into_element()
-            }
-        })
-    })
+#[derive(Clone, Copy)]
+pub struct TagParts {
+    tags: TagsInput<String>,
+    row: Row<(String, usize), (String, usize)>,
 }
 
-/// A tag's text.
-#[must_use]
-pub fn tags_input_item_text(tag: impl Into<String>) -> Div {
-    div()
-        .named("tags-input-item-text")
-        .padding_y(2.0)
-        .padding_x(8.0)
-        .text_size(14.0)
-        .line_height(20.0)
-        .radius(6.0)
-        .child(text(tag))
-}
-
-/// The button that removes `tag`.
-#[must_use]
-#[track_caller]
-pub fn tags_input_item_delete(tag: impl Into<String>) -> Part<String> {
-    let root = div()
-        .named("tags-input-item-delete")
-        .display(Display::Flex)
-        .radius(6.0)
-        .background(Color::TRANSPARENT)
-        .margin_right(4.0)
-        .cursor(Cursor::Pointer)
-        .focusable()
-        .child(icon(Icon::X));
-    Part::new(tag.into(), root, |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let ctx = part_root::<_, TagsInputContext>(props, "tags_input_item_delete", "tags_input");
-            move || {
-                let (tag, root) = props.with(|p| (p.props.clone(), p.slot.0.clone()));
-                match ctx.and_then(|c| c.index_of(&tag).map(|i| (c, i))) {
-                    Some((ctx, index)) => ctx.tags.delete(root, index),
-                    None => root,
-                }
-                .into_element()
-            }
-        })
-    })
-}
-
-/// The field new tags are typed into (`TagsInputInput`).
-#[must_use]
-#[track_caller]
-pub fn tags_input_input() -> TagsInputInput {
-    TagsInputInput {
-        placeholder: String::new(),
-        keys: None,
-        at: std::panic::Location::caller(),
+impl TagParts {
+    pub fn text(self) -> Div {
+        div()
+            .named("tags-input-item-text")
+            .padding_y(2.0)
+            .padding_x(8.0)
+            .text_size(14.0)
+            .line_height(20.0)
+            .radius(6.0)
+            .child(self.row.key().0)
+    }
+    pub fn delete(self) -> Div {
+        let root = div()
+            .named("tags-input-item-delete")
+            .display(Display::Flex)
+            .radius(6.0)
+            .background(Color::TRANSPARENT)
+            .margin_right(4.0)
+            .cursor(Cursor::Pointer)
+            .focusable()
+            .child(icon(Icon::X));
+        self.tags
+            .delete_at(root, move || self.row.index(), move || self.row.key().0)
     }
 }
 
-/// A key handler that returns whether it took the key.
 type KeyHandler = gui::Callback<KeyEvent, bool>;
 
-/// A [`tags_input_input`] being built.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub struct TagsInputInput {
-    placeholder: String,
-    keys: Option<KeyHandler>,
-    /// Where the caller's code made it (a report of a missing tags input names it).
-    at: &'static std::panic::Location<'static>,
+    placeholder: Prop<String>,
+    keys: Option<Prop<KeyHandler>>,
 }
 
+pub fn tags_input_input() -> TagsInputInput {
+    TagsInputInput {
+        placeholder: Prop::fixed(String::new()),
+        keys: None,
+    }
+}
 impl TagsInputInput {
-    #[must_use]
-    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
-        self.placeholder = text.into();
+    pub fn placeholder<M>(mut self, value: impl IntoValue<String, M>) -> Self {
+        self.placeholder = Prop(value.into_value());
         self
     }
-
-    /// Keys it takes before the box does (`@keydown`); whether `f` took one.
-    #[must_use]
-    pub fn on_key_down(mut self, f: impl Into<gui::Callback<KeyEvent, bool>>) -> Self {
-        // Made here, so it runs as the caller's, not as the input's.
-        self.keys = Some(f.into());
+    pub fn on_key_down(mut self, f: impl Into<KeyHandler>) -> Self {
+        self.keys = Some(Prop::fixed(f.into()));
         self
     }
-}
-
-impl IntoElement for TagsInputInput {
-    fn into_element(self) -> Element {
-        component(self, |cx| {
-            let props = cx.props();
-            let ctx = primitives::context::use_root_at::<TagsInputContext>(
-                "tags_input_input",
-                "tags_input",
-                props.with_untracked(|p| p.at),
-            );
-            // The caller's keys as passed last (a handle: the field keeps
-            // its handler while new ones are passed).
-            let keys = cx.event_opt(|p: &TagsInputInput| p.keys.as_ref());
-            move || {
-                let Some(ctx) = ctx else {
-                    return Element::Empty;
-                };
-                let t = theme();
-                props.with(|p| {
-                    text_input(&ctx.tags.field())
-                        .named("tags-input-input")
-                        .placeholder(p.placeholder.clone())
-                        .placeholder_color(t.muted_foreground)
-                        .selection_color(t.primary.opacity(0.35))
-                        .text_color(t.foreground)
-                        .text_size(14.0)
-                        .line_height(20.0)
-                        .min_height(20.0)
-                        .flex(Flex::grow(1.0))
-                        .background(Color::TRANSPARENT)
-                        .padding_x(4.0)
-                        .on_key_down({
-                            // The caller's keys first, then the tags input's
-                            // (before the field's own editing).
-                            let keys = keys.clone();
-                            move |ev| keys.call(ev.clone()) == Some(true) || ctx.key(ev)
-                        })
-                        .into_element()
-                })
-            }
-        })
-        .named("tags-input-input")
-        .into_element()
+    pub fn key_handler<M>(mut self, handler: impl IntoValue<KeyHandler, M>) -> Self {
+        self.keys = Some(Prop(handler.into_value()));
+        self
+    }
+    fn mount(self, tags: TagsInput<String>) -> gui::TextInput {
+        let t = crate::use_theme();
+        text_input(&tags.field())
+            .named("tags-input-input")
+            .placeholder(self.placeholder)
+            .placeholder_color(move || t.colors().muted_foreground)
+            .selection_color(move || t.colors().primary.opacity(0.35))
+            .text_color(move || t.colors().foreground)
+            .text_size(14.0)
+            .line_height(20.0)
+            .min_height(20.0)
+            .flex(Flex::grow(1.0))
+            .background(Color::TRANSPARENT)
+            .padding_x(4.0)
+            .on_key_down(move |ev| {
+                self.keys
+                    .as_ref()
+                    .is_some_and(|f| f.get().call(ev.clone()) == Some(true))
+                    || tags.key(ev)
+            })
     }
 }

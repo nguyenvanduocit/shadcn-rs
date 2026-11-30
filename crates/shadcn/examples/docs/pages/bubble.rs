@@ -1,10 +1,10 @@
 use gui::prelude::*;
-use gui::{Div, Icon, Model, ScenarioError, Signal, div, icon, text};
+use gui::{Div, Icon, ScenarioError, Signal, div, icon, text};
 use shadcn::focus::StateLook;
 use shadcn::{
-    BubbleAlign, BubbleProps, BubbleReactionsSide, BubbleVariant, ButtonSize, ButtonVariant, bubble, bubble_content,
-    bubble_content_button, bubble_group, bubble_reactions, bubble_reactions_button, button, collapsible,
-    collapsible_trigger_as, popover, theme, toast, toaster, tooltip,
+    BubbleAlign, BubbleProps, BubbleReactionsSide, BubbleVariant, ButtonSize, ButtonVariant, CollapsibleOptions,
+    bubble, bubble_content, bubble_content_button, bubble_group, bubble_reactions, bubble_reactions_button, button,
+    collapsible, popover, theme, toast, toaster, tooltip,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -59,41 +59,44 @@ fn alignment() -> Div {
 }
 
 fn collapsed(open: &Signal<bool>) -> Div {
-    let shown = open.get();
+    let open = *open;
     let long = REVIEW.chars().count() > PREVIEW_LENGTH;
-    let body = if shown || !long {
-        REVIEW.to_owned()
-    } else {
-        format!("{}...", REVIEW.chars().take(PREVIEW_LENGTH).collect::<String>())
+    let body = move || {
+        if open.get() || !long {
+            REVIEW.to_owned()
+        } else {
+            format!("{}...", REVIEW.chars().take(PREVIEW_LENGTH).collect::<String>())
+        }
     };
     let p = BubbleProps {
         variant: V::Muted,
         align: End,
     };
-    let toggle = collapsible_trigger_as(
+    let toggle = move || {
         button(ButtonVariant::Link, ButtonSize::Default)
             .gap(4.0)
             .padding(0.0)
             .text_color(theme().muted_foreground)
-            .child(if shown { "Show less" } else { "Show more" })
+            .child(gui::text_bound(move || {
+                if open.get() { "Show less" } else { "Show more" }.to_owned()
+            }))
             .child(
                 icon(Icon::ChevronDown)
                     .size(16.0)
-                    .rotate(if shown { 180.0 } else { 0.0 }),
-            ),
-    );
+                    .rotate(move || if open.get() { 180.0 } else { 0.0 }),
+            )
+    };
     column(32.0)
         .child(said(V::Muted, Start, "How can I help you today?"))
-        .child(
-            bubble(p).child(
-                bubble_content(p).child(
-                    collapsible()
-                        .model(Model::bind(*open))
-                        .child(text(body))
-                        .when(long, |c| c.child(toggle)),
-                ),
-            ),
-        )
+        .child(bubble(p).child(
+            bubble_content(p).child(collapsible(open, CollapsibleOptions::default(), move |cx| {
+                let mut parts = vec![cx.child(gui::text_bound(body))];
+                if long {
+                    parts.push(cx.trigger_in(toggle(), |button| div().child(button)));
+                }
+                cx.column(parts)
+            })),
+        ))
 }
 
 fn grouped() -> Div {

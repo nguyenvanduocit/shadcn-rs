@@ -8,11 +8,13 @@
 //! it becomes an element.
 
 use gui::prelude::*;
-use gui::{Div, Element, Fluent, IntoElement, Span, Style, Styled, Text, div, text};
+use gui::{Div, Element, Fluent, IntoElement, Span, Style, Styled, div, text};
 
+use crate::form::Prop;
 use crate::label::label;
 use crate::separator::{Orientation, separator};
-use crate::theme::theme;
+use crate::theme::use_theme;
+use gui::value::IntoValue;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum FieldOrientation {
@@ -41,8 +43,9 @@ pub enum FieldLegendVariant {
 pub struct FieldChild(Kind);
 
 enum Kind {
-    Legend { pulls_up: bool, el: Div },
+    Legend { pulls_up: Prop<bool>, el: Div },
     Description(Div),
+    Errors(Prop<Vec<String>>),
     Choices(Element),
     Content(Div),
     Other(Element),
@@ -59,9 +62,8 @@ impl<T: IntoElement> IntoFieldChild for T {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum StackKind {
-    Field(FieldOrientation),
+    Field(Prop<FieldOrientation>),
     Set,
     Content,
 }
@@ -95,38 +97,87 @@ impl FieldStack {
 
     fn build(self) -> Div {
         let holds_choices = self.children.iter().any(|c| matches!(c.0, Kind::Choices(_)));
-        let holds_content = self.children.iter().any(|c| matches!(c.0, Kind::Content(_)));
+        let orientation = match &self.kind {
+            StackKind::Field(value) => Some(value.clone()),
+            _ => None,
+        };
+        let is_set = matches!(self.kind, StackKind::Set);
         let mut root = match self.kind {
             StackKind::Set if holds_choices => self.root.gap(12.0),
-            StackKind::Field(FieldOrientation::Horizontal | FieldOrientation::Responsive) if holds_content => {
-                self.root.align_items(Align::Start)
-            }
             _ => self.root,
         };
-        let auto_width = self.kind == StackKind::Field(FieldOrientation::Responsive);
         // A fieldset draws its legend above its content box, outside the
         // flex column's gap: take the gap back from the legend's `mb-3`.
-        let legend_mb = if self.kind == StackKind::Set {
-            12.0 - root.style_mut().row_gap
-        } else {
-            12.0
-        };
+        let legend_mb = if is_set { 12.0 - root.style_mut().row_gap } else { 12.0 };
         let count = self.children.len();
-        let mut after_legend = false;
+        // Empty error lists occupy no slot. Only descriptions with at most one
+        // unconditional sibling after them can become the next-to-last child.
+        let mut fixed = 0usize;
+        let mut errors = Vec::new();
+        let mut tails = vec![None; count];
+        for (child, tail) in self.children.iter().zip(tails.iter_mut()).rev() {
+            match &child.0 {
+                Kind::Errors(messages) if fixed < 2 => errors.push(messages.clone()),
+                Kind::Errors(_) => {}
+                kind => {
+                    if matches!(kind, Kind::Description(_)) && fixed < 2 {
+                        *tail = Some((fixed, errors.clone()));
+                    }
+                    fixed = fixed.saturating_add(1);
+                }
+            }
+        }
+        let mut after_legend: Option<Prop<bool>> = None;
         let mut out = Vec::with_capacity(count);
         for (i, FieldChild(kind)) in self.children.into_iter().enumerate() {
-            let pulls_up = matches!(kind, Kind::Legend { pulls_up: true, .. });
+            let pulls_up = match &kind {
+                Kind::Legend { pulls_up, .. } => Some(pulls_up.clone()),
+                _ => None,
+            };
             out.push(match kind {
-                Kind::Description(d) if after_legend => d.margin_top(-6.0).into_element(),
-                Kind::Description(d) if i.saturating_add(2) == count => d.margin_top(-4.0).into_element(),
+                Kind::Description(d) => match (after_legend.take(), tails.get_mut(i).and_then(Option::take)) {
+                    (legend, Some((fixed, errors))) => d
+                        .margin_top(move || {
+                            if legend.as_ref().is_some_and(Prop::get) {
+                                return -6.0;
+                            }
+                            let visible = errors
+                                .iter()
+                                .filter(|p| p.get().iter().any(|s| !s.is_empty()))
+                                .take(2)
+                                .count();
+                            if fixed.saturating_add(visible) == 1 { -4.0 } else { 0.0 }
+                        })
+                        .into_element(),
+                    (Some(legend), None) => d
+                        .margin_top(move || if legend.get() { -6.0 } else { 0.0 })
+                        .into_element(),
+                    (None, None) => d.into_element(),
+                },
+                Kind::Errors(errors) => FieldError(errors).into_element(),
                 Kind::Legend { el, .. } => el.margin_bottom(legend_mb).into_element(),
-                Kind::Description(el) | Kind::Content(el) => el.into_element(),
+                Kind::Content(el) => el.into_element(),
                 Kind::Choices(el) => el,
                 Kind::Other(el) => el,
             });
             // `@md/field-group:[&>*]:w-auto`: a control drops its `w-full`.
-            if auto_width && let Some(el) = out.pop() {
-                out.push(el.restyle(|s| s.width(Length::Auto)));
+            if let (Some(value), Some(el)) = (&orientation, out.last_mut()) {
+                match &value.0 {
+                    gui::value::Value::Fixed(FieldOrientation::Responsive) => {
+                        *el = std::mem::take(el).restyle(|style| style.width(Length::Auto));
+                    }
+                    gui::value::Value::Bound(read) => {
+                        let read = read.clone();
+                        *el = std::mem::take(el).restyle(move |style| {
+                            if read() == FieldOrientation::Responsive {
+                                style.width(Length::Auto)
+                            } else {
+                                style
+                            }
+                        });
+                    }
+                    _ => {}
+                }
             }
             after_legend = pulls_up;
         }
@@ -144,42 +195,59 @@ impl Styled for FieldStack {
 
 impl IntoElement for FieldStack {
     fn into_element(self) -> Element {
-        self.build().into_element()
+        let align_content = match &self.kind {
+            StackKind::Field(o) if self.children.iter().any(|c| matches!(c.0, Kind::Content(_))) => Some(o.clone()),
+            _ => None,
+        };
+        let root = self.build().into_element();
+        match align_content {
+            Some(o) => root.restyle(move |style| {
+                style.when(o.get() != FieldOrientation::Vertical, |s| s.align_items(Align::Start))
+            }),
+            None => root,
+        }
     }
 }
 
 /// One field: `invalid` turns its text destructive (`data-[invalid=true]`).
 #[must_use]
-pub fn field(orientation: FieldOrientation, invalid: bool) -> FieldStack {
-    let t = theme();
+pub fn field<O, M>(orientation: impl IntoValue<FieldOrientation, O>, invalid: impl IntoValue<bool, M>) -> FieldStack {
+    let t = crate::use_theme();
+    let invalid = crate::form::Prop(invalid.into_value());
     let d = div()
         .named("field")
         .display(Display::Flex)
         .width(pct(100.0))
         .gap(12.0)
-        .when(invalid, |d| d.text_color(t.destructive));
-    let d = match orientation {
-        FieldOrientation::Vertical => d.display(Display::Flex).flex_direction(FlexDirection::Column),
-        FieldOrientation::Horizontal | FieldOrientation::Responsive => d
-            .display(Display::Flex)
-            .flex_direction(FlexDirection::Row)
-            .align_items(Align::Center),
-    };
+        .text_color(move || invalid.get().then(|| t.color(crate::theme::ColorRole::Destructive)));
+    let orientation = Prop(orientation.into_value());
+    let d = d
+        .align_items(orientation.map(|o| {
+            if *o == FieldOrientation::Vertical {
+                Align::Stretch
+            } else {
+                Align::Center
+            }
+        }))
+        .flex_direction(orientation.map(|o| match o {
+            FieldOrientation::Vertical => FlexDirection::Column,
+            _ => FlexDirection::Row,
+        }));
     FieldStack::new(StackKind::Field(orientation), d)
 }
 
 /// The column beside a horizontal field's control: a title over a description.
 #[must_use]
 pub fn field_content() -> FieldContent {
+    let design = crate::design::use_design();
     FieldContent(FieldStack::new(
         StackKind::Content,
         div()
             .named("field-content")
             .display(Display::Flex)
             .flex(Flex::grow(1.0))
-            .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
-            .gap(crate::design::use_design().field_content())
+            .gap(move || design.field_content())
             .line_height(LineHeight::Relative(1.375)),
     ))
 }
@@ -256,13 +324,6 @@ impl FieldChoices<Div> {
     }
 }
 
-impl<P: 'static> FieldChoices<crate::part::Part<P>> {
-    #[must_use]
-    pub fn child(self, child: impl IntoElement) -> Self {
-        Self(self.0.child(child))
-    }
-}
-
 impl<G: Styled> Fluent for FieldChoices<G> {}
 
 impl<G: Styled> Styled for FieldChoices<G> {
@@ -279,27 +340,46 @@ impl<G: Styled + IntoElement> IntoFieldChild for FieldChoices<G> {
 
 /// A field set's title.
 #[must_use]
-pub fn field_legend(title: impl Into<String>, variant: Option<FieldLegendVariant>) -> FieldLegend {
+pub fn field_legend<T, V>(
+    title: impl IntoValue<String, T>,
+    variant: impl IntoValue<Option<FieldLegendVariant>, V>,
+) -> FieldLegend {
+    let variant = Prop(variant.into_value());
     let d = div()
         .named("field-legend")
         .margin_bottom(12.0)
         .font_weight(500)
-        .child(text(title));
+        .child(Prop(title.into_value()).text());
     // Vue's `variant` defaults to `legend` (`text-base`): with none given the legend is that size too, not the
     // size of what holds it (a card's `text-sm`).
-    let d = match variant {
-        Some(FieldLegendVariant::Legend) | None => d.text_size(16.0).line_height(24.0),
-        Some(FieldLegendVariant::Label) => d.text_size(14.0).line_height(20.0),
-    };
+    let size = variant.clone();
+    let line = variant.clone();
+    let d = d
+        .text_size(move || {
+            if size.get() == Some(FieldLegendVariant::Label) {
+                14.0
+            } else {
+                16.0
+            }
+        })
+        .line_height(move || {
+            if line.get() == Some(FieldLegendVariant::Label) {
+                20.0
+            } else {
+                24.0
+            }
+        });
     FieldLegend {
-        pulls_up: variant == Some(FieldLegendVariant::Legend),
+        pulls_up: Prop(gui::value::Value::Bound(std::rc::Rc::new(move || {
+            variant.get() == Some(FieldLegendVariant::Legend)
+        }))),
         el: d,
     }
 }
 
 /// A [`field_legend`].
 pub struct FieldLegend {
-    pulls_up: bool,
+    pulls_up: Prop<bool>,
     el: Div,
 }
 
@@ -323,42 +403,82 @@ impl IntoFieldChild for FieldLegend {
 /// Help text under (or over) a control, one paragraph: add more text, a
 /// styled [`gui::span`] or a [`FieldDescription::link`] inside it with `.span`.
 #[must_use]
-pub fn field_description(description: impl Into<String>) -> FieldDescription {
-    let t = theme();
+pub fn field_description<M>(description: impl IntoValue<String, M>) -> FieldDescription {
+    let t = use_theme();
     FieldDescription {
         el: div()
             .named("field-description")
-            .text_color(t.muted_foreground)
+            .text_color(move || t.colors().muted_foreground)
             .text_size(14.0)
             .line_height(20.0)
             .line_height(LineHeight::Relative(1.5))
             .font_weight(400),
-        text: text(description),
+        prefix: Prop(description.into_value()),
+        spans: Vec::new(),
     }
 }
 
 /// A [`field_description`].
 pub struct FieldDescription {
     el: Div,
-    text: Text,
+    prefix: Prop<String>,
+    spans: Vec<DescriptionSpan>,
+}
+
+#[derive(Clone)]
+enum DescriptionSpan {
+    Styled(Box<Span>),
+    Link(Prop<String>),
 }
 
 impl FieldDescription {
     /// Append `span` to the paragraph.
     #[must_use]
     pub fn span(mut self, span: impl Into<Span>) -> Self {
-        self.text = self.text.span(span);
+        self.spans.push(DescriptionSpan::Styled(Box::new(span.into())));
         self
     }
 
     /// Append a link (Vue's `[&>a]:underline [&>a]:underline-offset-4`).
     #[must_use]
-    pub fn link(self, label: impl Into<String>) -> Self {
-        self.span(gui::span(label).underline(true).underline_offset(4.0))
+    pub fn link<M>(mut self, label: impl IntoValue<String, M>) -> Self {
+        self.spans.push(DescriptionSpan::Link(Prop(label.into_value())));
+        self
     }
 
     fn into_div(self) -> Div {
-        self.el.child(self.text)
+        let Self { el, prefix, spans } = self;
+        if spans.is_empty() {
+            return el.child(prefix.text());
+        }
+        let links: Vec<_> = spans
+            .iter()
+            .filter_map(|span| match span {
+                DescriptionSpan::Link(label) => Some(label.clone()),
+                DescriptionSpan::Styled(_) => None,
+            })
+            .collect();
+        let paragraph = move |prefix: &str, labels: &[String]| {
+            let mut labels = labels.iter();
+            spans.iter().fold(text(prefix), |out, span| match span {
+                DescriptionSpan::Styled(styled) => out.span(styled.as_ref().clone()),
+                DescriptionSpan::Link(_) => match labels.next() {
+                    Some(label) => out.span(gui::span(label).underline(true).underline_offset(4.0)),
+                    None => out,
+                },
+            })
+        };
+        let fixed = matches!(prefix.0, gui::value::Value::Fixed(_))
+            && links.iter().all(|l| matches!(l.0, gui::value::Value::Fixed(_)));
+        let words = move || (prefix.get(), links.iter().map(Prop::get).collect::<Vec<_>>());
+        if fixed {
+            let (prefix, links) = words();
+            el.child(paragraph(&prefix, &links))
+        } else {
+            el.child(gui::component::dynamic_view(words, move |(prefix, links)| {
+                paragraph(prefix, links)
+            }))
+        }
     }
 }
 
@@ -378,7 +498,7 @@ impl IntoFieldChild for FieldDescription {
 
 /// A field's label.
 #[must_use]
-pub fn field_label(name: impl Into<String>) -> Div {
+pub fn field_label<M>(name: impl gui::value::IntoValue<String, M>) -> Div {
     label(name)
         .named("field-label")
         .display(Display::Flex)
@@ -389,16 +509,15 @@ pub fn field_label(name: impl Into<String>) -> Div {
 /// A label that is a card around a whole `field` (a choice card):
 /// bordered, the field padded inside, tinted when its choice is `checked`.
 #[must_use]
-pub fn field_label_card(field: FieldStack, checked: bool) -> Div {
-    let t = theme();
-    let tint = if t.dark { 0.1 } else { 0.05 };
-    let card = crate::design::use_design().choice_card();
-    let checked_border = crate::theme::use_theme().ink(card.checked_border);
+pub fn field_label_card<M>(field: FieldStack, checked: impl gui::value::IntoValue<bool, M>) -> Div {
+    let checked = crate::form::Prop(checked.into_value());
+    let border = checked.clone();
+    let t = crate::use_theme();
+    let design = crate::design::use_design();
     div()
         .named("field-label")
         .display(Display::Flex)
         .width(pct(100.0))
-        .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .gap(8.0)
         .text_size(14.0)
@@ -407,16 +526,25 @@ pub fn field_label_card(field: FieldStack, checked: bool) -> Div {
         .font_weight(500)
         .radius(8.0)
         .border(1.0)
-        .border_color(t.border)
-        .when(checked, |d| {
-            d.background(t.primary.opacity(tint)).border_color(checked_border)
+        .border_color(move || {
+            if border.get() {
+                t.ink(design.choice_card().checked_border)
+            } else {
+                t.colors().border
+            }
         })
-        .child(field.padding(card.padding))
+        .background(move || {
+            checked.get().then(|| {
+                let colors = t.colors();
+                colors.primary.opacity(if colors.dark { 0.1 } else { 0.05 })
+            })
+        })
+        .child(field.padding(move || design.choice_card().padding))
 }
 
 /// A title inside a [`field_content`], for a label that is not a `<label>`.
 #[must_use]
-pub fn field_title(title: impl Into<String>) -> Div {
+pub fn field_title<M>(title: impl IntoValue<String, M>) -> Div {
     div()
         .named("field-title")
         .display(Display::Flex)
@@ -426,13 +554,37 @@ pub fn field_title(title: impl Into<String>) -> Div {
         .line_height(20.0)
         .line_height(LineHeight::Relative(1.375))
         .font_weight(500)
-        .child(text(title))
+        .child(Prop(title.into_value()).text())
 }
 
 /// A rule between fields, with optional words on it ("Or continue with").
 #[must_use]
-pub fn field_separator(content: Option<&str>) -> Div {
-    let t = theme();
+pub fn field_separator<M>(content: impl IntoValue<Option<String>, M>) -> Div {
+    let t = use_theme();
+    let content = Prop(content.into_value());
+    let label = move |words: gui::Text| {
+        div()
+            .named("field-separator-content")
+            .background(move || t.colors().background)
+            .text_color(move || t.colors().muted_foreground)
+            .position(Position::Relative)
+            .padding_x(8.0)
+            .child(words)
+    };
+    let words = match content.0 {
+        gui::value::Value::Fixed(value) => value.map(|s| label(text(s))).into_element(),
+        gui::value::Value::Bound(read) => {
+            let present = read.clone();
+            gui::component::show(
+                move || present().is_some(),
+                move || {
+                    let read = read.clone();
+                    label(gui::text_bound(move || read().unwrap_or_default()))
+                },
+            )
+            .into_element()
+        }
+    };
     // A flex row centres the words as shadcn's `mx-auto block w-fit` does.
     div()
         .named("field-separator")
@@ -450,34 +602,47 @@ pub fn field_separator(content: Option<&str>) -> Div {
                 .right(0.0)
                 .top(gui::Length::Fraction(0.5)),
         )
-        .when_some(content, |d, c| {
-            d.child(
-                div()
-                    .named("field-separator-content")
-                    .background(t.background)
-                    .text_color(t.muted_foreground)
-                    .position(Position::Relative)
-                    .padding_x(8.0)
-                    .child(text(c)),
-            )
-        })
+        .child(words)
 }
 
 /// The errors of a field, each once: one as a line, several as a list;
 /// nothing when there are none.
 #[must_use]
-pub fn field_error<S: Into<String>>(errors: impl IntoIterator<Item = S>) -> Option<Div> {
+pub fn field_error<M>(errors: impl IntoValue<Vec<String>, M>) -> FieldError {
+    FieldError(Prop(errors.into_value()))
+}
+
+pub struct FieldError(Prop<Vec<String>>);
+
+impl IntoFieldChild for FieldError {
+    fn into_field_child(self) -> FieldChild {
+        FieldChild(Kind::Errors(self.0))
+    }
+}
+
+impl FieldError {
+    /// Place an error list outside a field, without adding a box for an empty list.
+    pub fn into_element(self) -> Element {
+        match self.0.0 {
+            gui::value::Value::Fixed(errors) => error_list(errors).into_element(),
+            gui::value::Value::Bound(read) => {
+                gui::component::dynamic_view(move || read(), |errors| error_list(errors.clone())).into_element()
+            }
+        }
+    }
+}
+
+fn error_list(errors: Vec<String>) -> Option<Div> {
     let mut unique: Vec<String> = Vec::new();
     for e in errors {
-        let e = e.into();
         if !e.is_empty() && !unique.contains(&e) {
             unique.push(e);
         }
     }
-    let t = theme();
+    let t = crate::use_theme();
     let root = div()
         .named("field-error")
-        .text_color(t.destructive)
+        .text_color(move || t.color(crate::theme::ColorRole::Destructive))
         .text_size(14.0)
         .line_height(20.0)
         .font_weight(400);

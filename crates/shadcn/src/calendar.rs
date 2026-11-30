@@ -1,45 +1,31 @@
-//! Calendar (`ui/calendar`): a month of days to pick one date from, paged
-//! with the header's arrows. Its behaviour (the view, the anchor and the
-//! grid's one Tab stop, the keys, picking, what assistive technology is
-//! told) is `primitives::calendar`'s; this file draws it: the header, the
-//! day cells and triggers, the arrows and the month and year selects. The
-//! look and the dates are shared with `range_calendar`.
-//!
-//! [`calendar`] is an instance keeping its view and, unless the caller
-//! passes `.model(…)` (reka's `v-model`), the picked day, starting at
-//! `default_value`. Each day is an instance of its own, so a pick renders
-//! the two days it changes.
+//! Calendar and range-calendar views share the grid, paging and live day look.
 
+use crate::button::{ButtonSize, ButtonVariant, button};
+use crate::form::Prop;
+use crate::native_select::{NativeSelectEntry, native_select, native_select_option};
+use crate::part::{Brand, ScopedPart};
+use crate::theme::{ColorRole, use_theme};
+use gui::component::{dynamic_view, once};
 use gui::prelude::*;
+use gui::value::{IntoValue, Value};
 use gui::{
-    Bind, Computed, Derive, Direction, Div, Element, FocusHandle, Icon, Length, Model, Signal, component, div, icon,
-    on_mounted, provide, text,
+    Bind, Computed, Derive, Direction, Div, Element, FocusHandle, Icon, Length, Model, Signal, div, icon, text_bound,
 };
-use primitives::Availability;
-use primitives::calendar::{Calendar, CalendarGrid};
 pub use primitives::calendar::{CalendarOptions, Day};
-use primitives::context::use_root;
 pub use primitives::date::{
     CalendarDate, CalendarLocale, CalendarSystem, DatePart, DateStrings, Era, MonthWidth, SystemDate, WeekdayFormat,
 };
-use primitives::direction::use_direction;
+use primitives::{
+    Availability,
+    calendar::{Calendar, CalendarGrid},
+};
+use std::rc::Rc;
 
-use crate::button::{ButtonSize, ButtonVariant, button};
-use crate::focus::StateLook;
-use crate::native_select::{NativeSelectEntry, native_select, native_select_option};
-use crate::part::{Part, PartProps};
-use crate::theme::theme;
-
-/// What only the look of both calendars reads: the day triggers' size and
-/// the direction the rows run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CalendarLook {
-    /// A day trigger's side, in pixels (`size-8`).
     pub cell_size: f32,
-    /// `dir="rtl"`: rows run right to left, the arrows and arrow keys mirrored.
     pub rtl: bool,
 }
-
 impl Default for CalendarLook {
     fn default() -> Self {
         Self {
@@ -49,76 +35,385 @@ impl Default for CalendarLook {
     }
 }
 
-/// The props of a calendar ([`calendar`], [`crate::range_calendar`]): what
-/// their shared builder methods set.
-pub trait HasOptions {
-    fn options_mut(&mut self) -> &mut CalendarOptions;
-    fn look_mut(&mut self) -> &mut CalendarLook;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum CalendarLayout {
+    #[default]
+    Heading,
+    MonthAndYear,
+    MonthOnly,
+    YearOnly,
 }
 
-/// How a day stands in the selection; both calendars draw it the same way.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DaySelection {
-    Unselected,
-    /// Inside a range, between its ends: the cell carries the colour.
-    Between,
-    /// The picked day, or an end of a range.
-    Picked,
+type HeadingBuilder = Rc<dyn for<'s> Fn(CalendarHeadingCx<'s>) -> Div>;
+
+#[derive(Clone)]
+pub struct SingleCalendar {
+    layout: Prop<CalendarLayout>,
+    initial_focus: bool,
+    heading: Option<HeadingBuilder>,
 }
 
-/// A row laid out in the calendar's direction.
-pub(crate) fn row(rtl: bool) -> Div {
-    if rtl {
-        div().display(Display::Flex).flex_direction(FlexDirection::RowReverse)
-    } else {
-        div().display(Display::Flex).flex_direction(FlexDirection::Row)
+#[derive(Clone)]
+pub struct CalendarRoot<V: 'static, K> {
+    pub(crate) value: Bind<V>,
+    pub(crate) shown: Option<Prop<V>>,
+    pub(crate) options: Prop<CalendarOptions>,
+    pub(crate) look: Prop<CalendarLook>,
+    pub(crate) kind: K,
+    pub(crate) root: Div,
+}
+
+pub type CalendarPicker = CalendarRoot<Option<CalendarDate>, SingleCalendar>;
+
+pub fn calendar() -> CalendarPicker {
+    CalendarRoot::new(
+        "calendar",
+        SingleCalendar {
+            layout: Prop::fixed(CalendarLayout::Heading),
+            initial_focus: false,
+            heading: None,
+        },
+    )
+}
+
+impl<V: 'static, K> Fluent for CalendarRoot<V, K> {}
+impl<V: 'static, K> Styled for CalendarRoot<V, K> {
+    fn style_and_bindings(&mut self) -> (&mut gui::Style, Option<&mut gui::value::Bindings>) {
+        self.root.style_and_bindings()
     }
 }
 
-/// The months' grids side by side.
-pub(crate) fn months_row(grid: CalendarGrid, rtl: bool, month: impl Fn(CalendarDate) -> Div) -> Div {
-    row(rtl)
-        .margin_top(16.0)
-        .column_gap(16.0)
-        .children(grid.months().into_iter().map(month))
+pub(crate) fn update<T: Clone + 'static, U: Clone + 'static>(
+    base: Prop<T>,
+    v: Prop<U>,
+    set: impl Fn(&mut T, U) + 'static,
+) -> Prop<T> {
+    match (base.0, v.0) {
+        (Value::Fixed(mut base), Value::Fixed(v)) => {
+            set(&mut base, v);
+            Prop::fixed(base)
+        }
+        (base, v) => {
+            let (base, v) = (Prop(base), Prop(v));
+            Prop(Value::Bound(Rc::new(move || {
+                let mut out = base.get();
+                set(&mut out, v.get());
+                out
+            })))
+        }
+    }
 }
 
-/// The look of the day button both calendars put in a cell
-/// (`CalendarCellTrigger`); the primitive's trigger part adds what it does.
-pub(crate) fn day_trigger(grid: CalendarGrid, look: CalendarLook, day: Day, selection: DaySelection) -> Div {
-    let t = theme();
+impl<V: Clone + Default + PartialEq + 'static, K> CalendarRoot<V, K> {
+    pub(crate) fn new(name: &'static str, kind: K) -> Self {
+        Self {
+            value: Bind::default(),
+            shown: None,
+            options: Prop::fixed(CalendarOptions::default()),
+            look: Prop::fixed(CalendarLook::default()),
+            root: div().named(name).padding(12.0),
+            kind,
+        }
+    }
+    pub fn model(mut self, v: impl Into<Model<V>>) -> Self {
+        self.value = self.value.with_model(v);
+        self.shown = None;
+        self
+    }
+    pub fn value<M>(mut self, v: impl IntoValue<V, M>) -> Self {
+        self.shown = Some(Prop(v.into_value()));
+        self
+    }
+    pub fn default_value(mut self, v: V) -> Self {
+        self.value = self.value.with_default(v);
+        self.shown = None;
+        self
+    }
+    pub fn on_change(mut self, f: impl Into<gui::Callback<V>>) -> Self {
+        self.value = self.value.on_change(f);
+        self
+    }
+    pub fn options<M>(mut self, v: impl IntoValue<CalendarOptions, M>) -> Self {
+        self.options = Prop(v.into_value());
+        self
+    }
+    pub fn look<M>(mut self, v: impl IntoValue<CalendarLook, M>) -> Self {
+        self.look = Prop(v.into_value());
+        self
+    }
+    pub fn cell_size<M>(mut self, v: impl IntoValue<f32, M>) -> Self {
+        self.look = update(self.look, Prop(v.into_value()), |o, v| o.cell_size = v);
+        self
+    }
+    pub fn rtl<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.look = update(self.look, Prop(value.into_value()), |o, v| o.rtl = v);
+        self
+    }
+    pub fn calendar<S, L>(
+        mut self,
+        system: impl IntoValue<CalendarSystem, S>,
+        locale: impl IntoValue<CalendarLocale, L>,
+    ) -> Self {
+        self.options = update(self.options, Prop(system.into_value()), |o, v| o.system = v);
+        self.options = update(self.options, Prop(locale.into_value()), |o, v| o.locale = v);
+        self
+    }
+    pub fn today<M>(mut self, v: impl IntoValue<CalendarDate, M>) -> Self {
+        self.options = update(self.options, Prop(v.into_value()), |o, v| o.today = v);
+        self
+    }
+    pub fn number_of_months<M>(mut self, v: impl IntoValue<u8, M>) -> Self {
+        self.options = update(self.options, Prop(v.into_value()), |o, v| o.months = v.max(1));
+        self
+    }
+    pub fn week_starts_on<M>(mut self, v: impl IntoValue<u8, M>) -> Self {
+        self.options = update(self.options, Prop(v.into_value()), |o, v| o.first_weekday = Some(v));
+        self
+    }
+    pub fn min<M>(mut self, v: impl IntoValue<CalendarDate, M>) -> Self {
+        self.options = update(self.options, Prop(v.into_value()), |o, v| o.min = Some(v));
+        self
+    }
+    pub fn max<M>(mut self, v: impl IntoValue<CalendarDate, M>) -> Self {
+        self.options = update(self.options, Prop(v.into_value()), |o, v| o.max = Some(v));
+        self
+    }
+    pub fn weekday_format<M>(mut self, v: impl IntoValue<WeekdayFormat, M>) -> Self {
+        self.options = update(self.options, Prop(v.into_value()), |o, v| o.weekday_format = v);
+        self
+    }
+    pub fn strings<M>(mut self, v: impl IntoValue<DateStrings, M>) -> Self {
+        self.options = update(self.options, Prop(v.into_value()), |o, v| o.strings = Some(v));
+        self
+    }
+    pub fn paged_navigation<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.options = update(self.options, Prop(value.into_value()), |o, v| o.paged = v);
+        self
+    }
+    pub fn fixed_weeks<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.options = update(self.options, Prop(value.into_value()), |o, v| o.fixed_weeks = v);
+        self
+    }
+    pub fn readonly<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.options = update(self.options, Prop(value.into_value()), |o, v| o.readonly = v);
+        self
+    }
+    pub fn disable_days_outside_current_view<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.options = update(self.options, Prop(value.into_value()), |o, v| {
+            o.disable_outside_view = v
+        });
+        self
+    }
+    pub fn prevent_deselect<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.options = update(self.options, Prop(value.into_value()), |o, v| o.prevent_deselect = v);
+        self
+    }
+    pub fn disabled<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.options = update(self.options, Prop(value.into_value()), |o, disabled| {
+            o.availability = Availability::from_disabled(disabled)
+        });
+        self
+    }
+    pub fn is_date_disabled(mut self, f: impl Into<Derive<CalendarDate, bool>>) -> Self {
+        self.options = update(self.options, Prop::fixed(f.into()), |o, v| o.is_blocked = Some(v));
+        self
+    }
+    pub fn is_date_unavailable(mut self, f: impl Into<Derive<CalendarDate, bool>>) -> Self {
+        self.options = update(self.options, Prop::fixed(f.into()), |o, v| o.is_unavailable = Some(v));
+        self
+    }
+}
+
+pub(crate) struct DateValue<V: 'static> {
+    model: once::UseModel<V>,
+    shown: Option<Prop<V>>,
+    bind: Bind<V>,
+}
+impl<V: Clone + PartialEq + Default + 'static> DateValue<V> {
+    pub(crate) fn mount(bind: Bind<V>, shown: Option<Prop<V>>) -> Self {
+        Self {
+            model: once::use_model(bind.clone()),
+            shown,
+            bind,
+        }
+    }
+}
+impl<V: Clone + PartialEq + Default + 'static> primitives::listbox::Held<V> for DateValue<V> {
+    fn fork_policy(&self) -> primitives::listbox::HeldFork {
+        primitives::listbox::HeldFork::Signals
+    }
+    fn get(&self) -> V {
+        self.shown
+            .as_ref()
+            .map_or_else(|| self.model.get().unwrap_or_default(), Prop::get)
+    }
+    fn get_untracked(&self) -> V {
+        gui::untracked(|| self.get())
+    }
+    fn set(&self, v: V) {
+        if self.shown.is_some() {
+            if self.get_untracked() != v {
+                self.bind.emit(v);
+            }
+        } else {
+            self.model.set(v);
+        }
+    }
+}
+
+impl CalendarPicker {
+    pub fn layout<M>(mut self, v: impl IntoValue<CalendarLayout, M>) -> Self {
+        self.kind.layout = Prop(v.into_value());
+        self
+    }
+    pub fn initial_focus(mut self) -> Self {
+        self.kind.initial_focus = true;
+        self
+    }
+    pub fn heading(mut self, f: impl for<'s> Fn(CalendarHeadingCx<'s>) -> Div + 'static) -> Self {
+        self.kind.heading = Some(Rc::new(f));
+        self
+    }
+}
+
+pub(crate) fn direction(look: Computed<CalendarLook>) -> primitives::direction::ReadDirection {
+    let read = move || if look.get().rtl { Direction::Rtl } else { Direction::Ltr };
+    let dir = Signal::new(gui::untracked(read));
+    gui::watch(read, move |v, _| dir.set(*v));
+    primitives::direction::provide_direction(dir);
+    primitives::use_direction(None)
+}
+
+// RTL can change on the mounted calendar. Flex reverses the existing
+// children as a layout property and keeps the focused date in place.
+fn calendar_row(look: Computed<CalendarLook>) -> Div {
+    div().display(Display::Flex).flex_direction(move || {
+        if look.get().rtl {
+            FlexDirection::RowReverse
+        } else {
+            FlexDirection::Row
+        }
+    })
+}
+
+pub(crate) fn months(
+    grid: CalendarGrid,
+    look: Computed<CalendarLook>,
+    month: impl Fn(CalendarDate) -> Div + 'static,
+) -> Div {
+    calendar_row(look)
+        .margin_top(16.0)
+        .column_gap(16.0)
+        .child(gui::component::each(
+            move || grid.months(),
+            |date| *date,
+            move |row| month(row.key()),
+        ))
+}
+
+pub(crate) fn month_grid(
+    grid: CalendarGrid,
+    look: Computed<CalendarLook>,
+    month: CalendarDate,
+    range: bool,
+    cell: impl Fn(CalendarDate, usize) -> Element + 'static,
+) -> Div {
+    let names = Computed::new(move || grid.weekdays());
+    let head = calendar_row(look).named("calendar-grid-row").children((0..7).map(|n| {
+        let theme = use_theme();
+        let name = text_bound(move || names.with(|week| week.get(n).copied().unwrap_or_default().to_owned()));
+        let d = div()
+            .named(if range {
+                "range-calendar-head-cell"
+            } else {
+                "calendar-head-cell"
+            })
+            .display(Display::Flex)
+            .justify_content(Justify::Center)
+            .radius(8.0)
+            .font_weight(400)
+            .text_size(12.8)
+            .line_height(19.2)
+            .text_color(move || theme.color(ColorRole::MutedForeground))
+            .child(name);
+        if range { d.width(32.0) } else { d.flex(Flex::grow(1.0)) }
+    }));
+    let rows = gui::column(|rows| {
+        rows.hug(grid.head(head));
+        rows.each(
+            move || grid.weeks(month),
+            |week| *week,
+            move |rows, week| {
+                let days = week.key();
+                let row = calendar_row(look)
+                    .named("calendar-grid-row")
+                    .margin_top(8.0)
+                    .width(pct(100.0))
+                    .children(days.into_iter().enumerate().map(|(n, date)| cell(date, n)));
+                rows.hug(grid.row(row));
+            },
+        );
+    });
+    grid.grid(rows.named("calendar-grid").width(pct(100.0)))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DaySelection {
+    Unselected,
+    Between,
+    Picked,
+}
+pub(crate) fn day_trigger(
+    grid: CalendarGrid,
+    look: Computed<CalendarLook>,
+    day: Computed<Day>,
+    selection: Computed<DaySelection>,
+) -> Div {
+    let theme = use_theme();
     let cell = button(ButtonVariant::Ghost, ButtonSize::IconSm);
     let i = cell.interaction();
-    let lit = if t.dark { t.accent.opacity(0.5) } else { t.accent };
     cell.named("calendar-cell-trigger")
-        .size(look.cell_size)
+        .size(move || look.get().cell_size)
         .padding(0.0)
         .font_weight(400)
         .cursor(Cursor::Default)
-        .when(day.today && selection == DaySelection::Unselected, |b| {
-            b.background(t.accent).text_color(t.accent_foreground)
+        .background(move || {
+            let t = theme.colors();
+            let selected = selection.get();
+            if selected == DaySelection::Picked {
+                Some(t.primary)
+            } else if i.hovered() {
+                Some(if t.dark { t.accent.opacity(0.5) } else { t.accent })
+            } else if day.get().today && selected == DaySelection::Unselected {
+                Some(t.accent)
+            } else {
+                None
+            }
         })
-        .when(day.outside_month, |b| b.text_color(t.muted_foreground))
-        // A picked day keeps its fill under the pointer; any other takes
-        // the ghost button's hover over what it shows.
-        .when(selection == DaySelection::Picked, |b| {
-            b.background(t.primary).text_color(t.primary_foreground)
+        .text_color(move || {
+            let t = theme.colors();
+            let d = day.get();
+            let selected = selection.get();
+            if d.blocked {
+                Some(t.muted_foreground)
+            } else if selected == DaySelection::Picked {
+                Some(t.primary_foreground)
+            } else if i.hovered() {
+                Some(t.accent_foreground)
+            } else if d.outside_month {
+                Some(t.muted_foreground)
+            } else if d.today && selected == DaySelection::Unselected {
+                Some(t.accent_foreground)
+            } else {
+                None
+            }
         })
-        .when(selection != DaySelection::Picked, |b| {
-            b.background_while(move || i.hovered(), lit)
-                .text_color_while(move || i.hovered(), t.accent_foreground)
-        })
-        .when(day.blocked, |b| b.text_color(t.muted_foreground))
-        .child(grid.number(day.date))
+        .child(text_bound(move || grid.number(day.get().date)))
         .into_div()
 }
 
-/// The look of the prev and next arrows both calendars use: an outline
-/// icon button, see-through until hovered, its chevron pointing the way it
-/// pages; the primitive's part adds what it does.
-pub(crate) fn page_button(grid: CalendarGrid, rtl: bool, step: i64) -> Div {
-    let t = theme();
-    let back = (step < 0) != rtl;
+pub(crate) fn page_button(grid: CalendarGrid, look: Computed<CalendarLook>, step: i64) -> Div {
+    let t = use_theme();
     let arrow = button(ButtonVariant::Outline, ButtonSize::Default);
     let i = arrow.interaction();
     let d = arrow
@@ -129,490 +424,226 @@ pub(crate) fn page_button(grid: CalendarGrid, rtl: bool, step: i64) -> Div {
         })
         .size(28.0)
         .padding(0.0)
-        // Over the outline button's own hover (its fill in dark, its text).
-        .when(!t.dark, |b| {
-            b.background(gui::Color::TRANSPARENT)
-                .background_while(move || i.hovered(), t.accent)
+        .background(move || {
+            let t = t.colors();
+            if t.dark {
+                if i.hovered() {
+                    t.input.opacity(0.5)
+                } else {
+                    t.input.opacity(0.3)
+                }
+            } else if i.hovered() {
+                t.accent
+            } else {
+                gui::Color::TRANSPARENT
+            }
         })
         .opacity(move || if i.hovered() { 1.0 } else { 0.5 })
-        .child(icon(if back { Icon::ChevronLeft } else { Icon::ChevronRight }))
+        .child(
+            icon(if step < 0 {
+                Icon::ChevronLeft
+            } else {
+                Icon::ChevronRight
+            })
+            .rotate(move || if look.get().rtl { 180.0 } else { 0.0 }),
+        )
         .into_div();
     grid.page_button(step, d)
 }
 
-/// One month's grid: weekday names over its weeks; `cell` gives each day's
-/// cell given its column.
-pub(crate) fn month_grid(
-    grid: CalendarGrid,
-    rtl: bool,
-    month: CalendarDate,
-    head_cell: impl Fn(&'static str) -> Div,
-    cell: impl Fn(CalendarDate, usize) -> Element,
-) -> Div {
-    let names = grid.weekdays();
-    grid.grid(
-        div()
-            .named("calendar-grid")
-            .display(Display::Flex)
-            .flex_direction(FlexDirection::Column)
-            .width(pct(100.0)),
-    )
-    .child(grid.head(row(rtl).named("calendar-grid-row").children(names.map(&head_cell))))
-    .children(grid.weeks(month).into_iter().map(|week| {
-        grid.row(row(rtl).named("calendar-grid-row").margin_top(8.0).width(pct(100.0)))
-            .children(week.into_iter().enumerate().map(|(col, day)| cell(day, col)))
-    }))
-}
-
-/// What the header shows between the arrows (the Vue calendar's `layout`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum CalendarLayout {
-    /// "November 2026" (`layout` unset).
-    #[default]
-    Heading,
-    /// `month-and-year`: a month and a year select that jump the view.
-    MonthAndYear,
-    /// `month-only`: the month select, then the year.
-    MonthOnly,
-    /// `year-only`: the month, then the year select.
-    YearOnly,
-}
-
-/// What [`calendar`] is given.
-#[derive(Clone)]
-pub struct CalendarProps {
-    value: Bind<Option<CalendarDate>>,
-    options: CalendarOptions,
-    look: CalendarLook,
-    layout: CalendarLayout,
-    /// `initialFocus`: the picked day (else today) takes focus as the calendar mounts.
-    initial_focus: bool,
-    /// The `#calendar-heading` slot, in place of the layout's.
-    heading: Option<Element>,
-}
-
-impl HasOptions for CalendarProps {
-    fn options_mut(&mut self) -> &mut CalendarOptions {
-        &mut self.options
-    }
-
-    fn look_mut(&mut self) -> &mut CalendarLook {
-        &mut self.look
-    }
-}
-
-type Picker = Calendar<PartProps<CalendarProps>, Option<CalendarDate>>;
-
-/// What a calendar's parts read.
-#[derive(Clone)]
-struct CalendarContext {
-    calendar: Picker,
-    rtl: bool,
-    look: Computed<CalendarLook>,
-}
-
-/// A calendar: its `layout`'s heading between paging arrows, then the month
-/// grids. Style it as a box (`rounded-md border`).
-#[must_use]
-pub fn calendar() -> Part<CalendarProps> {
-    let props = CalendarProps {
-        value: Bind::default(),
-        options: CalendarOptions::default(),
-        look: CalendarLook::default(),
-        layout: CalendarLayout::Heading,
-        heading: None,
-        initial_focus: false,
-    };
-    Part::new(props, div().named("calendar").padding(12.0), |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let value = gui::use_model(props, |p| &p.props.value);
-            let rtl = props.with_untracked(|p| p.props.look.rtl);
-            let direction = use_direction(Some(if rtl { Direction::Rtl } else { Direction::Ltr }));
-            let calendar = Calendar::new(value, move || props.with(|p| p.props.options.clone()), None, direction);
-            if props.with_untracked(|p| p.props.initial_focus) {
-                // As reka-ui's `initialFocus`: once laid out, the picked day
-                // (else today) takes focus, with no ring.
-                on_mounted(move || calendar.focus_initial());
+impl IntoElement for CalendarPicker {
+    fn into_element(self) -> Element {
+        once::component(move || {
+            let look = Computed::new(move || self.look.get());
+            let calendar = Calendar::new(
+                DateValue::mount(self.value, self.shown),
+                move || self.options.get(),
+                None,
+                direction(look),
+            );
+            if self.kind.initial_focus {
+                gui::on_mounted(move || calendar.focus_initial());
             }
-            let look = Computed::new(move || props.with(|p| p.props.look));
-            provide(CalendarContext { calendar, rtl, look });
-            move || calendar_render(props, calendar, rtl)
+            let grid = calendar.grid;
+            let heading = match self.kind.heading {
+                Some(f) => f(CalendarHeadingCx {
+                    grid,
+                    look,
+                    brand: Default::default(),
+                })
+                .into_element(),
+                None => dynamic_view(
+                    move || self.kind.layout.get(),
+                    move |layout| {
+                        let cx = CalendarHeadingCx {
+                            grid,
+                            look,
+                            brand: Default::default(),
+                        };
+                        match layout {
+                            CalendarLayout::Heading => cx.row([cx.child(calendar_heading(move || grid.heading()))]),
+                            CalendarLayout::MonthAndYear => cx.row([cx.month_select(), cx.year_select()]),
+                            CalendarLayout::MonthOnly => cx.row([
+                                cx.month_select(),
+                                cx.child(text_bound(move || {
+                                    let o = grid.options();
+                                    o.locale.year(o.system, grid.first_month())
+                                })),
+                            ]),
+                            CalendarLayout::YearOnly => cx.row([
+                                cx.child(text_bound(move || {
+                                    let o = grid.options();
+                                    o.locale
+                                        .month(o.system, grid.first_month(), MonthWidth::Short)
+                                        .to_owned()
+                                })),
+                                cx.year_select(),
+                            ]),
+                        }
+                    },
+                )
+                .into_element(),
+            };
+            let arrows = div()
+                .display(Display::Flex)
+                .flex_direction(move || {
+                    if look.get().rtl {
+                        FlexDirection::RowReverse
+                    } else {
+                        FlexDirection::Row
+                    }
+                })
+                .align_items(Align::Center)
+                .gap(4.0)
+                .position(Position::Absolute)
+                .top(0.0)
+                .left(0.0)
+                .right(0.0)
+                .justify_content(Justify::Between)
+                .pass_through()
+                .child(page_button(grid, look, -1))
+                .child(page_button(grid, look, 1));
+            let grids = months(grid, look, move |month| {
+                month_grid(grid, look, month, false, move |date, _| {
+                    once::component(move || {
+                        let day = Computed::new(move || grid.day(date, month));
+                        let selected = Computed::new(move || calendar.has(date));
+                        let selection = Computed::new(move || {
+                            if selected.get() {
+                                DaySelection::Picked
+                            } else {
+                                DaySelection::Unselected
+                            }
+                        });
+                        let d = gui::untracked(|| day.get());
+                        calendar
+                            .cell(d, calendar_cell(move || selected.get()))
+                            .child(calendar.trigger(d, day_trigger(grid, look, day, selection)))
+                    })
+                    .into_element()
+                })
+            });
+            grid.root(
+                self.root
+                    .child(calendar_header().padding_top(0.0).child(heading).child(arrows))
+                    .child(grids),
+            )
         })
-    })
+        .into_element()
+    }
 }
 
-fn calendar_render(props: Signal<PartProps<CalendarProps>>, calendar: Picker, rtl: bool) -> Element {
-    let grid = calendar.grid;
-    let (root, layout, heading) = props.with(|p| (p.slot.0.clone(), p.props.layout, p.props.heading.clone()));
-    let heading = heading.unwrap_or_else(|| match layout {
-        CalendarLayout::Heading => calendar_heading(grid.heading()).into_element(),
-        CalendarLayout::MonthAndYear => row(rtl)
+pub enum CalendarHeadingParent {}
+pub type CalendarHeadingPart<'s> = ScopedPart<'s, CalendarHeadingParent>;
+pub struct CalendarHeadingCx<'s> {
+    grid: CalendarGrid,
+    look: Computed<CalendarLook>,
+    brand: Brand<'s>,
+}
+impl<'s> CalendarHeadingCx<'s> {
+    pub fn child(&self, node: impl IntoElement) -> CalendarHeadingPart<'s> {
+        ScopedPart::new(node)
+    }
+    pub fn row(&self, parts: impl IntoIterator<Item = CalendarHeadingPart<'s>>) -> Div {
+        calendar_row(self.look)
+            .children(parts.into_iter().map(ScopedPart::take))
             .align_items(Align::Center)
             .justify_content(Justify::Center)
             .gap(4.0)
-            .child(calendar_month_select())
-            .child(calendar_year_select())
-            .into_element(),
-        CalendarLayout::MonthOnly => {
-            let o = grid.options();
-            let year = o.locale.year(o.system, grid.first_month());
-            row(rtl)
-                .align_items(Align::Center)
-                .justify_content(Justify::Center)
-                .gap(4.0)
-                .child(calendar_month_select())
-                .child(text(year))
-                .into_element()
+    }
+    pub fn month_select(&self) -> CalendarHeadingPart<'s> {
+        self.child(heading_select(self.grid, self.look, true))
+    }
+    pub fn year_select(&self) -> CalendarHeadingPart<'s> {
+        self.child(heading_select(self.grid, self.look, false))
+    }
+}
+
+fn heading_select(grid: CalendarGrid, look: Computed<CalendarLook>, month: bool) -> Div {
+    let shown = move || {
+        let o = grid.options();
+        let at = grid.first_month();
+        if month {
+            o.locale.month(o.system, at, MonthWidth::Short).to_owned()
+        } else {
+            o.locale.year(o.system, at)
         }
-        CalendarLayout::YearOnly => {
-            let o = grid.options();
-            let month = o.locale.month(o.system, grid.first_month(), MonthWidth::Short);
-            row(rtl)
-                .align_items(Align::Center)
-                .justify_content(Justify::Center)
-                .gap(4.0)
-                .child(text(month))
-                .child(calendar_year_select())
-                .into_element()
+    };
+    let key = move || {
+        let o = grid.options();
+        let fields = o.system.fields(grid.first_month());
+        if month {
+            fields.month.to_string()
+        } else {
+            fields.year.to_string()
         }
-    });
-    grid.root(
-        root.child(
-            calendar_header().padding_top(0.0).child(heading).child(
-                row(rtl)
-                    .align_items(Align::Center)
-                    .gap(4.0)
-                    .position(Position::Absolute)
-                    .top(0.0)
-                    .left(0.0)
-                    .right(0.0)
-                    .justify_content(Justify::Between)
-                    .pass_through()
-                    .child(page_button(grid, rtl, -1))
-                    .child(page_button(grid, rtl, 1)),
-            ),
-        )
-        .child(months_row(grid, rtl, |month| {
-            month_grid(grid, rtl, month, calendar_head_cell, |day, _| calendar_day(day, month))
-        })),
-    )
-    .into_element()
-}
-
-/// The builder methods of [`calendar`] and [`crate::range_calendar`].
-impl<P: HasOptions> Part<P> {
-    /// The day counted as today (the accent day; where a new calendar
-    /// system opens).
-    #[must_use]
-    pub fn today(self, today: CalendarDate) -> Self {
-        self.with_props(|p| p.options_mut().today = today)
-    }
-
-    /// `numberOfMonths`: how many months show side by side.
-    #[must_use]
-    pub fn number_of_months(self, months: u8) -> Self {
-        self.with_props(|p| p.options_mut().months = months.max(1))
-    }
-
-    /// `pagedNavigation`: the arrows turn every month shown.
-    #[must_use]
-    pub fn paged_navigation(self) -> Self {
-        self.with_props(|p| p.options_mut().paged = true)
-    }
-
-    /// `fixedWeeks`: always six weeks.
-    #[must_use]
-    pub fn fixed_weeks(self) -> Self {
-        self.with_props(|p| p.options_mut().fixed_weeks = true)
-    }
-
-    /// `weekStartsOn`: the weekday a week starts on, 0 for Sunday.
-    #[must_use]
-    pub fn week_starts_on(self, weekday: u8) -> Self {
-        self.with_props(|p| p.options_mut().first_weekday = Some(weekday))
-    }
-
-    /// `minValue`: days before it are disabled.
-    #[must_use]
-    pub fn min(self, date: CalendarDate) -> Self {
-        self.with_props(|p| p.options_mut().min = Some(date))
-    }
-
-    /// `maxValue`: days after it are disabled.
-    #[must_use]
-    pub fn max(self, date: CalendarDate) -> Self {
-        self.with_props(|p| p.options_mut().max = Some(date))
-    }
-
-    /// `isDateDisabled`: days that cannot be focused or picked.
-    #[must_use]
-    pub fn is_date_disabled(self, f: impl Into<Derive<CalendarDate, bool>>) -> Self {
-        let f = f.into();
-        self.with_props(|p| p.options_mut().is_blocked = Some(f))
-    }
-
-    /// `isDateUnavailable`: days that take focus but cannot be picked.
-    #[must_use]
-    pub fn is_date_unavailable(self, f: impl Into<Derive<CalendarDate, bool>>) -> Self {
-        let f = f.into();
-        self.with_props(|p| p.options_mut().is_unavailable = Some(f))
-    }
-
-    /// `disabled`: no day takes focus or a pick, the arrows are disabled.
-    #[must_use]
-    pub fn disabled(self) -> Self {
-        self.with_props(|p| p.options_mut().availability = Availability::Disabled)
-    }
-
-    /// `readonly`: focus and keys as usual, nothing picked.
-    #[must_use]
-    pub fn readonly(self) -> Self {
-        self.with_props(|p| p.options_mut().readonly = true)
-    }
-
-    /// `preventDeselect`: picking the picked day keeps it.
-    #[must_use]
-    pub fn prevent_deselect(self) -> Self {
-        self.with_props(|p| p.options_mut().prevent_deselect = true)
-    }
-
-    /// `weekdayFormat`: how the weekdays over the columns are named.
-    #[must_use]
-    pub fn weekday_format(self, format: WeekdayFormat) -> Self {
-        self.with_props(|p| p.options_mut().weekday_format = format)
-    }
-
-    /// A day trigger's side in pixels (`**:data-[slot=calendar-cell-trigger]:size-12!`).
-    #[must_use]
-    pub fn cell_size(self, size: f32) -> Self {
-        self.with_props(|p| p.look_mut().cell_size = size)
-    }
-
-    /// `disableDaysOutsideCurrentView`: the padding days of other months are disabled.
-    #[must_use]
-    pub fn disable_days_outside_current_view(self) -> Self {
-        self.with_props(|p| p.options_mut().disable_outside_view = true)
-    }
-
-    /// `dir="rtl"`: laid out right to left, ArrowLeft and ArrowRight swapped.
-    #[must_use]
-    pub fn rtl(self) -> Self {
-        self.with_props(|p| p.look_mut().rtl = true)
-    }
-
-    /// Counted in `system` and read out in `locale` (`placeholder` in that
-    /// calendar, `locale`); changing either goes back to today's month.
-    #[must_use]
-    pub fn calendar(self, system: CalendarSystem, locale: CalendarLocale) -> Self {
-        self.with_props(|p| {
-            let o = p.options_mut();
-            o.system = system;
-            o.locale = locale;
-        })
-    }
-
-    /// What assistive technology is told, in place of the locale's strings
-    /// (`calendarLabel` among them).
-    #[must_use]
-    pub fn strings(self, strings: DateStrings) -> Self {
-        self.with_props(|p| p.options_mut().strings = Some(strings))
-    }
-}
-
-impl Part<CalendarProps> {
-    /// The picked day, kept by the caller (`v-model`).
-    #[must_use]
-    pub fn model(self, model: impl Into<Model<Option<CalendarDate>>>) -> Self {
-        self.with_props(|p| p.value = std::mem::take(&mut p.value).with_model(model))
-    }
-
-    /// The picked day shown, kept by the caller as a plain value (`:model-value`):
-    /// a pick only calls `on_change`.
-    #[must_use]
-    pub fn value(self, value: Option<CalendarDate>) -> Self {
-        self.with_props(|p| p.value = std::mem::take(&mut p.value).with_value(value))
-    }
-
-    /// The picked day first, kept by the calendar (`default-value`).
-    #[must_use]
-    pub fn default_value(self, value: Option<CalendarDate>) -> Self {
-        self.with_props(|p| p.value = std::mem::take(&mut p.value).with_default(value))
-    }
-
-    /// Called with each value picked (`@update:model-value`).
-    #[must_use]
-    pub fn on_change(self, f: impl Into<gui::Callback<Option<CalendarDate>>>) -> Self {
-        self.with_props(|p| p.value = std::mem::take(&mut p.value).on_change(f))
-    }
-
-    /// `initialFocus`: as it mounts, the picked day (else today) takes
-    /// focus, without a ring. For a calendar in a popover.
-    #[must_use]
-    pub fn initial_focus(self) -> Self {
-        self.with_props(|p| p.initial_focus = true)
-    }
-
-    /// `layout`: what the header shows.
-    #[must_use]
-    pub fn layout(self, layout: CalendarLayout) -> Self {
-        self.with_props(|p| p.layout = layout)
-    }
-
-    /// The `#calendar-heading` slot: `heading` between the arrows in place
-    /// of the layout's (build it from [`calendar_month_select`] and
-    /// [`calendar_year_select`]).
-    #[must_use]
-    pub fn heading(self, heading: impl IntoElement) -> Self {
-        let heading = heading.into_element();
-        self.with_props(|p| p.heading = Some(heading))
-    }
-}
-
-/// One day of a calendar's grid: its cell and trigger, an instance of its
-/// own (it renders when its selection, focus or view changes).
-fn calendar_day(day: CalendarDate, month: CalendarDate) -> Element {
-    component((day, month), |cx| {
-        let props = cx.props();
-        let ctx = use_root::<CalendarContext>("calendar day", "calendar");
-        move || {
-            let (date, month) = props.get();
-            let Some(ctx) = &ctx else {
-                return Element::Empty;
-            };
-            let calendar = ctx.calendar;
-            let look = ctx.look.get();
-            let day = calendar.grid.day(date, month);
-            let selected = calendar.has(date);
-            let selection = if selected {
-                DaySelection::Picked
-            } else {
-                DaySelection::Unselected
-            };
-            calendar
-                .cell(day, calendar_cell(selected))
-                .child(calendar.trigger(day, day_trigger(calendar.grid, look, day, selection)))
-                .into_element()
-        }
-    })
-    .into_element()
-}
-
-#[must_use]
-pub fn calendar_header() -> Div {
-    div()
-        .named("calendar-header")
-        .display(Display::Flex)
-        .justify_content(Justify::Center)
-        .padding_top(4.0)
-        .position(Position::Relative)
-        .align_items(Align::Center)
-        .width(pct(100.0))
-        .padding_x(32.0)
-}
-
-#[must_use]
-pub fn calendar_heading(heading: impl Into<String>) -> impl IntoElement {
-    text(heading)
-        .named("calendar-heading")
-        .text_size(14.0)
-        .line_height(20.0)
-        .font_weight(500)
-}
-
-/// The shown month's select, its months by short name: a part of the
-/// calendar it is in.
-#[must_use]
-pub fn calendar_month_select() -> Element {
-    component((), |_| {
-        let ctx = use_root::<CalendarContext>("calendar select", "calendar");
-        let focus = FocusHandle::new();
-        move || {
-            let Some(ctx) = &ctx else {
-                return Element::Empty;
-            };
-            let grid = ctx.calendar.grid;
-            let o = grid.options();
-            let (system, locale) = (o.system, o.locale);
-            let shown = grid.first_month();
-            let year = system.fields(shown).year;
-            let months: Vec<NativeSelectEntry> = (1..=system.months_in_year(year))
+    };
+    let value = Signal::new(gui::untracked(key));
+    gui::watch(key, move |new, _| value.set(new.clone()));
+    let entries = move || {
+        let o = grid.options();
+        let shown = grid.first_month();
+        let year = |d| o.system.fields(d).year;
+        if month {
+            (1..=o.system.months_in_year(year(shown)))
                 .map(|m| {
-                    let name = locale.month(system, system.date(year, m, 1), MonthWidth::Short);
-                    native_select_option(&m.to_string(), name)
+                    native_select_option(
+                        &m.to_string(),
+                        o.locale
+                            .month(o.system, o.system.date(year(shown), m, 1), MonthWidth::Short),
+                    )
                 })
-                .collect();
-            heading_select(
-                ctx.rtl,
-                locale.month(system, shown, MonthWidth::Short),
-                focus,
-                &system.fields(shown).month.to_string(),
-                &months,
-                move |v| {
-                    if let Ok(m) = v.parse::<u8>() {
-                        grid.set_month(m);
-                    }
-                },
-            )
-            .into_element()
+                .collect::<Vec<NativeSelectEntry>>()
+        } else {
+            let first = o.min.map_or(year(o.today).saturating_sub(100), year);
+            let last = o.max.map_or(year(o.today).saturating_add(10), year);
+            (first..=last)
+                .map(|y| native_select_option(&y.to_string(), &o.locale.year(o.system, o.system.with_year(shown, y))))
+                .collect()
         }
-    })
-    .into_element()
-}
-
-/// The shown year's select: reka-ui's `yearRange`, `minValue` to `maxValue`,
-/// else a hundred years back and ten ahead; a part of the calendar it is in.
-#[must_use]
-pub fn calendar_year_select() -> Element {
-    component((), |_| {
-        let ctx = use_root::<CalendarContext>("calendar select", "calendar");
-        let focus = FocusHandle::new();
-        move || {
-            let Some(ctx) = &ctx else {
-                return Element::Empty;
-            };
-            let grid = ctx.calendar.grid;
-            let o = grid.options();
-            let (system, locale) = (o.system, o.locale);
-            let shown = grid.first_month();
-            let year_of = |d: CalendarDate| system.fields(d).year;
-            let first = o.min.map_or(year_of(o.today).saturating_sub(100), year_of);
-            let last = o.max.map_or(year_of(o.today).saturating_add(10), year_of);
-            let years: Vec<NativeSelectEntry> = (first..=last)
-                .map(|y| native_select_option(&y.to_string(), &locale.year(system, system.with_year(shown, y))))
-                .collect();
-            heading_select(
-                ctx.rtl,
-                &locale.year(system, shown),
-                focus,
-                &year_of(shown).to_string(),
-                &years,
-                move |v| {
-                    if let Ok(y) = v.parse::<i32>() {
-                        grid.set_year(y);
-                    }
-                },
-            )
-            .into_element()
-        }
-    })
-    .into_element()
-}
-
-/// A select whose own text is hidden under `shown` in the header's size: the
-/// Vue calendar's month and year templates. Their `text-xs h-8 pr-6 pl-2
-/// text-transparent` leaves the styled box inset within the focusable field.
-/// The chevron (`right-1`) sits inside the field's end padding.
-/// Right to left, `shown` sits at the right and the chevron at the left (the
-/// Persian demo's `**:data-[slot=native-select-icon]:left-3.5`).
-fn heading_select(
-    rtl: bool,
-    shown: &str,
-    focus: FocusHandle,
-    value: &str,
-    entries: &[NativeSelectEntry],
-    on_change: impl Fn(String) + 'static,
-) -> Div {
+    };
+    let select = native_select(entries)
+        .model(value)
+        .on_change(move |key: String| {
+            if month {
+                if let Ok(m) = key.parse() {
+                    grid.set_month(m);
+                }
+            } else if let Ok(y) = key.parse() {
+                grid.set_year(y);
+            }
+        })
+        .focus(FocusHandle::new())
+        .class(move |field, chevron| {
+            let field = div()
+                .padding_left(8.0)
+                .padding_right(24.0)
+                .child(field.text_color(gui::Color::TRANSPARENT));
+            let chevron = chevron
+                .right(move || if look.get().rtl { Length::Auto } else { gui::px(4.0) })
+                .left(move || if look.get().rtl { gui::px(14.0) } else { Length::Auto });
+            (field, chevron)
+        });
     div()
         .position(Position::Relative)
         .height(32.0)
@@ -622,54 +653,38 @@ fn heading_select(
                 .inset(0.0)
                 .display(Display::Flex)
                 .align_items(Align::Center)
-                .when(rtl, |d| d.justify_content(Justify::End))
+                .justify_content(move || if look.get().rtl { Justify::End } else { Justify::Start })
                 .text_size(14.0)
                 .line_height(20.0)
                 .padding_left(8.0)
                 .pass_through()
-                .child(shown.to_owned()),
+                .child(text_bound(shown)),
         )
-        .child(
-            native_select(entries.iter().cloned())
-                .value(value)
-                .on_change(on_change)
-                .focus(focus)
-                .class(move |field, chevron| {
-                    let field = div()
-                        .padding_left(8.0)
-                        .padding_right(24.0)
-                        .child(field.text_color(gui::Color::TRANSPARENT));
-                    let chevron = if rtl {
-                        chevron.right(Length::Auto).left(14.0)
-                    } else {
-                        chevron.right(4.0)
-                    };
-                    (field, chevron)
-                }),
-        )
+        .child(select)
 }
-
-/// A weekday's name over its column (`text-[0.8rem]`).
-#[must_use]
-pub fn calendar_head_cell(name: &'static str) -> Div {
-    let t = theme();
+pub fn calendar_header() -> Div {
     div()
-        .named("calendar-head-cell")
-        .flex(Flex::grow(1.0))
+        .named("calendar-header")
         .display(Display::Flex)
         .justify_content(Justify::Center)
-        .radius(8.0)
-        .font_weight(400)
-        .text_size(12.8)
-        .line_height(19.2)
-        .text_color(t.muted_foreground)
-        .child(name)
+        .position(Position::Relative)
+        .align_items(Align::Center)
+        .width(pct(100.0))
+        .padding_top(4.0)
+        .padding_x(32.0)
 }
-
-/// A day's cell; a selected day's cell takes the accent behind its trigger.
-#[must_use]
-pub fn calendar_cell(selected: bool) -> Div {
-    let t = theme();
+pub fn calendar_heading<M>(heading: impl IntoValue<String, M>) -> impl IntoElement {
+    let heading = Prop(heading.into_value());
+    text_bound(move || heading.get())
+        .named("calendar-heading")
+        .text_size(14.0)
+        .line_height(20.0)
+        .font_weight(500)
+}
+pub fn calendar_cell<M>(selected: impl IntoValue<bool, M>) -> Div {
+    let active = Prop(selected.into_value());
+    let radius = active.clone();
+    let t = use_theme();
     div()
         .named("calendar-cell")
         .position(Position::Relative)
@@ -679,5 +694,6 @@ pub fn calendar_cell(selected: bool) -> Div {
         .text_size(14.0)
         .line_height(20.0)
         .flex(Flex::grow(1.0))
-        .when(selected, |d| d.radius(8.0).background(t.accent))
+        .radius(move || if radius.get() { 8.0 } else { 0.0 })
+        .background(move || active.get().then(|| t.color(ColorRole::Accent)))
 }

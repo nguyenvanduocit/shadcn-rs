@@ -1,8 +1,8 @@
 use gui::prelude::*;
 use gui::{Icon, KeyEvent, Modifiers, NamedKey, ScenarioError, Signal, div, icon};
 use shadcn::{
-    ButtonSize, ButtonVariant, CommandItem, CommandSection, Part, TagsInputProps, button, command, command_list,
-    popover, tags_input, tags_input_input, tags_input_item, tags_input_item_delete, tags_input_item_text, theme,
+    ButtonSize, ButtonVariant, CommandItem, CommandSection, TagsInputRoot, button, command, command_list, popover,
+    tags_input, tags_input_input, theme,
 };
 
 use crate::{Render, Shot, demo, page, section};
@@ -10,20 +10,11 @@ use crate::{Render, Shot, demo, page, section};
 /// TagsInputWithListbox's frameworks: the listbox's options are their labels.
 const FRAMEWORKS: [&str; 5] = ["Next.js", "SvelteKit", "Nuxt", "Remix", "Astro"];
 
-fn tags(model: Signal<Vec<String>>, placeholder: &str, invalid: bool) -> Part<TagsInputProps> {
-    tags_input()
+fn tags(model: Signal<Vec<String>>, placeholder: &str, invalid: bool) -> TagsInputRoot {
+    tags_input(tags_input_input().placeholder(placeholder))
         .model(model)
         .invalid(invalid)
         .width(300.0)
-        .children(model.get().iter().map(|tag| tag_item(tag)))
-        .child(tags_input_input().placeholder(placeholder))
-}
-
-fn tag_item(tag: &str) -> Part<String> {
-    tags_input_item(tag)
-        .key(gui::key_of(tag))
-        .child(tags_input_item_text(tag.to_owned()))
-        .child(tags_input_item_delete(tag))
 }
 
 pub fn render() -> Render {
@@ -84,7 +75,6 @@ pub fn render() -> Render {
                 }
                 opens
             });
-        let filter = filter.into_element();
         let trigger = button(ButtonVariant::Ghost, ButtonSize::IconSm)
             .align_self(Align::Start)
             .margin_left(Length::Auto)
@@ -93,18 +83,12 @@ pub fn render() -> Render {
             .open(open)
             .width(300.0)
             .wrap_trigger(move |trigger| {
-                tags_input()
+                tags_input(filter.clone())
                     .model(frameworks)
                     .text(search)
                     .add_on_enter(false)
                     .width(pct(100.0))
-                    .child(gui::component::each(
-                        move || frameworks.get(),
-                        |tag| tag.clone(),
-                        |row| tag_item(&row.key()),
-                    ))
-                    .child(filter.clone())
-                    .child(trigger)
+                    .suffix(trigger)
             });
         let with_listbox = command().search(search).child(picker);
         page(

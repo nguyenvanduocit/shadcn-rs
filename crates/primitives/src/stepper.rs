@@ -46,7 +46,7 @@
 
 use gui::access::NodeRef;
 use gui::element::{AriaCurrent, Live, Node};
-use gui::{Axis, Div, FocusHandle, Key, KeyEvent, NamedKey, Role, Signal, UseModel};
+use gui::{Axis, Div, FocusHandle, Key, KeyEvent, NamedKey, Role, Signal};
 
 use crate::availability::Availability;
 use crate::collection::{Collection, Item};
@@ -142,9 +142,12 @@ impl StepLabels {
     }
 }
 
+use crate::listbox::{Bound, Held};
+use gui::value::{IntoValue, Value};
+
 /// A stepper: made once in its root's setup, `Copy`.
-pub struct Stepper<P: 'static> {
-    step: UseModel<P, usize>,
+pub struct Stepper {
+    step: Bound<usize>,
     linear: Signal<bool>,
     orientation: Signal<Axis>,
     /// The triggers shown, by step and their own availability, in tree
@@ -162,32 +165,41 @@ pub struct Stepper<P: 'static> {
     labels: gui::Keyed<usize, StepLabels>,
 }
 
-impl<P: 'static> Clone for Stepper<P> {
+impl Clone for Stepper {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for Stepper<P> {}
+impl Copy for Stepper {}
 
-impl<P: 'static> std::fmt::Debug for Stepper<P> {
+impl std::fmt::Debug for Stepper {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Stepper").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static> Stepper<P> {
+impl Stepper {
     /// A stepper writing `step` (its `v-model`), its arrows read in
     /// `direction`; called in setup. Linear and across until told otherwise.
     #[must_use]
     #[track_caller]
-    pub fn new(step: UseModel<P, usize>, direction: impl Into<ReadDirection>) -> Self {
+    pub fn new(step: impl Held<usize>, direction: impl Into<ReadDirection>) -> Self {
+        let triggers = Collection::<(usize, Availability)>::new();
+        let laid = Signal::labeled("stepper triggers laid out", Vec::new());
+        triggers.on_laid_out(move |items| {
+            if laid.is_alive()
+                && !laid.with_untracked(|steps| steps.iter().copied().eq(items.iter().map(|i| i.value.0)))
+            {
+                laid.set(items.iter().map(|i| i.value.0).collect());
+            }
+        });
         Self {
-            step,
+            step: Bound::new(step),
             linear: Signal::labeled("stepper linear", true),
             orientation: Signal::labeled("stepper orientation", Axis::Horizontal),
-            triggers: Signal::new(Collection::new()),
-            laid: Signal::labeled("stepper triggers laid out", Vec::new()),
+            triggers: Signal::new(triggers),
+            laid,
             direction: direction.into(),
             names: Signal::labeled("stepper names", StepperNames::default()),
             labels: gui::Keyed::new(),
@@ -328,36 +340,23 @@ impl<P: 'static> Stepper<P> {
     /// `d` as the root: a `group` named by [`StepperNames::root`].
     #[must_use]
     pub fn root(self, d: Div) -> Div {
-        let name = self.names.get().root;
-        d.role(Role::Group).aria_label(name)
+        d.role(Role::Group).aria_label(move || self.names.get().root.to_owned())
     }
 
     /// `d` as the status line (a look hides it from sight): it reads
     /// [`Self::announcement`].
     #[must_use]
     pub fn status(self, d: Div) -> Div {
-        // Read the triggers once they are laid out; the write renders the
-        // line again in the same frame, only when the triggers changed.
-        gui::after_layout(move || {
-            let steps = self
-                .triggers()
-                .with(|t| t.iter().map(|i| i.value.0).collect::<Vec<_>>());
-            self.laid.set(steps);
-        });
         d.role(Role::Status)
             .aria_live(Live::Polite)
-            .aria_label(self.announcement())
+            .aria_label(move || self.announcement())
     }
 
     /// `d` as the item of `step`: the current one says so (`aria-current`,
     /// `StepperItem.vue:103`).
     #[must_use]
     pub fn item(self, d: Div, step: usize) -> Div {
-        if self.step.get() == step {
-            d.aria_current(AriaCurrent::True)
-        } else {
-            d
-        }
+        d.aria_current(move || (self.current() == step).then_some(AriaCurrent::True))
     }
 
     /// What a key on the trigger of `step`, focused through `focus`, does.
@@ -400,51 +399,59 @@ impl<P: 'static> Stepper<P> {
     /// of reach, its step chosen on a press and by Enter or Space, the
     /// arrows of the stepper's axis. It sets the node's key handler.
     #[must_use]
-    pub fn trigger(self, d: Div, step: usize, focus: FocusHandle, availability: Availability) -> Div {
+    pub fn trigger<M>(
+        self,
+        d: Div,
+        step: usize,
+        focus: FocusHandle,
+        availability: impl IntoValue<Availability, M>,
+    ) -> Div {
         let labels = self.labels(step);
         self.trigger_part(
             d.labelled_by(labels.title).labelled_by(labels.description),
             step,
             focus,
-            availability,
+            availability.into_value(),
         )
     }
 
     /// [`Self::trigger`] named `label` by the caller (an `aria-label`): its
     /// step's description describes it, as the title no longer names it.
     #[must_use]
-    pub fn trigger_labelled(
+    pub fn trigger_labelled<M, L>(
         self,
         d: Div,
         step: usize,
         focus: FocusHandle,
-        availability: Availability,
-        label: impl Into<String>,
+        availability: impl IntoValue<Availability, M>,
+        label: impl IntoValue<Option<String>, L>,
     ) -> Div {
         let labels = self.labels(step);
         self.trigger_part(
-            d.aria_label(label.into()).described_by(labels.description),
+            d.aria_label(label).described_by(labels.description),
             step,
             focus,
-            availability,
+            availability.into_value(),
         )
     }
 
-    fn trigger_part(self, d: Div, step: usize, focus: FocusHandle, availability: Availability) -> Div {
-        let shown = if self.reachable(step, availability) {
-            availability
-        } else {
-            Availability::Disabled
-        };
-        // The current step's trigger says so, completed or not (`StepperTrigger.vue:129`).
-        let d = d.role(Role::Button);
-        let d = if self.step.get() == step {
-            d.aria_current(AriaCurrent::Step)
-        } else {
-            d
-        };
+    fn trigger_part(self, d: Div, step: usize, focus: FocusHandle, availability: Value<Availability>) -> Div {
+        let d = d
+            .role(Role::Button)
+            .aria_current(move || (self.current() == step).then_some(AriaCurrent::Step));
         self.triggers()
-            .item(d, Item::new((step, availability), focus).availability(shown))
+            .item_bound(d, focus, move || {
+                let own = match &availability {
+                    Value::Fixed(v) => *v,
+                    Value::Bound(f) => f(),
+                };
+                let shown = if self.reachable(step, own) {
+                    own
+                } else {
+                    Availability::Disabled
+                };
+                Item::new((step, own), focus).availability(shown)
+            })
             // A Control press moves nothing and takes no focus, so it cannot
             // activate by accident (`StepperTrigger.vue:61-81`).
             .focus_on_press(|m| !m.control)

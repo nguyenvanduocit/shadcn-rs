@@ -6,14 +6,15 @@
 //! (a button with `aria-pressed`, flipped by a click, Space or Enter, never
 //! while disabled) is `primitives::toggle`'s; this module draws it.
 
-use gui::Color;
 use gui::Properties;
 use gui::prelude::*;
-use gui::{Bind, Div, Element, Model, Slot, component, div, use_model};
+use gui::{Bind, Div, Element, Model, Slot, div};
 use primitives::{Availability, toggle as part};
 
 use crate::focus::StateLook;
-use crate::theme::theme;
+use crate::form::Prop;
+use crate::theme::use_theme;
+use gui::value::IntoValue;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ToggleVariant {
@@ -34,23 +35,25 @@ pub enum ToggleSize {
 /// A click, or Space while focused, flips it. Add its icon or label with
 /// `.child`.
 #[must_use]
-pub fn toggle(variant: ToggleVariant, size: ToggleSize) -> Toggle {
+pub fn toggle<V, S>(variant: impl IntoValue<ToggleVariant, V>, size: impl IntoValue<ToggleSize, S>) -> Toggle {
     Toggle {
-        variant,
-        size,
+        variant: Prop(variant.into_value()),
+        size: Prop(size.into_value()),
         pressed: Bind::default(),
-        disabled: false,
+        shown: None,
+        disabled: Prop::fixed(false),
         children: Slot(Vec::new()),
     }
 }
 
 /// A [`toggle`] being built.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub struct Toggle {
-    variant: ToggleVariant,
-    size: ToggleSize,
+    variant: Prop<ToggleVariant>,
+    size: Prop<ToggleSize>,
     pressed: Bind<bool>,
-    disabled: bool,
+    shown: Option<Prop<bool>>,
+    disabled: Prop<bool>,
     children: Slot<Vec<Element>>,
 }
 
@@ -58,6 +61,7 @@ impl Toggle {
     /// Bound both ways to `model` (`v-model`).
     #[must_use]
     pub fn model(mut self, model: impl Into<Model<bool>>) -> Self {
+        self.shown = None;
         self.pressed = self.pressed.with_model(model);
         self
     }
@@ -65,14 +69,15 @@ impl Toggle {
     /// Showing `pressed`, which the caller keeps (`:model-value`): a click
     /// only calls [`Toggle::on_change`].
     #[must_use]
-    pub fn pressed(mut self, pressed: bool) -> Self {
-        self.pressed = self.pressed.with_value(pressed);
+    pub fn pressed<M>(mut self, pressed: impl IntoValue<bool, M>) -> Self {
+        self.shown = Some(Prop(pressed.into_value()));
         self
     }
 
     /// Kept by the toggle, starting at `pressed` (`default-value`).
     #[must_use]
     pub fn default_pressed(mut self, pressed: bool) -> Self {
+        self.shown = None;
         self.pressed = self.pressed.with_default(pressed);
         self
     }
@@ -85,8 +90,8 @@ impl Toggle {
     }
 
     #[must_use]
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+    pub fn disabled<M>(mut self, disabled: impl IntoValue<bool, M>) -> Self {
+        self.disabled = Prop(disabled.into_value());
         self
     }
 
@@ -95,33 +100,21 @@ impl Toggle {
         self.children.0.push(child.into_element());
         self
     }
-
-    fn render(&self, on: bool, set: impl Fn(bool) + 'static) -> Element {
-        part::root(
-            toggle_variants(self.variant, self.size, on),
-            on,
-            Availability::from_disabled(self.disabled),
-            set,
-        )
-        .children(self.children.0.iter().cloned())
-        .into_element()
-    }
 }
 
 impl IntoElement for Toggle {
     fn into_element(self) -> Element {
-        // A value the caller keeps: nothing to hold, so no instance.
-        if let Some(&on) = self.pressed.as_value() {
-            let bind = self.pressed.clone();
-            return self.render(on, move |v| bind.emit(v));
-        }
-        component(self, |cx| {
-            let props = cx.props();
-            let pressed = use_model(props, |p: &Toggle| &p.pressed);
-            move || {
-                let on = pressed.get();
-                props.with(|p| p.render(on, move |v| pressed.set(v)))
-            }
+        gui::component::once::component(move || {
+            let (on, change) = crate::form::control_model(self.pressed, self.shown, |v| v.unwrap_or_default());
+            part::root_live(
+                toggle_variants(self.variant, self.size, move || on.get()),
+                move || on.get(),
+                move || Availability::from_disabled(self.disabled.get()),
+                move |v| {
+                    change.call(v);
+                },
+            )
+            .children(self.children.0)
         })
         .named("toggle")
         .into_element()
@@ -132,8 +125,22 @@ impl IntoElement for Toggle {
 /// behaviour (`primitives::toggle::root` adds it); a toggle group's items
 /// share it.
 #[must_use]
-pub fn toggle_variants(variant: ToggleVariant, size: ToggleSize, on: bool) -> Div {
-    let t = theme();
+pub fn toggle_variants<V, S, O>(
+    variant: impl IntoValue<ToggleVariant, V>,
+    size: impl IntoValue<ToggleSize, S>,
+    on: impl IntoValue<bool, O>,
+) -> Div {
+    let variant = Prop(variant.into_value());
+    let outline = gui::Computed::new(move || variant.get() == ToggleVariant::Outline);
+    let size = Prop(size.into_value());
+    let side = gui::Computed::new(move || match size.get() {
+        ToggleSize::Sm => 32.0,
+        ToggleSize::Default => 36.0,
+        ToggleSize::Lg => 40.0,
+    });
+    let on = Prop(on.into_value());
+    let on = gui::Computed::new(move || on.get());
+    let t = use_theme();
     let i = Interaction::new();
     let d = div()
         .named("toggle")
@@ -143,39 +150,59 @@ pub fn toggle_variants(variant: ToggleVariant, size: ToggleSize, on: bool) -> Di
         .inline(true)
         .align_items(Align::Center)
         .justify_content(Justify::Center)
-        .gap(8.0)
+        // vega `cn-toggle`: `gap-1 rounded-md` (style-vega.css:1254).
+        .gap(4.0)
         .radius(8.0)
         .text_size(14.0)
         .line_height(20.0)
         .font_weight(500)
         .nowrap(true)
-        .border_color(t.border)
-        .dim_disabled(i, 0.5);
-    let d = match variant {
-        ToggleVariant::Default => d,
-        ToggleVariant::Outline => d.border(1.0).border_color(t.input).shadow(Shadow {
-            x: 0.0,
-            y: 1.0,
-            blur: 2.0,
-            spread: 0.0,
-            color: Color::BLACK.opacity(0.05),
-        }),
-    };
-    // `data-[state=on]:` outranks `hover:`, so a pressed toggle keeps its look under the pointer.
-    let d = if on {
-        d.background(t.accent).text_color(t.accent_foreground)
-    } else {
-        let (bg, fg) = match variant {
-            ToggleVariant::Default => (t.muted, t.muted_foreground),
-            ToggleVariant::Outline => (t.accent, t.accent_foreground),
-        };
-        d.background(move || i.hovered().then_some(bg))
-            .text_color(move || i.hovered().then_some(fg))
-    };
-    let d = d.focus_ring_on(i, &t);
-    match size {
-        ToggleSize::Default => d.height(36.0).padding_x(8.0).min_width(36.0),
-        ToggleSize::Sm => d.height(32.0).padding_x(6.0).min_width(32.0),
-        ToggleSize::Lg => d.height(40.0).padding_x(10.0).min_width(40.0),
-    }
+        .dim_disabled(i, 0.5)
+        .border(move || if outline.get() { 1.0 } else { 0.0 })
+        .border_color(move || {
+            let t = t.colors();
+            if i.focus_visible() {
+                t.ring
+            } else if outline.get() {
+                t.input
+            } else {
+                t.border
+            }
+        })
+        .shadow(move || {
+            if outline.get() {
+                t.shadow(crate::theme::ShadowStep::Xs)
+            } else {
+                Default::default()
+            }
+        })
+        .ring(move || i.focus_visible().then(|| Ring::new(3.0, t.colors().ring.opacity(0.5))))
+        .background(move || {
+            let t = t.colors();
+            if on.get() {
+                Some(t.accent)
+            } else if i.hovered() {
+                Some(if outline.get() { t.accent } else { t.muted })
+            } else {
+                None
+            }
+        })
+        .text_color(move || {
+            let t = t.colors();
+            if on.get() {
+                Some(t.accent_foreground)
+            } else if i.hovered() {
+                Some(if outline.get() {
+                    t.accent_foreground
+                } else {
+                    t.muted_foreground
+                })
+            } else {
+                None
+            }
+        });
+    // Vega cn-toggle-size-* uses px-2.5 at every size.
+    d.height(move || side.get())
+        .min_width(move || side.get())
+        .padding_x(10.0)
 }

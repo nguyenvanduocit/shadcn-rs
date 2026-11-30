@@ -1,0 +1,15 @@
+error[E0271]: type mismatch resolving `<[ScopedPart<'_, CarouselTrackParent>; 1] as IntoIterator>::Item == ScopedPart<'_, CarouselParent>`
+ --> tests/ui/data/carousel_slide_in_region.rs:4:24
+  |
+4 |     root.region(|d| d, [track.item(|slide| slide)])
+  |          ------        ^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `ScopedPart<'_, CarouselParent>`, found `ScopedPart<'_, CarouselTrackParent>`
+  |          |
+  |          required by a bound introduced by this call
+  |
+  = note: expected struct `ScopedPart<'_, CarouselParent>`
+             found struct `ScopedPart<'_, CarouselTrackParent>`
+note: required by a bound in `CarouselCx::<'s>::region`
+ --> src/carousel.rs
+  |
+  |     pub fn region(&self, style: impl FnOnce(Div) -> Div, parts: impl IntoIterator<Item = CarouselPart<'s>>) -> Div {
+  |                                                                                   ^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `CarouselCx::<'s>::region`

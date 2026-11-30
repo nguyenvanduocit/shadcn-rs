@@ -19,9 +19,10 @@ use std::rc::Rc;
 
 use accesskit::{Node, NodeId, TreeUpdate};
 use gui::app::Scenario;
+use gui::component::once;
 use gui::events::{Key, KeyEvent, Modifiers, NamedKey};
 use gui::prelude::*;
-use gui::{Bind, Derive, Direction, Element, Signal, component, div, text, use_model};
+use gui::{Bind, Derive, Direction, Element, Signal, div, text};
 use primitives::Availability;
 use primitives::calendar::{Calendar, CalendarGrid, CalendarOptions, CellKey};
 use primitives::date::{CalendarDate, CalendarLocale, CalendarSystem};
@@ -80,11 +81,11 @@ fn options(today: CalendarDate) -> CalendarOptions {
     }
 }
 
-type Single = Calendar<Bind<Option<CalendarDate>>, Option<CalendarDate>>;
+type Single = Calendar<Option<CalendarDate>>;
 
 /// A calendar keeping its own value, starting at `value`, on `options`.
 fn single(value: Option<CalendarDate>, o: CalendarOptions, direction: ReadDirection) -> Single {
-    let model = use_model(Signal::new(Bind::default().with_default(value)), |b| b);
+    let model = gui::component::once::use_model(Bind::default().with_default(value));
     Calendar::new(model, move || o.clone(), None, direction)
 }
 
@@ -244,10 +245,7 @@ fn enter_and_space_pick_and_pick_again_clears_unless_kept() {
 
 #[test]
 fn many_days_go_in_the_order_picked_and_none_left_is_empty() {
-    let model = use_model(
-        Signal::new(Bind::default().with_default(Vec::<CalendarDate>::new())),
-        |b| b,
-    );
+    let model = gui::component::once::use_model(Bind::default().with_default(Vec::<CalendarDate>::new()));
     let o = options(day(2024, 1, 10));
     let c = Calendar::new(model, move || o.clone(), None, ltr());
     for d in [5, 2, 9] {
@@ -301,8 +299,21 @@ fn readonly_and_disabled_calendars() {
 #[test]
 fn a_caller_value_is_shown_as_it_is() {
     // A plain value the caller does not write back: a pick changes nothing shown.
-    let props = Signal::new(Bind::value(Some(day(2024, 1, 3))));
-    let model = use_model(props, |b| b);
+    struct Caller(Signal<Option<CalendarDate>>);
+    impl primitives::listbox::Held<Option<CalendarDate>> for Caller {
+        fn fork_policy(&self) -> primitives::listbox::HeldFork {
+            primitives::listbox::HeldFork::Signals
+        }
+        fn get(&self) -> Option<CalendarDate> {
+            self.0.get()
+        }
+        fn get_untracked(&self) -> Option<CalendarDate> {
+            self.0.get_untracked()
+        }
+        fn set(&self, _: Option<CalendarDate>) {}
+    }
+    let props = Signal::new(Some(day(2024, 1, 3)));
+    let model = Caller(props);
     let o = CalendarOptions {
         min: Some(day(2024, 1, 5)),
         ..options(day(2024, 1, 10))
@@ -312,7 +323,7 @@ fn a_caller_value_is_shown_as_it_is() {
     c.pick(day(2024, 1, 8));
     assert_eq!(gui::untracked(|| c.value()), Some(day(2024, 1, 3)));
     // The caller writing a day in another month brings it into view.
-    props.set(Bind::value(Some(day(2024, 4, 2))));
+    props.set(Some(day(2024, 4, 2)));
     assert_eq!(anchor(c.grid), day(2024, 4, 2));
     assert_eq!(gui::untracked(|| c.grid.first_month()), day(2024, 4, 1));
 }
@@ -336,7 +347,7 @@ fn the_tab_stop_is_the_anchor_or_the_first_usable_day_from_min() {
 
 #[test]
 fn a_range_is_built_by_presses_as_reka_tests_it() {
-    let model = use_model(Signal::new(Bind::default().with_default(DateRange::EMPTY)), |b| b);
+    let model = gui::component::once::use_model(Bind::default().with_default(DateRange::EMPTY));
     let o = options(day(2024, 1, 10));
     let r = RangeCalendar::new(model, move || o.clone(), RangeOptions::default, None, ltr());
     let press = |d: u8| {
@@ -368,9 +379,8 @@ fn a_range_is_built_by_presses_as_reka_tests_it() {
 #[test]
 fn a_range_over_a_blocked_day_takes_a_second_press_and_escape_puts_back_the_last() {
     let blocked = day(2024, 1, 6);
-    let model = use_model(
-        Signal::new(Bind::default().with_default(DateRange::between(day(2024, 1, 1), day(2024, 1, 2)))),
-        |b| b,
+    let model = gui::component::once::use_model(
+        Bind::default().with_default(DateRange::between(day(2024, 1, 1), day(2024, 1, 2))),
     );
     let o = CalendarOptions {
         is_blocked: Some(Derive::new(move |d| d == blocked)),
@@ -408,7 +418,7 @@ fn a_range_over_a_blocked_day_takes_a_second_press_and_escape_puts_back_the_last
 fn a_range_preview_is_drawn_again_when_a_day_inside_it_is_closed_since() {
     let blocked = Signal::new(None::<u8>);
     let unavailable = Signal::new(None::<u8>);
-    let model = use_model(Signal::new(Bind::default().with_default(DateRange::EMPTY)), |b| b);
+    let model = gui::component::once::use_model(Bind::default().with_default(DateRange::EMPTY));
     let o = CalendarOptions {
         is_blocked: Some(Derive::new(move |d: CalendarDate| blocked.get() == Some(d.day()))),
         is_unavailable: Some(Derive::new(move |d: CalendarDate| unavailable.get() == Some(d.day()))),
@@ -430,7 +440,7 @@ fn a_range_preview_is_drawn_again_when_a_day_inside_it_is_closed_since() {
 
 #[test]
 fn maximum_days_and_a_fixed_start() {
-    let model = use_model(Signal::new(Bind::default().with_default(DateRange::EMPTY)), |b| b);
+    let model = gui::component::once::use_model(Bind::default().with_default(DateRange::EMPTY));
     let o = options(day(2024, 1, 10));
     let rule = RangeOptions {
         maximum_days: Some(3),
@@ -451,9 +461,8 @@ fn maximum_days_and_a_fixed_start() {
         "the window of three days toward the pointed one"
     );
 
-    let model = use_model(
-        Signal::new(Bind::default().with_default(DateRange::between(day(2024, 1, 10), day(2024, 1, 12)))),
-        |b| b,
+    let model = gui::component::once::use_model(
+        Bind::default().with_default(DateRange::between(day(2024, 1, 10), day(2024, 1, 12))),
     );
     let o = options(day(2024, 1, 10));
     let fixed = RangeOptions {
@@ -474,10 +483,10 @@ fn maximum_days_and_a_fixed_start() {
     );
 }
 
-type Field = DateField<Bind<DateEntry>>;
+type Field = DateField;
 
 fn field(entry: DateEntry, o: DateFieldOptions) -> Field {
-    let model = use_model(Signal::new(Bind::default().with_default(entry)), |b| b);
+    let model = once::use_model(Bind::default_value(entry));
     DateField::new(model, move || o.clone(), ltr())
 }
 
@@ -626,44 +635,78 @@ fn persian_digits_type_as_latin_ones() {
     assert_eq!(gui::untracked(|| f.value()).month, Some(4));
 }
 
+fn field_parts(
+    pieces: impl Fn() -> Vec<Piece> + 'static,
+    segment: impl Fn(Segment) -> gui::Div + 'static,
+    literal: impl Fn(&'static str) -> gui::Div + 'static,
+) -> impl IntoElement {
+    gui::component::each(
+        move || pieces().into_iter().enumerate().collect(),
+        |(i, piece)| match piece {
+            Piece::Segment(s) => (Some(*s), 0, ""),
+            Piece::Literal(t) => (None, *i, *t),
+        },
+        move |row| match row.key() {
+            (Some(s), _, _) => segment(s),
+            (_, _, t) => literal(t),
+        },
+    )
+}
+
 /// The pieces of a field, as a test look lays them out.
-fn field_look<P: Clone + PartialEq + 'static>(f: DateField<P>) -> gui::Div {
-    let mut row = f.root(div().display(Display::Flex));
-    for piece in f.pieces() {
-        row = match piece {
-            Piece::Segment(s) => row.child(f.segment(s, div().width(30.0).height(20.0).child(f.text(s)))),
-            Piece::Literal(t) => row.child(f.literal(div().child(text(t)))),
-        };
-    }
-    row
+fn field_look(f: DateField) -> gui::Div {
+    f.root(div().display(Display::Flex)).child(field_parts(
+        move || f.pieces(),
+        move |s| {
+            f.segment(
+                s,
+                div().width(30.0).height(20.0).child(gui::text_bound(move || f.text(s))),
+            )
+        },
+        move |t| f.literal(div().child(text(t))),
+    ))
 }
 
 fn calendar_look(c: Single) -> Element {
     let g = c.grid;
-    let mut root = div().display(Display::Flex);
-    for month in g.months() {
-        let mut grid = g.grid(div().display(Display::Flex).flex_direction(FlexDirection::Column));
-        grid = grid.child(
-            g.head(
+    let months = gui::component::each(
+        move || g.months(),
+        |m| *m,
+        move |month| {
+            let month = month.key();
+            let head = g.head(div().display(Display::Flex).children((0..7).map(|n| {
                 div()
-                    .display(Display::Flex)
-                    .children(g.weekdays().map(|w| div().width(30.0).child(w))),
-            ),
-        );
-        for week in g.weeks(month) {
-            let mut row = g.row(div().display(Display::Flex));
-            for d in week {
-                let cell = g.day(d, month);
-                row = row.child(
-                    c.cell(cell, div())
-                        .child(c.trigger(cell, div().width(30.0).height(30.0).focusable().child(g.number(d)))),
-                );
-            }
-            grid = grid.child(row);
-        }
-        root = root.child(grid);
-    }
-    g.root(root).into_element()
+                    .width(30.0)
+                    .child(gui::text_bound(move || g.weekdays()[n].to_owned()))
+            })));
+            let weeks = gui::component::each(
+                move || g.weeks(month),
+                |w| *w,
+                move |week| {
+                    g.row(div().display(Display::Flex))
+                        .children(week.key().into_iter().map(|d| {
+                            gui::component::once::component(move || {
+                                let cell = gui::untracked(|| g.day(d, month));
+                                c.cell(cell, div()).child(
+                                    c.trigger(
+                                        cell,
+                                        div()
+                                            .width(30.0)
+                                            .height(30.0)
+                                            .focusable()
+                                            .child(gui::text_bound(move || g.number(d))),
+                                    ),
+                                )
+                            })
+                        }))
+                },
+            );
+            g.grid(div().display(Display::Flex).flex_direction(FlexDirection::Column))
+                .child(head)
+                .child(weeks)
+        },
+    );
+    g.root(div().display(Display::Flex).child(months)).into_element()
 }
 
 fn dump(update: &TreeUpdate) -> String {
@@ -743,8 +786,8 @@ fn a_calendar_in_a_window_one_tab_stop_and_what_a_screen_reader_is_told() {
     let blocked = day(2024, 2, 14);
     let mut s = scenario(move || {
         let probe = Rc::clone(&probe);
-        component(Bind::default().with_default(Some(day(2024, 2, 9))), move |cx| {
-            let value = use_model(cx.props(), |b: &Bind<Option<CalendarDate>>| b);
+        gui::component::once::component(move || {
+            let value = gui::component::once::use_model(Bind::default_value(Some(day(2024, 2, 9))));
             let c = Calendar::new(
                 value,
                 move || CalendarOptions {
@@ -756,7 +799,7 @@ fn a_calendar_in_a_window_one_tab_stop_and_what_a_screen_reader_is_told() {
                 ltr(),
             );
             probe.set(Some(c));
-            move || {
+            {
                 div()
                     .child(calendar_look(c))
                     .child(
@@ -824,8 +867,8 @@ fn a_calendar_in_a_window_one_tab_stop_and_what_a_screen_reader_is_told() {
 fn a_calendars_is_date_disabled_that_reads_a_signal_renders_the_day_again() {
     let closed = Signal::new(14_u8);
     let mut s = scenario(move || {
-        component(Bind::default().with_default(Some(day(2024, 2, 9))), move |cx| {
-            let value = use_model(cx.props(), |b: &Bind<Option<CalendarDate>>| b);
+        gui::component::once::component(move || {
+            let value = gui::component::once::use_model(Bind::default_value(Some(day(2024, 2, 9))));
             let c = Calendar::new(
                 value,
                 move || CalendarOptions {
@@ -835,7 +878,7 @@ fn a_calendars_is_date_disabled_that_reads_a_signal_renders_the_day_again() {
                 None,
                 ltr(),
             );
-            move || calendar_look(c)
+            calendar_look(c)
         })
         .into_element()
     });
@@ -864,15 +907,15 @@ fn a_date_field_in_a_window_and_what_a_screen_reader_is_told() {
     let probe = Rc::clone(&made);
     let mut s = scenario(move || {
         let probe = Rc::clone(&probe);
-        component(
-            Bind::default().with_default(DateEntry::empty(CalendarSystem::Gregorian, Precision::Minute)),
-            move |cx| {
-                let value = use_model(cx.props(), |b: &Bind<DateEntry>| b);
-                let f = DateField::new(value, en, ltr());
-                probe.set(Some(f));
-                move || field_look(f).into_element()
-            },
-        )
+        once::component(move || {
+            let value = once::use_model(Bind::default_value(DateEntry::empty(
+                CalendarSystem::Gregorian,
+                Precision::Minute,
+            )));
+            let f = DateField::new(value, en, ltr());
+            probe.set(Some(f));
+            field_look(f)
+        })
         .into_element()
     });
     let f = made.get().expect("the field");
@@ -896,15 +939,9 @@ fn a_date_field_in_a_window_and_what_a_screen_reader_is_told() {
     insta::assert_snapshot!("date_field_a11y", dump(&tree));
 }
 
-#[derive(Clone, PartialEq)]
-struct PickerProps {
-    value: Bind<DateEntry>,
-    open: Bind<bool>,
-}
-
 #[test]
 fn a_picker_joins_the_field_and_the_calendar_over_one_value() {
-    let made = Rc::new(Cell::new(None::<DatePicker<PickerProps>>));
+    let made = Rc::new(Cell::new(None::<DatePicker>));
     let probe = Rc::clone(&made);
     let close = Rc::new(Cell::new(true));
     let closes = Rc::clone(&close);
@@ -912,32 +949,24 @@ fn a_picker_joins_the_field_and_the_calendar_over_one_value() {
     let mut s = scenario(move || {
         let probe = Rc::clone(&probe);
         let closes = Rc::clone(&closes);
-        component(
-            PickerProps {
-                value: Bind::default().with_default(
-                    DateEntry::of(CalendarSystem::Gregorian, Precision::Minute, day(2024, 1, 5)).with_time(
-                        Some(9),
-                        Some(30),
-                        None,
-                    ),
-                ),
-                open: Bind::model(open),
-            },
-            move |cx| {
-                let value = use_model(cx.props(), |p: &PickerProps| &p.value);
-                let field = DateField::new(value, en, ltr());
-                let opened = use_model(cx.props(), |p: &PickerProps| &p.open);
-                let picker = DatePicker::new(field, value, opened, move || closes.get(), ltr());
-                probe.set(Some(picker));
-                move || {
-                    let mut row = field_look(field).child(picker.trigger(div().width(20.0).height(20.0)));
-                    if picker.is_open() {
-                        row = row.child(picker.content(div().width(100.0).height(100.0)));
-                    }
-                    row.into_element()
-                }
-            },
-        )
+        once::component(move || {
+            let initial = DateEntry::of(CalendarSystem::Gregorian, Precision::Minute, day(2024, 1, 5)).with_time(
+                Some(9),
+                Some(30),
+                None,
+            );
+            let value = once::use_model(Bind::default_value(initial));
+            let field = DateField::new(value, en, ltr());
+            let opened = once::use_model(Bind::model(open));
+            let picker = DatePicker::new(field, value, opened, move || closes.get(), ltr());
+            probe.set(Some(picker));
+            field_look(field)
+                .child(picker.trigger(div().width(20.0).height(20.0)))
+                .child(gui::component::show(
+                    move || picker.is_open(),
+                    move || picker.content(div().width(100.0).height(100.0)),
+                ))
+        })
         .into_element()
     });
     let p = made.get().expect("the picker");
@@ -981,7 +1010,7 @@ fn a_picker_joins_the_field_and_the_calendar_over_one_value() {
     assert!(s.read(|| p.trigger_handle().is_focused()));
 }
 
-type Range = RangeCalendar<Bind<DateRange>>;
+type Range = RangeCalendar;
 
 #[test]
 fn a_range_calendar_and_what_a_screen_reader_is_told() {
@@ -989,31 +1018,31 @@ fn a_range_calendar_and_what_a_screen_reader_is_told() {
     let probe = Rc::clone(&made);
     let mut s = scenario(move || {
         let probe = Rc::clone(&probe);
-        component(
-            Bind::default().with_default(DateRange::between(day(2024, 2, 5), day(2024, 2, 7))),
-            move |cx| {
-                let value = use_model(cx.props(), |b: &Bind<DateRange>| b);
-                let r = RangeCalendar::new(value, || options(day(2024, 2, 1)), RangeOptions::default, None, ltr());
-                probe.set(Some(r));
-                move || {
-                    let g = r.grid;
-                    let month = g.months()[0];
-                    let mut grid = r.grid(div().display(Display::Flex).flex_direction(FlexDirection::Column));
-                    for week in g.weeks(month).into_iter().skip(1).take(1) {
-                        let mut row = g.row(div().display(Display::Flex));
-                        for d in week {
-                            let cell = g.day(d, month);
-                            row =
-                                row.child(r.cell(cell, div()).child(
-                                    r.trigger(cell, div().width(30.0).height(30.0).focusable().child(g.number(d))),
-                                ));
-                        }
-                        grid = grid.child(row);
+        gui::component::once::component(move || {
+            let value = gui::component::once::use_model(Bind::default_value(DateRange::between(
+                day(2024, 2, 5),
+                day(2024, 2, 7),
+            )));
+            let r = RangeCalendar::new(value, || options(day(2024, 2, 1)), RangeOptions::default, None, ltr());
+            probe.set(Some(r));
+            {
+                let g = r.grid;
+                let month = g.months()[0];
+                let mut grid = r.grid(div().display(Display::Flex).flex_direction(FlexDirection::Column));
+                for week in g.weeks(month).into_iter().skip(1).take(1) {
+                    let mut row = g.row(div().display(Display::Flex));
+                    for d in week {
+                        let cell = g.day(d, month);
+                        row = row.child(
+                            r.cell(cell, div())
+                                .child(r.trigger(cell, div().width(30.0).height(30.0).focusable().child(g.number(d)))),
+                        );
                     }
-                    r.root(div().child(grid)).into_element()
+                    grid = grid.child(row);
                 }
-            },
-        )
+                r.root(div().child(grid)).into_element()
+            }
+        })
         .into_element()
     });
     let r = made.get().expect("the range calendar");
@@ -1115,7 +1144,7 @@ fn a_page_function_turns_the_view_and_places_the_anchor_as_reka_tests_it() {
 #[test]
 fn a_new_locale_or_system_keeps_the_anchor() {
     let locale = Signal::new(CalendarLocale::EnUs);
-    let model = use_model(Signal::new(Bind::default().with_default(Some(day(2024, 5, 9)))), |b| b);
+    let model = gui::component::once::use_model(Bind::default_value(Some(day(2024, 5, 9))));
     let c: Single = Calendar::new(
         model,
         move || CalendarOptions {
@@ -1135,56 +1164,50 @@ fn a_new_locale_or_system_keeps_the_anchor() {
     assert_eq!(gui::untracked(|| c.grid.first_month()), day(2024, 7, 1));
 }
 
-fn time_look<P: Clone + PartialEq + 'static>(f: TimeField<P>) -> gui::Div {
-    let mut row = f.root(div().display(Display::Flex));
-    for piece in f.pieces() {
-        row = match piece {
-            Piece::Segment(s) => row.child(f.segment(s, div().width(30.0).height(20.0).child(f.text(s)))),
-            Piece::Literal(t) => row.child(f.literal(div().child(text(t)))),
-        };
-    }
-    row
+fn time_look(f: TimeField) -> gui::Div {
+    f.root(div().display(Display::Flex)).child(field_parts(
+        move || f.pieces(),
+        move |s| {
+            f.segment(
+                s,
+                div().width(30.0).height(20.0).child(gui::text_bound(move || f.text(s))),
+            )
+        },
+        move |t| f.literal(div().child(text(t))),
+    ))
 }
 
 #[test]
 fn a_time_field_and_a_read_only_invalid_date_field_as_a_screen_reader_hears_them() {
     let mut s = scenario(move || {
         div()
-            .child(component(
-                Bind::default().with_default(Time::parse("07:05")),
-                move |cx| {
-                    let value = use_model(cx.props(), |b: &Bind<Time>| b);
-                    let f = TimeField::new(
-                        value,
-                        || TimeFieldOptions {
-                            min: Some(Time::parse("09:00")),
-                            ..TimeFieldOptions::default()
-                        },
-                        ltr(),
-                    );
-                    move || time_look(f).into_element()
-                },
-            ))
-            .child(component(
-                Bind::default().with_default(DateEntry::of(
+            .child(once::component(|| {
+                let value = once::use_model(Bind::default_value(Time::parse("07:05")));
+                time_look(TimeField::new(
+                    value,
+                    || TimeFieldOptions {
+                        min: Some(Time::parse("09:00")),
+                        ..TimeFieldOptions::default()
+                    },
+                    ltr(),
+                ))
+            }))
+            .child(once::component(|| {
+                let value = once::use_model(Bind::default_value(DateEntry::of(
                     CalendarSystem::Gregorian,
                     Precision::Day,
                     day(2024, 1, 2),
-                )),
-                move |cx| {
-                    let value = use_model(cx.props(), |b: &Bind<DateEntry>| b);
-                    let f = DateField::new(
-                        value,
-                        || DateFieldOptions {
-                            readonly: true,
-                            min: Some(day(2024, 2, 1)),
-                            ..en()
-                        },
-                        ltr(),
-                    );
-                    move || field_look(f).into_element()
-                },
-            ))
+                )));
+                field_look(DateField::new(
+                    value,
+                    || DateFieldOptions {
+                        readonly: true,
+                        min: Some(day(2024, 2, 1)),
+                        ..en()
+                    },
+                    ltr(),
+                ))
+            }))
             .into_element()
     });
     let mut ts = gui::text::TextSystem::new();
@@ -1193,13 +1216,7 @@ fn a_time_field_and_a_read_only_invalid_date_field_as_a_screen_reader_hears_them
     insta::assert_snapshot!("time_and_invalid_field_a11y", dump(&tree));
 }
 
-#[derive(Clone, PartialEq)]
-struct RangeProps {
-    value: Bind<DateRangeEntry>,
-    open: Bind<bool>,
-}
-
-type RangePicker = DateRangePicker<RangeProps>;
+type RangePicker = DateRangePicker;
 
 fn range_entry(a: Option<CalendarDate>, b: Option<CalendarDate>) -> DateRangeEntry {
     let e = |d| DateEntry::empty(CalendarSystem::Gregorian, Precision::Day).with_date(d);
@@ -1221,61 +1238,60 @@ fn range_picker(
     let s = scenario(move || {
         let probe = Rc::clone(&probe);
         let inner = Rc::clone(&inner);
-        component(
-            RangeProps {
-                value: Bind::model(value),
-                open: Bind::model(open),
-            },
-            move |cx| {
-                let value = use_model(cx.props(), |p: &RangeProps| &p.value);
-                let opened = use_model(cx.props(), |p: &RangeProps| &p.open);
-                let dir = ReadDirection::fixed(direction);
-                let picker = DateRangePicker::new(value, move || field_options.get(), opened, || true, dir);
-                probe.set(Some(picker));
-                let inner = Rc::clone(&inner);
+        once::component(move || {
+            let value = once::use_model(Bind::model(value));
+            let opened = once::use_model(Bind::model(open));
+            let dir = ReadDirection::fixed(direction);
+            let picker = DateRangePicker::new(value, move || field_options.get(), opened, || true, dir);
+            probe.set(Some(picker));
+            let calendar = gui::component::show(
+                move || picker.is_open(),
                 move || {
-                    let mut row = div()
-                        .display(Display::Flex)
-                        .child(field_look(picker.start))
-                        .child(field_look(picker.end))
-                        .child(picker.trigger(div().width(20.0).height(20.0)));
-                    if picker.is_open() {
-                        let inner = Rc::clone(&inner);
-                        let calendar = component(Bind::model(picker.range()), move |cx| {
-                            let value = use_model(cx.props(), |b: &Bind<DateRange>| b);
-                            let r = RangeCalendar::new(
-                                value,
-                                || options(day(2024, 2, 1)),
-                                RangeOptions::default,
-                                None,
-                                ltr(),
-                            );
-                            inner.set(Some(r));
+                    let inner = Rc::clone(&inner);
+                    picker.content(div().child(once::component(move || {
+                        let value = once::use_model(Bind::model(picker.range()));
+                        let r =
+                            RangeCalendar::new(value, || options(day(2024, 2, 1)), RangeOptions::default, None, ltr());
+                        inner.set(Some(r));
+                        let g = r.grid;
+                        let weeks = gui::component::each(
                             move || {
-                                let g = r.grid;
-                                let month = g.months()[0];
-                                let mut grid =
-                                    r.grid(div().display(Display::Flex).flex_direction(FlexDirection::Column));
-                                for week in g.weeks(month) {
-                                    let mut w = g.row(div().display(Display::Flex));
-                                    for d in week {
-                                        let cell = g.day(d, month);
-                                        w = w.child(r.cell(cell, div()).child(r.trigger(
-                                            cell,
-                                            div().width(20.0).height(20.0).focusable().child(g.number(d)),
-                                        )));
-                                    }
-                                    grid = grid.child(w);
-                                }
-                                r.root(div().child(grid)).into_element()
-                            }
-                        });
-                        row = row.child(picker.content(div().child(calendar)));
-                    }
-                    row.into_element()
-                }
-            },
-        )
+                                let month = g.first_month();
+                                g.weeks(month).into_iter().map(|week| (month, week)).collect()
+                            },
+                            |entry| *entry,
+                            move |week| {
+                                let (month, days) = week.key();
+                                g.row(div().display(Display::Flex))
+                                    .children(days.into_iter().map(move |d| {
+                                        let cell = gui::untracked(|| g.day(d, month));
+                                        r.cell(cell, div()).child(
+                                            r.trigger(
+                                                cell,
+                                                div()
+                                                    .width(20.0)
+                                                    .height(20.0)
+                                                    .focusable()
+                                                    .child(gui::text_bound(move || g.number(d))),
+                                            ),
+                                        )
+                                    }))
+                            },
+                        );
+                        let grid = r
+                            .grid(div().display(Display::Flex).flex_direction(FlexDirection::Column))
+                            .child(weeks);
+                        r.root(div().child(grid))
+                    })))
+                },
+            );
+            div()
+                .display(Display::Flex)
+                .child(field_look(picker.start))
+                .child(field_look(picker.end))
+                .child(picker.trigger(div().width(20.0).height(20.0)))
+                .child(calendar)
+        })
         .into_element()
     });
     let picker = made.get().expect("the picker");

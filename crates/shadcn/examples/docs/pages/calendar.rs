@@ -5,9 +5,9 @@ use gui::{
 };
 use shadcn::focus::StateLook;
 use shadcn::{
-    ButtonSize, ButtonVariant, CalendarDate, CalendarLayout, CalendarLocale, CalendarProps, CalendarSystem, MonthWidth,
-    Part, PopoverRoot, SelectModel, SelectSize, WeekdayFormat, button, calendar, calendar_month_select, input,
-    input_time, label, popover, select, theme,
+    ButtonSize, ButtonVariant, CalendarDate, CalendarLayout, CalendarLocale, CalendarPicker, CalendarSystem,
+    MonthWidth, PopoverRoot, SelectModel, SelectSize, WeekdayFormat, button, calendar, input, input_time, label,
+    popover, select, theme,
 };
 
 use crate::{Render, Shot, demo, page, section};
@@ -213,7 +213,7 @@ fn picker(open: Signal<bool>, trigger: impl Into<gui::Div>, align: SideAlign, ca
 }
 
 /// A calendar on the page's fixed today.
-fn cal() -> Part<CalendarProps> {
+fn cal() -> CalendarPicker {
     calendar().today(today())
 }
 
@@ -260,12 +260,10 @@ pub fn render() -> Render {
             )
         });
 
-        let custom_heading = div()
-            .display(Display::Flex)
-            .gap(8.0)
-            .align_items(Align::Center)
-            .child(div().child("Custom heading"))
-            .child(calendar_month_select());
+        let custom_heading = |cx: shadcn::CalendarHeadingCx<'_>| {
+            cx.row([cx.child(div().child("Custom heading")), cx.month_select()])
+                .gap(8.0)
+        };
 
         let date_time_demo = div()
             .display(Display::Flex)
@@ -410,7 +408,7 @@ pub fn render() -> Render {
                 cal()
                     .model(persian)
                     .layout(CalendarLayout::MonthAndYear)
-                    .rtl()
+                    .rtl(true)
                     .calendar(system, locale),
             ))
             .child(
@@ -428,7 +426,7 @@ pub fn render() -> Render {
                     ))),
             );
 
-        let layout = match layout_select.get().as_deref() {
+        let layout = move || match layout_select.get().as_deref() {
             Some("month-only") => CalendarLayout::MonthOnly,
             Some("year-only") => CalendarLayout::YearOnly,
             _ => CalendarLayout::MonthAndYear,
@@ -441,7 +439,7 @@ pub fn render() -> Render {
                 cal()
                     .default_value(Some(today()))
                     .layout(layout)
-                    .disable_days_outside_current_view(),
+                    .disable_days_outside_current_view(true),
             ))
             .child(labelled(
                 "Dropdown",
@@ -471,11 +469,13 @@ pub fn render() -> Render {
                 .width(pct(100.0)),
             ));
 
-        let tag = locale_select.get().unwrap_or_default();
-        let shown_system = system_select
-            .get()
-            .and_then(|id| CalendarSystem::from_identifier(&id))
-            .unwrap_or_default();
+        let tag = move || locale_select.get().unwrap_or_default();
+        let shown_system = move || {
+            system_select
+                .get()
+                .and_then(|id| CalendarSystem::from_identifier(&id))
+                .unwrap_or_default()
+        };
         fn item<M: SelectModel>(option: shadcn::SelectItem<'_, M>) -> shadcn::OptionPart<'_> {
             option
                 .class(|d| {
@@ -540,10 +540,11 @@ pub fn render() -> Render {
                 })
                 .width(pct(100.0)),
             )
-            .child(framed(cal().default_value(Some(today())).calendar(
-                shown_system,
-                CalendarLocale::from_tag(&tag).unwrap_or_default(),
-            )));
+            .child(framed(
+                cal().default_value(Some(today())).calendar(shown_system, move || {
+                    CalendarLocale::from_tag(&tag()).unwrap_or_default()
+                }),
+            ));
 
         page(
             "Calendar",

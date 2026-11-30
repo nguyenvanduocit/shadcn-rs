@@ -3,9 +3,9 @@
 
 use gui::events::{Modifiers, NamedKey};
 use gui::prelude::*;
-use gui::{Bind, Direction, Element, Scenario, Signal, component, div, use_model};
+use gui::{Bind, Direction, Element, Scenario, Signal, div};
 use primitives::Availability;
-use primitives::date_field::{HourCycle, Piece, Precision, Segment};
+use primitives::date_field::{HourCycle, Precision, Segment};
 use primitives::direction::ReadDirection;
 use primitives::form::{Checks, FormField, OnChange, form_data, form_reset};
 use primitives::time_field::{Time, TimeField, TimeFieldOptions};
@@ -32,13 +32,13 @@ fn plain(s: &mut Scenario, k: NamedKey) {
 fn time_form(
     model: Signal<Time>,
     usable: Signal<(Availability, bool)>,
-) -> (Scenario, TimeField<Bind<Time>>, FormField<Signal<Time>>) {
-    let made = Rc::new(Cell::new(None::<(TimeField<Bind<Time>>, FormField<Signal<Time>>)>));
+) -> (Scenario, TimeField, FormField<Signal<Time>>) {
+    let made = Rc::new(Cell::new(None::<(TimeField, FormField<Signal<Time>>)>));
     let probe = Rc::clone(&made);
     let s = scenario(move || {
         let probe = Rc::clone(&probe);
-        component(Bind::default().with_model(model), move |cx| {
-            let value = use_model(cx.props(), |b: &Bind<Time>| b);
+        gui::component::once::component(move || {
+            let value = gui::component::once::use_model(Bind::default().with_model(model));
             let field = TimeField::new(
                 value,
                 move || {
@@ -61,15 +61,24 @@ fn time_form(
                 .named("at")
                 .availability(move || field.availability());
             probe.set(Some((field, form)));
-            move || {
-                let mut row = field.root(div().display(Display::Flex));
-                for piece in field.pieces() {
-                    if let Piece::Segment(s) = piece {
-                        row = row.child(field.segment(s, div().width(24.0).height(20.0).child(field.text(s))));
-                    }
-                }
-                row.into_element()
-            }
+            field.root(gui::row(|lay| {
+                lay.each(
+                    move || field.segments(),
+                    |s| *s,
+                    move |lay, row| {
+                        let s = row.key();
+                        lay.hug(
+                            field.segment(
+                                s,
+                                div()
+                                    .width(24.0)
+                                    .height(20.0)
+                                    .child(gui::text_bound(move || field.text(s))),
+                            ),
+                        );
+                    },
+                );
+            }))
         })
         .into_element()
     });

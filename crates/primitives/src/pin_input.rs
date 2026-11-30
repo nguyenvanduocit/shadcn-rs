@@ -55,13 +55,14 @@
 //!   reset puts the positions' values back. A label's press focuses the
 //!   first slot ([`PinInput::focus_first`]).
 
-use gui::{Direction, Div, FocusHandle, Key, KeyEvent, NamedKey, Role, Signal, UseModel, watch};
+use gui::{Direction, Div, FocusHandle, Key, KeyEvent, NamedKey, Role, Signal, watch};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::availability::Availability;
 use crate::collection::{Collection, Item};
 use crate::direction::ReadDirection;
 use crate::form::{FormData, FormValue, Submit};
+use crate::listbox::{Bound, Held};
 
 /// Which characters a slot takes (reka's `type`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -214,7 +215,7 @@ impl Submit for PinCode {
 
 /// A form reads, checks and resets the positions' values; it focuses no
 /// one slot.
-impl<P: 'static> FormValue for PinInput<P> {
+impl FormValue for PinInput {
     type Value = PinCode;
 
     fn value(&self) -> PinCode {
@@ -234,8 +235,8 @@ impl<P: 'static> FormValue for PinInput<P> {
 type OnComplete = Option<gui::Callback<Vec<String>>>;
 
 /// A pin input: made once in its root's setup, `Copy`.
-pub struct PinInput<P: 'static> {
-    value: UseModel<P, Vec<Option<String>>>,
+pub struct PinInput {
+    value: Bound<Vec<Option<String>>>,
     /// The slots mounted, by position, in tree order as last laid out.
     slots: Signal<Collection<usize>>,
     /// The positions of the slots shown, copied from the last layout so
@@ -249,30 +250,27 @@ pub struct PinInput<P: 'static> {
     composing: Signal<Option<(usize, String)>>,
 }
 
-impl<P: 'static> Clone for PinInput<P> {
+impl Clone for PinInput {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for PinInput<P> {}
+impl Copy for PinInput {}
 
-impl<P: 'static> std::fmt::Debug for PinInput<P> {
+impl std::fmt::Debug for PinInput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PinInput").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static> PinInput<P> {
+impl PinInput {
     /// A pin writing `value` (its `v-model`) by `config`, its arrows read
     /// in `direction`; called in setup.
     #[must_use]
     #[track_caller]
-    pub fn new(
-        value: UseModel<P, Vec<Option<String>>>,
-        config: PinConfig,
-        direction: impl Into<ReadDirection>,
-    ) -> Self {
+    pub fn new(value: impl Held<Vec<Option<String>>>, config: PinConfig, direction: impl Into<ReadDirection>) -> Self {
+        let value = Bound::new(value);
         let pin = Self {
             value,
             slots: Signal::new(Collection::new()),
@@ -283,6 +281,15 @@ impl<P: 'static> PinInput<P> {
             names: Signal::labeled("pin input names", PinNames::default()),
             composing: Signal::labeled("pin input composition", None),
         };
+        pin.slots().on_laid_out(move |items| {
+            if pin.laid.is_alive()
+                && !pin
+                    .laid
+                    .with_untracked(|old| old.iter().copied().eq(items.iter().map(|i| i.value)))
+            {
+                pin.laid.set(items.iter().map(|i| i.value).collect());
+            }
+        });
         // Heard at each change while full.
         watch(
             move || value.get(),
@@ -337,7 +344,7 @@ impl<P: 'static> PinInput<P> {
     /// The character at position `i` (tracked).
     #[must_use]
     pub fn char_at(self, i: usize) -> Option<String> {
-        self.value.with(|v| v.get(i).cloned().flatten())
+        self.value.get().get(i).cloned().flatten()
     }
 
     /// What an input method composes at position `i`, while it does
@@ -430,9 +437,6 @@ impl<P: 'static> PinInput<P> {
     /// many are shown (tracked: the slots read again once a layout changes
     /// them).
     fn place(self, i: usize) -> (usize, usize) {
-        // Read the slots once they are laid out; the write renders the names
-        // again in the same frame, only when the slots changed.
-        gui::after_layout(move || self.laid.set(self.shown()));
         let shown = self.laid.get();
         let at = shown.iter().position(|s| *s == i).unwrap_or(i);
         (at.saturating_add(1), shown.len().max(i.saturating_add(1)))
@@ -544,17 +548,29 @@ impl<P: 'static> PinInput<P> {
     /// first empty slot in a one-time code. It sets the node's key handler.
     #[must_use]
     pub fn slot(self, d: Div, i: usize, focus: FocusHandle, availability: Availability) -> Div {
-        let (place, count) = self.place(i);
-        let name = self.names.with(|n| (n.slot)(place, count));
-        // Its character is its value to a screen reader, masked as shown.
-        let mask = self.config.with(|c| c.mask);
-        let held = self
-            .char_at(i)
-            .map(|c| if mask { "\u{2022}".to_owned() } else { c })
-            .unwrap_or_default();
-        let d = d.role(Role::TextInput).aria_label(name).aria_value(held);
+        self.slot_bound(d, i, focus, move || availability)
+    }
+
+    pub fn slot_bound(
+        self,
+        d: Div,
+        i: usize,
+        focus: FocusHandle,
+        availability: impl Fn() -> Availability + 'static,
+    ) -> Div {
+        let d = d
+            .role(Role::TextInput)
+            .aria_label(move || {
+                let (place, count) = self.place(i);
+                self.names.with(|n| (n.slot)(place, count))
+            })
+            .aria_value(move || {
+                self.char_at(i)
+                    .map(|c| if self.config.get().mask { "•".to_owned() } else { c })
+                    .unwrap_or_default()
+            });
         self.slots()
-            .item(d, Item::new(i, focus).availability(availability))
+            .item_bound(d, focus, move || Item::new(i, focus).availability(availability()))
             .on_key_down(move |ev| self.key(i, ev))
             .on_ime(move |ev| self.ime(i, ev))
             .on_mouse_down(move |_| {

@@ -1,0 +1,31 @@
+error: lifetime may not live long enough
+ --> tests/ui/data/collapsible_panel_in_other_root.rs:4:5
+  |
+3 | fn wrong_parent<'outer, 'inner>(outer: CollapsibleCx<'outer>, inner: CollapsibleCx<'inner>) -> gui::Div {
+  |                 ------  ------ lifetime `'inner` defined here
+  |                 |
+  |                 lifetime `'outer` defined here
+4 |     inner.column([outer.content("outer panel")])
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ argument requires that `'outer` must outlive `'inner`
+  |
+  = help: consider adding the following bound: `'outer: 'inner`
+  = note: requirement occurs because of the type `CollapsibleCx<'_>`, which makes the generic argument `'_` invariant
+  = note: the struct `CollapsibleCx<'s>` is invariant over the parameter `'s`
+  = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error: lifetime may not live long enough
+ --> tests/ui/data/collapsible_panel_in_other_root.rs:4:19
+  |
+3 | fn wrong_parent<'outer, 'inner>(outer: CollapsibleCx<'outer>, inner: CollapsibleCx<'inner>) -> gui::Div {
+  |                 ------  ------ lifetime `'inner` defined here
+  |                 |
+  |                 lifetime `'outer` defined here
+4 |     inner.column([outer.content("outer panel")])
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ argument requires that `'inner` must outlive `'outer`
+  |
+  = help: consider adding the following bound: `'inner: 'outer`
+  = note: requirement occurs because of the type `CollapsibleCx<'_>`, which makes the generic argument `'_` invariant
+  = note: the struct `CollapsibleCx<'s>` is invariant over the parameter `'s`
+  = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+help: `'outer` and `'inner` must be the same: replace one with the other

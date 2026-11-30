@@ -30,16 +30,29 @@ use crate::availability::Availability;
 /// and Space press it.
 #[must_use]
 pub fn root(d: Div, on: bool, availability: Availability, required: bool, set: impl Fn(bool) + 'static) -> Div {
-    availability
-        .apply(
-            d.role(Role::Switch)
-                .aria_checked(on)
-                .aria_required(required)
-                .focusable(),
-        )
+    root_live(d, move || on, move || availability, required, set)
+}
+
+/// A mounted switch, reading the current value on every activation.
+#[must_use]
+pub fn root_live<M>(
+    d: Div,
+    on: impl Fn() -> bool + Clone + 'static,
+    availability: impl Fn() -> Availability + Clone + 'static,
+    required: impl gui::value::IntoValue<bool, M>,
+    set: impl Fn(bool) + 'static,
+) -> Div {
+    let disabled = availability.clone();
+    let unavailable = availability.clone();
+    d.role(Role::Switch)
+        .aria_checked(on.clone())
+        .aria_required(required)
+        .focusable()
+        .disabled(move || disabled() == Availability::Disabled)
+        .unavailable(move || unavailable() == Availability::Unavailable)
         .on_click(move |_| {
-            if availability.actionable() {
-                set(!on);
+            if availability().actionable() {
+                set(!on());
             }
         })
 }

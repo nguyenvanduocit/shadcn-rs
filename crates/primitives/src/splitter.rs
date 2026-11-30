@@ -126,7 +126,7 @@ use std::time::Duration;
 use gui::prelude::*;
 use gui::{
     Axis, Bounds, CaptureGroup, Direction, Div, DragEvent, DragPhase, FocusHandle, KeyEvent, NamedKey, NodeRef,
-    PointerKind, Signal, UseModel,
+    PointerKind, Signal,
 };
 
 use crate::availability::Availability;
@@ -802,7 +802,7 @@ struct State {
     id: gui::Registration,
     partners: WorldRefCell<Vec<Rc<dyn Member>>>,
     /// A handle's name, from the panel before it (from 1).
-    name: WorldCell<fn(usize) -> String>,
+    name: Signal<fn(usize) -> String>,
 }
 
 /// What a screen reader names the handle after panel `n` (from 1) by, in
@@ -813,8 +813,8 @@ pub fn handle_name(n: usize) -> String {
 }
 
 /// A splitter group's state: made once in its root's setup, `Copy`.
-pub struct Splitter<P: 'static> {
-    layout: UseModel<P, Vec<f64>>,
+pub struct Splitter {
+    layout: crate::listbox::Bound<Vec<f64>>,
     /// Each panel by index, as the panels registered.
     panels: Signal<Vec<Option<PanelEntry>>>,
     /// Bumped as a panel joins or leaves: the layout is worked out afresh.
@@ -849,21 +849,21 @@ impl PartialEq for PanelEntry {
     }
 }
 
-impl<P: 'static> Clone for Splitter<P> {
+impl Clone for Splitter {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for Splitter<P> {}
+impl Copy for Splitter {}
 
-impl<P: 'static> PartialEq for Splitter<P> {
+impl PartialEq for Splitter {
     fn eq(&self, other: &Self) -> bool {
         self.state == other.state
     }
 }
 
-impl<P: 'static> std::fmt::Debug for Splitter<P> {
+impl std::fmt::Debug for Splitter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Splitter").finish_non_exhaustive()
     }
@@ -882,14 +882,14 @@ fn cursor_for(orientation: Axis, limit: Option<Limit>) -> gui::Cursor {
     }
 }
 
-impl<P: 'static> Splitter<P> {
+impl Splitter {
     /// A group whose layout `layout` holds (the part's `v-model`), with the
     /// caller's `options` read when used, its keys and drags turning in
     /// `direction`. Called in setup.
     #[must_use]
     #[track_caller]
     pub fn new(
-        layout: UseModel<P, Vec<f64>>,
+        layout: impl crate::listbox::Held<Vec<f64>>,
         options: impl Fn() -> SplitterOptions + 'static,
         direction: impl Into<ReadDirection>,
     ) -> Self {
@@ -907,7 +907,7 @@ impl<P: 'static> Splitter<P> {
         );
         let id = gui::Registration::new();
         let me = Self {
-            layout,
+            layout: crate::listbox::Bound::new(layout),
             panels: Signal::new(Vec::new()),
             roster: Signal::labeled("splitter roster", 0),
             size: Signal::labeled("splitter size", None),
@@ -933,7 +933,7 @@ impl<P: 'static> Splitter<P> {
                 family: Rc::clone(&family),
                 id,
                 partners: WorldRefCell::new("a splitter's drag partners", Vec::new()),
-                name: WorldCell::new("a splitter's handle name", handle_name),
+                name: Signal::<fn(usize) -> String>::labeled("a splitter's handle name", handle_name),
             }),
         };
         family.members.register(Entry {
@@ -1003,7 +1003,7 @@ impl<P: 'static> Splitter<P> {
 
     /// Panel `index` joins as `panel` says (called in the panel's setup); it
     /// leaves the group as its scope ends, with what was kept for it.
-    pub fn register(self, index: usize, panel: impl Into<Panel>) {
+    pub fn register(self, index: usize, panel: impl Into<Panel>) -> NodeRef {
         let panel = panel.into();
         // The panel's own node, made with it.
         let node = NodeRef::new();
@@ -1023,6 +1023,7 @@ impl<P: 'static> Splitter<P> {
             self.roster.update(|r| *r = r.wrapping_add(1));
             move || self.unregister(index, owner)
         });
+        node
     }
 
     /// The panel registered at `index` as `owner` leaves; nothing when a
@@ -1716,7 +1717,6 @@ impl<P: 'static> Splitter<P> {
     /// is named for its handle's `aria-controls`.
     #[must_use]
     pub fn panel(self, d: Div, index: usize) -> Div {
-        let dragging = self.drag.with(Option::is_some);
         let d = match self.panel_node(index) {
             Some(node) => d.node_ref(node),
             None => d,
@@ -1731,7 +1731,7 @@ impl<P: 'static> Splitter<P> {
                     share(self.size(index))
                 }
             })
-            .pass_through_all(dragging)
+            .pass_through_all(move || self.drag.with(Option::is_some))
     }
 
     /// The node of the panel registered at `index` (tracked): none while
@@ -1751,7 +1751,7 @@ impl<P: 'static> Splitter<P> {
     /// Name the handles by `name` from now on: the handle after panel `n`
     /// (from 1) is `name(n)`. Read when a handle renders.
     pub fn set_name(self, name: fn(usize) -> String) {
-        self.state.with_untracked(|s| s.name.set(name));
+        self.state.with_untracked(|s| s.name.replace(name));
     }
 
     /// `d`, the look's handle, as the handle after panel `index`, usable as
@@ -1759,42 +1759,55 @@ impl<P: 'static> Splitter<P> {
     /// nothing), focused through `focus` (its own, made in its setup), and
     /// named for that panel. Sets `on_key_down`, `on_measured` and `cursor`.
     #[must_use]
-    pub fn handle(self, d: Div, index: usize, availability: Availability, focus: FocusHandle) -> Div {
-        let availability = match availability {
-            Availability::Enabled => Availability::Enabled,
-            Availability::Unavailable | Availability::Disabled => Availability::Unavailable,
-        };
-        let orientation = self.options().orientation;
-        let (now, min, max) = aria_values(&self.layout(), &self.constraints(), index);
-        let across = match orientation {
-            Axis::Horizontal => Axis::Vertical,
-            Axis::Vertical => Axis::Horizontal,
-        };
-        let name = self.state.with_untracked(|s| (s.name.get())(index.saturating_add(1)));
+    pub fn handle<M>(
+        self,
+        d: Div,
+        index: usize,
+        availability: impl gui::value::IntoValue<Availability, M>,
+        focus: FocusHandle,
+    ) -> Div {
+        let source = availability.into_value();
+        let availability = gui::Computed::new(move || {
+            let value = match &source {
+                gui::value::Value::Fixed(v) => *v,
+                gui::value::Value::Bound(f) => f(),
+            };
+            if value.actionable() {
+                Availability::Enabled
+            } else {
+                Availability::Unavailable
+            }
+        });
+        let name = self.state.with_untracked(|s| s.name);
         let d = d
             .role(gui::Role::Splitter)
-            .aria_label(name)
-            .aria_orientation(across)
-            .aria_value_range(gui::ValueRange {
-                now: Some(now.round()),
-                min: min.round(),
-                max: max.round(),
-                text: None,
-            });
-        let d = match self.panel_node(index) {
-            Some(node) => d.controls(node),
-            None => d,
-        };
+            .aria_label(move || (name.get())(index.saturating_add(1)))
+            .aria_orientation(move || match self.options().orientation {
+                Axis::Horizontal => Axis::Vertical,
+                Axis::Vertical => Axis::Horizontal,
+            })
+            .aria_value_range(move || {
+                let (now, min, max) = aria_values(&self.layout(), &self.constraints(), index);
+                gui::ValueRange {
+                    now: Some(now.round()),
+                    min: min.round(),
+                    max: max.round(),
+                    text: None,
+                }
+            })
+            .controls(move || self.panel_node(index).into_iter().collect::<Vec<_>>());
         let handles = self.state.with_untracked(|s| s.handles.clone());
         handles
-            .item(d, Item::new(index, focus).availability(availability))
+            .item_bound(d, focus, move || {
+                Item::new(index, focus).availability(availability.get())
+            })
             .on_measured(move |b| {
                 self.state.with_untracked(|s| {
                     s.handle_boxes.with_mut(|h| h.insert(index, *b));
                 });
             })
-            .cursor(move || availability.actionable().then(|| self.cursor(index)))
-            .on_key_down(move |ev| self.key(index, focus, availability, ev))
+            .cursor(move || availability.get().actionable().then(|| self.cursor(index)))
+            .on_key_down(move |ev| self.key(index, focus, gui::untracked(|| availability.get()), ev))
     }
 
     fn key(self, index: usize, focus: FocusHandle, availability: Availability, ev: &KeyEvent) -> bool {
@@ -1867,7 +1880,7 @@ impl<P: 'static> Splitter<P> {
     }
 }
 
-impl<P: 'static> Member for Splitter<P> {
+impl Member for Splitter {
     fn alive(&self) -> bool {
         self.state.is_alive()
     }

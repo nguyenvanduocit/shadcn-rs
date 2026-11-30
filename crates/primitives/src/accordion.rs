@@ -49,7 +49,9 @@
 
 use std::rc::Rc;
 
-use gui::{Axis, Div, Element, FocusHandle, KeyEvent, Signal, UseModel};
+use gui::component::once::UseModel;
+use gui::value::{IntoValue, Value};
+use gui::{Axis, Div, Element, FocusHandle, IntoElement, KeyEvent, Signal, Styled};
 
 use crate::availability::Availability;
 use crate::collection::{Collection, Item};
@@ -68,13 +70,13 @@ pub trait OpenSections<T>: 'static {
 }
 
 /// One section open at most: its value, or none.
-impl<P: 'static, T: Clone + PartialEq + 'static> OpenSections<T> for UseModel<P, Option<T>> {
+impl<T: Clone + PartialEq + 'static> OpenSections<T> for UseModel<Option<T>> {
     fn is_open(&self, value: &T) -> bool {
-        self.with(|open| open.as_ref() == Some(value))
+        self.with(|open| open.as_ref() == Some(value)).unwrap_or(false)
     }
 
     fn toggle(&self, value: &T, collapsible: bool) {
-        let was_open = gui::untracked(|| self.with(|open| open.as_ref() == Some(value)));
+        let was_open = gui::untracked(|| self.is_open(value));
         match (was_open, collapsible) {
             // reka's trigger returns before it writes: nothing is told.
             (true, false) => {}
@@ -85,9 +87,9 @@ impl<P: 'static, T: Clone + PartialEq + 'static> OpenSections<T> for UseModel<P,
 }
 
 /// Any number open: their values, in the order they were opened.
-impl<P: 'static, T: Clone + PartialEq + 'static> OpenSections<T> for UseModel<P, Vec<T>> {
+impl<T: Clone + PartialEq + 'static> OpenSections<T> for UseModel<Vec<T>> {
     fn is_open(&self, value: &T) -> bool {
-        self.with(|open| open.contains(value))
+        self.with(|open| open.contains(value)).unwrap_or(false)
     }
 
     fn toggle(&self, value: &T, _collapsible: bool) {
@@ -128,7 +130,7 @@ impl Default for AccordionOptions {
 #[derive(Clone)]
 struct State<T: 'static> {
     open: Rc<dyn OpenSections<T>>,
-    options: Rc<dyn Fn() -> AccordionOptions>,
+    options: Value<AccordionOptions>,
     /// This accordion's triggers, in tree order as last laid out.
     triggers: Collection<()>,
     direction: ReadDirection,
@@ -164,25 +166,25 @@ impl<T: Clone + PartialEq + 'static> Accordion<T> {
     /// `v-model`), with the caller's `options` read when used; navigated in
     /// `direction`. Called in setup.
     #[must_use]
-    pub fn single<P: 'static>(
-        open: UseModel<P, Option<T>>,
-        options: impl Fn() -> AccordionOptions + 'static,
+    pub fn single(
+        open: UseModel<Option<T>>,
+        options: Value<AccordionOptions>,
         direction: impl Into<ReadDirection>,
     ) -> Self {
-        Self::new(Rc::new(open), Rc::new(options), direction.into())
+        Self::new(Rc::new(open), options, direction.into())
     }
 
     /// Any number of sections open, those `open` holds.
     #[must_use]
-    pub fn multiple<P: 'static>(
-        open: UseModel<P, Vec<T>>,
-        options: impl Fn() -> AccordionOptions + 'static,
+    pub fn multiple(
+        open: UseModel<Vec<T>>,
+        options: Value<AccordionOptions>,
         direction: impl Into<ReadDirection>,
     ) -> Self {
-        Self::new(Rc::new(open), Rc::new(options), direction.into())
+        Self::new(Rc::new(open), options, direction.into())
     }
 
-    fn new(open: Rc<dyn OpenSections<T>>, options: Rc<dyn Fn() -> AccordionOptions>, direction: ReadDirection) -> Self {
+    fn new(open: Rc<dyn OpenSections<T>>, options: Value<AccordionOptions>, direction: ReadDirection) -> Self {
         Self {
             state: Signal::new(State {
                 open,
@@ -196,8 +198,10 @@ impl<T: Clone + PartialEq + 'static> Accordion<T> {
     /// The caller's options now (tracked through what its closure reads).
     #[must_use]
     pub fn options(self) -> AccordionOptions {
-        let f = self.state.with_untracked(|s| Rc::clone(&s.options));
-        f()
+        match self.state.with_untracked(|s| s.options.clone()) {
+            Value::Fixed(v) => v,
+            Value::Bound(f) => f(),
+        }
     }
 
     /// The triggers, in tree order as last laid out.
@@ -209,6 +213,9 @@ impl<T: Clone + PartialEq + 'static> Accordion<T> {
     /// Whether section `value` is open (tracked).
     #[must_use]
     pub fn is_open(self, value: &T) -> bool {
+        if !self.state.is_alive() {
+            return false;
+        }
         let open = self.state.with_untracked(|s| Rc::clone(&s.open));
         open.is_open(value)
     }
@@ -216,6 +223,9 @@ impl<T: Clone + PartialEq + 'static> Accordion<T> {
     /// The user pressed the trigger of a section of `value` whose own
     /// availability is `own`.
     pub fn toggle(self, value: &T, own: Availability) {
+        if !self.state.is_alive() {
+            return;
+        }
         let options = gui::untracked(|| self.options());
         if !options.availability.actionable() || !own.actionable() {
             return;
@@ -226,10 +236,27 @@ impl<T: Clone + PartialEq + 'static> Accordion<T> {
 
     /// The section `item` (an item's props): made once in the item's setup.
     #[must_use]
-    pub fn section(self, item: SectionItem<T>) -> Section<T> {
+    pub fn section<M>(self, item: impl IntoValue<SectionItem<T>, M>) -> Section<T> {
+        let item = item.into_value();
+        let fixed_keep = match &item {
+            Value::Fixed(item) => item.keep_mounted.or_else(|| {
+                self.state.with_untracked(|s| match &s.options {
+                    Value::Fixed(options) => Some(options.keep_mounted),
+                    Value::Bound(_) => None,
+                })
+            }),
+            Value::Bound(_) => None,
+        };
+        let item = gui::Computed::new(move || match &item {
+            Value::Fixed(item) => item.clone(),
+            Value::Bound(read) => read(),
+        });
+        let open = gui::Computed::new(move || item.with(|i| self.is_open(&i.value)));
         Section {
             accordion: self,
-            item: Signal::new(item),
+            item,
+            open,
+            fixed_keep,
             linked: Linked::new(Points::Controls),
             focus: FocusHandle::new(),
         }
@@ -285,7 +312,9 @@ impl<T> SectionItem<T> {
 /// trigger ↔ content relation. Made once in the item's setup, `Copy`.
 pub struct Section<T: 'static> {
     accordion: Accordion<T>,
-    item: Signal<SectionItem<T>>,
+    item: gui::Computed<SectionItem<T>>,
+    open: gui::Computed<bool>,
+    fixed_keep: Option<bool>,
     linked: Linked,
     focus: FocusHandle,
 }
@@ -311,20 +340,11 @@ impl<T: 'static> std::fmt::Debug for Section<T> {
 }
 
 impl<T: Clone + PartialEq + 'static> Section<T> {
-    /// Give it `item` from now on (the item's props changed); an equal one
-    /// changes nothing.
-    pub fn set(self, item: SectionItem<T>) {
-        if self.item.with_untracked(|i| *i != item) {
-            self.item.set(item);
-        }
-    }
-
     /// Whether it is open (tracked): what its trigger, header and content
     /// looks read.
     #[must_use]
     pub fn is_open(self) -> bool {
-        let value = self.item.with(|i| i.value.clone());
-        self.accordion.is_open(&value)
+        self.open.get()
     }
 
     /// Whether its trigger can be used (tracked): not when it or the whole
@@ -359,17 +379,17 @@ impl<T: Clone + PartialEq + 'static> Section<T> {
     /// `on_key_down`.
     #[must_use]
     pub fn trigger(self, d: Div) -> Div {
-        let open = self.is_open();
-        let availability = self.availability();
+        let open = move || self.is_open();
         let d = d.role(gui::Role::Button).aria_expanded(open);
-        let d = self.linked.trigger(d, open);
+        // AccessKit resolves a fixed relation only while its target is in the tree.
+        let d = self.linked.trigger(d, true);
         let accordion = self.accordion;
         let focus = self.focus;
         accordion
             .triggers()
-            .item(d, Item::new((), focus).availability(availability))
+            .item_bound(d, focus, move || Item::new((), focus).availability(self.availability()))
             .on_click(move |_| {
-                let (value, own) = self.item.with_untracked(|i| (i.value.clone(), i.availability));
+                let (value, own) = gui::untracked(|| self.item.with(|i| (i.value.clone(), i.availability)));
                 accordion.toggle(&value, own);
             })
             .on_key_down(move |ev| {
@@ -392,7 +412,26 @@ impl<T: Clone + PartialEq + 'static> Section<T> {
     /// the accordion keeps content mounted, gone otherwise.
     #[must_use]
     pub fn content(self, d: Div) -> Element {
-        self.presence()
-            .render(self.linked.content(d.role(gui::Role::Region), true))
+        let panel = self.linked.content(d.role(gui::Role::Region), true);
+        match self.fixed_keep {
+            Some(false) => return gui::component::show(move || self.is_open(), move || panel.clone()).into_element(),
+            Some(true) => {
+                return panel
+                    .invisible(move || !self.is_open())
+                    .inert(move || !self.is_open())
+                    .into_element();
+            }
+            None => {}
+        }
+        gui::component::show(
+            move || self.presence() != Presence::Gone,
+            move || {
+                panel
+                    .clone()
+                    .invisible(move || self.presence() == Presence::Kept)
+                    .inert(move || self.presence() == Presence::Kept)
+            },
+        )
+        .into_element()
     }
 }

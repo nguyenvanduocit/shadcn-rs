@@ -809,7 +809,7 @@ fn shortcuts_demo(root: Part<QuestionnaireProps>, mode: &Signal<String>, focus: 
         _ => None,
     };
     let root = root.shortcuts(shortcuts);
-    let select = native_select([
+    let select = native_select(vec![
         native_select_option("none", "No shortcuts"),
         native_select_option("letters", "Letters"),
         native_select_option("numbers", "Numbers"),

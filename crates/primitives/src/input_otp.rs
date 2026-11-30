@@ -30,11 +30,12 @@
 //! - **Form.** The code as typed (`String`'s [`crate::form::Submit`]);
 //!   nothing while disabled.
 
-use gui::{Div, FocusHandle, Key, KeyEvent, NamedKey, Role, Signal, UseModel, watch};
+use gui::{Div, FocusHandle, Key, KeyEvent, NamedKey, Role, Signal, watch};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::availability::Availability;
 use crate::label::Label;
+use crate::listbox::{Bound, Held};
 
 /// Which characters a code takes (vue-input-otp's `REGEXP_ONLY_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -128,8 +129,8 @@ pub fn entered(code: &str, typed: &str, config: &OtpConfig) -> String {
 type OnComplete = Option<gui::Callback<String>>;
 
 /// An OTP input: made once in its root's setup, `Copy`.
-pub struct Otp<P: 'static> {
-    value: UseModel<P, String>,
+pub struct Otp {
+    value: Bound<String>,
     config: Signal<OtpConfig>,
     focus: FocusHandle,
     on_complete: Signal<OnComplete>,
@@ -138,25 +139,26 @@ pub struct Otp<P: 'static> {
     composing: Signal<Option<String>>,
 }
 
-impl<P: 'static> Clone for Otp<P> {
+impl Clone for Otp {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for Otp<P> {}
+impl Copy for Otp {}
 
-impl<P: 'static> std::fmt::Debug for Otp<P> {
+impl std::fmt::Debug for Otp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Otp").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static> Otp<P> {
+impl Otp {
     /// A code writing `value` (its `v-model`) by `config`; called in setup.
     #[must_use]
     #[track_caller]
-    pub fn new(value: UseModel<P, String>, config: OtpConfig) -> Self {
+    pub fn new(value: impl Held<String>, config: OtpConfig) -> Self {
+        let value = Bound::new(value);
         let otp = Self {
             value,
             config: Signal::labeled("otp config", config),
@@ -211,7 +213,7 @@ impl<P: 'static> Otp<P> {
     /// The character slot `i` shows (tracked).
     #[must_use]
     pub fn char_at(self, i: usize) -> Option<String> {
-        self.value.with(|v| v.graphemes(true).nth(i).map(str::to_owned))
+        self.value.get().graphemes(true).nth(i).map(str::to_owned)
     }
 
     /// What an input method composes, while it does (tracked): the look
@@ -242,22 +244,20 @@ impl<P: 'static> Otp<P> {
     #[must_use]
     pub fn is_next(self, i: usize) -> bool {
         let max = self.config.get().max_length;
-        let len = self.value.with(|v| v.graphemes(true).count());
+        let len = self.value.get().graphemes(true).count();
         i == len.min(max.saturating_sub(1))
     }
 
     /// Whether slot `i` is active: the next one, while the control has
     /// focus. Bind it to the node, so focus renders nothing.
     pub fn active(self, i: usize) -> impl Fn() -> bool + Clone + 'static {
-        let next = gui::untracked(|| self.is_next(i));
-        let focus = self.focus;
-        move || next && focus.is_focused()
+        move || self.focus.is_focused() && self.is_next(i)
     }
 
     /// Enter `typed`.
     pub fn type_text(self, typed: &str) {
         let config = self.config.get_untracked();
-        let next = self.value.with(|v| entered(v, typed, &config));
+        let next = entered(&self.value.get_untracked(), typed, &config);
         self.value.set(next);
     }
 
@@ -299,20 +299,31 @@ impl<P: 'static> Otp<P> {
     /// key handler.
     #[must_use]
     pub fn root(self, d: Div) -> Div {
-        let config = self.config.get();
-        let code = self.value.get();
-        let d = d.role(Role::TextInput).aria_value(code).track_focus(self.focus);
+        let d = d
+            .role(Role::TextInput)
+            .aria_value(move || self.value.get())
+            .track_focus(self.focus);
         // A name of its own would win over the label's (`aria-label` is
         // read before `aria-labelledby` here), so it is the fallback only.
-        let d = match config.label {
-            Some(label) => label.control(d),
-            None => d.aria_label(self.names.with(|n| n.control.clone())),
-        };
-        config
-            .availability
-            .apply(d)
-            .on_key_down(move |ev| self.key(ev))
-            .on_ime(move |ev| self.ime(ev))
+        d.labelled_by(move || {
+            self.config
+                .get()
+                .label
+                .map(|label| label.node())
+                .into_iter()
+                .collect::<Vec<_>>()
+        })
+        .aria_label(move || {
+            self.config
+                .get()
+                .label
+                .is_none()
+                .then(|| self.names.with(|n| n.control.clone()))
+        })
+        .disabled(move || self.config.get().availability == Availability::Disabled)
+        .unavailable(move || self.config.get().availability == Availability::Unavailable)
+        .on_key_down(move |ev| self.key(ev))
+        .on_ime(move |ev| self.ime(ev))
     }
 }
 

@@ -42,13 +42,14 @@ use std::fmt;
 
 use gui::events::KeyEvent;
 use gui::focus::FocusHandle;
-use gui::{Computed, Div, UseModel};
+use gui::{Computed, Div};
 
 use crate::availability::Availability;
 use crate::date::{CalendarLocale, CalendarSystem, DateStrings};
 use crate::date_field::{DateEntry, DateField, DateFieldOptions, HourCycle, Piece, Precision, Segment, Steps};
 use crate::direction::ReadDirection;
 use crate::form::{FormData, Submit};
+use crate::listbox::{Bound, Held};
 
 /// A time as a field's segments hold it: the hour (0–23, whatever the
 /// clock shows), the minute and the second, each empty until given one, to
@@ -253,40 +254,41 @@ impl TimeFieldOptions {
 
 /// A time field's state: the segment core over its time. Made once in
 /// setup, `Copy`.
-pub struct TimeField<P: 'static> {
-    field: DateField<P>,
+pub struct TimeField {
+    field: DateField,
 }
 
-impl<P: 'static> Clone for TimeField<P> {
+impl Clone for TimeField {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for TimeField<P> {}
+impl Copy for TimeField {}
 
-impl<P: 'static> PartialEq for TimeField<P> {
+impl PartialEq for TimeField {
     fn eq(&self, other: &Self) -> bool {
         self.field == other.field
     }
 }
 
-impl<P: 'static> fmt::Debug for TimeField<P> {
+impl fmt::Debug for TimeField {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TimeField").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static> TimeField<P> {
+impl TimeField {
     /// Segments showing `value` (the part's `v-model`) with `options`, its
     /// arrows by `direction`, called in the setup that made it.
     #[must_use]
     #[track_caller]
     pub fn new(
-        value: UseModel<P, Time>,
+        value: impl Held<Time>,
         options: impl Fn() -> TimeFieldOptions + 'static,
         direction: ReadDirection,
     ) -> Self {
+        let value = Bound::new(value);
         let options = Computed::new(options);
         let engine = Computed::new(move || options.with(TimeFieldOptions::engine));
         let invalid = Computed::new(move || {
@@ -304,10 +306,11 @@ impl<P: 'static> TimeField<P> {
     #[must_use]
     #[track_caller]
     pub fn over(
-        value: UseModel<P, DateEntry>,
+        value: impl Held<DateEntry>,
         options: impl Fn() -> TimeFieldOptions + 'static,
         direction: ReadDirection,
     ) -> Self {
+        let value = Bound::new(value);
         let options = Computed::new(options);
         let engine = Computed::new(move || options.with(TimeFieldOptions::engine));
         let invalid = Computed::new(move || {
@@ -439,8 +442,9 @@ impl<P: 'static> TimeField<P> {
 
 #[cfg(test)]
 mod tests {
+    use gui::component::once::use_model;
     use gui::events::{Key, KeyEvent, Modifiers, NamedKey};
-    use gui::{Bind, Direction, Signal, use_model};
+    use gui::{Bind, Direction, Signal};
 
     use super::{Time, TimeField, TimeFieldOptions};
     use crate::availability::Availability;
@@ -448,11 +452,11 @@ mod tests {
     use crate::date_field::{HourCycle, Piece, Precision, Segment, Steps};
     use crate::direction::ReadDirection;
 
-    type Field = TimeField<Bind<Time>>;
+    type Field = TimeField;
 
     fn make(t: Time, o: TimeFieldOptions, direction: Direction) -> Field {
         TimeField::new(
-            use_model(Signal::new(Bind::default().with_default(t)), |b| b),
+            use_model(Bind::default().with_default(t)),
             move || o.clone(),
             ReadDirection::fixed(direction),
         )
@@ -700,9 +704,10 @@ mod tests {
 
     #[test]
     fn a_caller_keeping_the_value_decides_what_is_shown() {
-        let props = Signal::new(Bind::value(Time::parse("10:--:--")));
+        let shown = Signal::new(Time::parse("10:--:--"));
+        let bind = Bind::value(shown.get_untracked());
         let f = TimeField::new(
-            use_model(props, |b| b),
+            use_model(bind),
             || TimeFieldOptions {
                 hour_cycle: Some(HourCycle::H23),
                 ..TimeFieldOptions::default()
@@ -711,7 +716,12 @@ mod tests {
         );
         type_in(f, Segment::Hour, "2");
         assert_eq!(now(f).hour, Some(10), "the caller did not take the 2");
-        props.set(Bind::value(Time::parse("02:--:--")));
-        assert_eq!(now(f).hour, Some(2));
+        let controlled = TimeField::new(
+            use_model(Bind::from(shown)),
+            TimeFieldOptions::default,
+            ReadDirection::fixed(Direction::Ltr),
+        );
+        shown.set(Time::parse("02:--:--"));
+        assert_eq!(now(controlled).hour, Some(2));
     }
 }

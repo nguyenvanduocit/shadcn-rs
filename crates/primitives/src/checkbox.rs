@@ -44,7 +44,7 @@
 
 use std::rc::Rc;
 
-use gui::{Div, FocusHandle, KeyEvent, NamedKey, NodeRef, Role, Signal, Toggled, UseModel};
+use gui::{Div, FocusHandle, KeyEvent, NamedKey, NodeRef, Role, Signal, Toggled};
 
 use crate::availability::Availability;
 use crate::collection::Item;
@@ -52,6 +52,7 @@ use crate::direction::ReadDirection;
 use crate::form::{FormData, Submit};
 use crate::keymap::Keymap;
 use crate::roving::Roving;
+use gui::component::once::UseModel;
 
 /// What a checkbox shows: reka's `boolean | 'indeterminate'`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -66,6 +67,12 @@ pub enum CheckedState {
 impl From<bool> for CheckedState {
     fn from(checked: bool) -> Self {
         if checked { Self::Checked } else { Self::Unchecked }
+    }
+}
+
+impl gui::value::Convert<CheckedState> for bool {
+    fn convert(self) -> CheckedState {
+        self.into()
     }
 }
 
@@ -143,16 +150,30 @@ pub fn root(
     required: bool,
     set: impl Fn(CheckedState) + 'static,
 ) -> Div {
-    availability
-        .apply(
-            d.role(Role::CheckBox)
-                .aria_checked(state.aria())
-                .aria_required(required)
-                .focusable(),
-        )
+    root_live(d, move || state, move || availability, required, set)
+}
+
+/// Bind a mounted box's state and read the same state when a press arrives.
+#[must_use]
+pub fn root_live<M>(
+    d: Div,
+    state: impl Fn() -> CheckedState + Clone + 'static,
+    availability: impl Fn() -> Availability + Clone + 'static,
+    required: impl gui::value::IntoValue<bool, M>,
+    set: impl Fn(CheckedState) + 'static,
+) -> Div {
+    let checked = state.clone();
+    let disabled = availability.clone();
+    let unavailable = availability.clone();
+    d.role(Role::CheckBox)
+        .aria_checked(move || checked().aria())
+        .aria_required(required)
+        .focusable()
+        .disabled(move || disabled() == Availability::Disabled)
+        .unavailable(move || unavailable() == Availability::Unavailable)
         .on_click(move |_| {
-            if availability.actionable() {
-                set(state.toggled());
+            if availability().actionable() {
+                set(state().toggled());
             }
         })
         .on_key_down(enter_does_nothing)
@@ -218,33 +239,33 @@ pub enum Member<T> {
 
 /// A group of boxes writing one list (reka's `CheckboxGroupRoot`): made
 /// once in the group's setup, `Copy`.
-pub struct CheckboxGroup<P: 'static, T: 'static> {
-    value: UseModel<P, Vec<T>>,
+pub struct CheckboxGroup<T: 'static> {
+    value: UseModel<Vec<T>>,
     /// How many values the list may hold; none is no limit.
     max: Signal<Option<usize>>,
     roving: Roving<Member<T>>,
 }
 
-impl<P: 'static, T: 'static> Clone for CheckboxGroup<P, T> {
+impl<T: 'static> Clone for CheckboxGroup<T> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static, T: 'static> Copy for CheckboxGroup<P, T> {}
+impl<T: 'static> Copy for CheckboxGroup<T> {}
 
-impl<P: 'static, T: 'static> std::fmt::Debug for CheckboxGroup<P, T> {
+impl<T: 'static> std::fmt::Debug for CheckboxGroup<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CheckboxGroup").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static, T: Clone + PartialEq + 'static> CheckboxGroup<P, T> {
+impl<T: Clone + PartialEq + 'static> CheckboxGroup<T> {
     /// A group writing `value` (the group's `v-model`), navigated in
     /// `direction`; called in setup.
     #[must_use]
     #[track_caller]
-    pub fn new(value: UseModel<P, Vec<T>>, direction: impl Into<ReadDirection>) -> Self {
+    pub fn new(value: UseModel<Vec<T>>, direction: impl Into<ReadDirection>) -> Self {
         Self {
             value,
             max: Signal::labeled("checkbox group max", None),
@@ -265,13 +286,13 @@ impl<P: 'static, T: Clone + PartialEq + 'static> CheckboxGroup<P, T> {
     /// The values checked (tracked).
     #[must_use]
     pub fn values(self) -> Vec<T> {
-        self.value.get()
+        self.value.get().unwrap_or_default()
     }
 
     /// Whether `value` is checked (tracked).
     #[must_use]
     pub fn checked(self, value: &T) -> bool {
-        self.value.with(|v| v.contains(value))
+        self.value.with(|v| v.contains(value)).unwrap_or(false)
     }
 
     /// Whether `value`, not checked, is held back by the limit (tracked):
@@ -281,6 +302,7 @@ impl<P: 'static, T: Clone + PartialEq + 'static> CheckboxGroup<P, T> {
         let max = self.max.get();
         self.value
             .with(|v| !v.contains(value) && max.is_some_and(|m| v.len() >= m))
+            .unwrap_or(false)
     }
 
     /// Check `value` or let it go, as a click on its box does.
@@ -300,24 +322,25 @@ impl<P: 'static, T: Clone + PartialEq + 'static> CheckboxGroup<P, T> {
     /// Tab stop and takes the arrow keys; it sets the node's key handler.
     #[must_use]
     pub fn item(self, d: Div, value: T, node: NodeRef, focus: FocusHandle, availability: Availability) -> Div {
-        let checked = self.checked(&value);
-        let availability = match availability {
-            Availability::Enabled if self.limited(&value) => Availability::Unavailable,
+        let key = value.clone();
+        let usable = gui::Computed::new(move || match availability {
+            Availability::Enabled if self.limited(&key) => Availability::Unavailable,
             a => a,
-        };
-        let item = Item::new(Member::Box(value.clone()), focus).availability(availability);
-        let d = root(
+        });
+        let checked = value.clone();
+        let member = value.clone();
+        let d = root_live(
             d.node_ref(node),
-            CheckedState::from(checked),
-            availability,
+            move || self.checked(&checked).into(),
+            move || usable.get(),
             false,
-            move |_| {
-                self.flip(&value);
-            },
+            move |_| self.flip(&value),
         );
         let roving = self.roving;
         roving
-            .member(d, item)
+            .member_bound(d, focus, move || {
+                Item::new(Member::Box(member.clone()), focus).availability(usable.get())
+            })
             .on_key_down(move |ev| enter_does_nothing(ev) || roving.key(focus, ev).consumed())
     }
 
@@ -337,13 +360,22 @@ impl<P: 'static, T: Clone + PartialEq + 'static> CheckboxGroup<P, T> {
         availability: Availability,
     ) -> Div {
         let values: Rc<[T]> = all.iter().map(|(v, _)| v.clone()).collect();
-        let state = self.value.with(|v| parent_state(v, &values));
+        let group_values = Rc::clone(&values);
+        let state = move || self.value.with(|v| parent_state(v, &group_values)).unwrap_or_default();
         let d = all.iter().fold(d, |d, &(_, node)| d.controls(node));
-        let d = root(d, state, availability, false, move |_| {
-            let max = self.max.get_untracked();
-            let next = gui::untracked(|| self.value.with(|v| parent_toggled(v, &values, |x| usable(x), max)));
-            self.value.set(next);
-        });
+        let d = root_live(
+            d,
+            state,
+            move || availability,
+            false,
+            move |_| {
+                let max = self.max.get_untracked();
+                let next = gui::untracked(|| self.value.with(|v| parent_toggled(v, &values, |x| usable(x), max)));
+                if let Some(next) = next {
+                    self.value.set(next);
+                }
+            },
+        );
         let roving = self.roving;
         roving
             .member(d, Item::new(Member::Parent, focus).availability(availability))

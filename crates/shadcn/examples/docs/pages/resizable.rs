@@ -1,6 +1,6 @@
 use gui::prelude::*;
-use gui::{Model, ScenarioError, Signal, div, text};
-use shadcn::{Orientation, resizable_handle, resizable_panel, resizable_panel_group, theme};
+use gui::{ScenarioError, Signal, div, text};
+use shadcn::{PanelConstraints, ResizableOptions, resizable_panel_group, theme};
 
 use crate::{Render, Shot, page, section};
 
@@ -21,55 +21,52 @@ pub fn render() -> Render {
     let grip_v = Signal::labeled("resizable sizes", vec![25.0_f64, 75.0]);
     Box::new(move || {
         let t = theme();
-        let demo = resizable_panel_group(Orientation::Horizontal)
-            .model(Model::bind(outer))
-            .max_width(448.0)
-            .min_width(450.0)
-            .radius(10.0)
-            .border(1.0)
-            .border_color(t.border)
-            .child(
-                resizable_panel(0).child(
-                    div()
-                        .display(Display::Flex)
-                        .height(200.0)
-                        .align_items(Align::Center)
-                        .justify_content(Justify::Center)
-                        .padding(24.0)
-                        .child(text("One").font_weight(600)),
-                ),
+        let horizontal = ResizableOptions::default();
+        let down = ResizableOptions {
+            orientation: Axis::Vertical,
+            ..horizontal
+        };
+        let frame = move |root: gui::Div| root.radius(10.0).border(1.0).border_color(t.border);
+        let demo = resizable_panel_group(outer, horizontal, move |cx| {
+            let nested = resizable_panel_group(gui::Bind::default_value(vec![25.0, 75.0]), down, |inner| {
+                inner.group(
+                    |d| d,
+                    [
+                        inner.panel(0, PanelConstraints::default(), label("Two")),
+                        inner.handle(0, false, false),
+                        inner.panel(1, PanelConstraints::default(), label("Three")),
+                    ],
+                )
+            });
+            cx.group(
+                |d| frame(d).max_width(448.0).min_width(450.0),
+                [
+                    cx.panel(0, PanelConstraints::default(), label("One").height(200.0)),
+                    cx.handle(0, false, false),
+                    cx.panel(1, PanelConstraints::default(), nested),
+                ],
             )
-            .child(resizable_handle(0, false))
-            .child(
-                resizable_panel(1).child(
-                    resizable_panel_group(Orientation::Vertical)
-                        .default_layout(&[25.0, 75.0])
-                        .child(resizable_panel(0).child(label("Two")))
-                        .child(resizable_handle(0, false))
-                        .child(resizable_panel(1).child(label("Three"))),
-                ),
-            );
-        let handle = resizable_panel_group(Orientation::Horizontal)
-            .model(Model::bind(grip))
-            .min_height(200.0)
-            .max_width(448.0)
-            .min_width(450.0)
-            .radius(10.0)
-            .border(1.0)
-            .border_color(t.border)
-            .child(resizable_panel(0).child(label("Sidebar")))
-            .child(resizable_handle(0, true))
-            .child(resizable_panel(1).child(label("Content")));
-        let vertical = resizable_panel_group(Orientation::Vertical)
-            .model(Model::bind(grip_v))
-            .height(200.0)
-            .width(400.0)
-            .radius(10.0)
-            .border(1.0)
-            .border_color(t.border)
-            .child(resizable_panel(0).child(label("Header")))
-            .child(resizable_handle(0, true))
-            .child(resizable_panel(1).child(label("Content")));
+        });
+        let handle = resizable_panel_group(grip, horizontal, move |cx| {
+            cx.group(
+                |d| frame(d).min_height(200.0).max_width(448.0).min_width(450.0),
+                [
+                    cx.panel(0, PanelConstraints::default(), label("Sidebar")),
+                    cx.handle(0, true, false),
+                    cx.panel(1, PanelConstraints::default(), label("Content")),
+                ],
+            )
+        });
+        let vertical = resizable_panel_group(grip_v, down, move |cx| {
+            cx.group(
+                |d| frame(d).height(200.0).width(400.0),
+                [
+                    cx.panel(0, PanelConstraints::default(), label("Header")),
+                    cx.handle(0, true, false),
+                    cx.panel(1, PanelConstraints::default(), label("Content")),
+                ],
+            )
+        });
         let sizes = |s: &Signal<Vec<f64>>| {
             s.get()
                 .iter()

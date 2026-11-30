@@ -143,6 +143,7 @@ struct Parts<T: 'static> {
     /// own layout callback on each option's node (never by a render or a
     /// setup), and let go of with the options that left.
     boxes: WorldRefCell<HashMap<FocusId, Bounds>>,
+    option_heights: gui::Registry<(T, Signal<f32>)>,
     list_box: WorldCell<Option<Bounds>>,
     /// The list's scroll: made in the select's setup, so it goes with the
     /// select's scope; started afresh as the list opens and as it is
@@ -240,6 +241,7 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
             parts: Signal::new(Rc::new(Parts {
                 items: Collection::new(),
                 boxes: WorldRefCell::new("a select's option boxes", HashMap::new()),
+                option_heights: gui::Registry::new(),
                 list_box: WorldCell::new("a select's list box", None),
                 scroll: ScrollHandle::new(),
                 stepping: WorldCell::new("a select's scroll step timer", None),
@@ -1075,6 +1077,8 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
         let avail = Rc::new(avail);
         let parts = self.parts();
         let id = focus.id();
+        let height = Signal::new(0.0);
+        parts.option_heights.register((value.clone(), height));
         let measured = Rc::clone(&parts);
         let (item_value, chosen_value) = (value.clone(), value);
         let item_avail = Rc::clone(&avail);
@@ -1091,6 +1095,9 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
             .aria_selected(move || chosen.get())
             .tab_stop(false)
             .on_measured(move |b| {
+                if height.is_alive() {
+                    height.set(b.height);
+                }
                 measured.boxes.with_mut(|boxes| {
                     boxes.insert(id, *b);
                     let laid = measured.items.len();
@@ -1148,14 +1155,20 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
             if !aligned {
                 return popper;
             }
-            let part = self.anchor().and_then(|a| {
-                self.alignment_parts
-                    .with(|mut items| items.find(|(v, _)| *v == a).map(|(_, part)| *part))
-            });
-            match part {
-                Some(part) => crate::popper::over(part, self.value_part, self.direction(), self.aligned_min_height()),
-                None => popper,
-            }
+            let Some(anchor) = self.anchor() else {
+                return popper;
+            };
+            self.alignment_parts.with(|mut parts| {
+                let Some((_, part)) = parts.find(|(v, _)| *v == anchor) else {
+                    return popper;
+                };
+                let height = self.parts().option_heights.with(|mut items| {
+                    items
+                        .find(|(v, _)| *v == anchor)
+                        .map_or(0.0, |(_, height)| height.get())
+                });
+                crate::popper::over(*part, self.value_part, self.direction(), 5.0 * height)
+            })
         }
     }
 }

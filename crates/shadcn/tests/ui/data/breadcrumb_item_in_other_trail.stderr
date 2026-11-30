@@ -1,0 +1,31 @@
+error: lifetime may not live long enough
+ --> tests/ui/data/breadcrumb_item_in_other_trail.rs:4:5
+  |
+3 | fn wrong_parent<'a, 'b>(left: BreadcrumbCx<'a>, right: BreadcrumbCx<'b>) -> BreadcrumbList<'a> {
+  |                 --  -- lifetime `'b` defined here
+  |                 |
+  |                 lifetime `'a` defined here
+4 |     left.list().child(right.item())
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ function was supposed to return data with lifetime `'b` but it is returning data with lifetime `'a`
+  |
+  = help: consider adding the following bound: `'a: 'b`
+  = note: requirement occurs because of the type `BreadcrumbList<'_>`, which makes the generic argument `'_` invariant
+  = note: the struct `BreadcrumbList<'s>` is invariant over the parameter `'s`
+  = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error: lifetime may not live long enough
+ --> tests/ui/data/breadcrumb_item_in_other_trail.rs:4:5
+  |
+3 | fn wrong_parent<'a, 'b>(left: BreadcrumbCx<'a>, right: BreadcrumbCx<'b>) -> BreadcrumbList<'a> {
+  |                 --  -- lifetime `'b` defined here
+  |                 |
+  |                 lifetime `'a` defined here
+4 |     left.list().child(right.item())
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ function was supposed to return data with lifetime `'a` but it is returning data with lifetime `'b`
+  |
+  = help: consider adding the following bound: `'b: 'a`
+  = note: requirement occurs because of the type `BreadcrumbList<'_>`, which makes the generic argument `'_` invariant
+  = note: the struct `BreadcrumbList<'s>` is invariant over the parameter `'s`
+  = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+help: `'a` and `'b` must be the same: replace one with the other

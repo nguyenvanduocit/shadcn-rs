@@ -324,3 +324,21 @@ Machine rebooted ~08:28; /tmp/m10 wiped. Restored from transcripts (Write/Edit/R
 - PRESENCE-EXIT (D131, issue 160) and RELOCATE (D130, issue 154) done (6cc17ae8, r2 each).
 - GATE-LAY go (669f2714, D133). Counts and the budget pass. The instruction rise is engine-wide (the badge control is +61%) and is filed for RELEASE.
 - Started PORT-overlay and PORT-menu. Form, data and content overlap S9C's uncommitted style files from another session.
+- LAYER-POLICY done (841e0981, D134, r2). A policy updates in place, the compositor tables follow modality, and the a11y budget is the region plus each root that changes.
+- FOCUS-CHAIN done (7497a56a, D135, r2). Dropdown → dialog → toast returns focus to the trigger. The chain is bounded, and LAYER-POLICY's focus items 2 and 3 are included.
+- LAY-DIRTY started (r1, issues 150/151/154). Issue 184 (navigation Tab order follows the declarer, not the trigger) is with the architect.
+- Issue 184 is an engine gap (D137). TAB-AFTER-REF makes `tab_after` a NodeRef value or closure, resolved anywhere in the frame; D138 adds the cycle rule.
+- PORT-overlay done (2e57d0b4, r2). Overlay legacy is 0, all 15 demos score 100, open bindings are 12/4/13 (D139), and modal policy is live.
+- PORT-menu passed r2 and waits for TAB-AFTER-REF to commit. LAY-DIRTY r1 failed Codex review (an absolute grid item, and a hidden sibling making the scan O(N)); Claude's review is pending.
+- TAB-AFTER-REF done (49b4eaf6, r2, issue 184 closed). PORT-menu done (8992dbb9, r2). Menu legacy is 0.
+- Started PORT-form and PORT-data.
+- LAY-DIRTY done (3dae0ce5, r2). A one-row edit scans 4 slots at any N, offstage siblings included; positioned boxes are re-placed on their own.
+- Engine gaps from the ports: GUI-TEXT-INPUT (issue 190, live read-only/type/placeholder) failed r1 Codex review on a keydown handler that sets read-only and still inserts; r2 is next. GUI-ATTR-LABEL (issues 191 and 192, optional a11y attributes and label activation) is in r1. S9C's idle files went to the ports; its Vega values are kept as they are.
+- GUI-TEXT-INPUT done (c33f5eff, r3). Input mode is live. A key keeps the path it had at dispatch (D141), and the public frame-only key entry points are gone.
+- D140: PhaseBinding runs count in `bindings`. BIND-COUNT started (issue 195).
+- D142: the accordion click floor is 3 bindings.
+- GUI-ATTR-LABEL is doing 193 and 198 (aria_current and aria_label becoming absent) plus the label-click refresh (192).
+- BIND-COUNT done (432bb640, r1). PhaseBinding runs count, and 27 rows are re-recorded under D140.
+- GUI-ATTR-LABEL r1 failed: label activation (4 IMPORTANT) needs to reuse the direct-click path. Presence passed. r2 is running.
+- GUI-ATTR-LABEL done (26431064, r2). Accessibility attributes can become absent. A label click equals a direct click on its control. The port callers land with PORT-form and PORT-data.
+- GUI-RESTYLE started (issues 208 and 209, D143): a parent restyle is a tracked write. PORT-form is at 0 form legacy; its flow test is blocked on GUI-RESTYLE.
