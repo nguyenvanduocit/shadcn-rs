@@ -101,13 +101,11 @@ impl DropdownMenu {
         false
     }
 
-    /// `d` as the trigger, usable as `availability` says. Called in render:
-    /// it reads whether the menu is open (tracked). Sets the node's click
-    /// and key handlers.
+    /// Bind the trigger's popup relations and install its click and key handlers.
     #[must_use]
     pub fn trigger(self, d: Div, availability: Availability) -> Div {
         let menu = self.menu;
-        let open = menu.is_open();
+        let open = move || menu.is_open();
         let d = menu
             .link()
             .trigger(d.track_focus(menu.trigger_focus()), open)
@@ -168,7 +166,9 @@ impl DropdownMenuFilter {
     /// own editing.
     #[must_use]
     pub fn field<K>(self, d: Node<K>) -> Node<K> {
-        let d = d.role(Role::SearchInput).active_descendant(self.menu.active_node());
+        let d = d
+            .role(Role::SearchInput)
+            .active_descendant(move || self.menu.active_node());
         if self.disabled {
             return d.disabled(true);
         }

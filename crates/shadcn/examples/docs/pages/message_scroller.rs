@@ -18,11 +18,9 @@ use shadcn::{
     MessageScrollerDirection, MessageScrollerProps, MessageScrollerScrollAlign, MessageScrollerScrollOptions,
     MessageScrollerScrollable, Orientation, Toast, ToastKind, ToggleGroupItem, bubble, bubble_content, button,
     dropdown_menu, dropdown_menu_content, dropdown_menu_group, dropdown_menu_item, dropdown_menu_label,
-    dropdown_menu_separator, dropdown_menu_trigger, hover_card, hover_card_content, hover_card_trigger,
-    input_group_addon, input_group_button, input_group_content, marker, message, message_content, message_header,
+    dropdown_menu_separator, dropdown_menu_trigger, hover_card, input_group_addon, input_group_button, input_group_content, marker, message, message_content, message_header,
     message_scroller, message_scroller_button, message_scroller_provider, message_scroller_viewport, select, slider,
-    tabs, theme, toast, toaster, toggle_group_item, toggle_group_multiple, tooltip, tooltip_content, tooltip_trigger,
-};
+    tabs, theme, toast, toaster, toggle_group_item, toggle_group_multiple, tooltip, };
 
 use super::demo_chat::{DemoChat, DemoMessage, Role, Turns, animated};
 use super::thread::{click_named, wait};
@@ -133,14 +131,10 @@ fn caption(words: &str) -> Text {
 
 /// An outline icon button resetting the demo, with a "Reset" tooltip.
 fn reset_button(disabled: bool, on: impl Fn() + 'static) -> impl IntoElement {
-    tooltip()
-        .child(tooltip_trigger(
-            button(ButtonVariant::Outline, ButtonSize::Icon)
+    tooltip(button(ButtonVariant::Outline, ButtonSize::Icon)
                 .disabled(disabled)
                 .child(icon(Icon::RotateCw))
-                .on_click(move |_| on()),
-        ))
-        .child(tooltip_content().child(text("Reset")))
+                .on_click(move |_| on()), text("Reset"))
 }
 
 /// What a thread shows before its first message.
@@ -974,7 +968,7 @@ impl Visibility {
                         t.muted_foreground.opacity(0.4)
                     })
             }));
-        let card = hover_card_content()
+        hover_card(bars, |panel| panel
             .side(Side::Left)
             .align(SideAlign::Center)
             .side_offset(-28.0)
@@ -1006,8 +1000,7 @@ impl Visibility {
                     .on_click(move |_| {
                         s.scroll_to_message(index, MessageScrollerScrollOptions::default());
                     })
-            }));
-        hover_card().child(hover_card_trigger(bars)).child(card).into_element()
+            }))).into_element()
     }
 
     fn view(&self) -> Div {

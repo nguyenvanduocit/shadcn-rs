@@ -74,10 +74,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gui::clock::{self, TimerId};
+use gui::component::once::UseModel;
 use gui::focus::FocusId;
 use gui::{
     AriaCurrent, Axis, Bounds, Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, KeyEvent, Layer, Members,
-    NamedKey, Role, Signal, UseModel,
+    NamedKey, Role, Signal,
 };
 
 use crate::collection::{Collection, Item};
@@ -124,13 +125,13 @@ impl NavValue for Signal<Option<String>> {
     }
 }
 
-impl<P: 'static> NavValue for UseModel<P, Option<String>> {
+impl NavValue for UseModel<Option<String>> {
     fn is(&self, value: &str) -> bool {
-        self.with(|v| v.as_deref() == Some(value))
+        self.with(|v| v.as_deref() == Some(value)) == Some(true)
     }
 
     fn current(&self) -> Option<String> {
-        self.get_untracked()
+        self.get_untracked().flatten()
     }
 
     fn set(&self, value: Option<String>) {
@@ -580,7 +581,7 @@ impl NavigationMenu {
     /// [`CLOSE_DELAY`], as the panel's own box does. Place it in a
     /// `gui::deferred` declared in the root whose Tab stops follow the open
     /// trigger ([`gui::Deferred::tab_after`] with
-    /// [`NavigationMenuItem::trigger_key`]), so Tab from the trigger enters
+    /// [`NavigationMenuItem::trigger_ref`]), so Tab from the trigger enters
     /// the panel and Tab past its end reaches the next item (what reka's
     /// focus proxy does).
     #[must_use]
@@ -758,11 +759,16 @@ impl NavigationMenuItem {
         me
     }
 
-    /// The key its trigger's node carries: a viewport's Tab stops follow it
-    /// ([`NavigationMenu::viewport`]).
+    /// The element key that keeps this trigger's identity in the list.
     #[must_use]
     pub fn trigger_key(self) -> gui::ElementKey {
         gui::key_of(&format!("navigation-menu-trigger {}", self.value()))
+    }
+
+    /// The trigger node used by the shared viewport's Tab-order binding.
+    #[must_use]
+    pub fn trigger_ref(self) -> gui::NodeRef {
+        self.link.trigger
     }
 
     /// The menu it is an item of.
@@ -899,7 +905,7 @@ impl NavigationMenuItem {
     /// click, hover, pointer and measured handlers.
     #[must_use]
     pub fn trigger(self, d: Div, availability: crate::Availability) -> Div {
-        let open = self.is_open();
+        let open = move || self.is_open();
         let (top, active) = self.nav.with(|n| (n.top.clone(), n.active));
         let focus = self.trigger;
         let d = self
@@ -911,7 +917,7 @@ impl NavigationMenuItem {
         // from its item), read where its trigger is: inside the landmark,
         // right after the trigger, as reka's panel in its `li` (or its
         // `aria-owns` node, with a viewport) is.
-        let d = if open { d.owns(self.link.content) } else { d };
+        let d = d.owns(move || if open() { vec![self.link.content] } else { Vec::new() });
         let d = d
             .on_measured(move |b| {
                 self.nav.measured(focus.id(), *b);

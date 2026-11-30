@@ -12,22 +12,15 @@ use gui::prelude::*;
 use gui::{Element, Scenario, div};
 use primitives::context::{MissingRoot, take_missing_roots};
 use shadcn::{
-    MenuItem, MessageScrollerDirection, QuestionnaireItem, SidebarMenuButtonSize, carousel_content, carousel_item,
-    carousel_next, carousel_previous, collapsible_content, collapsible_trigger, collapsible_trigger_as, combobox_input,
+    MessageScrollerDirection, QuestionnaireItem, SidebarMenuButtonSize, carousel_content, carousel_item, carousel_next,
+    carousel_previous, collapsible_content, collapsible_trigger, collapsible_trigger_as, combobox_input,
     combobox_item_indicator, combobox_items, combobox_list, combobox_trigger, command_input, command_list,
-    context_menu_checkbox_item, context_menu_content, context_menu_item, context_menu_radio_item, context_menu_sub,
-    context_menu_sub_content, context_menu_sub_trigger, context_menu_trigger, dropdown_menu,
-    dropdown_menu_checkbox_item, dropdown_menu_content, dropdown_menu_item, dropdown_menu_radio_item,
-    dropdown_menu_sub, dropdown_menu_sub_content, dropdown_menu_sub_trigger, dropdown_menu_trigger,
-    menubar_checkbox_item, menubar_content, menubar_item, menubar_radio_item, menubar_sub, menubar_sub_content,
-    menubar_sub_trigger, menubar_trigger, message_scroller_button, message_scroller_viewport, navigation_menu,
-    navigation_menu_content, navigation_menu_item, navigation_menu_trigger, questionnaire, questionnaire_choice,
-    questionnaire_error, questionnaire_error_with, questionnaire_input, questionnaire_item, questionnaire_next,
-    questionnaire_previous, questionnaire_progress, questionnaire_reset, questionnaire_skip, questionnaire_submit,
-    resizable_handle, resizable_panel, sidebar, sidebar_content, sidebar_group_action, sidebar_group_label,
-    sidebar_inset, sidebar_menu_action, sidebar_menu_badge, sidebar_menu_sub, sidebar_rail, sidebar_trigger,
-    tags_input_input, tags_input_item, tags_input_item_delete, toggle_group_item, trace_collapsible_content,
-    trace_collapsible_trigger,
+    message_scroller_button, message_scroller_viewport, questionnaire, questionnaire_choice, questionnaire_error,
+    questionnaire_error_with, questionnaire_input, questionnaire_item, questionnaire_next, questionnaire_previous,
+    questionnaire_progress, questionnaire_reset, questionnaire_skip, questionnaire_submit, resizable_handle,
+    resizable_panel, sidebar, sidebar_content, sidebar_group_action, sidebar_group_label, sidebar_inset,
+    sidebar_menu_action, sidebar_menu_badge, sidebar_menu_sub, sidebar_rail, sidebar_trigger, tags_input_input,
+    tags_input_item, tags_input_item_delete, toggle_group_item, trace_collapsible_content, trace_collapsible_trigger,
 };
 
 /// What `make` reported when mounted: drained before, so only this mount's.
@@ -86,7 +79,6 @@ needs_root! {
     a_message_scroller_viewport_outside_a_provider_reports_it: [("message_scroller_viewport", "message_scroller_provider")] => message_scroller_viewport(Vec::<u32>::new(), |_| ("", false), |_, _| div());
     a_message_scroller_button_outside_a_provider_reports_it: [("message_scroller_button", "message_scroller_provider")] => message_scroller_button(MessageScrollerDirection::End);
 
-    a_navigation_item_outside_a_menu_reports_it: [("navigation_menu_item", "navigation_menu")] => navigation_menu_item("a");
 
     a_questionnaire_progress_outside_a_questionnaire_reports_it: [("questionnaire_progress", "questionnaire")] => questionnaire_progress();
     a_questionnaire_item_outside_a_questionnaire_reports_it: [("questionnaire_item", "questionnaire")] => questionnaire_item("a");
@@ -119,85 +111,6 @@ needs_root! {
 
     a_toggle_group_item_outside_a_group_reports_it: [("toggle_group_item", "toggle_group")] => toggle_group_item("a");
 
-    a_dropdown_trigger_outside_its_menu_reports_it: [("dropdown_menu_trigger", "dropdown_menu")] => dropdown_menu_trigger(div());
-    a_context_menu_trigger_outside_its_menu_reports_it: [("context_menu_trigger", "context_menu")] => context_menu_trigger(div());
-    a_menubar_trigger_outside_a_menubar_menu_reports_it: [("menubar_trigger", "menubar_menu")] => menubar_trigger("a");
-}
-
-/// The shared menu parts, made as each public menu: the report names that
-/// menu's part and root, not the shared implementation's.
-macro_rules! menu_family {
-    ($family:ident, $root:literal, $group:literal, $content:ident, $sub_content:ident, $item:ident, $check:ident,
-     $radio:ident, $sub:ident, $sub_trigger:ident, $p:literal) => {
-        mod $family {
-            use super::*;
-
-            needs_root! {
-                content_outside_its_menu_reports_it: [(concat!($p, "_content"), $root)] => $content();
-                sub_content_outside_its_menu_reports_it: [(concat!($p, "_sub_content"), $root)] => $sub_content();
-                item_outside_its_menu_reports_it: [(concat!($p, "_item"), $root)] => $item("a", MenuItem::default());
-                checkbox_item_outside_its_menu_reports_it: [(concat!($p, "_checkbox_item"), $root)] => $check("a", false);
-                sub_outside_its_menu_reports_it: [(concat!($p, "_sub"), $root)] => $sub();
-                sub_trigger_outside_its_menu_reports_it: [(concat!($p, "_sub_trigger"), $root)] => $sub_trigger("a", MenuItem::default());
-                radio_item_alone_reports_its_menu_and_its_group: [(concat!($p, "_radio_item"), $root), (concat!($p, "_radio_item"), $group)] => $radio("a", "a", false);
-            }
-        }
-    };
-}
-
-menu_family!(
-    dropdown,
-    "dropdown_menu",
-    "dropdown_menu_radio_group",
-    dropdown_menu_content,
-    dropdown_menu_sub_content,
-    dropdown_menu_item,
-    dropdown_menu_checkbox_item,
-    dropdown_menu_radio_item,
-    dropdown_menu_sub,
-    dropdown_menu_sub_trigger,
-    "dropdown_menu"
-);
-menu_family!(
-    context,
-    "context_menu",
-    "context_menu_radio_group",
-    context_menu_content,
-    context_menu_sub_content,
-    context_menu_item,
-    context_menu_checkbox_item,
-    context_menu_radio_item,
-    context_menu_sub,
-    context_menu_sub_trigger,
-    "context_menu"
-);
-menu_family!(
-    menubar,
-    "menubar_menu",
-    "menubar_radio_group",
-    menubar_content,
-    menubar_sub_content,
-    menubar_item,
-    menubar_checkbox_item,
-    menubar_radio_item,
-    menubar_sub,
-    menubar_sub_trigger,
-    "menubar"
-);
-
-/// A part that needs an inner root, made in its outer root without it: only
-/// the inner root is reported.
-#[test]
-fn a_radio_item_in_a_menu_without_its_group_reports_the_group() {
-    let got = reports(|| {
-        dropdown_menu()
-            .child(dropdown_menu_radio_item("a", "a", false))
-            .into_element()
-    });
-    assert_eq!(
-        pairs(&got),
-        vec![("dropdown_menu_radio_item", "dropdown_menu_radio_group")]
-    );
 }
 
 #[test]
@@ -215,23 +128,6 @@ fn questionnaire_parts_in_a_questionnaire_without_an_item_report_the_item() {
             ("questionnaire_choice", "questionnaire_item"),
             ("questionnaire_input", "questionnaire_item"),
             ("questionnaire_error", "questionnaire_item"),
-        ]
-    );
-}
-
-#[test]
-fn navigation_parts_in_a_navigation_menu_without_an_item_report_the_item() {
-    let got = reports(|| {
-        navigation_menu()
-            .child(navigation_menu_trigger("a"))
-            .child(navigation_menu_content())
-            .into_element()
-    });
-    assert_eq!(
-        pairs(&got),
-        vec![
-            ("navigation_menu_trigger", "navigation_menu_item"),
-            ("navigation_menu_content", "navigation_menu_item"),
         ]
     );
 }

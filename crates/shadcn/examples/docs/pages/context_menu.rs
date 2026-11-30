@@ -3,7 +3,7 @@ use gui::{Icon, Modifiers, NamedKey, ScenarioError, Signal, div, icon, text_boun
 use shadcn::{
     MenuItem, context_menu, context_menu_checkbox_item, context_menu_content, context_menu_item, context_menu_label,
     context_menu_radio_group, context_menu_radio_item, context_menu_separator, context_menu_shortcut, context_menu_sub,
-    context_menu_sub_content, context_menu_sub_trigger, context_menu_trigger, theme,
+    context_menu_sub_content, context_menu_sub_trigger, context_menu_trigger,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -14,14 +14,16 @@ pub fn render() -> Render {
     let full_urls = Signal::labeled("show full urls", false);
     let person = Signal::labeled("person", String::from("pedro"));
     Box::new(move || {
-        let t = theme();
+        let t = shadcn::use_theme();
         let act = |name: &'static str| move |_| last.set(name.to_owned());
         let item = |name: &'static str, opts: MenuItem| context_menu_item(name, opts).on_select(act(name)).child(name);
         let with_icon = |glyph: Icon, name: &'static str, opts: MenuItem| {
             let muted = opts.variant == shadcn::MenuItemVariant::Default;
             context_menu_item(name, opts)
                 .on_select(act(name))
-                .child(icon(glyph).when(muted, |i| i.text_color(t.muted_foreground)))
+                .child(icon(glyph).when(muted, |i| {
+                    i.text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground))
+                }))
                 .child(name)
         };
 
@@ -79,21 +81,18 @@ pub fn render() -> Render {
             .radius(8.0)
             // `border-dashed`: gui strokes borders solid only.
             .border(1.0)
-            .border_color(t.border)
+            .border_color(move || t.color(shadcn::theme::ColorRole::Border))
             .text_size(14.0)
             .line_height(20.0)
             .child("Right click here");
         page(
             "Context Menu",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(24.0)
-                .child(demo(
+            gui::column(|lay| {
+                lay.hug(demo(
                     "ContextMenuDemo.vue",
                     context_menu().child(context_menu_trigger(area)).child(content),
-                ))
-                .child(
+                ));
+                lay.hug(
                     text_bound(move || {
                         format!(
                             "Last action: {}. Bookmarks: {}. Person: {}.",
@@ -104,8 +103,10 @@ pub fn render() -> Render {
                     })
                     .text_size(14.0)
                     .line_height(20.0)
-                    .text_color(t.muted_foreground),
-                ),
+                    .text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground)),
+                );
+            })
+            .gap(24.0),
         )
     })
 }

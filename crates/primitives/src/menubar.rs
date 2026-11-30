@@ -41,7 +41,7 @@
 
 use std::rc::Rc;
 
-use gui::{DismissReason, Div, HasPopup, KeyEvent, NamedKey, Role, Signal, UseModel};
+use gui::{DismissReason, Div, HasPopup, KeyEvent, NamedKey, Role, Signal};
 
 use crate::availability::Availability;
 use crate::collection::Item;
@@ -72,20 +72,6 @@ impl BarValue for Signal<String> {
         if self.with_untracked(|v| *v != value) {
             Signal::set(self, value);
         }
-    }
-}
-
-impl<P: 'static> BarValue for UseModel<P, String> {
-    fn is(&self, value: &str) -> bool {
-        self.with(|v| v == value)
-    }
-
-    fn current(&self) -> String {
-        self.get_untracked()
-    }
-
-    fn set(&self, value: String) {
-        UseModel::set(self, value);
     }
 }
 
@@ -307,12 +293,10 @@ impl MenubarMenu {
     }
 
     /// `d` as this menu's trigger, labelled `label` for the bar's order,
-    /// usable as `availability` says. Called in render: it reads whether
-    /// the menu is open (tracked). Sets the node's key, press and hover
-    /// handlers.
+    /// usable as `availability` says. Its expanded state follows the open menu.
     #[must_use]
     pub fn trigger(self, d: Div, label: impl Into<Rc<str>>, availability: Availability) -> Div {
-        let open = self.menu.is_open();
+        let open = move || self.menu.is_open();
         let item = Item::new(self.value(), self.menu.trigger_focus())
             .label(label)
             .availability(availability);
@@ -343,5 +327,16 @@ impl MenubarMenu {
                 self.menu.open(OpenFocus::Content);
             }
         })
+    }
+}
+impl BarValue for gui::component::once::UseModel<String> {
+    fn is(&self, value: &str) -> bool {
+        self.with(|shown| shown == value).unwrap_or(false)
+    }
+    fn current(&self) -> String {
+        self.get_untracked().unwrap_or_default()
+    }
+    fn set(&self, value: String) {
+        self.set(value);
     }
 }

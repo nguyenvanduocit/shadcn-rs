@@ -1,9 +1,9 @@
 use gui::prelude::*;
-use gui::{Modifiers, NamedKey, ScenarioError, Signal, div, text_bound};
+use gui::{Modifiers, NamedKey, ScenarioError, Signal, text_bound};
 use shadcn::{
     MenuItem, menubar, menubar_checkbox_item, menubar_content, menubar_item, menubar_menu, menubar_radio_group,
     menubar_radio_item, menubar_separator, menubar_shortcut, menubar_sub, menubar_sub_content, menubar_sub_trigger,
-    menubar_trigger, theme,
+    menubar_trigger,
 };
 
 use crate::{MOTION_MS, Render, Shot, demo, motion_frames, page};
@@ -14,7 +14,7 @@ pub fn render() -> Render {
     let full_urls = Signal::labeled("full urls", true);
     let profile = Signal::labeled("profile", String::from("benoit"));
     Box::new(move || {
-        let t = theme();
+        let t = shadcn::use_theme();
         let act = |name: &'static str| move |_| last.set(name.to_owned());
         let item = |name: &'static str, opts: MenuItem| menubar_item(name, opts).on_select(act(name)).child(name);
         let short = |name: &'static str, opts: MenuItem, keys: &str| item(name, opts).child(menubar_shortcut(keys));
@@ -88,19 +88,16 @@ pub fn render() -> Render {
 
         page(
             "Menubar",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(24.0)
-                .child(demo(
+            gui::column(|lay| {
+                lay.hug(demo(
                     "MenubarDemo.vue",
                     menubar()
                         .child(menubar_menu().child(menubar_trigger("File")).child(file_menu))
                         .child(menubar_menu().child(menubar_trigger("Edit")).child(edit_menu))
                         .child(menubar_menu().child(menubar_trigger("View")).child(view_menu))
                         .child(menubar_menu().child(menubar_trigger("Profiles")).child(profiles_menu)),
-                ))
-                .child(
+                ));
+                lay.hug(
                     text_bound(move || {
                         format!(
                             "Last action: {}. Bookmarks bar: {}. Profile: {}.",
@@ -111,8 +108,10 @@ pub fn render() -> Render {
                     })
                     .text_size(14.0)
                     .line_height(20.0)
-                    .text_color(t.muted_foreground),
-                ),
+                    .text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground)),
+                );
+            })
+            .gap(24.0),
         )
     })
 }

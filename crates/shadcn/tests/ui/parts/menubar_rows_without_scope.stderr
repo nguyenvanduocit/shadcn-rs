@@ -1,0 +1,35 @@
+error[E0599]: no method named `into_element` found for struct `MenuEntry<F, V>` in the current scope
+ --> tests/ui/parts/menubar_rows_without_scope.rs:4:68
+  |
+4 |     let _ = shadcn::menubar_item("A", shadcn::MenuItem::default()).into_element();
+  |                                                                    ^^^^^^^^^^^^ method not found in `MenuEntry<primitives::menubar::MenubarMenu, ()>`
+
+error[E0599]: no method named `into_element` found for struct `MenuEntry<F, V>` in the current scope
+ --> tests/ui/parts/menubar_rows_without_scope.rs:5:55
+  |
+5 |     let _ = shadcn::menubar_checkbox_item("A", false).into_element();
+  |                                                       ^^^^^^^^^^^^ method not found in `MenuEntry<primitives::menubar::MenubarMenu, gui::Bind<bool>>`
+
+error[E0599]: no method named `into_element` found for struct `MenuEntry<F, V>` in the current scope
+ --> tests/ui/parts/menubar_rows_without_scope.rs:6:57
+  |
+6 |     let _ = shadcn::menubar_radio_item("A", "a", false).into_element();
+  |                                                         ^^^^^^^^^^^^ method not found in `MenuEntry<primitives::menubar::MenubarMenu, String>`
+
+error[E0599]: no method named `into_element` found for struct `Submenu<F>` in the current scope
+ --> tests/ui/parts/menubar_rows_without_scope.rs:7:35
+  |
+7 |     let _ = shadcn::menubar_sub().into_element();
+  |                                   ^^^^^^^^^^^^ method not found in `Submenu<primitives::menubar::MenubarMenu>`
+
+error[E0599]: no method named `into_element` found for struct `MenuTrigger<F>` in the current scope
+ --> tests/ui/parts/menubar_rows_without_scope.rs:8:75
+  |
+8 |     let _ = shadcn::menubar_sub_trigger("A", shadcn::MenuItem::default()).into_element();
+  |                                                                           ^^^^^^^^^^^^ method not found in `MenuTrigger<SubScope<primitives::menubar::MenubarMenu>>`
+
+error[E0599]: no method named `into_element` found for struct `MenuPanel<F>` in the current scope
+ --> tests/ui/parts/menubar_rows_without_scope.rs:9:43
+  |
+9 |     let _ = shadcn::menubar_sub_content().into_element();
+  |                                           ^^^^^^^^^^^^ method not found in `MenuPanel<SubScope<primitives::menubar::MenubarMenu>>`

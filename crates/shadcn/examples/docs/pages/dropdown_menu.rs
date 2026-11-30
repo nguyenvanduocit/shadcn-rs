@@ -4,7 +4,7 @@ use shadcn::{
     ButtonSize, ButtonVariant, MenuItem, button, dropdown_menu, dropdown_menu_checkbox_item, dropdown_menu_content,
     dropdown_menu_group, dropdown_menu_item, dropdown_menu_label, dropdown_menu_radio_group, dropdown_menu_radio_item,
     dropdown_menu_separator, dropdown_menu_shortcut, dropdown_menu_sub, dropdown_menu_sub_content,
-    dropdown_menu_sub_trigger, dropdown_menu_trigger, theme,
+    dropdown_menu_sub_trigger, dropdown_menu_trigger,
 };
 
 use crate::{MOTION_MS, Render, Shot, demo, motion_frames, page, section};
@@ -16,7 +16,7 @@ pub fn render() -> Render {
     let panel = Signal::labeled("panel", false);
     let position = Signal::labeled("position", String::from("bottom"));
     Box::new(move || {
-        let t = theme();
+        let t = shadcn::use_theme();
         let item = |name: &'static str| {
             dropdown_menu_item(name, MenuItem::default())
                 .on_select(move |_| last.set(name.to_owned()))
@@ -26,7 +26,7 @@ pub fn render() -> Render {
         let with_icon = |glyph: Icon, name: &'static str| {
             dropdown_menu_item(name, MenuItem::default())
                 .on_select(move |_| last.set(name.to_owned()))
-                .child(icon(glyph).text_color(t.muted_foreground))
+                .child(icon(glyph).text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground)))
                 .child(name)
         };
         let open = |name: &str| button(ButtonVariant::Outline, ButtonSize::Default).child(name.to_owned());
@@ -109,12 +109,9 @@ pub fn render() -> Render {
 
         page(
             "Dropdown Menu",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(24.0)
-                .child(demo("DropdownMenuDemo.vue", account_menu))
-                .child(section(
+            gui::column(|lay| {
+                lay.hug(demo("DropdownMenuDemo.vue", account_menu));
+                lay.hug(section(
                     "Checkboxes, radio group",
                     div()
                         .display(Display::Flex)
@@ -123,8 +120,8 @@ pub fn render() -> Render {
                         .gap(16.0)
                         .child(checkbox_menu)
                         .child(radio_menu),
-                ))
-                .child(
+                ));
+                lay.hug(
                     text_bound(move || {
                         format!(
                             "Last action: {}. Position: {}. Panel: {}.",
@@ -135,8 +132,10 @@ pub fn render() -> Render {
                     })
                     .text_size(14.0)
                     .line_height(20.0)
-                    .text_color(t.muted_foreground),
-                ),
+                    .text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground)),
+                );
+            })
+            .gap(24.0),
         )
     })
 }

@@ -1,0 +1,35 @@
+error[E0599]: no method named `into_element` found for struct `MenuEntry<F, V>` in the current scope
+ --> tests/ui/parts/dropdown_menu_rows_without_scope.rs:4:74
+  |
+4 |     let _ = shadcn::dropdown_menu_item("A", shadcn::MenuItem::default()).into_element();
+  |                                                                          ^^^^^^^^^^^^ method not found in `MenuEntry<primitives::dropdown_menu::DropdownMenu, ()>`
+
+error[E0599]: no method named `into_element` found for struct `MenuEntry<F, V>` in the current scope
+ --> tests/ui/parts/dropdown_menu_rows_without_scope.rs:5:61
+  |
+5 |     let _ = shadcn::dropdown_menu_checkbox_item("A", false).into_element();
+  |                                                             ^^^^^^^^^^^^ method not found in `MenuEntry<primitives::dropdown_menu::DropdownMenu, gui::Bind<bool>>`
+
+error[E0599]: no method named `into_element` found for struct `MenuEntry<F, V>` in the current scope
+ --> tests/ui/parts/dropdown_menu_rows_without_scope.rs:6:63
+  |
+6 |     let _ = shadcn::dropdown_menu_radio_item("A", "a", false).into_element();
+  |                                                               ^^^^^^^^^^^^ method not found in `MenuEntry<primitives::dropdown_menu::DropdownMenu, String>`
+
+error[E0599]: no method named `into_element` found for struct `Submenu<F>` in the current scope
+ --> tests/ui/parts/dropdown_menu_rows_without_scope.rs:7:41
+  |
+7 |     let _ = shadcn::dropdown_menu_sub().into_element();
+  |                                         ^^^^^^^^^^^^ method not found in `Submenu<primitives::dropdown_menu::DropdownMenu>`
+
+error[E0599]: no method named `into_element` found for struct `MenuTrigger<F>` in the current scope
+ --> tests/ui/parts/dropdown_menu_rows_without_scope.rs:8:81
+  |
+8 |     let _ = shadcn::dropdown_menu_sub_trigger("A", shadcn::MenuItem::default()).into_element();
+  |                                                                                 ^^^^^^^^^^^^ method not found in `MenuTrigger<SubScope<primitives::dropdown_menu::DropdownMenu>>`
+
+error[E0599]: no method named `into_element` found for struct `MenuPanel<F>` in the current scope
+ --> tests/ui/parts/dropdown_menu_rows_without_scope.rs:9:49
+  |
+9 |     let _ = shadcn::dropdown_menu_sub_content().into_element();
+  |                                                 ^^^^^^^^^^^^ method not found in `MenuPanel<SubScope<primitives::dropdown_menu::DropdownMenu>>`

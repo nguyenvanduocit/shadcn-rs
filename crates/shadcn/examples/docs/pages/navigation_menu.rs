@@ -1,9 +1,10 @@
 use gui::prelude::*;
-use gui::{Element, Icon, Modifiers, NamedKey, ScenarioError, Signal, div, icon, text, text_bound};
-use shadcn::focus::StateLook;
+use gui::{Icon, Modifiers, NamedKey, ScenarioError, Signal, div, icon, text, text_bound};
+use shadcn::theme::ColorRole;
 use shadcn::{
-    navigation_menu, navigation_menu_content, navigation_menu_item, navigation_menu_link, navigation_menu_link_as,
-    navigation_menu_list, navigation_menu_trigger, navigation_menu_trigger_style, theme,
+    NavigationPanel, NavigationPanelPart, navigation_menu, navigation_menu_content, navigation_menu_item,
+    navigation_menu_link, navigation_menu_link_as, navigation_menu_list, navigation_menu_trigger,
+    navigation_menu_trigger_style, use_theme,
 };
 
 use crate::{Render, Shot, demo, motion_frames, page};
@@ -35,13 +36,24 @@ const COMPONENTS: [(&str, &str); 6] = [
     ),
 ];
 
+fn stack<'s>(
+    panel: NavigationPanel<'s>,
+    width: f32,
+    links: impl IntoIterator<Item = NavigationPanelPart<'s>>,
+) -> NavigationPanelPart<'s> {
+    panel.group(
+        div().display(Display::Grid).width(width).gap(16.0),
+        [panel.group(div(), links)],
+    )
+}
+
 pub fn render() -> Render {
     let visited = Signal::labeled("visited", String::from("nowhere yet"));
     Box::new(move || {
-        let t = theme();
-        let go = |to: &'static str| move |()| visited.set(to.to_owned());
+        let t = use_theme();
+        let go = move |to: &'static str| move |()| visited.set(to.to_owned());
         // `NavigationMenuItem.vue`, the demo's list item.
-        let list_item = |title: &'static str, body: &'static str| {
+        let list_item = move |title: &'static str, body: &'static str| {
             navigation_menu_link(false, go(title))
                 .child(
                     text(title)
@@ -52,34 +64,27 @@ pub fn render() -> Render {
                 )
                 .child(
                     text(body)
-                        .text_color(t.muted_foreground)
+                        .text_color(move || t.color(ColorRole::MutedForeground))
                         .line_clamp(2)
                         .text_size(14.0)
                         .line_height(20.0)
                         .line_height(LineHeight::Relative(1.375)),
                 )
         };
-        let titled = |title: &'static str, body: &'static str| {
+        let titled = move |title: &'static str, body: &'static str| {
             navigation_menu_link(false, go(title))
                 .child(text(title).font_weight(500))
-                .child(text(body).text_color(t.muted_foreground))
+                .child(text(body).text_color(move || t.color(ColorRole::MutedForeground)))
         };
-        let plain = |label: &'static str| navigation_menu_link(false, go(label)).child(label);
-        let with_icon = |glyph: Icon, label: &'static str| {
+        let plain = move |label: &'static str| navigation_menu_link(false, go(label)).child(label);
+        let with_icon = move |glyph: Icon, label: &'static str| {
             navigation_menu_link(false, go(label))
                 .display(Display::Flex)
                 .flex_direction(FlexDirection::Row)
                 .align_items(Align::Center)
                 .gap(8.0)
-                .child(icon(glyph).text_color(t.muted_foreground))
+                .child(icon(glyph).text_color(move || t.color(ColorRole::MutedForeground)))
                 .child(label)
-        };
-        let stack = |width: f32, links: Vec<Element>| {
-            div()
-                .display(Display::Grid)
-                .width(width)
-                .gap(16.0)
-                .child(div().children(links))
         };
 
         // `bg-linear-to-b from-muted/50 to-muted`: gui paints no gradients, so the end colour fills it.
@@ -92,8 +97,13 @@ pub fn render() -> Render {
             .map_root(|d| {
                 d.with_interaction(|d, i| {
                     // Over the link's rest: its hover and focus fill stay over it.
-                    d.background(t.muted)
-                        .background_while(move || i.hovered() || i.focused(), t.accent)
+                    d.background(move || {
+                        t.color(if i.hovered() || i.focused() {
+                            ColorRole::Accent
+                        } else {
+                            ColorRole::Muted
+                        })
+                    })
                 })
             })
             .padding(24.0)
@@ -107,59 +117,71 @@ pub fn render() -> Render {
             )
             .child(
                 text("Beautifully designed components built with Tailwind CSS.")
-                    .text_color(t.muted_foreground)
+                    .text_color(move || t.color(ColorRole::MutedForeground))
                     .text_size(14.0)
                     .line_height(20.0)
                     .line_height(LineHeight::Relative(1.25)),
             );
-        let home = navigation_menu_content().child(
-            div()
-                .display(Display::Grid)
-                .gap(8.0)
-                .width(400.0)
-                .child(hero)
-                .child(list_item(
-                    "Introduction",
-                    "Re-usable components built using Radix UI and Tailwind CSS.",
-                ))
-                .child(list_item(
-                    "Installation",
-                    "How to install dependencies and structure your app.",
-                ))
-                .child(list_item("Typography", "Styles for headings, paragraphs, lists...etc")),
-        );
-        let components = navigation_menu_content().child(
-            div()
-                .display(Display::Grid)
-                .width(500.0)
-                .gap(8.0)
-                .grid_columns(Tracks::repeat(2, Track::Fr(1.0)))
-                .children(COMPONENTS.map(|(title, body)| list_item(title, body))),
-        );
-        let list = navigation_menu_content().child(stack(
-            300.0,
-            vec![
-                titled("Components", "Browse all components in the library.").into_element(),
-                titled("Documentation", "Learn how to use the library.").into_element(),
-                titled("Blog", "Read our latest blog posts.").into_element(),
-            ],
-        ));
-        let simple = navigation_menu_content().child(stack(
-            200.0,
-            vec![
-                plain("Components").into_element(),
-                plain("Documentation").into_element(),
-                plain("Blocks").into_element(),
-            ],
-        ));
-        let icons = navigation_menu_content().child(stack(
-            200.0,
-            vec![
-                with_icon(Icon::CircleHelp, "Backlog").into_element(),
-                with_icon(Icon::Circle, "To Do").into_element(),
-                with_icon(Icon::CircleCheck, "Done").into_element(),
-            ],
-        ));
+        let home = navigation_menu_content().body(move |panel| {
+            panel.group(
+                div().display(Display::Grid).gap(8.0).width(400.0),
+                [
+                    panel.link(hero.clone()),
+                    panel.link(list_item(
+                        "Introduction",
+                        "Re-usable components built using Radix UI and Tailwind CSS.",
+                    )),
+                    panel.link(list_item(
+                        "Installation",
+                        "How to install dependencies and structure your app.",
+                    )),
+                    panel.link(list_item("Typography", "Styles for headings, paragraphs, lists...etc")),
+                ],
+            )
+        });
+        let components = navigation_menu_content().body(move |panel| {
+            panel.group(
+                div()
+                    .display(Display::Grid)
+                    .width(500.0)
+                    .gap(8.0)
+                    .grid_columns(Tracks::repeat(2, Track::Fr(1.0))),
+                COMPONENTS.map(|(title, body)| panel.link(list_item(title, body))),
+            )
+        });
+        let list = navigation_menu_content().body(move |panel| {
+            stack(
+                panel,
+                300.0,
+                [
+                    panel.link(titled("Components", "Browse all components in the library.")),
+                    panel.link(titled("Documentation", "Learn how to use the library.")),
+                    panel.link(titled("Blog", "Read our latest blog posts.")),
+                ],
+            )
+        });
+        let simple = navigation_menu_content().body(move |panel| {
+            stack(
+                panel,
+                200.0,
+                [
+                    panel.link(plain("Components")),
+                    panel.link(plain("Documentation")),
+                    panel.link(plain("Blocks")),
+                ],
+            )
+        });
+        let icons = navigation_menu_content().body(move |panel| {
+            stack(
+                panel,
+                200.0,
+                [
+                    panel.link(with_icon(Icon::CircleHelp, "Backlog")),
+                    panel.link(with_icon(Icon::Circle, "To Do")),
+                    panel.link(with_icon(Icon::CircleCheck, "Done")),
+                ],
+            )
+        });
         let docs = navigation_menu_link_as(navigation_menu_trigger_style(false), false, go("Docs"));
 
         let entry = |value: &str, label: &str, content| {
@@ -178,17 +200,16 @@ pub fn render() -> Render {
         );
         page(
             "Navigation Menu",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(24.0)
-                .child(demo("NavigationMenuDemo.vue", menu))
-                .child(
+            gui::column(|lay| {
+                lay.hug(demo("NavigationMenuDemo.vue", menu));
+                lay.hug(
                     text_bound(move || format!("Visited: {}.", visited.get()))
                         .text_size(14.0)
                         .line_height(20.0)
-                        .text_color(t.muted_foreground),
-                ),
+                        .text_color(move || t.color(ColorRole::MutedForeground)),
+                );
+            })
+            .gap(24.0),
         )
     })
 }

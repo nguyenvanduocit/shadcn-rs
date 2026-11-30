@@ -1,0 +1,5 @@
+error[E0599]: no method named `into_element` found for struct `MenuPanel<F>` in the current scope
+ --> tests/ui/parts/menubar_content_without_root.rs:4:39
+  |
+4 |     let _ = shadcn::menubar_content().into_element();
+  |                                       ^^^^^^^^^^^^ method not found in `MenuPanel<primitives::menubar::MenubarMenu>`

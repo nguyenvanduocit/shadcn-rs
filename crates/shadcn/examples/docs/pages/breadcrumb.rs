@@ -21,7 +21,9 @@ pub fn render() -> Render {
                         .on_select(move |_| visited.set(label.to_owned()))
                         .child(label)
                 }));
-            dropdown_menu().child(dropdown_menu_trigger(trigger)).child(content)
+            dropdown_menu()
+                .child(dropdown_menu_trigger(trigger.named("breadcrumb-menu-trigger")))
+                .child(content)
         };
         // The demos' `DropdownMenuTrigger class="flex items-center gap-1"`.
         let trigger = || {
@@ -147,7 +149,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
         .last()
         .nodes
         .iter()
-        .filter(|n| n.name == Some("dropdown-menu-trigger"))
+        .filter(|n| n.name == Some("breadcrumb-menu-trigger"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .find(|b| b.width > 20.0)
         .map(|b| (b.x + b.width / 2.0, b.y + b.height / 2.0))

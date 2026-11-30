@@ -31,7 +31,7 @@ use gui::prelude::*;
 use gui::window::Input;
 use gui::{
     Axis, Dismiss, Div, Element, FocusHandle, PointerKind, Positioning, Side, SideAlign, Signal, Toggled, TouchEvent,
-    TouchPhase, component, deferred, div, text,
+    TouchPhase, deferred, div, text,
 };
 use primitives::context_menu::ContextMenu;
 use primitives::dropdown_menu::DropdownMenu;
@@ -159,6 +159,21 @@ fn items(menu: Menu, foci: &[FocusHandle; 5], picked: &Log, veto: bool) -> Vec<E
         .collect()
 }
 
+fn popup(
+    menu: Menu,
+    position: impl Fn() -> Positioning + Clone + 'static,
+    rows: impl Fn() -> Vec<Element> + 'static,
+) -> Element {
+    gui::component::show(
+        move || menu.is_open(),
+        move || {
+            gui::deferred_at(position.clone(), menu.content(div().width(160.0).children(rows())))
+                .placement(menu.placed())
+        },
+    )
+    .into_element()
+}
+
 fn content(menu: Menu, positioning: Positioning, children: Vec<Element>) -> Option<Element> {
     menu.is_open().then(|| {
         deferred(positioning, menu.content(div().width(160.0).children(children)))
@@ -186,24 +201,22 @@ fn dropdown(options: MenuOptions, veto: bool, availability: Availability) -> (Sc
     let log = Rc::clone(&picked);
     let s = scenario(move || {
         let log = Rc::clone(&log);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let dd = DropdownMenu::new(open, options);
             hand_out(trigger_focus, Some(dd.menu().trigger_focus()));
             let log = Rc::clone(&log);
-            move || {
-                let menu = dd.menu();
-                div()
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .gap(300.0)
-                    .child(
-                        div()
-                            .child(dd.trigger(div().width(80.0).height(30.0).child(text("Open")), availability))
-                            .child(content(menu, below(), items(menu, &foci, &log, veto))),
-                    )
-                    .child(div().track_focus(page).width(200.0).height(30.0).child(text("Page")))
-                    .into_element()
-            }
+            let menu = dd.menu();
+            div()
+                .display(Display::Flex)
+                .flex_direction(FlexDirection::Column)
+                .gap(300.0)
+                .child(
+                    div()
+                        .child(dd.trigger(div().width(80.0).height(30.0).child(text("Open")), availability))
+                        .child(popup(menu, below, move || items(menu, &foci, &log, veto))),
+                )
+                .child(div().track_focus(page).width(200.0).height(30.0).child(text("Page")))
+                .into_element()
         })
         .into_element()
     });
@@ -438,42 +451,52 @@ fn with_submenu() -> (Scenario, Subs) {
     let root_items = [(); 3].map(|()| FocusHandle::new());
     let sub_items = [(); 2].map(|()| FocusHandle::new());
     let s = scenario(move || {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let menu = Menu::new(open, MenuOptions::DEFAULT);
-            move || {
-                let sub = component((), move |_| {
+            div().padding(20.0).child(gui::component::show(
+                move || menu.is_open(),
+                move || {
                     let sub = menu.submenu(sub_open);
-                    move || {
-                        let kids = ["Child", "Kid"]
-                            .iter()
-                            .zip(sub_items)
-                            .map(|(n, f)| menu_item(sub, n, f))
-                            .collect();
-                        let side = Positioning::Anchored {
-                            side: sub.sub_side(),
-                            align: SideAlign::Start,
-                            offset: 0.0,
-                            match_width: false,
-                            fit_height: false,
-                        };
-                        div()
-                            .child(sub.sub_trigger(row("More"), "More", Availability::Enabled))
-                            .child(content(sub, side, kids))
-                            .into_element()
-                    }
-                })
-                .into_element();
-                let children = vec![
-                    menu_item(menu, "First", root_items[0]),
-                    sub,
-                    menu_item(menu, "Below", root_items[1]),
-                    menu_item(menu, "Last", root_items[2]),
-                ];
-                div()
-                    .padding(20.0)
-                    .child(content(menu, below(), children))
-                    .into_element()
-            }
+                    let more = div()
+                        .child(sub.sub_trigger(row("More"), "More", Availability::Enabled))
+                        .child(gui::component::show(
+                            move || sub.is_open(),
+                            move || {
+                                let panel = sub.content(
+                                    div().width(160.0).children(
+                                        ["Child", "Kid"]
+                                            .into_iter()
+                                            .zip(sub_items)
+                                            .map(|(n, f)| menu_item(sub, n, f)),
+                                    ),
+                                );
+                                gui::deferred_at(
+                                    move || Positioning::Anchored {
+                                        side: sub.sub_side(),
+                                        align: SideAlign::Start,
+                                        offset: 0.0,
+                                        match_width: false,
+                                        fit_height: false,
+                                    },
+                                    panel,
+                                )
+                                .placement(sub.placed())
+                            },
+                        ));
+                    deferred(
+                        below(),
+                        menu.content(
+                            div()
+                                .width(160.0)
+                                .child(menu_item(menu, "First", root_items[0]))
+                                .child(more)
+                                .child(menu_item(menu, "Below", root_items[1]))
+                                .child(menu_item(menu, "Last", root_items[2])),
+                        ),
+                    )
+                    .placement(menu.placed())
+                },
+            ))
         })
         .into_element()
     });
@@ -536,6 +559,8 @@ fn keys_open_and_close_a_submenu() {
     assert!(focused(&mut s, m.sub_items[0]), "on its first item");
     plain(&mut s, NamedKey::ArrowDown);
     assert!(focused(&mut s, m.sub_items[1]), "its keys are its own");
+    plain(&mut s, NamedKey::Tab);
+    assert!(focused(&mut s, m.sub_items[1]), "Tab stays inside the modal menu");
     plain(&mut s, NamedKey::ArrowDown);
     assert!(
         focused(&mut s, m.sub_items[1]),
@@ -596,36 +621,43 @@ fn checkbox_and_radio_items_ask_for_their_values() {
     let checks = Signal::new([Toggled::False, Toggled::True, Toggled::Mixed]);
     let mut s = scenario(move || {
         let log = Rc::clone(&log);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let menu = Menu::new(open, MenuOptions::DEFAULT);
             let foci = [(); 5].map(|()| FocusHandle::new());
             let log = Rc::clone(&log);
-            move || {
-                let now = checks.get();
-                let mut kids: Vec<Element> = ["Off", "On", "Mixed"]
-                    .iter()
-                    .enumerate()
-                    .map(|(i, name)| {
-                        let log = Rc::clone(&log);
-                        menu.checkbox_item(row(name), Item::new((), foci[i]).label(*name), now[i], move |next| {
+            let mut kids: Vec<Element> = ["Off", "On", "Mixed"]
+                .iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    let log = Rc::clone(&log);
+                    menu.checkbox_item(
+                        row(name),
+                        Item::new((), foci[i]).label(*name),
+                        move || checks.get()[i],
+                        move |next| {
                             log.borrow_mut().push(format!("{name}={next}"));
                             Dismiss::Veto
-                        })
-                        .into_element()
-                    })
-                    .collect();
-                for (i, name) in ["Red", "Blue"].iter().enumerate() {
-                    let log = Rc::clone(&log);
-                    kids.push(
-                        menu.radio_item(row(name), Item::new((), foci[i + 3]).label(*name), i == 0, move |()| {
+                        },
+                    )
+                    .into_element()
+                })
+                .collect();
+            for (i, name) in ["Red", "Blue"].iter().enumerate() {
+                let log = Rc::clone(&log);
+                kids.push(
+                    menu.radio_item(
+                        row(name),
+                        Item::new((), foci[i + 3]).label(*name),
+                        move || i == 0,
+                        move |()| {
                             log.borrow_mut().push((*name).to_owned());
                             Dismiss::Veto
-                        })
-                        .into_element(),
-                    );
-                }
-                div().child(content(menu, below(), kids)).into_element()
+                        },
+                    )
+                    .into_element(),
+                );
             }
+            div().child(popup(menu, below, move || kids.clone())).into_element()
         })
         .into_element()
     });
@@ -677,26 +709,24 @@ fn a_group_is_named_by_its_label_only_when_it_has_one() {
     let picked: Log = Rc::default();
     let mut s = scenario(move || {
         let picked = Rc::clone(&picked);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let dd = DropdownMenu::new(Signal::new(true), MenuOptions::DEFAULT);
             let label = gui::NodeRef::new();
             let picked = Rc::clone(&picked);
-            move || {
-                let menu = dd.menu();
-                let mut rows = items(menu, &foci, &picked, false).into_iter();
-                let named = primitives::menu::group(div(), Some(label))
-                    .child(primitives::menu::label(row("Fruit"), label))
-                    .children(rows.by_ref().take(2));
-                let unnamed = primitives::menu::group(div(), None).children(rows);
-                div()
-                    .child(dd.trigger(row("Open"), Availability::Enabled))
-                    .children(content(
-                        menu,
-                        below(),
-                        vec![named.into_element(), unnamed.into_element()],
-                    ))
-                    .into_element()
-            }
+            let menu = dd.menu();
+            let mut rows = items(menu, &foci, &picked, false).into_iter();
+            let named = primitives::menu::group(div(), Some(label))
+                .child(primitives::menu::label(row("Fruit"), label))
+                .children(rows.by_ref().take(2));
+            let unnamed = primitives::menu::group(div(), None).children(rows);
+            div()
+                .child(dd.trigger(row("Open"), Availability::Enabled))
+                .child(content(
+                    menu,
+                    below(),
+                    vec![named.into_element(), unnamed.into_element()],
+                ))
+                .into_element()
         })
         .into_element()
     });
@@ -743,27 +773,25 @@ fn context_menu() -> (Scenario, Context) {
     let log = Rc::clone(&picked);
     let s = scenario(move || {
         let log = Rc::clone(&log);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let cm = ContextMenu::new(open, MenuOptions::DEFAULT);
             let log = Rc::clone(&log);
-            move || {
-                let menu = cm.menu();
-                let field = div().track_focus(area).width(60.0).height(20.0).child(text("Field"));
-                div()
-                    .padding(100.0)
-                    .child(
-                        cm.area(
-                            div().width(300.0).height(200.0).child(text("Area")).child(field),
-                            Availability::Enabled,
-                        )
-                        .child(content(
-                            menu,
-                            cm.positioning(),
-                            items(menu, &foci, &log, false),
-                        )),
+            let menu = cm.menu();
+            let field = div().track_focus(area).width(60.0).height(20.0).child(text("Field"));
+            div()
+                .padding(100.0)
+                .child(
+                    cm.area(
+                        div().width(300.0).height(200.0).child(text("Area")).child(field),
+                        Availability::Enabled,
                     )
-                    .into_element()
-            }
+                    .child(popup(
+                        menu,
+                        move || cm.positioning(),
+                        move || items(menu, &foci, &log, false),
+                    )),
+                )
+                .into_element()
         })
         .into_element()
     });
@@ -821,29 +849,27 @@ fn a_secondary_press_on_another_area_closes_one_menu_and_opens_the_other() {
     // Areas "Left" (200×200 at 50, 50) and "Right" (200×200 at 400, 50).
     let opens = [Signal::new(false), Signal::new(false)];
     let mut s = scenario(move || {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let menus = opens.map(|open| ContextMenu::new(open, MenuOptions::DEFAULT));
-            move || {
-                let areas = menus.iter().zip(["Left", "Right"]).map(|(cm, name)| {
-                    let menu = cm.menu();
-                    cm.area(
-                        div().width(200.0).height(200.0).child(text(name)),
-                        Availability::Enabled,
-                    )
-                    .child(content(
-                        menu,
-                        cm.positioning(),
-                        vec![row(&format!("{name} item")).into_element()],
-                    ))
-                    .into_element()
-                });
-                div()
-                    .padding(50.0)
-                    .display(Display::Flex)
-                    .gap(150.0)
-                    .children(areas)
-                    .into_element()
-            }
+            let areas = menus.into_iter().zip(["Left", "Right"]).map(|(cm, name)| {
+                let menu = cm.menu();
+                cm.area(
+                    div().width(200.0).height(200.0).child(text(name)),
+                    Availability::Enabled,
+                )
+                .child(popup(
+                    menu,
+                    move || cm.positioning(),
+                    move || vec![row(&format!("{name} item")).into_element()],
+                ))
+                .into_element()
+            });
+            div()
+                .padding(50.0)
+                .display(Display::Flex)
+                .gap(150.0)
+                .children(areas)
+                .into_element()
         })
         .into_element()
     });
@@ -909,28 +935,30 @@ fn a_context_menu_opens_over_an_unavailable_item_on_right_click_and_long_press()
     let focus = FocusHandle::new();
     let mut s = scenario(move || {
         let clicks = Rc::clone(&clicks);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let cm = ContextMenu::new(open, MenuOptions::DEFAULT);
             let clicks = Rc::clone(&clicks);
-            move || {
-                let clicks = Rc::clone(&clicks);
-                let menu = cm.menu();
-                let item = Availability::Unavailable.apply(
-                    div()
-                        .width(100.0)
-                        .height(40.0)
-                        .track_focus(focus)
-                        .on_click(move |_| clicks.set(clicks.get() + 1))
-                        .child(text("Locked")),
-                );
+            let clicks = Rc::clone(&clicks);
+            let menu = cm.menu();
+            let item = Availability::Unavailable.apply(
                 div()
-                    .padding(100.0)
-                    .child(
-                        cm.area(div().width(300.0).height(200.0).child(item), Availability::Enabled)
-                            .child(content(menu, cm.positioning(), vec![text("Menu").into_element()])),
-                    )
-                    .into_element()
-            }
+                    .width(100.0)
+                    .height(40.0)
+                    .track_focus(focus)
+                    .on_click(move |_| clicks.set(clicks.get() + 1))
+                    .child(text("Locked")),
+            );
+            div()
+                .padding(100.0)
+                .child(
+                    cm.area(div().width(300.0).height(200.0).child(item), Availability::Enabled)
+                        .child(popup(
+                            menu,
+                            move || cm.positioning(),
+                            move || vec![text("Menu").into_element()],
+                        )),
+                )
+                .into_element()
         })
         .into_element()
     });
@@ -1007,39 +1035,35 @@ fn menubar(edit_disabled: bool) -> (Scenario, Bar) {
     let value = Signal::new(String::new());
     let triggers = Signal::new(Vec::new());
     let s = scenario(move || {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let bar = Menubar::new(value, Wrap::Stop);
-            move || {
-                let menus = ["File", "Edit", "View"].map(|name| {
-                    component((), move |_| {
-                        let mm = MenubarMenu::new(bar, name.to_lowercase(), MenuOptions::DEFAULT);
-                        hand_out_push(triggers, mm.menu().trigger_focus());
-                        let foci = [(); 2].map(|()| FocusHandle::new());
-                        move || {
-                            let menu = mm.menu();
-                            let usable = if edit_disabled && name == "Edit" {
-                                Availability::Disabled
-                            } else {
-                                Availability::Enabled
-                            };
-                            let kids = foci
-                                .iter()
-                                .enumerate()
-                                .map(|(i, f)| menu_item(menu, &format!("{name} {i}"), *f))
-                                .collect();
-                            div()
-                                .child(mm.trigger(div().width(60.0).height(24.0).child(text(name)), name, usable))
-                                .child(content(menu, below(), kids))
-                                .into_element()
-                        }
-                    })
-                    .into_element()
-                });
-                div()
-                    .padding(20.0)
-                    .child(bar.root(div().display(Display::Flex).gap(10.0).children(menus)))
-                    .into_element()
-            }
+            let menus = ["File", "Edit", "View"].map(|name| {
+                gui::component::once::component(move || {
+                    let mm = MenubarMenu::new(bar, name.to_lowercase(), MenuOptions::DEFAULT);
+                    hand_out_push(triggers, mm.menu().trigger_focus());
+                    let foci = [(); 2].map(|()| FocusHandle::new());
+                    let menu = mm.menu();
+                    let usable = if edit_disabled && name == "Edit" {
+                        Availability::Disabled
+                    } else {
+                        Availability::Enabled
+                    };
+                    let kids: Vec<_> = foci
+                        .iter()
+                        .enumerate()
+                        .map(|(i, f)| menu_item(menu, &format!("{name} {i}"), *f))
+                        .collect();
+                    div()
+                        .child(mm.trigger(div().width(60.0).height(24.0).child(text(name)), name, usable))
+                        .child(popup(menu, below, move || kids.clone()))
+                        .into_element()
+                })
+                .into_element()
+            });
+            div()
+                .padding(20.0)
+                .child(bar.root(div().display(Display::Flex).gap(10.0).children(menus)))
+                .into_element()
         })
         .into_element()
     });
@@ -1152,75 +1176,71 @@ fn navigation(options: NavOptions) -> (Scenario, Nav) {
     let log = Rc::clone(&followed);
     let s = scenario(move || {
         let log = Rc::clone(&log);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let nav = NavigationMenu::new(value, options);
             hand_out(menu, Some(nav));
             let docs = FocusHandle::new();
             let log = Rc::clone(&log);
-            move || {
-                let items =
-                    ["One", "Two"].map(|name| {
-                        let log = Rc::clone(&log);
-                        component((), move |_| {
-                            let item = NavigationMenuItem::new(nav, name.to_lowercase());
-                            hand_out_push(triggers, item.trigger_focus());
-                            let own = [(); 2].map(|()| FocusHandle::new());
-                            let log = Rc::clone(&log);
-                            move || {
-                                let foci = if name == "One" { links } else { own };
-                                let panel = item.is_open().then(|| {
-                                    let kids: Vec<Element> = foci
-                                        .iter()
-                                        .enumerate()
-                                        .map(|(i, f)| {
-                                            let label = format!("{name} link {i}");
-                                            let log = Rc::clone(&log);
-                                            let shown = label.clone();
-                                            item.link(row(&label), *f, i == 0, move |()| {
-                                                log.borrow_mut().push(shown.clone());
-                                                Dismiss::Close
-                                            })
-                                            .into_element()
-                                        })
-                                        .collect();
-                                    deferred(below(), item.content(div().width(160.0).children(kids))).into_element()
-                                });
-                                item.root(div())
-                                    .child(item.trigger(
-                                        div().width(60.0).height(24.0).child(text(name)),
-                                        Availability::Enabled,
-                                    ))
-                                    .child(panel)
-                                    .into_element()
-                            }
-                        })
-                        .into_element()
-                    });
+            let items = ["One", "Two"].map(|name| {
                 let log = Rc::clone(&log);
-                let docs_link = nav.link(
-                    div().width(60.0).height(24.0).child(text("Docs")),
-                    docs,
-                    false,
-                    move |()| {
-                        log.borrow_mut().push("Docs".to_owned());
-                        Dismiss::Close
-                    },
-                );
-                div()
-                    .padding(20.0)
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .gap(300.0)
-                    .child(
-                        nav.root(div()).child(
-                            nav.list(div().display(Display::Flex).gap(10.0))
-                                .children(items)
-                                .child(docs_link),
-                        ),
-                    )
-                    .child(div().width(200.0).height(30.0).child(text("Page")))
-                    .into_element()
-            }
+                gui::component::once::component(move || {
+                    let item = NavigationMenuItem::new(nav, name.to_lowercase());
+                    hand_out_push(triggers, item.trigger_focus());
+                    let own = [(); 2].map(|()| FocusHandle::new());
+                    let log = Rc::clone(&log);
+                    let foci = if name == "One" { links } else { own };
+                    let panel = gui::component::show(
+                        move || item.is_open(),
+                        move || {
+                            let log = Rc::clone(&log);
+                            let kids: Vec<Element> = foci
+                                .iter()
+                                .enumerate()
+                                .map(|(i, f)| {
+                                    let label = format!("{name} link {i}");
+                                    let log = Rc::clone(&log);
+                                    let shown = label.clone();
+                                    item.link(row(&label), *f, i == 0, move |()| {
+                                        log.borrow_mut().push(shown.clone());
+                                        Dismiss::Close
+                                    })
+                                    .into_element()
+                                })
+                                .collect();
+                            deferred(below(), item.content(div().width(160.0).children(kids))).into_element()
+                        },
+                    );
+                    item.root(div())
+                        .child(item.trigger(div().width(60.0).height(24.0).child(text(name)), Availability::Enabled))
+                        .child(panel)
+                        .into_element()
+                })
+                .into_element()
+            });
+            let log = Rc::clone(&log);
+            let docs_link = nav.link(
+                div().width(60.0).height(24.0).child(text("Docs")),
+                docs,
+                false,
+                move |()| {
+                    log.borrow_mut().push("Docs".to_owned());
+                    Dismiss::Close
+                },
+            );
+            div()
+                .padding(20.0)
+                .display(Display::Flex)
+                .flex_direction(FlexDirection::Column)
+                .gap(300.0)
+                .child(
+                    nav.root(div()).child(
+                        nav.list(div().display(Display::Flex).gap(10.0))
+                            .children(items)
+                            .child(docs_link),
+                    ),
+                )
+                .child(div().width(200.0).height(30.0).child(text("Page")))
+                .into_element()
         })
         .into_element()
     });
@@ -1454,40 +1474,38 @@ fn toolbar(orientation: Axis, wrap: Wrap, direction: Option<gui::Direction>) -> 
     let log = Rc::clone(&followed);
     let s = scenario(move || {
         let log = Rc::clone(&log);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let bar = Toolbar::new(orientation, wrap, direction);
             let log = Rc::clone(&log);
-            move || {
-                let button = |i: usize, name: &str, availability| {
-                    bar.item(
-                        div().width(50.0).height(24.0).child(text(name.to_owned())),
-                        foci[i],
-                        availability,
-                    )
-                    .into_element()
-                };
-                let log = Rc::clone(&log);
-                let direction = match orientation {
-                    Axis::Horizontal => FlexDirection::Row,
-                    Axis::Vertical => FlexDirection::Column,
-                };
-                div()
-                    .padding(20.0)
-                    .child(
-                        bar.root(div().display(Display::Flex).flex_direction(direction).gap(4.0))
-                            .child(button(0, "Bold", Availability::Enabled))
-                            .child(button(1, "Italic", Availability::Disabled))
-                            .child(bar.separator(div().width(1.0).height(24.0)))
-                            .child(button(2, "Left", Availability::Enabled))
-                            .child(bar.link(
-                                div().width(50.0).height(24.0).child(text("Help")),
-                                foci[3],
-                                Availability::Enabled,
-                                move || log.borrow_mut().push("Help".to_owned()),
-                            )),
-                    )
-                    .into_element()
-            }
+            let button = |i: usize, name: &str, availability| {
+                bar.item(
+                    div().width(50.0).height(24.0).child(text(name.to_owned())),
+                    foci[i],
+                    availability,
+                )
+                .into_element()
+            };
+            let log = Rc::clone(&log);
+            let direction = match orientation {
+                Axis::Horizontal => FlexDirection::Row,
+                Axis::Vertical => FlexDirection::Column,
+            };
+            div()
+                .padding(20.0)
+                .child(
+                    bar.root(div().display(Display::Flex).flex_direction(direction).gap(4.0))
+                        .child(button(0, "Bold", Availability::Enabled))
+                        .child(button(1, "Italic", Availability::Disabled))
+                        .child(bar.separator(div().width(1.0).height(24.0)))
+                        .child(button(2, "Left", Availability::Enabled))
+                        .child(bar.link(
+                            div().width(50.0).height(24.0).child(text("Help")),
+                            foci[3],
+                            Availability::Enabled,
+                            move || log.borrow_mut().push("Help".to_owned()),
+                        )),
+                )
+                .into_element()
         })
         .into_element()
     });
@@ -1555,43 +1573,40 @@ fn menu_in_toolbar(orientation: Axis, trigger_last: bool) -> (Scenario, MenuInTo
     let open = Signal::new(false);
     let trigger = Signal::new(None);
     let s = scenario(move || {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let bar = Toolbar::new(orientation, Wrap::Stop, None);
             let dd = DropdownMenu::new(open, MenuOptions::DEFAULT);
             hand_out(trigger, Some(dd.menu().trigger_focus()));
             let log: Log = Rc::default();
-            move || {
-                let menu = dd.menu();
-                let button =
-                    |i: usize, name: &str| bar.item(row(name), buttons[i], Availability::Enabled).into_element();
-                let face = div().width(80.0).height(24.0).child(text("Open"));
-                let trigger = if trigger_last {
-                    dd.trigger(
-                        bar.item(face, menu.trigger_focus(), Availability::Enabled),
-                        Availability::Enabled,
-                    )
-                } else {
-                    bar.item(
-                        dd.trigger(face, Availability::Enabled),
-                        menu.trigger_focus(),
-                        Availability::Enabled,
-                    )
-                };
-                let direction = match orientation {
-                    Axis::Horizontal => FlexDirection::Row,
-                    Axis::Vertical => FlexDirection::Column,
-                };
-                div()
-                    .padding(20.0)
-                    .child(
-                        bar.root(div().display(Display::Flex).flex_direction(direction).gap(4.0))
-                            .child(button(0, "Bold"))
-                            .child(trigger)
-                            .child(button(1, "After")),
-                    )
-                    .children(content(menu, below(), items(menu, &foci, &log, false)))
-                    .into_element()
-            }
+            let menu = dd.menu();
+            let button = |i: usize, name: &str| bar.item(row(name), buttons[i], Availability::Enabled).into_element();
+            let face = div().width(80.0).height(24.0).child(text("Open"));
+            let trigger = if trigger_last {
+                dd.trigger(
+                    bar.item(face, menu.trigger_focus(), Availability::Enabled),
+                    Availability::Enabled,
+                )
+            } else {
+                bar.item(
+                    dd.trigger(face, Availability::Enabled),
+                    menu.trigger_focus(),
+                    Availability::Enabled,
+                )
+            };
+            let direction = match orientation {
+                Axis::Horizontal => FlexDirection::Row,
+                Axis::Vertical => FlexDirection::Column,
+            };
+            div()
+                .padding(20.0)
+                .child(
+                    bar.root(div().display(Display::Flex).flex_direction(direction).gap(4.0))
+                        .child(button(0, "Bold"))
+                        .child(trigger)
+                        .child(button(1, "After")),
+                )
+                .child(popup(menu, below, move || items(menu, &foci, &log, false)))
+                .into_element()
         })
         .into_element()
     });
@@ -1857,25 +1872,23 @@ fn a_long_press_lifted_on_an_item_picks_it_and_the_delay_is_the_callers() {
     // reka's `pressOpenDelay`: a caller's 300 ms.
     let open = Signal::new(false);
     let mut s = scenario(move || {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let cm = ContextMenu::new(open, MenuOptions::DEFAULT).press_open_delay(Duration::from_millis(300));
-            move || {
-                let menu = cm.menu();
-                div()
-                    .padding(100.0)
-                    .child(
-                        cm.area(
-                            div().width(300.0).height(200.0).child(text("Area")),
-                            Availability::Enabled,
-                        )
-                        .child(content(
-                            menu,
-                            cm.positioning(),
-                            vec![text("Menu").into_element()],
-                        )),
+            let menu = cm.menu();
+            div()
+                .padding(100.0)
+                .child(
+                    cm.area(
+                        div().width(300.0).height(200.0).child(text("Area")),
+                        Availability::Enabled,
                     )
-                    .into_element()
-            }
+                    .child(popup(
+                        menu,
+                        move || cm.positioning(),
+                        move || vec![text("Menu").into_element()],
+                    )),
+                )
+                .into_element()
         })
         .into_element()
     });
@@ -1905,7 +1918,7 @@ fn filtered_in(scroll: Option<gui::ScrollHandle>) -> (Scenario, Dropdown, gui::T
     let log = Rc::clone(&picked);
     let s = scenario(move || {
         let log = Rc::clone(&log);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let dd = DropdownMenu::new(open, MenuOptions::DEFAULT);
             hand_out(trigger_focus, Some(dd.menu().trigger_focus()));
             hand_out(level, Some(dd.menu()));
@@ -1913,34 +1926,32 @@ fn filtered_in(scroll: Option<gui::ScrollHandle>) -> (Scenario, Dropdown, gui::T
                 dd.menu().scroll_with(handle);
             }
             let log = Rc::clone(&log);
-            move || {
-                let menu = dd.menu();
-                let search = component((), move |_| {
-                    let filter = DropdownMenuFilter::new(menu, field, true, false);
-                    move || filter.field(gui::text_input(&field).width(140.0)).into_element()
-                })
-                .into_element();
-                let mut kids = vec![search];
-                let rows = items(menu, &foci, &log, false);
-                match &scroll {
-                    Some(handle) => kids.push(
-                        div()
-                            .height(48.0)
-                            .overflow_y(Overflow::Scroll)
-                            .track_scroll(handle)
-                            .children(rows)
-                            .into_element(),
-                    ),
-                    None => kids.extend(rows),
-                }
-                div()
-                    .child(dd.trigger(
-                        div().width(80.0).height(30.0).child(text("Open")),
-                        Availability::Enabled,
-                    ))
-                    .child(content(menu, below(), kids))
-                    .into_element()
+            let menu = dd.menu();
+            let search = gui::component::once::component(move || {
+                let filter = DropdownMenuFilter::new(menu, field, true, false);
+                filter.field(gui::text_input(&field).width(140.0)).into_element()
+            })
+            .into_element();
+            let mut kids = vec![search];
+            let rows = items(menu, &foci, &log, false);
+            match &scroll {
+                Some(handle) => kids.push(
+                    div()
+                        .height(48.0)
+                        .overflow_y(Overflow::Scroll)
+                        .track_scroll(handle)
+                        .children(rows)
+                        .into_element(),
+                ),
+                None => kids.extend(rows),
             }
+            div()
+                .child(dd.trigger(
+                    div().width(80.0).height(30.0).child(text("Open")),
+                    Availability::Enabled,
+                ))
+                .child(popup(menu, below, move || kids.clone()))
+                .into_element()
         })
         .into_element()
     });
@@ -2075,62 +2086,56 @@ fn menubar_rtl() -> (Scenario, Signal<String>, Signal<bool>, [FocusHandle; 3]) {
     let sub_open = Signal::new(false);
     let foci = [(); 3].map(|()| FocusHandle::new());
     let s = scenario(move || {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let scope = primitives::direction::provide_direction(Signal::new(gui::Direction::Rtl));
             let bar = Menubar::new(value, Wrap::Stop);
-            move || {
-                let file = component((), move |_| {
-                    let mm = MenubarMenu::new(bar, "file", MenuOptions::DEFAULT);
-                    move || {
-                        let menu = mm.menu();
-                        let share = component((), move |_| {
-                            let sub = menu.submenu(sub_open);
-                            move || {
-                                let side = Positioning::Anchored {
-                                    side: sub.sub_side(),
-                                    align: SideAlign::Start,
-                                    offset: 0.0,
-                                    match_width: false,
-                                    fit_height: false,
-                                };
-                                div()
-                                    .child(sub.sub_trigger(row("Share"), "Share", Availability::Enabled))
-                                    .child(content(sub, side, vec![menu_item(sub, "Mail", foci[2])]))
-                                    .into_element()
-                            }
-                        })
-                        .into_element();
-                        div()
-                            .child(mm.trigger(
-                                div().width(60.0).height(24.0).child(text("File")),
-                                "File",
-                                Availability::Enabled,
-                            ))
-                            .child(content(menu, below(), vec![menu_item(menu, "New", foci[0]), share]))
-                            .into_element()
-                    }
+            let file = gui::component::once::component(move || {
+                let mm = MenubarMenu::new(bar, "file", MenuOptions::DEFAULT);
+                let menu = mm.menu();
+                let share = gui::component::once::component(move || {
+                    let sub = menu.submenu(sub_open);
+                    let side = move || Positioning::Anchored {
+                        side: sub.sub_side(),
+                        align: SideAlign::Start,
+                        offset: 0.0,
+                        match_width: false,
+                        fit_height: false,
+                    };
+                    div()
+                        .child(sub.sub_trigger(row("Share"), "Share", Availability::Enabled))
+                        .child(popup(sub, side, move || vec![menu_item(sub, "Mail", foci[2])]))
+                        .into_element()
                 })
                 .into_element();
-                let edit = component((), move |_| {
-                    let mm = MenubarMenu::new(bar, "edit", MenuOptions::DEFAULT);
-                    move || {
-                        let menu = mm.menu();
-                        div()
-                            .child(mm.trigger(
-                                div().width(60.0).height(24.0).child(text("Edit")),
-                                "Edit",
-                                Availability::Enabled,
-                            ))
-                            .child(content(menu, below(), vec![menu_item(menu, "Undo", foci[1])]))
-                            .into_element()
-                    }
-                })
-                .into_element();
-                scope
-                    .root(div().padding(200.0))
-                    .child(bar.root(div().display(Display::Flex).gap(10.0)).child(file).child(edit))
+                div()
+                    .child(mm.trigger(
+                        div().width(60.0).height(24.0).child(text("File")),
+                        "File",
+                        Availability::Enabled,
+                    ))
+                    .child(popup(menu, below, move || {
+                        vec![menu_item(menu, "New", foci[0]), share.clone()]
+                    }))
                     .into_element()
-            }
+            })
+            .into_element();
+            let edit = gui::component::once::component(move || {
+                let mm = MenubarMenu::new(bar, "edit", MenuOptions::DEFAULT);
+                let menu = mm.menu();
+                div()
+                    .child(mm.trigger(
+                        div().width(60.0).height(24.0).child(text("Edit")),
+                        "Edit",
+                        Availability::Enabled,
+                    ))
+                    .child(popup(menu, below, move || vec![menu_item(menu, "Undo", foci[1])]))
+                    .into_element()
+            })
+            .into_element();
+            scope
+                .root(div().padding(200.0))
+                .child(bar.root(div().display(Display::Flex).gap(10.0)).child(file).child(edit))
+                .into_element()
         })
         .into_element()
     });
@@ -2173,34 +2178,32 @@ fn a_menubar_wraps_when_asked_is_one_tab_stop_and_its_value_is_the_callers() {
     let triggers = Signal::new(Vec::new());
     let page = FocusHandle::new();
     let mut s = scenario(move || {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let bar = Menubar::new(value, Wrap::Around);
-            move || {
-                let menus = ["File", "Edit"].map(|name| {
-                    component((), move |_| {
-                        let mm = MenubarMenu::new(bar, name.to_lowercase(), MenuOptions::DEFAULT);
-                        hand_out_push(triggers, mm.menu().trigger_focus());
-                        let f = FocusHandle::new();
-                        move || {
-                            let menu = mm.menu();
-                            div()
-                                .child(mm.trigger(
-                                    div().width(60.0).height(24.0).child(text(name)),
-                                    name,
-                                    Availability::Enabled,
-                                ))
-                                .child(content(menu, below(), vec![menu_item(menu, &format!("{name} 0"), f)]))
-                                .into_element()
-                        }
-                    })
-                    .into_element()
-                });
-                div()
-                    .padding(20.0)
-                    .child(bar.root(div().display(Display::Flex).gap(10.0)).children(menus))
-                    .child(div().track_focus(page).width(60.0).height(24.0).child(text("Page")))
-                    .into_element()
-            }
+            let menus = ["File", "Edit"].map(|name| {
+                gui::component::once::component(move || {
+                    let mm = MenubarMenu::new(bar, name.to_lowercase(), MenuOptions::DEFAULT);
+                    hand_out_push(triggers, mm.menu().trigger_focus());
+                    let f = FocusHandle::new();
+                    let menu = mm.menu();
+                    div()
+                        .child(mm.trigger(
+                            div().width(60.0).height(24.0).child(text(name)),
+                            name,
+                            Availability::Enabled,
+                        ))
+                        .child(popup(menu, below, move || {
+                            vec![menu_item(menu, &format!("{name} 0"), f)]
+                        }))
+                        .into_element()
+                })
+                .into_element()
+            });
+            div()
+                .padding(20.0)
+                .child(bar.root(div().display(Display::Flex).gap(10.0)).children(menus))
+                .child(div().track_focus(page).width(60.0).height(24.0).child(text("Page")))
+                .into_element()
         })
         .into_element()
     });
@@ -2242,20 +2245,18 @@ fn a_toolbar_remembers_its_item_and_an_all_disabled_one_is_no_stop() {
     let foci = [(); 3].map(|()| FocusHandle::new());
     let [before, after] = [(); 2].map(|()| FocusHandle::new());
     let mut s = scenario(move || {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let bar = Toolbar::new(Axis::Horizontal, Wrap::Stop, None);
-            move || {
-                div()
-                    .child(div().track_focus(before).width(40.0).height(20.0).child(text("Before")))
-                    .child(
-                        bar.root(div().display(Display::Flex))
-                            .child(bar.item(row("A"), foci[0], Availability::Enabled))
-                            .child(bar.item(row("B"), foci[1], Availability::Enabled))
-                            .child(bar.item(row("C"), foci[2], Availability::Enabled)),
-                    )
-                    .child(div().track_focus(after).width(40.0).height(20.0).child(text("After")))
-                    .into_element()
-            }
+            div()
+                .child(div().track_focus(before).width(40.0).height(20.0).child(text("Before")))
+                .child(
+                    bar.root(div().display(Display::Flex))
+                        .child(bar.item(row("A"), foci[0], Availability::Enabled))
+                        .child(bar.item(row("B"), foci[1], Availability::Enabled))
+                        .child(bar.item(row("C"), foci[2], Availability::Enabled)),
+                )
+                .child(div().track_focus(after).width(40.0).height(20.0).child(text("After")))
+                .into_element()
         })
         .into_element()
     });
@@ -2290,18 +2291,16 @@ fn a_toolbar_remembers_its_item_and_an_all_disabled_one_is_no_stop() {
     let after = FocusHandle::new();
     let foci = [(); 2].map(|()| FocusHandle::new());
     let mut s = scenario(move || {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let bar = Toolbar::new(Axis::Horizontal, Wrap::Stop, None);
-            move || {
-                div()
-                    .child(
-                        bar.root(div().display(Display::Flex))
-                            .child(bar.item(row("A"), foci[0], Availability::Disabled))
-                            .child(bar.item(row("B"), foci[1], Availability::Disabled)),
-                    )
-                    .child(div().track_focus(after).width(40.0).height(20.0).child(text("After")))
-                    .into_element()
-            }
+            div()
+                .child(
+                    bar.root(div().display(Display::Flex))
+                        .child(bar.item(row("A"), foci[0], Availability::Disabled))
+                        .child(bar.item(row("B"), foci[1], Availability::Disabled)),
+                )
+                .child(div().track_focus(after).width(40.0).height(20.0).child(text("After")))
+                .into_element()
         })
         .into_element()
     });
@@ -2318,35 +2317,29 @@ fn a_toolbar_remembers_its_item_and_an_all_disabled_one_is_no_stop() {
 
 #[test]
 fn a_toolbar_toggle_group_is_part_of_the_toolbar() {
-    use primitives::toggle_group::ToggleGroup;
     let value: Signal<Vec<String>> = Signal::new(Vec::new());
     let foci = [(); 3].map(|()| FocusHandle::new());
     let after = FocusHandle::new();
     let mut s = scenario(move || {
-        component(gui::Bind::model(value), move |cx| {
+        gui::component::once::component(move || {
             let bar = Toolbar::new(Axis::Horizontal, Wrap::Stop, None);
-            let group = ToggleGroup::new(
-                gui::use_model(cx.props(), |b: &gui::Bind<Vec<String>>| b),
-                gui::Direction::Ltr,
-            );
-            move || {
-                let toggle = |i: usize, name: &str| {
-                    bar.toggle_item(row(name), group, name.to_owned(), foci[i], Availability::Enabled)
-                        .into_element()
-                };
-                div()
-                    .child(
-                        bar.root(div().display(Display::Flex))
-                            .child(bar.item(row("Cut"), foci[0], Availability::Enabled))
-                            .child(
-                                bar.toggle_group(div().display(Display::Flex), group)
-                                    .child(toggle(1, "Bold"))
-                                    .child(toggle(2, "Italic")),
-                            ),
-                    )
-                    .child(div().track_focus(after).width(40.0).height(20.0).child(text("After")))
+            let group = gui::component::once::use_model(gui::Bind::model(value));
+            let toggle = |i: usize, name: &str| {
+                bar.toggle_item(row(name), group, name.to_owned(), foci[i], Availability::Enabled)
                     .into_element()
-            }
+            };
+            div()
+                .child(
+                    bar.root(div().display(Display::Flex))
+                        .child(bar.item(row("Cut"), foci[0], Availability::Enabled))
+                        .child(
+                            bar.toggle_group(div().display(Display::Flex))
+                                .child(toggle(1, "Bold"))
+                                .child(toggle(2, "Italic")),
+                        ),
+                )
+                .child(div().track_focus(after).width(40.0).height(20.0).child(text("After")))
+                .into_element()
         })
         .into_element()
     });
@@ -2487,47 +2480,41 @@ fn a_right_to_left_navigation_menu_swaps_its_arrows() {
     let triggers = Signal::new(Vec::new());
     let links = [(); 2].map(|()| FocusHandle::new());
     let mut s = scenario(move || {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let scope = primitives::direction::provide_direction(Signal::new(gui::Direction::Rtl));
             let nav = NavigationMenu::new(value, NavOptions::DEFAULT);
-            move || {
-                let items =
-                    ["One", "Two"].map(|name| {
-                        component((), move |_| {
-                            let item = NavigationMenuItem::new(nav, name.to_lowercase());
-                            hand_out_push(triggers, item.trigger_focus());
-                            move || {
-                                let panel = item.is_open().then(|| {
-                                    let kids: Vec<Element> = links
-                                        .iter()
-                                        .enumerate()
-                                        .map(|(i, f)| {
-                                            item.link(row(&format!("{name} {i}")), *f, false, |()| Dismiss::Close)
-                                                .into_element()
-                                        })
-                                        .collect();
-                                    deferred(below(), item.content(div().display(Display::Flex).children(kids)))
+            let items = ["One", "Two"].map(|name| {
+                gui::component::once::component(move || {
+                    let item = NavigationMenuItem::new(nav, name.to_lowercase());
+                    hand_out_push(triggers, item.trigger_focus());
+                    let panel = gui::component::show(
+                        move || item.is_open(),
+                        move || {
+                            let kids: Vec<Element> = links
+                                .iter()
+                                .enumerate()
+                                .map(|(i, f)| {
+                                    item.link(row(&format!("{name} {i}")), *f, false, |()| Dismiss::Close)
                                         .into_element()
-                                });
-                                item.root(div())
-                                    .child(item.trigger(
-                                        div().width(60.0).height(24.0).child(text(name)),
-                                        Availability::Enabled,
-                                    ))
-                                    .child(panel)
-                                    .into_element()
-                            }
-                        })
+                                })
+                                .collect();
+                            deferred(below(), item.content(div().display(Display::Flex).children(kids))).into_element()
+                        },
+                    );
+                    item.root(div())
+                        .child(item.trigger(div().width(60.0).height(24.0).child(text(name)), Availability::Enabled))
+                        .child(panel)
                         .into_element()
-                    });
-                scope
-                    .root(div().padding(20.0))
-                    .child(
-                        nav.root(div())
-                            .child(nav.list(div().display(Display::Flex)).children(items)),
-                    )
-                    .into_element()
-            }
+                })
+                .into_element()
+            });
+            scope
+                .root(div().padding(20.0))
+                .child(
+                    nav.root(div())
+                        .child(nav.list(div().display(Display::Flex)).children(items)),
+                )
+                .into_element()
         })
         .into_element()
     });
@@ -2564,29 +2551,24 @@ fn navigation_with_viewport() -> (
     let out = Rc::clone(&menu);
     let s = scenario(move || {
         let out = Rc::clone(&out);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let nav = NavigationMenu::new(value, NavOptions::DEFAULT);
             out.set(Some(nav));
-            move || {
-                let items =
-                    ["One", "Two"].map(|name| {
-                        component((), move |_| {
-                            let item = NavigationMenuItem::new(nav, name.to_lowercase());
-                            hand_out_push(triggers, item.trigger_focus());
-                            move || {
-                                item.root(div())
-                                    .child(item.trigger(
-                                        div().width(60.0).height(24.0).child(text(name)),
-                                        Availability::Enabled,
-                                    ))
-                                    .into_element()
-                            }
-                        })
+            let items = ["One", "Two"].map(|name| {
+                gui::component::once::component(move || {
+                    let item = NavigationMenuItem::new(nav, name.to_lowercase());
+                    hand_out_push(triggers, item.trigger_focus());
+                    item.root(div())
+                        .child(item.trigger(div().width(60.0).height(24.0).child(text(name)), Availability::Enabled))
                         .into_element()
-                    });
-                let viewport = component((), move |_| {
-                    nav.use_viewport();
-                    move || {
+                })
+                .into_element()
+            });
+            let viewport = gui::component::once::component(move || {
+                nav.use_viewport();
+                let panel = gui::component::dynamic_view(
+                    move || nav.open_item().map(NavigationMenuItem::trigger_ref),
+                    move |_| {
                         let Some(item) = nav.open_item() else {
                             return Element::Empty;
                         };
@@ -2597,26 +2579,25 @@ fn navigation_with_viewport() -> (
                                     .into_element()
                             })
                             .collect();
-                        let panel = item.content(div().width(160.0).children(kids));
-                        deferred(below(), nav.viewport(div().child(panel)))
-                            .tab_after(item.trigger_key())
-                            .into_element()
-                    }
-                })
-                .into_element();
-                div()
-                    .padding(20.0)
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .gap(200.0)
-                    .child(
-                        nav.root(div())
-                            .child(nav.list(div().display(Display::Flex).gap(10.0)).children(items))
-                            .child(viewport),
-                    )
-                    .child(div().focusable().width(60.0).height(24.0).child(text("After")))
-                    .into_element()
-            }
+                        item.content(div().width(160.0).children(kids)).into_element()
+                    },
+                );
+                deferred(below(), nav.viewport(div().child(panel)))
+                    .tab_after(move || nav.open_item().map(NavigationMenuItem::trigger_ref))
+            })
+            .into_element();
+            div()
+                .padding(20.0)
+                .display(Display::Flex)
+                .flex_direction(FlexDirection::Column)
+                .gap(200.0)
+                .child(
+                    nav.root(div())
+                        .child(nav.list(div().display(Display::Flex).gap(10.0)).children(items))
+                        .child(viewport),
+                )
+                .child(div().focusable().width(60.0).height(24.0).child(text("After")))
+                .into_element()
         })
         .into_element()
     });
@@ -2633,6 +2614,20 @@ fn a_viewport_shows_the_open_panel_and_its_tab_stops_follow_the_trigger() {
     plain(&mut s, NamedKey::Enter);
     assert_eq!(value.get_untracked().as_deref(), Some("one"));
     assert!(shows(&s, "Link 0"), "the viewport shows One's panel");
+    let frame = s.last();
+    let trigger_key = gui::key_of("navigation-menu-trigger one");
+    let trigger_node = frame
+        .nodes
+        .iter()
+        .position(|n| n.seg.element_key() == Some(trigger_key))
+        .expect("keyed trigger");
+    let layer = frame.layers.last().expect("viewport layer");
+    assert_eq!(
+        layer.tab_after,
+        nav.item("one").map(NavigationMenuItem::trigger_ref),
+        "viewport keeps the declared Tab order"
+    );
+    let viewport_owner = layer.owner;
     assert!(
         gui::untracked(|| nav.viewport_size()).is_some_and(|(w, h)| w > 0.0 && h > 0.0),
         "its size is known"
@@ -2640,7 +2635,7 @@ fn a_viewport_shows_the_open_panel_and_its_tab_stops_follow_the_trigger() {
     plain(&mut s, NamedKey::Tab);
     assert!(
         focused(&mut s, links[0]),
-        "Tab from the open trigger enters the panel, drawn in the viewport after the list"
+        "Tab from trigger {trigger_node} should enter Link 0 in the viewport declared by node {viewport_owner:?}"
     );
     plain(&mut s, NamedKey::Tab);
     assert!(focused(&mut s, links[1]));
@@ -2703,84 +2698,82 @@ fn nested() -> (Scenario, Nested) {
     let log = Rc::clone(&followed);
     let s = scenario(move || {
         let log = Rc::clone(&log);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let nav = NavigationMenu::new(value, NavOptions::DEFAULT);
             let log = Rc::clone(&log);
-            move || {
+            let log = Rc::clone(&log);
+            let one = gui::component::once::component(move || {
+                let item = NavigationMenuItem::new(nav, "one");
+                hand_out(one_trigger, Some(item.trigger_focus()));
                 let log = Rc::clone(&log);
-                let one = component((), move |_| {
-                    let item = NavigationMenuItem::new(nav, "one");
-                    hand_out(one_trigger, Some(item.trigger_focus()));
-                    let log = Rc::clone(&log);
+                let log = Rc::clone(&log);
+                let panel = gui::component::show(
+                    move || item.is_open(),
                     move || {
                         let log = Rc::clone(&log);
-                        let panel = item.is_open().then(|| {
-                            let sub = component((), move |_| {
-                                let sub = nav.sub(sub_value, Axis::Vertical);
+                        let sub = gui::component::once::component(move || {
+                            let sub = nav.sub(sub_value, Axis::Vertical);
+                            let log = Rc::clone(&log);
+                            let kids = [("A", sub_links[0]), ("B", sub_links[1])].map(|(name, link)| {
                                 let log = Rc::clone(&log);
-                                move || {
-                                    let kids = [("A", sub_links[0]), ("B", sub_links[1])].map(|(name, link)| {
-                                        let log = Rc::clone(&log);
-                                        component((), move |_| {
-                                            let si = NavigationMenuItem::new(sub, name.to_lowercase());
-                                            hand_out_push(sub_triggers, si.trigger_focus());
+                                gui::component::once::component(move || {
+                                    let si = NavigationMenuItem::new(sub, name.to_lowercase());
+                                    hand_out_push(sub_triggers, si.trigger_focus());
+                                    let log = Rc::clone(&log);
+                                    let log = Rc::clone(&log);
+                                    let panel = gui::component::show(
+                                        move || si.is_open(),
+                                        move || {
                                             let log = Rc::clone(&log);
-                                            move || {
-                                                let log = Rc::clone(&log);
-                                                let panel = si.is_open().then(|| {
-                                                    let label = format!("{name} link");
-                                                    let shown = label.clone();
-                                                    let link = si.link(row(&label), link, false, move |()| {
-                                                        log.borrow_mut().push(shown.clone());
-                                                        Dismiss::Close
-                                                    });
-                                                    deferred(
-                                                        Positioning::Anchored {
-                                                            side: Side::Right,
-                                                            align: SideAlign::Start,
-                                                            offset: 0.0,
-                                                            match_width: false,
-                                                            fit_height: false,
-                                                        },
-                                                        si.content(div().child(link)),
-                                                    )
-                                                    .into_element()
-                                                });
-                                                si.root(div())
-                                                    .child(si.trigger(
-                                                        div().width(60.0).height(24.0).child(text(name)),
-                                                        Availability::Enabled,
-                                                    ))
-                                                    .child(panel)
-                                                    .into_element()
-                                            }
-                                        })
+                                            let label = format!("{name} link");
+                                            let shown = label.clone();
+                                            let link = si.link(row(&label), link, false, move |()| {
+                                                log.borrow_mut().push(shown.clone());
+                                                Dismiss::Close
+                                            });
+                                            deferred(
+                                                Positioning::Anchored {
+                                                    side: Side::Right,
+                                                    align: SideAlign::Start,
+                                                    offset: 0.0,
+                                                    match_width: false,
+                                                    fit_height: false,
+                                                },
+                                                si.content(div().child(link)),
+                                            )
+                                            .into_element()
+                                        },
+                                    );
+                                    si.root(div())
+                                        .child(si.trigger(
+                                            div().width(60.0).height(24.0).child(text(name)),
+                                            Availability::Enabled,
+                                        ))
+                                        .child(panel)
                                         .into_element()
-                                    });
-                                    sub.root(div()).child(sub.list(div()).children(kids)).into_element()
-                                }
-                            })
-                            .into_element();
-                            deferred(
-                                below(),
-                                item.content(div().width(200.0).height(120.0).child(sub).child(text("Pad"))),
-                            )
-                            .into_element()
-                        });
-                        item.root(div())
-                            .child(
-                                item.trigger(div().width(60.0).height(24.0).child(text("One")), Availability::Enabled),
-                            )
-                            .child(panel)
-                            .into_element()
-                    }
-                })
-                .into_element();
-                div()
-                    .padding(20.0)
-                    .child(nav.root(div()).child(nav.list(div()).child(one)))
+                                })
+                                .into_element()
+                            });
+                            sub.root(div()).child(sub.list(div()).children(kids)).into_element()
+                        })
+                        .into_element();
+                        deferred(
+                            below(),
+                            item.content(div().width(200.0).height(120.0).child(sub).child(text("Pad"))),
+                        )
+                        .into_element()
+                    },
+                );
+                item.root(div())
+                    .child(item.trigger(div().width(60.0).height(24.0).child(text("One")), Availability::Enabled))
+                    .child(panel)
                     .into_element()
-            }
+            })
+            .into_element();
+            div()
+                .padding(20.0)
+                .child(nav.root(div()).child(nav.list(div()).child(one)))
+                .into_element()
         })
         .into_element()
     });
@@ -2889,23 +2882,21 @@ fn a_navigation_viewport_replaced_in_one_update_still_shows_the_panels() {
     let out = Rc::clone(&menu);
     let mut s = scenario(move || {
         let out = Rc::clone(&out);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let nav = NavigationMenu::new(value, NavOptions::DEFAULT);
             out.set(Some(nav));
-            move || {
-                let viewport = component((), move |_| {
-                    nav.use_viewport();
-                    || Element::Empty
-                });
-                nav.root(div())
-                    .child(nav.list(div()))
-                    .child(
-                        div()
-                            .key(gui::key_of(if which.get() { "second" } else { "first" }))
-                            .child(viewport),
-                    )
-                    .into_element()
-            }
+            let viewport = gui::component::once::component(move || {
+                nav.use_viewport();
+                Element::Empty
+            });
+            nav.root(div())
+                .child(nav.list(div()))
+                .child(
+                    div()
+                        .key(gui::key_of(if which.get() { "second" } else { "first" }))
+                        .child(viewport),
+                )
+                .into_element()
         })
         .into_element()
     });
@@ -2935,29 +2926,27 @@ fn a_filter_registered_again_with_the_same_field_stays_the_levels_filter() {
     let level = Signal::new(None);
     let mut s = scenario(move || {
         let picked = Rc::clone(&picked);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let dd = DropdownMenu::new(open, MenuOptions::DEFAULT);
             hand_out(level, Some(dd.menu()));
             let picked = Rc::clone(&picked);
-            move || {
-                let menu = dd.menu();
-                let search = div()
-                    .key(gui::key_of(if which.get() { "second" } else { "first" }))
-                    .child(component((), move |_| {
-                        let filter = DropdownMenuFilter::new(menu, field, true, false);
-                        move || filter.field(gui::text_input(&field).width(140.0)).into_element()
-                    }))
-                    .into_element();
-                let mut kids = vec![search];
-                kids.extend(items(menu, &foci, &picked, false));
-                div()
-                    .child(dd.trigger(
-                        div().width(80.0).height(30.0).child(text("Open")),
-                        Availability::Enabled,
-                    ))
-                    .child(content(menu, below(), kids))
-                    .into_element()
-            }
+            let menu = dd.menu();
+            let search = div()
+                .key(gui::key_of(if which.get() { "second" } else { "first" }))
+                .child(gui::component::once::component(move || {
+                    let filter = DropdownMenuFilter::new(menu, field, true, false);
+                    filter.field(gui::text_input(&field).width(140.0)).into_element()
+                }))
+                .into_element();
+            let mut kids = vec![search];
+            kids.extend(items(menu, &foci, &picked, false));
+            div()
+                .child(dd.trigger(
+                    div().width(80.0).height(30.0).child(text("Open")),
+                    Availability::Enabled,
+                ))
+                .child(popup(menu, below, move || kids.clone()))
+                .into_element()
         })
         .into_element()
     });
@@ -2974,10 +2963,10 @@ fn a_filter_registered_again_with_the_same_field_stays_the_levels_filter() {
 /// `part`, set up by the cold frame alone: a cold re-render's setup that
 /// never mounts. It draws nothing, so the frames compare equal.
 fn cold_only(part: impl Fn() + Copy + 'static) -> Option<Element> {
-    gui::component::is_cold_render().then(|| {
-        component((), move |_| {
+    gui::engine::forking().then(|| {
+        gui::component::once::component(move || {
             part();
-            || Element::Empty
+            Element::Empty
         })
         .into_element()
     })
@@ -2996,15 +2985,13 @@ fn a_submenu_a_cold_frame_alone_set_up_is_not_the_levels() {
     let open = Signal::new(true);
     let level = Signal::new(None);
     let mut s = scenario(move || {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let menu = Menu::new(open, MenuOptions::DEFAULT);
             hand_out(level, Some(menu));
-            move || {
-                let ghost = cold_only(move || {
-                    let _sub = menu.submenu(Signal::new(false));
-                });
-                div().children(ghost).into_element()
-            }
+            let ghost = cold_only(move || {
+                let _sub = menu.submenu(Signal::new(false));
+            });
+            div().children(ghost).into_element()
         })
         .into_element()
     });
@@ -3022,15 +3009,13 @@ fn a_navigation_item_a_cold_frame_alone_set_up_is_not_the_menus() {
     let value = Signal::new(None);
     let menu = Signal::new(None);
     let mut s = scenario(move || {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let nav = NavigationMenu::new(value, NavOptions::default());
             hand_out(menu, Some(nav));
-            move || {
-                let ghost = cold_only(move || {
-                    let _item = NavigationMenuItem::new(nav, "ghost");
-                });
-                div().children(ghost).into_element()
-            }
+            let ghost = cold_only(move || {
+                let _item = NavigationMenuItem::new(nav, "ghost");
+            });
+            div().children(ghost).into_element()
         })
         .into_element()
     });
@@ -3049,15 +3034,13 @@ fn a_menubar_menu_a_cold_frame_alone_set_up_is_not_the_bars() {
     let value = Signal::new(String::new());
     let held = Signal::new(None);
     let mut s = scenario(move || {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let bar = Menubar::new(value, Wrap::Stop);
             hand_out(held, Some(bar));
-            move || {
-                let ghost = cold_only(move || {
-                    let _menu = MenubarMenu::new(bar, "ghost", MenuOptions::DEFAULT);
-                });
-                div().children(ghost).into_element()
-            }
+            let ghost = cold_only(move || {
+                let _menu = MenubarMenu::new(bar, "ghost", MenuOptions::DEFAULT);
+            });
+            div().children(ghost).into_element()
         })
         .into_element()
     });
@@ -3080,30 +3063,33 @@ fn rows_of_a_filtered_menu_that_come_and_go_leave_nothing_behind() {
     let level = Signal::new(None);
     let round = Signal::new(0_u32);
     let mut s = scenario(move || {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let dd = DropdownMenu::new(open, MenuOptions::DEFAULT);
             hand_out(level, Some(dd.menu()));
-            move || {
-                let menu = dd.menu();
-                let search = component((), move |_| {
-                    let filter = DropdownMenuFilter::new(menu, field, true, false);
-                    move || filter.field(gui::text_input(&field).width(140.0)).into_element()
-                })
-                .into_element();
-                let shown = if round.get().is_multiple_of(2) { 3 } else { 1 };
-                let mut kids = vec![search];
-                kids.extend((0..shown).map(|i| {
-                    let entry = Item::new((), FocusHandle::new()).label(format!("Row {i}"));
-                    menu.item(row("Row"), entry, |()| Dismiss::Close).into_element()
-                }));
-                div()
-                    .child(dd.trigger(
-                        div().width(80.0).height(30.0).child(text("Open")),
-                        Availability::Enabled,
-                    ))
-                    .child(content(menu, below(), kids))
-                    .into_element()
-            }
+            let menu = dd.menu();
+            let search = gui::component::once::component(move || {
+                let filter = DropdownMenuFilter::new(menu, field, true, false);
+                filter.field(gui::text_input(&field).width(140.0)).into_element()
+            })
+            .into_element();
+            let rows = gui::component::dynamic_view(
+                move || round.get(),
+                move |n| {
+                    let shown = if n.is_multiple_of(2) { 3 } else { 1 };
+                    div().children((0..shown).map(|i| {
+                        let entry = Item::new((), FocusHandle::new()).label(format!("Row {i}"));
+                        menu.item(row("Row"), entry, |()| Dismiss::Close)
+                    }))
+                },
+            );
+            let kids = vec![search, rows.into_element()];
+            div()
+                .child(dd.trigger(
+                    div().width(80.0).height(30.0).child(text("Open")),
+                    Availability::Enabled,
+                ))
+                .child(popup(menu, below, move || kids.clone()))
+                .into_element()
         })
         .into_element()
     });
@@ -3115,6 +3101,18 @@ fn rows_of_a_filtered_menu_that_come_and_go_leave_nothing_behind() {
         most = most.max(menu.kept_rows());
     }
     assert!(most <= 3, "kept {most} rows, 3 at most shown");
+}
+
+#[test]
+fn opening_a_menu_can_dispose_its_owner_in_the_change_callback() {
+    let owner = gui::Scope::new();
+    let menu = owner.run(|| {
+        let open = gui::component::once::use_model(gui::Bind::default().on_change(move |_| owner.dispose()));
+        Menu::new(open, MenuOptions::DEFAULT)
+    });
+    menu.open(primitives::menu::OpenFocus::First);
+    assert!(!owner.is_alive());
+    assert!(!menu.is_open_untracked());
 }
 
 /// A submenu's open model whose closing ends its part (it leaves as it
@@ -3147,10 +3145,10 @@ fn a_menus_walk_over_its_submenus_reaches_each_once_though_one_leaves_as_it_clos
     let open = Signal::new(true);
     let level = Signal::new(None);
     let _s = scenario(move || {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let dd = DropdownMenu::new(open, MenuOptions::DEFAULT);
             hand_out(level, Some(dd.menu()));
-            || div().into_element()
+            div().into_element()
         })
         .into_element()
     });

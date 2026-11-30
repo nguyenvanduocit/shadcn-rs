@@ -11,10 +11,10 @@ use shadcn::{
     BubbleAlign, BubbleProps, BubbleVariant, ButtonSize, ButtonVariant, InputGroupAlign, InputGroupButtonSize,
     MarkerVariant, MenuItem, MessageProps, MessageScrollerDirection, MessageScrollerProps, TraceStatus, bubble,
     bubble_content, button, dropdown_menu, dropdown_menu_content, dropdown_menu_item, dropdown_menu_separator,
-    dropdown_menu_trigger, hover_card, hover_card_content, hover_card_trigger, input_group, input_group_addon,
+    dropdown_menu_trigger, hover_card, input_group, input_group_addon,
     input_group_button, input_group_textarea, marker, message, message_content, message_scroller,
     message_scroller_button, message_scroller_provider, message_scroller_viewport, progress, spinner, theme, tooltip,
-    tooltip_content, tooltip_trigger, trace, trace_action, trace_collapsible, trace_collapsible_content,
+    trace, trace_action, trace_collapsible, trace_collapsible_content,
     trace_collapsible_trigger, trace_end_icon, trace_icon, trace_line, trace_title,
 };
 
@@ -403,14 +403,7 @@ const CHUNKED: Source = Source {
 /// hover card with the source's title and summary.
 fn citation(source: &Source) -> Element {
     let t = theme();
-    hover_card()
-        .open_delay(Duration::from_millis(10))
-        .close_delay(Duration::from_millis(100))
-        .child(hover_card_trigger(
-            button(ButtonVariant::Secondary, ButtonSize::Xs).child(source.host),
-        ))
-        .child(
-            hover_card_content()
+    hover_card(button(ButtonVariant::Secondary, ButtonSize::Xs).child(source.host), |panel| panel
                 .width(256.0)
                 .display(Display::Flex)
                 .flex_direction(FlexDirection::Column)
@@ -422,8 +415,9 @@ fn citation(source: &Source) -> Element {
                         .text_size(12.0)
                         .line_height(16.0)
                         .text_color(t.muted_foreground),
-                ),
-        )
+                ))
+        .open_delay(Duration::from_millis(10))
+        .close_delay(Duration::from_millis(100))
         .into_element()
 }
 
@@ -485,15 +479,7 @@ fn context() -> Div {
         .justify_content(Justify::Center)
         .padding_y(48.0)
         .child(
-            hover_card()
-                // The demo's delays: open almost at once, close soon after.
-                .open_delay(Duration::from_millis(10))
-                .close_delay(Duration::from_millis(100))
-                .child(hover_card_trigger(
-                    button(ButtonVariant::Outline, ButtonSize::Sm).child(format!("{percent}% context")),
-                ))
-                .child(
-                    hover_card_content()
+            hover_card(button(ButtonVariant::Outline, ButtonSize::Sm).child(format!("{percent}% context")), |panel| panel
                         .width(256.0)
                         .display(Display::Flex)
                         .flex_direction(FlexDirection::Column)
@@ -528,8 +514,10 @@ fn context() -> Div {
                                         .child(text(*label).text_color(t.muted_foreground))
                                         .child(text(tokens(*value)))
                                 })),
-                        ),
-                ),
+                        ))
+                // The demo's delays: open almost at once, close soon after.
+                .open_delay(Duration::from_millis(10))
+                .close_delay(Duration::from_millis(100)),
         )
 }
 
@@ -558,7 +546,7 @@ pub fn render() -> Render {
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("default")?;
     // `side="top"`: the attach menu opens above its button.
-    click_named(s, "ChatDemo.vue", "dropdown-menu-trigger")?;
+    click_named(s, "ChatDemo.vue", "attach-menu-trigger")?;
     s.frame("attach menu above")?;
     s.press(gui::NamedKey::Escape, gui::Modifiers::default());
     click_named(s, "ChatDemo.vue", "input-group-button")?;
@@ -1016,7 +1004,7 @@ impl Agent {
                 .button(
                     dropdown_menu()
                         .child(dropdown_menu_trigger(
-                            input_group_button(ButtonVariant::Outline, InputGroupButtonSize::IconSm)
+                            input_group_button(ButtonVariant::Outline, InputGroupButtonSize::IconSm).named("attach-menu-trigger")
                                 .child(icon(Icon::Plus)),
                         ))
                         .child(context),
@@ -1064,14 +1052,10 @@ impl Agent {
                                     ),
                             )
                             .child(
-                                tooltip()
-                                    .child(tooltip_trigger(
-                                        button(ButtonVariant::Outline, ButtonSize::Icon)
+                                tooltip(button(ButtonVariant::Outline, ButtonSize::Icon)
                                             .disabled(busy)
                                             .child(icon(Icon::RotateCw))
-                                            .on_click(move |_| reset.reset()),
-                                    ))
-                                    .child(tooltip_content().child(text("Reset"))),
+                                            .on_click(move |_| reset.reset()), text("Reset")),
                             ),
                     )
                     .child(div().min_height(0.0).flex(Flex::grow(1.0)).child(body))

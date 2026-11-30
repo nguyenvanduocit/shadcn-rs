@@ -1,0 +1,5 @@
+error[E0599]: no method named `into_element` found for struct `MenuTrigger<F>` in the current scope
+ --> tests/ui/parts/dropdown_trigger_without_root.rs:4:55
+  |
+4 |     let _ = shadcn::dropdown_menu_trigger(gui::div()).into_element();
+  |                                                       ^^^^^^^^^^^^ method not found in `MenuTrigger<primitives::dropdown_menu::DropdownMenu>`

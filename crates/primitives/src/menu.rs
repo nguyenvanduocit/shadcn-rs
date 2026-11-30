@@ -107,7 +107,7 @@ use gui::clock::{self, TimerId};
 use gui::focus::FocusId;
 use gui::{
     AutoFocus, Axis, Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, FocusScope, HasPopup, KeyEvent, Layer,
-    NamedKey, NodeRef, Placement, Role, Side, Signal, Toggled, UseModel,
+    NamedKey, NodeRef, Placement, Role, Side, Signal, Toggled,
 };
 
 use crate::collection::{Collection, Item};
@@ -156,17 +156,13 @@ impl OpenModel for Signal<bool> {
     }
 }
 
-impl<P: 'static> OpenModel for UseModel<P, bool> {
+impl OpenModel for gui::component::once::UseModel<bool> {
     fn get(&self) -> bool {
-        UseModel::get(self)
-    }
-
-    fn get_untracked(&self) -> bool {
-        UseModel::get_untracked(self)
+        self.get().unwrap_or(false)
     }
 
     fn set(&self, open: bool) {
-        UseModel::set(self, open);
+        self.set(open);
     }
 }
 
@@ -249,6 +245,7 @@ type Pick = gui::Callback<(), Dismiss>;
 /// What an item of a level is.
 #[derive(Clone)]
 pub struct Row {
+    node: NodeRef,
     kind: Kind,
     /// Its box as last laid out, while a filter is there: its own, held
     /// in the level's list of the items laid out (never a table of the
@@ -274,6 +271,7 @@ struct Grace {
 /// content resolves the move.
 #[derive(Clone, Copy)]
 struct Hit {
+    node: NodeRef,
     focus: FocusHandle,
     /// The submenu it opens, for a sub trigger.
     sub: Option<Menu>,
@@ -327,10 +325,7 @@ struct Level {
     /// The highlighted item, written with every highlight; what is
     /// highlighted while the filter keeps focus (reka's
     /// `highlightedElement`).
-    active: Signal<Option<FocusId>>,
-    /// The node the highlighted item carries while a filter is there: the
-    /// filter's active descendant (one node, whichever item it is on).
-    active_ref: NodeRef,
+    active: Signal<Option<(FocusId, NodeRef)>>,
     /// The content's scroll container and, while a filter is there, the
     /// items' boxes: a highlight the filter's keys move is scrolled into
     /// view (`scrollIntoView({ block: 'nearest' })`).
@@ -438,7 +433,6 @@ impl Menu {
                 open_timer: WorldCell::new("a submenu's open timer", None),
                 filter: gui::Holder::new(),
                 active: Signal::labeled("menu highlight", None),
-                active_ref: NodeRef::new(),
                 scroll: gui::Holder::new(),
             }),
         }
@@ -600,7 +594,7 @@ impl Menu {
         // While a filter keeps focus, the highlight is the level's own.
         self.level.is_alive()
             && self.with(|l| l.filter).get().is_some_and(|f| Some(f.id()) == now)
-            && self.with(|l| l.active).get() == Some(focus.id())
+            && self.with(|l| l.active).get().is_some_and(|(id, _)| id == focus.id())
     }
 
     /// Whether this level's filter holds focus now (untracked).
@@ -626,8 +620,7 @@ impl Menu {
         if !self.level.is_alive() {
             return None;
         }
-        self.with(|l| l.active).get()?;
-        Some(self.with(|l| l.active_ref))
+        self.with(|l| l.active).get().map(|(_, node)| node)
     }
 
     /// How many rows this level keeps anything of (their boxes, their
@@ -688,7 +681,7 @@ impl Menu {
     /// Scroll the highlighted item into the content's view, the nearest way.
     fn reveal_active(self) {
         let (scroll, active) = self.with(|l| (l.scroll.get_untracked(), l.active.get_untracked()));
-        let (Some(scroll), Some(active)) = (scroll, active) else {
+        let (Some(scroll), Some((active, _))) = (scroll, active) else {
             return;
         };
         let items = self.with(|l| l.items.clone());
@@ -723,7 +716,7 @@ impl Menu {
         let focused = gui::untracked(gui::focus::focused)?;
         items.index_of(focused).or_else(|| {
             if self.filter_focused() {
-                active.get_untracked().and_then(|a| items.index_of(a))
+                active.get_untracked().and_then(|(id, _)| items.index_of(id))
             } else {
                 None
             }
@@ -732,7 +725,9 @@ impl Menu {
 
     /// Open this level, focus going as `focus` says.
     pub fn open(self, focus: OpenFocus) {
-        self.show();
+        if !self.show() {
+            return;
+        }
         let content = self.content_focus();
         match focus {
             OpenFocus::Content => {
@@ -754,20 +749,25 @@ impl Menu {
 
     /// Open this level, focus left where it is (a submenu opened by the
     /// pointer keeps it on its trigger).
-    fn show(self) {
-        self.close_subs(None);
+    fn show(self) -> bool {
+        if !self.close_subs(None) {
+            return false;
+        }
         // The pointer resting where it is as the content opens is no move.
         if let Some(at) = gui::untracked(gui::interact::pointer_position) {
             self.with(|l| l.pointer.set(at));
         }
         let open = self.with(|l| Rc::clone(&l.open));
         open.set(true);
+        self.is_open_untracked()
     }
 
     /// Open this submenu by the pointer: focus stays on (or comes to) its
     /// trigger.
     fn show_from_trigger(self) {
-        self.show();
+        if !self.show() {
+            return;
+        }
         let trigger = self.trigger_focus();
         if !trigger.is_focused() {
             gui::focus::set_focus(Some(trigger.id()), false);
@@ -777,7 +777,9 @@ impl Menu {
     /// Close this level and every submenu under it; it opens afresh next
     /// time: no highlight, an empty search.
     pub fn close(self) {
-        self.close_subs(None);
+        if !self.close_subs(None) {
+            return;
+        }
         let open = self.with(|l| {
             cancel(&l.open_timer);
             cancel(&l.grace_timer);
@@ -795,17 +797,21 @@ impl Menu {
 
     /// Close the whole menu, from any level.
     pub fn close_all(self) {
-        self.root().close();
+        if self.level.is_alive() {
+            self.root().close();
+        }
     }
 
     /// Close this level's submenus, but the one whose trigger is `keep`.
-    fn close_subs(self, keep: Option<FocusId>) {
+    /// A change callback may dispose this level as a submenu closes.
+    fn close_subs(self, keep: Option<FocusId>) -> bool {
         self.subs(|sub| {
             if Some(sub.trigger_focus().id()) != keep && sub.is_open_untracked() {
                 sub.close();
             }
             true
         });
+        self.level.is_alive()
     }
 
     /// Walk this level's submenus in order while `f` says go on (closing
@@ -854,11 +860,13 @@ impl Menu {
 
     /// Highlight the item focused through `focus`: it takes focus, and the
     /// submenus of this level close but its own.
-    fn highlight(self, focus: FocusHandle, by_keyboard: bool) {
-        self.close_subs(Some(focus.id()));
+    fn highlight(self, focus: FocusHandle, node: NodeRef, by_keyboard: bool) {
+        if !self.close_subs(Some(focus.id())) {
+            return;
+        }
         let active = self.with(|l| l.active);
-        if active.get_untracked() != Some(focus.id()) {
-            active.set(Some(focus.id()));
+        if active.get_untracked() != Some((focus.id(), node)) {
+            active.set(Some((focus.id(), node)));
         }
         // A filter holding focus keeps it (reka: an input focused in the
         // menu is not left for an item).
@@ -879,10 +887,10 @@ impl Menu {
             keymap
                 .step(list, from, intent)
                 .and_then(|i| list.get(i))
-                .map(|i| i.focus)
+                .map(|i| (i.focus, i.value.node))
         });
-        if let Some(focus) = to {
-            self.highlight(focus, true);
+        if let Some((focus, node)) = to {
+            self.highlight(focus, node, true);
         }
     }
 
@@ -951,7 +959,7 @@ impl Menu {
                 // trigger highlighted (`MenuSubContent.vue:100-105`).
                 match parent.with(|l| l.filter.get_untracked()) {
                     Some(filter) => {
-                        parent.with(|l| l.active).set(Some(trigger.id()));
+                        parent.with(|l| l.active).set(Some((trigger.id(), self.link().trigger)));
                         gui::focus::set_focus(Some(filter.id()), true);
                     }
                     None => gui::focus::set_focus(Some(trigger.id()), true),
@@ -965,10 +973,10 @@ impl Menu {
                 typeahead
                     .find(typed, list, current)
                     .and_then(|i| list.get(i))
-                    .map(|i| i.focus)
+                    .map(|i| (i.focus, i.value.node))
             });
-            if let Some(focus) = found {
-                self.highlight(focus, true);
+            if let Some((focus, node)) = found {
+                self.highlight(focus, node, true);
             }
             return true;
         }
@@ -1034,7 +1042,7 @@ impl Menu {
                 if toward {
                     return;
                 }
-                self.highlight(h.focus, false);
+                self.highlight(h.focus, h.node, false);
                 if let Some(sub) = h.sub {
                     sub.rest();
                 }
@@ -1167,7 +1175,8 @@ impl Menu {
     /// stop), this level's keys and the pointer's highlight; the root's is
     /// the menu's [`Layer`] (ADR-0024), modal as its options say, giving
     /// focus to itself as it opens. Place it in a `gui::deferred` whose
-    /// placement is [`Menu::placed`]. Called in render, it reads whether the
+    /// placement is [`Menu::placed`]. Build it in the open branch of a
+    /// structural view. It reads whether the
     /// level is open (tracked): a content kept mounted while closed
     /// ([`MenuOptions::keep_mounted`]) is hidden from assistive technology
     /// and is no layer, takes no keys and traps nothing, so it opens afresh.
@@ -1201,7 +1210,15 @@ impl Menu {
                 }
             });
         if parent.is_some() {
-            return d;
+            return d.layer(
+                Layer::new().dismiss(DismissPolicy::NONE).focus_scope(
+                    FocusScope::new()
+                        .trap(false)
+                        .cycle(false)
+                        .auto_focus(AutoFocus::Keep)
+                        .return_to(trigger),
+                ),
+            );
         }
         d.layer(
             Layer::new()
@@ -1236,15 +1253,17 @@ impl Menu {
         self,
         d: Div,
         item: Item<()>,
-        checked: Toggled,
+        checked: impl Fn() -> Toggled + Clone + 'static,
         on_select: impl Into<gui::Callback<bool, Dismiss>>,
     ) -> Div {
-        let next = !matches!(checked, Toggled::True);
+        let shown = checked.clone();
         let on_select = on_select.into();
         self.entry(
-            d.role(Role::MenuItemCheckBox).aria_checked(checked),
+            d.role(Role::MenuItemCheckBox).aria_checked(shown),
             item,
-            Kind::Item(gui::Callback::new(move |()| on_select.call(next).unwrap_or_default())),
+            Kind::Item(gui::Callback::new(move |()| {
+                on_select.call(!matches!(checked(), Toggled::True)).unwrap_or_default()
+            })),
         )
     }
 
@@ -1257,7 +1276,7 @@ impl Menu {
         self,
         d: Div,
         item: Item<()>,
-        checked: bool,
+        checked: impl Fn() -> bool + 'static,
         on_select: impl Into<gui::Callback<(), Dismiss>>,
     ) -> Div {
         self.entry(
@@ -1272,14 +1291,14 @@ impl Menu {
     /// `aria-haspopup` and `aria-expanded`, controlling the submenu while it
     /// is open. The mouse resting on it opens it after [`SUB_OPEN_DELAY`],
     /// a click opens it at once (never closes it), and the inline-end arrow,
-    /// Enter or Space open it on its first item. Called in render, it reads
-    /// whether the submenu is open (tracked).
+    /// Enter or Space open it on its first item. Its expanded state and
+    /// control relation follow the submenu's open state.
     #[must_use]
     pub fn sub_trigger(self, d: Div, label: impl Into<Rc<str>>, availability: crate::Availability) -> Div {
         let Some(parent) = self.parent() else {
             return d;
         };
-        let open = self.is_open();
+        let open = move || self.is_open();
         let item = Item::new((), self.trigger_focus())
             .label(label)
             .availability(availability);
@@ -1299,6 +1318,7 @@ impl Menu {
             Kind::Item(_) => None,
         };
         let row = Row {
+            node: sub.map_or_else(NodeRef::new, |s| s.link().trigger),
             kind,
             measured: Rc::new(WorldCell::new("a menu row's box", None)),
         };
@@ -1311,19 +1331,11 @@ impl Menu {
             active: false,
         };
         let usable = availability.actionable();
-        // With a filter, the item's node is what the filter names as its
-        // active descendant (tracked: a filter registering renders it once).
-        let d = if self.with(|l| l.filter).get().is_some() {
-            let measured = Rc::clone(&row.measured);
-            let d = d.on_measured(move |b| measured.set(Some(*b)));
-            if self.is_highlighted(focus) {
-                d.node_ref(self.with(|l| l.active_ref))
-            } else {
-                d
-            }
-        } else {
-            d
-        };
+        let measured = Rc::clone(&row.measured);
+        let d = d
+            .node_ref(row.node)
+            .on_measured(move |bounds| measured.set(Some(*bounds)));
+        let node = row.node;
         let released = row.clone();
         items
             .item(d, item)
@@ -1336,7 +1348,14 @@ impl Menu {
                 }
             })
             .on_pointer_move(move |_| {
-                self.with(|l| l.hit.set(Some(Hit { focus, sub, usable })));
+                self.with(|l| {
+                    l.hit.set(Some(Hit {
+                        focus,
+                        node,
+                        sub,
+                        usable,
+                    }))
+                });
             })
             .on_click(move |_| {
                 if usable {

@@ -2,17 +2,16 @@
 //! send with it, and the model and effort the agent runs on.
 
 use gui::prelude::*;
-use gui::{Div, Icon, Modifiers, NamedKey, ScenarioError, SideAlign, Signal, TextField, div, icon, text};
+use gui::{Div, Icon, Modifiers, NamedKey, ScenarioError, SideAlign, Signal, TextField, div, icon, text, text_bound};
 use shadcn::{
-    AttachmentProps, AttachmentSize, AttachmentSlots, ButtonVariant, InputGroupAlign, InputGroupButtonSize,
-    MenuRootProps, attachment, attachment_action, attachment_actions, attachment_content, attachment_media,
-    attachment_title, dropdown_menu, dropdown_menu_content, dropdown_menu_group, dropdown_menu_label,
-    dropdown_menu_radio_group, dropdown_menu_radio_item, dropdown_menu_separator, dropdown_menu_trigger, input_group,
-    input_group_addon, input_group_button, input_group_textarea, theme,
+    AttachmentProps, AttachmentSize, AttachmentSlots, ButtonVariant, InputGroupAlign, InputGroupButtonSize, attachment,
+    attachment_action, attachment_actions, attachment_content, attachment_media, attachment_title, dropdown_menu,
+    dropdown_menu_content, dropdown_menu_group, dropdown_menu_label, dropdown_menu_radio_group,
+    dropdown_menu_radio_item, dropdown_menu_separator, dropdown_menu_trigger, input_group, input_group_addon,
+    input_group_button, input_group_textarea, theme,
 };
 
 use crate::{Render, Shot, demo, page};
-use shadcn::part::Part;
 
 /// The models on offer, by provider: id and name.
 const PROVIDERS: [(&str, [(&str, &str); 2]); 2] = [
@@ -55,24 +54,31 @@ impl Composer {
         self.files.set(Vec::new());
     }
 
-    fn model_menu(&self) -> Part<MenuRootProps> {
-        let model = self.model.get();
-        let name = PROVIDERS
-            .iter()
-            .flat_map(|(_, ms)| ms.iter())
-            .find(|(id, _)| *id == model)
-            .map_or("GPT-5", |(_, n)| *n);
-        let content = dropdown_menu_content().align(SideAlign::Start).width(192.0).child(
-            dropdown_menu_radio_group()
-                .model(self.model)
-                .children(PROVIDERS.iter().enumerate().map(|(i, (provider, models))| {
-                    div().when(i > 0, |d| d.child(dropdown_menu_separator())).child(
-                        dropdown_menu_group()
+    fn model_menu(&self) -> impl IntoElement {
+        let model = self.model;
+        let name = text_bound(move || {
+            model.with(|selected| {
+                PROVIDERS
+                    .iter()
+                    .flat_map(|(_, models)| models)
+                    .find(|(id, _)| *id == selected)
+                    .map_or("GPT-5", |(_, name)| *name)
+                    .to_owned()
+            })
+        });
+        let content =
+            dropdown_menu_content()
+                .align(SideAlign::Start)
+                .width(192.0)
+                .child(
+                    dropdown_menu_group().children(PROVIDERS.iter().enumerate().map(|(i, (provider, models))| {
+                        dropdown_menu_radio_group()
+                            .model(self.model)
+                            .child((i > 0).then(dropdown_menu_separator))
                             .child(dropdown_menu_label(provider, false))
-                            .children(models.iter().map(|(id, n)| dropdown_menu_radio_item(n, id, false))),
-                    )
-                })),
-        );
+                            .children(models.iter().map(|(id, n)| dropdown_menu_radio_item(n, id, false)))
+                    })),
+                );
         dropdown_menu()
             .margin_left(Length::Auto)
             .child(dropdown_menu_trigger(
@@ -83,12 +89,17 @@ impl Composer {
             .child(content)
     }
 
-    fn effort_menu(&self) -> Part<MenuRootProps> {
-        let effort = self.effort.get();
-        let name = EFFORTS
-            .iter()
-            .find(|(id, _)| *id == effort)
-            .map_or("Medium", |(_, n)| *n);
+    fn effort_menu(&self) -> impl IntoElement {
+        let effort = self.effort;
+        let name = text_bound(move || {
+            effort.with(|selected| {
+                EFFORTS
+                    .iter()
+                    .find(|(id, _)| *id == selected)
+                    .map_or("Medium", |(_, name)| *name)
+                    .to_owned()
+            })
+        });
         let content = dropdown_menu_content().align(SideAlign::Start).width(144.0).child(
             dropdown_menu_group().child(dropdown_menu_label("Effort", false)).child(
                 dropdown_menu_radio_group()
@@ -218,4 +229,33 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.press(NamedKey::Enter, Modifiers::default());
     s.frame("enter sent, draft cleared")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pick(initial: &str, choice: &str, menu_only: &str) -> Result<(), ScenarioError> {
+        let composer = Composer::new();
+        let mut s = gui::Scenario::measuring(move || composer.view(true).into_element(), 800, 600, 1.0)?;
+        s.settle()?;
+        s.click_text(initial)?;
+        s.settle()?;
+        s.click_text(choice)?;
+        s.settle()?;
+        assert!(s.locate(menu_only).is_err(), "menu closed after selection");
+        assert!(s.locate(choice).is_ok(), "closed trigger shows {choice}");
+        assert!(s.locate(initial).is_err(), "closed trigger replaced {initial}");
+        Ok(())
+    }
+
+    #[test]
+    fn picked_model_becomes_the_closed_trigger_label() -> Result<(), ScenarioError> {
+        pick("GPT-5", "Claude Sonnet 4.5", "OpenAI")
+    }
+
+    #[test]
+    fn picked_effort_becomes_the_closed_trigger_label() -> Result<(), ScenarioError> {
+        pick("Medium", "High", "Low")
+    }
 }

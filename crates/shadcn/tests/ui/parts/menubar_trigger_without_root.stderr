@@ -1,0 +1,5 @@
+error[E0599]: no method named `into_element` found for struct `MenuTrigger<F>` in the current scope
+ --> tests/ui/parts/menubar_trigger_without_root.rs:4:45
+  |
+4 |     let _ = shadcn::menubar_trigger("File").into_element();
+  |                                             ^^^^^^^^^^^^ method not found in `MenuTrigger<primitives::menubar::MenubarMenu>`

@@ -1,0 +1,5 @@
+error[E0599]: no method named `into_element` found for struct `MenuPanel<F>` in the current scope
+ --> tests/ui/parts/context_content_without_root.rs:4:44
+  |
+4 |     let _ = shadcn::context_menu_content().into_element();
+  |                                            ^^^^^^^^^^^^ method not found in `MenuPanel<primitives::context_menu::ContextMenu>`

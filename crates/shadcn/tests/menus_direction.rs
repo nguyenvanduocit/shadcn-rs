@@ -10,7 +10,7 @@
 
 use gui::events::{Modifiers, NamedKey};
 use gui::prelude::*;
-use gui::{Direction, Scenario, Signal, component, div, text};
+use gui::{Direction, Scenario, Signal, div, text};
 use primitives::provide_direction;
 use shadcn::dropdown_menu::{
     MenuItem, dropdown_menu, dropdown_menu_content, dropdown_menu_item, dropdown_menu_sub, dropdown_menu_sub_content,
@@ -20,26 +20,24 @@ use shadcn::dropdown_menu::{
 fn menu(direction: Signal<Direction>) -> Scenario {
     let mut s = Scenario::measuring(
         move || {
-            component((), move |_| {
+            gui::component::once::component(move || {
                 let scope = provide_direction(direction);
-                move || {
-                    let sub = dropdown_menu_sub()
-                        .child(dropdown_menu_sub_trigger("More", MenuItem::default()))
-                        .child(
-                            dropdown_menu_sub_content()
-                                .child(dropdown_menu_item("Child", MenuItem::default()).child("Child")),
-                        );
-                    scope
-                        .root(div())
-                        .child(
-                            dropdown_menu()
-                                .child(dropdown_menu_trigger(
-                                    div().width(120.0).height(30.0).child(text("Open")),
-                                ))
-                                .child(dropdown_menu_content().child(sub)),
-                        )
-                        .into_element()
-                }
+                let sub = dropdown_menu_sub()
+                    .child(dropdown_menu_sub_trigger("More", MenuItem::default()))
+                    .child(
+                        dropdown_menu_sub_content()
+                            .child(dropdown_menu_item("Child", MenuItem::default()).child("Child")),
+                    );
+                scope
+                    .root(div())
+                    .child(
+                        dropdown_menu()
+                            .child(dropdown_menu_trigger(
+                                div().width(120.0).height(30.0).child(text("Open")),
+                            ))
+                            .child(dropdown_menu_content().child(sub)),
+                    )
+                    .into_element()
             })
             .into_element()
         },

@@ -1,0 +1,24 @@
+error[E0277]: the trait bound `MenuEntry<primitives::dropdown_menu::DropdownMenu, String>: RowOf<primitives::dropdown_menu::DropdownMenu>` is not satisfied
+ --> tests/ui/parts/menu_choice_without_group.rs:2:51
+  |
+2 |     let _ = shadcn::dropdown_menu_content().child(shadcn::dropdown_menu_radio_item("A", "a", false));
+  |                                             ----- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `gui::element::IntoElement` is not implemented for `MenuEntry<primitives::dropdown_menu::DropdownMenu, String>`
+  |                                             |
+  |                                             required by a bound introduced by this call
+  |
+  = help: the following other types implement trait `gui::element::IntoElement`:
+            &str
+            AvatarRoot
+            Button
+            Checkbox
+            CommandList
+            FieldStack
+            HoverCardRoot
+            InputGroup
+          and $N others
+  = note: required for `MenuEntry<primitives::dropdown_menu::DropdownMenu, String>` to implement `RowOf<primitives::dropdown_menu::DropdownMenu>`
+note: required by a bound in `MenuPanel::<F>::child`
+ --> src/dropdown_menu.rs
+  |
+  |     pub fn child(mut self, child: impl RowOf<F::Family>) -> Self
+  |                                        ^^^^^^^^^^^^^^^^ required by this bound in `MenuPanel::<F>::child`

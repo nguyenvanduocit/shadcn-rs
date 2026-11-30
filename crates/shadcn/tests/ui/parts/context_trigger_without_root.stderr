@@ -1,0 +1,5 @@
+error[E0599]: no method named `into_element` found for struct `MenuTrigger<F>` in the current scope
+ --> tests/ui/parts/context_trigger_without_root.rs:4:54
+  |
+4 |     let _ = shadcn::context_menu_trigger(gui::div()).into_element();
+  |                                                      ^^^^^^^^^^^^ method not found in `MenuTrigger<primitives::context_menu::ContextMenu>`

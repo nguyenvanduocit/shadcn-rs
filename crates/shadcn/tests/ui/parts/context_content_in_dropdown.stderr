@@ -1,0 +1,23 @@
+error[E0277]: the trait bound `MenuSlot<primitives::dropdown_menu::DropdownMenu>: From<MenuPanel<primitives::context_menu::ContextMenu>>` is not satisfied
+ --> tests/ui/parts/context_content_in_dropdown.rs:2:43
+  |
+2 |     let _ = shadcn::dropdown_menu().child(shadcn::context_menu_content());
+  |                                     ----- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+  |                                     |
+  |                                     required by a bound introduced by this call
+  |
+  = help: the trait `From<MenuPanel<primitives::context_menu::ContextMenu>>` is not implemented for `MenuSlot<primitives::dropdown_menu::DropdownMenu>`
+help: `MenuSlot<F>` implements trait `From<T>`
+ --> src/dropdown_menu.rs
+  |
+  | impl<F> From<MenuPanel<F>> for MenuSlot<F> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `From<MenuPanel<F>>`
+...
+  | impl<F> From<MenuTrigger<F>> for MenuSlot<F> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `From<MenuTrigger<F>>`
+  = note: required for `MenuPanel<primitives::context_menu::ContextMenu>` to implement `Into<MenuSlot<primitives::dropdown_menu::DropdownMenu>>`
+note: required by a bound in `ScopedMenu::<F>::child`
+ --> src/dropdown_menu.rs
+  |
+  |     pub fn child(mut self, part: impl Into<MenuSlot<F>>) -> Self {
+  |                                       ^^^^^^^^^^^^^^^^^ required by this bound in `ScopedMenu::<F>::child`

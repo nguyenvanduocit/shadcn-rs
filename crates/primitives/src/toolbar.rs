@@ -41,8 +41,7 @@ use crate::collection::Item;
 use crate::direction::use_direction;
 use crate::keymap::{Arrows, Keymap, Wrap};
 use crate::roving::{Nav, Roving};
-use crate::toggle;
-use crate::toggle_group::{Pressing, ToggleGroup};
+use crate::toggle_group::Pressing;
 
 /// A toolbar: made once in its root's setup, `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -117,12 +116,8 @@ impl Toolbar {
     /// `d` as a toggle group of the toolbar: a `group`; its items are
     /// [`Self::toggle_item`]s.
     #[must_use]
-    pub fn toggle_group<P: 'static, V: Pressing<T>, T: Clone + PartialEq + 'static>(
-        self,
-        d: Div,
-        group: ToggleGroup<P, V, T>,
-    ) -> Div {
-        group.root(d)
+    pub fn toggle_group(self, d: Div) -> Div {
+        d.role(Role::Group)
     }
 
     /// `d` as the toggle of `value` in `group`, an item of the toolbar
@@ -130,16 +125,23 @@ impl Toolbar {
     /// press flips it in the group; usable as `availability` says. Called
     /// in render: it reads whether it is pressed (tracked).
     #[must_use]
-    pub fn toggle_item<P: 'static, V: Pressing<T>, T: Clone + PartialEq + 'static>(
+    pub fn toggle_item<V: Pressing<T>, T: Clone + PartialEq + 'static>(
         self,
         d: Div,
-        group: ToggleGroup<P, V, T>,
+        group: gui::component::once::UseModel<V>,
         value: T,
         focus: FocusHandle,
         availability: Availability,
     ) -> Div {
-        let pressed = group.pressed(&value);
-        let d = toggle::root(d, pressed, availability, move |_| group.flip(&value));
+        let shown = value.clone();
+        let d = d
+            .role(Role::Button)
+            .aria_checked(move || group.with(|v| v.holds(&shown)).unwrap_or(false))
+            .on_click(move |_| {
+                if availability.actionable() {
+                    group.update(|v| *v = v.flipped(&value));
+                }
+            });
         self.item(d, focus, availability)
     }
 
