@@ -116,3 +116,14 @@ Each class names the question to ask and where it bit us.
     exit with no bound?
     *FIELD-REC r1 (Claude): with field recording on, closing the app joined the UI thread with no timeout, so a
     3 s handler delayed exit by 2.7 s.*
+23. **Replayed state installed on one thread.** When a value was process-wide live (a seed, an epoch, a clock
+    origin), does replay give every thread that read it the replayed value, not only the thread that starts the
+    replay?
+    *FIELD-REPLAY r1 (Claude): replay seeded only its UI thread, so `gui::random` in a `gui::spawn` job drew from
+    the replay process's own origin and two replays of one log differed.*
+24. **A target chosen by position, not by meaning.** When a check picks "the first" record of a kind as its target
+    (the first incident, the first error), can an ordinary, machine-dependent record come first, or can a later
+    event satisfy an earlier expectation?
+    *FIELD-REPLAY r1: a startup hang line before a panic made replay chase the hang and report Diverged (Claude);
+    a later input advanced the clock and a timer panic was credited to an earlier line, or missed and reported
+    Clean (Codex).*
