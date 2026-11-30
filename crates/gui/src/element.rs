@@ -253,6 +253,7 @@ pub struct Common {
     /// its bindings (and its children's) to read.
     pub(crate) interaction: Option<Interaction>,
     pub(crate) handlers: Handlers,
+    pub(crate) layer_read: Option<Rc<crate::layer::BoundLayer>>,
     pub(crate) focus: Option<FocusHandle>,
     /// Focusable by its place in the tree, as a `<button>` is.
     pub(crate) focusable: bool,
@@ -1931,11 +1932,20 @@ impl<K> Node<K> {
     /// subtree dismisses as (a dialog's content, not its overlay). With a
     /// focus scope it takes focus itself as a last resort (no Tab stop).
     #[must_use]
-    pub fn layer(mut self, layer: crate::layer::Layer) -> Self {
-        if layer.scope.is_some() && self.common.focus.is_none() {
-            self.common.focusable = true;
+    pub fn layer<M>(mut self, layer: impl crate::value::IntoValue<crate::Layer, M>) -> Self {
+        match layer.into_value() {
+            crate::value::Value::Fixed(layer) => {
+                self.common.layer_read = None;
+                self.common.handlers.layer = Some(Rc::new(layer));
+            }
+            crate::value::Value::Bound(read) => {
+                self.common.handlers.layer = None;
+                self.common.layer_read = Some(Rc::new(crate::layer::BoundLayer {
+                    owner: crate::component::handler_owner(),
+                    read: Rc::new(move || Rc::new(read())),
+                }));
+            }
         }
-        self.common.handlers.layer = Some(Rc::new(layer));
         self
     }
 

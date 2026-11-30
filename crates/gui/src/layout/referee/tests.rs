@@ -480,6 +480,63 @@ fn said(p: &(dyn std::any::Any + Send)) -> String {
 fn generate(seed: u64, steps: usize) {
     generate_with(seed, steps, crate::layout::Faults::default());
     tracked_edits(seed, steps, false);
+    policy_edits(seed, steps, false);
+}
+
+fn policy_edits(seed: u64, steps: usize, broken: bool) {
+    let mut rng = Rng::new(seed);
+    let modes = std::array::from_fn::<_, 3, _>(|_| Signal::new(false));
+    let mut s = crate::Scenario::measuring(
+        move || {
+            // A scroller below the generated modal floor exercises both
+            // actual compositor tables in the cold scene comparison.
+            let mut root = div().child(
+                div()
+                    .height(20.0)
+                    .overflow_y(crate::Overflow::Scroll)
+                    .child(div().height(200.0)),
+            );
+            for mode in modes {
+                root = root.child(deferred(
+                    Positioning::Fill,
+                    div().role(crate::Role::Dialog).layer(move || {
+                        crate::Layer::new().modal(if broken { mode.get_untracked() } else { mode.get() })
+                    }),
+                ));
+            }
+            root.into_element()
+        },
+        300,
+        300,
+        1.0,
+    )
+    .expect("scenario");
+    s.check_cold(true);
+    s.frame("open").expect("frame");
+    for _ in 0..steps {
+        let mode = modes[rng.index(modes.len())];
+        s.act("toggle policy", || mode.update(|v| *v = !*v));
+        s.frame("policy").expect("frame");
+        let tree = crate::access::tree(s.last(), None, 1.0, "test", &mut crate::text::TextSystem::new());
+        let actual = tree
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.role() == crate::Role::Dialog)
+            .map(|(_, n)| n.is_modal())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            actual,
+            s.read(|| modes.map(|m| m.get_untracked())),
+            "bound layer policy, seed {seed}"
+        );
+    }
+}
+
+#[test]
+fn generator_rejects_an_untracked_policy_read() {
+    let failure = std::panic::catch_unwind(|| policy_edits(18, 2, true)).expect_err("broken tracker passed");
+    let why = said(&*failure);
+    assert!(why.contains("layer policy differs"), "{why}");
 }
 
 /// Keep the description fixed for this edit stream. The cold renderer

@@ -417,17 +417,16 @@ impl Accessibility {
         let full = self.window.is_none();
         self.stamp = self.stamp.wrapping_add(1);
         let log = frame.changes.since(&mut self.read);
-        // A modal layer came or went: what is hidden changed everywhere.
         self.layers.refresh(frame);
-        let refloor = self.layers.floor != self.floor;
+        let crossed = self.floor.min(self.layers.floor)..self.floor.max(self.layers.floor);
         self.floor = self.layers.floor;
         // What to send: frame indices, and how their inputs changed (not
         // at all: only their child list).
         let mut emit: Vec<(usize, Dirty)> = Vec::new();
         let mut window_moved = false;
         let visited = match log {
-            Since::Logged(log) if !full && !refloor && self.slots.len() == frame.nodes.len() => {
-                self.patch(frame, log, &mut emit, &mut window_moved)
+            Since::Logged(log) if !full && self.slots.len() == frame.nodes.len() => {
+                self.patch(frame, log, crossed, &mut emit, &mut window_moved)
             }
             Since::Logged(_) | Since::Rebuilt | Since::FellBehind => {
                 window_moved = true;
@@ -599,11 +598,29 @@ impl Accessibility {
 
     /// Read the nodes `log` names (and what depends on them) again; how
     /// many were read.
-    fn patch(&mut self, frame: &Frame, log: &[Changed], emit: &mut Vec<(usize, Dirty)>, window: &mut bool) -> usize {
+    fn patch(
+        &mut self,
+        frame: &Frame,
+        log: &[Changed],
+        crossed: std::ops::Range<usize>,
+        emit: &mut Vec<(usize, Dirty)>,
+        window: &mut bool,
+    ) -> usize {
         let stamp = self.stamp;
         let count = frame.nodes.len();
         self.seen.resize(count, 0);
         let mut todo: Vec<usize> = Vec::with_capacity(log.len());
+        if !crossed.is_empty() {
+            let index = |r: u32| usize::try_from(r).unwrap_or(usize::MAX);
+            let first = self.roots.partition_point(|&r| index(r) < crossed.start);
+            todo.extend(
+                self.roots
+                    .iter()
+                    .skip(first)
+                    .map(|&r| index(r))
+                    .take_while(|&r| r < crossed.end),
+            );
+        }
         for c in log {
             let i = usize::try_from(c.index).unwrap_or(usize::MAX);
             if i >= count {

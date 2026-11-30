@@ -162,42 +162,54 @@ pub(super) type Node = crate::engine::Ends<crate::reactive::RenderNode>;
 #[derive(Default)]
 pub(super) struct Tracker(pub(super) Option<Node>);
 
-/// The positioning closure and the value it last supplied on this layer root.
-pub(super) struct PositionBinding {
-    read: Rc<dyn Fn() -> crate::Positioning>,
+/// A layer declaration's placement or policy, tracked in its own phase.
+pub(super) struct PhaseBinding<T> {
+    read: Rc<dyn Fn() -> T>,
     tracker: Tracker,
-    value: Option<crate::Positioning>,
+    value: Option<T>,
     failed: bool,
+    frozen: bool,
 }
 
-impl PositionBinding {
+pub(super) type PositionBinding = PhaseBinding<crate::Positioning>;
+pub(super) type LayerBinding = PhaseBinding<Rc<crate::Layer>>;
+
+impl<T: Clone> PhaseBinding<T> {
+    pub(super) fn hold(&mut self) -> Option<T> {
+        self.frozen = true;
+        self.value.clone()
+    }
+
     pub(super) fn evaluate(
         slot: &mut Option<Box<Self>>,
-        read: &Rc<dyn Fn() -> crate::Positioning>,
+        read: &Rc<dyn Fn() -> T>,
         probe: crate::reactive::RenderNode,
         marks: &Marks,
         u: u32,
-    ) -> Option<crate::Positioning> {
+        phase: u8,
+    ) -> Option<T> {
         let b = slot.get_or_insert_with(|| {
             Box::new(Self {
                 read: Rc::clone(read),
                 tracker: Tracker::default(),
                 value: None,
                 failed: false,
+                frozen: false,
             })
         });
+        b.frozen = false;
         if Rc::ptr_eq(read, &b.read)
             && (b.value.is_some() || b.failed)
             && !b.tracker.0.as_ref().is_some_and(|t| t.is_marked())
         {
-            return b.value;
+            return b.value.clone();
         }
         b.read = Rc::clone(read);
         // Catch inside the tracker so even a first read that panics transfers
         // its dependencies from the probe and can schedule its recovery.
         match b
             .tracker
-            .run(probe, marks, u, need::PLACE, || crate::engine::attempt(|| read()))
+            .run(probe, marks, u, phase, || crate::engine::attempt(|| read()))
         {
             Ok(p) => {
                 b.value = Some(p);
@@ -208,7 +220,7 @@ impl PositionBinding {
                 crate::component::contain_binding(failed);
             }
         }
-        b.value
+        b.value.clone()
     }
 }
 
@@ -298,6 +310,7 @@ pub(super) type HeldWrite = (usize, Option<Box<dyn crate::value::Mounted>>);
 /// empty or `None` when that binding holds nothing.
 #[derive(Default)]
 pub(super) struct HeldNode {
+    pub(super) layer: Option<Option<Rc<crate::Layer>>>,
     pub(super) positioning: Option<Option<crate::Positioning>>,
     /// The node's held bound writes.
     pub(super) style: Vec<HeldWrite>,
@@ -320,8 +333,10 @@ impl HeldNode {
         draw: Option<&DrawBinding>,
         attrs: Option<&super::attrs::AttrBinding>,
         positioning: Option<&PositionBinding>,
+        layer: Option<&LayerBinding>,
     ) -> Option<Self> {
         let held = Self {
+            layer: layer.filter(|b| b.failed || b.frozen).map(|b| b.value.clone()),
             positioning: positioning.filter(|b| b.failed).map(|b| b.value),
             style: style.map(StyleBinding::held).unwrap_or_default(),
             spans: spans
@@ -341,7 +356,8 @@ impl HeldNode {
             || held.text.is_some()
             || held.draw.is_some()
             || !held.attrs.is_empty()
-            || held.positioning.is_some())
+            || held.positioning.is_some()
+            || held.layer.is_some())
         .then_some(held)
     }
 }

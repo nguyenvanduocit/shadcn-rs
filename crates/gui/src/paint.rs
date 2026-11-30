@@ -157,6 +157,8 @@ pub struct Painter {
     overlay_of: Vec<Option<usize>>,
     region: Vec<bool>,
     hit_rect: Vec<Option<HitBox>>,
+    /// Shown modal regions in the recorded hit table, in frame order.
+    modal_regions: Vec<usize>,
     /// Per frame node, the cursor it shows as the last tables had it
     /// ([`crate::compositor::Hit::cursor`]): its own, or its nearest
     /// ancestor's with one.
@@ -1592,7 +1594,9 @@ impl Painter {
 
     /// Whether node `i`'s box the compositor hit-tests changed.
     fn hit_changed(&self, frame: &Frame, i: usize, node: &FrameNode) -> bool {
-        frame.takes_pointer(i).then(|| hit_box(node)) != self.hit_rect.get(i).copied().flatten()
+        self.modal_regions.binary_search(&i).is_ok()
+            != crate::layer::shown_policy(frame, i).is_some_and(|l| l.is_modal())
+            || frame.takes_pointer(i).then(|| hit_box(node)) != self.hit_rect.get(i).copied().flatten()
             || self.cursor_at(frame, i, node) != self.cursor_of.get(i).copied().flatten()
     }
 
@@ -1652,7 +1656,11 @@ impl Painter {
         self.texts.clear();
         // Below the top modal layer the wheel scrolls nothing (ADR-0024):
         // a window-sized hit in no scroll container, under that layer.
-        let floor = crate::layer::Stack::of(frame).floor;
+        let stack = crate::layer::Stack::of(frame);
+        let floor = stack.floor;
+        self.modal_regions.clear();
+        self.modal_regions
+            .extend(stack.entries.iter().filter(|e| e.spec.is_modal()).map(|e| e.node));
         for (i, node) in frame.nodes.iter().enumerate() {
             if i == floor && floor > 0 {
                 hits.push(Hit {
@@ -2854,6 +2862,30 @@ fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSyst
 /// less (or more) beyond the window than one recorded now, and records
 /// again before that part can show.
 pub(crate) fn scene_differs(frame: &Frame, a: &Scene, b: &Scene) -> Option<String> {
+    // Compare the actual wheel-routing tables. Transform IDs and scroll
+    // instance numbers belong to their painter, while node keys survive
+    // the cold record.
+    let barrier = |s: &Scene| s.compositing.hits.iter().position(|h| h.target.key == NodeKey(0));
+    let blocked_hits = |h: &&Hit| h.below_modal;
+    let blocked_scroll = |s: &&ScrollNode| s.below_modal;
+    if barrier(a) != barrier(b)
+        || !a
+            .compositing
+            .hits
+            .iter()
+            .filter(blocked_hits)
+            .map(|h| h.target.key)
+            .eq(b.compositing.hits.iter().filter(blocked_hits).map(|h| h.target.key))
+        || !a
+            .compositing
+            .scrollers
+            .iter()
+            .filter(blocked_scroll)
+            .map(|s| s.key)
+            .eq(b.compositing.scrollers.iter().filter(blocked_scroll).map(|s| s.key))
+    {
+        return Some("modal floor differs in the compositor hit or scroll table".into());
+    }
     type Shown<'s> = (Vec<&'s Item>, Vec<crate::scene::Depends>);
     /// A chunk's items the window shows, under all its state depends on,
     /// read as values ([`Properties::depends`]: every clip, transform and

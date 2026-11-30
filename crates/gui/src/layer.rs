@@ -159,6 +159,13 @@ impl Default for DismissPolicy {
 /// What the owner of a layer is asked.
 pub type DismissHandler = Rc<dyn Fn(&DismissReason) -> Dismiss>;
 
+/// The policy declaration keeps the owner its callbacks belong to even
+/// when layout evaluates it in a later frame.
+pub(crate) struct BoundLayer {
+    pub(crate) owner: Option<crate::reactive::OwnerId>,
+    pub(crate) read: Rc<dyn Fn() -> Rc<Layer>>,
+}
+
 /// A [`DismissHandler`] with its owner as it was given (ADR-0036): the
 /// gate asks that owner as it would run.
 type Answer = (crate::engine::Kept, DismissHandler);
@@ -412,9 +419,9 @@ impl Stack {
 
     /// Node `i`'s entry, if it is a layer shown.
     fn entry_of(&self, frame: &Frame, i: usize) -> Option<Entry> {
-        let spec = frame.behaviour(i)?.handlers.layer.as_ref()?;
+        let spec = shown_policy(frame, i)?;
         let n = frame.nodes.get(i)?;
-        frame.shown(i).then(|| Entry {
+        Some(Entry {
             node: i,
             layer: n.layer,
             owner: self.owners.get(n.layer).copied().flatten(),
@@ -565,16 +572,35 @@ impl Stack {
 
     /// Who answers each handle, for [`LayerHandle::dismiss`].
     pub(crate) fn publish(&self) {
-        ANSWERS.with(|a| {
+        let retired = ANSWERS.with(|a| {
             let mut a = a.borrow_mut();
-            a.clear();
+            let mut retired = Vec::new();
+            let mut count = 0_usize;
             for e in &self.entries {
                 if let (Some(h), Some((k, f))) = (e.spec.handle, &e.spec.on_dismiss) {
-                    a.push((h, (*k, Rc::clone(f))));
+                    match a.get_mut(count) {
+                        Some((handle, (owner, callback))) => {
+                            *handle = h;
+                            *owner = *k;
+                            if !Rc::ptr_eq(callback, f) {
+                                retired.push(std::mem::replace(callback, Rc::clone(f)));
+                            }
+                        }
+                        None => a.push((h, (*k, Rc::clone(f)))),
+                    }
+                    count = count.saturating_add(1);
                 }
             }
+            retired.extend(a.drain(count..).map(|(_, (_, f))| f));
+            retired
         });
+        drop(retired);
     }
+}
+
+/// The policy that participates in the stack at this frame index.
+pub(crate) fn shown_policy(frame: &Frame, i: usize) -> Option<&Rc<Layer>> {
+    frame.behaviour(i)?.handlers.layer.as_ref().filter(|_| frame.shown(i))
 }
 
 /// Whether node `i` is `ancestor` or below it, within one layer.

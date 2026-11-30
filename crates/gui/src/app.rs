@@ -1375,6 +1375,7 @@ impl Pipeline {
                     (
                         inspect::diff(&live.nodes, &cold.nodes),
                         live.nodes.len() == cold.nodes.len(),
+                        tree.layer_policy_mismatch(&cold),
                         frame.wrote(),
                         scene,
                     )
@@ -1408,12 +1409,15 @@ impl Pipeline {
         if let Some(p) = released {
             crate::engine::go_on(p);
         }
-        let (d, same, wrote, scene) = built;
+        let (d, same, policy, wrote, scene) = built;
         if !wrote.is_empty() {
             return CheckReport::Mismatch(Mismatch::Wrote(wrote.join(", ")));
         }
         if !(d.is_empty() && same) {
             return CheckReport::Mismatch(Mismatch::Layout(d.to_string()));
+        }
+        if let Some(id) = policy {
+            return CheckReport::Mismatch(Mismatch::Layout(format!("layer policy differs at {id:?}")));
         }
         self.cold_scene = Some(scene);
         CheckReport::Ok

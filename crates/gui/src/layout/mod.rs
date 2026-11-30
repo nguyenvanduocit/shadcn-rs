@@ -269,6 +269,7 @@ struct Extra {
     draw_binding: Option<Box<DrawBinding>>,
     /// Its bound attributes, mounted: made for a node that binds one.
     attr_binding: Option<Box<attrs::AttrBinding>>,
+    layer_binding: Option<Box<binding::LayerBinding>>,
     /// For a root: its layout style before layout's overrides.
     base: Option<Box<BoxStyle>>,
     /// The element it was last patched from (shared, so an element a clean
@@ -354,6 +355,7 @@ impl Extra {
             behaviour: Rc::default(),
             layer,
             style_binding: None,
+            layer_binding: None,
             text_binding: None,
             draw_binding: None,
             attr_binding: None,
@@ -898,13 +900,14 @@ impl LayoutTree {
                     ex.draw_binding.as_deref(),
                     ex.attr_binding.as_deref(),
                     None,
+                    ex.layer_binding.as_deref(),
                 )
                 .map(|h| (ex.path.clone(), h))
             })
             .collect();
         for ex in self.extras.iter().flatten() {
             for h in &ex.layers {
-                if let Some(held) = binding::HeldNode::of(None, &[], None, None, None, h.binding.as_deref()) {
+                if let Some(held) = binding::HeldNode::of(None, &[], None, None, None, h.binding.as_deref(), None) {
                     values.entry(ex.path.child(h.seg)).or_default().positioning = held.positioning;
                 }
             }
@@ -1047,6 +1050,31 @@ impl LayoutTree {
     #[must_use]
     pub fn frame(&self) -> &Frame {
         &self.frame
+    }
+
+    /// Compare the observable registrations of bound regions. Callback code
+    /// is opaque and invoking it during a cold frame would run user effects.
+    #[cfg(debug_assertions)]
+    pub(crate) fn layer_policy_mismatch(&self, cold: &Frame) -> Option<NodeId> {
+        let policy = |frame: &Frame, index| {
+            let spec = frame.behaviour(index)?.handlers.layer.as_ref()?;
+            Some((
+                spec.modal,
+                spec.policy,
+                spec.scope,
+                spec.opener,
+                spec.handle,
+                spec.on_dismiss.is_some(),
+                spec.branch,
+                spec.untabbable,
+            ))
+        };
+        self.extras.iter().flatten().find_map(|ex| {
+            ex.element.common()?.layer_read.as_ref()?;
+            let index = usize::try_from(ex.index).ok()?;
+            (self.frame.nodes.get(index)?.id == ex.id && policy(&self.frame, index) != policy(cold, index))
+                .then_some(ex.id)
+        })
     }
 
     /// The frame as last laid out, for a test to make stale.

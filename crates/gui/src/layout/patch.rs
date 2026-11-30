@@ -232,8 +232,40 @@ impl LayoutTree {
         let mut ex = self.take_extra(u)?;
         let mut tracker = std::mem::take(&mut ex.resolve);
         let (probe, marks) = (*self.probe, Rc::clone(&self.marks));
+        let policy = match &common.layer_read {
+            Some(bound) => {
+                // The outer Some means the live evaluation is held. A
+                // first evaluation that panicked supplied no layer.
+                if let Some(held) = self.held.get(&ex.path).and_then(|h| h.layer.as_ref()) {
+                    held.clone()
+                } else {
+                    let hold = |o| crate::engine::hold(crate::engine::Site::Binding, o);
+                    match hold(bound.owner).or_else(|| hold(common.held_by)) {
+                        Some(crate::engine::Hold::Gone) => {
+                            ex.layer_binding = None;
+                            None
+                        }
+                        Some(_) => ex.layer_binding.as_mut().and_then(|b| b.hold()),
+                        None => crate::reactive::run_owned(bound.owner, || {
+                            super::binding::LayerBinding::evaluate(
+                                &mut ex.layer_binding,
+                                &bound.read,
+                                probe,
+                                &marks,
+                                u,
+                                need::RESOLVE,
+                            )
+                        }),
+                    }
+                }
+            }
+            None => {
+                ex.layer_binding = None;
+                common.handlers.layer.clone()
+            }
+        };
         let r = tracker.run(probe, &marks, u, need::RESOLVE, || {
-            self.resolve_own(pass, node, el, common, inherit, layer, &mut ex, hid)
+            self.resolve_own(pass, node, el, common, inherit, layer, &mut ex, hid, policy)
         });
         ex.resolve = tracker;
         // Hidden, or below a hidden node: what only a shown node does waits.
@@ -720,6 +752,7 @@ impl LayoutTree {
         layer: usize,
         ex: &mut Extra,
         hid: bool,
+        policy: Option<Rc<crate::Layer>>,
     ) -> Resolved {
         let u = node.user;
         // A leaving copy's bindings ask the gate for its row's owner as they
@@ -736,7 +769,14 @@ impl LayoutTree {
         //   4. run its style phase ([`Self::resolve_style`]).
         let (fixed, bound) = common.attrs_to_resolve();
         let was_disabled = inherit.disabled || ex.attr_binding.as_deref().map_or(fixed, AttrBinding::attrs).disabled;
-        self.bind_flags(pass.state, el, common, was_disabled, ex, layer);
+        let focus = focus_of(common, ex.id).or_else(|| {
+            policy
+                .as_ref()
+                .and_then(|p| p.scope)
+                .map(|_| FocusHandle::for_node(ex.id))
+        });
+        let focused = focus.is_some_and(|h| Some(h.id()) == pass.state.focused);
+        self.bind_flags(pass.state, el, common, was_disabled, ex, layer, focused);
         // Its attributes (ADR-0026's accessibility binding phase): the
         // fixed ones, each bound one written over them as its closure last
         // gave, run again here only when what it read changed.
@@ -762,7 +802,7 @@ impl LayoutTree {
         );
         let disabled = inherit.disabled || own_disabled;
         if disabled != was_disabled {
-            self.bind_flags(pass.state, el, common, disabled, ex, layer);
+            self.bind_flags(pass.state, el, common, disabled, ex, layer, focused);
         }
         let mut style = self.resolve_style(common, ex, u);
         let hidden = style.display == Display::None;
@@ -912,6 +952,7 @@ impl LayoutTree {
         // all they cover (two may start at the same byte). A bound
         // attribute that changed makes it anew.
         let same = el.ptr_eq(&ex.element)
+            && policy.as_ref().map(Rc::as_ptr) == ex.behaviour.handlers.layer.as_ref().map(Rc::as_ptr)
             && !attrs_changed
             && ex.behaviour.cursor == style.cursor
             && match el {
@@ -1109,7 +1150,7 @@ impl LayoutTree {
         let pass_through = common.pass_through || inert || passes;
         // An inert node keeps its focus id: it holds no focus as one not
         // shown ([`Frame::shown`]), and focus asked for it is refused.
-        let focus = focus_of(common, ex.id).filter(|_| !disabled);
+        let focus = focus.filter(|_| !disabled);
         let focus_id = focus.map(|h| h.id());
         // Patched to another focus handle (a field shown with another
         // `TextField`): the old one is no longer found here.
@@ -1125,7 +1166,10 @@ impl LayoutTree {
             || ex.behaviour.pass_through != pass_through
         {
             ex.behaviour = Rc::new(Behaviour {
-                handlers: common.handlers.clone(),
+                handlers: crate::element::Handlers {
+                    layer: policy,
+                    ..common.handlers.clone()
+                },
                 focus,
                 disabled,
                 pass_through,
@@ -1285,10 +1329,15 @@ impl LayoutTree {
             h.placement = match &d.bound {
                 Some(_) if hid => h.placement,
                 Some(_) if held.is_some() => held.flatten().unwrap_or(d.positioning),
-                Some(read) => {
-                    super::binding::PositionBinding::evaluate(&mut h.binding, read, probe, &marks, slot.unwrap_or(u))
-                        .unwrap_or(d.positioning)
-                }
+                Some(read) => super::binding::PositionBinding::evaluate(
+                    &mut h.binding,
+                    read,
+                    probe,
+                    &marks,
+                    slot.unwrap_or(u),
+                    need::PLACE,
+                )
+                .unwrap_or(d.positioning),
                 None => {
                     h.binding = None;
                     d.positioning
@@ -1307,6 +1356,7 @@ impl LayoutTree {
                     if let Some(c) = projected.common_mut() {
                         c.docked = true;
                         c.handlers.layer = None;
+                        c.layer_read = None;
                     }
                     h.inline_child = Some((d.child.clone(), projected));
                 }
@@ -1608,10 +1658,19 @@ impl LayoutTree {
     /// a handle a render made reads the node as it is. Hit testing and
     /// focus write them from then on. [`Self::resolve_own`] holds the
     /// order its bindings see them in.
-    fn bind_flags(&self, state: &UiState, el: &Element, common: &Common, disabled: bool, ex: &mut Extra, layer: usize) {
+    #[expect(clippy::too_many_arguments, reason = "the node and its resolved interaction flags")]
+    fn bind_flags(
+        &self,
+        state: &UiState,
+        el: &Element,
+        common: &Common,
+        disabled: bool,
+        ex: &mut Extra,
+        layer: usize,
+        focused: bool,
+    ) {
         let id = ex.id;
         let enabled = !disabled;
-        let focused = focus_of(common, id).is_some_and(|h| Some(h.id()) == state.focused);
         match common.interaction {
             // A detached tree binds no handle a live node holds: its
             // bindings read the flags the window's own tree bound and
