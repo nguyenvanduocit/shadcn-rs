@@ -104,3 +104,15 @@ Each class names the question to ask and where it bit us.
     than reaching a slot that was disposed?
     *SLICE r1 review (Codex): `once::UseModel::set` after the unmount checked the parent's live signal, then
     wrote to the `write` slot of the disposed child scope, which panicked.*
+20. **A detector below the noise floor.** Does an incident or budget detector fire during ordinary operation on
+    an idle app? Its threshold must be in the unit and at the scale its consumers (buckets, budgets) assume.
+    *FIELD-REC r1 (Claude): the `slow-input` budget was 50 µs against 50 ms buckets, so ordinary clicks recorded
+    incidents in every session.*
+21. **A per-key cap enforced on multi-key items.** When an item carries several keys and a cap applies per key,
+    can evicting the item for one key's cap delete the last copy for another key?
+    *FIELD-REC r1 (Claude): retention deleted a session once its common `hang` signature had two newer copies,
+    losing the only report of a rare panic.*
+22. **Shutdown that joins a thread running user code.** Can a slow or hung user callback hold up close, drop or
+    exit with no bound?
+    *FIELD-REC r1 (Claude): with field recording on, closing the app joined the UI thread with no timeout, so a
+    3 s handler delayed exit by 2.7 s.*
