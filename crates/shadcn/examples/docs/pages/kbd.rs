@@ -2,7 +2,7 @@ use gui::prelude::*;
 use gui::{Icon, ScenarioError, TextField, div, icon, text};
 use shadcn::{
     ButtonSize, ButtonVariant, InputGroupAlign, Orientation, button, button_group, input_group, input_group_addon,
-    input_group_input, kbd, kbd_group, kbd_on_tooltip, tooltip, tooltip_content, tooltip_trigger, use_theme,
+    input_group_input, kbd, kbd_group, kbd_on_tooltip, tooltip, use_theme,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -102,43 +102,33 @@ pub fn render() -> Render {
                         .child(button_group(
                             Orientation::Horizontal,
                             [
-                                tooltip()
-                                    .child(tooltip_trigger(
-                                        button(ButtonVariant::Outline, ButtonSize::Sm)
-                                            .radius_right(0.0)
-                                            .child("Save"),
-                                    ))
-                                    .child(
-                                        tooltip_content().child(
-                                            gui::row(|lay| {
-                                                lay.hug("Save Changes");
-                                                lay.hug(kbd_on_tooltip().child("S"));
-                                            })
-                                            .align_items(Align::Center)
-                                            .gap(8.0),
-                                        ),
-                                    ),
-                                tooltip()
-                                    .child(tooltip_trigger(
-                                        button(ButtonVariant::Outline, ButtonSize::Sm)
-                                            .radius_left(0.0)
-                                            .border_left(0.0)
-                                            .child("Print"),
-                                    ))
-                                    .child(
-                                        tooltip_content().child(
-                                            gui::row(|lay| {
-                                                lay.hug("Print Document");
-                                                lay.hug(
-                                                    kbd_group()
-                                                        .child(kbd_on_tooltip().child("Ctrl"))
-                                                        .child(kbd_on_tooltip().child("P")),
-                                                );
-                                            })
-                                            .align_items(Align::Center)
-                                            .gap(8.0),
-                                        ),
-                                    ),
+                                tooltip(
+                                    button(ButtonVariant::Outline, ButtonSize::Sm)
+                                        .radius_right(0.0)
+                                        .child("Save"),
+                                    gui::row(|lay| {
+                                        lay.hug("Save Changes");
+                                        lay.hug(kbd_on_tooltip().child("S"));
+                                    })
+                                    .align_items(Align::Center)
+                                    .gap(8.0),
+                                ),
+                                tooltip(
+                                    button(ButtonVariant::Outline, ButtonSize::Sm)
+                                        .radius_left(0.0)
+                                        .border_left(0.0)
+                                        .child("Print"),
+                                    gui::row(|lay| {
+                                        lay.hug("Print Document");
+                                        lay.hug(
+                                            kbd_group()
+                                                .child(kbd_on_tooltip().child("Ctrl"))
+                                                .child(kbd_on_tooltip().child("P")),
+                                        );
+                                    })
+                                    .align_items(Align::Center)
+                                    .gap(8.0),
+                                ),
                             ],
                         )),
                 ));

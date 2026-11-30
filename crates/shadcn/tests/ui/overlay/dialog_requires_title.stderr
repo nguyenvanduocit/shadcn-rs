@@ -1,0 +1,44 @@
+error[E0061]: this function takes 2 arguments but 1 argument was supplied
+ --> tests/ui/overlay/dialog_requires_title.rs:2:13
+  |
+2 |     let _ = shadcn::dialog(|panel| panel);
+  |             ^^^^^^^^^^^^^^--------------- argument #2 is missing
+  |
+note: function defined here
+ --> src/dialog.rs
+  |
+  | pub fn dialog(
+  |        ^^^^^^
+help: provide the argument
+  |
+2 |     let _ = shadcn::dialog(|panel| panel, /* make */);
+  |                                         ++++++++++++
+
+error[E0277]: the trait bound `ModalTitle: From<{closure@$DIR/tests/ui/overlay/dialog_requires_title.rs:2:28: 2:35}>` is not satisfied
+ --> tests/ui/overlay/dialog_requires_title.rs:2:28
+  |
+2 |     let _ = shadcn::dialog(|panel| panel);
+  |             -------------- ^^^^^^^^^^^^^ unsatisfied trait bound
+  |             |
+  |             required by a bound introduced by this call
+  |
+  = help: the trait `From<{closure@$DIR/tests/ui/overlay/dialog_requires_title.rs:2:28: 2:35}>` is not implemented for `ModalTitle`
+help: `ModalTitle` implements trait `From<T>`
+ --> src/dialog.rs
+  |
+  | impl From<String> for ModalTitle {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `From<String>`
+...
+  | impl From<&str> for ModalTitle {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `From<&str>`
+...
+  | impl From<Text> for ModalTitle {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `From<gui::element::Node<gui::element::TextSpec>>`
+  = note: required for `{closure@$DIR/tests/ui/overlay/dialog_requires_title.rs:2:28: 2:35}` to implement `Into<ModalTitle>`
+note: required by a bound in `dialog`
+ --> src/dialog.rs
+  |
+  | pub fn dialog(
+  |        ------ required by a bound in this function
+  |     title: impl Into<ModalTitle>,
+  |                 ^^^^^^^^^^^^^^^^ required by this bound in `dialog`

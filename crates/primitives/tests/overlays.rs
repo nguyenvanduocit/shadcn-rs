@@ -27,11 +27,13 @@ use std::time::Duration;
 
 use accesskit::{Node, NodeId, TreeUpdate};
 use gui::app::Scenario;
+use gui::component::once::UseModel;
+use gui::component::{dynamic_view, each, once, show};
 use gui::events::{Modifiers, NamedKey, TouchEvent, TouchPhase};
 use gui::prelude::*;
 use gui::{
     AutoFocus, Bind, Dismiss, DismissReason, Div, Element, FocusHandle, PointerKind, Positioning, Signal, Stage,
-    UseModel, component, deferred, div, text,
+    deferred, div, text,
 };
 use primitives::alert_dialog::{AlertDialog, AlertDialogOptions};
 use primitives::dialog::{Dialog, DialogOptions, Missing};
@@ -123,16 +125,15 @@ type Got<S> = Rc<Cell<Option<S>>>;
 /// state out through `got`.
 fn root<S: Copy + 'static>(
     props: Open,
-    make: Rc<dyn Fn(UseModel<Open, bool>) -> S>,
+    make: Rc<dyn Fn(UseModel<bool>) -> S>,
     render: Rc<dyn Fn(S) -> Element>,
     got: &Got<S>,
 ) -> Element {
     let got = Rc::clone(got);
-    component(props, move |cx| {
-        let props = cx.props();
-        let s = make(gui::use_model(props, |p: &Open| &p.open));
+    once::component(move || {
+        let s = make(once::use_model(props.open));
         got.set(Some(s));
-        move || render(s)
+        render(s)
     })
     .into_element()
 }
@@ -217,6 +218,14 @@ fn dump(update: &TreeUpdate) -> String {
 
 /// How a test toast is shown: read as `text`, staying `for` long (none:
 /// until dismissed).
+fn toast_ids(t: Toaster<&'static str>, anchor: Option<ToastAnchor>) -> Vec<ToastId> {
+    t.with(|all| all.iter().rev().filter(|s| s.anchor == anchor).map(|s| s.id).collect())
+}
+
+fn toast_label(t: Toaster<&'static str>, id: ToastId) -> gui::Text {
+    gui::text_bound(move || t.with(|all| all.iter().find(|s| s.id == id).map_or("", |s| s.content).to_owned()))
+}
+
 fn says(text: &str, sensitivity: Sensitivity, r#for: Option<Duration>) -> ShowOptions {
     ShowOptions {
         sensitivity,
@@ -231,11 +240,9 @@ fn says(text: &str, sensitivity: Sensitivity, r#for: Option<Duration>) -> ShowOp
 fn part(register: impl Fn() + 'static, e: impl IntoElement) -> Element {
     let e = e.into_element();
     let register = Rc::new(register);
-    let e = Rc::new(e);
-    component((), move |_| {
+    once::component(move || {
         register();
-        let e = Rc::clone(&e);
-        move || (*e).clone()
+        e
     })
     .into_element()
 }
@@ -259,9 +266,73 @@ const fn why(r: &DismissReason) -> &'static str {
 
 // Dialog ------------------------------------------------------------------
 
+#[test]
+fn a_mounted_dialog_tracks_its_modal_policy() {
+    let modal = Signal::new(false);
+    let open = Signal::new(true);
+    let hits = Signal::new(0_u32);
+    let inside = FocusHandle::new();
+    let outside = FocusHandle::new();
+    let mut s = scenario(move || {
+        gui::component::once::component(move || {
+            let d = Dialog::new(gui::component::once::use_model(Bind::model(open)), move || {
+                DialogOptions {
+                    modal: modal.get(),
+                    described: false,
+                    ..DialogOptions::default()
+                }
+            });
+            div()
+                .child(div().child(gui::component::show(
+                    move || d.is_open(),
+                    move || centred(d.content(div().named("policy-dialog")).child(button("Inside", inside))),
+                )))
+                .child(button("Focus outside", outside))
+                .child(face("Page action").on_click(move |_| hits.update(|n| *n += 1)))
+        })
+        .into_element()
+    });
+    assert!(!a11y(&mut s).contains("Dialog modal"));
+    let dialog_id = |s: &Scenario| {
+        s.last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some("policy-dialog"))
+            .expect("mounted dialog")
+            .id
+    };
+    for enabled in [true, false] {
+        let id = dialog_id(&s);
+        s.act("toggle mounted policy", || modal.set(enabled));
+        s.settle().expect("settled");
+        assert_eq!(dialog_id(&s), id, "the policy edit retains the mounted dialog");
+        assert_eq!(a11y(&mut s).contains("Dialog modal"), enabled);
+        assert!(focused(&mut s, inside));
+        s.act("focus the page", || outside.focus());
+        s.settle().expect("settled");
+        assert_eq!(focused(&mut s, inside), enabled);
+        assert_eq!(open.get_untracked(), enabled);
+        if !enabled {
+            assert!(focused(&mut s, outside));
+            s.act("reopen", || open.set(true));
+            s.settle().expect("settled");
+        }
+        let at = s.locate("Page action").expect("page button");
+        click(&mut s, at);
+        assert!(!open.get_untracked(), "outside press dismisses, modal={enabled}");
+        assert_eq!(hits.get_untracked(), u32::from(!enabled));
+        s.act("reopen for Escape", || open.set(true));
+        s.settle().expect("settled");
+        plain(&mut s, NamedKey::Escape);
+        assert!(!open.get_untracked(), "Escape dismisses");
+        s.act("reopen for policy edit", || open.set(true));
+        s.settle().expect("settled");
+    }
+}
+
 struct DialogPage {
     s: Scenario,
-    dialog: Dialog<Open>,
+    dialog: Dialog,
     trigger: FocusHandle,
     inner: FocusHandle,
     asked: Rc<RefCell<Vec<&'static str>>>,
@@ -273,9 +344,9 @@ fn dialog_page(props: Open, modal: bool, refuse: Option<&'static str>) -> Dialog
     let inner = FocusHandle::new();
     let asked: Rc<RefCell<Vec<&'static str>>> = Rc::default();
     let heard = Rc::clone(&asked);
-    let got: Got<Dialog<Open>> = Rc::default();
+    let got: Got<Dialog> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> Dialog<Open>> = Rc::new(move |open| {
+    let make: Rc<dyn Fn(UseModel<bool>) -> Dialog> = Rc::new(move |open| {
         let heard = Rc::clone(&heard);
         Dialog::new(open, move || DialogOptions {
             modal,
@@ -293,20 +364,23 @@ fn dialog_page(props: Open, modal: bool, refuse: Option<&'static str>) -> Dialog
             ..DialogOptions::default()
         })
     });
-    let render: Rc<dyn Fn(Dialog<Open>) -> Element> = Rc::new(move |d| {
+    let render: Rc<dyn Fn(Dialog) -> Element> = Rc::new(move |d| {
         div()
             .child(d.trigger(face("Open")))
-            .child((d.presence() == Presence::Open).then(|| {
-                centred(
-                    d.content(div().named("content"))
-                        .child(part(move || d.register_title(), d.title(text("Edit profile"))))
-                        .child(part(
-                            move || d.register_description(),
-                            d.description(text("Make changes here.")),
-                        ))
-                        .child(button("Save", inner)),
-                )
-            }))
+            .child(show(
+                move || d.presence() == Presence::Open,
+                move || {
+                    centred(
+                        d.content(div().named("content"))
+                            .child(part(move || d.register_title(), d.title(text("Edit profile"))))
+                            .child(part(
+                                move || d.register_description(),
+                                d.description(text("Make changes here.")),
+                            ))
+                            .child(button("Save", inner)),
+                    )
+                },
+            ))
             .into_element()
     });
     let s = scenario(move || root(props.clone(), Rc::clone(&make), Rc::clone(&render), &g));
@@ -392,7 +466,7 @@ fn a_non_modal_dialog_lets_the_page_be_used() {
 
 struct AlertPage {
     s: Scenario,
-    alert: AlertDialog<Open>,
+    alert: AlertDialog,
     trigger: FocusHandle,
     cancel: FocusHandle,
     action: FocusHandle,
@@ -400,9 +474,9 @@ struct AlertPage {
 
 fn alert_page(open_auto_focus: bool) -> AlertPage {
     let (cancel, action) = (FocusHandle::new(), FocusHandle::new());
-    let got: Got<AlertDialog<Open>> = Rc::default();
+    let got: Got<AlertDialog> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> AlertDialog<Open>> = Rc::new(move |open| {
+    let make: Rc<dyn Fn(UseModel<bool>) -> AlertDialog> = Rc::new(move |open| {
         let a = AlertDialog::new(open, move || AlertDialogOptions {
             open_auto_focus,
             ..AlertDialogOptions::default()
@@ -410,22 +484,25 @@ fn alert_page(open_auto_focus: bool) -> AlertPage {
         a.register_cancel(cancel);
         a
     });
-    let render: Rc<dyn Fn(AlertDialog<Open>) -> Element> = Rc::new(move |a| {
+    let render: Rc<dyn Fn(AlertDialog) -> Element> = Rc::new(move |a| {
         div()
             .child(a.trigger(face("Delete")))
-            .child((a.presence() == Presence::Open).then(|| {
-                centred(
-                    a.content(div().named("content"))
-                        .child(part(move || a.register_title(), a.title(text("Are you sure?"))))
-                        .child(part(
-                            move || a.register_description(),
-                            a.description(text("This cannot be undone.")),
-                        ))
-                        // The action comes first: focus still goes to Cancel.
-                        .child(a.action(button("Continue", action), |()| {}))
-                        .child(a.cancel(button("Cancel", cancel), cancel)),
-                )
-            }))
+            .child(show(
+                move || a.presence() == Presence::Open,
+                move || {
+                    centred(
+                        a.content(div().named("content"))
+                            .child(part(move || a.register_title(), a.title(text("Are you sure?"))))
+                            .child(part(
+                                move || a.register_description(),
+                                a.description(text("This cannot be undone.")),
+                            ))
+                            // The action comes first: focus still goes to Cancel.
+                            .child(a.action(button("Continue", action), |()| {}))
+                            .child(a.cancel(button("Cancel", cancel), cancel)),
+                    )
+                },
+            ))
             .into_element()
     });
     let s = scenario(move || root(Open::closed(), Rc::clone(&make), Rc::clone(&render), &g));
@@ -475,25 +552,23 @@ fn an_alert_dialog_whose_auto_focus_is_prevented_leaves_focus_alone() {
 #[test]
 fn a_popover_closes_on_a_press_outside_and_gives_focus_back_to_its_trigger() {
     let (inner, other) = (FocusHandle::new(), FocusHandle::new());
-    let got: Got<Popover<Open>> = Rc::default();
+    let got: Got<Popover> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> Popover<Open>> =
-        Rc::new(|open| Popover::new(open, PopoverOptions::default));
-    let render: Rc<dyn Fn(Popover<Open>) -> Element> = Rc::new(move |p| {
+    let make: Rc<dyn Fn(UseModel<bool>) -> Popover> = Rc::new(|open| Popover::new(open, PopoverOptions::default));
+    let render: Rc<dyn Fn(Popover) -> Element> = Rc::new(move |p| {
         div()
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
-            .child(
-                div()
-                    .child(p.trigger(face("Settings")))
-                    .child((p.presence() == Presence::Open).then(|| {
-                        deferred(
-                            Popper::DEFAULT.side_offset(4.0).positioning(),
-                            p.content(div().named("content").width(160.0).height(60.0))
-                                .child(button("Width", inner)),
-                        )
-                    })),
-            )
+            .child(div().child(p.trigger(face("Settings"))).child(show(
+                move || p.presence() == Presence::Open,
+                move || {
+                    deferred(
+                        Popper::DEFAULT.side_offset(4.0).positioning(),
+                        p.content(div().named("content").width(160.0).height(60.0))
+                            .child(button("Width", inner)),
+                    )
+                },
+            )))
             .child(div().height(300.0))
             .child(button("Other", other))
             .into_element()
@@ -533,22 +608,24 @@ fn a_popover_closes_on_a_press_outside_and_gives_focus_back_to_its_trigger() {
 
 #[test]
 fn a_hover_card_opens_after_700ms_and_closes_300ms_after_the_pointer_leaves() {
-    let got: Got<HoverCard<Open>> = Rc::default();
+    let got: Got<HoverCard> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> HoverCard<Open>> =
-        Rc::new(|open| HoverCard::new(open, HoverCardOptions::default));
-    let render: Rc<dyn Fn(HoverCard<Open>) -> Element> = Rc::new(move |c| {
+    let make: Rc<dyn Fn(UseModel<bool>) -> HoverCard> = Rc::new(|open| HoverCard::new(open, HoverCardOptions::default));
+    let render: Rc<dyn Fn(HoverCard) -> Element> = Rc::new(move |c| {
         // The anchor holds the trigger alone, as the card is placed by it.
         div()
             .width(80.0)
             .height(30.0)
             .child(c.trigger(face("@user")))
-            .child((c.presence() == Presence::Open).then(|| {
-                c.floating(
-                    div().named("card").width(200.0).height(80.0),
-                    &Popper::DEFAULT.side_offset(4.0),
-                )
-            }))
+            .child(show(
+                move || c.presence() == Presence::Open,
+                move || {
+                    c.floating(
+                        div().named("card").width(200.0).height(80.0),
+                        &Popper::DEFAULT.side_offset(4.0),
+                    )
+                },
+            ))
             .into_element()
     });
     // Not the window's root, which the window sizes.
@@ -600,7 +677,7 @@ fn a_hover_card_opens_after_700ms_and_closes_300ms_after_the_pointer_leaves() {
 /// Two tooltip triggers, side by side, under one provider.
 struct Tips {
     s: Scenario,
-    tips: [Tooltip<Open>; 2],
+    tips: [Tooltip; 2],
     triggers: [FocusHandle; 2],
 }
 
@@ -608,31 +685,34 @@ const LEFT: (f32, f32) = (40.0, 15.0);
 const RIGHT: (f32, f32) = (240.0, 15.0);
 
 fn tips(disabled: bool) -> Tips {
-    let got: [Got<Tooltip<Open>>; 2] = [Rc::default(), Rc::default()];
+    let got: [Got<Tooltip>; 2] = [Rc::default(), Rc::default()];
     let gs = got.clone();
     let mut s = scenario(move || {
         let gs = gs.clone();
-        component((), move |_| {
+        once::component(move || {
             let provider = TooltipProvider::new(TooltipOptions::default);
             gui::provide(provider);
-            move || {
+            {
                 let one = |i: usize, label: &'static str| {
-                    let make: Rc<dyn Fn(UseModel<Open, bool>) -> Tooltip<Open>> = Rc::new(move |open| {
+                    let make: Rc<dyn Fn(UseModel<bool>) -> Tooltip> = Rc::new(move |open| {
                         let provider = TooltipProvider::nearest_or_window(TooltipOptions::default());
                         Tooltip::new(open, provider, move || TooltipOverrides {
                             disabled: Some(disabled && i == 0),
                             ..TooltipOverrides::default()
                         })
                     });
-                    let render: Rc<dyn Fn(Tooltip<Open>) -> Element> = Rc::new(move |t| {
+                    let render: Rc<dyn Fn(Tooltip) -> Element> = Rc::new(move |t| {
                         div()
                             .child(t.trigger(face(label)))
-                            .child((t.presence() == Presence::Open).then(|| {
-                                t.floating(
-                                    div().named("tip").width(60.0).height(20.0).child(text(label)),
-                                    &Popper::DEFAULT.side(gui::Side::Bottom).side_offset(4.0),
-                                )
-                            }))
+                            .child(show(
+                                move || t.presence() == Presence::Open,
+                                move || {
+                                    t.floating(
+                                        div().named("tip").width(60.0).height(20.0).child(text(label)),
+                                        &Popper::DEFAULT.side(gui::Side::Bottom).side_offset(4.0),
+                                    )
+                                },
+                            ))
                             .into_element()
                     });
                     root(Open::closed(), make, render, &gs[i])
@@ -739,9 +819,9 @@ fn a_drawer_asks_before_each_change_and_closes_when_swiped_away() {
     let heard = Rc::clone(&asked);
     let refuse_escape = Rc::new(Cell::new(true));
     let refuse = Rc::clone(&refuse_escape);
-    let got: Got<Drawer<Open>> = Rc::default();
+    let got: Got<Drawer> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> Drawer<Open>> = Rc::new(move |open| {
+    let make: Rc<dyn Fn(UseModel<bool>) -> Drawer> = Rc::new(move |open| {
         let heard = Rc::clone(&heard);
         let refuse = Rc::clone(&refuse);
         Drawer::new(open, None, move || DrawerOptions {
@@ -762,29 +842,32 @@ fn a_drawer_asks_before_each_change_and_closes_when_swiped_away() {
             ..DrawerOptions::default()
         })
     });
-    let render: Rc<dyn Fn(Drawer<Open>) -> Element> = Rc::new(move |d| {
+    let render: Rc<dyn Fn(Drawer) -> Element> = Rc::new(move |d| {
         div()
             .child(d.trigger(face("Open")))
-            .child((d.presence() == Presence::Open).then(|| {
-                deferred(
-                    Positioning::Fill,
-                    div().size(pct(100.0)).pass_through().child(
-                        d.content(
-                            div()
-                                .named("drawer")
-                                .position(Position::Absolute)
-                                .left(0.0)
-                                .right(0.0)
-                                .bottom(0.0)
-                                .height(200.0)
-                                .translate_x(gui::style::Calc::px(d.offset().0))
-                                .translate_y(gui::style::Calc::px(d.offset().1)),
-                        )
-                        .child(part(move || d.register_title(), d.title(text("Move goal"))))
-                        .child(button("Submit", inner)),
-                    ),
-                )
-            }))
+            .child(show(
+                move || d.presence() == Presence::Open,
+                move || {
+                    deferred(
+                        Positioning::Fill,
+                        div().size(pct(100.0)).pass_through().child(
+                            d.content(
+                                div()
+                                    .named("drawer")
+                                    .position(Position::Absolute)
+                                    .left(0.0)
+                                    .right(0.0)
+                                    .bottom(0.0)
+                                    .height(200.0)
+                                    .translate_x(move || gui::style::Calc::px(d.offset().0))
+                                    .translate_y(move || gui::style::Calc::px(d.offset().1)),
+                            )
+                            .child(part(move || d.register_title(), d.title(text("Move goal"))))
+                            .child(button("Submit", inner)),
+                        ),
+                    )
+                },
+            ))
             .into_element()
     });
     let mut s = scenario(move || root(Open::closed(), Rc::clone(&make), Rc::clone(&render), &g));
@@ -831,14 +914,14 @@ fn toasts_count_down_pause_together_restart_on_update_and_leave_on_escape() {
     let g = Rc::clone(&got);
     let mut s = scenario(move || {
         let g = Rc::clone(&g);
-        component((), move |_| {
+        once::component(move || {
             let t: Toaster<&'static str> = Toaster::new(ToasterOptions {
                 duration: Some(5000 * MS),
                 ..ToasterOptions::default()
             });
             g.set(Some(t));
-            move || {
-                t.with(|shown| {
+            {
+                {
                     t.region(
                         div()
                             .named("region")
@@ -850,13 +933,15 @@ fn toasts_count_down_pause_together_restart_on_update_and_leave_on_escape() {
                         "Notifications",
                     )
                     // Declared oldest first, the newest shown on top.
-                    .children(
-                        shown
-                            .iter()
-                            .rev()
-                            .map(|s| t.toast(div().key(s.id.0).height(40.0), s.id).child(text(s.content))),
-                    )
-                })
+                    .child(each(
+                        move || toast_ids(t, None),
+                        |id| *id,
+                        move |row| {
+                            let id = row.key();
+                            t.toast(div().height(40.0), id).child(toast_label(t, id))
+                        },
+                    ))
+                }
                 .into_element()
             }
         })
@@ -939,15 +1024,15 @@ fn a_kept_dialog_takes_no_escape_while_closed_and_focuses_again_on_reopening() {
     let inner = FocusHandle::new();
     let escapes = Rc::new(Cell::new(0_u32));
     let seen = Rc::clone(&escapes);
-    let got: Got<Dialog<Open>> = Rc::default();
+    let got: Got<Dialog> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> Dialog<Open>> = Rc::new(|open| {
+    let make: Rc<dyn Fn(UseModel<bool>) -> Dialog> = Rc::new(|open| {
         Dialog::new(open, || DialogOptions {
             keep_mounted: true,
             ..DialogOptions::default()
         })
     });
-    let render: Rc<dyn Fn(Dialog<Open>) -> Element> = Rc::new(move |d| {
+    let render: Rc<dyn Fn(Dialog) -> Element> = Rc::new(move |d| {
         let seen = Rc::clone(&seen);
         div()
             .size(pct(100.0))
@@ -961,10 +1046,8 @@ fn a_kept_dialog_takes_no_escape_while_closed_and_focuses_again_on_reopening() {
             .child(d.trigger(face("Open")))
             .child(deferred(
                 Positioning::Fill,
-                d.presence().render(
-                    d.content(div().named("content").size(100.0))
-                        .child(button("Save", inner)),
-                ),
+                d.content(div().dormant(move || !d.is_open()).named("content").size(100.0))
+                    .child(button("Save", inner)),
             ))
             .into_element()
     });
@@ -991,35 +1074,41 @@ fn a_kept_dialog_takes_no_escape_while_closed_and_focuses_again_on_reopening() {
 #[test]
 fn escape_closes_a_popover_in_a_dialog_before_the_dialog() {
     let inner = FocusHandle::new();
-    let pop: Got<Popover<Open>> = Rc::default();
-    let got: Got<Dialog<Open>> = Rc::default();
+    let pop: Got<Popover> = Rc::default();
+    let got: Got<Dialog> = Rc::default();
     let g = Rc::clone(&got);
     let p = Rc::clone(&pop);
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> Dialog<Open>> =
-        Rc::new(|open| Dialog::new(open, DialogOptions::default));
-    let render: Rc<dyn Fn(Dialog<Open>) -> Element> = Rc::new(move |d| {
+    let make: Rc<dyn Fn(UseModel<bool>) -> Dialog> = Rc::new(|open| Dialog::new(open, DialogOptions::default));
+    let render: Rc<dyn Fn(Dialog) -> Element> = Rc::new(move |d| {
         let p = Rc::clone(&p);
-        let make: Rc<dyn Fn(UseModel<Open, bool>) -> Popover<Open>> =
-            Rc::new(|open| Popover::new(open, PopoverOptions::default));
-        let popover: Rc<dyn Fn(Popover<Open>) -> Element> = Rc::new(move |po| {
+        let make: Rc<dyn Fn(UseModel<bool>) -> Popover> = Rc::new(|open| Popover::new(open, PopoverOptions::default));
+        let popover: Rc<dyn Fn(Popover) -> Element> = Rc::new(move |po| {
             div()
                 .child(po.trigger(face("More")))
-                .child((po.presence() == Presence::Open).then(|| {
-                    deferred(
-                        Popper::DEFAULT.positioning(),
-                        po.content(div().named("popover").size(60.0)).child(button("In", inner)),
-                    )
-                }))
+                .child(show(
+                    move || po.presence() == Presence::Open,
+                    move || {
+                        deferred(
+                            Popper::DEFAULT.positioning(),
+                            po.content(div().named("popover").size(60.0)).child(button("In", inner)),
+                        )
+                    },
+                ))
                 .into_element()
         });
         div()
             .child(d.trigger(face("Open")))
-            .child((d.presence() == Presence::Open).then(|| {
-                centred(
-                    d.content(div().named("dialog"))
-                        .child(root(Open::closed(), make, popover, &p)),
-                )
-            }))
+            .child(show(
+                move || d.presence() == Presence::Open,
+                move || {
+                    centred(d.content(div().named("dialog")).child(root(
+                        Open::closed(),
+                        make.clone(),
+                        popover.clone(),
+                        &p,
+                    )))
+                },
+            ))
             .into_element()
     });
     let mut s = scenario(move || root(Open::closed(), Rc::clone(&make), Rc::clone(&render), &g));
@@ -1038,23 +1127,22 @@ fn escape_closes_a_popover_in_a_dialog_before_the_dialog() {
 #[test]
 fn a_dialog_that_is_not_modal_closes_when_focus_goes_outside() {
     let elsewhere = FocusHandle::new();
-    let got: Got<Dialog<Open>> = Rc::default();
+    let got: Got<Dialog> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> Dialog<Open>> = Rc::new(|open| {
+    let make: Rc<dyn Fn(UseModel<bool>) -> Dialog> = Rc::new(|open| {
         Dialog::new(open, || DialogOptions {
             modal: false,
             ..DialogOptions::default()
         })
     });
-    let render: Rc<dyn Fn(Dialog<Open>) -> Element> = Rc::new(move |d| {
+    let render: Rc<dyn Fn(Dialog) -> Element> = Rc::new(move |d| {
         // The content is declared beside the trigger alone: the trigger's
         // node owns it, and what is outside that is outside the dialog.
         div()
-            .child(
-                div()
-                    .child(d.trigger(face("Open")))
-                    .child((d.presence() == Presence::Open).then(|| centred(d.content(div().named("dialog"))))),
-            )
+            .child(div().child(d.trigger(face("Open"))).child(show(
+                move || d.presence() == Presence::Open,
+                move || centred(d.content(div().named("dialog"))),
+            )))
             .child(button("Elsewhere", elsewhere))
             .into_element()
     });
@@ -1076,9 +1164,9 @@ fn a_non_modal_dialog_opened_by_code_closes_once_on_the_next_press_of_what_opene
     let toggle = FocusHandle::new();
     let asked: Rc<RefCell<Vec<&'static str>>> = Rc::default();
     let heard = Rc::clone(&asked);
-    let got: Got<Dialog<Open>> = Rc::default();
+    let got: Got<Dialog> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> Dialog<Open>> = Rc::new(move |o| {
+    let make: Rc<dyn Fn(UseModel<bool>) -> Dialog> = Rc::new(move |o| {
         let heard = Rc::clone(&heard);
         Dialog::new(o, move || DialogOptions {
             modal: false,
@@ -1092,15 +1180,18 @@ fn a_non_modal_dialog_opened_by_code_closes_once_on_the_next_press_of_what_opene
             ..DialogOptions::default()
         })
     });
-    let render: Rc<dyn Fn(Dialog<Open>) -> Element> = Rc::new(move |d| {
+    let render: Rc<dyn Fn(Dialog) -> Element> = Rc::new(move |d| {
         div()
             .child(d.trigger(face("Open")))
-            .child((d.presence() == Presence::Open).then(|| {
-                centred(
-                    d.content(div().named("dialog"))
-                        .child(button("Save", FocusHandle::new())),
-                )
-            }))
+            .child(show(
+                move || d.presence() == Presence::Open,
+                move || {
+                    centred(
+                        d.content(div().named("dialog"))
+                            .child(button("Save", FocusHandle::new())),
+                    )
+                },
+            ))
             .into_element()
     });
     let mut s = scenario(move || {
@@ -1146,15 +1237,15 @@ fn a_non_modal_dialog_opened_by_code_closes_once_on_the_next_press_of_what_opene
 /// page, and its anchor part (when `anchored`) at x 400.
 struct PopoverPage {
     s: Scenario,
-    pop: Popover<Open>,
+    pop: Popover,
     inner: FocusHandle,
 }
 
 fn popover_page(props: Open, modal: bool, anchored: bool) -> PopoverPage {
     let inner = FocusHandle::new();
-    let got: Got<Popover<Open>> = Rc::default();
+    let got: Got<Popover> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> Popover<Open>> = Rc::new(move |open| {
+    let make: Rc<dyn Fn(UseModel<bool>) -> Popover> = Rc::new(move |open| {
         let p = Popover::new(open, move || PopoverOptions {
             modal,
             ..PopoverOptions::default()
@@ -1164,22 +1255,25 @@ fn popover_page(props: Open, modal: bool, anchored: bool) -> PopoverPage {
         }
         p
     });
-    let render: Rc<dyn Fn(Popover<Open>) -> Element> = Rc::new(move |p| {
+    let render: Rc<dyn Fn(Popover) -> Element> = Rc::new(move |p| {
         div()
             .child(p.trigger(face("Settings")))
             .when(anchored, |d| {
                 d.child(p.anchor(div().named("anchor").width(40.0).height(10.0).margin_left(400.0)))
             })
-            .child((p.presence() == Presence::Open).then(|| {
-                p.floating(
-                    div()
-                        .named("content")
-                        .width(100.0)
-                        .height(40.0)
-                        .child(button("Width", inner)),
-                    &Popper::DEFAULT,
-                )
-            }))
+            .child(show(
+                move || p.presence() == Presence::Open,
+                move || {
+                    p.floating(
+                        div()
+                            .named("content")
+                            .width(100.0)
+                            .height(40.0)
+                            .child(button("Width", inner)),
+                        &Popper::DEFAULT,
+                    )
+                },
+            ))
             .into_element()
     });
     let s = scenario(move || root(props.clone(), Rc::clone(&make), Rc::clone(&render), &g));
@@ -1236,7 +1330,7 @@ fn a_popover_is_placed_against_its_anchor_part_and_its_open_state_can_be_the_cal
 /// control.
 struct DrawerPage {
     s: Scenario,
-    drawer: Drawer<Open>,
+    drawer: Drawer,
     inner: FocusHandle,
     page: FocusHandle,
     asked: Rc<RefCell<Vec<(bool, ChangeReason)>>>,
@@ -1255,9 +1349,9 @@ fn drawer_page(props: Open, options: impl Fn() -> DrawerOptions + 'static) -> Dr
     let page_clicks = Rc::new(Cell::new(0_u32));
     let (heard, clicks) = (Rc::clone(&asked), Rc::clone(&page_clicks));
     let options = Rc::new(options);
-    let got: Got<Drawer<Open>> = Rc::default();
+    let got: Got<Drawer> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> Drawer<Open>> = Rc::new(move |open| {
+    let make: Rc<dyn Fn(UseModel<bool>) -> Drawer> = Rc::new(move |open| {
         let (heard, options) = (Rc::clone(&heard), Rc::clone(&options));
         Drawer::new(open, None, move || {
             let heard = Rc::clone(&heard);
@@ -1272,7 +1366,7 @@ fn drawer_page(props: Open, options: impl Fn() -> DrawerOptions + 'static) -> Dr
             }
         })
     });
-    let render: Rc<dyn Fn(Drawer<Open>) -> Element> = Rc::new(move |d| {
+    let render: Rc<dyn Fn(Drawer) -> Element> = Rc::new(move |d| {
         let clicks = Rc::clone(&clicks);
         let trigger = div().child(d.trigger(face("Open")));
         div()
@@ -1289,51 +1383,54 @@ fn drawer_page(props: Open, options: impl Fn() -> DrawerOptions + 'static) -> Dr
                         .height(20.0),
                 ),
             )
-            .child(trigger.child((d.presence() != Presence::Gone).then(|| {
-                deferred(
-                    Positioning::Fill,
-                    d.viewport(div().size(pct(100.0)).pass_through()).child(
-                        d.presence().render(
-                            d.content(
-                                div()
-                                    .named("drawer")
-                                    .position(Position::Absolute)
-                                    .left(0.0)
-                                    .right(0.0)
-                                    .bottom(0.0)
-                                    .height(200.0)
-                                    .translate_x(move || gui::style::Calc::px(d.offset().0))
-                                    .translate_y(move || gui::style::Calc::px(d.offset().1 + d.snap_offset())),
-                            )
-                            .child(part(move || d.register_title(), d.title(text("Move goal"))))
-                            .child(button("Submit", inner))
-                            .child(
-                                div()
-                                    .named("control")
-                                    .width(80.0)
-                                    .height(20.0)
-                                    .margin_top(100.0)
-                                    .on_click(|_| {}),
-                            )
-                            // A control that cannot be used now (a blocked day,
-                            // an unavailable action): a swipe from it is the
-                            // drawer's.
-                            .child(
-                                div()
-                                    .named("unavailable")
-                                    .position(Position::Absolute)
-                                    .left(200.0)
-                                    .top(40.0)
-                                    .width(80.0)
-                                    .height(20.0)
-                                    .role(gui::Role::Button)
-                                    .unavailable(true)
-                                    .on_click(|_| {}),
+            .child(trigger.child(show(
+                move || d.presence() != Presence::Gone,
+                move || {
+                    deferred(
+                        Positioning::Fill,
+                        d.viewport(div().size(pct(100.0)).pass_through()).child(
+                            d.presence().render(
+                                d.content(
+                                    div()
+                                        .named("drawer")
+                                        .position(Position::Absolute)
+                                        .left(0.0)
+                                        .right(0.0)
+                                        .bottom(0.0)
+                                        .height(200.0)
+                                        .translate_x(move || gui::style::Calc::px(d.offset().0))
+                                        .translate_y(move || gui::style::Calc::px(d.offset().1 + d.snap_offset())),
+                                )
+                                .child(part(move || d.register_title(), d.title(text("Move goal"))))
+                                .child(button("Submit", inner))
+                                .child(
+                                    div()
+                                        .named("control")
+                                        .width(80.0)
+                                        .height(20.0)
+                                        .margin_top(100.0)
+                                        .on_click(|_| {}),
+                                )
+                                // A control that cannot be used now (a blocked day,
+                                // an unavailable action): a swipe from it is the
+                                // drawer's.
+                                .child(
+                                    div()
+                                        .named("unavailable")
+                                        .position(Position::Absolute)
+                                        .left(200.0)
+                                        .top(40.0)
+                                        .width(80.0)
+                                        .height(20.0)
+                                        .role(gui::Role::Button)
+                                        .unavailable(true)
+                                        .on_click(|_| {}),
+                                ),
                             ),
                         ),
-                    ),
-                )
-            })))
+                    )
+                },
+            )))
             .into_element()
     });
     let s = scenario(move || root(props.clone(), Rc::clone(&make), Rc::clone(&render), &g));
@@ -1537,19 +1634,17 @@ fn the_window_losing_focus_drops_an_opening_swipe_and_the_next_starts_fresh() {
 fn a_drawer_is_settled_after_its_animations_and_gives_focus_to_the_node_named() {
     let settled: Rc<RefCell<Vec<bool>>> = Rc::default();
     let heard = Rc::clone(&settled);
+    let settled_callback = gui::Callback::new(move |value| heard.borrow_mut().push(value));
     let elsewhere = FocusHandle::new();
     let open = Signal::new(false);
     let mut p = drawer_page(
         Open {
             open: Bind::model(open),
         },
-        move || {
-            let heard = Rc::clone(&heard);
-            DrawerOptions {
-                final_focus: FinalFocus::Node(elsewhere),
-                on_settled: Some(gui::Callback::new(move |o| heard.borrow_mut().push(o))),
-                ..DrawerOptions::default()
-            }
+        move || DrawerOptions {
+            final_focus: FinalFocus::Node(elsewhere),
+            on_settled: Some(settled_callback.clone()),
+            ..DrawerOptions::default()
         },
     );
     let _ = elsewhere;
@@ -1581,67 +1676,79 @@ fn a_controlled_drawer_whose_caller_keeps_it_open_slides_back() {
 
 #[test]
 fn a_nested_drawer_tells_its_parent_and_the_provider_knows_one_is_open() {
-    let child_got: Got<Drawer<Open>> = Rc::default();
-    let parent_got: Got<Drawer<Open>> = Rc::default();
+    let child_got: Got<Drawer> = Rc::default();
+    let parent_got: Got<Drawer> = Rc::default();
     let provider_got: Rc<Cell<Option<DrawerProvider>>> = Rc::default();
     let (cg, pg, prg) = (Rc::clone(&child_got), Rc::clone(&parent_got), Rc::clone(&provider_got));
     let mut s = scenario(move || {
         let (cg, pg, prg) = (Rc::clone(&cg), Rc::clone(&pg), Rc::clone(&prg));
-        component((), move |_| {
+        once::component(move || {
             let provider = DrawerProvider::new();
             gui::provide(provider);
             prg.set(Some(provider));
             let (cg, pg) = (Rc::clone(&cg), Rc::clone(&pg));
-            move || {
+            {
                 let cg = Rc::clone(&cg);
-                let make: Rc<dyn Fn(UseModel<Open, bool>) -> Drawer<Open>> =
+                let make: Rc<dyn Fn(UseModel<bool>) -> Drawer> =
                     Rc::new(|open| Drawer::new(open, None, DrawerOptions::default));
-                let child: Rc<dyn Fn(Drawer<Open>) -> Element> = Rc::new(|c| {
+                let child: Rc<dyn Fn(Drawer) -> Element> = Rc::new(|c| {
                     div()
                         .child(c.trigger(face("More")))
-                        .child((c.presence() == Presence::Open).then(|| {
-                            deferred(
-                                Positioning::Fill,
-                                div().size(pct(100.0)).pass_through().child(
-                                    c.content(
-                                        div()
-                                            .named("child")
-                                            .position(Position::Absolute)
-                                            .bottom(0.0)
-                                            .left(0.0)
-                                            .right(0.0)
-                                            .height(100.0),
+                        .child(show(
+                            move || c.presence() == Presence::Open,
+                            move || {
+                                deferred(
+                                    Positioning::Fill,
+                                    div().size(pct(100.0)).pass_through().child(
+                                        c.content(
+                                            div()
+                                                .named("child")
+                                                .position(Position::Absolute)
+                                                .bottom(0.0)
+                                                .left(0.0)
+                                                .right(0.0)
+                                                .height(100.0),
+                                        ),
                                     ),
-                                ),
-                            )
-                        }))
+                                )
+                            },
+                        ))
                         .into_element()
                 });
-                let parent: Rc<dyn Fn(Drawer<Open>) -> Element> = Rc::new(move |d| {
+                let parent: Rc<dyn Fn(Drawer) -> Element> = Rc::new(move |d| {
+                    let cg = Rc::clone(&cg);
                     let make = Rc::clone(&make);
                     let child = Rc::clone(&child);
                     div()
                         .child(d.trigger(face("Open")))
-                        .child((d.presence() == Presence::Open).then(|| {
-                            deferred(
-                                Positioning::Fill,
-                                div().size(pct(100.0)).pass_through().child(
-                                    d.content(
-                                        div()
-                                            .named("parent")
-                                            .position(Position::Absolute)
-                                            .bottom(0.0)
-                                            .left(0.0)
-                                            .right(0.0)
-                                            .height(200.0),
-                                    )
-                                    .child(root(Open::closed(), make, child, &cg)),
-                                ),
-                            )
-                        }))
+                        .child(show(
+                            move || d.presence() == Presence::Open,
+                            move || {
+                                deferred(
+                                    Positioning::Fill,
+                                    div().size(pct(100.0)).pass_through().child(
+                                        d.content(
+                                            div()
+                                                .named("parent")
+                                                .position(Position::Absolute)
+                                                .bottom(0.0)
+                                                .left(0.0)
+                                                .right(0.0)
+                                                .height(200.0),
+                                        )
+                                        .child(root(
+                                            Open::closed(),
+                                            make.clone(),
+                                            child.clone(),
+                                            &cg,
+                                        )),
+                                    ),
+                                )
+                            },
+                        ))
                         .into_element()
                 });
-                let make: Rc<dyn Fn(UseModel<Open, bool>) -> Drawer<Open>> =
+                let make: Rc<dyn Fn(UseModel<bool>) -> Drawer> =
                     Rc::new(|open| Drawer::new(open, None, DrawerOptions::default));
                 root(Open::closed(), make, parent, &pg)
             }
@@ -1656,12 +1763,14 @@ fn a_nested_drawer_tells_its_parent_and_the_provider_knows_one_is_open() {
     click(&mut s, TRIGGER);
     assert!(parent.is_open() && provider.active(), "the provider knows one is open");
     assert!((parent.frontmost_height() - 200.0).abs() < 0.5, "its own height");
+    assert_eq!(provider.frontmost_height(), 200.0);
     let child = child_got.get().expect("the child");
     assert!(child.is_nested() && !parent.is_nested());
     s.click_text("More").expect("the child's trigger");
     s.settle().expect("settled");
     assert!(child.is_open());
     assert_eq!(parent.nested_open(), 1, "the parent counts it");
+    assert_eq!(provider.frontmost_height(), 100.0);
     assert!(
         (parent.frontmost_height() - 100.0).abs() < 0.5,
         "the child is frontmost"
@@ -1673,47 +1782,52 @@ fn a_nested_drawer_tells_its_parent_and_the_provider_knows_one_is_open() {
     plain(&mut s, NamedKey::Escape);
     assert!(!child.is_open() && parent.is_open(), "Escape closes the child first");
     assert_eq!(parent.nested_open(), 0);
+    assert_eq!(provider.frontmost_height(), 200.0);
     assert!(
         (parent.frontmost_height() - 200.0).abs() < 0.5,
         "back to its own height, not 0"
     );
     plain(&mut s, NamedKey::Escape);
     assert!(!provider.active());
+    assert_eq!(provider.frontmost_height(), 0.0);
 }
 
 // HoverCard -----------------------------------------------------------------
 
 struct CardPage {
     s: Scenario,
-    card: HoverCard<Open>,
+    card: HoverCard,
     inside: FocusHandle,
 }
 
 fn card_page(props: Open, touch: bool) -> CardPage {
     let inside = FocusHandle::new();
-    let got: Got<HoverCard<Open>> = Rc::default();
+    let got: Got<HoverCard> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> HoverCard<Open>> = Rc::new(move |open| {
+    let make: Rc<dyn Fn(UseModel<bool>) -> HoverCard> = Rc::new(move |open| {
         HoverCard::new(open, move || HoverCardOptions {
             touch,
             ..HoverCardOptions::default()
         })
     });
-    let render: Rc<dyn Fn(HoverCard<Open>) -> Element> = Rc::new(move |c| {
+    let render: Rc<dyn Fn(HoverCard) -> Element> = Rc::new(move |c| {
         div()
             .width(80.0)
             .height(30.0)
             .child(c.trigger(face("@user")))
-            .child((c.presence() == Presence::Open).then(|| {
-                c.floating(
-                    div()
-                        .named("card")
-                        .width(200.0)
-                        .height(80.0)
-                        .child(button("Follow", inside)),
-                    &Popper::DEFAULT.side_offset(4.0),
-                )
-            }))
+            .child(show(
+                move || c.presence() == Presence::Open,
+                move || {
+                    c.floating(
+                        div()
+                            .named("card")
+                            .width(200.0)
+                            .height(80.0)
+                            .child(button("Follow", inside)),
+                        &Popper::DEFAULT.side_offset(4.0),
+                    )
+                },
+            ))
             .into_element()
     });
     let s = scenario(move || {
@@ -1785,19 +1899,18 @@ fn a_press_held_in_a_hover_card_keeps_it_open_past_its_grace_area_until_let_go()
 fn a_hover_card_starts_its_close_when_the_pointer_reaches_another_cards_trigger_in_its_grace_area() {
     // reka's `[data-grace-area-trigger]`: another hover trigger drops the
     // area even inside its hull.
-    let got: [Got<HoverCard<Open>>; 2] = [Rc::default(), Rc::default()];
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> HoverCard<Open>> =
-        Rc::new(|open| HoverCard::new(open, HoverCardOptions::default));
-    let render = |name: &'static str| -> Rc<dyn Fn(HoverCard<Open>) -> Element> {
+    let got: [Got<HoverCard>; 2] = [Rc::default(), Rc::default()];
+    let make: Rc<dyn Fn(UseModel<bool>) -> HoverCard> = Rc::new(|open| HoverCard::new(open, HoverCardOptions::default));
+    let render = |name: &'static str| -> Rc<dyn Fn(HoverCard) -> Element> {
         Rc::new(move |c| {
             div()
                 .width(80.0)
                 .height(30.0)
                 .child(c.trigger(face(name).named(name)))
-                .child(
-                    (c.presence() == Presence::Open)
-                        .then(|| c.floating(div().width(200.0).height(80.0), &Popper::DEFAULT.side_offset(40.0))),
-                )
+                .child(show(
+                    move || c.presence() == Presence::Open,
+                    move || c.floating(div().width(200.0).height(80.0), &Popper::DEFAULT.side_offset(40.0)),
+                ))
                 .into_element()
         })
     };
@@ -1884,9 +1997,9 @@ fn a_tooltip_holds_while_the_pointer_crosses_to_its_content_and_closes_on_leavin
 
 #[test]
 fn a_tooltip_that_is_not_hoverable_closes_as_the_pointer_leaves_its_trigger() {
-    let got: Got<Tooltip<Open>> = Rc::default();
+    let got: Got<Tooltip> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> Tooltip<Open>> = Rc::new(|open| {
+    let make: Rc<dyn Fn(UseModel<bool>) -> Tooltip> = Rc::new(|open| {
         Tooltip::new(open, TooltipProvider::window(TooltipOptions::default()), || {
             TooltipOverrides {
                 hoverable: Some(false),
@@ -1894,15 +2007,18 @@ fn a_tooltip_that_is_not_hoverable_closes_as_the_pointer_leaves_its_trigger() {
             }
         })
     });
-    let render: Rc<dyn Fn(Tooltip<Open>) -> Element> = Rc::new(|t| {
+    let render: Rc<dyn Fn(Tooltip) -> Element> = Rc::new(|t| {
         div()
             .child(t.trigger(face("Bold")))
-            .child((t.presence() == Presence::Open).then(|| {
-                t.floating(
-                    div().named("tip").width(60.0).height(20.0),
-                    &Popper::DEFAULT.side(gui::Side::Bottom).side_offset(4.0),
-                )
-            }))
+            .child(show(
+                move || t.presence() == Presence::Open,
+                move || {
+                    t.floating(
+                        div().named("tip").width(60.0).height(20.0),
+                        &Popper::DEFAULT.side(gui::Side::Bottom).side_offset(4.0),
+                    )
+                },
+            ))
             .into_element()
     });
     let mut s = scenario(move || root(Open::closed(), Rc::clone(&make), Rc::clone(&render), &g));
@@ -1941,37 +2057,37 @@ fn pressing_a_focused_trigger_does_not_swallow_the_next_keyboard_focus() {
 struct ToastPage {
     s: Scenario,
     toaster: Toaster<&'static str>,
-    pop: Popover<Open>,
+    pop: Popover,
 }
 
 /// A toaster at (400, 400), 300 px wide, toasts 40 px tall, beside a
 /// popover that is not modal.
 fn toast_page(options: ToasterOptions) -> ToastPage {
     let got: Rc<Cell<Option<Toaster<&'static str>>>> = Rc::default();
-    let pop: Got<Popover<Open>> = Rc::default();
+    let pop: Got<Popover> = Rc::default();
     let (g, pg) = (Rc::clone(&got), Rc::clone(&pop));
     let mut s = scenario(move || {
         let (g, pg) = (Rc::clone(&g), Rc::clone(&pg));
         let options = options.clone();
-        component((), move |_| {
+        once::component(move || {
             let t: Toaster<&'static str> = Toaster::new(options.clone());
             g.set(Some(t));
             let pg = Rc::clone(&pg);
-            move || {
-                let make: Rc<dyn Fn(UseModel<Open, bool>) -> Popover<Open>> =
+            {
+                let make: Rc<dyn Fn(UseModel<bool>) -> Popover> =
                     Rc::new(|open| Popover::new(open, PopoverOptions::default));
-                let render: Rc<dyn Fn(Popover<Open>) -> Element> = Rc::new(|p| {
+                let render: Rc<dyn Fn(Popover) -> Element> = Rc::new(|p| {
                     div()
                         .child(p.trigger(face("Settings")))
-                        .child(
-                            (p.presence() == Presence::Open)
-                                .then(|| deferred(Popper::DEFAULT.positioning(), p.content(div().size(60.0)))),
-                        )
+                        .child(show(
+                            move || p.presence() == Presence::Open,
+                            move || deferred(Popper::DEFAULT.positioning(), p.content(div().size(60.0))),
+                        ))
                         .into_element()
                 });
                 div()
                     .child(root(Open::closed(), make, render, &pg))
-                    .child(t.with(|shown| {
+                    .child({
                         deferred(
                             Positioning::Fill,
                             div().size(pct(100.0)).pass_through().child(
@@ -1986,17 +2102,23 @@ fn toast_page(options: ToasterOptions) -> ToastPage {
                                     "Notifications (F8)",
                                 )
                                 // Declared oldest first, the newest shown on top.
-                                .children(shown.iter().rev().map(|s| {
-                                    let off = t.swipe_offset(s.id).unwrap_or((0.0, 0.0));
-                                    t.toast(
-                                        div().key(s.id.0).height(40.0).translate_x(gui::style::Calc::px(off.0)),
-                                        s.id,
-                                    )
-                                    .child(text(s.content))
-                                })),
+                                .child(each(
+                                    move || toast_ids(t, None),
+                                    |id| *id,
+                                    move |row| {
+                                        let id = row.key();
+                                        t.toast(
+                                            div().height(40.0).translate_x(move || {
+                                                gui::style::Calc::px(t.swipe_offset(id).unwrap_or_default().0)
+                                            }),
+                                            id,
+                                        )
+                                        .child(toast_label(t, id))
+                                    },
+                                )),
                             ),
                         )
-                    }))
+                    })
                     .into_element()
             }
         })
@@ -2083,14 +2205,14 @@ fn toast_with_action() -> (Scenario, Toaster<&'static str>, Rc<Cell<u32>>) {
     let (g, a) = (Rc::clone(&got), Rc::clone(&acted));
     let mut s = scenario(move || {
         let (g, a) = (Rc::clone(&g), Rc::clone(&a));
-        component((), move |_| {
+        once::component(move || {
             let t: Toaster<&'static str> = Toaster::new(ToasterOptions {
                 duration: None,
                 ..ToasterOptions::default()
             });
             g.set(Some(t));
             let a = Rc::clone(&a);
-            move || {
+            {
                 let a = Rc::clone(&a);
                 let alt = primitives::toast::Spoken::new("Do it").expect("not blank");
                 div()
@@ -2105,18 +2227,20 @@ fn toast_with_action() -> (Scenario, Toaster<&'static str>, Rc<Cell<u32>>) {
                                     .margin_top(400.0),
                                 "Notifications (F8)",
                             )
-                            .children(t.with(|shown| {
-                                shown
-                                    .iter()
-                                    .map(|s| {
-                                        let a = Rc::clone(&a);
-                                        t.toast(div().key(s.id.0).height(40.0).width(300.0), s.id)
-                                            .child(t.action(div().width(300.0).height(40.0), s.id, &alt, move |()| {
-                                                a.set(a.get() + 1)
-                                            }))
-                                    })
-                                    .collect::<Vec<_>>()
-                            })),
+                            .child(each(
+                                move || toast_ids(t, None),
+                                |id| *id,
+                                move |row| {
+                                    let id = row.key();
+                                    let a = Rc::clone(&a);
+                                    t.toast(div().key(id.0).height(40.0).width(300.0), id).child(t.action(
+                                        div().width(300.0).height(40.0),
+                                        id,
+                                        &alt,
+                                        move |()| a.set(a.get() + 1),
+                                    ))
+                                },
+                            )),
                         ),
                     ))
                     .into_element()
@@ -2187,28 +2311,29 @@ fn a_drawer_is_not_settled_by_an_interrupted_close_nor_by_its_root_unmounting() 
     let heard = Rc::clone(&settled);
     let open = Signal::new(false);
     let shown = Signal::new(true);
-    let got: Got<Drawer<Open>> = Rc::default();
+    let got: Got<Drawer> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> Drawer<Open>> = Rc::new(move |o| {
+    let make: Rc<dyn Fn(UseModel<bool>) -> Drawer> = Rc::new(move |o| {
         let heard = Rc::clone(&heard);
-        Drawer::new(o, None, move || {
-            let heard = Rc::clone(&heard);
-            DrawerOptions {
-                on_settled: Some(gui::Callback::new(move |v| heard.borrow_mut().push(v))),
-                ..DrawerOptions::default()
-            }
+        let settled_callback = gui::Callback::new(move |value| heard.borrow_mut().push(value));
+        Drawer::new(o, None, move || DrawerOptions {
+            on_settled: Some(settled_callback.clone()),
+            ..DrawerOptions::default()
         })
     });
-    let render: Rc<dyn Fn(Drawer<Open>) -> Element> = Rc::new(|d| {
+    let render: Rc<dyn Fn(Drawer) -> Element> = Rc::new(|d| {
         div()
             .child(d.trigger(face("Open")))
             // The layer stays declared, so its content's exit plays.
             .child(deferred(
                 Positioning::Fill,
-                d.presence().render(
-                    d.content(div().named("drawer").size(100.0))
-                        .duration_ms(200.0)
-                        .exit_animation(gui::Animation::exit().fade(0.0)),
+                show(
+                    move || d.is_open(),
+                    move || {
+                        d.content(div().named("drawer").size(100.0))
+                            .duration_ms(200.0)
+                            .exit_animation(gui::Animation::exit().fade(0.0))
+                    },
                 ),
             ))
             .into_element()
@@ -2307,32 +2432,33 @@ fn an_exit_in_a_layer_ends_and_is_told() {
 #[test]
 fn a_modal_lacking_a_title_or_a_description_says_so() {
     let (titled, described, says_described) = (Signal::new(false), Signal::new(false), Signal::new(true));
-    let got: Got<Dialog<Open>> = Rc::default();
+    let got: Got<Dialog> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> Dialog<Open>> = Rc::new(move |open| {
+    let make: Rc<dyn Fn(UseModel<bool>) -> Dialog> = Rc::new(move |open| {
         Dialog::new(open, move || DialogOptions {
             described: says_described.get(),
             ..DialogOptions::default()
         })
     });
-    let render: Rc<dyn Fn(Dialog<Open>) -> Element> = Rc::new(move |d| {
+    let render: Rc<dyn Fn(Dialog) -> Element> = Rc::new(move |d| {
         div()
             .child(d.trigger(face("Open")))
-            .child((d.presence() == Presence::Open).then(|| {
-                centred(
-                    d.content(div().named("content"))
-                        .child(
-                            titled
-                                .get()
-                                .then(|| part(move || d.register_title(), d.title(text("Edit")))),
-                        )
-                        .child(
-                            described
-                                .get()
-                                .then(|| part(move || d.register_description(), d.description(text("Change it.")))),
-                        ),
-                )
-            }))
+            .child(show(
+                move || d.presence() == Presence::Open,
+                move || {
+                    centred(
+                        d.content(div().named("content"))
+                            .child(show(
+                                move || titled.get(),
+                                move || part(move || d.register_title(), d.title(text("Edit"))),
+                            ))
+                            .child(show(
+                                move || described.get(),
+                                move || part(move || d.register_description(), d.description(text("Change it."))),
+                            )),
+                    )
+                },
+            ))
             .into_element()
     });
     let mut s = scenario(move || root(Open::closed(), Rc::clone(&make), Rc::clone(&render), &g));
@@ -2372,14 +2498,16 @@ fn a_modal_lacking_a_title_or_a_description_says_so() {
 
 #[test]
 fn a_drawer_reports_a_missing_title_only() {
-    let got: Got<Drawer<Open>> = Rc::default();
+    let got: Got<Drawer> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> Drawer<Open>> =
-        Rc::new(|open| Drawer::new(open, None, DrawerOptions::default));
-    let render: Rc<dyn Fn(Drawer<Open>) -> Element> = Rc::new(|d| {
+    let make: Rc<dyn Fn(UseModel<bool>) -> Drawer> = Rc::new(|open| Drawer::new(open, None, DrawerOptions::default));
+    let render: Rc<dyn Fn(Drawer) -> Element> = Rc::new(|d| {
         div()
             .child(d.trigger(face("Open")))
-            .child((d.presence() == Presence::Open).then(|| centred(d.content(div().named("drawer")))))
+            .child(show(
+                move || d.presence() == Presence::Open,
+                move || centred(d.content(div().named("drawer"))),
+            ))
             .into_element()
     });
     let mut s = scenario(move || root(Open::closed(), Rc::clone(&make), Rc::clone(&render), &g));
@@ -2416,15 +2544,15 @@ fn tab_page() -> TabPage {
     let (g, handles) = (Rc::clone(&got), Rc::clone(&toasts));
     let s = scenario(move || {
         let (g, handles) = (Rc::clone(&g), Rc::clone(&handles));
-        component((), move |_| {
+        once::component(move || {
             let t: Toaster<&'static str> = Toaster::new(ToasterOptions {
                 duration: None,
                 ..ToasterOptions::default()
             });
             g.set(Some(t));
             let handles = Rc::clone(&handles);
-            move || {
-                let region = t.with(|shown| {
+            {
+                let region = {
                     deferred(
                         Positioning::Fill,
                         div().size(pct(100.0)).pass_through().child(
@@ -2438,15 +2566,20 @@ fn tab_page() -> TabPage {
                                     .margin_top(300.0),
                                 "Notifications (F8)",
                             )
-                            .children(shown.iter().rev().map(|s| {
-                                let (own, close) = handles[&s.id.0];
-                                t.toast(div().key(s.id.0).height(40.0).track_focus(own), s.id)
-                                    .child(text(s.content))
-                                    .child(t.closer(button("Close", close), s.id))
-                            })),
+                            .child(each(
+                                move || toast_ids(t, None),
+                                |id| *id,
+                                move |row| {
+                                    let id = row.key();
+                                    let (own, close) = handles[&id.0];
+                                    t.toast(div().height(40.0).track_focus(own), id)
+                                        .child(toast_label(t, id))
+                                        .child(t.closer(button("Close", close), id))
+                                },
+                            )),
                         ),
                     )
-                });
+                };
                 // The layer is declared in a node of its own between the
                 // buttons: in Tab order it comes where it is declared.
                 div()
@@ -2574,12 +2707,11 @@ fn an_anchored_toast_shows_above_its_anchor_and_pauses_as_the_region_does() {
     let g = Rc::clone(&got);
     let mut s = scenario(move || {
         let g = Rc::clone(&g);
-        component((), move |_| {
+        once::component(move || {
             let t: Toaster<&'static str> = Toaster::new(ToasterOptions::default());
             let anchor = ToastAnchor::new();
             g.set(Some((t, anchor)));
-            move || {
-                let anchored = t.at(Some(anchor));
+            {
                 div()
                     .child(t.region(div().named("region").width(300.0), "Notifications (F8)"))
                     .child(
@@ -2589,18 +2721,20 @@ fn an_anchored_toast_shows_above_its_anchor_and_pauses_as_the_region_does() {
                             .height(30.0)
                             .margin_left(300.0)
                             .margin_top(300.0)
-                            .child((!anchored.is_empty()).then(|| {
-                                t.positioner(
-                                    anchor,
-                                    &POSITIONER,
-                                    div().named("anchored").children(
-                                        anchored
-                                            .iter()
-                                            .rev()
-                                            .map(|s| t.toast(div().key(s.id.0).width(120.0).height(40.0), s.id)),
-                                    ),
-                                )
-                            })),
+                            .child(show(
+                                move || !toast_ids(t, Some(anchor)).is_empty(),
+                                move || {
+                                    t.positioner(
+                                        anchor,
+                                        &POSITIONER,
+                                        div().named("anchored").child(each(
+                                            move || toast_ids(t, Some(anchor)),
+                                            |id| *id,
+                                            move |row| t.toast(div().width(120.0).height(40.0), row.key()),
+                                        )),
+                                    )
+                                },
+                            )),
                     )
                     .into_element()
             }
@@ -2683,8 +2817,8 @@ fn a_promise_toast_loads_until_its_result_arrives_from_another_thread() {
 /// open, the parent counts the child and takes its height.
 #[test]
 fn drawers_open_from_the_start_register_with_their_provider_and_parent_as_they_mount() {
-    let child_got: Got<Drawer<Open>> = Rc::default();
-    let parent_got: Got<Drawer<Open>> = Rc::default();
+    let child_got: Got<Drawer> = Rc::default();
+    let parent_got: Got<Drawer> = Rc::default();
     let provider_got: Rc<Cell<Option<DrawerProvider>>> = Rc::default();
     let (cg, pg, prg) = (Rc::clone(&child_got), Rc::clone(&parent_got), Rc::clone(&provider_got));
     let open = || Open {
@@ -2692,16 +2826,16 @@ fn drawers_open_from_the_start_register_with_their_provider_and_parent_as_they_m
     };
     let mut s = scenario(move || {
         let (cg, pg, prg) = (Rc::clone(&cg), Rc::clone(&pg), Rc::clone(&prg));
-        component((), move |_| {
+        once::component(move || {
             let provider = DrawerProvider::new();
             gui::provide(provider);
             prg.set(Some(provider));
             let (cg, pg) = (Rc::clone(&cg), Rc::clone(&pg));
-            move || {
+            {
                 let cg = Rc::clone(&cg);
-                let make: Rc<dyn Fn(UseModel<Open, bool>) -> Drawer<Open>> =
+                let make: Rc<dyn Fn(UseModel<bool>) -> Drawer> =
                     Rc::new(|open| Drawer::new(open, None, DrawerOptions::default));
-                let sheet = |d: Drawer<Open>, name: &'static str, height: f32, inner: Option<Element>| {
+                let sheet = |d: Drawer, name: &'static str, height: f32, inner: Option<Element>| {
                     deferred(
                         Positioning::Fill,
                         div().size(pct(100.0)).pass_through().child(
@@ -2718,21 +2852,25 @@ fn drawers_open_from_the_start_register_with_their_provider_and_parent_as_they_m
                         ),
                     )
                 };
-                let child: Rc<dyn Fn(Drawer<Open>) -> Element> = Rc::new(move |c| {
+                let child: Rc<dyn Fn(Drawer) -> Element> = Rc::new(move |c| {
                     div()
-                        .child((c.presence() == Presence::Open).then(|| sheet(c, "child", 100.0, None)))
+                        .child(show(
+                            move || c.presence() == Presence::Open,
+                            move || sheet(c, "child", 100.0, None),
+                        ))
                         .into_element()
                 });
-                let parent: Rc<dyn Fn(Drawer<Open>) -> Element> = Rc::new(move |d| {
+                let parent: Rc<dyn Fn(Drawer) -> Element> = Rc::new(move |d| {
+                    let cg = Rc::clone(&cg);
                     let (make, child) = (Rc::clone(&make), Rc::clone(&child));
                     div()
-                        .child(
-                            (d.presence() == Presence::Open)
-                                .then(|| sheet(d, "parent", 200.0, Some(root(open(), make, child, &cg)))),
-                        )
+                        .child(show(
+                            move || d.presence() == Presence::Open,
+                            move || sheet(d, "parent", 200.0, Some(root(open(), make.clone(), child.clone(), &cg))),
+                        ))
                         .into_element()
                 });
-                let make: Rc<dyn Fn(UseModel<Open, bool>) -> Drawer<Open>> =
+                let make: Rc<dyn Fn(UseModel<bool>) -> Drawer> =
                     Rc::new(|open| Drawer::new(open, None, DrawerOptions::default));
                 root(open(), make, parent, &pg)
             }
@@ -2768,30 +2906,32 @@ fn drawers_open_from_the_start_register_with_their_provider_and_parent_as_they_m
 fn an_alert_dialogs_cancel_registered_again_with_the_same_handle_still_takes_focus() {
     let (cancel, action) = (FocusHandle::new(), FocusHandle::new());
     let which = Signal::new(false);
-    let got: Got<AlertDialog<Open>> = Rc::default();
+    let got: Got<AlertDialog> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<Open, bool>) -> AlertDialog<Open>> =
+    let make: Rc<dyn Fn(UseModel<bool>) -> AlertDialog> =
         Rc::new(move |open| AlertDialog::new(open, AlertDialogOptions::default));
-    let render: Rc<dyn Fn(AlertDialog<Open>) -> Element> = Rc::new(move |a| {
+    let render: Rc<dyn Fn(AlertDialog) -> Element> = Rc::new(move |a| {
         div()
             .child(a.trigger(face("Delete")))
-            .child(
-                div()
-                    .key(gui::key_of(if which.get() { "second" } else { "first" }))
-                    .child(part(move || a.register_cancel(cancel), div())),
-            )
-            .child((a.presence() == Presence::Open).then(|| {
-                centred(
-                    a.content(div().named("content"))
-                        .child(part(move || a.register_title(), a.title(text("Are you sure?"))))
-                        .child(part(
-                            move || a.register_description(),
-                            a.description(text("This cannot be undone.")),
-                        ))
-                        .child(a.action(button("Continue", action), |()| {}))
-                        .child(a.cancel(button("Cancel", cancel), cancel)),
-                )
-            }))
+            .child(dynamic_view(
+                move || which.get(),
+                move |_| part(move || a.register_cancel(cancel), div()),
+            ))
+            .child(show(
+                move || a.presence() == Presence::Open,
+                move || {
+                    centred(
+                        a.content(div().named("content"))
+                            .child(part(move || a.register_title(), a.title(text("Are you sure?"))))
+                            .child(part(
+                                move || a.register_description(),
+                                a.description(text("This cannot be undone.")),
+                            ))
+                            .child(a.action(button("Continue", action), |()| {}))
+                            .child(a.cancel(button("Cancel", cancel), cancel)),
+                    )
+                },
+            ))
             .into_element()
     });
     let mut s = scenario(move || root(Open::closed(), Rc::clone(&make), Rc::clone(&render), &g));
@@ -2808,9 +2948,9 @@ fn an_alert_dialogs_cancel_registered_again_with_the_same_handle_still_takes_foc
 /// its own report: the parent keeps the newer one's height.
 #[test]
 fn an_older_nested_drawer_leaving_keeps_the_newer_ones_height() {
-    let parent_got: Got<Drawer<Open>> = Rc::default();
-    let older_got: Got<Drawer<Open>> = Rc::default();
-    let newer_got: Got<Drawer<Open>> = Rc::default();
+    let parent_got: Got<Drawer> = Rc::default();
+    let older_got: Got<Drawer> = Rc::default();
+    let newer_got: Got<Drawer> = Rc::default();
     let older_shown = Signal::new(true);
     let (pg, og, ng) = (Rc::clone(&parent_got), Rc::clone(&older_got), Rc::clone(&newer_got));
     let open = || Open {
@@ -2818,9 +2958,9 @@ fn an_older_nested_drawer_leaving_keeps_the_newer_ones_height() {
     };
     let mut s = scenario(move || {
         let (pg, og, ng) = (Rc::clone(&pg), Rc::clone(&og), Rc::clone(&ng));
-        let make: Rc<dyn Fn(UseModel<Open, bool>) -> Drawer<Open>> =
+        let make: Rc<dyn Fn(UseModel<bool>) -> Drawer> =
             Rc::new(|open| Drawer::new(open, None, DrawerOptions::default));
-        let sheet = |d: Drawer<Open>, name: &'static str, height: f32, inner: Vec<Element>| {
+        let sheet = |d: Drawer, name: &'static str, height: f32, inner: Vec<Element>| {
             deferred(
                 Positioning::Fill,
                 div().size(pct(100.0)).pass_through().child(
@@ -2837,24 +2977,32 @@ fn an_older_nested_drawer_leaving_keeps_the_newer_ones_height() {
                 ),
             )
         };
-        let child = move |name: &'static str, height: f32| -> Rc<dyn Fn(Drawer<Open>) -> Element> {
+        let child = move |name: &'static str, height: f32| -> Rc<dyn Fn(Drawer) -> Element> {
             Rc::new(move |c| {
                 div()
-                    .child((c.presence() == Presence::Open).then(|| sheet(c, name, height, Vec::new())))
+                    .child(show(
+                        move || c.presence() == Presence::Open,
+                        move || sheet(c, name, height, Vec::new()),
+                    ))
                     .into_element()
             })
         };
-        let parent: Rc<dyn Fn(Drawer<Open>) -> Element> = Rc::new(move |d| {
+        let parent: Rc<dyn Fn(Drawer) -> Element> = Rc::new(move |d| {
             let (make, og, ng) = (Rc::clone(&make), Rc::clone(&og), Rc::clone(&ng));
-            let mut inner = Vec::new();
-            if older_shown.get() {
-                inner.push(
-                    div()
-                        .key(gui::key_of("older"))
-                        .child(root(open(), Rc::clone(&make), child("older", 100.0), &og))
-                        .into_element(),
-                );
-            }
+            let mut inner = vec![
+                show(move || older_shown.get(), {
+                    let make = Rc::clone(&make);
+                    move || {
+                        div().key(gui::key_of("older")).child(root(
+                            open(),
+                            Rc::clone(&make),
+                            child("older", 100.0),
+                            &og,
+                        ))
+                    }
+                })
+                .into_element(),
+            ];
             inner.push(
                 div()
                     .key(gui::key_of("newer"))
@@ -2862,10 +3010,13 @@ fn an_older_nested_drawer_leaving_keeps_the_newer_ones_height() {
                     .into_element(),
             );
             div()
-                .child((d.presence() == Presence::Open).then(|| sheet(d, "parent", 200.0, inner)))
+                .child(show(
+                    move || d.presence() == Presence::Open,
+                    move || sheet(d, "parent", 200.0, inner.clone()),
+                ))
                 .into_element()
         });
-        let make: Rc<dyn Fn(UseModel<Open, bool>) -> Drawer<Open>> =
+        let make: Rc<dyn Fn(UseModel<bool>) -> Drawer> =
             Rc::new(|open| Drawer::new(open, None, DrawerOptions::default));
         root(open(), make, parent, &pg)
     });

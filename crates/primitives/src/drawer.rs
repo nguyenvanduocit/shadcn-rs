@@ -69,14 +69,14 @@
 //! has no counterpart: `gui` runs on desktops, with no on-screen keyboard to
 //! cover a field.
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gui::component::once::UseModel;
 use gui::element::Node;
 use gui::{
     AutoFocus, Bounds, Callback, Dismiss, DismissPolicy, DismissReason, Div, DragEvent, DragPhase, FocusHandle,
-    FocusScope, HasPopup, Layer, PointerKind, Role, Signal, Stage, UseModel,
+    FocusScope, HasPopup, Layer, PointerKind, Role, Signal, Stage,
 };
 
 use crate::dialog::{Missing, Names, PartNames, is_context_press};
@@ -160,6 +160,12 @@ pub enum DrawerModal {
     TrapFocus,
     /// Nothing trapped.
     Off,
+}
+
+impl gui::value::Convert<DrawerModal> for bool {
+    fn convert(self) -> DrawerModal {
+        if self { DrawerModal::On } else { DrawerModal::Off }
+    }
 }
 
 /// Why a drawer is asked to open or close (reka's `DrawerOpenChangeReason`;
@@ -616,9 +622,8 @@ impl Nest {
 /// under it reports to it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawerProvider {
-    open: Signal<Vec<u64>>,
+    open: Signal<Vec<(u64, Signal<f32>)>>,
     progress: Signal<f32>,
-    height: Signal<f32>,
 }
 
 impl Default for DrawerProvider {
@@ -634,7 +639,6 @@ impl DrawerProvider {
         Self {
             open: Signal::labeled("drawers open", Vec::new()),
             progress: Signal::labeled("drawer provider progress", 0.0),
-            height: Signal::labeled("drawer provider height", 0.0),
         }
     }
 
@@ -651,33 +655,33 @@ impl DrawerProvider {
         self.progress.get()
     }
 
-    /// The last measured drawer's height (tracked).
+    /// Height of the most recently opened drawer, or zero when all are closed.
     #[must_use]
     pub fn frontmost_height(self) -> f32 {
-        self.height.get()
+        self.open.with(|drawers| {
+            drawers
+                .iter()
+                .rev()
+                .find(|(_, height)| height.is_alive())
+                .map_or(0.0, |(_, height)| height.get())
+        })
     }
 
-    fn set_open(self, id: u64, open: bool) {
+    fn set_open(self, id: u64, height: Signal<f32>, open: bool) {
         if !self.open.is_alive() {
             return;
         }
-        let has = self.open.with_untracked(|o| o.contains(&id));
+        let has = self.open.with_untracked(|o| o.iter().any(|(key, _)| *key == id));
         if open && !has {
-            self.open.update(|o| o.push(id));
+            self.open.update(|o| o.push((id, height)));
         } else if !open && has {
-            self.open.update(|o| o.retain(|i| *i != id));
+            self.open.update(|o| o.retain(|(key, _)| *key != id));
         }
     }
 
     fn set_progress(self, p: f32) {
         if self.progress.is_alive() && self.progress.get_untracked().to_bits() != p.to_bits() {
             self.progress.set(p);
-        }
-    }
-
-    fn set_height(self, h: f32) {
-        if self.height.is_alive() && self.height.get_untracked().to_bits() != h.to_bits() {
-            self.height.set(h);
         }
     }
 }
@@ -721,10 +725,10 @@ fn put(s: Signal<f32>, v: f32) {
 }
 
 /// A drawer's state: made once in its root's setup (`Copy`).
-pub struct Drawer<P: 'static> {
-    open: UseModel<P, bool>,
+pub struct Drawer {
+    open: UseModel<bool>,
     /// The caller's active snap point, when it keeps it.
-    snap: Option<UseModel<P, Option<SnapPoint>>>,
+    snap: Option<UseModel<Option<SnapPoint>>>,
     /// The active snap point the drawer keeps itself.
     snap_local: Signal<Option<SnapPoint>>,
     options: Signal<Rc<dyn Fn() -> DrawerOptions>>,
@@ -754,27 +758,27 @@ pub struct Drawer<P: 'static> {
     id: u64,
 }
 
-impl<P: 'static> Clone for Drawer<P> {
+impl Clone for Drawer {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for Drawer<P> {}
+impl Copy for Drawer {}
 
-impl<P: 'static> PartialEq for Drawer<P> {
+impl PartialEq for Drawer {
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
     }
 }
 
-impl<P: 'static> std::fmt::Debug for Drawer<P> {
+impl std::fmt::Debug for Drawer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Drawer").field("id", &self.id).finish_non_exhaustive()
     }
 }
 
-impl<P: 'static> Drawer<P> {
+impl Drawer {
     /// A drawer open as `open` says, resting at the snap point `snap` says
     /// (the drawer keeps it itself when `None`), as `options` choose;
     /// called in its root's setup. A drawer whose root is inside another
@@ -782,8 +786,8 @@ impl<P: 'static> Drawer<P> {
     #[must_use]
     #[track_caller]
     pub fn new(
-        open: UseModel<P, bool>,
-        snap: Option<UseModel<P, Option<SnapPoint>>>,
+        open: UseModel<bool>,
+        snap: Option<UseModel<Option<SnapPoint>>>,
         options: impl Fn() -> DrawerOptions + 'static,
     ) -> Self {
         let parent = gui::use_context::<Nest>();
@@ -817,28 +821,21 @@ impl<P: 'static> Drawer<P> {
         // setup, as a render, writes only what it made: an initially open
         // drawer registers as it mounts) until it unmounts, and each opening
         // and closing between, once each.
-        let counted = Rc::new(Cell::new(false));
-        let count = Rc::new(move |now: bool| {
-            if counted.replace(now) != now {
-                d.opened_changed(now);
-            }
-        });
-        let c = Rc::clone(&count);
         gui::while_mounted(move || {
-            c(open.get());
-            move || c(false)
+            d.opened_changed(open.get().unwrap_or(false));
+            move || d.opened_changed(false)
         });
         // Each opening starts where it rests; the parent counts it, the
         // provider knows; content kept mounted settles at once.
         gui::watch(
-            move || open.get(),
+            move || open.get().unwrap_or(false),
             move |now, _| {
                 if *now {
                     d.rest();
                     d.swiped.set(false);
                     d.release.set(None);
                 }
-                count(*now);
+                d.opened_changed(*now);
                 if gui::untracked(|| d.options().keep_mounted) {
                     d.settled(*now);
                 }
@@ -854,13 +851,13 @@ impl<P: 'static> Drawer<P> {
                 swiping: d.dragging.get() || d.nested_swiping(),
             };
             let first = gui::untracked(|| Told {
-                opened: open.get().then(next_opening),
+                opened: open.get().unwrap_or(false).then(next_opening),
                 ..now()
             });
             let told = Signal::labeled("drawer told its parent", first);
             parent.told.register(told);
             gui::watch(
-                move || open.get(),
+                move || open.get().unwrap_or(false),
                 move |&o, _| {
                     let was = told.get_untracked().opened;
                     let opened = if o { was.or_else(|| Some(next_opening())) } else { None };
@@ -910,7 +907,7 @@ impl<P: 'static> Drawer<P> {
     /// The provider hears that it opened or closed.
     fn opened_changed(self, open: bool) {
         if let Some(provider) = self.provider {
-            provider.set_open(self.id, open);
+            provider.set_open(self.id, self.height, open);
         }
     }
 
@@ -924,7 +921,7 @@ impl<P: 'static> Drawer<P> {
     /// Whether it is open (tracked).
     #[must_use]
     pub fn is_open(self) -> bool {
-        self.open.get()
+        self.open.get().unwrap_or(false)
     }
 
     /// Where the content is (tracked).
@@ -1051,7 +1048,7 @@ impl<P: 'static> Drawer<P> {
     #[must_use]
     pub fn active_snap(self) -> Option<SnapPoint> {
         match self.snap {
-            Some(m) => m.get(),
+            Some(m) => m.get().flatten(),
             None => self.snap_local.get(),
         }
     }
@@ -1102,7 +1099,7 @@ impl<P: 'static> Drawer<P> {
         if !self.options.is_alive() {
             return false;
         }
-        if self.open.get_untracked() == open {
+        if self.open.get_untracked().unwrap_or(false) == open {
             return true;
         }
         let o = gui::untracked(|| self.options());
@@ -1113,7 +1110,7 @@ impl<P: 'static> Drawer<P> {
         }
         self.open.set(open);
         // A caller keeping the value may not have written it.
-        self.open.get_untracked() == open
+        self.open.get_untracked().unwrap_or(false) == open
     }
 
     fn rest(self) {
@@ -1138,7 +1135,7 @@ impl<P: 'static> Drawer<P> {
         if !self.options.is_alive() || gui::untracked(|| self.options().keep_mounted) {
             return;
         }
-        let open = self.open.get_untracked();
+        let open = self.open.get_untracked().unwrap_or(false);
         match stage {
             Stage::Entered if open => self.settled(true),
             Stage::Exited if !open => self.settled(false),
@@ -1158,13 +1155,13 @@ impl<P: 'static> Drawer<P> {
     /// gives back to it.
     #[must_use]
     pub fn trigger(self, d: Div) -> Div {
-        let open = self.is_open();
+        let open = move || self.is_open();
         self.linked
             .trigger(d.track_focus(self.trigger), open)
             .aria_has_popup(HasPopup::Dialog)
             .aria_expanded(open)
             .on_click(move |_| {
-                self.request(!self.open.get_untracked(), ChangeReason::TriggerPress);
+                self.request(!self.open.get_untracked().unwrap_or(false), ChangeReason::TriggerPress);
             })
     }
 
@@ -1251,7 +1248,7 @@ impl<P: 'static> Drawer<P> {
             .role(Role::Dialog)
             .labelled_by(self.names.title)
             .described_by(self.names.description)
-            .layer(self.layer())
+            .layer(move || self.layer())
             .on_measured(move |b| self.measured(b))
             .on_stage(move |s| self.stage(s))
             .on_drag(move |e| self.drag(e))
@@ -1263,9 +1260,6 @@ impl<P: 'static> Drawer<P> {
             return;
         }
         put(self.height, b.height);
-        if let Some(provider) = self.provider {
-            provider.set_height(b.height);
-        }
     }
 
     fn layer(self) -> Layer {
@@ -1336,7 +1330,10 @@ impl<P: 'static> Drawer<P> {
         match e.phase {
             DragPhase::Start => {
                 let o = gui::untracked(|| self.options());
-                if !self.open.get_untracked() || gui::untracked(|| self.nested_swiping()) || Self::spared(e, false) {
+                if !self.open.get_untracked().unwrap_or(false)
+                    || gui::untracked(|| self.nested_swiping())
+                    || Self::spared(e, false)
+                {
                     return;
                 }
                 let direction = o.direction;
@@ -1435,7 +1432,7 @@ impl<P: 'static> Drawer<P> {
         let now = Self::now();
         match e.phase {
             DragPhase::Start => {
-                if self.open.get_untracked() || Self::spared(e, true) {
+                if self.open.get_untracked().unwrap_or(false) || Self::spared(e, true) {
                     return;
                 }
                 let way = gui::untracked(|| self.options()).direction.opposite();

@@ -1,0 +1,8 @@
+error[E0308]: mismatched types
+ --> tests/ui/overlay/dialog_panel_in_sheet.rs:3:76
+  |
+3 |         let _ = shadcn::sheet(shadcn::SheetSide::Right, "Second", |_sheet| dialog);
+  |                                                                            ^^^^^^ expected `ModalPanel<'_, SheetSide>`, found `ModalPanel<'_, DialogProps>`
+  |
+  = note: expected struct `ModalPanel<'_, SheetSide>`
+             found struct `ModalPanel<'_, DialogProps>`

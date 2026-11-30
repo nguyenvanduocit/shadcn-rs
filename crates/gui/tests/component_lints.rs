@@ -196,7 +196,6 @@ const SIGNAL_CELLS: &[(&str, &str)] = &[
 /// family by family, and the lint is on for a family from its port.
 #[rustfmt::skip]
 const CAPTURED_CELLS: &[(&str, &str)] = &[
-    ("primitives:drawer.rs: Drawer<P>::new captures counted", "the drawer family's S8 port moves it into a signal (ADR-0028)"),
 ];
 
 /// Existing reads of the system clock or `rand`: `(hit, why)`.

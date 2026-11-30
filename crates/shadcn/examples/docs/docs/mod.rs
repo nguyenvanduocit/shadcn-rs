@@ -30,10 +30,9 @@ use gui::{
 use shadcn::{
     ButtonSize, ButtonVariant, CommandItem, CommandSection, Orientation, SidebarCollapsible, SidebarMenuButtonProps,
     SidebarMenuButtonSize, breadcrumb, breadcrumb_item, breadcrumb_link, breadcrumb_list, breadcrumb_page,
-    breadcrumb_separator, button, command, command_input, command_list, dialog, dialog_content, dialog_description,
-    dialog_header, dialog_title, kbd, kbd_group, separator, sidebar, sidebar_content, sidebar_group,
-    sidebar_group_content, sidebar_group_label, sidebar_header, sidebar_inset, sidebar_menu, sidebar_menu_button,
-    sidebar_menu_item, sidebar_provider, sidebar_trigger, theme,
+    breadcrumb_separator, button, command, command_input, command_list, dialog, kbd, kbd_group, separator, sidebar,
+    sidebar_content, sidebar_group, sidebar_group_content, sidebar_group_label, sidebar_header, sidebar_inset,
+    sidebar_menu, sidebar_menu_button, sidebar_menu_item, sidebar_provider, sidebar_trigger, theme,
 };
 
 use self::catalog::{Catalog, Route};
@@ -404,31 +403,22 @@ impl Docs {
             row.child(icon(glyph).text_color(theme().muted_foreground))
                 .child(text(item.value.clone()))
         };
-        dialog()
-            .open(self.search.dialog)
-            .child(
-                dialog_content()
-                    .map_root(|d| d.named("docs-palette"))
-                    .padding(0.0)
-                    .gap(0.0)
-                    .max_width(560.0)
-                    .overflow(Overflow::Hidden)
-                    // `CommandDialog`'s `DialogHeader class="sr-only"`: read, not shown.
-                    .child(
-                        primitives::visually_hidden::visually_hidden(
-                            dialog_header(),
-                            primitives::visually_hidden::Hidden::Visually,
-                        )
-                        .child(dialog_title("Search documentation"))
-                        .child(dialog_description("Search for a page to open.")),
-                    )
-                    .child(
-                        command()
-                            .child(command_input("Search documentation..."))
-                            .child(command_list(sections, row).on_select(on_select).max_h_px(360.0)),
-                    ),
-            )
-            .into_element()
+        dialog("Search documentation", |p| {
+            p.hidden_header()
+                .description("Search for a page to open.")
+                .named("docs-palette")
+                .padding(0.0)
+                .gap(0.0)
+                .max_width(560.0)
+                .overflow(Overflow::Hidden)
+                .child(
+                    command()
+                        .child(command_input("Search documentation..."))
+                        .child(command_list(sections, row).on_select(on_select).max_h_px(360.0)),
+                )
+        })
+        .open(self.search.dialog)
+        .into_element()
     }
 }
 

@@ -1,251 +1,405 @@
-//! Dialog (`ui/dialog`): a modal window over a dimmed page, centred, with a
-//! header, footer and a close button in its corner.
-//!
-//! The parts nest as in Vue: [`dialog`] keeps whether it is open, its own
-//! (`default_open`) or the caller's (`open`, `v-model:open`); the
-//! [`dialog_trigger`], [`dialog_content`], [`dialog_title`],
-//! [`dialog_description`] and each [`dialog_close`] inside read it. Every
-//! other modal on Reka's `DialogRoot` (sheet) is a [`dialog`] too; an alert
-//! dialog and a drawer have roots of their own, and the trigger, close,
-//! title and description parts work under each.
-//!
-//! The behaviour is `primitives::dialog`'s: modal by default (focus trapped
-//! and cycling, the page below inert and hidden from screen readers),
-//! Escape and a press on the overlay close it (a context menu's press does
-//! not), opening focuses its first Tab stop, closing gives focus back to
-//! what held it as it opened, else to the trigger. The content is read as a
-//! dialog named by its title and described by its description. This module
-//! draws it.
-//!
-//! ```ignore
-//! dialog()
-//!     .child(dialog_trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Open")))
-//!     .child(dialog_content().max_width(425.0).child(dialog_header().child(dialog_title("Edit profile"))))
-//! ```
-
-use gui::prelude::*;
-use gui::{
-    Animation, Bind, Color, Div, Element, Icon, Length, Model, Positioning, Slot, Text, component, deferred, div, icon,
-    provide, text, use_model,
+//! A titled dialog with a focus scope, an optional trigger and a deferred surface.
+use crate::{
+    base_parts::{Parts, build},
+    part::Brand,
+    theme::{ColorRole, use_theme},
 };
-use primitives::alert_dialog::AlertDialog;
-use primitives::context::use_root;
-use primitives::dialog::{Dialog, DialogOptions};
-use primitives::drawer::Drawer;
-use primitives::presence::Presence;
-
+use gui::prelude::*;
+use gui::value::{IntoValue, Value};
+use gui::{Animation, Bind, Div, Element, Icon, Length, Model, Positioning, Text, deferred, div, icon, text};
 pub use primitives::dialog::Veto;
+pub use primitives::visually_hidden::{Hidden, visually_hidden};
+use primitives::{
+    alert_dialog::AlertDialog,
+    dialog::{Dialog, DialogOptions},
+    drawer::Drawer,
+};
+use std::{marker::PhantomData, rc::Rc};
 
-use crate::part::{Part, PartProps};
-use crate::theme::theme;
-
-/// What [`dialog`] (and a sheet) is given.
-#[derive(Clone, PartialEq)]
-pub struct DialogProps {
-    open: Bind<bool>,
-    modal: bool,
-    veto: Option<Veto>,
+/// A fixed or signal-bound paragraph that names the window.
+pub struct ModalTitle(Text);
+impl From<String> for ModalTitle {
+    fn from(s: String) -> Self {
+        Self(text(s))
+    }
+}
+impl From<&str> for ModalTitle {
+    fn from(s: &str) -> Self {
+        Self(text(s))
+    }
+}
+impl From<Text> for ModalTitle {
+    fn from(t: Text) -> Self {
+        Self(t)
+    }
 }
 
+#[derive(Clone, Copy)]
+#[expect(clippy::large_enum_variant, reason = "root handles are Copy and own no heap data")]
+pub(crate) enum Modal {
+    Dialog(Dialog),
+    Alert(AlertDialog),
+    Drawer(Drawer),
+}
+impl Modal {
+    fn is_open(self) -> bool {
+        match self {
+            Self::Dialog(d) => d.is_open(),
+            Self::Alert(d) => d.is_open(),
+            Self::Drawer(d) => d.is_open(),
+        }
+    }
+    fn trigger(self, node: Div) -> Div {
+        match self {
+            Self::Dialog(d) => d.trigger(node),
+            Self::Alert(d) => d.trigger(node),
+            Self::Drawer(d) => d.trigger(node),
+        }
+    }
+    fn close(self, node: Div) -> Div {
+        match self {
+            Self::Dialog(d) => d.close(node),
+            Self::Alert(d) => d.dialog().close(node),
+            Self::Drawer(d) => d.close(node),
+        }
+    }
+    fn title(self, node: Text) -> Text {
+        match self {
+            Self::Dialog(d) => {
+                d.register_title();
+                d.title(node)
+            }
+            Self::Alert(d) => {
+                d.register_title();
+                d.title(node)
+            }
+            Self::Drawer(d) => {
+                d.register_title();
+                d.title(node)
+            }
+        }
+    }
+    fn description(self, node: Text) -> Text {
+        match self {
+            Self::Dialog(d) => {
+                d.register_description();
+                d.description(node)
+            }
+            Self::Alert(d) => {
+                d.register_description();
+                d.description(node)
+            }
+            Self::Drawer(d) => {
+                d.register_description();
+                d.description(node)
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Panel {
+    surface: Div,
+    header: fn(Div) -> Div,
+    hidden_header: bool,
+    title: Text,
+    description: Option<Text>,
+    footer: Div,
+    body: Vec<Element>,
+    inner: Option<Div>,
+    look: ModalLook,
+}
+pub(crate) struct PanelStyle {
+    pub(crate) surface: Div,
+    pub(crate) header: fn(Div) -> Div,
+    pub(crate) title: fn(Text) -> Text,
+    pub(crate) footer: Div,
+    pub(crate) look: ModalLook,
+}
+
+pub struct ModalPanel<'s, Kind> {
+    panel: Panel,
+    brand: Brand<'s>,
+    kind: PhantomData<Kind>,
+}
+impl<K> Fluent for ModalPanel<'_, K> {}
+impl<K> Styled for ModalPanel<'_, K> {
+    fn style_and_bindings(&mut self) -> (&mut gui::Style, Option<&mut gui::value::Bindings>) {
+        self.panel.surface.style_and_bindings()
+    }
+}
+pub struct ModalFooter<K>(PhantomData<K>);
+impl<K> Parts<'_, ModalFooter<K>> {
+    pub fn close(self, close: impl Into<Div>) -> Self {
+        let button = close.into();
+        self.child(gui::component::once::component(move || {
+            match gui::use_context::<Modal>() {
+                Some(d) => d.close(button),
+                None => button,
+            }
+        }))
+    }
+}
+impl<K> ModalPanel<'_, K> {
+    pub fn child(mut self, child: impl IntoElement) -> Self {
+        self.panel.body.push(child.into_element());
+        self
+    }
+    pub fn description(mut self, label: impl Into<ModalTitle>) -> Self {
+        let t = use_theme();
+        self.panel.description = Some(
+            label
+                .into()
+                .0
+                .named("dialog-description")
+                .text_color(t.bind_ink(crate::theme::Tone::role(ColorRole::MutedForeground)))
+                .text_size(14.0)
+                .line_height(20.0),
+        );
+        self
+    }
+    pub fn footer(mut self, f: impl for<'s> FnOnce(Parts<'s, ModalFooter<K>>) -> Parts<'s, ModalFooter<K>>) -> Self {
+        self.panel
+            .body
+            .push(build(self.panel.footer.clone(), ModalFooter(PhantomData), f).into_element());
+        self
+    }
+    pub fn hidden_header(mut self) -> Self {
+        self.panel.hidden_header = true;
+        self
+    }
+    pub fn title_style(mut self, f: impl FnOnce(Text) -> Text) -> Self {
+        self.panel.title = f(self.panel.title);
+        self
+    }
+    pub fn named(mut self, name: &'static str) -> Self {
+        self.panel.surface = self.panel.surface.named(name);
+        self
+    }
+    pub fn inner(mut self, wrapper: Div) -> Self {
+        self.panel.inner = Some(wrapper);
+        self
+    }
+}
+
+impl ModalPanel<'_, DialogProps> {
+    pub fn close_button(mut self, shown: bool) -> Self {
+        self.panel.look.close_button = shown;
+        self
+    }
+}
+impl ModalPanel<'_, crate::sheet::SheetSide> {
+    pub fn close_button(mut self, shown: bool) -> Self {
+        self.panel.look.close_button = shown;
+        self
+    }
+}
+
+type MountModal<P> = fn(P, Bind<bool>, bool) -> (Modal, Value<bool>);
+
+pub struct ModalRoot<P> {
+    pub(crate) props: P,
+    open: Bind<bool>,
+    root: Div,
+    trigger: Option<Div>,
+    trigger_when: Option<Rc<dyn Fn() -> bool>>,
+    panel: Panel,
+    mount: MountModal<P>,
+}
+impl<P> Fluent for ModalRoot<P> {}
+impl<P> Styled for ModalRoot<P> {
+    fn style_and_bindings(&mut self) -> (&mut gui::Style, Option<&mut gui::value::Bindings>) {
+        self.root.style_and_bindings()
+    }
+}
+impl<P> ModalRoot<P> {
+    pub fn trigger(mut self, trigger: impl Into<Div>) -> Self {
+        self.trigger = Some(trigger.into());
+        self
+    }
+    pub fn trigger_when(mut self, shown: impl Fn() -> bool + 'static, trigger: impl Into<Div>) -> Self {
+        self.trigger_when = Some(Rc::new(shown));
+        self.trigger(trigger)
+    }
+    pub fn open(mut self, open: impl Into<Model<bool>>) -> Self {
+        self.open = self.open.with_model(open);
+        self
+    }
+    pub fn default_open(mut self, open: bool) -> Self {
+        self.open = self.open.with_default(open);
+        self
+    }
+    pub fn on_open_change(mut self, f: impl Into<gui::Callback<bool>>) -> Self {
+        self.open = self.open.on_change(f);
+        self
+    }
+}
+impl<P: Clone + 'static> IntoElement for ModalRoot<P> {
+    fn into_element(self) -> Element {
+        gui::component::once::component(move || {
+            let panel = self.panel;
+            let (d, overlay) = (self.mount)(self.props, self.open, panel.description.is_some());
+            gui::provide(d);
+            let trigger = self.trigger.map(|node| match self.trigger_when {
+                Some(shown) => gui::component::show(move || shown(), move || d.trigger(node.clone())).into_element(),
+                None => d.trigger(node).into_element(),
+            });
+            self.root.child(trigger).child(gui::component::show(
+                move || d.is_open(),
+                move || panel.present(d, overlay.clone()),
+            ))
+        })
+        .into_element()
+    }
+}
+
+impl Panel {
+    fn present(&self, d: Modal, overlay: Value<bool>) -> Element {
+        let header = (self.header)(gui::column(|column| {
+            column.hug(d.title(self.title.clone()));
+            if let Some(desc) = self.description.clone() {
+                column.hug(d.description(desc));
+            }
+        }))
+        .when(self.hidden_header, |h| visually_hidden(h, Hidden::Visually));
+        let body = std::iter::once(header.into_element()).chain(self.body.iter().cloned());
+        let surface = match &self.inner {
+            Some(wrapper) => self.surface.clone().child(wrapper.clone().children(body)),
+            None => self.surface.clone().children(body),
+        };
+        match d {
+            Modal::Dialog(dialog) => {
+                let surface = surface.when(self.look.close_button, |s| s.child(corner_close(dialog)));
+                modal_layer(overlay, self.look, dialog.content(surface))
+            }
+            Modal::Alert(alert) => modal_layer(overlay, self.look, alert.content(surface)),
+            Modal::Drawer(drawer) => crate::drawer::drawer_layer(drawer, overlay, surface, self.look),
+        }
+    }
+}
+
+pub(crate) fn modal_root<K, P>(
+    name: &'static str,
+    props: P,
+    mount: MountModal<P>,
+    style: PanelStyle,
+    title: impl Into<ModalTitle>,
+    make: impl for<'s> FnOnce(ModalPanel<'s, K>) -> ModalPanel<'s, K>,
+) -> ModalRoot<P> {
+    let panel = Panel {
+        surface: style.surface,
+        header: style.header,
+        hidden_header: false,
+        title: (style.title)(title.into().0),
+        footer: style.footer,
+        description: None,
+        inner: None,
+        body: Vec::new(),
+        look: style.look,
+    };
+    ModalRoot {
+        root: div().named(name),
+        props,
+        mount,
+        open: Bind::default(),
+        trigger: None,
+        trigger_when: None,
+        panel: make(ModalPanel {
+            panel,
+            kind: PhantomData,
+            brand: PhantomData,
+        })
+        .panel,
+    }
+}
+
+#[derive(Clone)]
+pub struct DialogProps {
+    pub(crate) modal: Value<bool>,
+    pub(crate) veto: Option<Veto>,
+}
 impl Default for DialogProps {
     fn default() -> Self {
         Self {
-            open: Bind::default(),
-            modal: true,
+            modal: Value::Fixed(true),
             veto: None,
         }
     }
 }
 
-/// The dialog of a [`dialog`] root.
-pub(crate) type DialogState = Dialog<PartProps<DialogProps>>;
-
-/// The modal a trigger, close, title or description part sits in: the
-/// state of a dialog (or sheet), an alert dialog, or a drawer root.
-#[derive(Clone, Copy)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a Copy handle a part reads in its setup; boxing the drawer's would lose Copy for no gain"
-)]
-pub(crate) enum Modal {
-    Dialog(DialogState),
-    Alert(AlertDialog<PartProps<crate::alert_dialog::AlertDialogProps>>),
-    Drawer(Drawer<PartProps<crate::drawer::DrawerProps>>),
-}
-
-impl Modal {
-    /// The nearest modal root's, from a part's setup; outside one it is a
-    /// reported error naming `part`.
-    #[track_caller]
-    pub(crate) fn find(part: &'static str) -> Option<Self> {
-        use_root::<Self>(part, "dialog")
-    }
-
-    fn trigger(self, d: Div) -> Div {
-        match self {
-            Self::Dialog(m) => m.trigger(d),
-            Self::Alert(m) => m.trigger(d),
-            Self::Drawer(m) => m.trigger(d),
-        }
-    }
-
-    fn close(self, d: Div) -> Div {
-        match self {
-            Self::Dialog(m) => m.close(d),
-            Self::Alert(m) => m.dialog().close(d),
-            Self::Drawer(m) => m.close(d),
-        }
-    }
-
-    fn title(self, t: Text) -> Text {
-        match self {
-            Self::Dialog(m) => m.title(t),
-            Self::Alert(m) => m.title(t),
-            Self::Drawer(m) => m.title(t),
-        }
-    }
-
-    fn description(self, t: Text) -> Text {
-        match self {
-            Self::Dialog(m) => m.description(t),
-            Self::Alert(m) => m.description(t),
-            Self::Drawer(m) => m.description(t),
-        }
-    }
-
-    /// From a title's or description's setup: the content has one while
-    /// it is mounted (what the primitive's missing-title check reads).
-    fn register(self, names: Names) {
-        match (self, names) {
-            (Self::Dialog(m), Names::Title) => m.register_title(),
-            (Self::Dialog(m), Names::Description) => m.register_description(),
-            (Self::Alert(m), Names::Title) => m.register_title(),
-            (Self::Alert(m), Names::Description) => m.register_description(),
-            (Self::Drawer(m), Names::Title) => m.register_title(),
-            (Self::Drawer(m), Names::Description) => m.register_description(),
-        }
+pub(crate) fn read_policy<T: Copy>(policy: &Value<T>) -> T {
+    match policy {
+        Value::Fixed(value) => *value,
+        Value::Bound(read) => read(),
     }
 }
 
-/// A modal's root: give it a [`dialog_trigger`] and a [`dialog_content`].
-/// Closed, and kept by itself, until told otherwise. Reka's root has no box
-/// of its own; this one is a plain `div` its caller lays out (the content
-/// floats on its own layer).
-#[must_use]
-pub fn dialog() -> Part<DialogProps> {
-    modal_root(div().named("dialog"))
+pub(crate) fn mount_dialog(props: DialogProps, open: Bind<bool>, described: bool) -> (Modal, Value<bool>) {
+    let overlay = props.modal.clone();
+    let dialog = Dialog::new(gui::component::once::use_model(open), move || DialogOptions {
+        modal: read_policy(&props.modal),
+        veto: props.veto.clone(),
+        described,
+        ..Default::default()
+    });
+    (Modal::Dialog(dialog), overlay)
 }
 
-/// A dialog root on `root` (dialog, sheet).
-pub(crate) fn modal_root(root: Div) -> Part<DialogProps> {
-    Part::new(DialogProps::default(), root, |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let d = Dialog::new(
-                use_model(props, |p: &PartProps<DialogProps>| &p.props.open),
-                move || {
-                    props.with(|p| DialogOptions {
-                        modal: p.props.modal,
-                        veto: p.props.veto.clone(),
-                        ..DialogOptions::default()
-                    })
-                },
-            );
-            provide(d);
-            provide(Modal::Dialog(d));
-            move || props.with(|p| p.slot.0.clone()).into_element()
-        })
-    })
+pub fn dialog(
+    title: impl Into<ModalTitle>,
+    make: impl for<'s> FnOnce(ModalPanel<'s, DialogProps>) -> ModalPanel<'s, DialogProps>,
+) -> ModalRoot<DialogProps> {
+    modal_root(
+        "dialog",
+        DialogProps::default(),
+        mount_dialog,
+        PanelStyle {
+            surface: centred_surface().named("dialog-content"),
+            header: dialog_header,
+            footer: dialog_footer(),
+            title: |t| {
+                t.named("dialog-title")
+                    .text_size(18.0)
+                    .line_height(LineHeight::Relative(1.0))
+                    .font_weight(600)
+            },
+            look: ModalLook {
+                centred: true,
+                overlay_ms: None,
+                close_button: true,
+            },
+        },
+        title,
+        make,
+    )
 }
-
-impl Part<DialogProps> {
-    /// Open or not, kept by the caller (`v-model:open`).
-    #[must_use]
-    pub fn open(self, open: impl Into<Model<bool>>) -> Self {
-        self.with_props(|p| p.open = p.open.clone().with_model(open))
+impl ModalRoot<DialogProps> {
+    pub fn modal<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
+        self.props.modal = value.into_value();
+        self
     }
-
-    /// Open from the start, when no model is given (`default-open`).
-    #[must_use]
-    pub fn default_open(self, open: bool) -> Self {
-        self.with_props(|p| p.open = p.open.clone().with_default(open))
+    pub fn on_dismiss(mut self, f: impl Into<Veto>) -> Self {
+        self.props.veto = Some(f.into());
+        self
     }
-
-    /// Call `f` each time it opens or closes (`@update:open`).
-    #[must_use]
-    pub fn on_open_change(self, f: impl Into<gui::Callback<bool>>) -> Self {
-        self.with_props(|p| p.open = p.open.clone().on_change(f))
-    }
-
-    /// Modal or not (`:modal`, on by default): not modal, focus is not
-    /// trapped and the page stays live, and focus going outside closes it.
-    #[must_use]
-    pub fn modal(self, modal: bool) -> Self {
-        self.with_props(|p| p.modal = modal)
-    }
-
-    /// Answer each close a user asks for (Escape, a press or focus
-    /// outside): reka's `escapeKeyDown`, `pointerDownOutside`,
-    /// `focusOutside` and `interactOutside` with `preventDefault`.
-    #[must_use]
-    pub fn on_dismiss(self, f: impl Into<gui::Callback<gui::DismissReason, gui::Dismiss>>) -> Self {
-        let f = f.into();
-        self.with_props(|p| p.veto = Some(f))
-    }
-}
-
-/// Make `trigger` open the dialog when pressed (`DialogTrigger as-child`).
-/// Give `trigger` its children first: a [`Button`](crate::Button) decides
-/// its padding from them as it becomes the box.
-#[must_use]
-pub fn dialog_trigger(trigger: impl Into<Div>) -> Part<()> {
-    Part::new((), trigger.into(), |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let modal = Modal::find("dialog_trigger");
-            move || {
-                let root = props.with(|p| p.slot.0.clone());
-                match modal {
-                    Some(m) => m.trigger(root),
-                    None => root,
-                }
-                .into_element()
-            }
-        })
-    })
-}
-
-/// Make `close` close the dialog when pressed (`DialogClose as-child`).
-/// Give `close` its children first: a [`Button`](crate::Button) decides
-/// its padding from them as it becomes the box.
-#[must_use]
-pub fn dialog_close(close: impl Into<Div>) -> Part<()> {
-    Part::new((), close.into(), |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let modal = Modal::find("dialog_close");
-            move || {
-                let root = props.with(|p| p.slot.0.clone());
-                match modal {
-                    Some(m) => m.close(root),
-                    None => root,
-                }
-                .into_element()
-            }
-        })
-    })
 }
 
 /// The page dimmer behind a modal: `fixed inset-0 z-50 bg-black/80`, fading
 /// in and out with it.
 #[must_use]
-pub fn dialog_overlay() -> Div {
+pub(crate) fn dialog_overlay() -> Div {
+    let t = use_theme();
+    let design = crate::use_design();
     crate::motion::fade(
         div()
             .named("dialog-overlay")
             .position(Position::Absolute)
             .inset(0.0)
-            .background(Color::BLACK.opacity(0.8)),
+            .background(move || t.ink(design.colors().backdrop.tint))
+            .backdrop(move || {
+                let blur = design.colors().backdrop.blur;
+                (blur > 0.0).then(|| gui::Backdrop::blur(blur))
+            }),
     )
 }
 
@@ -261,59 +415,24 @@ pub(crate) struct ModalLook {
     pub(crate) close_button: bool,
 }
 
-/// What a modal's content part is given.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ModalContentProps {
-    pub(crate) look: ModalLook,
-}
-
-/// A dialog's content on `root`: nothing while the dialog is closed; open,
-/// on its own window-sized layer over the overlay (see [`modal_layer`]).
-pub(crate) fn modal_content(root: Div, look: ModalLook) -> Part<ModalContentProps> {
-    Part::new(ModalContentProps { look }, root, |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let dialog = use_root::<DialogState>("dialog_content", "dialog");
-            move || {
-                let Some(d) = dialog else {
-                    return Element::Empty;
-                };
-                let presence = d.presence();
-                if presence == Presence::Gone {
-                    return Element::Empty;
-                }
-                props.with(|p| {
-                    let content = p
-                        .slot
-                        .0
-                        .clone()
-                        .when(p.props.look.close_button, |c| c.child(corner_close(d)));
-                    modal_layer(presence, d.has_overlay(), p.props.look, d.content(content))
-                })
-            }
-        })
-    })
-}
-
 /// A modal on its own window-sized layer: the overlay when it has one, then
 /// `content` (already its primitive's part), centred or placed by itself,
-/// as `presence` makes it.
-pub(crate) fn modal_layer(presence: Presence, overlay: bool, look: ModalLook, content: impl IntoElement) -> Element {
-    modal_layer_with(presence, overlay, look, content, |f| f, |o| o)
+/// for the lifetime of the root’s open presence row.
+pub(crate) fn modal_layer(overlay: Value<bool>, look: ModalLook, content: impl IntoElement) -> Element {
+    modal_layer_with(overlay, look, content, |f| f, |o| o)
 }
 
 /// [`modal_layer`], its window-sized `frame` and its `overlay` given to the
 /// caller first (a drawer measures the frame and fades the overlay with
 /// its swipe).
 pub(crate) fn modal_layer_with(
-    presence: Presence,
-    overlay: bool,
+    overlay: Value<bool>,
     look: ModalLook,
     content: impl IntoElement,
     frame_part: impl FnOnce(Div) -> Div,
     overlay_part: impl FnOnce(Div) -> Div,
 ) -> Element {
-    let t = theme();
+    let t = use_theme();
     let frame = if look.centred {
         div()
             .display(Display::Flex)
@@ -322,23 +441,24 @@ pub(crate) fn modal_layer_with(
     } else {
         div()
     };
+    let scrim = || overlay_part(dialog_overlay().when_some(look.overlay_ms, Div::duration_ms));
+    let backdrop = match overlay {
+        Value::Fixed(false) => None,
+        Value::Fixed(true) => Some(scrim()),
+        Value::Bound(read) => Some(scrim().display(move || if read() { Display::Block } else { Display::None })),
+    };
     let root = frame_part(frame.named("dialog-portal"))
         .size(pct(100.0))
-        .text_color(t.foreground)
-        .when(overlay, |f| {
-            f.child(overlay_part(
-                dialog_overlay().when_some(look.overlay_ms, Div::duration_ms),
-            ))
-        })
+        .text_color(t.bind_ink(crate::theme::Tone::role(ColorRole::Foreground)))
+        .child(backdrop)
         .child(content);
-    deferred(Positioning::Fill, presence.render(root)).into_element()
+    deferred(Positioning::Fill, root).into_element()
 }
 
 /// The close button in a modal's top-right corner: an X at 70% opacity.
-fn corner_close(dialog: DialogState) -> Div {
-    let t = theme();
+fn corner_close(dialog: Dialog) -> Div {
+    let t = use_theme();
     let i = Interaction::new();
-    let ring = Ring::new(2.0, t.ring);
     dialog.close(
         div()
             .named("dialog-close")
@@ -351,43 +471,22 @@ fn corner_close(dialog: DialogState) -> Div {
             .transition(Properties::OPACITY)
             .cursor(Cursor::Pointer)
             .focusable()
-            .ring(move || i.focused().then_some(ring))
+            .ring(move || i.focused().then(|| Ring::new(2.0, t.color(ColorRole::Ring))))
             .aria_label("Close")
             .child(icon(Icon::X)),
     )
 }
 
-/// The dialog itself, centred on a dimmed page with a close button in its
-/// corner (`DialogContent`); style and fill it as a `Div`.
-#[must_use]
-pub fn dialog_content() -> Part<ModalContentProps> {
-    modal_content(
-        centred_surface().named("dialog-content"),
-        ModalLook {
-            centred: true,
-            overlay_ms: None,
-            close_button: true,
-        },
-    )
-}
-
-impl Part<ModalContentProps> {
-    /// Without the X in its corner (`:show-close-button="false"`).
-    #[must_use]
-    pub fn close_button(self, shown: bool) -> Self {
-        self.with_props(|p| p.look.close_button = shown)
-    }
-}
-
 /// The box of a centred modal (dialog, alert dialog), fading and zooming in
 /// and out over 200ms (`fade-in-0 zoom-in-95 duration-200` and their `-out`).
 pub(crate) fn centred_surface() -> Div {
-    let t = theme();
+    let design = crate::use_design();
+    let t = use_theme();
     div()
         .animation(Animation::enter().fade(0.0).zoom(0.95))
         .exit_animation(Animation::exit().fade(0.0).zoom(0.95))
         .duration_ms(200.0)
-        .background(t.background)
+        .background(t.bind_ink(crate::theme::Tone::role(ColorRole::Background)))
         .display(Display::Grid)
         // `w-full max-w-[calc(100%-2rem)] sm:max-w-lg`: the window less
         // 1rem a side, at most 32rem (where the window is narrower than
@@ -397,140 +496,27 @@ pub(crate) fn centred_surface() -> Div {
             px: -32.0,
         })
         .gap(16.0)
-        .radius(10.0)
+        .radius(move || t.corner(design.corners().modal))
         .border(1.0)
-        .border_color(t.border)
+        .border_color(t.bind_ink(crate::theme::Tone::role(ColorRole::Border)))
         .padding(24.0)
-        .shadow(crate::popover::LIFTED_SHADOW)
+        .shadow(move || t.shadow(design.elevation().modal.shadow))
         .max_width(512.0)
 }
 
 #[must_use]
-pub fn dialog_header() -> Div {
-    div()
-        .named("dialog-header")
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
-        .gap(8.0)
-        .text_align(TextAlign::Left)
+pub(crate) fn dialog_header(column: Div) -> Div {
+    column.named("dialog-header").gap(8.0).text_align(TextAlign::Left)
 }
 
 #[must_use]
-pub fn dialog_footer() -> Div {
+pub(crate) fn dialog_footer() -> Div {
     div()
         .named("dialog-footer")
         .display(Display::Flex)
         .flex_direction(FlexDirection::Row)
         .gap(8.0)
         .justify_content(Justify::End)
-}
-
-/// Which of a modal's texts a [`ModalText`] is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Names {
-    Title,
-    Description,
-}
-
-/// A modal's title or description being built: a [`Text`] its caller
-/// styles, which becomes its part as it goes into a tree, naming or
-/// describing the modal it sits in (`DialogTitle`, `DialogDescription`).
-#[must_use]
-pub struct ModalText {
-    text: Text,
-    names: Names,
-}
-
-impl ModalText {
-    fn new(text: Text, names: Names) -> Self {
-        Self { text, names }
-    }
-
-    /// The name the text shows in the debug tools and the verdict.
-    pub fn named(mut self, name: &'static str) -> Self {
-        self.text = self.text.named(name);
-        self
-    }
-}
-
-impl Fluent for ModalText {}
-
-impl Styled for ModalText {
-    fn style_and_bindings(&mut self) -> (&mut gui::Style, Option<&mut gui::value::Bindings>) {
-        self.text.style_and_bindings()
-    }
-
-    fn node_interaction(&self) -> Option<gui::Interaction> {
-        self.text.node_interaction()
-    }
-}
-
-/// What a [`ModalText`]'s instance is given.
-#[derive(Clone, PartialEq)]
-struct ModalTextProps {
-    names: Names,
-    text: Slot<Text>,
-}
-
-impl IntoElement for ModalText {
-    fn into_element(self) -> Element {
-        let props = ModalTextProps {
-            names: self.names,
-            text: Slot(self.text),
-        };
-        component(props, |cx| {
-            let props = cx.props();
-            let part = match props.with_untracked(|p| p.names) {
-                Names::Title => "dialog_title",
-                Names::Description => "dialog_description",
-            };
-            let modal = Modal::find(part);
-            if let Some(m) = modal {
-                m.register(props.with_untracked(|p| p.names));
-            }
-            move || {
-                let (names, t) = props.with(|p| (p.names, p.text.0.clone()));
-                match (modal, names) {
-                    (Some(m), Names::Title) => m.title(t),
-                    (Some(m), Names::Description) => m.description(t),
-                    (None, _) => t,
-                }
-                .into_element()
-            }
-        })
-        .into_element()
-    }
-}
-
-/// The modal's title, which names it to a screen reader (`DialogTitle`).
-pub fn dialog_title(title: impl Into<String>) -> ModalText {
-    ModalText::new(
-        text(title)
-            .named("dialog-title")
-            .text_size(18.0)
-            .line_height(LineHeight::Relative(1.0))
-            .font_weight(600),
-        Names::Title,
-    )
-}
-
-/// The modal's description, which describes it to a screen reader
-/// (`DialogDescription`).
-pub fn dialog_description(description: impl Into<String>) -> ModalText {
-    let t = theme();
-    ModalText::new(
-        text(description)
-            .named("dialog-description")
-            .text_color(t.muted_foreground)
-            .text_size(14.0)
-            .line_height(20.0),
-        Names::Description,
-    )
-}
-
-/// A title for a modal of another kind, from its `text`.
-pub(crate) fn modal_title(text: Text) -> ModalText {
-    ModalText::new(text, Names::Title)
 }
 
 #[cfg(test)]
@@ -541,31 +527,29 @@ mod tests {
     /// A page with a focusable box, `before`, and a dialog opened by `open`,
     /// with a trigger when `trigger` holds; its content focuses `inner`.
     fn page(open: Signal<bool>, before: FocusHandle, inner: FocusHandle, trigger: Signal<bool>) -> Scenario {
-        let mut s =
-            Scenario::measuring(
-                move || {
-                    div()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .child(div().named("before").width(40.0).height(20.0).track_focus(before))
-                        .child(
-                            dialog()
-                                .open(open)
-                                .child(trigger.get().then(|| {
-                                    dialog_trigger(div().named("trigger").width(80.0).height(20.0).child("Open"))
-                                }))
-                                .child(
-                                    dialog_content()
-                                        .child(div().named("inner").width(40.0).height(20.0).track_focus(inner)),
-                                ),
-                        )
-                        .into_element()
-                },
-                400,
-                300,
-                1.0,
-            )
-            .expect("a scenario");
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .child(div().named("before").width(40.0).height(20.0).track_focus(before))
+                    .child(
+                        dialog("Editor", |p| {
+                            p.child(div().named("inner").width(40.0).height(20.0).track_focus(inner))
+                        })
+                        .open(open)
+                        .trigger_when(
+                            move || trigger.get(),
+                            div().named("trigger").width(80.0).height(20.0).child("Open"),
+                        ),
+                    )
+                    .into_element()
+            },
+            400,
+            300,
+            1.0,
+        )
+        .expect("a scenario");
         s.settle().expect("settled");
         s
     }

@@ -1,6 +1,6 @@
 use gui::prelude::*;
-use gui::{Modifiers, NamedKey, ScenarioError, TextField, Track, div, text};
-use shadcn::{ButtonSize, ButtonVariant, button, input, label, popover, popover_content, popover_trigger, theme};
+use gui::{Modifiers, NamedKey, ScenarioError, TextField, text};
+use shadcn::{ButtonSize, ButtonVariant, button, input, label, popover};
 
 use crate::{MOTION_MS, Render, Shot, demo, motion_frames, page};
 
@@ -12,50 +12,52 @@ pub fn render() -> Render {
         ("Max. height", TextField::new("none")),
     ];
     Box::new(move || {
-        let t = theme();
+        let t = shadcn::use_theme();
+        let trigger = button(ButtonVariant::Outline, ButtonSize::Default).child("Open popover");
         page(
             "Popover",
             demo(
                 "PopoverDemo.vue",
-                popover()
-                    .child(popover_trigger(
-                        button(ButtonVariant::Outline, ButtonSize::Default).child("Open popover"),
-                    ))
-                    .child(
-                        popover_content().width(320.0).child(
-                            div()
-                                .display(Display::Grid)
-                                .gap(16.0)
-                                .child(
-                                    div()
-                                        .display(Display::Flex)
-                                        .flex_direction(FlexDirection::Column)
-                                        .gap(8.0)
-                                        .child(
-                                            text("Dimensions")
-                                                .font_weight(500)
-                                                .line_height(LineHeight::Relative(1.0)),
-                                        )
-                                        .child(
-                                            text("Set the dimensions for the layer.")
-                                                .text_size(14.0)
-                                                .line_height(20.0)
-                                                .text_color(t.muted_foreground),
-                                        ),
-                                )
-                                .child(div().display(Display::Grid).gap(8.0).children(fields.iter().map(
-                                    |(name, f)| {
-                                        div()
-                                            .display(Display::Grid)
-                                            .grid_columns(vec![Track::Fr(1.0); 3])
-                                            .align_items(Align::Center)
+                popover(trigger, |panel| {
+                    panel.width(320.0).child(
+                        gui::column(|body| {
+                            body.hug(
+                                gui::column(|header| {
+                                    header.hug(
+                                        text("Dimensions")
+                                            .font_weight(500)
+                                            .line_height(LineHeight::Relative(1.0)),
+                                    );
+                                    header.hug(
+                                        text("Set the dimensions for the layer.")
+                                            .text_size(14.0)
+                                            .line_height(20.0)
+                                            .text_color(t.bind_ink(shadcn::theme::Tone::role(
+                                                shadcn::theme::ColorRole::MutedForeground,
+                                            ))),
+                                    );
+                                })
+                                .gap(8.0),
+                            );
+                            body.hug(
+                                gui::column(|form| {
+                                    for (name, field) in fields {
+                                        form.hug(
+                                            gui::row(|row| {
+                                                row.fill(1.0, label(name));
+                                                row.fill(2.0, input().field(field).height(32.0));
+                                            })
                                             .gap(16.0)
-                                            .child(label(*name))
-                                            .child(input().field(*f).grid_column_span(2).height(32.0))
-                                    },
-                                ))),
-                        ),
-                    ),
+                                            .align_items(Align::Center),
+                                        );
+                                    }
+                                })
+                                .gap(8.0),
+                            );
+                        })
+                        .gap(16.0),
+                    )
+                }),
             ),
         )
     })

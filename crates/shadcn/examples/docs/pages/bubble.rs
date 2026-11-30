@@ -4,8 +4,7 @@ use shadcn::focus::StateLook;
 use shadcn::{
     BubbleAlign, BubbleProps, BubbleReactionsSide, BubbleVariant, ButtonSize, ButtonVariant, bubble, bubble_content,
     bubble_content_button, bubble_group, bubble_reactions, bubble_reactions_button, button, collapsible,
-    collapsible_trigger_as, popover, popover_content, popover_trigger, theme, toast, toaster, tooltip, tooltip_content,
-    tooltip_trigger,
+    collapsible_trigger_as, popover, theme, toast, toaster, tooltip,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -160,8 +159,8 @@ fn failed(details: Signal<bool>) -> Div {
         .child(
             said(V::Destructive, Start, "Failed to run the command.").child(
                 bubble_reactions_button(BubbleReactionsSide::Bottom, End).child(
-                    popover().open(details).child(popover_trigger(info)).child(
-                        popover_content().child(
+                    popover(info, |panel| {
+                        panel.child(
                             div()
                                 .display(Display::Flex)
                                 .flex_direction(FlexDirection::Column)
@@ -173,8 +172,9 @@ fn failed(details: Signal<bool>) -> Div {
                                     text("ENOENT: no such file or directory, open pnpm-lock.yaml")
                                         .text_color(t.muted_foreground),
                                 ),
-                        ),
-                    ),
+                        )
+                    })
+                    .open(details),
                 ),
             ),
         )
@@ -185,15 +185,12 @@ fn read_receipt() -> Div {
         .child(said(V::Secondary, Start, "Did you remove the stale route?"))
         .child(
             said(V::Default, End, "Yes, removed it from the registry.").child(
-                bubble_reactions_button(BubbleReactionsSide::Bottom, End).child(
-                    tooltip()
-                        .child(tooltip_trigger(
-                            button(ButtonVariant::Ghost, ButtonSize::IconSm)
-                                .radius(9999.0)
-                                .child(icon(Icon::Check)),
-                        ))
-                        .child(tooltip_content().child(text("Read on Jan 5, 2026 at 4:32 PM"))),
-                ),
+                bubble_reactions_button(BubbleReactionsSide::Bottom, End).child(tooltip(
+                    button(ButtonVariant::Ghost, ButtonSize::IconSm)
+                        .radius(9999.0)
+                        .child(icon(Icon::Check)),
+                    text("Read on Jan 5, 2026 at 4:32 PM"),
+                )),
             ),
         )
 }

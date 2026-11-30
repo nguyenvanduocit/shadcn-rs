@@ -2,8 +2,7 @@ use gui::prelude::*;
 use gui::{Icon, KeyEvent, Modifiers, NamedKey, ScenarioError, Signal, div, icon};
 use shadcn::{
     ButtonSize, ButtonVariant, CommandItem, CommandSection, Part, TagsInputProps, button, command, command_list,
-    popover, popover_content, popover_trigger, tags_input, tags_input_input, tags_input_item, tags_input_item_delete,
-    tags_input_item_text, theme,
+    popover, tags_input, tags_input_input, tags_input_item, tags_input_item_delete, tags_input_item_text, theme,
 };
 
 use crate::{Render, Shot, demo, page, section};
@@ -85,28 +84,29 @@ pub fn render() -> Render {
                 }
                 opens
             });
-        let with_listbox = popover().open(open).width(300.0).child(
-            command()
-                .search(search)
-                .child(
-                    tags_input()
-                        .model(frameworks)
-                        .text(search)
-                        // `@keydown.enter.prevent`: Enter picks from the listbox, never adds the typed text.
-                        .add_on_enter(false)
-                        .width(pct(100.0))
-                        .children(frameworks.get().iter().map(|tag| tag_item(tag)))
-                        .child(filter)
-                        .child(popover_trigger(
-                            // `order-last self-start ml-auto`.
-                            button(ButtonVariant::Ghost, ButtonSize::IconSm)
-                                .align_self(Align::Start)
-                                .margin_left(Length::Auto)
-                                .child(icon(Icon::ChevronDown).size(14.0)),
-                        )),
-                )
-                .child(popover_content().open_auto_focus(false).padding(4.0).child(list)),
-        );
+        let filter = filter.into_element();
+        let trigger = button(ButtonVariant::Ghost, ButtonSize::IconSm)
+            .align_self(Align::Start)
+            .margin_left(Length::Auto)
+            .child(icon(Icon::ChevronDown).size(14.0));
+        let picker = popover(trigger, |panel| panel.open_auto_focus(false).padding(4.0).child(list))
+            .open(open)
+            .width(300.0)
+            .wrap_trigger(move |trigger| {
+                tags_input()
+                    .model(frameworks)
+                    .text(search)
+                    .add_on_enter(false)
+                    .width(pct(100.0))
+                    .child(gui::component::each(
+                        move || frameworks.get(),
+                        |tag| tag.clone(),
+                        |row| tag_item(&row.key()),
+                    ))
+                    .child(filter.clone())
+                    .child(trigger)
+            });
+        let with_listbox = command().search(search).child(picker);
         page(
             "Tags Input",
             div()

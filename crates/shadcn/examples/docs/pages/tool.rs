@@ -5,10 +5,9 @@ use gui::prelude::*;
 use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon, text};
 use shadcn::{
     ButtonSize, ButtonVariant, CodeBlockContentProps, CodeBlockProps, ItemMediaVariant, ItemSize, ItemVariant,
-    SheetSide, TraceStatus, button, code_block, code_block_content, code_block_lines, dialog_trigger, item,
-    item_actions, item_content, item_description, item_media, item_title, sheet, sheet_content, sheet_description,
-    sheet_header, sheet_title, spinner, trace, trace_action, trace_collapsible, trace_collapsible_content,
-    trace_collapsible_trigger, trace_end_icon, trace_icon, trace_line, trace_title,
+    SheetSide, TraceStatus, button, code_block, code_block_content, code_block_lines, sheet, spinner, trace,
+    trace_action, trace_collapsible, trace_collapsible_content, trace_collapsible_trigger, trace_end_icon, trace_icon,
+    trace_line, trace_title,
 };
 
 use super::thread::{Follow, Script, Step, after, assistant_turn, output, said, stream, thread, user_turn, wait};
@@ -238,26 +237,27 @@ impl Cleanup {
 
     fn request(&self, command: &str) -> Div {
         let (deny, approve) = (self.clone(), self.clone());
-        item(ItemVariant::Outline, ItemSize::Sm)
-            .child(item_media(ItemMediaVariant::Icon).child(icon(Icon::Terminal)))
-            .child(
-                item_content()
-                    .child(item_title(format!("Run {command}?")))
-                    .child(item_description("The command runs in this project.")),
-            )
-            .child(
-                item_actions()
-                    .child(
-                        button(ButtonVariant::Outline, ButtonSize::Sm)
-                            .child("Deny")
-                            .on_click(move |_| deny.respond(false)),
-                    )
-                    .child(
-                        button(ButtonVariant::Default, ButtonSize::Sm)
-                            .child("Approve")
-                            .on_click(move |_| approve.respond(true)),
-                    ),
-            )
+        shadcn::item(ItemVariant::Outline, ItemSize::Sm, |item| {
+            item.media(ItemMediaVariant::Icon, |media| media.child(icon(Icon::Terminal)))
+                .content(|content| {
+                    content
+                        .title(format!("Run {command}?"))
+                        .description("The command runs in this project.")
+                })
+                .actions(|actions| {
+                    actions
+                        .child(
+                            button(ButtonVariant::Outline, ButtonSize::Sm)
+                                .child("Deny")
+                                .on_click(move |_| deny.respond(false)),
+                        )
+                        .child(
+                            button(ButtonVariant::Default, ButtonSize::Sm)
+                                .child("Approve")
+                                .on_click(move |_| approve.respond(true)),
+                        )
+                })
+        })
     }
 
     fn view(&self) -> Div {
@@ -377,26 +377,22 @@ impl FileRead {
         };
         let p = CodeBlockProps::default();
         trace().child(
-            sheet()
-                .child(dialog_trigger(trace_action(
-                    false,
-                    line(None, Icon::FileText, &format!("Read {PATH}")).child(trace_end_icon(icon(Icon::ChevronRight))),
-                )))
-                .child(
-                    sheet_content(SheetSide::Right)
-                        .child(
-                            sheet_header()
-                                .child(sheet_title(PATH).font_family(FontFamily::GEIST_MONO))
-                                .child(sheet_description(format!("{lines} lines"))),
-                        )
-                        .child(
-                            code_block(p)
-                                .margin_x(24.0)
-                                .margin_bottom(24.0)
-                                .width(Length::Auto)
-                                .child(code_block_content(p, content, code_block_lines(PACKAGE_JSON))),
-                        ),
-                ),
+            sheet(SheetSide::Right, PATH, |panel| {
+                panel
+                    .title_style(|t| t.font_family(FontFamily::GEIST_MONO))
+                    .description(format!("{lines} lines"))
+                    .child(
+                        code_block(p)
+                            .margin_x(24.0)
+                            .margin_bottom(24.0)
+                            .width(Length::Auto)
+                            .child(code_block_content(p, content, code_block_lines(PACKAGE_JSON))),
+                    )
+            })
+            .trigger(trace_action(
+                false,
+                line(None, Icon::FileText, &format!("Read {PATH}")).child(trace_end_icon(icon(Icon::ChevronRight))),
+            )),
         )
     }
 

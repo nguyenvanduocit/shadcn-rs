@@ -1,8 +1,7 @@
 use gui::prelude::*;
 use gui::{Element, Modifiers, NamedKey, ScenarioError, TextField, div};
 use shadcn::{
-    ButtonSize, ButtonVariant, Checks, FieldOrientation, FormEntry, FormField, OnChange, button, dialog, dialog_close,
-    dialog_content, dialog_description, dialog_footer, dialog_header, dialog_title, dialog_trigger, field,
+    ButtonSize, ButtonVariant, Checks, FieldOrientation, FormEntry, FormField, OnChange, button, dialog, field,
     field_description, field_error, field_group, field_label, form_submit, input, label, toaster,
 };
 
@@ -47,112 +46,80 @@ pub fn render() -> Render {
         };
         page(
             "Dialog",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo(
+            gui::column(|column| {
+                column.hug(demo(
                     "DialogDemo.vue",
-                    dialog()
-                        .display(Display::Flex)
-                        .child(dialog_trigger(
-                            button(ButtonVariant::Outline, ButtonSize::Default).child("Open Dialog"),
-                        ))
-                        .child(
-                            dialog_content()
-                                .max_width(425.0)
-                                .child(
-                                    dialog_header()
-                                        .child(dialog_title("Edit profile"))
-                                        .child(dialog_description(
-                                            "Make changes to your profile here. Click save when you're done.",
-                                        )),
-                                )
-                                .child(
+                    dialog("Edit profile", |p| {
+                        p.description("Make changes to your profile here. Click save when you're done.")
+                            .max_width(425.0)
+                            .child(
+                                div()
+                                    .display(Display::Grid)
+                                    .gap(16.0)
+                                    .child(labelled("Name", &name))
+                                    .child(labelled("Username", &username_field)),
+                            )
+                            .footer(|f| {
+                                f.close(button(ButtonVariant::Outline, ButtonSize::Default).child("Cancel"))
+                                    .child(button(ButtonVariant::Default, ButtonSize::Default).child("Save changes"))
+                            })
+                    })
+                    .display(Display::Flex)
+                    .trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Open Dialog")),
+                ));
+                column.hug(demo(
+                    "DialogCloseButton.vue",
+                    dialog("Share link", |p| {
+                        p.description("Anyone who has this link will be able to view this.")
+                            .max_width(448.0)
+                            .child(
+                                div().display(Display::Flex).align_items(Align::Center).gap(8.0).child(
                                     div()
                                         .display(Display::Grid)
-                                        .gap(16.0)
-                                        .child(labelled("Name", &name))
-                                        .child(labelled("Username", &username_field)),
-                                )
-                                .child(
-                                    dialog_footer()
-                                        .child(dialog_close(
-                                            button(ButtonVariant::Outline, ButtonSize::Default).child("Cancel"),
-                                        ))
-                                        .child(
-                                            button(ButtonVariant::Default, ButtonSize::Default).child("Save changes"),
-                                        ),
+                                        .flex(Flex::grow(1.0))
+                                        .gap(8.0)
+                                        .child(input().field(link).read_only(true)),
                                 ),
-                        ),
-                ))
-                .child(demo(
-                    "DialogCloseButton.vue",
-                    dialog()
-                        .display(Display::Flex)
-                        .child(dialog_trigger(
-                            button(ButtonVariant::Outline, ButtonSize::Default).child("Share"),
-                        ))
-                        .child(
-                            dialog_content()
-                                .max_width(448.0)
-                                .child(
-                                    dialog_header()
-                                        .child(dialog_title("Share link"))
-                                        .child(dialog_description(
-                                            "Anyone who has this link will be able to view this.",
-                                        )),
-                                )
-                                .child(
-                                    div().display(Display::Flex).align_items(Align::Center).gap(8.0).child(
-                                        div()
-                                            .display(Display::Grid)
-                                            .flex(Flex::grow(1.0))
-                                            .gap(8.0)
-                                            .child(input().field(link).read_only(true)),
-                                    ),
-                                )
-                                .child(dialog_footer().justify_content(Justify::Start).child(dialog_close(
-                                    button(ButtonVariant::Secondary, ButtonSize::Default).child("Close"),
-                                ))),
-                        ),
-                ))
-                .child(demo("DialogForm.vue", dialog_form(&username)))
-                .child(demo(
+                            )
+                            .footer(|f| {
+                                f.justify_content(Justify::Start)
+                                    .close(button(ButtonVariant::Secondary, ButtonSize::Default).child("Close"))
+                            })
+                    })
+                    .display(Display::Flex)
+                    .trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Share")),
+                ));
+                column.hug(demo("DialogForm.vue", dialog_form(&username)));
+                column.hug(demo(
                     "DialogResponsive.vue",
                     // `useMediaQuery('(min-width: 640px)')` holds at the gallery's width: the dialog, not the drawer.
-                    dialog()
-                        .display(Display::Flex)
-                        .child(dialog_trigger(
-                            button(ButtonVariant::Outline, ButtonSize::Default)
-                                .named("responsive-trigger")
-                                .child("Open Dialog"),
-                        ))
-                        .child(
-                            dialog_content()
-                                .max_width(448.0)
-                                .child(
-                                    dialog_header()
-                                        .child(dialog_title("Share Link"))
-                                        .child(dialog_description(
-                                            "Anyone who has this link will be able to view this.",
-                                        )),
-                                )
-                                .child(
-                                    div().display(Display::Flex).align_items(Align::Center).gap(8.0).child(
-                                        div()
-                                            .display(Display::Grid)
-                                            .flex(Flex::grow(1.0))
-                                            .gap(8.0)
-                                            .child(input().field(docs).read_only(true)),
-                                    ),
-                                )
-                                .child(dialog_footer().padding_top(16.0).child(dialog_close(
-                                    button(ButtonVariant::Outline, ButtonSize::Default).child("Close"),
-                                ))),
-                        ),
-                ))
-                .child(toaster()),
+                    dialog("Share Link", |p| {
+                        p.description("Anyone who has this link will be able to view this.")
+                            .max_width(448.0)
+                            .child(
+                                div().display(Display::Flex).align_items(Align::Center).gap(8.0).child(
+                                    div()
+                                        .display(Display::Grid)
+                                        .flex(Flex::grow(1.0))
+                                        .gap(8.0)
+                                        .child(input().field(docs).read_only(true)),
+                                ),
+                            )
+                            .footer(|f| {
+                                f.padding_top(16.0)
+                                    .close(button(ButtonVariant::Outline, ButtonSize::Default).child("Close"))
+                            })
+                    })
+                    .display(Display::Flex)
+                    .trigger(
+                        button(ButtonVariant::Outline, ButtonSize::Default)
+                            .named("responsive-trigger")
+                            .child("Open Dialog"),
+                    ),
+                ));
+                column.hug(toaster());
+            })
+            .gap(32.0),
         )
     })
 }
@@ -162,45 +129,35 @@ pub fn render() -> Render {
 fn dialog_form(username: &FormField<TextField>) -> Element {
     let invalid = username.invalid();
     let submit = *username;
-    dialog()
-        .display(Display::Flex)
-        .child(dialog_trigger(
-            button(ButtonVariant::Outline, ButtonSize::Default).child("Edit Profile"),
-        ))
-        .child(
-            dialog_content()
-                .max_width(425.0)
-                .child(
-                    dialog_header()
-                        .child(dialog_title("Edit profile"))
-                        .child(dialog_description(
-                            "Make changes to your profile here. Click save when you're done.",
-                        )),
-                )
-                .child(
-                    field_group().child(
-                        field(FieldOrientation::Vertical, invalid)
-                            .child(field_label("Username"))
-                            .child(input().field(username.control()).placeholder("shadcn"))
-                            .child(field_description("This is your public display name."))
-                            .child(field_error(username.errors())),
-                    ),
-                )
-                .child(
-                    dialog_footer().child(
-                        button(ButtonVariant::Default, ButtonSize::Default)
-                            .on_click(move |_| {
-                                let fields: [&dyn FormEntry; 1] = [&submit];
-                                if form_submit(&fields) {
-                                    let values = Json::Object(vec![("username", Json::Str(submit.control().text()))]);
-                                    submitted(&values, Pre::Neutral950);
-                                }
-                            })
-                            .child("Save changes"),
-                    ),
+    dialog("Edit profile", |p| {
+        p.description("Make changes to your profile here. Click save when you're done.")
+            .max_width(425.0)
+            .child(
+                field_group().child(
+                    field(FieldOrientation::Vertical, invalid)
+                        .child(field_label("Username"))
+                        .child(input().field(username.control()).placeholder("shadcn"))
+                        .child(field_description("This is your public display name."))
+                        .child(field_error(username.errors())),
                 ),
-        )
-        .into_element()
+            )
+            .footer(|f| {
+                f.child(
+                    button(ButtonVariant::Default, ButtonSize::Default)
+                        .on_click(move |_| {
+                            let fields: [&dyn FormEntry; 1] = [&submit];
+                            if form_submit(&fields) {
+                                let values = Json::Object(vec![("username", Json::Str(submit.control().text()))]);
+                                submitted(&values, Pre::Neutral950);
+                            }
+                        })
+                        .child("Save changes"),
+                )
+            })
+    })
+    .display(Display::Flex)
+    .trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Edit Profile"))
+    .into_element()
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

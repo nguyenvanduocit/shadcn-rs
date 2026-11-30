@@ -6,11 +6,10 @@ use gui::prelude::*;
 use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon, text};
 use shadcn::{
     BadgeVariant, ButtonSize, ButtonVariant, CodeBlockContentProps, CodeBlockLine, CodeBlockLineVariant,
-    CodeBlockProps, CodeBlockSize, CodeBlockVariant, Part, SheetSide, TraceStatus, badge, button, code_block,
-    code_block_content, code_block_lines, dialog, dialog_content, dialog_description, dialog_header, dialog_title,
-    dialog_trigger, sheet, sheet_content, sheet_description, sheet_header, sheet_title, spinner, trace, trace_action,
-    trace_collapsible, trace_collapsible_content, trace_collapsible_trigger, trace_description, trace_end_icon,
-    trace_icon, trace_line, trace_title,
+    CodeBlockProps, CodeBlockSize, CodeBlockVariant, SheetSide, TraceStatus, badge, button, code_block,
+    code_block_content, code_block_lines, dialog, sheet, spinner, trace, trace_action, trace_collapsible,
+    trace_collapsible_content, trace_collapsible_trigger, trace_description, trace_end_icon, trace_icon, trace_line,
+    trace_title,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -196,11 +195,8 @@ fn sources_trace(titles: &[&str]) -> Div {
 }
 
 /// A step that opens a dialog or sheet: its line, and a chevron after the title.
-fn opener(line: Div) -> Part<()> {
-    dialog_trigger(trace_action(
-        false,
-        line.child(trace_end_icon(icon(Icon::ChevronRight))),
-    ))
+fn opener(line: Div) -> Div {
+    trace_action(false, line.child(trace_end_icon(icon(Icon::ChevronRight))))
 }
 
 /// A file a commit changed, and its diff.
@@ -273,16 +269,10 @@ fn commit(open: &Signal<bool>) -> Div {
             trace_description(format!("+{} \u{2212}{}", f.additions, f.deletions)).font_family(FontFamily::GEIST_MONO),
         );
         let p = CodeBlockProps::default();
-        sheet().child(opener(line)).child(
-            sheet_content(SheetSide::Right)
-                .child(
-                    sheet_header()
-                        .child(sheet_title(f.path).font_family(FontFamily::GEIST_MONO))
-                        .child(sheet_description(format!(
-                            "{} additions, {} deletions",
-                            f.additions, f.deletions
-                        ))),
-                )
+        sheet(SheetSide::Right, f.path, |panel| {
+            panel
+                .title_style(|t| t.font_family(FontFamily::GEIST_MONO))
+                .description(format!("{} additions, {} deletions", f.additions, f.deletions))
                 .child(
                     code_block(p)
                         .margin_x(24.0)
@@ -293,8 +283,9 @@ fn commit(open: &Signal<bool>) -> Div {
                             CodeBlockContentProps::default(),
                             diff_lines(f.diff),
                         )),
-                ),
-        )
+                )
+        })
+        .trigger(opener(line))
     });
     trace().max_width(384.0).child(
         trace_collapsible()
@@ -315,19 +306,15 @@ fn commit(open: &Signal<bool>) -> Div {
 fn searched() -> Div {
     const TITLE: &str = "Searched the web for cache keys";
     trace().max_width(384.0).child(
-        dialog().child(opener(step(None, icon(Icon::Globe), TITLE))).child(
-            dialog_content()
-                .child(
-                    dialog_header()
-                        .child(dialog_title(TITLE))
-                        .child(dialog_description("Three results were used in the response.")),
-                )
+        dialog(TITLE, |p| {
+            p.description("Three results were used in the response.")
                 .child(sources_trace(&[
                     "Caching build outputs",
                     "Image optimization reference",
                     "Deploy hooks and cache keys",
-                ])),
-        ),
+                ]))
+        })
+        .trigger(opener(step(None, icon(Icon::Globe), TITLE))),
     )
 }
 
@@ -335,35 +322,28 @@ fn searched() -> Div {
 fn explored() -> Div {
     const TITLE: &str = "Explored 4 files";
     trace().max_width(384.0).child(
-        sheet()
-            .child(opener(step(None, icon(Icon::FolderSearch), TITLE)))
-            .child(
-                sheet_content(SheetSide::Right)
-                    .child(
-                        sheet_header()
-                            .child(sheet_title(TITLE))
-                            .child(sheet_description("Files read while preparing the response.")),
-                    )
-                    .child(
-                        div()
-                            .display(Display::Flex)
-                            .flex_direction(FlexDirection::Column)
-                            .gap(8.0)
-                            .padding_x(24.0)
-                            .font_family(FontFamily::GEIST_MONO)
-                            .text_size(12.0)
-                            .line_height(16.0)
-                            .children(
-                                [
-                                    "apps/v4/lib/docs.ts",
-                                    "apps/v4/lib/components.ts",
-                                    "apps/v4/nuxt.config.ts",
-                                    "apps/v4/package.json",
-                                ]
-                                .map(text),
-                            ),
+        sheet(SheetSide::Right, TITLE, |p| {
+            p.description("Files read while preparing the response.").child(
+                div()
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .gap(8.0)
+                    .padding_x(24.0)
+                    .font_family(FontFamily::GEIST_MONO)
+                    .text_size(12.0)
+                    .line_height(16.0)
+                    .children(
+                        [
+                            "apps/v4/lib/docs.ts",
+                            "apps/v4/lib/components.ts",
+                            "apps/v4/nuxt.config.ts",
+                            "apps/v4/package.json",
+                        ]
+                        .map(text),
                     ),
-            ),
+            )
+        })
+        .trigger(opener(step(None, icon(Icon::FolderSearch), TITLE))),
     )
 }
 

@@ -3,8 +3,7 @@ use gui::{Div, Icon, ScenarioError, Signal, div, icon, text};
 use shadcn::{
     BubbleAlign, BubbleProps, BubbleReactionsSide, BubbleVariant, Button, ButtonSize, ButtonVariant, MarkerVariant,
     MessageProps, avatar, bubble, bubble_content, bubble_group, bubble_reactions, button, marker, message,
-    message_avatar, message_content, message_footer, message_group, message_header, theme, tooltip, tooltip_content,
-    tooltip_trigger,
+    message_avatar, message_content, message_footer, message_group, message_header, theme, tooltip,
 };
 
 use super::markdown::markdown;
@@ -158,12 +157,11 @@ impl Pattern {
 
     /// A ghost action under a message, named by its tooltip.
     fn action(label: &str, glyph: Icon, on_click: impl Fn() + 'static) -> gui::Element {
-        tooltip()
-            .child(tooltip_trigger(
-                ghost_icon(ButtonSize::IconSm, glyph).on_click(move |_| on_click()),
-            ))
-            .child(tooltip_content().child(text(label.to_owned())))
-            .into_element()
+        tooltip(
+            ghost_icon(ButtonSize::IconSm, glyph).on_click(move |_| on_click()),
+            text(label.to_owned()),
+        )
+        .into_element()
     }
 
     fn view(&self) -> Div {

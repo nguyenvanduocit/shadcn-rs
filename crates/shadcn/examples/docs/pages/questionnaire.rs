@@ -3,8 +3,7 @@ use gui::{Div, FocusHandle, Model, NamedKey, ScenarioError, Signal, div, text};
 use shadcn::{
     ButtonSize, ButtonVariant, DialogProps, Part, Questionnaire, QuestionnaireAnswer, QuestionnaireItem,
     QuestionnaireItemProps, QuestionnaireProgressState, QuestionnaireProps, QuestionnaireShortcuts,
-    QuestionnaireStatus, Toast, ToastKind, button, dialog, dialog_close, dialog_content, dialog_description,
-    dialog_footer, dialog_header, dialog_title, dialog_trigger, native_select, native_select_option, questionnaire,
+    QuestionnaireStatus, Toast, ToastKind, button, dialog, native_select, native_select_option, questionnaire,
     questionnaire_actions, questionnaire_choice, questionnaire_choices, questionnaire_description, questionnaire_error,
     questionnaire_error_with, questionnaire_input, questionnaire_item, questionnaire_next, questionnaire_previous,
     questionnaire_progress, questionnaire_progress_with, questionnaire_reset, questionnaire_skip, questionnaire_submit,
@@ -462,53 +461,66 @@ fn dialog_questionnaire(open: Signal<bool>) -> Part<QuestionnaireProps> {
     })
 }
 
-/// An item whose title and description are the dialog's.
-fn dialog_item(name: &str, title: &str, description: &str, entries: &[(&str, &str)]) -> Part<QuestionnaireItemProps> {
+fn dialog_item(name: &str, entries: &[(&str, &str)]) -> Part<QuestionnaireItemProps> {
     questionnaire_item(name)
-        .child(
-            dialog_header()
-                .child(questionnaire_progress())
-                .child(dialog_title(title.to_owned()))
-                .child(dialog_description(description.to_owned())),
-        )
+        .child(questionnaire_progress())
         .child(choices(entries))
         .child(questionnaire_error())
 }
 
-fn dialog_demo(root: Part<QuestionnaireProps>, open: Signal<bool>) -> Part<DialogProps> {
+fn dialog_demo(open: Signal<bool>, step: Signal<String>) -> shadcn::ModalRoot<DialogProps> {
     let outline = |label: &str| button(ButtonVariant::Outline, ButtonSize::Default).child(label.to_owned());
-    dialog()
-        .open(open)
-        .child(dialog_trigger(outline("Open clarification")))
-        .child(
-            dialog_content().child(
-                root.child(dialog_item(
-                    "scope",
-                    "Which files are in scope?",
-                    "Choose how broadly the agent can update the workspace.",
-                    &[
-                        ("component", "Component only"),
-                        ("feature", "Complete feature directory"),
-                        ("workspace", "Any related workspace file"),
-                    ],
-                ))
-                .child(dialog_item(
-                    "tests",
-                    "How much verification is needed?",
-                    "Choose the checks the agent should run before handoff.",
-                    &[
-                        ("targeted", "Targeted tests"),
-                        ("package", "Package tests"),
-                        ("full", "Full workspace verification"),
-                    ],
-                ))
-                .child(
-                    dialog_footer()
-                        .child(dialog_close(outline("Cancel")))
-                        .child(actions("Send answer")),
-                ),
+    let root = dialog_questionnaire(open).item(step.into());
+    let title = gui::text_bound(move || {
+        step.with(|s| {
+            if s == "tests" {
+                "How much verification is needed?"
+            } else {
+                "Which files are in scope?"
+            }
+        })
+        .to_owned()
+    });
+    let description = gui::text_bound(move || {
+        step.with(|s| {
+            if s == "tests" {
+                "Choose the checks the agent should run before handoff."
+            } else {
+                "Choose how broadly the agent can update the workspace."
+            }
+        })
+        .to_owned()
+    });
+    dialog(title, |panel| {
+        panel.description(description).child(
+            root.child(dialog_item(
+                "scope",
+                &[
+                    ("component", "Component only"),
+                    ("feature", "Complete feature directory"),
+                    ("workspace", "Any related workspace file"),
+                ],
+            ))
+            .child(dialog_item(
+                "tests",
+                &[
+                    ("targeted", "Targeted tests"),
+                    ("package", "Package tests"),
+                    ("full", "Full workspace verification"),
+                ],
+            ))
+            .child(
+                gui::row(|row| {
+                    row.hug(outline("Cancel").on_click(move |_| open.set(false)));
+                    row.hug(actions("Send answer"));
+                })
+                .justify_content(Justify::End)
+                .gap(8.0),
             ),
         )
+    })
+    .open(open)
+    .trigger(outline("Open clarification"))
 }
 
 fn freeform() -> Part<QuestionnaireProps> {
@@ -998,6 +1010,7 @@ fn validation_demo(root: Part<QuestionnaireProps>, error: &Signal<Option<String>
 pub fn render() -> Render {
     let saved = Signal::labeled("saved", String::new());
     let open = Signal::labeled("clarification open", false);
+    let dialog_step = Signal::labeled("clarification step", String::from("scope"));
     let mode = Signal::labeled("shortcut mode", "letters".to_owned());
     let mode_focus = FocusHandle::new();
     let validation_error = Signal::labeled("validation error", None);
@@ -1021,10 +1034,7 @@ pub fn render() -> Render {
                     "QuestionnaireControlledDemo.vue",
                     controlled_demo(controlled().item(Model::bind(current)), current),
                 ))
-                .child(demo(
-                    "QuestionnaireDialogDemo.vue",
-                    dialog_demo(dialog_questionnaire(open), open),
-                ))
+                .child(demo("QuestionnaireDialogDemo.vue", dialog_demo(open, dialog_step)))
                 .child(demo("QuestionnaireFreeformDemo.vue", freeform_demo(freeform())))
                 .child(demo("QuestionnaireMultipleDemo.vue", multiple_demo(multiple())))
                 .child(demo(

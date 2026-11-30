@@ -7,7 +7,7 @@ use shadcn::theme::{ColorRole, Tone};
 use shadcn::{
     ButtonSize, ButtonVariant, CommandItem, CommandSection, avatar, button, combobox, combobox_input,
     combobox_item_indicator, combobox_items, combobox_list, combobox_trigger, command, command_input, command_list,
-    popover, popover_content, popover_trigger, theme,
+    popover, theme,
 };
 
 use crate::{MOTION_MS, Render, Shot, demo, motion_frames, page, photo};
@@ -299,11 +299,15 @@ pub fn render() -> Render {
                 })),
         );
 
-        let current = listbox_value.get();
-        let listbox_label = FRAMEWORK_VALUES
-            .iter()
-            .find(|(v, _)| current.as_deref() == Some(*v))
-            .map_or("Select framework...", |(_, l)| *l);
+        let listbox_label = gui::text_bound(move || {
+            listbox_value.with(|current| {
+                FRAMEWORK_VALUES
+                    .iter()
+                    .find(|(v, _)| current.as_deref() == Some(*v))
+                    .map_or("Select framework...", |(_, label)| *label)
+                    .to_owned()
+            })
+        });
         let listbox_items = command_list(Arc::clone(&listbox_list), move |item, row| {
             let label = FRAMEWORK_VALUES
                 .iter()
@@ -321,22 +325,21 @@ pub fn render() -> Render {
             listbox_value.update(|v| *v = (v.as_deref() != Some(value.as_str())).then(|| value.clone()));
             listbox.set(false);
         });
-        let with_listbox = popover()
-            .open(listbox)
-            .child(popover_trigger(
-                outline()
-                    .width(200.0)
-                    .justify_content(Justify::Between)
-                    .child(listbox_label)
-                    .child(icon(Icon::ChevronsUpDown).opacity(0.5)),
-            ))
-            .child(
-                popover_content().width(200.0).padding(0.0).child(
+        let with_listbox = popover(
+            outline()
+                .width(200.0)
+                .justify_content(Justify::Between)
+                .child(listbox_label)
+                .child(icon(Icon::ChevronsUpDown).opacity(0.5)),
+            |panel| {
+                panel.width(200.0).padding(0.0).child(
                     command()
                         .child(command_input("Search framework..."))
                         .child(listbox_items),
-                ),
-            );
+                )
+            },
+        )
+        .open(listbox);
 
         page(
             "Combobox",

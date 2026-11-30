@@ -2,32 +2,13 @@
 //! on its trigger, or while the trigger holds focus, with an arrow pointing
 //! at it.
 //!
-//! The parts nest as in Vue: [`tooltip`] is the anchor and keeps whether the
-//! tooltip is open, its own (`default_open`) or the caller's (`open`,
-//! `v-model:open`); it holds the [`tooltip_trigger`] and the
-//! [`tooltip_content`]. How long the pointer rests before it opens comes
-//! from the nearest [`tooltip_provider`] (shadcn's `TooltipProvider`, 0 ms),
-//! else from the window's, which has shadcn's 0 ms too; a tooltip's own
-//! `delay_duration` wins over both. The behaviour is
-//! `primitives::tooltip`'s (one open in the window, the skip-delay window,
-//! the grace area onto the content, keyboard focus, Escape); this module
-//! draws it.
-//!
-//! ```ignore
-//! tooltip()
-//!     .child(tooltip_trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Hover")))
-//!     .child(tooltip_content().child(text("Add to library")))
-//! ```
+//! The root owns its trigger and floating content. The provider supplies the delay.
 
 use std::f32::consts::FRAC_1_SQRT_2;
 use std::time::Duration;
 
 use gui::prelude::*;
-use gui::{
-    Bind, Color, Div, Element, Model, Path, PathBuilder, Side, SideAlign, component, div, figures, provide, px,
-    use_model,
-};
-use primitives::context::use_root;
+use gui::{Bind, Color, Div, Element, Model, Path, PathBuilder, Side, SideAlign, div, figures, provide, px};
 use primitives::popper::Popper;
 use primitives::presence::Presence;
 use primitives::tooltip::{Tooltip, TooltipOptions, TooltipOverrides, TooltipProvider};
@@ -35,8 +16,7 @@ use primitives::tooltip::{Tooltip, TooltipOptions, TooltipOverrides, TooltipProv
 use gui::style::Origin;
 
 use crate::motion::popper;
-use crate::part::{Part, PartProps};
-use crate::theme::theme;
+use crate::theme::{ColorRole, use_theme};
 
 /// shadcn's `TooltipProvider` defaults: reka's, with no delay.
 const SHADCN: TooltipOptions = TooltipOptions {
@@ -58,187 +38,172 @@ pub struct TooltipProviderProps {
 /// opens at once): a plain `div` its caller lays out. One tooltip is open
 /// in the window whatever its provider.
 #[must_use]
-pub fn tooltip_provider() -> Part<TooltipProviderProps> {
-    Part::new(
-        TooltipProviderProps { options: SHADCN },
-        div().named("tooltip-provider"),
-        |p| {
-            component(p, |cx| {
-                let props = cx.props();
-                provide(TooltipProvider::new(move || props.with(|p| p.props.options)));
-                move || props.with(|p| p.slot.0.clone()).into_element()
-            })
-        },
-    )
+pub fn tooltip_provider() -> TooltipProviderProps {
+    TooltipProviderProps { options: SHADCN }
 }
 
-impl Part<TooltipProviderProps> {
+impl TooltipProviderProps {
     /// How long the pointer rests before a tooltip opens (`:delay-duration`).
     #[must_use]
-    pub fn delay_duration(self, delay: Duration) -> Self {
-        self.with_props(|p| p.options.delay = delay)
+    pub fn delay_duration(mut self, delay: Duration) -> Self {
+        self.options.delay = delay;
+        self
     }
 
     /// How long after one closes another opens at once
     /// (`:skip-delay-duration`, 300ms).
     #[must_use]
-    pub fn skip_delay_duration(self, delay: Duration) -> Self {
-        self.with_props(|p| p.options.skip_delay = delay)
+    pub fn skip_delay_duration(mut self, delay: Duration) -> Self {
+        self.options.skip_delay = delay;
+        self
+    }
+
+    pub fn child(self, child: impl IntoElement) -> Element {
+        let child = child.into_element();
+        gui::component::once::component(move || {
+            provide(TooltipProvider::new(move || self.options));
+            div().named("tooltip-provider").child(child)
+        })
+        .into_element()
     }
 }
 
-/// What [`tooltip`] is given.
-#[derive(Clone, PartialEq, Default)]
-pub struct TooltipProps {
+/// A tooltip owns both its trigger and the content that describes it.
+pub struct TooltipRoot {
+    trigger: Div,
+    content: Element,
+    root: Div,
     open: Bind<bool>,
     delay: Option<Duration>,
-}
-
-/// The tooltip of a [`tooltip`] root.
-type TooltipState = Tooltip<PartProps<TooltipProps>>;
-
-/// The anchor the tooltip is placed against: wrap the trigger (and the
-/// content) in it. Closed, and kept by itself, until told otherwise.
-#[must_use]
-pub fn tooltip() -> Part<TooltipProps> {
-    Part::new(
-        TooltipProps::default(),
-        div().named("tooltip").display(Display::Flex).inline(true),
-        |p| {
-            component(p, |cx| {
-                let props = cx.props();
-                let provider = TooltipProvider::nearest_or_window(SHADCN);
-                let tip = Tooltip::new(
-                    use_model(props, |p: &PartProps<TooltipProps>| &p.props.open),
-                    provider,
-                    move || {
-                        props.with(|p| TooltipOverrides {
-                            delay: p.props.delay,
-                            ..TooltipOverrides::default()
-                        })
-                    },
-                );
-                provide(tip);
-                move || props.with(|p| p.slot.0.clone()).into_element()
-            })
-        },
-    )
-}
-
-impl Part<TooltipProps> {
-    /// Open or not, kept by the caller (`v-model:open`).
-    #[must_use]
-    pub fn open(self, open: impl Into<Model<bool>>) -> Self {
-        self.with_props(|p| p.open = p.open.clone().with_model(open))
-    }
-
-    /// Open from the start, when no model is given (`default-open`).
-    #[must_use]
-    pub fn default_open(self, open: bool) -> Self {
-        self.with_props(|p| p.open = p.open.clone().with_default(open))
-    }
-
-    /// Call `f` each time it opens or closes (`@update:open`).
-    #[must_use]
-    pub fn on_open_change(self, f: impl Into<gui::Callback<bool>>) -> Self {
-        self.with_props(|p| p.open = p.open.clone().on_change(f))
-    }
-
-    /// How long the pointer rests on the trigger before it opens
-    /// (`:delay-duration`; its provider's by default).
-    #[must_use]
-    pub fn delay_duration(self, delay: Duration) -> Self {
-        self.with_props(|p| p.delay = Some(delay))
-    }
-}
-
-/// Make `trigger` show the tooltip while the pointer rests on it, or while
-/// it holds focus; pressing it hides the tooltip (`TooltipTrigger as-child`).
-/// Give `trigger` its children first: a [`Button`](crate::Button) decides
-/// its padding from them as it becomes the box.
-#[must_use]
-pub fn tooltip_trigger(trigger: impl Into<Div>) -> Part<()> {
-    Part::new((), trigger.into(), |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let tip = use_root::<TooltipState>("tooltip_trigger", "tooltip");
-            move || {
-                let root = props.with(|p| p.slot.0.clone());
-                match tip {
-                    Some(c) => c.trigger(root),
-                    None => root,
-                }
-                .into_element()
-            }
-        })
-    })
-}
-
-/// What [`tooltip_content`] is given.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TooltipContentProps {
     side: Side,
     align: SideAlign,
+    enabled: std::rc::Rc<dyn Fn() -> bool>,
 }
 
-impl Part<TooltipContentProps> {
-    /// On `side` of its anchor (`side="…"`; above by default).
-    #[must_use]
-    pub fn side(self, side: Side) -> Self {
-        self.with_props(|p| p.side = side)
-    }
-
-    /// Lined up with its anchor by `align` (`align="…"`; centred by default).
-    #[must_use]
-    pub fn align(self, align: SideAlign) -> Self {
-        self.with_props(|p| p.align = align)
-    }
-}
-
-/// The tooltip above its anchor, centred on it, 4px away, with its arrow
-/// (`TooltipContent`); style and fill it as a `Div`.
 #[must_use]
-pub fn tooltip_content() -> Part<TooltipContentProps> {
-    let t = theme();
-    // `origin-(--reka-tooltip-content-transform-origin) animate-in fade-in-0
-    // zoom-in-95`, closing as a popper's content does.
-    let root = popper(div(), Origin::Anchor)
-        .named("tooltip-content")
-        .background(t.foreground)
-        .text_color(t.background)
-        .radius(8.0)
-        .padding_x(12.0)
-        .padding_y(6.0)
-        .text_size(12.0)
-        .line_height(16.0)
-        .text_wrap(WrapStyle::Balance);
-    let props = TooltipContentProps {
+pub fn tooltip(trigger: impl Into<Div>, content: impl IntoElement) -> TooltipRoot {
+    TooltipRoot {
+        trigger: trigger.into(),
+        content: content.into_element(),
+        root: div().named("tooltip").display(Display::Flex).inline(true),
+        open: Bind::default(),
+        delay: None,
         side: Side::Top,
         align: SideAlign::Center,
-    };
-    Part::new(props, root, |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let tip = use_root::<TooltipState>("tooltip_content", "tooltip");
-            move || {
-                let Some(c) = tip else {
-                    return Element::Empty;
-                };
-                if c.presence() != Presence::Open {
-                    return Element::Empty;
-                }
-                let t = theme();
-                let (p, root) = props.with(|p| (p.props, p.slot.0.clone()));
-                let at = Popper::DEFAULT.side(p.side).align(p.align).side_offset(4.0);
-                // The arrow points from the side it was placed on, flipped
-                // or not (reka's `data-side`); the one asked for until
-                // layout first places it.
-                let side = c.placement().map_or(p.side, |placed| placed.side);
-                c.floating(root.child(tooltip_arrow(side, t.foreground)), &at)
-                    .into_element()
-            }
+        enabled: std::rc::Rc::new(|| true),
+    }
+}
+
+impl TooltipRoot {
+    #[must_use]
+    pub fn enabled_when(mut self, enabled: impl Fn() -> bool + 'static) -> Self {
+        self.enabled = std::rc::Rc::new(enabled);
+        self
+    }
+
+    #[must_use]
+    pub fn open(mut self, open: impl Into<Model<bool>>) -> Self {
+        self.open = self.open.with_model(open);
+        self
+    }
+
+    #[must_use]
+    pub fn default_open(mut self, open: bool) -> Self {
+        self.open = self.open.with_default(open);
+        self
+    }
+
+    #[must_use]
+    pub fn on_open_change(mut self, callback: impl Into<gui::Callback<bool>>) -> Self {
+        self.open = self.open.on_change(callback);
+        self
+    }
+
+    #[must_use]
+    pub fn delay_duration(mut self, delay: Duration) -> Self {
+        self.delay = Some(delay);
+        self
+    }
+
+    #[must_use]
+    pub fn side(mut self, side: Side) -> Self {
+        self.side = side;
+        self
+    }
+
+    #[must_use]
+    pub fn align(mut self, align: SideAlign) -> Self {
+        self.align = align;
+        self
+    }
+
+    #[must_use]
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        self.root = self.root.width(width.into());
+        self
+    }
+}
+
+impl IntoElement for TooltipRoot {
+    fn into_element(self) -> Element {
+        let Self {
+            root,
+            trigger,
+            content,
+            open,
+            delay,
+            side,
+            align,
+            enabled,
+        } = self;
+        gui::component::once::component(move || {
+            let theme = use_theme();
+            let design = crate::use_design();
+            let tip = Tooltip::new(
+                gui::component::once::use_model(open),
+                TooltipProvider::nearest_or_window(SHADCN),
+                {
+                    let enabled = enabled.clone();
+                    move || TooltipOverrides {
+                        delay,
+                        disabled: (!enabled()).then_some(true),
+                        ..TooltipOverrides::default()
+                    }
+                },
+            );
+            root.child(tip.trigger(trigger)).child(gui::component::show(
+                move || enabled() && tip.presence() == Presence::Open,
+                move || {
+                    let at = Popper::DEFAULT.side(side).align(align).side_offset(4.0);
+                    let surface = popper(div(), Origin::Anchor)
+                        .named("tooltip-content")
+                        .background(theme.bind_ink(crate::theme::Tone::role(ColorRole::Foreground)))
+                        .text_color(theme.bind_ink(crate::theme::Tone::role(ColorRole::Background)))
+                        .radius(move || theme.corner(design.tooltip().corner))
+                        .padding_x(12.0)
+                        .padding_y(6.0)
+                        .text_size(12.0)
+                        .line_height(16.0)
+                        .text_wrap(WrapStyle::Balance)
+                        .child(content.clone())
+                        // Placement can flip at a viewport edge. Build the arrow on its resolved side.
+                        .child(gui::component::each(
+                            move || {
+                                let Some(placement) = tip.placement() else {
+                                    return Vec::new();
+                                };
+                                let ink = theme.color(ColorRole::Foreground);
+                                vec![(placement.side, [ink.r, ink.g, ink.b, ink.a].map(f32::to_bits))]
+                            },
+                            |(side, ink)| (std::mem::discriminant(side), *ink),
+                            move |row| tooltip_arrow(row.item_untracked().0, theme.color(ColorRole::Foreground)),
+                        ));
+                    tip.floating(surface, &at)
+                },
+            ))
         })
-    })
+        .into_element()
+    }
 }
 
 /// `TooltipArrow` as shadcn styles it (`size-2.5 rotate-45 rounded-xs

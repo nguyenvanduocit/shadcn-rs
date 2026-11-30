@@ -134,7 +134,7 @@ fn a_replaced_tags_input_key_handler_is_never_called_again() {
 /// pointer moving onto the next page's tooltip reads nothing disposed.
 #[test]
 fn a_tree_switched_under_an_open_tooltip_leaves_the_provider_nothing_of_it() {
-    use shadcn::{ButtonSize, ButtonVariant, button, tooltip, tooltip_content, tooltip_trigger};
+    use shadcn::{ButtonSize, ButtonVariant, button, tooltip};
     let page = Signal::new(0_u8);
     let mut s = scenario(move || {
         let label = if page.get() == 0 { "Hover" } else { "Other" };
@@ -144,12 +144,11 @@ fn a_tree_switched_under_an_open_tooltip_leaves_the_provider_nothing_of_it() {
             .child(
                 component(page.get(), move |_| {
                     move || {
-                        tooltip()
-                            .child(tooltip_trigger(
-                                button(ButtonVariant::Outline, ButtonSize::Default).child(label),
-                            ))
-                            .child(tooltip_content().child(gui::text("Tip")))
-                            .into_element()
+                        tooltip(
+                            button(ButtonVariant::Outline, ButtonSize::Default).child(label),
+                            gui::text("Tip"),
+                        )
+                        .into_element()
                     }
                 })
                 .key(u64::from(page.get_untracked())),
@@ -201,8 +200,7 @@ fn a_sidebar_menu_buttons_click_opens_its_group() {
 #[test]
 fn a_primitive_layering_a_click_on_the_callers_node_keeps_the_callers() {
     use shadcn::{
-        ButtonSize, ButtonVariant, button, collapsible, collapsible_content, collapsible_trigger_as, popover,
-        popover_content, popover_trigger, tooltip, tooltip_content, tooltip_trigger,
+        ButtonSize, ButtonVariant, button, collapsible, collapsible_content, collapsible_trigger_as, popover, tooltip,
     };
     let log: Rc<RefCell<Vec<&'static str>>> = Rc::default();
     let l = Rc::clone(&log);
@@ -215,16 +213,10 @@ fn a_primitive_layering_a_click_on_the_callers_node_keeps_the_callers() {
         };
         div()
             .width(600.0)
-            .child(
-                tooltip()
-                    .child(tooltip_trigger(clicked("Tipped")))
-                    .child(tooltip_content().child(gui::text("Tip"))),
-            )
-            .child(
-                popover()
-                    .child(popover_trigger(clicked("Popped")))
-                    .child(popover_content().child(gui::text("Popover body"))),
-            )
+            .child(tooltip(clicked("Tipped"), gui::text("Tip")))
+            .child(popover(clicked("Popped"), |panel| {
+                panel.child(gui::text("Popover body"))
+            }))
             .child(
                 collapsible()
                     .child(collapsible_trigger_as(clicked("Folded")))
@@ -338,14 +330,13 @@ fn a_menu_item_whose_select_handler_keeps_it_open_leaves_the_menu_open() {
 /// waits the full delay again.
 #[test]
 fn an_open_tooltip_unmounted_lets_the_next_wait_its_delay_once_the_skip_delay_passed() {
-    use shadcn::{ButtonSize, ButtonVariant, button, tooltip, tooltip_content, tooltip_provider, tooltip_trigger};
+    use shadcn::{ButtonSize, ButtonVariant, button, tooltip, tooltip_provider};
     let first = Signal::new(true);
     let tip = |label: &'static str, says: &'static str| {
-        tooltip()
-            .child(tooltip_trigger(
-                button(ButtonVariant::Outline, ButtonSize::Default).child(label),
-            ))
-            .child(tooltip_content().child(gui::text(says)))
+        tooltip(
+            button(ButtonVariant::Outline, ButtonSize::Default).child(label),
+            gui::text(says),
+        )
     };
     let mut s = scenario(move || {
         tooltip_provider()
@@ -357,11 +348,10 @@ fn an_open_tooltip_unmounted_lets_the_next_wait_its_delay_once_the_skip_delay_pa
                     .display(Display::Flex)
                     .gap(40.0)
                     // The second trigger stays where it is, away from the pointer.
-                    .child(
-                        div()
-                            .width(200.0)
-                            .children(first.get().then(|| tip("First", "First tip"))),
-                    )
+                    .child(div().width(200.0).child(gui::component::show(
+                        move || first.get(),
+                        move || tip("First", "First tip"),
+                    )))
                     .child(tip("Second", "Second tip")),
             )
             .into_element()
@@ -395,7 +385,7 @@ fn an_open_tooltip_unmounted_lets_the_next_wait_its_delay_once_the_skip_delay_pa
 #[test]
 fn an_open_tooltip_unmounted_after_its_provider_was_disposed_leaves_it_alone() {
     use primitives::tooltip::{TooltipOptions, TooltipProvider};
-    use shadcn::{ButtonSize, ButtonVariant, button, tooltip, tooltip_content, tooltip_trigger};
+    use shadcn::{ButtonSize, ButtonVariant, button, tooltip};
     let scope = gui::Scope::detached();
     let provider = scope.run(|| {
         TooltipProvider::new(|| TooltipOptions {
@@ -411,11 +401,10 @@ fn an_open_tooltip_unmounted_after_its_provider_was_disposed_leaves_it_alone() {
             .width(400.0)
             .height(300.0)
             .children(shown.get().then(|| {
-                tooltip()
-                    .child(tooltip_trigger(
-                        button(ButtonVariant::Outline, ButtonSize::Default).child("Hover"),
-                    ))
-                    .child(tooltip_content().child(gui::text("Tip")))
+                tooltip(
+                    button(ButtonVariant::Outline, ButtonSize::Default).child("Hover"),
+                    gui::text("Tip"),
+                )
             }))
             .into_element()
     });

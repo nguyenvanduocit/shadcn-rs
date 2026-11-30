@@ -1,60 +1,61 @@
 use std::time::Duration;
 
 use gui::prelude::*;
-use gui::{Icon, ScenarioError, div, icon, text};
-use shadcn::{ButtonSize, ButtonVariant, avatar, button, hover_card, hover_card_content, hover_card_trigger, theme};
+use gui::{Icon, ScenarioError, column, icon, row, text};
+use shadcn::{ButtonSize, ButtonVariant, avatar, button, hover_card, use_theme};
 
 use crate::{Render, Shot, demo, page, photo};
 
 pub fn render() -> Render {
     let vercel = photo("vercel");
     Box::new(move || {
-        let t = theme();
+        let t = use_theme();
         page(
             "Hover Card",
             demo(
                 "HoverCardDemo.vue",
-                hover_card()
-                    .child(hover_card_trigger(
-                        button(ButtonVariant::Link, ButtonSize::Default).child("@nuxt"),
-                    ))
-                    .child(
-                        hover_card_content().width(320.0).child(
-                            div()
-                                .display(Display::Flex)
-                                .justify_content(Justify::Between)
-                                .gap(16.0)
-                                .child(avatar(|a| {
+                hover_card(
+                    button(ButtonVariant::Link, ButtonSize::Default).child("@nuxt"),
+                    |panel| {
+                        panel.width(320.0).child(
+                            row(|card| {
+                                card.hug(avatar(|a| {
                                     a.image(vercel.as_ref());
                                     a.fallback("VC");
-                                }))
-                                .child(
-                                    div()
-                                        .display(Display::Flex)
-                                        .flex_direction(FlexDirection::Column)
-                                        .gap(4.0)
-                                        .child(text("@nuxt").text_size(14.0).line_height(20.0).font_weight(600))
-                                        .child(
+                                }));
+                                card.fill(
+                                    1.0,
+                                    column(|body| {
+                                        body.hug(text("@nuxt").text_size(14.0).line_height(20.0).font_weight(600));
+                                        body.hug(
                                             text("The Vue Framework – The Progressive Web Framework.")
                                                 .text_size(14.0)
                                                 .line_height(20.0),
-                                        )
-                                        .child(
-                                            div()
-                                                .display(Display::Flex)
-                                                .align_items(Align::Center)
-                                                .padding_top(8.0)
-                                                .child(icon(Icon::CalendarDays).margin_right(8.0).opacity(0.7))
-                                                .child(
+                                        );
+                                        body.hug(
+                                            row(|footer| {
+                                                footer.hug(icon(Icon::CalendarDays).opacity(0.7));
+                                                footer.hug(
                                                     text("Joined December 2021")
                                                         .text_size(12.0)
                                                         .line_height(16.0)
-                                                        .text_color(t.muted_foreground),
-                                                ),
-                                        ),
-                                ),
-                        ),
-                    ),
+                                                        .text_color(move || {
+                                                            t.color(shadcn::theme::ColorRole::MutedForeground)
+                                                        }),
+                                                );
+                                            })
+                                            .align_items(Align::Center)
+                                            .gap(8.0)
+                                            .padding_top(8.0),
+                                        );
+                                    })
+                                    .gap(4.0),
+                                );
+                            })
+                            .gap(16.0),
+                        )
+                    },
+                ),
             ),
         )
     })

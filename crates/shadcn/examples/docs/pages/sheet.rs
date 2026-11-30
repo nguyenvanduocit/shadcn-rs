@@ -1,9 +1,6 @@
 use gui::prelude::*;
 use gui::{Modifiers, NamedKey, ScenarioError, TextField, div};
-use shadcn::{
-    ButtonSize, ButtonVariant, SheetSide, button, dialog_close, dialog_trigger, input, label, sheet, sheet_content,
-    sheet_description, sheet_footer, sheet_header, sheet_title,
-};
+use shadcn::{ButtonSize, ButtonVariant, SheetSide, button, input, label, sheet};
 
 use crate::{Render, Shot, demo, motion_frames, page, section};
 
@@ -26,60 +23,44 @@ pub fn render() -> Render {
                 .child(input().field(*f))
         };
         let profile = |side: SheetSide| {
-            sheet_content(side)
-                .child(
-                    sheet_header()
-                        .child(sheet_title("Edit profile"))
-                        .child(sheet_description(
-                            "Make changes to your profile here. Click save when you're done.",
-                        )),
-                )
-                .child(
-                    div()
-                        .display(Display::Grid)
-                        .flex(Flex::grow(1.0))
-                        .grid_auto_rows(Track::MinContent)
-                        .gap(24.0)
-                        .padding_x(16.0)
-                        .child(field("Name", &name))
-                        .child(field("Username", &username)),
-                )
-                .child(
-                    sheet_footer()
-                        .child(button(ButtonVariant::Default, ButtonSize::Default).child("Save changes"))
-                        .child(dialog_close(
-                            button(ButtonVariant::Outline, ButtonSize::Default).child("Close"),
-                        )),
-                )
+            sheet(side, "Edit profile", |p| {
+                p.description("Make changes to your profile here. Click save when you're done.")
+                    .child(
+                        div()
+                            .display(Display::Grid)
+                            .flex(Flex::grow(1.0))
+                            .grid_auto_rows(Track::MinContent)
+                            .gap(24.0)
+                            .padding_x(16.0)
+                            .child(field("Name", &name))
+                            .child(field("Username", &username)),
+                    )
+                    .footer(|f| {
+                        f.child(button(ButtonVariant::Default, ButtonSize::Default).child("Save changes"))
+                            .close(button(ButtonVariant::Outline, ButtonSize::Default).child("Close"))
+                    })
+            })
         };
         page(
             "Sheet",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo(
+            gui::column(|column| {
+                column.hug(demo(
                     "SheetDemo.vue",
-                    sheet()
+                    profile(SheetSide::Right)
                         .display(Display::Flex)
-                        .child(dialog_trigger(
-                            button(ButtonVariant::Outline, ButtonSize::Default).child("Open"),
-                        ))
-                        .child(profile(SheetSide::Right)),
-                ))
-                .child(section(
+                        .trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Open")),
+                ));
+                column.hug(section(
                     "Sides",
                     div()
                         .display(Display::Flex)
                         .gap(8.0)
                         .children(SIDES.iter().map(|(name, side)| {
-                            sheet()
-                                .child(dialog_trigger(
-                                    button(ButtonVariant::Outline, ButtonSize::Default).child(*name),
-                                ))
-                                .child(profile(*side))
+                            profile(*side).trigger(button(ButtonVariant::Outline, ButtonSize::Default).child(*name))
                         })),
-                )),
+                ));
+            })
+            .gap(32.0),
         )
     })
 }

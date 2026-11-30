@@ -1,331 +1,233 @@
-//! Popover (`ui/popover`): a floating panel next to its trigger, opened and
-//! closed by pressing the trigger, dismissed by Escape or a press outside.
-//!
-//! The parts nest as in Vue: [`popover`] is the anchor the panel is placed
-//! against and keeps whether it is open, its own (`default_open`) or the
-//! caller's (`open`, `v-model:open`); it holds the [`popover_trigger`] and
-//! the [`popover_content`]. The behaviour is `primitives::popover`'s: the
-//! content takes focus when it opens (unless told
-//! [`open_auto_focus(false)`](Part::open_auto_focus)) and gives it to the
-//! trigger when it closes; Escape, a press outside it or focus going
-//! outside it close it, and its trigger is not outside it. This module
-//! draws it.
-//!
-//! ```ignore
-//! popover()
-//!     .child(popover_trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Open")))
-//!     .child(popover_content().width(320.0).child("…"))
-//! ```
-
-use gui::prelude::*;
-use gui::{Bind, Div, Element, Model, Side, SideAlign, component, div, provide, use_model};
-use primitives::context::use_root;
-use primitives::popover::{Popover, PopoverOptions};
-use primitives::popper::Popper;
-use primitives::presence::Presence;
-
-use gui::style::Origin;
-
+//! A floating panel opened by its trigger. The root owns the panel and its anchor.
 use crate::dialog::Veto;
 use crate::motion::popper;
-use crate::part::{Part, PartProps};
-use crate::theme::theme;
-/// A popup's shadow (shadcn's `shadow-md`): menu, popover and hover card
-/// content.
-pub(crate) const POPUP_SHADOW: [Shadow; 2] = [
-    Shadow {
-        x: 0.0,
-        y: 4.0,
-        blur: 6.0,
-        spread: -1.0,
-        color: SHADE,
-    },
-    Shadow {
-        x: 0.0,
-        y: 2.0,
-        blur: 4.0,
-        spread: -2.0,
-        color: SHADE,
-    },
-];
+use crate::part::Brand;
+use crate::theme::{ColorRole, use_theme};
+use gui::prelude::*;
+use gui::{Bind, Div, Element, Model, Side, SideAlign, div};
+use primitives::popover::{Popover, PopoverOptions};
+use primitives::popper::Popper;
 
-/// The shadow of what is lifted over a page or a popup (shadcn's
-/// `shadow-lg`): a sub-menu, a dialog, a sheet.
-pub(crate) const LIFTED_SHADOW: [Shadow; 2] = [
-    Shadow {
-        x: 0.0,
-        y: 10.0,
-        blur: 15.0,
-        spread: -3.0,
-        color: SHADE,
-    },
-    Shadow {
-        x: 0.0,
-        y: 4.0,
-        blur: 6.0,
-        spread: -4.0,
-        color: SHADE,
-    },
-];
-
-/// Black at 10%, the colour of both shadows (`rgb(0 0 0 / 0.1)`).
-const SHADE: gui::Color = gui::Color {
-    a: 0.1,
-    ..gui::Color::BLACK
-};
-
-/// What [`popover`] is given.
-#[derive(Clone, PartialEq, Default)]
-pub struct PopoverProps {
-    open: Bind<bool>,
-    modal: bool,
-    veto: Option<Veto>,
-}
-
-/// The popover of a [`popover`] root.
-type PopoverState = Popover<PartProps<PopoverProps>>;
-
-/// What the content's options come from: the root's props and the
-/// content's own, which the content writes as it renders.
-#[derive(Clone, Copy)]
-struct PopoverContext {
-    popover: PopoverState,
-    content: gui::Signal<PopoverContentProps>,
-}
-
-/// The anchor the content is placed against: wrap the trigger (and the
-/// content) in it. Closed, and kept by itself, until told otherwise.
-#[must_use]
-pub fn popover() -> Part<PopoverProps> {
-    Part::new(
-        PopoverProps::default(),
-        div().named("popover").display(Display::Flex).inline(true),
-        |p| {
-            component(p, |cx| {
-                let props = cx.props();
-                let content = gui::Signal::labeled("popover content", PopoverContentProps::DEFAULT);
-                let popover = Popover::new(
-                    use_model(props, |p: &PartProps<PopoverProps>| &p.props.open),
-                    move || {
-                        let c = content.get();
-                        props.with(|p| PopoverOptions {
-                            modal: p.props.modal,
-                            keep_mounted: c.force_mount,
-                            open_auto_focus: c.auto_focus,
-                            veto: p.props.veto.clone(),
-                            ..PopoverOptions::default()
-                        })
-                    },
-                );
-                provide(PopoverContext { popover, content });
-                move || props.with(|p| p.slot.0.clone()).into_element()
-            })
-        },
-    )
-}
-
-impl Part<PopoverProps> {
-    /// Open or not, kept by the caller (`v-model:open`).
-    #[must_use]
-    pub fn open(self, open: impl Into<Model<bool>>) -> Self {
-        self.with_props(|p| p.open = p.open.clone().with_model(open))
-    }
-
-    /// Open from the start, when no model is given (`default-open`).
-    #[must_use]
-    pub fn default_open(self, open: bool) -> Self {
-        self.with_props(|p| p.open = p.open.clone().with_default(open))
-    }
-
-    /// Call `f` each time it opens or closes (`@update:open`).
-    #[must_use]
-    pub fn on_open_change(self, f: impl Into<gui::Callback<bool>>) -> Self {
-        self.with_props(|p| p.open = p.open.clone().on_change(f))
-    }
-
-    /// Modal (`:modal`, off by default): focus trapped, the page inert and
-    /// hidden from screen readers.
-    #[must_use]
-    pub fn modal(self, modal: bool) -> Self {
-        self.with_props(|p| p.modal = modal)
-    }
-
-    /// Answer each close a user asks for (Escape, a press or focus outside).
-    #[must_use]
-    pub fn on_dismiss(self, f: impl Into<gui::Callback<gui::DismissReason, gui::Dismiss>>) -> Self {
-        let f = f.into();
-        self.with_props(|p| p.veto = Some(f))
-    }
-}
-
-/// Make `trigger` open and close the popover when pressed (`PopoverTrigger as-child`).
-/// Give `trigger` its children first: a [`Button`](crate::Button) decides
-/// its padding from them as it becomes the box.
-#[must_use]
-pub fn popover_trigger(trigger: impl Into<Div>) -> Part<()> {
-    Part::new((), trigger.into(), |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let popover = use_root::<PopoverContext>("popover_trigger", "popover");
-            move || {
-                let root = props.with(|p| p.slot.0.clone());
-                match popover {
-                    Some(o) => o.popover.trigger(root),
-                    None => root,
-                }
-                .into_element()
-            }
-        })
-    })
-}
-
-/// Place the content against `anchor` instead of the whole [`popover`]
-/// (`PopoverAnchor as-child`): render it inside the popover; the trigger
-/// still opens and closes it.
-#[must_use]
-pub fn popover_anchor(anchor: impl Into<Div>) -> Part<()> {
-    Part::new((), anchor.into(), |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let popover = use_root::<PopoverContext>("popover_anchor", "popover");
-            if let Some(o) = popover {
-                o.popover.register_anchor();
-            }
-            move || {
-                let root = props.with(|p| p.slot.0.clone());
-                match popover {
-                    Some(o) => o.popover.anchor(root),
-                    None => root,
-                }
-                .into_element()
-            }
-        })
-    })
-}
-
-/// Make `close` close the popover when pressed (`PopoverClose as-child`).
-#[must_use]
-pub fn popover_close(close: impl Into<Div>) -> Part<()> {
-    Part::new((), close.into(), |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let popover = use_root::<PopoverContext>("popover_close", "popover");
-            move || {
-                let root = props.with(|p| p.slot.0.clone());
-                match popover {
-                    Some(o) => o.popover.close(root),
-                    None => root,
-                }
-                .into_element()
-            }
-        })
-    })
-}
-
-/// What [`popover_content`] is given.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PopoverContentProps {
-    side: Side,
-    align: SideAlign,
+/// The content slot of a single popover root.
+pub struct PopoverPanel<'s> {
+    root: Div,
+    placement: Popper,
     auto_focus: bool,
     force_mount: bool,
+    brand: Brand<'s>,
 }
 
-impl PopoverContentProps {
-    const DEFAULT: Self = Self {
-        side: Side::Bottom,
-        align: SideAlign::Center,
+impl Fluent for PopoverPanel<'_> {}
+impl Styled for PopoverPanel<'_> {
+    fn style_and_bindings(&mut self) -> (&mut gui::Style, Option<&mut gui::value::Bindings>) {
+        self.root.style_and_bindings()
+    }
+}
+
+impl PopoverPanel<'_> {
+    pub fn child(mut self, child: impl IntoElement) -> Self {
+        self.root = self.root.child(child);
+        self
+    }
+
+    pub fn children<E: IntoElement>(mut self, children: impl IntoIterator<Item = E>) -> Self {
+        self.root = self.root.children(children);
+        self
+    }
+
+    pub fn side(mut self, side: Side) -> Self {
+        self.placement = self.placement.side(side);
+        self
+    }
+
+    pub fn align(mut self, align: SideAlign) -> Self {
+        self.placement = self.placement.align(align);
+        self
+    }
+
+    pub fn open_auto_focus(mut self, auto_focus: bool) -> Self {
+        self.auto_focus = auto_focus;
+        self
+    }
+
+    pub fn force_mount(mut self) -> Self {
+        self.force_mount = true;
+        self
+    }
+
+    pub fn close(self, button: impl Into<Div>) -> Self {
+        let button = button.into();
+        self.child(gui::component::once::component(move || {
+            match gui::use_context::<Popover>() {
+                Some(p) => p.close(button),
+                None => button,
+            }
+        }))
+    }
+}
+
+pub struct PopoverRoot {
+    root: Div,
+    trigger: Div,
+    wrap: Option<std::rc::Rc<dyn Fn(Div) -> Element>>,
+    anchor: Option<Element>,
+    panel: Div,
+    placement: Popper,
+    options: PopoverOptions,
+    open: Bind<bool>,
+}
+
+pub fn popover(
+    trigger: impl Into<Div>,
+    build: impl for<'s> FnOnce(PopoverPanel<'s>) -> PopoverPanel<'s>,
+) -> PopoverRoot {
+    let t = use_theme();
+    let design = crate::use_design();
+    let root = popper(div(), gui::style::Origin::Anchor)
+        .named("popover-content")
+        .background(t.bind_ink(crate::theme::Tone::role(ColorRole::Popover)))
+        .text_color(t.bind_ink(crate::theme::Tone::role(ColorRole::PopoverForeground)))
+        .width(move || design.popover().width)
+        .radius(move || t.corner(design.popover().corner))
+        .border(1.0)
+        .border_color(t.bind_ink(crate::theme::Tone::role(ColorRole::Border)))
+        .padding(16.0)
+        .shadow(move || t.shadow(design.elevation().popup.shadow));
+    let panel = build(PopoverPanel {
+        root,
+        placement: Popper::DEFAULT.side_offset(4.0),
         auto_focus: true,
         force_mount: false,
-    };
-}
-
-impl Part<PopoverContentProps> {
-    /// On `side` of its anchor (`side="…"`; below by default).
-    #[must_use]
-    pub fn side(self, side: Side) -> Self {
-        self.with_props(|p| p.side = side)
-    }
-
-    /// Lined up with its anchor by `align` (`align="…"`; centred by default).
-    #[must_use]
-    pub fn align(self, align: SideAlign) -> Self {
-        self.with_props(|p| p.align = align)
-    }
-
-    /// Whether opening takes focus off the page (`@open-auto-focus.prevent`
-    /// is `false`): without it, typing in the field that opened it goes on,
-    /// and closing gives nothing back.
-    #[must_use]
-    pub fn open_auto_focus(self, auto_focus: bool) -> Self {
-        self.with_props(|p| p.auto_focus = auto_focus)
-    }
-
-    /// Kept mounted while closed (`force-mount`): hidden in its place, the
-    /// same instances and state when it opens again.
-    #[must_use]
-    pub fn force_mount(self) -> Self {
-        self.with_props(|p| p.force_mount = true)
+        brand: Default::default(),
+    });
+    PopoverRoot {
+        root: div().named("popover").display(Display::Flex).inline(true),
+        trigger: trigger.into(),
+        wrap: None,
+        anchor: None,
+        panel: panel.root,
+        placement: panel.placement,
+        options: PopoverOptions {
+            keep_mounted: panel.force_mount,
+            open_auto_focus: panel.auto_focus,
+            ..Default::default()
+        },
+        open: Bind::default(),
     }
 }
 
-/// The panel, below its anchor and centred on it, 4px away
-/// (`PopoverContent`); style and fill it as a `Div`. Nothing renders while
-/// the popover is closed, unless it is kept mounted (`.force_mount()`).
-#[must_use]
-pub fn popover_content() -> Part<PopoverContentProps> {
-    let t = theme();
-    let root = popper(div(), Origin::Anchor)
-        .named("popover-content")
-        .background(t.popover)
-        .text_color(t.popover_foreground)
-        .width(288.0)
-        .radius(8.0)
-        .border(1.0)
-        .border_color(t.border)
-        .padding(16.0)
-        .shadow(POPUP_SHADOW);
-    Part::new(PopoverContentProps::DEFAULT, root, |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let popover = use_root::<PopoverContext>("popover_content", "popover");
-            if let Some(o) = popover {
-                // The content's own props are options of the popover: an
-                // effect hands them up, now and as they change (setup, as a
-                // render, writes nothing it did not make).
-                gui::Effect::new(move || o.content.set(props.with(|p| p.props)));
-            }
-            move || {
-                let Some(o) = popover else {
-                    return Element::Empty;
-                };
-                let (p, root) = props.with(|p| (p.props, p.slot.0.clone()));
-                match o.popover.presence() {
-                    Presence::Gone => Element::Empty,
-                    // Kept, hidden where it would float from: a layer is no
-                    // step of its instances' identity, so they stay.
-                    Presence::Kept => root.display(Display::None).into_element(),
-                    Presence::Open => {
-                        let at = Popper::DEFAULT.side(p.side).align(p.align).side_offset(4.0);
-                        o.popover.floating(root, &at).into_element()
-                    }
-                }
-            }
+impl Fluent for PopoverRoot {}
+impl Styled for PopoverRoot {
+    fn style_and_bindings(&mut self) -> (&mut gui::Style, Option<&mut gui::value::Bindings>) {
+        self.root.style_and_bindings()
+    }
+}
+
+impl PopoverRoot {
+    /// Lay the trigger inside another control, such as a tags input.
+    pub fn wrap_trigger<E: IntoElement>(mut self, wrap: impl Fn(Div) -> E + 'static) -> Self {
+        self.wrap = Some(std::rc::Rc::new(move |trigger| wrap(trigger).into_element()));
+        self
+    }
+
+    pub fn anchor(mut self, anchor: Div) -> Self {
+        self.anchor = Some(anchor.key(primitives::popover::ANCHOR_KEY).into_element());
+        self
+    }
+
+    /// Replace the explicit anchor when its key changes while retaining the panel.
+    pub fn anchor_by<K: Clone + Eq + std::fmt::Debug + 'static>(
+        mut self,
+        key: impl Fn() -> K + 'static,
+        anchor: impl Fn(&K) -> Div + 'static,
+    ) -> Self {
+        self.anchor = Some(
+            gui::component::dynamic_view(key, move |k| anchor(k).key(primitives::popover::ANCHOR_KEY)).into_element(),
+        );
+        self
+    }
+
+    pub fn open(mut self, open: impl Into<Model<bool>>) -> Self {
+        self.open = self.open.with_model(open);
+        self
+    }
+
+    pub fn default_open(mut self, open: bool) -> Self {
+        self.open = self.open.with_default(open);
+        self
+    }
+
+    pub fn on_open_change(mut self, f: impl Into<gui::Callback<bool>>) -> Self {
+        self.open = self.open.on_change(f);
+        self
+    }
+
+    pub fn modal(mut self, modal: bool) -> Self {
+        self.options.modal = modal;
+        self
+    }
+
+    pub fn on_dismiss(mut self, f: impl Into<Veto>) -> Self {
+        self.options.veto = Some(f.into());
+        self
+    }
+}
+
+impl IntoElement for PopoverRoot {
+    fn into_element(self) -> Element {
+        gui::component::once::component(move || {
+            let options = self.options;
+            let keep = options.keep_mounted;
+            let p = Popover::new(gui::component::once::use_model(self.open), move || options.clone());
+            gui::provide(p);
+            let trigger = p.trigger(self.trigger);
+            let trigger = match self.wrap {
+                Some(wrap) => wrap(trigger),
+                None => trigger.into_element(),
+            };
+            let placement = self.placement.positioning();
+            let panel = self.panel;
+            let layer = if keep {
+                gui::deferred_at(
+                    move || {
+                        if p.is_open() {
+                            placement
+                        } else {
+                            gui::Positioning::InFlow
+                        }
+                    },
+                    div()
+                        .display(move || if p.is_open() { Display::Block } else { Display::None })
+                        .inline(true)
+                        .child(p.content(panel)),
+                )
+                .anchor_part(primitives::popover::ANCHOR_KEY)
+                .into_element()
+            } else {
+                gui::component::show(
+                    move || p.is_open(),
+                    move || {
+                        gui::deferred(placement, p.content(panel.clone())).anchor_part(primitives::popover::ANCHOR_KEY)
+                    },
+                )
+                .into_element()
+            };
+            self.root.child(trigger).child(self.anchor).child(layer)
         })
-    })
+        .into_element()
+    }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gui::{Scenario, Signal, text};
+    use gui::{Scenario, Signal};
 
     /// A component counting the bumps it hears.
     fn counter(bump: Signal<u32>) -> Element {
-        component((), move |_| {
+        gui::component::once::component(move || {
             let n = Signal::new(0_u32);
             let _bumps = gui::watch(move || bump.get(), move |_, _| n.update(|v| *v = v.saturating_add(1)));
-            move || text(format!("n {}", n.get())).into_element()
+            gui::text_bound(move || format!("n {}", n.get()))
         })
         .into_element()
     }
@@ -347,10 +249,8 @@ mod tests {
         let bump = Signal::new(0_u32);
         let mut s = Scenario::measuring(
             move || {
-                popover()
+                popover(div().child("Open"), |p| p.force_mount().child(counter(bump)))
                     .open(open)
-                    .child(popover_trigger(div().child("Open")))
-                    .child(popover_content().force_mount().child(counter(bump)))
                     .into_element()
             },
             400,
@@ -366,6 +266,7 @@ mod tests {
         s.act("close", || open.set(false));
         s.settle().expect("settled");
         assert!(shown(&s).is_empty(), "closed, nothing shows");
+        assert!(s.open_layers().is_empty(), "a kept panel releases its focus scope");
         s.act("open", || open.set(true));
         s.settle().expect("settled");
         assert_eq!(shown(&s), ["n 1"], "the same counter, its count kept");
@@ -381,21 +282,15 @@ mod tests {
             .expect("the node on screen")
     }
 
-    /// An explicit anchor tells the popover from its setup that it is there
-    /// (through an effect: a setup writes nothing it did not make), and the
-    /// content opens against it, in the first frame.
+    /// An initially open panel resolves its explicit anchor in the first frame.
     #[test]
     fn an_explicit_anchor_mounts_and_places_the_content_below_it() {
         let open = Signal::new(true);
         let mut s = Scenario::measuring(
             move || {
-                popover()
+                popover(div().child("Open"), |p| p.child("Inside"))
                     .open(open)
-                    .child(popover_trigger(div().child("Open")))
-                    .child(popover_anchor(
-                        div().named("the-anchor").margin_top(200.0).width(40.0).height(20.0),
-                    ))
-                    .child(popover_content().child("Inside"))
+                    .anchor(div().named("the-anchor").margin_top(200.0).width(40.0).height(20.0))
                     .into_element()
             },
             400,
@@ -412,29 +307,26 @@ mod tests {
         );
     }
 
-    /// An anchor replaced in one update (keyed anew): the new one joins
-    /// before the old one leaves, and the old one's leaving does not take
-    /// the anchor away from the new one, so the content stays below it.
+    /// Moving a keyed anchor repositions the retained content independently of its trigger.
     #[test]
     fn an_anchor_replaced_in_one_update_keeps_the_content_below_it() {
         let open = Signal::new(true);
         let which = Signal::new(false);
         let mut s = Scenario::measuring(
             move || {
-                popover()
+                popover(div().child("Open"), |p| p.child("Inside"))
                     .open(open)
-                    .child(popover_trigger(div().child("Open")))
-                    .child(
-                        div()
-                            .key(gui::key_of(if which.get() { "second" } else { "first" }))
-                            .child(popover_anchor(
-                                div().named("the-anchor").margin_top(200.0).width(40.0).height(20.0),
-                            )),
+                    .anchor_by(
+                        move || which.get(),
+                        |second| {
+                            div()
+                                .named("the-anchor")
+                                .margin_top(if *second { 200.0 } else { 120.0 })
+                                .width(40.0)
+                                .height(20.0)
+                        },
                     )
-                    // Below the anchor: content placed against the whole
-                    // popover would sit under this, far from the anchor.
-                    .child(div().height(100.0))
-                    .child(popover_content().child("Inside"))
+                    .wrap_trigger(|trigger| div().height(320.0).child(trigger))
                     .into_element()
             },
             400,
@@ -443,10 +335,12 @@ mod tests {
         )
         .expect("a scenario");
         s.settle().expect("settled");
+        let first = bounds_of(&s, "the-anchor");
         s.act("replace the anchor", || which.set(true));
         s.settle().expect("settled");
         let anchor = bounds_of(&s, "the-anchor");
         let content = bounds_of(&s, "popover-content");
+        assert_ne!(anchor.y, first.y, "the replacement anchor moved");
         let gap = content.y - (anchor.y + anchor.height);
         assert!(
             (0.0..50.0).contains(&gap),

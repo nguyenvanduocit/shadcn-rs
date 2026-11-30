@@ -2,10 +2,7 @@ use std::time::Duration;
 
 use gui::prelude::*;
 use gui::{ScenarioError, div};
-use shadcn::{
-    ButtonSize, ButtonVariant, Toast, ToastKind, button, dialog, dialog_content, dialog_description, dialog_header,
-    dialog_title, dialog_trigger, toast, toaster,
-};
+use shadcn::{ButtonSize, ButtonVariant, Toast, ToastKind, button, dialog, toast, toaster};
 
 use crate::{Render, Shot, demo, motion_frames, page};
 
@@ -47,44 +44,37 @@ pub fn render() -> Render {
             }));
         page(
             "Sonner",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo(
+            gui::column(|column| {
+                column.hug(demo(
                     "SonnerDemo.vue",
                     outline("Show Toast").on_click(|_| {
                         toast(event_created());
                     }),
-                ))
-                .child(demo("SonnerTypesDemo.vue", types))
-                .child(demo(
+                ));
+                column.hug(demo("SonnerTypesDemo.vue", types));
+                column.hug(demo(
                     "SonnerWithDialogDemo.vue",
                     // A press on a toast is no press outside the dialog: the
                     // toaster's layer is above it, so the dialog stays open.
                     div().display(Display::Flex).child(
-                        dialog().child(dialog_trigger(outline("Dialog with toast"))).child(
-                            dialog_content()
-                                .max_width(448.0)
-                                .child(
-                                    dialog_header()
-                                        .child(dialog_title("Vue Sonner Toast"))
-                                        .child(dialog_description("Dialog with toast")),
-                                )
-                                .child(
-                                    div().display(Display::Grid).gap(16.0).child(
-                                        button(ButtonVariant::Default, ButtonSize::Sm)
-                                            .padding_x(12.0)
-                                            .on_click(|_| {
-                                                toast(event_created());
-                                            })
-                                            .child("Toast"),
-                                    ),
+                        dialog("Vue Sonner Toast", |p| {
+                            p.description("Dialog with toast").max_width(448.0).child(
+                                div().display(Display::Grid).gap(16.0).child(
+                                    button(ButtonVariant::Default, ButtonSize::Sm)
+                                        .padding_x(12.0)
+                                        .on_click(|_| {
+                                            toast(event_created());
+                                        })
+                                        .child("Toast"),
                                 ),
-                        ),
+                            )
+                        })
+                        .trigger(outline("Dialog with toast")),
                     ),
-                ))
-                .child(toaster()),
+                ));
+                column.hug(toaster());
+            })
+            .gap(32.0),
         )
     })
 }

@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use gui::prelude::*;
-use gui::{Modifiers, NamedKey, ScenarioError, Side, SideAlign, div, text};
-use shadcn::{ButtonSize, ButtonVariant, button, tooltip, tooltip_content, tooltip_trigger};
+use gui::{Modifiers, NamedKey, ScenarioError, Side, SideAlign, column, row, text};
+use shadcn::{ButtonSize, ButtonVariant, button, tooltip};
 
 use crate::{MOTION_MS, Render, Shot, demo, motion_frames, page, section};
 
@@ -15,44 +15,39 @@ const SIDES: [(&str, Side); 4] = [
 
 pub fn render() -> Render {
     Box::new(move || {
-        let hover_button =
-            |label: &str| tooltip_trigger(button(ButtonVariant::Outline, ButtonSize::Default).child(label.to_owned()));
+        let hover_button = |label: &str| button(ButtonVariant::Outline, ButtonSize::Default).child(label.to_owned());
         page(
             "Tooltip",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(40.0)
-                .child(demo(
+            column(|lay| {
+                lay.hug(demo(
                     "TooltipDemo.vue",
-                    tooltip()
-                        .child(hover_button("Hover"))
-                        .child(tooltip_content().child(text("Add to library"))),
-                ))
-                .child(section(
+                    tooltip(hover_button("Hover"), text("Add to library")),
+                ));
+                lay.hug(section(
                     "Sides",
-                    div()
-                        .display(Display::Flex)
-                        .gap(8.0)
-                        .padding_left(112.0)
-                        .children(SIDES.iter().map(|(name, side)| {
-                            tooltip().child(hover_button(name)).child(
-                                tooltip_content()
-                                    .side(*side)
-                                    .align(SideAlign::Center)
-                                    .child(text("Add to library")),
-                            )
-                        })),
-                ))
-                .child(section(
+                    row(|buttons| {
+                        for (name, side) in SIDES {
+                            buttons.hug(
+                                tooltip(hover_button(name), text("Add to library"))
+                                    .side(side)
+                                    .align(SideAlign::Center),
+                            );
+                        }
+                    })
+                    .gap(8.0)
+                    .padding_left(112.0),
+                ));
+                lay.hug(section(
                     "700ms delay",
-                    div().display(Display::Flex).child(
-                        tooltip()
-                            .delay_duration(Duration::from_millis(700))
-                            .child(hover_button("Wait for it"))
-                            .child(tooltip_content().child(text("Took its time"))),
-                    ),
-                )),
+                    row(|buttons| {
+                        buttons.hug(
+                            tooltip(hover_button("Wait for it"), text("Took its time"))
+                                .delay_duration(Duration::from_millis(700)),
+                        );
+                    }),
+                ));
+            })
+            .gap(40.0),
         )
     })
 }

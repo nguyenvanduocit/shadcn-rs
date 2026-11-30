@@ -45,7 +45,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gui::{Bounds, Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, Layer, Placement, Role, Signal, UseModel};
+use gui::component::once::UseModel;
+use gui::{Bounds, Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, Layer, Placement, Role, Signal};
 
 use crate::dialog::Veto;
 use crate::hover::{Boxes, Delay, Grace};
@@ -283,8 +284,8 @@ impl TooltipProvider {
 }
 
 /// A tooltip's state: made once in its root's setup (`Copy`).
-pub struct Tooltip<P: 'static> {
-    open: UseModel<P, bool>,
+pub struct Tooltip {
+    open: UseModel<bool>,
     provider: TooltipProvider,
     overrides: Signal<Rc<dyn Fn() -> TooltipOverrides>>,
     state: Signal<TooltipState>,
@@ -294,6 +295,7 @@ pub struct Tooltip<P: 'static> {
     placed: Signal<Option<Placement>>,
     trigger: FocusHandle,
     /// The pointer moved on the trigger since it came: opened once.
+    hovered: Signal<bool>,
     moved: Signal<bool>,
     /// The trigger was just pressed: the focus that press gives opens
     /// nothing.
@@ -303,21 +305,21 @@ pub struct Tooltip<P: 'static> {
     window: u64,
 }
 
-impl<P: 'static> Clone for Tooltip<P> {
+impl Clone for Tooltip {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for Tooltip<P> {}
+impl Copy for Tooltip {}
 
-impl<P: 'static> PartialEq for Tooltip<P> {
+impl PartialEq for Tooltip {
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
     }
 }
 
-impl<P: 'static> std::fmt::Debug for Tooltip<P> {
+impl std::fmt::Debug for Tooltip {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Tooltip").field("id", &self.id).finish_non_exhaustive()
     }
@@ -333,13 +335,13 @@ struct Resolved {
     disabled: bool,
 }
 
-impl<P: 'static> Tooltip<P> {
+impl Tooltip {
     /// A tooltip open as `open` says, under `provider`, with its own
     /// `overrides`; called in its root's setup, which owns its timers.
     #[must_use]
     #[track_caller]
     pub fn new(
-        open: UseModel<P, bool>,
+        open: UseModel<bool>,
         provider: TooltipProvider,
         overrides: impl Fn() -> TooltipOverrides + 'static,
     ) -> Self {
@@ -347,7 +349,7 @@ impl<P: 'static> Tooltip<P> {
         let window = gui::focus::window_id().get();
         let state = Signal::labeled(
             "tooltip state",
-            if gui::untracked(|| open.get()) {
+            if gui::untracked(|| open.get().unwrap_or(false)) {
                 TooltipState::InstantOpen
             } else {
                 TooltipState::Closed
@@ -368,6 +370,7 @@ impl<P: 'static> Tooltip<P> {
             linked: Linked::new(Points::DescribedBy),
             placed: Signal::labeled("tooltip placed", None),
             trigger: FocusHandle::new(),
+            hovered: Signal::new(false),
             moved: Signal::new(false),
             pressed: Signal::new(false),
             id,
@@ -386,7 +389,7 @@ impl<P: 'static> Tooltip<P> {
         // However it opens or closes (the caller's write included): the
         // provider's window, one open in the window, the state the look reads.
         gui::watch(
-            move || open.get(),
+            move || open.get().unwrap_or(false),
             move |is_open, _| {
                 if *is_open {
                     if tip.state.get_untracked() == TooltipState::Closed {
@@ -409,11 +412,13 @@ impl<P: 'static> Tooltip<P> {
             move || tip.trigger.is_focused(),
             move |focused, _| {
                 let r = tip.resolved();
-                if r.disabled {
+                if !*focused {
+                    if !r.disabled || !tip.hovered.get_untracked() {
+                        tip.close();
+                    }
                     return;
                 }
-                if !*focused {
-                    tip.close();
+                if r.disabled {
                     return;
                 }
                 if tip.pressed.get_untracked() {
@@ -463,7 +468,7 @@ impl<P: 'static> Tooltip<P> {
     /// Whether it is open (tracked).
     #[must_use]
     pub fn is_open(self) -> bool {
-        self.open.get()
+        self.open.get().unwrap_or(false)
     }
 
     /// How it is open (tracked): what its trigger's and content's look read.
@@ -492,7 +497,7 @@ impl<P: 'static> Tooltip<P> {
 
     fn open_now(self) {
         self.opening.cancel();
-        if !self.open.get_untracked() {
+        if !self.open.get_untracked().unwrap_or(false) {
             self.state.set(TooltipState::InstantOpen);
         }
         self.open.set(true);
@@ -511,7 +516,7 @@ impl<P: 'static> Tooltip<P> {
         }
         let (delay, open, state) = (self.resolved().delay, self.open, self.state);
         self.opening.after(delay, move || {
-            if !open.get_untracked() {
+            if !open.get_untracked().unwrap_or(false) {
                 state.set(TooltipState::DelayedOpen);
             }
             open.set(true);
@@ -530,7 +535,7 @@ impl<P: 'static> Tooltip<P> {
     #[must_use]
     pub fn trigger(self, d: Div) -> Div {
         let id = self.id;
-        let open = self.is_open();
+        let open = move || self.is_open();
         self.linked
             .trigger(d.track_focus(self.trigger), open)
             .on_measured(move |b| {
@@ -549,6 +554,7 @@ impl<P: 'static> Tooltip<P> {
                 self.enter();
             })
             .on_hover(move |inside| {
+                self.hovered.set(inside);
                 self.grace.trigger(inside);
                 if inside {
                     return;
@@ -557,6 +563,12 @@ impl<P: 'static> Tooltip<P> {
                 self.pressed.set(false);
                 let r = self.resolved();
                 if r.disabled {
+                    self.grace.clear();
+                    if self.trigger.is_focused() {
+                        self.opening.cancel();
+                    } else {
+                        self.close();
+                    }
                     return;
                 }
                 if !r.hoverable {
@@ -564,7 +576,7 @@ impl<P: 'static> Tooltip<P> {
                     return;
                 }
                 self.opening.cancel();
-                if !self.open.get_untracked() {
+                if !self.open.get_untracked().unwrap_or(false) {
                     return;
                 }
                 match self.placed.get_untracked().as_ref().map(Boxes::of) {
@@ -578,7 +590,7 @@ impl<P: 'static> Tooltip<P> {
                 if r.disabled {
                     return;
                 }
-                if r.closing_trigger && self.open.get_untracked() {
+                if r.closing_trigger && self.open.get_untracked().unwrap_or(false) {
                     self.close();
                 }
                 self.pressed.set(true);
@@ -757,17 +769,10 @@ mod tests {
 
         use super::{CLOSERS, CLOSERS_DROPPED, Tooltip, TooltipOverrides, open_alone, open_in, shut};
 
-        #[derive(Clone, PartialEq)]
-        struct Props {
-            open: gui::Bind<bool>,
-        }
         std::thread::spawn(|| {
             let make = || {
-                let props = gui::Signal::new(Props {
-                    open: gui::Bind::default_value(false),
-                });
                 Tooltip::new(
-                    gui::use_model(props, |p: &Props| &p.open),
+                    gui::component::once::use_model(gui::Bind::default_value(false)),
                     TooltipProvider::new(TooltipOptions::default),
                     TooltipOverrides::default,
                 )
@@ -817,19 +822,12 @@ mod tests {
         use super::{Tooltip, TooltipOverrides, open_in};
 
         /// Where a turn hands out the tooltip it made.
-        type Made = Rc<Cell<Option<Tooltip<Props>>>>;
+        type Made = Rc<Cell<Option<Tooltip>>>;
 
-        #[derive(Clone, PartialEq)]
-        struct Props {
-            open: gui::Bind<bool>,
-        }
         std::thread::spawn(|| {
             let make = || {
-                let props = gui::Signal::new(Props {
-                    open: gui::Bind::default_value(false),
-                });
                 Tooltip::new(
-                    gui::use_model(props, |p: &Props| &p.open),
+                    gui::component::once::use_model(gui::Bind::default_value(false)),
                     TooltipProvider::new(TooltipOptions::default),
                     TooltipOverrides::default,
                 )

@@ -6,8 +6,8 @@ use gui::{
 use shadcn::focus::StateLook;
 use shadcn::{
     ButtonSize, ButtonVariant, CalendarDate, CalendarLayout, CalendarLocale, CalendarProps, CalendarSystem, MonthWidth,
-    Part, PopoverProps, SelectModel, SelectSize, WeekdayFormat, button, calendar, calendar_month_select, input,
-    input_time, label, popover, popover_content, popover_trigger, select, theme,
+    Part, PopoverRoot, SelectModel, SelectSize, WeekdayFormat, button, calendar, calendar_month_select, input,
+    input_time, label, popover, select, theme,
 };
 
 use crate::{Render, Shot, demo, page, section};
@@ -199,21 +199,17 @@ fn labelled(name: &str, control: impl IntoElement) -> gui::Div {
 
 /// A date picker's trigger and its popover calendar (`PopoverContent
 /// class="w-auto overflow-hidden p-0" align="start|end"`).
-fn picker(
-    open: Signal<bool>,
-    trigger: impl Into<gui::Div>,
-    align: SideAlign,
-    cal: impl IntoElement,
-) -> Part<PopoverProps> {
-    popover().open(open).child(popover_trigger(trigger)).child(
-        popover_content()
+fn picker(open: Signal<bool>, trigger: impl Into<gui::Div>, align: SideAlign, cal: impl IntoElement) -> PopoverRoot {
+    popover(trigger, |panel| {
+        panel
             .side(Side::Bottom)
             .align(align)
             .width(Length::Auto)
             .overflow(Overflow::Hidden)
             .padding(0.0)
-            .child(cal),
-    )
+            .child(cal)
+    })
+    .open(open)
 }
 
 /// A calendar on the page's fixed today.
@@ -282,7 +278,9 @@ pub fn render() -> Render {
                         .width(128.0)
                         .justify_content(Justify::Between)
                         .font_weight(400)
-                        .child(date_time.get().map_or_else(|| "Select date".to_owned(), numeric))
+                        .child(gui::text_bound(move || {
+                            date_time.get().map_or_else(|| "Select date".to_owned(), numeric)
+                        }))
                         .child(icon(Icon::ChevronDown)),
                     SideAlign::Start,
                     cal().model(date_time).on_change(move |_| date_time_open.set(false)),
@@ -301,7 +299,9 @@ pub fn render() -> Render {
                     .width(192.0)
                     .justify_content(Justify::Between)
                     .font_weight(400)
-                    .child(birth.get().map_or_else(|| "Select date".to_owned(), numeric))
+                    .child(gui::text_bound(move || {
+                        birth.get().map_or_else(|| "Select date".to_owned(), numeric)
+                    }))
                     .child(icon(Icon::ChevronDown)),
                 SideAlign::Start,
                 cal()
@@ -311,22 +311,30 @@ pub fn render() -> Render {
             ),
         );
 
-        let picked_day = picker_date.get();
+        let th = shadcn::use_theme();
+        let picker_button = button(ButtonVariant::Outline, ButtonSize::Default);
+        let interaction = picker_button.interaction();
         let picker_demo = picker(
             picker_open,
-            button(ButtonVariant::Outline, ButtonSize::Default)
+            picker_button
                 .width(240.0)
                 .justify_content(Justify::Start)
                 .text_align(TextAlign::Left)
                 .font_weight(400)
-                .when(picked_day.is_none(), |b| {
-                    // Over the outline button's rest: its hover text stays over it.
-                    let i = b.interaction();
-                    b.text_color(t.muted_foreground)
-                        .text_color_while(move || i.hovered(), t.accent_foreground)
+                .text_color(move || {
+                    use shadcn::theme::ColorRole;
+                    th.color(if interaction.hovered() {
+                        ColorRole::AccentForeground
+                    } else if picker_date.get().is_none() {
+                        ColorRole::MutedForeground
+                    } else {
+                        ColorRole::Foreground
+                    })
                 })
                 .child(icon(Icon::Calendar))
-                .child(picked_day.map_or_else(|| "Pick a date".to_owned(), long)),
+                .child(gui::text_bound(move || {
+                    picker_date.get().map_or_else(|| "Pick a date".to_owned(), long)
+                })),
             SideAlign::Start,
             cal()
                 .model(picker_date)

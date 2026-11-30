@@ -671,25 +671,30 @@ impl<T: Clone + 'static> Toaster<T> {
     /// toast within the limit (one past it is not read), made again as it
     /// is updated, so it is read again.
     fn announcer(self, anchor: Option<ToastAnchor>) -> Div {
-        let (label, limit) = self.options.with(|o| (o.label.clone(), o.limit));
-        let nodes: Vec<Div> = self.shown.with(|all| {
-            all.iter()
-                .take(limit.unwrap_or(usize::MAX))
-                .filter(|s| s.anchor == anchor)
-                .map(|s| {
-                    let live = match s.sensitivity {
+        let nodes = gui::component::each(
+            move || {
+                let (label, limit) = self.options.with(|o| (o.label.clone(), o.limit));
+                self.shown.with(|all| {
+                    all.iter()
+                        .take(limit.unwrap_or(usize::MAX))
+                        .filter(|s| s.anchor == anchor)
+                        .map(|s| (s.id, s.updates, s.sensitivity, s.announcement.read(&label)))
+                        .collect()
+                })
+            },
+            |item| (item.0, item.1),
+            |row| {
+                let (_, _, sensitivity, label) = row.item_untracked();
+                div()
+                    .role(Role::Status)
+                    .aria_live(match sensitivity {
                         Sensitivity::Foreground => Live::Assertive,
                         Sensitivity::Background => Live::Polite,
-                    };
-                    div()
-                        .key(s.id.0.rotate_left(32) ^ s.updates)
-                        .role(Role::Status)
-                        .aria_live(live)
-                        .aria_label(s.announcement.read(&label))
-                })
-                .collect()
-        });
-        visually_hidden(div().named("toast-announcer"), Hidden::Visually).children(nodes)
+                    })
+                    .aria_label(label)
+            },
+        );
+        visually_hidden(div().named("toast-announcer"), Hidden::Visually).child(nodes)
     }
 
     /// The region's focus: what the hotkey, and a close from the keyboard,
@@ -721,7 +726,7 @@ impl<T: Clone + 'static> Toaster<T> {
     pub fn toast(self, d: Div, id: ToastId) -> Div {
         d.role(Role::Group)
             .focusable()
-            .inert(self.limited(id))
+            .inert(move || self.limited(id))
             .on_key_down(move |ev| {
                 if !ev.is(NamedKey::Escape) {
                     return false;

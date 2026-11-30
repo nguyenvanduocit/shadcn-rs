@@ -56,11 +56,12 @@
 use std::panic::Location;
 use std::rc::Rc;
 
+use gui::component::once::UseModel;
 use gui::element::Node;
 use gui::focus::FocusId;
 use gui::{
     AutoFocus, Callback, Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, FocusScope, Layer, NodeRef,
-    PointerButton, Role, Signal, UseModel,
+    PointerButton, Role, Signal,
 };
 
 use crate::presence::Presence;
@@ -268,8 +269,8 @@ pub(crate) enum Kind {
 
 /// A dialog's state: made once in its root's setup (`Copy`), provided to its
 /// parts.
-pub struct Dialog<P: 'static> {
-    open: UseModel<P, bool>,
+pub struct Dialog {
+    open: UseModel<bool>,
     options: Signal<Rc<dyn Fn() -> DialogOptions>>,
     linked: Linked,
     names: Names,
@@ -281,21 +282,21 @@ pub struct Dialog<P: 'static> {
     opener: Signal<Option<FocusId>>,
 }
 
-impl<P: 'static> Clone for Dialog<P> {
+impl Clone for Dialog {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for Dialog<P> {}
+impl Copy for Dialog {}
 
-impl<P: 'static> PartialEq for Dialog<P> {
+impl PartialEq for Dialog {
     fn eq(&self, other: &Self) -> bool {
         self.options == other.options
     }
 }
 
-impl<P: 'static> std::fmt::Debug for Dialog<P> {
+impl std::fmt::Debug for Dialog {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Dialog")
             .field("kind", &self.kind)
@@ -303,18 +304,18 @@ impl<P: 'static> std::fmt::Debug for Dialog<P> {
     }
 }
 
-impl<P: 'static> Dialog<P> {
+impl Dialog {
     /// A dialog open as `open` says, as `options` choose (read tracked where
     /// the content renders, untracked when a request arrives); called in its
     /// root's setup.
     #[must_use]
     #[track_caller]
-    pub fn new(open: UseModel<P, bool>, options: impl Fn() -> DialogOptions + 'static) -> Self {
+    pub fn new(open: UseModel<bool>, options: impl Fn() -> DialogOptions + 'static) -> Self {
         Self::of(Kind::Dialog, open, Rc::new(options))
     }
 
     #[track_caller]
-    pub(crate) fn of(kind: Kind, open: UseModel<P, bool>, options: Rc<dyn Fn() -> DialogOptions>) -> Self {
+    pub(crate) fn of(kind: Kind, open: UseModel<bool>, options: Rc<dyn Fn() -> DialogOptions>) -> Self {
         let d = Self {
             open,
             options: Signal::new(options),
@@ -373,7 +374,7 @@ impl<P: 'static> Dialog<P> {
     /// already false).
     #[must_use]
     pub fn is_open(self) -> bool {
-        self.open.get()
+        self.open.get().unwrap_or(false)
     }
 
     /// Open or close it, as the caller's code or a part does.
@@ -407,12 +408,12 @@ impl<P: 'static> Dialog<P> {
     /// expanded and controls it while open.
     #[must_use]
     pub fn trigger(self, d: Div) -> Div {
-        let open = self.is_open();
+        let open = move || self.is_open();
         self.linked
             .trigger(d.track_focus(self.trigger), open)
             .aria_has_popup(gui::HasPopup::Dialog)
             .aria_expanded(open)
-            .on_click(move |_| self.set_open(!self.open.get_untracked()))
+            .on_click(move |_| self.set_open(!self.open.get_untracked().unwrap_or(false)))
     }
 
     /// `d` as a close button: pressing it closes the dialog.
@@ -473,12 +474,14 @@ impl<P: 'static> Dialog<P> {
             Kind::Alert => Role::AlertDialog,
         };
         let d = self.linked.content(d, false).role(role).labelled_by(self.names.title);
-        let d = if self.options().described {
-            d.described_by(self.names.description)
-        } else {
-            d
-        };
-        d.layer(self.layer())
+        d.described_by(move || {
+            if self.options().described {
+                vec![self.names.description]
+            } else {
+                Vec::new()
+            }
+        })
+        .layer(move || self.layer())
     }
 
     /// The content's layer, as the options now say (tracked).

@@ -7,4 +7,6 @@ cargo test -q --release --locked -p gui --test overflow_measure -- --ignored --n
 cargo test -q --release --locked -p shadcn --test base_measure -- --ignored --nocapture --test-threads=1
 cargo test -q --release --locked -p gui --test components content_moved_onto_a_layer_and_back_keeps_its_instances -- --nocapture --test-threads=1
 cargo test -q --release --locked -p gui --test relocate flip_preserves_sibling_writes -- --nocapture --test-threads=1
+cargo test -q --release --locked -p shadcn --test overlay_measure -- --ignored --nocapture --test-threads=1
 cargo test -q --release --locked -p gui --test layer_policy classes_8_10_11_four_policy_edits -- --nocapture --test-threads=1
+cargo test -q --release --locked -p shadcn --test menu_measure -- --ignored --nocapture --test-threads=1

@@ -33,9 +33,8 @@
 
 use std::rc::Rc;
 
-use gui::{
-    AutoFocus, Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, FocusScope, Layer, Role, Signal, UseModel,
-};
+use gui::component::once::UseModel;
+use gui::{AutoFocus, Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, FocusScope, Layer, Role, Signal};
 
 use crate::dialog::Veto;
 use crate::presence::Presence;
@@ -72,8 +71,8 @@ impl Default for PopoverOptions {
 }
 
 /// A popover's state: made once in its root's setup (`Copy`).
-pub struct Popover<P: 'static> {
-    open: UseModel<P, bool>,
+pub struct Popover {
+    open: UseModel<bool>,
     options: Signal<Rc<dyn Fn() -> PopoverOptions>>,
     linked: Linked,
     trigger: FocusHandle,
@@ -87,32 +86,32 @@ pub struct Popover<P: 'static> {
 /// declares the content.
 pub const ANCHOR_KEY: gui::ElementKey = 0x0070_6f70_616e_6368;
 
-impl<P: 'static> Clone for Popover<P> {
+impl Clone for Popover {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for Popover<P> {}
+impl Copy for Popover {}
 
-impl<P: 'static> PartialEq for Popover<P> {
+impl PartialEq for Popover {
     fn eq(&self, other: &Self) -> bool {
         self.options == other.options
     }
 }
 
-impl<P: 'static> std::fmt::Debug for Popover<P> {
+impl std::fmt::Debug for Popover {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Popover").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static> Popover<P> {
+impl Popover {
     /// A popover open as `open` says, as `options` choose; called in its
     /// root's setup.
     #[must_use]
     #[track_caller]
-    pub fn new(open: UseModel<P, bool>, options: impl Fn() -> PopoverOptions + 'static) -> Self {
+    pub fn new(open: UseModel<bool>, options: impl Fn() -> PopoverOptions + 'static) -> Self {
         Self {
             open,
             options: Signal::new(Rc::new(options)),
@@ -170,7 +169,7 @@ impl<P: 'static> Popover<P> {
     /// Whether it is open (tracked).
     #[must_use]
     pub fn is_open(self) -> bool {
-        self.open.get()
+        self.open.get().unwrap_or(false)
     }
 
     pub fn set_open(self, open: bool) {
@@ -194,12 +193,12 @@ impl<P: 'static> Popover<P> {
     /// expanded and controls it while open.
     #[must_use]
     pub fn trigger(self, d: Div) -> Div {
-        let open = self.is_open();
+        let open = move || self.is_open();
         self.linked
             .trigger(d.track_focus(self.trigger), open)
             .aria_has_popup(gui::HasPopup::Dialog)
             .aria_expanded(open)
-            .on_click(move |_| self.set_open(!self.open.get_untracked()))
+            .on_click(move |_| self.set_open(!self.open.get_untracked().unwrap_or(false)))
     }
 
     /// `d` as a close button: pressing it closes the popover.
@@ -213,7 +212,10 @@ impl<P: 'static> Popover<P> {
     /// says, inside the deferred layer [`crate::popper::Popper`] places.
     #[must_use]
     pub fn content(self, d: Div) -> Div {
-        self.linked.content(d, true).role(Role::Dialog).layer(self.layer())
+        self.linked
+            .content(d, true)
+            .role(Role::Dialog)
+            .layer(move || self.layer())
     }
 
     fn layer(self) -> Layer {

@@ -13,8 +13,9 @@
 //!   ADR-0025).
 //! - Closing gives focus back as a modal dialog does.
 
+use gui::component::once::UseModel;
 use gui::element::Node;
-use gui::{Div, FocusHandle, UseModel};
+use gui::{Div, FocusHandle};
 
 use crate::dialog::{Dialog, DialogOptions, Kind, Missing, Veto};
 use crate::presence::Presence;
@@ -60,34 +61,34 @@ impl From<AlertDialogOptions> for DialogOptions {
 }
 
 /// An alert dialog's state: made once in its root's setup (`Copy`).
-pub struct AlertDialog<P: 'static>(Dialog<P>);
+pub struct AlertDialog(Dialog);
 
-impl<P: 'static> Clone for AlertDialog<P> {
+impl Clone for AlertDialog {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for AlertDialog<P> {}
+impl Copy for AlertDialog {}
 
-impl<P: 'static> PartialEq for AlertDialog<P> {
+impl PartialEq for AlertDialog {
     fn eq(&self, other: &Self) -> bool {
         self.0 == other.0
     }
 }
 
-impl<P: 'static> std::fmt::Debug for AlertDialog<P> {
+impl std::fmt::Debug for AlertDialog {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("AlertDialog").field(&self.0).finish()
     }
 }
 
-impl<P: 'static> AlertDialog<P> {
+impl AlertDialog {
     /// An alert dialog open as `open` says, as `options` choose; called in
     /// its root's setup.
     #[must_use]
     #[track_caller]
-    pub fn new(open: UseModel<P, bool>, options: impl Fn() -> AlertDialogOptions + 'static) -> Self {
+    pub fn new(open: UseModel<bool>, options: impl Fn() -> AlertDialogOptions + 'static) -> Self {
         Self(Dialog::of(
             Kind::Alert,
             open,
@@ -97,7 +98,7 @@ impl<P: 'static> AlertDialog<P> {
 
     /// The dialog it is, for what alert dialogs share with dialogs.
     #[must_use]
-    pub fn dialog(self) -> Dialog<P> {
+    pub fn dialog(self) -> Dialog {
         self.0
     }
 

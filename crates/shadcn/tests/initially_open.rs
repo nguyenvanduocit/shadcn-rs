@@ -15,22 +15,18 @@ use gui::{Bind, Element, Scenario, Signal, div, text};
 use shadcn::{
     ButtonSize, ButtonVariant, CalendarDate, CommandItem, CommandSection, DateRange, DrawerDirection, MenuItem,
     Orientation, SheetSide, SnapPoint, ToggleSize, ToggleVariant, accordion, accordion_content, accordion_item,
-    accordion_multiple, accordion_trigger, alert_dialog, alert_dialog_action, alert_dialog_cancel,
-    alert_dialog_content, alert_dialog_description, alert_dialog_footer, alert_dialog_header, alert_dialog_title,
-    button, calendar, checkbox, collapsible, collapsible_content, collapsible_trigger_as, combobox, combobox_input,
-    combobox_items, combobox_list, combobox_trigger, dialog, dialog_content, dialog_description, dialog_title,
-    dialog_trigger, drawer, drawer_content, drawer_description, drawer_title, drawer_trigger, dropdown_menu,
-    dropdown_menu_checkbox_item, dropdown_menu_content, dropdown_menu_item, dropdown_menu_radio_group,
-    dropdown_menu_radio_item, dropdown_menu_trigger, hover_card, hover_card_content, hover_card_trigger, input_otp,
-    input_otp_group, input_otp_slot, menubar, menubar_content, menubar_item, menubar_menu, menubar_trigger,
-    navigation_menu, navigation_menu_content, navigation_menu_item, navigation_menu_list, navigation_menu_trigger,
-    number_field, number_field_content, number_field_decrement, number_field_increment, number_field_input, pagination,
-    pagination_content, pagination_list, pagination_next, pagination_previous, pin_input, pin_input_slot, popover,
-    popover_content, popover_trigger, radio_group, radio_group_item, range_calendar, select, sheet, sheet_content,
-    sheet_description, sheet_title, sidebar, sidebar_content, sidebar_inset, sidebar_provider, sidebar_trigger, slider,
-    stepper, stepper_item, stepper_title, switch, tabs, tags_input, tags_input_input, tags_input_item,
-    tags_input_item_delete, tags_input_item_text, toggle, toggle_group, toggle_group_item, toggle_group_multiple,
-    tooltip, tooltip_content, tooltip_trigger,
+    accordion_multiple, accordion_trigger, alert_dialog, button, calendar, checkbox, collapsible, collapsible_content,
+    collapsible_trigger_as, combobox, combobox_input, combobox_items, combobox_list, combobox_trigger, dialog, drawer,
+    dropdown_menu, dropdown_menu_checkbox_item, dropdown_menu_content, dropdown_menu_item, dropdown_menu_radio_group,
+    dropdown_menu_radio_item, dropdown_menu_trigger, hover_card, input_otp, input_otp_group, input_otp_slot, menubar,
+    menubar_content, menubar_item, menubar_menu, menubar_trigger, navigation_menu, navigation_menu_content,
+    navigation_menu_item, navigation_menu_list, navigation_menu_trigger, number_field, number_field_content,
+    number_field_decrement, number_field_increment, number_field_input, pagination, pagination_content,
+    pagination_list, pagination_next, pagination_previous, pin_input, pin_input_slot, popover, radio_group,
+    radio_group_item, range_calendar, select, sheet, sidebar, sidebar_content, sidebar_inset, sidebar_provider,
+    sidebar_trigger, slider, stepper, stepper_item, stepper_title, switch, tabs, tags_input, tags_input_input,
+    tags_input_item, tags_input_item_delete, tags_input_item_text, toggle, toggle_group, toggle_group_item,
+    toggle_group_multiple, tooltip,
 };
 
 /// `f` mounted under the cold check, settled, two frames drawn.
@@ -138,23 +134,13 @@ fn outline(label: &str) -> gui::Div {
 #[test]
 fn alert_dialog_open_from_the_start() {
     let s = mounted(|| {
-        alert_dialog()
-            .default_open(true)
-            .child(dialog_trigger(outline("Show Dialog")))
-            .child(
-                alert_dialog_content()
-                    .child(
-                        alert_dialog_header()
-                            .child(alert_dialog_title("Are you sure?"))
-                            .child(alert_dialog_description("It cannot be undone.")),
-                    )
-                    .child(
-                        alert_dialog_footer()
-                            .child(alert_dialog_cancel().child("Cancel"))
-                            .child(alert_dialog_action(|()| {}).child("Continue")),
-                    ),
-            )
-            .into_element()
+        alert_dialog("Are you sure?", |p| {
+            p.description("It cannot be undone.")
+                .footer(|f| f.cancel("Cancel").action("Continue", |()| {}))
+        })
+        .default_open(true)
+        .trigger(outline("Show Dialog"))
+        .into_element()
     });
     assert!(shows(&s, "Are you sure?"));
 }
@@ -162,14 +148,9 @@ fn alert_dialog_open_from_the_start() {
 #[test]
 fn dialog_open_from_the_start() {
     let s = mounted(|| {
-        dialog()
+        dialog("Edit profile", |p| p.description("Make changes."))
             .default_open(true)
-            .child(dialog_trigger(outline("Open Dialog")))
-            .child(
-                dialog_content()
-                    .child(dialog_title("Edit profile"))
-                    .child(dialog_description("Make changes.")),
-            )
+            .trigger(outline("Open Dialog"))
             .into_element()
     });
     assert!(shows(&s, "Edit profile"));
@@ -178,14 +159,9 @@ fn dialog_open_from_the_start() {
 #[test]
 fn sheet_open_from_the_start() {
     let s = mounted(|| {
-        sheet()
+        sheet(SheetSide::Right, "Edit profile", |p| p.description("Make changes."))
             .default_open(true)
-            .child(dialog_trigger(outline("Open")))
-            .child(
-                sheet_content(SheetSide::Right)
-                    .child(sheet_title("Edit profile"))
-                    .child(sheet_description("Make changes.")),
-            )
+            .trigger(outline("Open"))
             .into_element()
     });
     assert!(shows(&s, "Edit profile"));
@@ -229,15 +205,12 @@ fn dropdown_menu_open_from_the_start_with_checked_and_chosen_items() {
 #[test]
 fn drawer_open_from_the_start() {
     let s = mounted(|| {
-        drawer()
-            .default_open(true)
-            .child(drawer_trigger(outline("Open Drawer")))
-            .child(
-                drawer_content(DrawerDirection::Down)
-                    .child(drawer_title("Move Goal"))
-                    .child(drawer_description("Set your daily goal.")),
-            )
-            .into_element()
+        drawer(DrawerDirection::Down, "Move Goal", |p| {
+            p.description("Set your daily goal.")
+        })
+        .default_open(true)
+        .trigger(outline("Open Drawer"))
+        .into_element()
     });
     assert!(shows(&s, "Move Goal"));
 }
@@ -245,12 +218,11 @@ fn drawer_open_from_the_start() {
 #[test]
 fn drawer_open_from_the_start_at_a_snap_point() {
     let s = mounted(|| {
-        drawer()
+        drawer(DrawerDirection::Down, "Snapped", |p| p)
             .default_open(true)
             .snap_points([SnapPoint::Number(0.5), SnapPoint::Number(1.0)])
             .default_snap_point(Some(SnapPoint::Number(0.5)))
-            .child(drawer_trigger(outline("Open Drawer")))
-            .child(drawer_content(DrawerDirection::Down).child(drawer_title("Snapped")))
+            .trigger(outline("Open Drawer"))
             .into_element()
     });
     assert!(shows(&s, "Snapped"));
@@ -259,10 +231,8 @@ fn drawer_open_from_the_start_at_a_snap_point() {
 #[test]
 fn popover_open_from_the_start() {
     let s = mounted(|| {
-        popover()
+        popover(outline("Open popover"), |panel| panel.child(text("Dimensions")))
             .default_open(true)
-            .child(popover_trigger(outline("Open popover")))
-            .child(popover_content().child(text("Dimensions")))
             .into_element()
     });
     assert!(shows(&s, "Dimensions"));
@@ -271,13 +241,12 @@ fn popover_open_from_the_start() {
 #[test]
 fn hover_card_open_from_the_start() {
     let s = mounted(|| {
-        hover_card()
-            .default_open(true)
-            .child(hover_card_trigger(
-                button(ButtonVariant::Link, ButtonSize::Default).child("@nuxt"),
-            ))
-            .child(hover_card_content().child(text("The Vue Framework")))
-            .into_element()
+        hover_card(
+            button(ButtonVariant::Link, ButtonSize::Default).child("@nuxt"),
+            |panel| panel.child(text("The Vue Framework")),
+        )
+        .default_open(true)
+        .into_element()
     });
     assert!(shows(&s, "The Vue Framework"));
 }
@@ -285,10 +254,8 @@ fn hover_card_open_from_the_start() {
 #[test]
 fn tooltip_open_from_the_start() {
     let s = mounted(|| {
-        tooltip()
+        tooltip(outline("Hover"), text("Add to library"))
             .default_open(true)
-            .child(tooltip_trigger(outline("Hover")))
-            .child(tooltip_content().child(text("Add to library")))
             .into_element()
     });
     assert!(shows(&s, "Add to library"));

@@ -26,17 +26,15 @@ use std::time::Duration;
 use gui::events::{Key, Modifiers};
 use gui::prelude::*;
 use gui::style::Calc;
-use gui::{
-    Animation, Color, Div, Easing, Element, Icon, Positioning, Properties, Shadow, component, deferred, div, icon, text,
-};
+use gui::{Animation, Div, Easing, Element, Icon, Positioning, Properties, deferred, div, icon};
 use primitives::toast::{
-    Announcement, Hotkey, Lifetime, Sensitivity, ShowOptions, Shown, Spoken, ToastStatus, Toaster, ToasterOptions,
+    Announcement, Hotkey, Lifetime, Sensitivity, ShowOptions, Spoken, ToastStatus, Toaster, ToasterOptions,
 };
 
 pub use primitives::toast::ToastId;
 
 use crate::spinner::spinner;
-use crate::theme::theme;
+use crate::theme::{ColorRole, use_theme};
 
 /// vue-sonner's `TOAST_LIFETIME`.
 const LIFETIME: Duration = Duration::from_millis(4000);
@@ -53,7 +51,7 @@ const OFFSET: f32 = 24.0;
 const SHRINK: f32 = 0.05;
 
 /// Which icon a toast carries (`toast()`, `toast.success()`, …).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum ToastKind {
     #[default]
     Default,
@@ -78,13 +76,13 @@ pub struct ToastAction {
 #[derive(Clone)]
 pub enum ToastDescription {
     Text(String),
-    /// Drawn each frame the toast shows.
+    /// Builds custom description content when the notification is shown or updated.
     View(Rc<dyn Fn() -> Element>),
 }
 
 /// A toast's own styles over the toaster's: vue-sonner's per-toast `class`
 /// and `style`.
-pub type ToastClass = Rc<dyn Fn(Div) -> Div>;
+pub type ToastClass = Rc<dyn Fn(gui::Style) -> gui::Style>;
 
 /// What a toast says.
 #[derive(Clone)]
@@ -124,7 +122,7 @@ impl Toast {
 
     /// Style this toast after the toaster's (`class: 'flex flex-col gap-2'`).
     #[must_use]
-    pub fn class(mut self, class: impl Fn(Div) -> Div + 'static) -> Self {
+    pub fn class(mut self, class: impl Fn(gui::Style) -> gui::Style + 'static) -> Self {
         self.class = Some(Rc::new(class));
         self
     }
@@ -334,206 +332,302 @@ fn fresh_id() -> ToastId {
 /// tree; [`toast()`] goes to the one mounted last.
 #[must_use]
 pub fn toaster() -> Element {
-    component((), |_| {
-        let store = Store {
-            toasts: Toaster::new(ToasterOptions {
-                duration: Some(LIFETIME),
-                hotkey: Hotkey {
-                    key: Key::Character("t".into()),
-                    modifiers: Modifiers {
-                        alt: true,
-                        ..Modifiers::default()
+    gui::component::show(
+        || true,
+        || {
+            let store = Store {
+                toasts: Toaster::new(ToasterOptions {
+                    duration: Some(LIFETIME),
+                    hotkey: Hotkey {
+                        key: Key::Character("t".into()),
+                        modifiers: Modifiers {
+                            alt: true,
+                            ..Modifiers::default()
+                        },
                     },
-                },
-                ..ToasterOptions::default()
-            }),
-        };
-        // In the toasters while mounted: a setup never pushes into the
-        // shared list (one that never mounts, a cold re-render's, leaves it).
-        gui::while_mounted(move || {
-            let n = gui::engine::unique_id(&MOUNTED);
-            TOASTERS.with_borrow_mut(|t| t.replace(n, gui::engine::AppHandle::new(std::rc::Rc::new(store))));
-            move || {
-                TOASTERS.try_with(|t| t.with_mut(|t| t.forget(&n))).ok();
-            }
-        });
-        move || stack(store)
-    })
-    .named("toaster")
+                    ..ToasterOptions::default()
+                }),
+            };
+            // In the toasters while mounted: a setup never pushes into the
+            // shared list (one that never mounts, a cold re-render's, leaves it).
+            gui::while_mounted(move || {
+                let n = gui::engine::unique_id(&MOUNTED);
+                TOASTERS.with_borrow_mut(|t| t.replace(n, gui::engine::AppHandle::new(std::rc::Rc::new(store))));
+                move || {
+                    TOASTERS.try_with(|t| t.with_mut(|t| t.forget(&n))).ok();
+                }
+            });
+            gui::component::show(move || store.toasts.with(|all| !all.is_empty()), move || stack(store))
+        },
+    )
     .into_element()
 }
 
+/// The primitive increments the revision for every edit to the content.
+#[derive(Clone)]
+struct ToastRow {
+    id: ToastId,
+    revision: u64,
+    index: usize,
+    content: Toast,
+}
+impl PartialEq for ToastRow {
+    fn eq(&self, other: &Self) -> bool {
+        (self.id, self.revision, self.index) == (other.id, other.revision, other.index)
+    }
+}
+impl Eq for ToastRow {}
+type ToastItem = gui::component::Row<ToastRow, ToastId>;
+
 /// What `store` shows.
 fn stack(store: Store) -> Element {
-    store.toasts.with(|shown| {
-        if shown.is_empty() {
-            return Element::Empty;
-        }
-        // Spread out while the pointer is over the stack.
-        let expanded = store.toasts.region_interaction().hovered();
-        let visible: Vec<&Shown<Toast>> = shown.iter().take(VISIBLE).collect();
-        let stack = store.toasts.region(
+    let expanded = move || store.toasts.region_interaction().hovered();
+    let rows = gui::component::each(
+        move || {
+            store.toasts.with(|all| {
+                all.iter()
+                    .take(VISIBLE)
+                    .enumerate()
+                    .rev()
+                    .map(|(index, s)| ToastRow {
+                        id: s.id,
+                        revision: s.updates,
+                        index,
+                        content: s.content.clone(),
+                    })
+                    .collect()
+            })
+        },
+        |item| item.id,
+        move |row| {
+            let depth = move || {
+                if expanded() {
+                    0.0
+                } else {
+                    match row.with_item(|item| item.index) {
+                        0 => 0.0,
+                        1 => 1.0,
+                        _ => 2.0,
+                    }
+                }
+            };
+            // The stack places its item after the toast has styled its own surface.
+            toast_box(store, row, depth).into_element().restyle(move |style| {
+                let depth = depth();
+                let style = style
+                    .position(if depth > 0.0 {
+                        Position::Absolute
+                    } else {
+                        Position::Relative
+                    })
+                    .overflow(if depth > 0.0 {
+                        Overflow::Hidden
+                    } else {
+                        Overflow::Visible
+                    })
+                    .translate_y(Calc::px(-GAP * depth))
+                    .scale(1.0 - SHRINK * depth);
+                match row.with_item(|item| item.content.class.clone()) {
+                    Some(class) => class(style),
+                    None => style,
+                }
+            })
+        },
+    );
+    // The gathered stack shares a grid cell. Hover restores vertical flow.
+    let stack = store
+        .toasts
+        .region(
             div().named("toaster").position(Position::Relative).width(WIDTH),
-            // vue-sonner's `aria-label`: its label, then its hotkey (Alt+T).
             "Notifications alt+T",
-        );
-        let stack = if expanded {
-            // Oldest on top, the newest at the bottom edge.
-            stack
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(GAP)
-                .children(visible.iter().rev().map(|s| toast_box(store, s, None)))
-        } else {
-            // All in one cell, the ones behind first so the front one paints
-            // over them; a toast leaving shares the cell with the one taking its place.
-            let mut behind = 0.0_f32;
-            let toasts: Vec<Div> = visible
-                .iter()
-                .map(|s| {
-                    let n = behind;
-                    behind += 1.0;
-                    toast_box(store, s, (n > 0.0).then_some(n))
-                })
-                .collect();
-            stack
-                .display(Display::Grid)
-                .align_items(Align::End)
-                .children(toasts.into_iter().rev())
-        };
-        let corner = div()
-            .named("toaster-viewport")
-            .size(pct(100.0))
-            .pass_through()
-            .display(Display::Flex)
-            .flex_direction(FlexDirection::Column)
-            .justify_content(Justify::End)
-            .align_items(Align::End)
-            .padding(OFFSET)
-            .child(stack);
-        deferred(Positioning::Fill, corner).into_element()
-    })
+        )
+        .display(move || if expanded() { Display::Flex } else { Display::Grid })
+        .flex_direction(FlexDirection::Column)
+        .align_items(move || if expanded() { Align::Stretch } else { Align::End })
+        .gap(move || if expanded() { GAP } else { 0.0 })
+        .child(rows);
+    let corner = div()
+        .named("toaster-viewport")
+        .size(pct(100.0))
+        .pass_through()
+        .display(Display::Flex)
+        .flex_direction(FlexDirection::Column)
+        .justify_content(Justify::End)
+        .align_items(Align::End)
+        .padding(OFFSET)
+        .child(stack);
+    deferred(Positioning::Fill, corner).into_element()
 }
 
 /// The surface every toast has.
 fn surface() -> Div {
-    let t = theme();
+    let t = use_theme();
+    let design = crate::use_design();
     div()
-        .background(t.popover)
-        .text_color(t.popover_foreground)
+        .background(t.bind_ink(crate::theme::Tone::role(ColorRole::Popover)))
+        .text_color(t.bind_ink(crate::theme::Tone::role(ColorRole::PopoverForeground)))
         .border(1.0)
-        .border_color(t.border)
-        .radius(10.0)
-        .shadow(Shadow {
-            x: 0.0,
-            y: 4.0,
-            blur: 12.0,
-            spread: 0.0,
-            color: Color::BLACK.opacity(0.1),
-        })
+        .border_color(t.bind_ink(crate::theme::Tone::role(ColorRole::Border)))
+        .radius(move || t.corner(design.toast()))
+        .shadow(move || t.shadow(design.elevation().popup.shadow))
 }
 
-/// vue-sonner's description colour, which shadcn does not override.
-fn description_color(dark: bool) -> Color {
-    if dark {
-        Color::hex(0x00e8_e8e8)
-    } else {
-        Color::hex(0x003f_3f3f)
-    }
+/// Parts that have independent identities as a notification is edited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum ToastPiece {
+    Icon(ToastKind),
+    Message(Description),
+    Action,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Description {
+    Absent,
+    Text,
+    View(u64),
 }
 
-/// The toast `s`; `behind` is how many toasts are in front of it while the
-/// stack is gathered: then it takes the front one's height, lifted by that
-/// many gaps and narrowed, its content faded out.
-fn toast_box(store: Store, s: &Shown<Toast>, behind: Option<f32>) -> Div {
-    let t = theme();
-    let kind_icon = match s.content.kind {
-        ToastKind::Default => None,
-        ToastKind::Success => Some(icon(Icon::CircleCheck)),
-        ToastKind::Info => Some(icon(Icon::Info)),
-        ToastKind::Warning => Some(icon(Icon::TriangleAlert)),
-        ToastKind::Error => Some(icon(Icon::OctagonX)),
-        ToastKind::Loading => Some(spinner()),
-    };
-    let content = div()
-        .named("toast-content")
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
-        .row_gap(2.0)
-        .child(
-            text(s.content.title.clone())
-                .named("toast-title")
-                .font_weight(500)
-                .line_height(LineHeight::Relative(1.5)),
-        )
-        .child(s.content.description.clone().map(|d| {
-            let d = match d {
-                ToastDescription::Text(d) => text(d).into_element(),
-                ToastDescription::View(view) => view(),
-            };
-            div()
-                .named("toast-description")
-                .font_weight(400)
-                .line_height(13.0 * 1.4)
-                .text_color(description_color(t.dark))
-                .child(d)
-        }));
-    let action = s.content.action.clone().map(|a| {
-        let id = s.id;
-        let button = div()
-            .named("toast-action")
-            .display(Display::Flex)
-            .align_items(Align::Center)
-            .flex_shrink(0.0)
-            .margin_left(Length::Auto)
-            .height(24.0)
-            .padding_x(8.0)
-            .radius(4.0)
-            .text_size(12.0)
-            .line_height(16.0)
-            .font_weight(500)
-            .background(t.popover_foreground)
-            .text_color(t.popover)
-            .cursor(Cursor::Pointer)
-            .with_interaction(|d, i| {
-                d.ring(move || i.focus_visible().then(|| Ring::new(2.0, Color::BLACK.opacity(0.4))))
-            });
-        // vue-sonner reads the action by its label.
-        let label = a.label.as_str().to_owned();
-        store
-            .toasts
-            .action(button, id, &a.label, a.on_click.clone())
-            .child(label)
-    });
-    // vue-sonner's `[data-sonner-toast] > * { transition: opacity 400ms }`.
-    let part = |d: Div| {
+fn toast_box(store: Store, row: ToastItem, depth: impl Fn() -> f32 + Copy + 'static) -> Div {
+    let t = use_theme();
+    let id = row.key();
+    let part = move |d: Div| {
         d.transition(Properties::OPACITY)
             .duration_ms(400.0)
             .ease(Easing::EASE)
-            .when(behind.is_some(), |d| d.opacity(0.0))
+            .opacity(move || if depth() > 0.0 { 0.0 } else { 1.0 })
     };
-    let (kind_icon, content, action) = (
-        kind_icon.map(|i| {
-            part(
-                div()
-                    .named("toast-icon")
+    let pieces = gui::component::each(
+        move || {
+            row.with_item(|r| {
+                let mut parts = Vec::with_capacity(3);
+                if r.content.kind != ToastKind::Default {
+                    parts.push(ToastPiece::Icon(r.content.kind));
+                }
+                parts.push(ToastPiece::Message(match &r.content.description {
+                    None => Description::Absent,
+                    Some(ToastDescription::Text(_)) => Description::Text,
+                    Some(ToastDescription::View(_)) => Description::View(r.revision),
+                }));
+                if r.content.action.is_some() {
+                    parts.push(ToastPiece::Action);
+                }
+                parts
+            })
+        },
+        |p| *p,
+        move |item| match item.key() {
+            ToastPiece::Icon(kind) => {
+                let glyph = match kind {
+                    ToastKind::Success => icon(Icon::CircleCheck),
+                    ToastKind::Info => icon(Icon::Info),
+                    ToastKind::Warning => icon(Icon::TriangleAlert),
+                    ToastKind::Error => icon(Icon::OctagonX),
+                    ToastKind::Loading => spinner(),
+                    ToastKind::Default => return Element::Empty,
+                };
+                part(
+                    div()
+                        .named("toast-icon")
+                        .display(Display::Flex)
+                        .align_items(Align::Center)
+                        .size(16.0)
+                        .flex_shrink(0.0)
+                        .margin_left(-3.0)
+                        .margin_right(4.0)
+                        .child(glyph),
+                )
+                .into_element()
+            }
+            ToastPiece::Message(description) => {
+                let desc = match description {
+                    Description::Absent => None,
+                    Description::Text => Some(
+                        gui::text_bound(move || {
+                            row.with_item(|r| match &r.content.description {
+                                Some(ToastDescription::Text(s)) => s.clone(),
+                                _ => String::new(),
+                            })
+                        })
+                        .into_element(),
+                    ),
+                    Description::View(_) => match row.item_untracked().content.description {
+                        Some(ToastDescription::View(view)) => Some(view()),
+                        _ => None,
+                    },
+                }
+                .map(|content| {
+                    div()
+                        .named("toast-description")
+                        .font_weight(400)
+                        .line_height(18.2)
+                        .text_color(t.bind_ink(crate::theme::Tone::role(ColorRole::MutedForeground)))
+                        .child(content)
+                });
+                part(
+                    div()
+                        .named("toast-content")
+                        .display(Display::Flex)
+                        .flex_direction(FlexDirection::Column)
+                        .row_gap(2.0)
+                        .child(
+                            gui::text_bound(move || row.with_item(|r| r.content.title.clone()))
+                                .named("toast-title")
+                                .font_weight(500)
+                                .line_height(LineHeight::Relative(1.5)),
+                        )
+                        .child(desc),
+                )
+                .into_element()
+            }
+            ToastPiece::Action => {
+                let Some(action) = row.item_untracked().content.action else {
+                    return Element::Empty;
+                };
+                let label = move || {
+                    row.with_item(|r| {
+                        r.content
+                            .action
+                            .as_ref()
+                            .map_or_else(String::new, |a| a.label.as_str().to_owned())
+                    })
+                };
+                let button = div()
+                    .named("toast-action")
                     .display(Display::Flex)
                     .align_items(Align::Center)
-                    .size(16.0)
                     .flex_shrink(0.0)
-                    .margin_left(-3.0)
-                    .margin_right(4.0)
-                    .child(i),
-            )
-        }),
-        part(content),
-        action.map(part),
+                    .margin_left(Length::Auto)
+                    .height(24.0)
+                    .padding_x(8.0)
+                    .radius(4.0)
+                    .text_size(12.0)
+                    .line_height(16.0)
+                    .font_weight(500)
+                    .background(t.bind_ink(crate::theme::Tone::role(ColorRole::PopoverForeground)))
+                    .text_color(t.bind_ink(crate::theme::Tone::role(ColorRole::Popover)))
+                    .cursor(Cursor::Pointer)
+                    .with_interaction(|d, i| {
+                        d.ring(move || i.focus_visible().then(|| Ring::new(2.0, t.color(ColorRole::Ring))))
+                    });
+
+                let button = store
+                    .toasts
+                    .action(button, id, &action.label, move |()| {
+                        let callback = row.item_untracked().content.action.map(|a| a.on_click);
+                        if let Some(f) = callback {
+                            f.call(());
+                        }
+                    })
+                    .aria_label(label)
+                    .child(gui::text_bound(label));
+                part(button).into_element()
+            }
+        },
     );
-    let surface = store.toasts.toast(surface(), s.id);
-    let (toasts, id) = (store.toasts, s.id);
+    let surface = store.toasts.toast(surface(), id);
+    let toasts = store.toasts;
     surface
         .named("toast")
-        .key(s.id.0)
+        .key(id.0)
         // Swiped, it follows the pointer, with no transition while it does
         // (vue-sonner's `--swipe-amount`, `[data-swiping=true]`).
         .translate_x(move || Calc::px(toasts.swipe_offset(id).map_or(0.0, |o| o.0)))
@@ -552,16 +646,10 @@ fn toast_box(store: Store, s: &Shown<Toast>, behind: Option<f32>) -> Div {
         )
         .grid_row_start(1)
         .grid_column_start(1)
-        .when_some(behind, |d, n| {
-            d.position(Position::Absolute)
-                .top(0.0)
-                .bottom(0.0)
-                .left(0.0)
-                .right(0.0)
-                .overflow(Overflow::Hidden)
-                .translate_y(Calc::px(-GAP * n))
-                .scale(1.0 - SHRINK * n)
-        })
+        .top(0.0)
+        .bottom(0.0)
+        .left(0.0)
+        .right(0.0)
         .width(WIDTH)
         .display(Display::Flex)
         .align_items(Align::Center)
@@ -569,8 +657,5 @@ fn toast_box(store: Store, s: &Shown<Toast>, behind: Option<f32>) -> Div {
         .padding(16.0)
         .text_size(13.0)
         .line_height(13.0 * 1.5)
-        .child(kind_icon)
-        .child(content)
-        .child(action)
-        .when_some(s.content.class.clone(), |d, class| class(d))
+        .child(pieces)
 }

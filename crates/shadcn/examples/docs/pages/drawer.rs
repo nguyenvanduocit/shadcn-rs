@@ -1,9 +1,6 @@
 use gui::prelude::*;
 use gui::{Icon, Modifiers, NamedKey, ScenarioError, Signal, div, icon, text};
-use shadcn::{
-    ButtonSize, ButtonVariant, DrawerContentProps, DrawerDirection, Part, button, drawer, drawer_close, drawer_content,
-    drawer_description, drawer_footer, drawer_header, drawer_title, drawer_trigger, theme,
-};
+use shadcn::{ButtonSize, ButtonVariant, DrawerDirection, button, drawer, use_theme};
 
 use crate::{Render, Shot, demo, motion_frames, page};
 
@@ -23,130 +20,105 @@ const SIDES: [(&str, DrawerDirection); 4] = [
 
 /// What `DrawerSides` and `DrawerScrollableContent` put in the drawer: a
 /// header, ten paragraphs scrolling between it and the footer, and the footer.
-fn scrolling(content: Part<DrawerContentProps>) -> Part<DrawerContentProps> {
-    content
-        .child(
-            drawer_header()
-                .child(drawer_title("Move Goal"))
-                .child(drawer_description("Set your daily activity goal.")),
-        )
-        .child(
-            div()
-                .overflow_y(Overflow::Scroll)
-                .overflow_x(Overflow::Hidden)
-                .padding_x(16.0)
-                .children((0..10).map(|_| text(LOREM).margin_bottom(16.0).line_height(LineHeight::Relative(1.5)))),
-        )
-        .child(
-            drawer_footer()
-                .child(button(ButtonVariant::Default, ButtonSize::Default).child("Submit"))
-                .child(drawer_close(
-                    button(ButtonVariant::Outline, ButtonSize::Default).child("Cancel"),
-                )),
-        )
+fn scrolling(direction: DrawerDirection, half_height: bool) -> shadcn::ModalRoot<shadcn::DrawerProps> {
+    drawer(direction, "Move Goal", |p| {
+        p.description("Set your daily activity goal.")
+            .child(
+                div()
+                    .overflow_y(Overflow::Scroll)
+                    .overflow_x(Overflow::Hidden)
+                    .padding_x(16.0)
+                    .children((0..10).map(|_| text(LOREM).margin_bottom(16.0).line_height(LineHeight::Relative(1.5)))),
+            )
+            .footer(|f| {
+                f.child(button(ButtonVariant::Default, ButtonSize::Default).child("Submit"))
+                    .close(button(ButtonVariant::Outline, ButtonSize::Default).child("Cancel"))
+            })
+            .when(half_height, |p| p.max_height(320.0))
+    })
 }
 
 pub fn render() -> Render {
     let goal = Signal::labeled("goal", 350_i32);
     Box::new(move || {
-        let t = theme();
-        let step = |delta: i32, glyph: Icon, disabled: bool| {
+        let t = use_theme();
+        let step = |delta: i32, glyph: Icon| {
             button(ButtonVariant::Outline, ButtonSize::Icon)
                 .height(32.0)
                 .width(32.0)
                 .flex_shrink(0.0)
                 .radius(9999.0)
-                .disabled(disabled)
+                .disabled(move || {
+                    if delta < 0 {
+                        goal.get() <= 200
+                    } else {
+                        goal.get() >= 400
+                    }
+                })
                 .on_click(move |_| goal.update(|g| *g = g.saturating_add(delta)))
                 .child(icon(glyph))
         };
-        let g = goal.get();
-        let goal_demo = drawer()
-            .child(drawer_trigger(
-                button(ButtonVariant::Outline, ButtonSize::Default).child("Open Drawer"),
-            ))
-            .child(
-                drawer_content(DrawerDirection::Down).child(
+        let goal_demo = drawer(DrawerDirection::Down, "Move Goal", |p| {
+            p.inner(div().margin_x(Length::Auto).width(pct(100.0)).max_width(384.0))
+                .description("Set your daily activity goal.")
+                .child(
                     div()
-                        .margin_x(Length::Auto)
-                        .width(pct(100.0))
-                        .max_width(384.0)
-                        .child(
-                            drawer_header()
-                                .child(drawer_title("Move Goal"))
-                                .child(drawer_description("Set your daily activity goal.")),
-                        )
+                        .padding(16.0)
+                        .padding_bottom(0.0)
                         .child(
                             div()
-                                .padding(16.0)
-                                .padding_bottom(0.0)
+                                .display(Display::Flex)
+                                .align_items(Align::Center)
+                                .justify_content(Justify::Center)
+                                .gap(8.0)
+                                .child(step(-10, Icon::Minus))
                                 .child(
                                     div()
-                                        .display(Display::Flex)
-                                        .align_items(Align::Center)
-                                        .justify_content(Justify::Center)
-                                        .gap(8.0)
-                                        .child(step(-10, Icon::Minus, g <= 200))
+                                        .flex(Flex::grow(1.0))
+                                        .text_align(TextAlign::Center)
                                         .child(
-                                            div()
-                                                .flex(Flex::grow(1.0))
-                                                .text_align(TextAlign::Center)
-                                                .child(
-                                                    text(g.to_string())
-                                                        .text_size(72.0)
-                                                        .line_height(72.0)
-                                                        .font_weight(700)
-                                                        .tracking(-0.025),
-                                                )
-                                                .child(
-                                                    text("CALORIES/DAY")
-                                                        .text_size(11.2)
-                                                        .line_height(16.0)
-                                                        .text_color(t.muted_foreground),
-                                                ),
+                                            gui::text_bound(move || goal.get().to_string())
+                                                .text_size(72.0)
+                                                .line_height(72.0)
+                                                .font_weight(700)
+                                                .tracking(-0.025),
                                         )
-                                        .child(step(10, Icon::Plus, g >= 400)),
+                                        .child(text("CALORIES/DAY").text_size(11.2).line_height(16.0).text_color(
+                                            t.bind_ink(shadcn::theme::Tone::role(
+                                                shadcn::theme::ColorRole::MutedForeground,
+                                            )),
+                                        )),
                                 )
-                                .child(div().margin_top(12.0).height(120.0)),
+                                .child(step(10, Icon::Plus)),
                         )
-                        .child(
-                            drawer_footer()
-                                .child(button(ButtonVariant::Default, ButtonSize::Default).child("Submit"))
-                                .child(drawer_close(
-                                    button(ButtonVariant::Outline, ButtonSize::Default).child("Cancel"),
-                                )),
-                        ),
-                ),
-            );
+                        .child(div().margin_top(12.0).height(120.0)),
+                )
+                .footer(|f| {
+                    f.child(button(ButtonVariant::Default, ButtonSize::Default).child("Submit"))
+                        .close(button(ButtonVariant::Outline, ButtonSize::Default).child("Cancel"))
+                })
+        })
+        .trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Open Drawer"));
         let sides_demo = div()
             .display(Display::Flex)
             .flex_wrap(true)
             .gap(8.0)
             .children(SIDES.iter().map(|(name, dir)| {
                 let vertical = matches!(dir, DrawerDirection::Up | DrawerDirection::Down);
-                drawer()
-                    .child(drawer_trigger(
-                        button(ButtonVariant::Outline, ButtonSize::Default).child(*name),
-                    ))
-                    // `max-h-[50vh]` of the 640px gallery window.
-                    .child(scrolling(drawer_content(*dir).when(vertical, |c| c.max_height(320.0))))
+                scrolling(*dir, vertical).trigger(button(ButtonVariant::Outline, ButtonSize::Default).child(*name))
             }));
         page(
             "Drawer",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo("DrawerDemo.vue", goal_demo))
-                .child(demo("DrawerSides.vue", sides_demo))
-                .child(demo(
+            gui::column(|column| {
+                column.hug(demo("DrawerDemo.vue", goal_demo));
+                column.hug(demo("DrawerSides.vue", sides_demo));
+                column.hug(demo(
                     "DrawerScrollableContent.vue",
-                    drawer()
-                        .child(drawer_trigger(
-                            button(ButtonVariant::Outline, ButtonSize::Default).child("Scrollable Content"),
-                        ))
-                        .child(scrolling(drawer_content(DrawerDirection::Right))),
-                )),
+                    scrolling(DrawerDirection::Right, false)
+                        .trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Scrollable Content")),
+                ));
+            })
+            .gap(32.0),
         )
     })
 }

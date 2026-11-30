@@ -31,7 +31,8 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gui::{Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, Interaction, Layer, Placement, Signal, UseModel};
+use gui::component::once::UseModel;
+use gui::{Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, Interaction, Layer, Placement, Signal};
 
 use crate::dialog::Veto;
 use crate::hover::{Boxes, Delay, Grace};
@@ -69,8 +70,8 @@ impl Default for HoverCardOptions {
 }
 
 /// A hover card's state: made once in its root's setup (`Copy`).
-pub struct HoverCard<P: 'static> {
-    open: UseModel<P, bool>,
+pub struct HoverCard {
+    open: UseModel<bool>,
     options: Signal<Rc<dyn Fn() -> HoverCardOptions>>,
     opening: Delay,
     closing: Delay,
@@ -86,32 +87,32 @@ pub struct HoverCard<P: 'static> {
     touched: Signal<Option<(f32, f32)>>,
 }
 
-impl<P: 'static> Clone for HoverCard<P> {
+impl Clone for HoverCard {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<P: 'static> Copy for HoverCard<P> {}
+impl Copy for HoverCard {}
 
-impl<P: 'static> PartialEq for HoverCard<P> {
+impl PartialEq for HoverCard {
     fn eq(&self, other: &Self) -> bool {
         self.placed == other.placed
     }
 }
 
-impl<P: 'static> std::fmt::Debug for HoverCard<P> {
+impl std::fmt::Debug for HoverCard {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HoverCard").finish_non_exhaustive()
     }
 }
 
-impl<P: 'static> HoverCard<P> {
+impl HoverCard {
     /// A hover card open as `open` says, as `options` choose; called in its
     /// root's setup, which owns its timers.
     #[must_use]
     #[track_caller]
-    pub fn new(open: UseModel<P, bool>, options: impl Fn() -> HoverCardOptions + 'static) -> Self {
+    pub fn new(open: UseModel<bool>, options: impl Fn() -> HoverCardOptions + 'static) -> Self {
         let closing = Delay::new();
         let pressed = Interaction::new();
         let options: Rc<dyn Fn() -> HoverCardOptions> = Rc::new(options);
@@ -147,11 +148,11 @@ impl<P: 'static> HoverCard<P> {
         gui::watch(
             // Read again as it opens, out of setup, where the card's node
             // binds its interaction.
-            move || card.open.get() && card.card.pressed(),
+            move || card.open.get().unwrap_or(false) && card.card.pressed(),
             move |&now, &was| {
                 if was
                     && !now
-                    && card.open.get_untracked()
+                    && card.open.get_untracked().unwrap_or(false)
                     && !gui::untracked(|| card.card.hovered())
                     && !card.trigger_hovered.get_untracked()
                 {
@@ -183,7 +184,7 @@ impl<P: 'static> HoverCard<P> {
     /// Whether it is open (tracked).
     #[must_use]
     pub fn is_open(self) -> bool {
-        self.open.get()
+        self.open.get().unwrap_or(false)
     }
 
     pub fn set_open(self, open: bool) {
@@ -208,7 +209,7 @@ impl<P: 'static> HoverCard<P> {
     /// Open after the open delay, keeping a deadline already set.
     fn request_open(self) {
         self.closing.cancel();
-        if self.opening.pending() || self.open.get_untracked() {
+        if self.opening.pending() || self.open.get_untracked().unwrap_or(false) {
             return;
         }
         let delay = gui::untracked(|| self.options().open_delay);
@@ -252,7 +253,7 @@ impl<P: 'static> HoverCard<P> {
                         self.grace.clear();
                         self.request_open();
                     }
-                } else if self.open.get_untracked()
+                } else if self.open.get_untracked().unwrap_or(false)
                     && let Some(boxes) = self.boxes()
                 {
                     // Toward the card: the grace area decides.
@@ -276,7 +277,7 @@ impl<P: 'static> HoverCard<P> {
                             && let Some((x, y)) = self.touched.get_untracked()
                             && (t.x - x).hypot(t.y - y) <= gui::gesture::SLOP
                         {
-                            self.set_open(!self.open.get_untracked());
+                            self.set_open(!self.open.get_untracked().unwrap_or(false));
                         }
                         // Held a moment longer: the focus the tap gave is
                         // the touch's, which opens nothing by itself.
@@ -346,7 +347,7 @@ impl<P: 'static> HoverCard<P> {
             return Dismiss::Veto;
         }
         self.grace.clear();
-        if self.open.get_untracked() {
+        if self.open.get_untracked().unwrap_or(false) {
             self.set_open(false);
         } else {
             self.opening.cancel();

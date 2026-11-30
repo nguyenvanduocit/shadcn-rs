@@ -17,10 +17,9 @@ use gui::prelude::*;
 use gui::testing::{RandomTree, Rng, Topology};
 use gui::{Bind, Computed, Div, Effect, Element, Signal, TextField, Track, batch, div, key_of, mailbox, text};
 use shadcn::{
-    BadgeVariant, ButtonSize, ButtonVariant, badge, button, checkbox, dialog, dialog_close, dialog_content,
-    dialog_description, dialog_footer, dialog_header, dialog_title, input, label, progress, switch, table, table_body,
-    table_body_virtual, table_cell, table_head, table_header, table_row, table_row_on, tabs, textarea, theme, toast,
-    toaster,
+    BadgeVariant, ButtonSize, ButtonVariant, badge, button, checkbox, dialog, input, label, progress, switch, table,
+    table_body, table_body_virtual, table_cell, table_head, table_header, table_row, table_row_on, tabs, textarea,
+    theme, toast, toaster,
 };
 
 use crate::Render;
@@ -1804,50 +1803,41 @@ fn settings(d: &Dashboard) -> Div {
 fn edit_dialog(d: &Dashboard) -> Element {
     let (saved, name, vip) = (d.saved, d.name, d.vip);
     // One dialog for every row: each row's button opens it through the model.
-    dialog()
-        .open(d.edit)
-        .child(
-            dialog_content()
-                .max_width(460.0)
-                .child(
-                    dialog_header()
-                        .child(dialog_title("Edit customer"))
-                        .child(dialog_description("Change the details and save.")),
-                )
-                .child(
-                    div()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .gap(12.0)
-                        .child(label("Customer name"))
-                        .child(input().field(name).map(|i| i.aria_label("Customer name")))
-                        .child(label("Email"))
-                        .child(input().field(edit_email()).map(|i| i.aria_label("Email")))
-                        .child(
-                            div()
-                                .display(Display::Flex)
-                                .align_items(Align::Center)
-                                .gap(8.0)
-                                .child(checkbox().model(vip))
-                                .child(label("VIP")),
-                        ),
-                )
-                .child(
-                    dialog_footer()
-                        .child(dialog_close(
-                            button(ButtonVariant::Outline, ButtonSize::Default).child("Cancel"),
-                        ))
-                        .child(dialog_close(
-                            button(ButtonVariant::Default, ButtonSize::Default)
-                                .on_click(move |_| {
-                                    saved.update(|n| *n = n.saturating_add(1));
-                                    toast::success(format!("Saved {}", name.text()));
-                                })
-                                .child("Save changes"),
-                        )),
-                ),
-        )
-        .into_element()
+    dialog("Edit customer", |p| {
+        p.description("Change the details and save.")
+            .max_width(460.0)
+            .child(
+                div()
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .gap(12.0)
+                    .child(label("Customer name"))
+                    .child(input().field(name).map(|i| i.aria_label("Customer name")))
+                    .child(label("Email"))
+                    .child(input().field(edit_email()).map(|i| i.aria_label("Email")))
+                    .child(
+                        div()
+                            .display(Display::Flex)
+                            .align_items(Align::Center)
+                            .gap(8.0)
+                            .child(checkbox().model(vip))
+                            .child(label("VIP")),
+                    ),
+            )
+            .footer(|f| {
+                f.close(button(ButtonVariant::Outline, ButtonSize::Default).child("Cancel"))
+                    .close(
+                        button(ButtonVariant::Default, ButtonSize::Default)
+                            .on_click(move |_| {
+                                saved.update(|n| *n = n.saturating_add(1));
+                                toast::success(format!("Saved {}", name.text()));
+                            })
+                            .child("Save changes"),
+                    )
+            })
+    })
+    .open(d.edit)
+    .into_element()
 }
 
 gui::engine_local! {
