@@ -43,7 +43,8 @@ Each class names the question to ask and where it bit us.
 7. **Nesting and wrappers.** A control node inside another control node, as a component's root, inside
    `deferred`, a layer, or a hidden ancestor. Does every rule that holds at the top level still hold?
    *K4a: `show { each }` lost every row after the first. K4a: a component whose root was `show` lost its
-   key. K4a and K4e: `deferred` wrappers broke the referee and layer identity.*
+   key. K4a and K4e: `deferred` wrappers broke the referee and layer identity. ENGFIX (issue 113): a key
+   no focused node took went to the top `deferred` root, so a shown toaster swallowed the page's shortcut.*
 8. **Identity across change.** A node keeps its identity only if its key, kind and parent's identity all
    match (React's reconciliation, Flutter's `Widget.canUpdate`). Do unkeyed siblings keep theirs when
    something is inserted before them? Can a stale id ever name a replacement?
@@ -84,3 +85,22 @@ Each class names the question to ask and where it bit us.
     kept once per runtime, so another owner's step clears or drains it early.
     *K4d: one runtime-wide "structure pending" flag and parked queue; resolving an unrelated root released
     a removed branch's effect before its own control node froze it.*
+17. **A scarce process-wide resource taken per owner.** Each renderer, window, runtime or check copy takes
+    some of a resource the OS or driver grants per process (GPU counter buffers, file handles, threads), with no
+    budget. Does it still work with N owners alive at once, as parallel tests or many windows make them? Does
+    running out degrade gracefully rather than fail?
+    *ENGFIX (issue 114): every chunk runtime, and its cold-check copy, made two timestamp query sets. Metal
+    grants a process about 32, and wgpu turns a failure to make one into a lost device. The ninth scenario
+    checked cold at once panicked in wgpu.*
+18. **Read once where it used to be read again.** When a body moves to run-once, does every value its old
+    render read (theme and design, props, context) become a binding or a structure control, rather than a
+    value captured at setup? Does the cold check rebuild run-once bodies, so that a captured stale value
+    differs from the cold result?
+    *SLICE r1 review (Claude): the run-once select's trigger, list and items stayed light after a switch to the
+    dark scheme, because `theme()` was read once at setup, while tabs followed the scheme. The combobox demo's
+    rows did the same. The cold check passed, because it never re-ran a live instance's setup.*
+19. **A late call into a disposed owner.** A handle that outlives its component (a model, a callback, a
+    sender held by the caller) is used after the unmount. Is the call dropped, or answered with "gone", rather
+    than reaching a slot that was disposed?
+    *SLICE r1 review (Codex): `once::UseModel::set` after the unmount checked the parent's live signal, then
+    wrote to the `write` slot of the disposed child scope, which panicked.*

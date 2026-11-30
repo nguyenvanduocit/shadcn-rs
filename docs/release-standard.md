@@ -27,7 +27,7 @@ Performance timings (bench p95, frame times) are **recorded, not gated** before 
 
 | # | Standard | Check |
 |---|---|---|
-| C1 | Run-once body, values through bindings, structure through `show`/`each`/`dynamic_view`; no legacy API | `score.py --family <f>` = 0 |
+| C1 | Run-once body, values through bindings, structure through `show`/`each`/`dynamic_view`; no legacy API. Theme/Design reads and every input that can change are read in bindings, never captured at setup (failure class 18); a handle used after unmount is dropped, never panics (class 19) | `score.py --family <f>` = 0; a scheme-switch scenario per family checked cold (the cold check rebuilds run-once bodies, SLICE r2) |
 | C2 | Typed layout (`row`/`column`/`stack` + `Lay`); CSS only where an item needs it | review checklist (port lane) |
 | C3 | Typed parts: a part can only be built from the scope its parent hands over; required things are required parameters | compile-fail tests (K6 pattern) |
 | C4 | Behaviour: keyboard table, controlled and uncontrolled, disabled, focus return | primitives behaviour tests of the family |
