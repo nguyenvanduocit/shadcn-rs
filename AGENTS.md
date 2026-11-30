@@ -71,7 +71,7 @@ ones fail those goals. Hot reload is out of scope.
   **Bridge rule (the user, 2026-11-29).** A defect that exists only on the legacy path, or only where the two
   paths meet (the shared mount, `Waiting`, the exit ghost, `PathSeg` chains, `motion::inert`), is recorded
   with owner K8 and is not fixed, because K8 deletes that code. Fix it only when it blocks a migrated
-  family, corrupts state the run-once path reads, or fails a test the CI runs.
+  family, corrupts state the run-once path reads, or fails a test in the local workspace run.
 - **Threat model for user code (the user, 2026-11-29).** The engine must stay correct when app code is
   wrong in ordinary ways: it panics, calls back into the engine, is disposed while running, or sends a
   late answer. These are in scope, and each needs a test. App code built to defeat the engine is out of
@@ -139,7 +139,9 @@ its goals. See the [architecture research](docs/research-2026-11-21.md) for desi
 
 ## Verification
 
-- Use the [CI workflow](.github/workflows/ci.yml) for the canonical commands.
+- **Local is the source of truth (the user, 2026-11-30).** Every test, check and benchmark runs locally;
+  GitHub CI is not a gate for any task, and git only tracks the work. The
+  [CI workflow](.github/workflows/ci.yml) lists the canonical commands; run them here.
   For Rust changes, start with `cargo fmt --all --check`, relevant tests, and
   `cargo clippy --workspace --all-targets --locked -- -D warnings`. Run
   `cargo test --workspace --locked` for workspace-wide changes, and repeat with
