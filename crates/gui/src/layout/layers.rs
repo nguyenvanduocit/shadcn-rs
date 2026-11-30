@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use taffy::AvailableSpace;
 
 use crate::element::{ElementKey, Positioning};
-use crate::geometry::{Bounds, NodePath};
+use crate::geometry::{Bounds, NodeId, PathSeg};
 use crate::placement::{EDGE_MARGIN, fitted_height, over, placed, position};
 use crate::scroll::ScrollHandle;
 use crate::text::TextSystem;
@@ -17,18 +17,25 @@ impl LayoutTree {
     pub(super) fn take_oldest(
         &self,
         todo: &mut std::collections::VecDeque<LayerTodo>,
-        carried: &HashMap<NodePath, u64>,
+        carried: &HashMap<(NodeId, PathSeg), u64>,
     ) -> Option<LayerTodo> {
         let opened = |t: &LayerTodo| {
             self.extra(t.declarer)
                 .and_then(|e| e.layers.get(t.held))
                 .map(|h| h.opened)
                 .filter(|&o| o != 0)
-                .or_else(|| carried.get(&t.path).copied())
+                .or_else(|| self.carried_opened(t, carried))
                 .unwrap_or(u64::MAX)
         };
         let (i, _) = todo.iter().enumerate().min_by_key(|(_, t)| opened(t))?;
         todo.remove(i)
+    }
+
+    /// Two live declarers can have the same path during an exit. Their
+    /// opening histories belong to the separate declarers.
+    pub(super) fn carried_opened(&self, t: &LayerTodo, carried: &HashMap<(NodeId, PathSeg), u64>) -> Option<u64> {
+        let owner = self.extra(t.declarer)?;
+        carried.get(&(owner.id, owner.layers.get(t.held)?.seg)).copied()
     }
 
     /// Whether node `u`, placed in `frame`, is hidden other than by

@@ -123,16 +123,24 @@ impl LayoutTree {
     ) {
         let u = node.user;
         let Some(mut ex) = self.take_extra(u) else { return };
+        let append = match write {
+            Write::All => true,
+            Write::Changed => false,
+            Write::Prefix(end) => usize::try_from(ex.index)
+                .ok()
+                .is_none_or(|i| i >= end || frame.nodes.get(i).is_none_or(|n| n.id != ex.id)),
+        };
         let moved = node.take_moved();
         let ran = node.run();
         let ran_again = ran != ex.ran;
-        let recompute = again || all || ex.own & need::PLACE != 0 || moved || ran_again;
+        let recompute = append || again || all || ex.own & need::PLACE != 0 || moved || ran_again;
         let mut kids_changed = false;
         if recompute {
             self.visits.placed = self.visits.placed.saturating_add(1);
-            let index = match write {
-                Write::All => frame.nodes.len(),
-                Write::Changed => usize::try_from(ex.index).unwrap_or(usize::MAX),
+            let index = if append {
+                frame.nodes.len()
+            } else {
+                usize::try_from(ex.index).unwrap_or(usize::MAX)
             };
             let mut tracker = std::mem::take(&mut ex.place);
             let (probe, marks) = (*self.probe, Rc::clone(&self.marks));
@@ -146,8 +154,8 @@ impl LayoutTree {
             }
             let fresh_behaviour = std::mem::take(&mut ex.fresh_behaviour);
             let spans = !ex.behaviour.spans.is_empty();
-            match write {
-                Write::All => {
+            match append {
+                true => {
                     if let Some(name) = ex.behaviour.semantics.node {
                         frame.refs.attach(name, index);
                     }
@@ -157,7 +165,7 @@ impl LayoutTree {
                         locate_spans(frame, index, text);
                     }
                 }
-                Write::Changed => {
+                false => {
                     let (Some(slot), Some(b)) = (frame.nodes.get_mut(index), frame.behaviour.get_mut(index)) else {
                         self.put_extra(u, ex);
                         return;
@@ -234,7 +242,7 @@ impl LayoutTree {
         self.put_extra(u, ex);
         // Out-of-flow boxes below are placed by this node's run, wherever
         // they lie in its subtree: a run places the whole subtree again.
-        let all_below = all || (ran_again && !node.hoisted().is_empty());
+        let all_below = append || all || (ran_again && !node.hoisted().is_empty());
         let from = From {
             parent: Some(&kids),
             origin: from.origin,
@@ -244,11 +252,21 @@ impl LayoutTree {
             let go = all_below
                 || kids_changed
                 || self.extra(c.user).is_some_and(|e| {
-                    (e.own | e.below) & need::PLACE != 0 || (ran_again && (c.moved() || c.run() != e.ran))
+                    matches!(write, Write::Prefix(end) if e.frame_end > end || e.frame_end == 0)
+                        || (e.own | e.below) & need::PLACE != 0
+                        || (ran_again && (c.moved() || c.run() != e.ran))
                 });
             if go {
                 self.place_node(frame, c, from, kids_changed, all_below, state, motion, text, write);
             }
+        }
+        let end = node
+            .children
+            .last()
+            .and_then(|n| self.extra(n.user))
+            .map_or(kids.index.saturating_add(1), |e| e.frame_end);
+        if let Some(e) = self.extra_mut(u) {
+            e.frame_end = end;
         }
         if !node.children.is_empty() {
             let below = node

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::element::{Common, Element};
+use crate::element::{Common, Element, Positioning};
 use crate::focus::FocusHandle;
 use crate::geometry::{NodePath, PathSeg};
 use crate::style::{Cursor, Display, Length, ResolvedText, Style};
@@ -64,6 +64,10 @@ impl LayoutTree {
             return true;
         }
         e.ev.stands_for(el)
+            && e.element
+                .common()
+                .zip(el.common())
+                .is_none_or(|(old, new)| old.docked == new.docked)
     }
 
     /// Whether retained node `n`, at segment `seg`, stands for `el`.
@@ -134,7 +138,7 @@ impl LayoutTree {
         }
         let n = slot.as_mut()?;
         let change = self.patch(pass, n, el, inherit, layer, !same, false);
-        if !same {
+        if !same || self.extra(n.user).is_some_and(|e| e.base.is_none()) {
             if let Some(e) = self.extra_mut(n.user) {
                 e.base = Some(Box::new(n.style.clone()));
             }
@@ -276,6 +280,7 @@ impl LayoutTree {
 
         // What changes below a hidden node changes no frame.
         let structure_before = self.structure;
+        let relocation_before = self.relocation_from;
         let (structure, children) = match el.kids() {
             Some(kids) => self.patch_children(pass, node, kids, &path, &mine, layer, force || mine_changed, quiet),
             None => {
@@ -293,6 +298,7 @@ impl LayoutTree {
         };
         if quiet {
             self.structure = structure_before;
+            self.relocation_from = relocation_before;
         }
         if r.hidden && !offstage {
             // Hidden now: it and what it holds leave the frame, retained.
@@ -425,6 +431,13 @@ impl LayoutTree {
             let Element::Deferred(d) = kid else { continue };
             let k = held;
             held = held.saturating_add(1);
+            if self
+                .extra(declarer)
+                .and_then(|e| e.layers.get(k))
+                .is_some_and(|h| h.placement == Positioning::InFlow)
+            {
+                continue;
+            }
             if placed {
                 Self::declare(pass, declarer, k, d, path.child(kid.seg(i)), mine);
                 continue;
@@ -548,6 +561,10 @@ impl LayoutTree {
                     };
                     HeldLayer {
                         seg,
+                        placement: d.positioning,
+                        binding: None,
+                        binding_root: None,
+                        inline_child: None,
                         node,
                         unbuilt: None,
                         memo: None,
@@ -573,7 +590,7 @@ impl LayoutTree {
     /// hidden or shown moves between the two lists, nothing else changes.
     /// Into the tree's spare lists, swapped with the node's: nothing is
     /// allocated once they have grown.
-    fn rehome(&mut self, node: &mut Node, kids: &[Element]) {
+    fn rehome<'a>(&mut self, node: &mut Node, kids: impl IntoIterator<Item = &'a Element>) {
         self.structure = true;
         let (mut shown, mut off) = std::mem::take(&mut self.spare_homes);
         shown.clear();
@@ -644,6 +661,12 @@ impl LayoutTree {
             return Some(engine::Change::None);
         };
         let declares = all.iter().any(|k| matches!(k, Element::Deferred(_)));
+        if self.relocatable(node.user, all) {
+            let (structure, reach) = self.patch_children(pass, node, all, &path, &mine, layer, false, false);
+            let objects = self.lay_objects(node, el);
+            self.sum_below(node);
+            return Some(node.settle(false, structure || objects, reach));
+        }
         if declares || self.extra(node.user).is_some_and(|e| !e.layers.is_empty()) {
             // Walked, so shown and placed: its layers are declared.
             self.hold_layers(pass, node.user, all, None, true, &path, &mine);
@@ -748,7 +771,9 @@ impl LayoutTree {
             if !common.joins.is_empty() {
                 self.joining.push(u);
             }
-            let sampled = pass.motion.sample(ex.id, &ex.path, &mut style);
+            let sampled = pass
+                .motion
+                .sample(ex.id, &ex.path, &mut style, common.held_by.is_some());
             ex.translating = sampled.translating;
             ex.curves = sampled.curves;
             ex.motion |= sampled.kept;
@@ -1170,6 +1195,202 @@ impl LayoutTree {
         }
     }
 
+    fn relocatable(&self, parent: u32, kids: &[Element]) -> bool {
+        kids.iter()
+            .any(|c| matches!(c, Element::Deferred(d) if d.bound.is_some() || d.positioning == Positioning::InFlow))
+            || self.extra(parent).is_some_and(|e| {
+                e.layers
+                    .iter()
+                    .any(|h| h.placement == Positioning::InFlow || h.binding.is_some())
+            })
+    }
+
+    /// Reserve the retained root before the first tracked placement read.
+    /// Its slot stays the tracker's target in either home.
+    fn placement_root(&mut self, node: &Node, k: usize, child: &Element, path: &NodePath, seg: PathSeg) -> Option<u32> {
+        let owner = self.extra(node.user)?;
+        let h = owner.layers.get(k)?;
+        if let Some(n) = &h.node {
+            return Some(n.user);
+        }
+        if h.placement == Positioning::InFlow {
+            if let Some((slot, ident)) = h.binding_root.and_then(|id| self.by_id.get(&id))
+                && ident.ev.stands_for(child)
+            {
+                return Some(*slot);
+            }
+            if let Some(n) = node.children.iter().chain(&node.offstage).find(|n| {
+                self.extra(n.user).is_some_and(|e| {
+                    e.element.common().is_some_and(|c| c.docked)
+                        && e.ev.stands_for(child)
+                        && e.path.0.last() == Some(&seg)
+                })
+            }) {
+                return Some(n.user);
+            }
+        }
+        let inherit = owner.mine.clone();
+        let built = self.build(child, path.child(seg), &inherit, 0, super::NO_SLOT)?;
+        let slot = built.user;
+        self.extra_mut(node.user)?.layers.get_mut(k)?.node = Some(built);
+        Some(slot)
+    }
+
+    /// Resolve each declaration before layout. Only a change of membership
+    /// transfers its retained root between the two homes.
+    fn project_children(
+        &mut self,
+        node: &mut Node,
+        declared: &[Element],
+        path: &NodePath,
+        hid: bool,
+    ) -> (smallvec::SmallVec<[(usize, Element); 2]>, bool) {
+        let mut kids = smallvec::SmallVec::new();
+        let u = node.user;
+        if !self.relocatable(u, declared) {
+            return (kids, false);
+        }
+        self.match_layers(u, declared, None);
+        let marks = Rc::clone(&self.marks);
+        let probe = *self.probe;
+        let mut moved = false;
+        for (k, (i, d)) in declared
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| match c {
+                Element::Deferred(d) => Some((i, d)),
+                _ => None,
+            })
+            .enumerate()
+        {
+            let seg = d.child.seg(i);
+            let slot = if d.bound.is_some() && !hid {
+                self.placement_root(node, k, &d.child, path, seg)
+            } else {
+                None
+            };
+            let root_id = slot.and_then(|s| self.extra(s).map(|e| e.id));
+            let live = !self.detached;
+            let held = (!self.held.is_empty())
+                .then(|| self.held.get(&path.child(seg)).and_then(|h| h.positioning))
+                .flatten();
+            let Some(h) = self.extra_mut(u).and_then(|e| e.layers.get_mut(k)) else {
+                continue;
+            };
+            let was_inline = h.placement == Positioning::InFlow;
+            if !hid && h.binding_root != root_id {
+                h.binding = None;
+                h.binding_root = root_id;
+            }
+            h.placement = match &d.bound {
+                Some(_) if hid => h.placement,
+                Some(_) if held.is_some() => held.flatten().unwrap_or(d.positioning),
+                Some(read) => {
+                    super::binding::PositionBinding::evaluate(&mut h.binding, read, probe, &marks, slot.unwrap_or(u))
+                        .unwrap_or(d.positioning)
+                }
+                None => {
+                    h.binding = None;
+                    d.positioning
+                }
+            };
+            let inline = h.placement == Positioning::InFlow;
+            if inline {
+                if let Some(report) = d.placed.filter(|_| live) {
+                    crate::reactive::untracked(|| report.set(None));
+                }
+                if h.inline_child
+                    .as_ref()
+                    .is_none_or(|(source, _)| !source.ptr_eq(&d.child))
+                {
+                    let mut projected = d.child.clone();
+                    if let Some(c) = projected.common_mut() {
+                        c.docked = true;
+                        c.handlers.layer = None;
+                    }
+                    h.inline_child = Some((d.child.clone(), projected));
+                }
+                if let Some((_, projected)) = &h.inline_child {
+                    kids.push((i, projected.clone()));
+                }
+            } else {
+                h.inline_child = None;
+            }
+            if inline == was_inline && !(inline && h.node.is_some()) {
+                continue;
+            }
+            moved = true;
+            h.memo = None;
+            h.opened = 0;
+            if inline {
+                if let Some(mut child) = h.node.take() {
+                    if let Some(ex) = self.extra_mut(child.user) {
+                        ex.parent = u;
+                        ex.element = Element::Empty;
+                        ex.anchor = super::NO_SLOT;
+                        if let Some(base) = ex.base.take() {
+                            super::set_style(&mut child, *base);
+                        }
+                    }
+                    // Insert before the next retained sibling. The parent's
+                    // previous subtree end is the insertion point at its tail.
+                    let mut next = node.children.len();
+                    for (j, sibling) in declared.iter().enumerate().skip(i.saturating_add(1)).rev() {
+                        let Some(prior) = next.checked_sub(1) else { break };
+                        if node
+                            .children
+                            .get(prior)
+                            .and_then(|n| self.extra(n.user))
+                            .is_some_and(|e| e.path.0.last() == Some(&sibling.seg(j)))
+                        {
+                            next = prior;
+                        }
+                    }
+                    let start = node
+                        .children
+                        .get(next)
+                        .and_then(|n| self.extra(n.user))
+                        .and_then(|e| usize::try_from(e.index).ok())
+                        .or_else(|| self.extra(u).map(|e| e.frame_end));
+                    if let Some(start) = start {
+                        self.relocation_from = Some(self.relocation_from.map_or(start, |old| old.min(start)));
+                    }
+                    node.children.insert(next, child);
+                }
+            } else {
+                let child = [&mut node.children, &mut node.offstage].into_iter().find_map(|list| {
+                    let at = list.iter().rposition(|n| {
+                        self.extra(n.user).is_some_and(|e| {
+                            e.element.common().is_some_and(|c| c.docked)
+                                && e.ev.stands_for(&d.child)
+                                && e.path.0.last() == Some(&seg)
+                        })
+                    })?;
+                    Some(list.remove(at))
+                });
+                if let Some(child) = child {
+                    if let Some(start) = self
+                        .extra(child.user)
+                        .filter(|e| !e.offstage)
+                        .and_then(|e| usize::try_from(e.index).ok())
+                    {
+                        self.relocation_from = Some(self.relocation_from.map_or(start, |old| old.min(start)));
+                    }
+                    if let Some(ex) = self.extra_mut(child.user) {
+                        ex.parent = super::NO_SLOT;
+                        ex.element = Element::Empty;
+                        ex.anchor = u;
+                        ex.base = Some(Box::new(child.style.clone()));
+                    }
+                    if let Some(h) = self.extra_mut(u).and_then(|e| e.layers.get_mut(k)) {
+                        h.node = Some(child);
+                    }
+                }
+            }
+        }
+        (kids, moved)
+    }
+
     /// Patch `node`'s children to `kids`, matched by place or key and kind
     /// among its retained children alone, in flow and offstage; whether the
     /// list of children in flow changed, and the furthest a child's change
@@ -1189,12 +1410,22 @@ impl LayoutTree {
         hid: bool,
     ) -> (bool, engine::Change) {
         let parent = node.user;
+        let declared = kids;
+        let (projection, relocated) = self.project_children(node, declared, path, hid);
+        let children = || {
+            let mut inline = projection.iter().peekable();
+            declared.iter().enumerate().map(move |(i, child)| {
+                inline
+                    .next_if(|(at, _)| *at == i)
+                    .map_or(child, |(_, projected)| projected)
+            })
+        };
         // Most passes find the same children in the same places: patched
         // where they lie, nothing moved. Each kid is the next node of the
         // list in flow, else of the offstage list, and both end together.
         let same = {
             let (mut ci, mut oi) = (0_usize, 0_usize);
-            kids.iter()
+            children()
                 .enumerate()
                 .filter(|(_, c)| !matches!(c, Element::Deferred(_)) && c.common().is_some())
                 .all(|(i, c)| {
@@ -1213,11 +1444,11 @@ impl LayoutTree {
                 && oi == node.offstage.len()
         };
         if same {
-            self.hold_layers(pass, parent, kids, None, !hid, path, inherit);
+            self.hold_layers(pass, parent, declared, None, !hid, path, inherit);
             let mut reach = engine::Change::None;
             let mut moved = false;
             let (mut ci, mut oi) = (0_usize, 0_usize);
-            for (i, child) in kids.iter().enumerate() {
+            for (i, child) in children().enumerate() {
                 if matches!(child, Element::Deferred(_)) || child.common().is_none() {
                     continue;
                 }
@@ -1237,9 +1468,9 @@ impl LayoutTree {
                 }
             }
             if moved {
-                self.rehome(node, kids);
+                self.rehome(node, children());
             }
-            return (moved, reach);
+            return (moved || relocated, reach);
         }
         let shown_before = node.children.len();
         let old: Vec<Option<Node>> = std::mem::take(&mut node.children)
@@ -1258,14 +1489,14 @@ impl LayoutTree {
             off: Vec::new(),
             restore,
         };
-        self.hold_layers(pass, parent, kids, Some(&mut homes.old), !hid, path, inherit);
+        self.hold_layers(pass, parent, declared, Some(&mut homes.old), !hid, path, inherit);
         // Children are found by place first (a list that did not reorder
         // matches child for child), by key and kind only past a mismatch.
         let mut index: Option<HashMap<(PathSeg, u8), usize>> = None;
-        let mut structure = false;
+        let mut structure = relocated;
         let mut last_taken: Option<usize> = None;
         let mut reach = engine::Change::None;
-        for (i, child) in kids.iter().enumerate() {
+        for (i, child) in children().enumerate() {
             let seg = child.seg(i);
             if matches!(child, Element::Deferred(_)) || child.common().is_none() {
                 continue;

@@ -1,0 +1,632 @@
+//! Public stage delivery for retained control rows (D131).
+#![expect(clippy::expect_used, reason = "scenario failures fail the test")]
+
+use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::rc::Rc;
+use std::time::Duration;
+
+use Stage::{Entered, Entering, Exited, Exiting};
+use gui::app::Scenario;
+use gui::component::{dynamic_view, each, show};
+use gui::prelude::*;
+use gui::{Animation, Div, Effect, Element, Scope, Signal, Stage, div};
+
+type Log = Rc<RefCell<Vec<Stage>>>;
+
+fn leaf(f: impl Fn(Stage) + 'static) -> Div {
+    div()
+        .size(8.0)
+        .duration_ms(200.0)
+        .exit_animation(Animation::exit().fade(0.0))
+        .on_stage(f)
+}
+
+fn scenario(build: impl Fn() -> Element + 'static) -> Scenario {
+    let mut s = Scenario::measuring(build, 80, 80, 1.0).expect("scenario");
+    s.play_motion();
+    frame(&mut s);
+    s
+}
+
+fn frame(s: &mut Scenario) {
+    s.settle().expect("frame");
+}
+
+fn wait(s: &mut Scenario, ms: u64) {
+    s.wait(Duration::from_millis(ms));
+    frame(s);
+}
+
+fn take(log: &Log) -> Vec<Stage> {
+    std::mem::take(&mut *log.borrow_mut())
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Show,
+    Dynamic,
+    Each,
+    Nested,
+}
+
+fn close(kind: Kind) {
+    let open = Signal::new(true);
+    let log = Log::default();
+    let seen = log.clone();
+    let mut s = scenario(move || {
+        let seen = seen.clone();
+        let node = move || {
+            let seen = seen.clone();
+            leaf(move |stage| seen.borrow_mut().push(stage))
+        };
+        let branch = match kind {
+            Kind::Show => show(move || open.get(), node).into_element(),
+            Kind::Dynamic => dynamic_view(move || open.get(), move |k| if *k { node() } else { div() }).into_element(),
+            Kind::Each | Kind::Nested => each(
+                move || if open.get() { vec![0] } else { vec![] },
+                |k| *k,
+                move |_| match kind {
+                    Kind::Nested => div().child(show(|| true, node.clone())),
+                    _ => node(),
+                },
+            )
+            .into_element(),
+        };
+        div().child(branch).into_element()
+    });
+    assert_eq!(take(&log), [Entering, Entered]);
+    open.set(false);
+    frame(&mut s);
+    assert_eq!(take(&log), [Exiting]);
+    wait(&mut s, 100);
+    assert!(take(&log).is_empty());
+    wait(&mut s, 101);
+    assert_eq!(take(&log), [Exited]);
+}
+
+#[test]
+fn show_exit() {
+    close(Kind::Show);
+}
+#[test]
+fn key_change() {
+    close(Kind::Dynamic);
+}
+
+fn replacement_hooks(listen: bool) -> Vec<&'static str> {
+    let key = Signal::new("A");
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let mut s = scenario(move || {
+        let log = log.clone();
+        div()
+            .child(dynamic_view(
+                move || key.get(),
+                move |key| {
+                    let log = log.clone();
+                    if *key == "A" {
+                        gui::on_unmounted(move || log.borrow_mut().push("A cleanup"));
+                        if listen {
+                            div().size(8.).on_stage(|_| {})
+                        } else {
+                            div().size(8.)
+                        }
+                    } else {
+                        gui::on_mounted(move || log.borrow_mut().push("B mounted"));
+                        div().size(8.)
+                    }
+                },
+            ))
+            .into_element()
+    });
+    key.set("B");
+    frame(&mut s);
+    events.take()
+}
+
+#[test]
+fn retirement_precedes_replacement_mount() {
+    for listen in [false, true] {
+        assert_eq!(replacement_hooks(listen), ["A cleanup", "B mounted"]);
+    }
+}
+
+fn rows_cleared(keys: Vec<u8>, listener: Option<u8>) -> Vec<String> {
+    let rows = Signal::new(keys);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let mut s = scenario(move || {
+        let log = log.clone();
+        div()
+            .child(each(
+                move || rows.get(),
+                |k| *k,
+                move |row| {
+                    let key = row.key();
+                    let log = log.clone();
+                    gui::on_cleanup(move || log.borrow_mut().push(format!("row {key} cleanup")));
+                    if listener == Some(key) {
+                        div().size(8.).on_stage(|_| {})
+                    } else {
+                        div().size(8.)
+                    }
+                },
+            ))
+            .into_element()
+    });
+    rows.set(vec![]);
+    frame(&mut s);
+    events.take()
+}
+
+#[test]
+fn retirement_order_with_mixed_listeners() {
+    for listener in [None, Some(1)] {
+        assert_eq!(rows_cleared(vec![0, 1], listener), ["row 1 cleanup", "row 0 cleanup"]);
+    }
+}
+
+#[test]
+fn retirement_of_listening_second_sibling() {
+    assert_eq!(rows_cleared(vec![1, 2], Some(2)), ["row 2 cleanup", "row 1 cleanup"]);
+}
+
+#[test]
+fn retirement_drops_a_listener_disposed_by_sibling_cleanup() {
+    let owner = Scope::new();
+    let seen = Log::default();
+    let log = seen.clone();
+    let node = owner.run(|| div().size(8.).on_stage(move |st| log.borrow_mut().push(st)));
+    let rows = Signal::new(vec![0, 1]);
+    let mut s = scenario(move || {
+        let node = node.clone();
+        div()
+            .child(each(
+                move || rows.get(),
+                |k| *k,
+                move |row| {
+                    if row.key() == 1 {
+                        gui::on_cleanup(move || owner.dispose());
+                        div().size(8.)
+                    } else {
+                        node.clone()
+                    }
+                },
+            ))
+            .into_element()
+    });
+    assert_eq!(take(&seen), [Entering, Entered]);
+    rows.set(vec![]);
+    frame(&mut s);
+    assert!(!owner.is_alive());
+    assert!(take(&seen).is_empty());
+}
+
+#[test]
+fn retirement_with_zero_duration() {
+    let open = Signal::new(true);
+    let seen = Log::default();
+    let log = seen.clone();
+    let mut s = scenario(move || {
+        let log = log.clone();
+        div()
+            .child(show(
+                move || open.get(),
+                move || {
+                    let log = log.clone();
+                    leaf(move |stage| log.borrow_mut().push(stage)).duration_ms(0.)
+                },
+            ))
+            .into_element()
+    });
+    take(&seen);
+    open.set(false);
+    frame(&mut s);
+    assert_eq!(take(&seen), [Exiting, Exited]);
+    wait(&mut s, 1);
+    assert!(take(&seen).is_empty());
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Branch {
+    Key(u8),
+    Row(u8),
+}
+
+#[derive(Clone, Default)]
+struct History {
+    stages: Rc<RefCell<Vec<(Branch, Stage)>>>,
+    cleanup: Rc<RefCell<Vec<Branch>>>,
+}
+
+impl History {
+    fn node(&self, branch: Branch) -> Div {
+        let log = self.clone();
+        gui::on_cleanup(move || log.cleanup.borrow_mut().push(branch));
+        let log = self.clone();
+        div()
+            .size(8.)
+            .on_stage(move |stage| log.stages.borrow_mut().push((branch, stage)))
+    }
+}
+
+/// Predict cleanup from the previous visible order and stage changes from
+/// set membership. Per-owner ordering is observable even across a reorder.
+fn check_edits(reverse_cleanup: bool) {
+    for mut seed in [31_u32, 89, 347] {
+        let key = Signal::new(0_u8);
+        let rows = Signal::new(vec![0_u8, 1, 2]);
+        let history = History::default();
+        let log = history.clone();
+        let mut s = scenario(move || {
+            let (a, b) = (log.clone(), log.clone());
+            div()
+                .child(dynamic_view(move || key.get(), move |k| a.node(Branch::Key(*k))))
+                .child(each(move || rows.get(), |k| *k, move |r| b.node(Branch::Row(r.key()))))
+                .into_element()
+        });
+        let mut old_key = 0;
+        let mut old_rows = vec![0, 1, 2];
+        history.stages.borrow_mut().clear();
+        for step in 0..48 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let mut inserted = Vec::new();
+            let mut removed = Vec::new();
+            if step % 3 == 1 {
+                let next = seed.to_le_bytes()[2] % 4;
+                if old_key != next {
+                    removed.push(Branch::Key(old_key));
+                    inserted.push(Branch::Key(next));
+                }
+                key.set(next);
+                old_key = next;
+            } else {
+                let mut next: Vec<u8> = (0..6).filter(|k| step != 0 && seed & (1 << k) != 0).collect();
+                if seed & 256 != 0 {
+                    next.reverse();
+                }
+                removed.extend(
+                    old_rows
+                        .iter()
+                        .rev()
+                        .filter(|k| !next.contains(k))
+                        .copied()
+                        .map(Branch::Row),
+                );
+                inserted.extend(next.iter().filter(|k| !old_rows.contains(k)).copied().map(Branch::Row));
+                rows.set(next.clone());
+                old_rows = next;
+            }
+            frame(&mut s);
+            let mut actual = history.cleanup.take();
+            if reverse_cleanup {
+                actual.reverse();
+            }
+            assert_eq!(actual, removed, "model cleanup order at step {step}");
+            let mut wanted: Vec<_> = removed
+                .iter()
+                .flat_map(|&b| [(b, Exiting), (b, Exited)])
+                .chain(inserted.iter().flat_map(|&b| [(b, Entering), (b, Entered)]))
+                .collect();
+            let mut actual = history.stages.take();
+            actual.sort_by_key(|&(b, _)| b);
+            wanted.sort_by_key(|&(b, _)| b);
+            assert_eq!(actual, wanted, "stage sequence at step {step}");
+        }
+    }
+}
+
+#[test]
+fn seeded_key_and_list_edits() {
+    check_edits(false);
+}
+
+#[test]
+#[should_panic(expected = "model cleanup order at step 0")]
+fn seeded_referee_detects_reversed_cleanup() {
+    check_edits(true);
+}
+#[test]
+fn row_removal() {
+    close(Kind::Each);
+}
+#[test]
+fn nested_show_in_leaving_row() {
+    close(Kind::Nested);
+}
+
+#[test]
+fn immediate_exit_reports_both_stages() {
+    let open = Signal::new(true);
+    let seen = Log::default();
+    let log = seen.clone();
+    let mut s = scenario(move || {
+        let log = log.clone();
+        div()
+            .child(show(
+                move || open.get(),
+                move || {
+                    let log = log.clone();
+                    div().size(8.0).on_stage(move |stage| log.borrow_mut().push(stage))
+                },
+            ))
+            .into_element()
+    });
+    assert_eq!(take(&seen), [Entering, Entered]);
+    open.set(false);
+    frame(&mut s);
+    assert_eq!(take(&seen), [Exiting, Exited]);
+}
+
+#[test]
+fn each_listener_observes_its_own_exit_duration() {
+    let open = Signal::new(true);
+    let short = Log::default();
+    let instant = Log::default();
+    let (a, b) = (short.clone(), instant.clone());
+    let mut s = scenario(move || {
+        let (a, b) = (a.clone(), b.clone());
+        div()
+            .child(show(
+                move || open.get(),
+                move || {
+                    let (a, b) = (a.clone(), b.clone());
+                    leaf(|_| {})
+                        .child(leaf(move |st| a.borrow_mut().push(st)).duration_ms(50.0))
+                        .child(
+                            div()
+                                .size(5.0)
+                                .animation(Animation::enter().fade(0.0))
+                                .on_stage(move |st| b.borrow_mut().push(st)),
+                        )
+                },
+            ))
+            .into_element()
+    });
+    take(&short);
+    take(&instant);
+    open.set(false);
+    frame(&mut s);
+    assert_eq!(take(&instant), [Exiting, Exited]);
+    assert_eq!(take(&short), [Exiting]);
+    wait(&mut s, 60);
+    assert_eq!(take(&short), [Exited]);
+    wait(&mut s, 150);
+    assert!(take(&short).is_empty() && take(&instant).is_empty());
+}
+
+#[test]
+fn revival_keeps_row_and_only_stage_runs_while_frozen() {
+    let open = Signal::new(true);
+    let tick = Signal::new(0);
+    let setups = Rc::new(Cell::new(0_u32));
+    let effects = Rc::new(Cell::new(0));
+    let seen = Log::default();
+    let (mounts, ran, log) = (setups.clone(), effects.clone(), seen.clone());
+    let mut s = scenario(move || {
+        let (mounts, ran, log) = (mounts.clone(), ran.clone(), log.clone());
+        div()
+            .child(show(
+                move || open.get(),
+                move || {
+                    mounts.set(mounts.get().saturating_add(1));
+                    let ran = ran.clone();
+                    let _effect = Effect::new(move || ran.set(tick.get()));
+                    let log = log.clone();
+                    leaf(move |stage| log.borrow_mut().push(stage))
+                },
+            ))
+            .into_element()
+    });
+    take(&seen);
+    open.set(false);
+    frame(&mut s);
+    tick.set(9);
+    wait(&mut s, 40);
+    assert_eq!(effects.get(), 0);
+    assert_eq!(take(&seen), [Exiting]);
+    open.set(true);
+    frame(&mut s);
+    wait(&mut s, 250);
+    assert_eq!(take(&seen), [Entering, Entered]);
+    assert_eq!((setups.get(), effects.get()), (1, 9));
+}
+
+#[test]
+fn stage_panic_leaves_exit_and_next_mount_consistent() {
+    let seen = Log::default();
+    let log = seen.clone();
+    let open = Signal::new(true);
+    let mut s = scenario(move || {
+        let log = log.clone();
+        div()
+            .child(show(
+                move || open.get(),
+                move || {
+                    let log = log.clone();
+                    leaf(move |stage| {
+                        log.borrow_mut().push(stage);
+                        assert_ne!(stage, Exiting, "stage listener panicked");
+                    })
+                },
+            ))
+            .into_element()
+    });
+    take(&seen);
+    drop(catch_unwind(AssertUnwindSafe(|| {
+        open.set(false);
+        frame(&mut s);
+    })));
+    wait(&mut s, 240);
+    open.set(true);
+    frame(&mut s);
+    assert_eq!(take(&seen), [Exiting, Exited, Entering, Entered]);
+}
+
+// The listener has a separately disposable owner, as when a surviving parent
+// builds the description and a control returns it from its row.
+fn owned_show(suppress_exiting: bool) -> (Scenario, Signal<bool>, Scope, Log) {
+    let owner = Scope::new();
+    let seen = Log::default();
+    let log = seen.clone();
+    let node = owner.run(|| {
+        leaf(move |stage| {
+            if !(suppress_exiting && stage == Exiting) {
+                log.borrow_mut().push(stage);
+            }
+        })
+    });
+    let open = Signal::new(true);
+    let s = scenario(move || {
+        let node = node.clone();
+        div()
+            .child(show(move || open.get(), move || node.clone()))
+            .into_element()
+    });
+    (s, open, owner, seen)
+}
+
+#[test]
+fn disposed_listener_gets_no_completion() {
+    let (mut s, open, owner, seen) = owned_show(false);
+    open.set(false);
+    frame(&mut s);
+    owner.dispose();
+    wait(&mut s, 250);
+    assert_eq!(take(&seen), [Entering, Entered, Exiting]);
+}
+
+#[test]
+fn disposal_in_exiting_cancels_already_queued_exited() {
+    let owner = Scope::new();
+    let seen = Log::default();
+    let log = seen.clone();
+    let node = owner.run(|| {
+        div().size(8.0).on_stage(move |stage| {
+            log.borrow_mut().push(stage);
+            if stage == Exiting {
+                owner.dispose();
+            }
+        })
+    });
+    let open = Signal::new(true);
+    let mut s = scenario(move || {
+        let node = node.clone();
+        div()
+            .child(show(move || open.get(), move || node.clone()))
+            .into_element()
+    });
+    open.set(false);
+    frame(&mut s);
+    assert_eq!(take(&seen), [Entering, Entered, Exiting]);
+}
+
+#[test]
+fn seeded_exit_sequences() {
+    run_sequences(false);
+}
+
+#[test]
+#[should_panic(expected = "step 0, seed 1042201148")]
+fn referee_detects_suppressed_exit_start() {
+    run_sequences(true);
+}
+
+fn run_sequences(suppress_exiting: bool) {
+    for mut seed in [17_u32, 73, 191, 997] {
+        let (mut s, open, owner, seen) = owned_show(suppress_exiting);
+        assert_eq!(take(&seen), [Entering, Entered], "initial stage sequence");
+        let mut present = true;
+        let mut remaining = 0_u64;
+        for step in 0..36 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let mut expected = vec![];
+            if step == 35 {
+                // Always dispose mid-exit, including seeds that ended absent.
+                open.set(true);
+                frame(&mut s);
+                if !present {
+                    expected.extend([Entering, Entered]);
+                }
+                open.set(false);
+                frame(&mut s);
+                expected.push(Exiting);
+                owner.dispose();
+                wait(&mut s, 300);
+            } else if seed >> 30 < 2 {
+                open.set(!present);
+                frame(&mut s);
+                if present {
+                    remaining = 200;
+                    expected.push(Exiting);
+                } else {
+                    remaining = 0;
+                    expected.extend([Entering, Entered]);
+                }
+                present = !present;
+            } else {
+                let elapsed = u64::from(seed % 256).saturating_add(1);
+                if remaining > 0 && elapsed >= remaining {
+                    expected.push(Exited);
+                }
+                remaining = remaining.saturating_sub(elapsed);
+                wait(&mut s, elapsed);
+            }
+            assert_eq!(take(&seen), expected, "step {step}, seed {seed}");
+        }
+    }
+}
+
+#[test]
+fn batch_stage_work_is_once_per_row_and_stable_between_deadlines() {
+    let mut small_work = None;
+    for count in [16_u32, 64] {
+        let rows = Signal::new((0..count).collect::<Vec<_>>());
+        let events = Rc::new(RefCell::new(vec![]));
+        let log = events.clone();
+        let mut s = scenario(move || {
+            let log = log.clone();
+            div()
+                .child(each(
+                    move || rows.get(),
+                    |k| *k,
+                    move |row| {
+                        let log = log.clone();
+                        let key = row.key();
+                        leaf(move |stage| log.borrow_mut().push((key, stage)))
+                    },
+                ))
+                .into_element()
+        });
+        events.borrow_mut().clear();
+        rows.set(vec![]);
+        let close = s.frame("clear rows").expect("frame");
+        let work: u64 = [
+            close.visits.resolved,
+            close.visits.walked,
+            close.visits.placed,
+            close.bindings,
+        ]
+        .into_iter()
+        .sum();
+        if let Some(base) = small_work {
+            assert!(
+                work <= u64::saturating_mul(4, base),
+                "4x the rows took {work} visits and bindings, up from {base}"
+            );
+        } else {
+            small_work = Some(work);
+        }
+        for _ in 0..4 {
+            wait(&mut s, 25);
+            assert_eq!(events.borrow().len(), usize::try_from(count).expect("batch size"));
+            assert_eq!(s.frame("steady").expect("frame").bindings, 0);
+        }
+        wait(&mut s, 105);
+        let mut actual = events.take();
+        actual.sort_by_key(|&(key, _)| key);
+        let expected: Vec<_> = (0..count).flat_map(|key| [(key, Exiting), (key, Exited)]).collect();
+        assert_eq!(actual, expected);
+    }
+}

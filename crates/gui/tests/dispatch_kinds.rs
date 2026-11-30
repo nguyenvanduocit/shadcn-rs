@@ -88,7 +88,7 @@ const COLD_RERUNS: &[&str] = &["render", "derive", "binding"];
 /// Any other kind called in a cold frame (a handler, a stage, a hook) is
 /// counted: the check reached user code it must not, and the matrix fails.
 fn call(who: &str, kind: &str, what: impl std::fmt::Display) {
-    if !ARMED.load(SeqCst) || gui::component::is_cold_render() && COLD_RERUNS.contains(&kind) {
+    if !ARMED.load(SeqCst) || gui::engine::forking() && COLD_RERUNS.contains(&kind) {
         return;
     }
     let n = CALLS.fetch_add(1, SeqCst).saturating_add(1);
@@ -404,13 +404,14 @@ fn fixture(p: Parts, members: Members<u32>) -> Scenario {
                 // An instance shown while `shift`: its setup's effect runs
                 // first once the render returns, and its cleanup as the
                 // instance is unmounted.
-                r = r.child(gui::component((), |_| {
+                r = r.child(gui::component::once::component(|| {
+                    gui::component::after_layout(|| call("C", "after_layout", "mounted"));
                     // Two: the one that runs second is told though the
                     // first panics.
                     gui::on_unmounted(|| call("C", "cleanup", "unmount, second"));
                     gui::on_unmounted(|| call("C", "cleanup", "unmount, first"));
                     let _owned_by_the_instance = Effect::new(|| call("C", "effect", "first in a setup"));
-                    || div().size(1.).into_element()
+                    div().size(1.).into_element()
                 }));
             }
             r.into_element()
@@ -862,6 +863,7 @@ const KINDS: &[&str] = &[
     "ime",
     "measured",
     "stage",
+    "after_layout",
     "span_click",
     "dismiss",
     "reveal",
@@ -973,8 +975,8 @@ const fn case(site: Site) -> &'static str {
         Site::Callback => "callback",
         Site::Timer => "timer",
         Site::Mail => "mail",
-        // A stage reported is one of the hooks run after layout.
-        Site::AfterLayout => "stage",
+        Site::AfterLayout => "after_layout",
+        Site::Stage => "stage",
         Site::Effect => "effect",
         Site::Cleanup => "cleanup",
         Site::Derive => "derive",

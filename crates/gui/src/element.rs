@@ -229,6 +229,8 @@ impl TabStop {
 /// What every node kind has.
 #[derive(Clone, Default)]
 pub struct Common {
+    /// Layout's in-flow projection of a deferred declaration.
+    pub(crate) docked: bool,
     pub(crate) key: Option<ElementKey>,
     /// The key of the component whose output's root it is, when that
     /// component is keyed: its path segment is the component's
@@ -793,6 +795,8 @@ pub enum SideAlign {
 /// layout put it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Positioning {
+    /// The content occupies its declared slot in its parent's layout.
+    InFlow,
     /// Next to the parent of the [`Deferred`] element, flipped and kept on screen.
     Anchored {
         side: Side,
@@ -828,12 +832,12 @@ pub enum Positioning {
     Fill,
 }
 
-/// A subtree drawn on its own layer above everything laid out before it.
+/// A subtree that can occupy its declared slot or paint on a separate layer.
 #[derive(Clone)]
 pub struct Deferred {
     pub(crate) positioning: Positioning,
-    /// Its positioning as a closure, read where it is placed
-    /// ([`deferred_at`]); `positioning` is then what it gave last.
+    /// Its tracked positioning. The fixed value supplies the fallback until
+    /// the binding first succeeds.
     pub(crate) bound: Option<Rc<dyn Fn() -> Positioning>>,
     pub(crate) child: Element,
     /// Where layout reports how the layer was placed.
@@ -1073,7 +1077,14 @@ impl Element {
 
     /// This element with `kids` in place of [`Self::kids`] (as many, in
     /// the same order), sharing everything else.
-    pub(crate) fn with_kids(&self, kids: Vec<Self>) -> Self {
+    pub(crate) fn with_kids(&self, mut kids: Vec<Self>) -> Self {
+        // Expansion can expose a direct deferred child which was originally
+        // a component. Apply the same partition as an explicit declaration.
+        for kid in &mut kids {
+            if matches!(kid, Self::Deferred(d) if matches!(d.child, Self::Deferred(_))) {
+                *kid = std::mem::take(kid).nested_deferred();
+            }
+        }
         match self {
             Self::Div(n) => Self::Div(Rc::new(Node {
                 common: n.common.clone(),
@@ -1159,7 +1170,31 @@ impl IntoElement for Drawn {
 
 impl IntoElement for Deferred {
     fn into_element(self) -> Element {
-        Element::Deferred(Rc::new(self))
+        Element::Deferred(Rc::new(self)).nested_deferred()
+    }
+}
+
+impl Element {
+    /// Inline declarations are transparent. Two independently floating
+    /// declarations need a box for the outer layer to place and for the
+    /// inner one to use as its declarer.
+    fn nested_deferred(self) -> Self {
+        let Self::Deferred(outer) = &self else { return self };
+        let Self::Deferred(_) = &outer.child else { return self };
+        let inner = outer.child.clone().nested_deferred();
+        if outer.bound.is_none() && outer.positioning == Positioning::InFlow && outer.placed.is_none() {
+            return inner;
+        }
+        let child = match inner {
+            Self::Deferred(d) if d.bound.is_none() && d.positioning == Positioning::InFlow && d.placed.is_none() => {
+                d.child.clone()
+            }
+            child => div().child(child).into_element(),
+        };
+        Self::Deferred(Rc::new(Deferred {
+            child,
+            ..(**outer).clone()
+        }))
     }
 }
 
@@ -2273,7 +2308,7 @@ pub fn image(source: ImageSource) -> Image {
     Node::new(source, Style::default())
 }
 
-/// Lift `child` onto a layer placed as `positioning` asks.
+/// Place `child` in its declared slot with [`Positioning::InFlow`] or on a layer.
 #[must_use]
 pub fn deferred(positioning: Positioning, child: impl IntoElement) -> Deferred {
     Deferred {
@@ -2286,10 +2321,9 @@ pub fn deferred(positioning: Positioning, child: impl IntoElement) -> Deferred {
     }
 }
 
-/// Lift `child` onto a layer placed as `positioning` gives: a value, or a
-/// closure read where the layer is placed (ADR-0037, A2), so a run-once
-/// description changes where its layer goes with nothing built again (an
-/// item-aligned select lines up the option chosen now).
+/// Position `child` from a value or tracked closure. Switching to or from
+/// [`Positioning::InFlow`] moves the mounted content between its parent's
+/// layout and a layer, preserving its state and focus.
 ///
 /// The layer root tracks the closure's reads. A changed dependency schedules
 /// a frame and invalidates that root's placement.

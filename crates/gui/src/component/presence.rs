@@ -81,6 +81,7 @@ pub(crate) fn leaving_copy(el: &mut Element, owner: Option<crate::reactive::Owne
             continue;
         }
         if let Some(c) = el.common_mut() {
+            let already_leaving = c.held_by.is_some();
             c.held_by = owner;
             c.fix("node_ref", |a| a.semantics.node = None);
             if root {
@@ -99,10 +100,14 @@ pub(crate) fn leaving_copy(el: &mut Element, owner: Option<crate::reactive::Owne
             c.pass_through = true;
             c.fix("inert", |a| a.inert = true);
             if let Some(m) = c.style.motion.as_mut()
-                && m.exit.is_some()
+                && !already_leaving
+                && (m.exit.is_some() || m.animation.is_some())
             {
                 let m = Rc::make_mut(m);
-                m.animation = m.exit.take();
+                // An entry cannot delay a listener's exit. Only a finite
+                // exit contributes to this retained row's lifetime.
+                let plays = m.exit_end(0).is_some_and(|end| end > 0);
+                m.animation = m.exit.take().filter(|_| plays);
             }
         }
         if let Some(kids) = el.kids_mut() {

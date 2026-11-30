@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use taffy::AvailableSpace;
 
 use crate::element::{Element, Positioning};
@@ -20,6 +18,8 @@ use super::{
 pub(super) enum Write {
     All,
     Changed,
+    /// Keep earlier frame entries in place, append the rebuilt suffix.
+    Prefix(usize),
 }
 
 #[cfg(test)]
@@ -212,6 +212,7 @@ impl LayoutTree {
         let resized = self.size != (width, height);
         self.size = (width, height);
         let structure_before = std::mem::replace(&mut self.structure, false);
+        self.relocation_from = None;
         // The root, out of its slot while it is patched and placed, and put
         // back whatever happens: a panic leaves it retained.
         let mut slot = self.root.take();
@@ -285,8 +286,16 @@ impl LayoutTree {
                     if write == Write::All {
                         rebuilt_from = Some(0);
                         Self::rebuild_from(&mut frame, 0);
+                    } else if let Some(start) = self.relocation_from.take() {
+                        let start = start.min(frame.layers.first().map_or(frame.nodes.len(), |l| l.root));
+                        rebuilt_from = Some(start);
+                        Self::rebuild_from(&mut frame, start);
+                        write = Write::Prefix(start);
                     }
                     self.place(&mut frame, node, (0.0, 0.0), None, false, state, motion, text, write);
+                    if matches!(write, Write::Prefix(_)) {
+                        write = Write::All;
+                    }
                     self.join_lists(&frame);
                 }
                 // None, or hidden (retained offstage): the frame is empty.
@@ -320,9 +329,9 @@ impl LayoutTree {
                 continue;
             };
             h.unbuilt = None;
-            let (mut slot, memo, opened) = (h.node.take(), h.memo.take(), h.opened);
+            let (mut slot, memo, opened, placement) = (h.node.take(), h.memo.take(), h.opened, h.placement);
             let opened = if opened == 0 {
-                carried.get(&t.path).copied().unwrap_or_else(|| {
+                self.carried_opened(&t, &carried).unwrap_or_else(|| {
                     self.opened = self.opened.wrapping_add(1);
                     self.opened
                 })
@@ -377,19 +386,10 @@ impl LayoutTree {
                     e.id
                 })?;
                 self.find_focus(state);
-                let (probe, marks) = (*self.probe, Rc::clone(&self.marks));
-                let held = self.held.get(&t.path).and_then(|h| h.positioning);
-                let ex = self.extra_mut(node.user)?;
-                let placement = match &t.deferred.bound {
-                    Some(_) if held.is_some() => held.flatten().unwrap_or(t.deferred.positioning),
-                    Some(f) => {
-                        super::binding::PositionBinding::evaluate(&mut ex.positioning, f, probe, &marks, node.user)
-                            .unwrap_or(t.deferred.positioning)
-                    }
-                    None => {
-                        ex.positioning = None;
-                        t.deferred.positioning
-                    }
+                let placement = if t.deferred.bound.is_some() {
+                    placement
+                } else {
+                    t.deferred.positioning
                 };
                 let (part_at, layer_part) = match placement {
                     Positioning::Over { part, anchor_part, .. } => {
@@ -424,25 +424,35 @@ impl LayoutTree {
                 // A layer that is new, or at another place in the order, or
                 // whose nodes came or went, is written anew from its start on.
                 let moved_in_order = self.layer_ids.get(layer.saturating_sub(1)) != Some(&id);
+                let root_at = frame
+                    .layers
+                    .get(layer.saturating_sub(1))
+                    .map_or(frame.nodes.len(), |l| l.root);
                 if write == Write::Changed && (std::mem::take(&mut self.structure) || moved_in_order || !had) {
                     write = Write::All;
-                    let start = frame
-                        .layers
-                        .get(layer.saturating_sub(1))
-                        .map_or(frame.nodes.len(), |l| l.root);
+                    rebuilt_from = Some(rebuilt_from.map_or(root_at, |r| r.min(root_at)));
+                    Self::rebuild_from(&mut frame, root_at);
+                } else if let Some(start) = self.relocation_from.take().filter(|_| write == Write::Changed) {
+                    let end = frame.layers.get(layer).map_or(frame.nodes.len(), |l| l.root);
+                    let start = start.max(root_at).min(end);
                     rebuilt_from = Some(rebuilt_from.map_or(start, |r| r.min(start)));
                     Self::rebuild_from(&mut frame, start);
+                    write = Write::Prefix(start);
                 }
                 self.structure = false;
                 let at = Layer {
-                    root: frame.nodes.len(),
+                    root: if matches!(write, Write::Prefix(_)) {
+                        root_at
+                    } else {
+                        frame.nodes.len()
+                    },
                     owner,
                     anchor,
                     tab_after: t.deferred.tab_after,
                 };
                 let moved = memo.is_none_or(|m| m.origin != origin || m.placed != opened);
                 match write {
-                    Write::All => {
+                    Write::All | Write::Prefix(_) => {
                         frame.layers.truncate(layer.saturating_sub(1));
                         frame.layers.push(at);
                     }
@@ -470,6 +480,9 @@ impl LayoutTree {
                     }
                 }
                 self.place(&mut frame, node, origin, opened, moved, state, motion, text, write);
+                if matches!(write, Write::Prefix(_)) {
+                    write = Write::All;
+                }
                 // A root that sleeps (dormant, hidden) holds no place in
                 // the stack: it takes one as it wakes, above the layers
                 // opened while it slept (ADR-0037, A1).

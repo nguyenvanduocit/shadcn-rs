@@ -1153,7 +1153,7 @@ crate::engine::engine_local! {
     /// While a resolve that leaves disposal to its caller runs
     /// ([`Root::resolve_leaving`]): the scopes of the instances it unmounted,
     /// disposed once the caller let go of what they hold.
-    [Fresh] static LEAVING: RefCell<Option<Vec<Scope>>> = const { RefCell::new(None) };
+    [Fresh] static LEAVING: RefCell<Option<Vec<LeavingScope>>> = const { RefCell::new(None) };
     /// Something outside a render that the frame read changed.
     [Fresh] static FRAME_DUE: Cell<bool> = const { Cell::new(false) };
     /// The last resolve left an instance due below the root (marked as
@@ -1790,7 +1790,7 @@ impl Root {
         // the root keeps its owner and mounts again at a later resolve.
         crate::engine::contained(|| unmount_by(id, Scope::retire));
         crate::engine::contained(|| {
-            each_to_completion(left.unwrap_or_default(), Scope::retire);
+            each_to_completion(left.unwrap_or_default(), |s| s.scope.retire());
         });
         LEAVING.with(|l| *l.borrow_mut() = outer);
         // The hooks queued for the instances torn down are cancelled.
@@ -2201,7 +2201,10 @@ fn unmount_by(id: Id, end: fn(Scope)) {
     // `on_cleanup` run as the scope is disposed.
     let kept = LEAVING.with(|l| match l.borrow_mut().as_mut() {
         Some(leaving) => {
-            leaving.append(&mut scopes);
+            leaving.extend(scopes.drain(..).map(|scope| LeavingScope {
+                scope,
+                natural_exit: false,
+            }));
             true
         }
         None => false,
@@ -2222,22 +2225,73 @@ pub(crate) struct Leaving(crate::engine::Ends<Scopes>);
 
 /// The scopes of a [`Leaving`], disposed in the world that made it
 /// ([`crate::engine::Ends`], ADR-0035).
-pub(crate) struct Scopes(Vec<Scope>);
+pub(crate) struct Scopes {
+    order: Vec<LeavingScope>,
+    terminal: HashMap<crate::reactive::OwnerId, Vec<(crate::motion::StageReport, crate::motion::Stage)>>,
+}
+
+pub(crate) struct LeavingScope {
+    scope: Scope,
+    natural_exit: bool,
+}
+
+crate::engine::parts_whole!(LeavingScope);
 
 impl Leaving {
-    fn new(scopes: Vec<Scope>) -> Self {
-        Self(crate::engine::Ends::new(Scopes(scopes)))
+    fn new(scopes: Vec<LeavingScope>) -> Self {
+        Self(crate::engine::Ends::new(Scopes {
+            order: scopes,
+            terminal: HashMap::new(),
+        }))
     }
 
     /// Whether no instance left.
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.0.is_empty()
+        self.0.order.is_empty()
     }
 
     /// Whether `owner` (as [`handler_owner`] gives it) is what a leaving
     /// instance owns its handlers by.
     pub(crate) fn holds(&self, owner: crate::reactive::OwnerId) -> bool {
-        self.0.0.iter().any(|s| s.id().owner_id() == owner)
+        self.0.order.iter().any(|s| s.scope.id().owner_id() == owner)
+    }
+
+    /// Capture cancellation has run. Retiring scopes perform no ordinary
+    /// work during the layout that determines their final stages.
+    pub(crate) fn freeze(&self) {
+        for s in &self.0.order {
+            s.scope.freeze();
+        }
+    }
+
+    /// Assign terminal stages to the scopes that naturally left. Dropping
+    /// the single tree-ordered list delivers them at disposal, before the
+    /// post-layout queue runs replacement mount hooks.
+    pub(crate) fn end_with_stages(
+        mut self,
+        stages: impl Iterator<Item = (crate::motion::StageReport, crate::motion::Stage)>,
+    ) {
+        use crate::motion::{Stage, StageReport};
+        let mut stages = stages.peekable();
+        if stages.peek().is_none() {
+            return;
+        }
+        let Scopes { order, terminal } = &mut *self.0;
+        for s in order.iter() {
+            if s.natural_exit {
+                terminal.insert(s.scope.id().owner_id(), Vec::new());
+            }
+        }
+        for (report, stage) in stages {
+            if matches!(stage, Stage::Exiting | Stage::Exited)
+                && let Some(stages) = report.1.and_then(|owner| terminal.get_mut(&owner.0))
+            {
+                stages.push((report, stage));
+            } else {
+                let StageReport(f, owner) = report;
+                queue_after_layout(crate::engine::Site::Stage, owner, move || f(stage));
+            }
+        }
     }
 }
 
@@ -2246,13 +2300,26 @@ impl crate::engine::Ending for Scopes {
         // Every one is disposed, though one's cleanup panics. Ended as a
         // panic unwinds, a cleanup's panic is dropped: raised over the one
         // going on, it would abort the process.
-        let scopes = self.0;
+        let Self { order, mut terminal } = self;
+        let end = |s: LeavingScope| {
+            let owner = s.scope.id().owner_id();
+            let mut all = crate::engine::Gather::new();
+            for (report, stage) in terminal.remove(&owner).into_iter().flatten() {
+                all.run(|| {
+                    crate::engine::call_out_of(crate::engine::Site::Stage, Some(owner), || {
+                        crate::reactive::run_owned(Some(owner), || (report.0)(stage));
+                    })
+                });
+            }
+            all.run(|| s.scope.dispose());
+            all.finish();
+        };
         if std::thread::panicking() {
-            if let Err(later) = crate::engine::attempt(|| each_to_completion(scopes, Scope::dispose)) {
+            if let Err(later) = crate::engine::attempt(|| each_to_completion(order, end)) {
                 later.dismiss();
             }
         } else {
-            each_to_completion(scopes, Scope::dispose);
+            each_to_completion(order, end);
         }
     }
 }
@@ -2268,7 +2335,7 @@ pub(crate) fn each_to_completion<T>(items: impl IntoIterator<Item = T>, mut f: i
 }
 
 /// Puts back the disposal a resolve left to its caller, should it unwind.
-struct LeaveGuard(Option<Vec<Scope>>);
+struct LeaveGuard(Option<Vec<LeavingScope>>);
 
 impl Drop for LeaveGuard {
     fn drop(&mut self) {
@@ -3251,14 +3318,19 @@ impl Owner {
     /// [`after_layout`], for this owner: `f` never runs if it is disposed
     /// before the layout.
     pub fn after_layout(self, f: impl FnOnce() + 'static) {
-        // Refused (D083): a no-op, `f` dropped here.
-        let Some(admitted) = crate::engine::admit().admitted() else {
-            drop(f);
-            return;
+        queue_after_layout(crate::engine::Site::AfterLayout, Some(self), f);
+    }
+}
+
+pub(crate) fn queue_after_layout(site: crate::engine::Site, owner: Option<Owner>, f: impl FnOnce() + 'static) {
+    if let Some(admitted) = crate::engine::admit().admitted() {
+        let owner = owner.map(|o| o.0);
+        let f: Box<dyn FnOnce()> = if site == crate::engine::Site::Stage {
+            Box::new(move || crate::reactive::run_owned(owner, f))
+        } else {
+            Box::new(f)
         };
-        let f: Box<dyn FnOnce()> = Box::new(f);
-        let f = crate::engine::Stored::owned(crate::engine::Site::AfterLayout, Some(self.0), f, admitted);
-        queue_post([f]);
+        queue_post([crate::engine::Stored::owned(site, owner, f, admitted)]);
     }
 }
 

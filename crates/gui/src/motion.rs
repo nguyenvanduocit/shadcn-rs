@@ -1076,10 +1076,22 @@ impl Motion {
             }
             let leaving = self.leaving_since(*id).is_some();
             match self.nodes.get(id) {
-                Some(s) if s.exit.is_some() && !leaving => self.gone.push((*id, path.clone())),
+                Some(s)
+                    if !leaving
+                        && s.exit
+                            .as_ref()
+                            .is_some_and(|(a, duration)| a.end(0, *duration).is_some_and(|end| end > 0)) =>
+                {
+                    self.gone.push((*id, path.clone()));
+                }
                 Some(_) if !leaving => {
-                    if let Some(r) = self.nodes.remove(id).and_then(|s| s.report) {
-                        self.stages.push((r.clone(), Stage::Exiting));
+                    if let Some(s) = self.nodes.remove(id)
+                        && let Some(r) = s.report
+                        && s.told != Some(Stage::Exited)
+                    {
+                        if s.told != Some(Stage::Exiting) {
+                            self.stages.push((r.clone(), Stage::Exiting));
+                        }
                         self.stages.push((r, Stage::Exited));
                     }
                 }
@@ -1150,7 +1162,7 @@ impl Motion {
     /// transition or an animation set it apart from its own value), which
     /// paint then applies as a transform rather than in the node's place
     /// (ADR-0016: animated values beside layout values).
-    pub(crate) fn sample(&mut self, id: NodeId, path: &NodePath, style: &mut Style) -> Sampled {
+    pub(crate) fn sample(&mut self, id: NodeId, path: &NodePath, style: &mut Style, retained_exit: bool) -> Sampled {
         if !self.leaving.is_empty() && !self.nodes.contains_key(&id) {
             self.take_over(id, path);
         }
@@ -1165,6 +1177,11 @@ impl Motion {
         let (reduced, hold) = (self.reduced, self.hold_loops);
         let finite_still = reduced || self.instant;
         let state = self.nodes.entry(id).or_default();
+        // A reversed transition restarts even when both animations compare equal.
+        let was_exiting = matches!(state.told, Some(Stage::Exiting | Stage::Exited));
+        if m.report.is_some() && was_exiting != retained_exit && leaving.is_none() {
+            state.playing = None;
+        }
         if state.path != *path {
             state.path = path.clone();
         }
@@ -1213,13 +1230,18 @@ impl Motion {
         if leaving.is_none()
             && let Some(r) = &m.report
         {
-            if state.told.is_none() {
-                self.stages.push((r.clone(), Stage::Entering));
-                state.told = Some(Stage::Entering);
+            let (start, end) = if retained_exit {
+                (Stage::Exiting, Stage::Exited)
+            } else {
+                (Stage::Entering, Stage::Entered)
+            };
+            if state.told.is_none() || was_exiting != retained_exit {
+                self.stages.push((r.clone(), start));
+                state.told = Some(start);
             }
-            if state.told == Some(Stage::Entering) && playing.as_ref().is_none_or(|p| p.ended(&m, now)) {
-                self.stages.push((r.clone(), Stage::Entered));
-                state.told = Some(Stage::Entered);
+            if state.told == Some(start) && playing.as_ref().is_none_or(|p| p.ended(&m, now)) {
+                self.stages.push((r.clone(), end));
+                state.told = Some(end);
             }
         }
         // Where the transitions go: what keyframes fill open ends with once
@@ -1383,15 +1405,12 @@ impl Motion {
                 self.stages.push((r, Stage::Exited));
             }
         }
-        // Each told as the work of its node's owner, in order.
-        for (StageReport(f, owner), stage) in self.stages.drain(..) {
-            let tell = move || f(stage);
-            match owner {
-                Some(owner) => owner.after_layout(tell),
-                None => crate::component::after_layout(tell),
-            }
-        }
         again
+    }
+
+    /// The stages reached by this completed pass, in delivery order.
+    pub(crate) fn reached(&mut self) -> impl Iterator<Item = (StageReport, Stage)> {
+        self.stages.drain(..)
     }
 
     /// `root` with every subtree still leaving put back in its slot. A

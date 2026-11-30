@@ -119,7 +119,7 @@ pub(crate) fn position(
     let (w, h) = size;
     let clamp = |v: f32, len: f32, max: f32| v.min(max - len - EDGE_MARGIN).max(EDGE_MARGIN);
     match placement {
-        Positioning::Fill | Positioning::Over { .. } => (0.0, 0.0),
+        Positioning::InFlow | Positioning::Fill | Positioning::Over { .. } => (0.0, 0.0),
         Positioning::At { x, y } => (clamp(x, w, viewport.width), clamp(y, h, viewport.height)),
         Positioning::Anchored {
             side, align, offset, ..
@@ -168,7 +168,7 @@ pub(crate) fn placed(
                 height: 0.0,
             },
         ),
-        Positioning::Fill | Positioning::Over { .. } => return None,
+        Positioning::InFlow | Positioning::Fill | Positioning::Over { .. } => return None,
     };
     let across_x = (viewport.width - 2.0 * EDGE_MARGIN).max(0.0);
     let across_y = (viewport.height - 2.0 * EDGE_MARGIN).max(0.0);

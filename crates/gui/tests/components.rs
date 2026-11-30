@@ -126,17 +126,20 @@ fn content_moved_onto_a_layer_and_back_keeps_its_instances() {
     let mut s = Scenario::measuring(
         move || {
             div()
-                .child(component((), move |_| {
-                    move || {
-                        // A keyed counter: in the flow, or lifted onto a layer
-                        // at the same place (Vue's `Teleport`).
-                        let content = div().key(7).child(counter(gui::Bind::default(), bump));
-                        if floating.get() {
-                            gui::deferred(gui::Positioning::Fill, content).into_element()
-                        } else {
-                            content.into_element()
-                        }
-                    }
+                .child(gui::component::once::component(move || {
+                    let n = Signal::new(0_u32);
+                    let _bumps = gui::watch(move || bump.get(), move |_, _| n.update(|v| *v = v.saturating_add(1)));
+                    let content = div().key(7).child(text_bound(move || format!("n {}", n.get())));
+                    gui::deferred_at(
+                        move || {
+                            if floating.get() {
+                                gui::Positioning::Fill
+                            } else {
+                                gui::Positioning::InFlow
+                            }
+                        },
+                        content,
+                    )
                 }))
                 .into_element()
         },
@@ -150,14 +153,22 @@ fn content_moved_onto_a_layer_and_back_keeps_its_instances() {
     s.frame("bumped").expect("a frame");
     assert_eq!(texts(&s), ["n 1"]);
     let before = gui::component::stats();
+    let mut bindings = 0_u64;
     for (i, up) in [true, false, true, false].into_iter().enumerate() {
         s.act("move", || floating.set(up));
-        s.frame(&format!("moved {i}")).expect("a frame");
+        let report = s.frame(&format!("moved {i}")).expect("a frame");
+        bindings = bindings.saturating_add(report.bindings);
         assert_eq!(texts(&s), ["n 1"], "the counter keeps its state");
     }
     let after = gui::component::stats();
     assert_eq!(after.setups, before.setups, "nothing mounted again");
     assert_eq!(after.unmounts, before.unmounts, "nothing unmounted");
+    assert_eq!(bindings, 0);
+    println!(
+        "RELOCATE-MEASURE four-flips: setups {} unmounts {} bindings {bindings}",
+        after.setups.saturating_sub(before.setups),
+        after.unmounts.saturating_sub(before.unmounts)
+    );
 }
 
 #[derive(Clone, PartialEq)]

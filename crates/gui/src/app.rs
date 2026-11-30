@@ -972,16 +972,17 @@ impl Pipeline {
         crate::component::end_exits_due(clock::frame_nanos());
         let (built, leaving) = reactive::in_phase(reactive::Phase::Render, false, || self.root.resolve_leaving());
         // What the instances that left hold captured gets its cancel while
-        // they are alive, in the frame that last held their nodes; then
-        // they are disposed, as the resolve would have. Those that started
-        // leaving with an exit are frozen, inert: theirs too.
+        // they are alive, in the frame that last held their nodes. Freeze
+        // them for layout, then dispose in tree order once Motion has
+        // determined their final stages. Rows that just started an exit
+        // also release their captures.
         let froze = crate::component::exits_froze();
         if !leaving.is_empty() || froze {
             self.input_state.release_owned(self.tree.frame(), &|o| {
                 leaving.holds(o) || (froze && reactive::is_frozen(o))
             });
         }
-        reactive::in_phase(reactive::Phase::Render, false, || drop(leaving));
+        leaving.freeze();
         let root = self.motion.splice(built);
         let t1 = Instant::now();
         self.motion.begin();
@@ -1033,6 +1034,9 @@ impl Pipeline {
             let tree = &self.tree;
             self.motion.finish(self.last_root.as_ref(), &|p| tree.holds(p))
         };
+        reactive::in_phase(reactive::Phase::Render, false, || {
+            leaving.end_with_stages(self.motion.reached())
+        });
         // Scroll containers mounted and unmounted, as laid out: what the
         // compositor scrolled is taken in by the mount it moved alone.
         self.painter.mount_scrollers(self.tree.frame());

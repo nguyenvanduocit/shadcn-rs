@@ -189,7 +189,7 @@ impl Walk<'_> {
             for &c in self.children.get(at).map_or(&[][..], Vec::as_slice) {
                 let Some(node) = self.frame.nodes.get(c) else { continue };
                 let found = (next..kids.len()).find(|&i| {
-                    matches!(kids.get(i), Some(k) if !matches!(k, Element::Deferred(_)))
+                    kids.get(i).is_some_and(|k| !matches!(k, Element::Deferred(d) if d.bound.is_none() && d.positioning != crate::Positioning::InFlow))
                         && segs.get(i).copied().flatten().is_some_and(|(_, e)| {
                             e.common().is_some_and(|cm| laid_from(cm, i, node.seg, false)) && shows(e, &node.content)
                         })

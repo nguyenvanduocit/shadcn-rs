@@ -1,0 +1,9 @@
+# Retained exit stages
+
+ADR-0025 lines 115–124 assigns each node's milestones to Motion. Its listener can outlive the close request. For a retained row the missing input is the change from present to leaving while the same node still has placed output.
+
+- Vue cancels a pending leave on the same element, distinguishes replacement by another vnode of the same type and key, and guards the leave completion against a second call. Unmount bypasses the hook. The replacement test records why an early removal can count as completion. See `references/vuejs/packages/runtime-core/src/components/BaseTransition.ts:395–418,464–488` and `references/vuejs/packages/runtime-core/__tests__/components/BaseTransition.spec.ts:442`.
+- Motion's AnimatePresence tracks outstanding exits by child key. A present key clears its outstanding exit, and completion checks that the key still has an exit before updating the group. Its group callback waits for every child. Our listener observes its own node's deadline. [AnimatePresence lines 121–133 and 224–249](https://github.com/motiondivision/motion/blob/main/packages/framer-motion/src/components/AnimatePresence/index.tsx#L224-L249)
+- Compose exposes current and target visibility separately. Disposal requires both to be PostExit, so reversing a transition before it finishes keeps the content. [AnimatedVisibility lines 312–317, 778 and 870](https://github.com/androidx/androidx/blob/androidx-main/compose/animation/animation/src/commonMain/kotlin/androidx/compose/animation/AnimatedVisibility.kt#L770-L780)
+
+In this engine the listener may itself belong to the frozen row. Ordinary after-layout work then waits until thaw or is discarded at teardown. Delivery must distinguish natural completion from external owner disposal while keeping ordinary handlers frozen. A scan of every pending callback for each leaving row would make batch removal quadratic.

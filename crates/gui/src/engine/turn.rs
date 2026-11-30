@@ -327,8 +327,10 @@ sites! {
     Timer,
     /// A mailbox's handler.
     Mail,
-    /// A hook run after layout (a stage reported, `on_mounted`, `on_updated`).
+    /// A hook run after layout (`on_mounted`, `on_updated`).
     AfterLayout,
+    /// A node's presence milestone, including its own frozen exit.
+    Stage,
     /// An effect's run: its first (made in a turn, or after the render or
     /// setup that made it) or a rerun (a write woke it, a user's or an
     /// engine commit's).
@@ -359,6 +361,8 @@ pub enum HeldAs {
     /// Reports the current layout: not run while frozen or gone; the next
     /// layout after a revival reports again. Run while pending.
     Observe,
+    /// Reports a lifecycle transition while its owner is alive, including during exit.
+    Lifecycle,
     /// Scheduled: waits in its own queue while frozen or pending, re-asked
     /// at each drain; dropped once its owner is gone.
     Defer,
@@ -397,6 +401,7 @@ impl Site {
             Self::Measured | Self::ScrollLayout | Self::ListLayout | Self::LaidOut => HeldAs::Observe,
             Self::Timer | Self::Mail | Self::AfterLayout | Self::Effect | Self::Render | Self::Binding => HeldAs::Defer,
             Self::Cleanup => HeldAs::Teardown,
+            Self::Stage => HeldAs::Lifecycle,
             Self::Derive => HeldAs::Inline,
         }
     }
@@ -439,7 +444,9 @@ pub(crate) fn ruled(rule: HeldAs, h: Hold) -> Option<Hold> {
         return None;
     }
     match (rule, h) {
-        (HeldAs::Teardown | HeldAs::Inline, _) | (HeldAs::Answer | HeldAs::Observe, Hold::Pending) => None,
+        (HeldAs::Lifecycle, Hold::Frozen | Hold::Pending)
+        | (HeldAs::Teardown | HeldAs::Inline, _)
+        | (HeldAs::Answer | HeldAs::Observe, Hold::Pending) => None,
         (_, h) => Some(h),
     }
 }

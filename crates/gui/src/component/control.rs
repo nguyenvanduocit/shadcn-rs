@@ -589,7 +589,7 @@ where
             if n == 0 && suppressed(Suppress::DropExit) {
                 continue;
             }
-            all.run(|| remove_row(me, e.id, e.row.kept.ident));
+            all.run(|| finish_row(me, e.id, e.row.kept.ident));
             bump(|s| s.unmounts = s.unmounts.saturating_add(1));
             bump_presence(|s| s.exits_ended = s.exits_ended.saturating_add(1));
         }
@@ -893,7 +893,7 @@ where
                         if anchored {
                             torn_now.insert(row.inst, before);
                         }
-                        remove_row(me, row.inst, row.ident);
+                        finish_row(me, row.inst, row.ident);
                         bump(|s| s.unmounts = s.unmounts.saturating_add(1));
                     }
                 }
@@ -1349,6 +1349,22 @@ fn mount_row(
             contain_binding(failed);
             None
         }
+    }
+}
+
+/// Mark the scopes retired by this natural removal. Motion can tell them
+/// their final stages at disposal. Explicit teardown cancels pending work.
+fn finish_row(control: Id, id: Id, ident: ElementKey) {
+    let from = super::LEAVING.with(|l| l.borrow().as_ref().map(Vec::len));
+    remove_row(control, id, ident);
+    if let Some(from) = from {
+        super::LEAVING.with(|l| {
+            if let Some(scopes) = l.borrow_mut().as_mut().and_then(|v| v.get_mut(from..)) {
+                for s in scopes {
+                    s.natural_exit = true;
+                }
+            }
+        });
     }
 }
 

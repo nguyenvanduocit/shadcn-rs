@@ -30,6 +30,9 @@ struct M {
     hidden: bool,
     /// Declared in a layer of its own (`deferred`).
     layer: bool,
+    docked: bool,
+    /// A placement-only generator edit can flip this without rebuilding the description.
+    bound_dock: Option<usize>,
     /// Alignment reference on this node and the one its deferred layer targets.
     reference: Option<crate::NodeRef>,
     over: Option<crate::NodeRef>,
@@ -52,6 +55,8 @@ impl M {
             text,
             hidden: false,
             layer: false,
+            docked: false,
+            bound_dock: None,
             reference: None,
             over: None,
             inst: None,
@@ -157,7 +162,7 @@ fn shown(hidden: bool) -> Display {
 
 /// The element `m` declares. `boom`: the number of a node whose width
 /// binding panics.
-fn build(m: &M, scopes: &[Scope], boom: Signal<u32>) -> Element {
+fn build(m: &M, scopes: &[Scope], boom: Signal<u32>, modes: &[(Signal<bool>, bool)]) -> Element {
     let mut el = if m.text {
         let mut t = text("t").display(shown(m.hidden));
         if let Some(r) = m.reference {
@@ -183,7 +188,7 @@ fn build(m: &M, scopes: &[Scope], boom: Signal<u32>) -> Element {
                     .clone()
                     .map(|rows| each(move || rows.clone(), |r| *r, |r| text(r.key().to_string())).into_element()),
             )
-            .children(m.kids.iter().map(|k| build(k, scopes, boom)));
+            .children(m.kids.iter().map(|k| build(k, scopes, boom, modes)));
         if let Some(r) = m.reference {
             d = d.node_ref(r);
         }
@@ -210,7 +215,17 @@ fn build(m: &M, scopes: &[Scope], boom: Signal<u32>) -> Element {
             },
             _ => Positioning::At { x: 4.0, y: 4.0 },
         };
-        el = deferred(positioning, el).into_element();
+        el = match m.bound_dock.and_then(|i| modes.get(i)).copied() {
+            Some((docked, broken)) => crate::deferred_at(
+                move || {
+                    let inline = if broken { docked.get_untracked() } else { docked.get() };
+                    if inline { Positioning::InFlow } else { positioning }
+                },
+                el,
+            )
+            .into_element(),
+            None => deferred(if m.docked { Positioning::InFlow } else { positioning }, el).into_element(),
+        };
     }
     el
 }
@@ -236,12 +251,19 @@ fn edit_some(root: &mut M, rng: &mut Rng, next: &mut u32, scopes: usize, pool: &
     if !pool.script.is_empty() && rng.chance(0.7) {
         return pool.step(root).map(|s| (s, 0));
     }
-    let kind = rng.below(14);
+    let kind = rng.below(15);
     let mut fresh = || {
         *next += 1;
         *next
     };
     Some(match kind {
+        14 => {
+            let p = pick(rng, &below)?;
+            let m = root.at(&p)?;
+            m.layer = true;
+            m.docked = !m.docked;
+            (format!("toggle docking {p:?}"), 0)
+        }
         0 | 1 => {
             let p = pick(rng, &divs)?;
             let n = fresh();
@@ -457,6 +479,45 @@ fn said(p: &(dyn std::any::Any + Send)) -> String {
 /// edits that led to it.
 fn generate(seed: u64, steps: usize) {
     generate_with(seed, steps, crate::layout::Faults::default());
+    tracked_edits(seed, steps, false);
+}
+
+/// Keep the description fixed for this edit stream. The cold renderer
+/// reads the current signals, while the live tree must receive each mark.
+fn tracked_edits(seed: u64, steps: usize, broken: bool) {
+    let mut rng = Rng::new(seed);
+    let mut model = M::leaf(1, None, false);
+    let mut modes = Vec::new();
+    for n in 2..=5 {
+        let mode = Signal::new(true);
+        let mut child = M::leaf(n, Some(u64::from(n)), false);
+        child.layer = true;
+        child.bound_dock = Some(modes.len());
+        model.kids.push(child);
+        modes.push((mode, broken));
+    }
+    let boom = Signal::new(0);
+    let reads = modes.clone();
+    let mut s = crate::Scenario::measuring(move || build(&model, &[], boom, &reads), 300, 300, 1.0).expect("scenario");
+    s.check_cold(true);
+    s.frame("inline").expect("frame");
+    for _ in 0..steps {
+        let (mode, _) = modes[rng.index(modes.len())];
+        s.act("flip one bound layer", || mode.update(|v| *v = !*v));
+        s.frame("placement edit").expect("frame");
+        let expected = s.read(|| modes.iter().filter(|(v, _)| !v.get_untracked()).count());
+        assert_eq!(s.last().layers.len(), expected, "bound layer membership, seed {seed}");
+    }
+}
+
+#[test]
+fn generator_rejects_an_untracked_mode_read() {
+    let failure = std::panic::catch_unwind(|| tracked_edits(18, 2, true)).expect_err("broken tracker passed");
+    let why = said(&*failure);
+    assert!(
+        why.contains("differs from a cold one") || why.contains("bound layer membership"),
+        "{why}"
+    );
 }
 
 /// [`generate`] with `faults` on in every tree the window makes.
@@ -483,7 +544,7 @@ fn generate_with(seed: u64, steps: usize, faults: crate::layout::Faults) {
                 if version.get() == u64::MAX {
                     return div().into_element();
                 }
-                build(&m.borrow(), &sc, boom)
+                build(&m.borrow(), &sc, boom, &[])
             },
             300,
             300,
@@ -540,7 +601,7 @@ fn run_states(states: Vec<M>) {
         let mut s = crate::Scenario::measuring(
             move || {
                 version.get();
-                build(&m.borrow(), &sc, Signal::new(0))
+                build(&m.borrow(), &sc, Signal::new(0), &[])
             },
             300,
             300,

@@ -103,6 +103,7 @@ const fn kind(site: Site) -> &'static str {
         Site::Timer => "timer",
         Site::Mail => "mail",
         Site::AfterLayout => "after_layout",
+        Site::Stage => "stage",
         Site::Effect => "effect",
         Site::Cleanup => "cleanup",
         Site::Derive => "derive",
@@ -160,6 +161,7 @@ fn row(k: u32, cx: &Cx) -> Element {
         }
     });
     leaving(div())
+        .on_stage(|_| log("stage"))
         .width(100.0)
         .height(10.0)
         .child(gui::component((), move |_| {
@@ -361,7 +363,7 @@ fn fixture() -> (Scenario, Cx) {
     *cx.made.borrow_mut() = Some(built.1);
     s.act("show the portal", || cx.shown.set(true));
     s.settle().expect("settled");
-    take();
+    assert!(take().contains(&"stage"), "the mounted row reported entry");
     (s, cx)
 }
 
@@ -518,14 +520,19 @@ fn passes() -> Passes {
     let mut out = Passes::default();
     // Live: every site runs but the cleanup.
     drive(&mut s, &cx, (380, 280));
-    out.live = wrong(&kinds(&take()), |r| Some(r == HeldAs::Teardown));
+    out.live = wrong(&kinds(&take()), |r| {
+        (r != HeldAs::Lifecycle).then_some(r == HeldAs::Teardown)
+    });
     // Frozen: row 2 leaves. Nothing of it runs but what is inline.
     let rows = cx.rows;
     s.act("row 2 leaves", || rows.set(vec![1]));
     s.settle().expect("settled");
-    take();
+    let closing = take();
+    if !closing.contains(&"stage") {
+        out.frozen.push("Stage did not report the frozen exit".into());
+    }
     drive(&mut s, &cx, (400, 300));
-    out.frozen = wrong(&kinds(&take()), |r| Some(r != HeldAs::Inline));
+    out.frozen.extend(wrong(&kinds(&take()), |r| Some(r != HeldAs::Inline)));
     // Revived: row 2 back before its exit ends. What was deferred runs;
     // nothing of the frozen pass's input or layout is answered late.
     s.act("row 2 back", || rows.set(vec![1, 2]));
@@ -537,6 +544,7 @@ fn passes() -> Passes {
     // What observes layout sees the revival's (it is no late answer).
     out.revived = wrong(&kinds(&revived), |r| match r {
         HeldAs::Observe => None,
+        HeldAs::Lifecycle => Some(false),
         r => Some(r != HeldAs::Defer),
     });
     // Each deferred kind once (the mail twice: a mailbox's and a port's).

@@ -289,6 +289,8 @@ struct Extra {
     /// `frame.nodes[index].id` is its id (it may since have gone offstage,
     /// and the index name another node).
     index: u32,
+    /// End of this node's in-flow subtree in the last placed frame.
+    frame_end: usize,
     /// The run of its own layout algorithm it was last placed after.
     ran: u64,
     /// What it passed its children when last placed.
@@ -304,7 +306,6 @@ struct Extra {
     /// What patching and placing it read (ADR-0013).
     resolve: Tracker,
     place: Tracker,
-    positioning: Option<Box<binding::PositionBinding>>,
     /// Its focus handle's id, as the tree indexes it.
     focus_id: Option<FocusId>,
     /// The text field handle it holds the claim of, by its focus id
@@ -365,13 +366,13 @@ impl Extra {
             own: need::RESOLVE,
             below: 0,
             index: u32::MAX,
+            frame_end: 0,
             ran: u64::MAX,
             kids: None,
             offstage: false,
             layers: Vec::new(),
             resolve: Tracker::default(),
             place: Tracker::default(),
-            positioning: None,
             focus_id: None,
             claim: None,
             motion: false,
@@ -603,6 +604,10 @@ struct LayerTodo {
 /// node's in-flow children.
 struct HeldLayer {
     seg: PathSeg,
+    placement: Positioning,
+    binding: Option<Box<binding::PositionBinding>>,
+    binding_root: Option<NodeId>,
+    inline_child: Option<(Element, Element)>,
     /// Its root; `None` only while the layer loop has it out, or before a
     /// layer declared this pass is first built.
     node: Option<Node>,
@@ -781,6 +786,8 @@ pub struct LayoutTree {
     released: Vec<(NodeId, NodePath)>,
     /// This pass added, removed or reordered a node: the frame is rebuilt.
     structure: bool,
+    /// Earliest frame index displaced by a transfer in the tree being patched.
+    relocation_from: Option<usize>,
     /// The roots of the layers the last pass placed, in paint order: a
     /// layer at another place in that order is written anew. With the
     /// list this pass fills, kept so it allocates nothing.
@@ -812,10 +819,10 @@ pub struct LayoutTree {
     opened: u64,
     /// The opening order of a tree laid out beside the window's (a cold
     /// check, [`layout_carrying`]): the window's held layers, by their
-    /// roots' paths, where they opened. Which layer opened first is
+    /// declarers and segments, where they opened. Which layer opened first is
     /// retained state, as a scroll offset is, so a cold build paints the
     /// layers in the order the window does.
-    carried: HashMap<NodePath, u64>,
+    carried: HashMap<(NodeId, PathSeg), u64>,
     /// What the window's bindings hold over runs that panicked, by node
     /// (a cold check, [`layout_carrying`]): reused as they are, never run
     /// again, so a hold never switches the check off (ADR-0015, rule 6).
@@ -879,7 +886,8 @@ impl LayoutTree {
     /// path, for a cold build to reuse ([`binding::HeldNode`]). A walk of
     /// the nodes, on a cold check's path only.
     fn held_values(&self) -> HashMap<NodePath, binding::HeldNode> {
-        self.extras
+        let mut values: HashMap<_, _> = self
+            .extras
             .iter()
             .flatten()
             .filter_map(|ex| {
@@ -889,23 +897,34 @@ impl LayoutTree {
                     ex.text_binding.as_deref(),
                     ex.draw_binding.as_deref(),
                     ex.attr_binding.as_deref(),
-                    ex.positioning.as_deref(),
+                    None,
                 )
                 .map(|h| (ex.path.clone(), h))
             })
-            .collect()
+            .collect();
+        for ex in self.extras.iter().flatten() {
+            for h in &ex.layers {
+                if let Some(held) = binding::HeldNode::of(None, &[], None, None, None, h.binding.as_deref()) {
+                    values.entry(ex.path.child(h.seg)).or_default().positioning = held.positioning;
+                }
+            }
+        }
+        values
     }
 
-    /// Each layer it holds, by its root's path, with when it opened: the
+    /// Each layer it holds, by its declarer and segment, with when it opened: the
     /// order a cold build paints the layers in (a walk of the nodes, on a
     /// cold check's path only).
-    fn held_layers_opened(&self) -> HashMap<NodePath, u64> {
+    fn held_layers_opened(&self) -> HashMap<(NodeId, PathSeg), u64> {
         self.extras
             .iter()
             .flatten()
-            .flat_map(|e| e.layers.iter())
-            .filter(|l| l.opened != 0)
-            .filter_map(|l| Some((self.extra(l.node.as_ref()?.user)?.path.clone(), l.opened)))
+            .flat_map(|e| {
+                e.layers
+                    .iter()
+                    .filter(|l| l.opened != 0)
+                    .map(|l| ((e.id, l.seg), l.opened))
+            })
             .collect()
     }
 
@@ -967,6 +986,7 @@ impl LayoutTree {
             lost: 0,
             released: Vec::new(),
             structure: true,
+            relocation_from: None,
             layer_ids: Vec::new(),
             layer_ids_now: Vec::new(),
             spare_homes: (Vec::new(), Vec::new()),
