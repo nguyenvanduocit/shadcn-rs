@@ -37,7 +37,7 @@ use std::hash::{Hash, Hasher};
 use std::panic::Location;
 use std::rc::Rc;
 
-use super::presence::{Exits, exit_until, leaving_copy, successors};
+use super::presence::{Exits, leaving_copy, may_exit, successors};
 use super::{
     ComponentElement, Fault, Id, InstanceKey, PopCurrent, apply_marks, cleared, contain, contain_binding, create,
     opaque, path_step, resolve_into, unmount, with_tree,
@@ -332,10 +332,8 @@ pub(super) trait State {
     /// Tear down the leaving rows whose exits ended, whatever the source
     /// does: an exit's end is the clock's (K4d r1, C).
     fn end_exits(&mut self, me: Id);
-    /// The leaving rows `rows` are offstage (D046 §4: an exit belongs to
-    /// a laid-out node): each one's exit ends now, at the node's next
-    /// commit. Whether one was.
-    fn end_now(&mut self, rows: &[Id]) -> bool;
+    /// Apply resolved exit durations and return the earliest reported deadline.
+    fn report_exits(&mut self, reports: &[(Id, Option<u64>)]) -> Option<u64>;
     /// The rows as the last commit left them, the leaving ones at their
     /// places among them (ADR-0026, "Leaving").
     fn order(&self) -> Vec<Id>;
@@ -455,9 +453,8 @@ struct Rows<T: 'static, K: 'static> {
 /// A row that leaves: what the commit kept of it, and when its exits end.
 struct Leave<T: 'static, K: 'static> {
     kept: Kept<T, K>,
-    /// When every exit its output declares has ended, nanoseconds on the
-    /// frame clock: it is torn down at the first commit from then.
-    until: u64,
+    /// Pending until layout reports the resolved deadline.
+    until: Option<u64>,
 }
 
 impl<T: 'static, K: Clone + 'static> Clone for Leave<T, K> {
@@ -547,17 +544,15 @@ where
         }
     }
 
-    /// `row` starts leaving at `now`, standing before `before`, until its
-    /// exits end at `until`: frozen (nothing of it runs, ADR-0026 teardown
-    /// steps 1-2 through inertness), kept among the node's children.
-    fn start_exit(&mut self, me: Id, row: Kept<T, K>, before: Option<Id>, now: u64, until: u64) {
+    /// Freeze a nominated row at its old place until layout reports its exits.
+    fn start_exit(&mut self, me: Id, row: Kept<T, K>, before: Option<Id>, now: u64) {
         if let Some(own) = with_tree(|t| t.get(row.inst).map(|i| i.scope)) {
             own.freeze();
         }
         let inst = row.inst;
         self.leaving_by_key.insert((row.key.clone(), row.occ), inst);
-        self.exits.leave(inst, Leave { kept: row, until }, before, now);
-        due_by(me, until);
+        self.exits.leave(inst, Leave { kept: row, until: None }, before, now);
+        due_by(me, None);
         FROZE.set(true);
         bump_presence(|s| s.leaves = s.leaves.saturating_add(1));
     }
@@ -570,12 +565,12 @@ where
         }
         let now = crate::clock::frame_nanos();
         let play = EXITS_PLAY.get();
-        let mut ended = self.exits.end_where(|e| !play || e.row.until <= now);
+        let mut ended = self
+            .exits
+            .end_where(|e| !play || e.row.until.is_some_and(|end| end <= now));
         if ended.is_empty() {
             // Due for an end that went with a revival: the next one's.
-            if let Some(next) = self.exits.iter().map(|e| e.row.until).min() {
-                due_by(me, next);
-            }
+            due_by(me, self.exits.iter().filter_map(|e| e.row.until).min());
             return;
         }
         let at: HashMap<Id, usize> = self.merged.iter().enumerate().map(|(n, &id)| (id, n)).collect();
@@ -594,8 +589,8 @@ where
             bump_presence(|s| s.exits_ended = s.exits_ended.saturating_add(1));
         }
         // The next end of those still leaving.
-        if let Some(next) = self.exits.iter().map(|e| e.row.until).min() {
-            due_by(me, next);
+        if !self.exits.is_empty() {
+            due_by(me, self.exits.iter().filter_map(|e| e.row.until).min());
         }
         self.merge();
         all.finish();
@@ -744,25 +739,23 @@ where
 
 /// Node `me` commits by `until` at the latest: one pending end per node,
 /// its earliest (each commit that ends exits asks for the next).
-fn due_by(me: Id, until: u64) {
+fn due_by(me: Id, until: Option<u64>) {
     DUE.with(|d| {
         let mut d = d.borrow_mut();
         match d.iter_mut().find(|(_, id)| *id == me) {
-            Some(at) => at.0 = at.0.min(until),
+            Some(at) => at.0 = at.0.into_iter().chain(until).min(),
             None => d.push((until, me)),
         }
     });
 }
 
-/// When the exits row `inst`'s output declares end, started `now`; `None`
-/// when it declares none that takes time.
-fn row_exit_until(inst: Id, now: u64) -> Option<u64> {
+/// Nominate rows from their descriptions. Layout owns the deadline.
+fn row_may_exit(inst: Id) -> bool {
     with_tree(|t| {
-        let i = t.get(inst)?;
-        match &i.range {
-            Some(range) => exit_until(range, now),
-            None => exit_until(std::slice::from_ref(i.output.as_ref()?), now),
-        }
+        t.get(inst).is_some_and(|i| match &i.range {
+            Some(range) => may_exit(range),
+            None => i.output.as_ref().is_some_and(|out| may_exit(std::slice::from_ref(out))),
+        })
     })
 }
 
@@ -848,23 +841,25 @@ where
         // The last placed first: the teardown order.
         let now = crate::clock::frame_nanos();
         let play = EXITS_PLAY.get();
-        let until: Vec<Option<u64>> = gone
+        let nominated: Vec<bool> = gone
             .iter()
             .map(|&i| {
-                let inst = old.get(i).and_then(Option::as_ref).map(|r| r.inst);
-                inst.filter(|_| play && !suppressed(Suppress::NoLeave))
-                    .and_then(|inst| row_exit_until(inst, now))
+                play && !suppressed(Suppress::NoLeave)
+                    && old
+                        .get(i)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|r| row_may_exit(r.inst))
             })
             .collect();
         // Where each row that leaves stands, and where the exits before a
         // row torn down now go: what follows it among what stays. Only
         // when an exit is in play (a list with none pays nothing).
-        let anchored = !self.exits.is_empty() || until.iter().any(Option::is_some);
+        let anchored = !self.exits.is_empty() || nominated.contains(&true);
         let next: HashMap<Id, Option<Id>> = if anchored {
             let torn: std::collections::HashSet<Id> = gone
                 .iter()
-                .zip(&until)
-                .filter(|(_, u)| u.is_none())
+                .zip(&nominated)
+                .filter(|(_, n)| !**n)
                 .filter_map(|(&i, _)| old.get(i).and_then(Option::as_ref).map(|r| r.inst))
                 .collect();
             let gone_ids: std::collections::HashSet<Id> = gone
@@ -881,21 +876,20 @@ where
             HashMap::new()
         };
         let mut torn_now: HashMap<Id, Option<Id>> = HashMap::new();
-        for (n, (i, until)) in gone.into_iter().zip(until).rev().enumerate() {
+        for (n, (i, nominated)) in gone.into_iter().zip(nominated).rev().enumerate() {
             if let Some(row) = old.get_mut(i).and_then(Option::take) {
                 if n == 0 && suppressed(Suppress::DropRecord) {
                     continue;
                 }
                 let before = next.get(&row.inst).copied().flatten();
-                match until {
-                    Some(until) => self.start_exit(me, row, before, now, until),
-                    None => {
-                        if anchored {
-                            torn_now.insert(row.inst, before);
-                        }
-                        finish_row(me, row.inst, row.ident);
-                        bump(|s| s.unmounts = s.unmounts.saturating_add(1));
+                if nominated {
+                    self.start_exit(me, row, before, now);
+                } else {
+                    if anchored {
+                        torn_now.insert(row.inst, before);
                     }
+                    finish_row(me, row.inst, row.ident);
+                    bump(|s| s.unmounts = s.unmounts.saturating_add(1));
                 }
             }
         }
@@ -943,6 +937,9 @@ where
                 && let Some(back) = self.exits.revive(inst)
             {
                 let row = back.row.kept;
+                if self.exits.is_empty() {
+                    DUE.with_borrow_mut(|due| due.retain(|(_, node)| *node != me));
+                }
                 if !row.item.with_untracked(|was| *was == item) {
                     row.item.set(item);
                 }
@@ -1017,17 +1014,18 @@ where
         self.exits.iter().map(|e| e.id).collect()
     }
 
-    fn end_now(&mut self, rows: &[Id]) -> bool {
-        let mut any = false;
-        for &id in rows {
+    fn report_exits(&mut self, reports: &[(Id, Option<u64>)]) -> Option<u64> {
+        let mut earliest = None;
+        for &(id, duration) in reports {
             #[cfg(test)]
             count_hidden_lookup();
-            if let Some(row) = self.exits.row_mut(id) {
-                row.until = 0;
-                any = true;
+            if let Some(exit) = self.exits.get_mut(id) {
+                let end = exit.since.saturating_add(duration.unwrap_or(0));
+                exit.row.until = Some(end);
+                earliest = Some(earliest.map_or(end, |e: u64| e.min(end)));
             }
         }
-        any
+        earliest
     }
 
     fn referee(&self, me: Id, tree: &Physical) -> Vec<String> {
@@ -1823,60 +1821,55 @@ crate::engine::engine_local! {
     /// When a control node's leaving rows end (until, node), live: the
     /// pipeline marks each node whose end came ([`end_exits_due`]). A
     /// fork's commits are its own, and so are their ends.
-    [Fresh] static DUE: RefCell<Vec<(u64, Id)>> = const { RefCell::new(Vec::new()) };
+    [Fresh] static DUE: RefCell<Vec<(Option<u64>, Id)>> = const { RefCell::new(Vec::new()) };
     /// A row started leaving since the last [`exits_froze`]: what its
     /// nodes captured (a drag, a touch) is released.
     [Fresh] static FROZE: Cell<bool> = const { Cell::new(false) };
-    /// Leaving rows for which layout found no placed output root since the last
-    /// [`end_hidden_exits`] (D046 §4). Live layouts only.
-    [Fresh] static HIDDEN: RefCell<foldhash::HashSet<crate::reactive::OwnerId>> = RefCell::default();
+    /// Per-owner exit durations from the completed live layout (D058, D144).
+    [Fresh] static REPORTED: RefCell<foldhash::HashMap<crate::reactive::OwnerId, Option<u64>>> = RefCell::default();
 }
 
-/// The completed layout pass found no placed output root for `owner`
-/// (D058). The row's exit ends on its control node's next commit.
-pub(crate) fn leaving_hidden(owner: crate::reactive::OwnerId) {
-    if crate::engine::forking() || crate::reactive::is_cold() {
-        return;
+/// Layout reports the longest placed exit. Cold uses its copy of the ledger.
+pub(crate) fn leaving_until(owner: crate::reactive::OwnerId, duration: Option<u64>) {
+    if !crate::engine::forking() && !crate::reactive::is_cold() {
+        REPORTED.with_borrow_mut(|r| r.insert(owner, duration));
     }
-    HIDDEN.with_borrow_mut(|h| h.insert(owner));
 }
 
-/// After a layout pass: the leaving rows it found offstage end their
-/// exits, torn down at their nodes' commits in the frame's next pass.
-/// Whether one did (another pass is due). Only control nodes holding
-/// leaving rows are asked (those with an end pending).
+/// Arm deadlines. All rows with elapsed deadlines share one additional pass.
 pub(crate) fn end_hidden_exits() -> bool {
-    let hidden = HIDDEN.with(|h| std::mem::take(&mut *h.borrow_mut()));
-    if hidden.is_empty() {
+    let reports = REPORTED.with_borrow_mut(std::mem::take);
+    if reports.is_empty() {
         return false;
     }
+    let now = crate::clock::frame_nanos();
     DUE.with_borrow_mut(|due| {
         with_tree(|t| {
-            let mut ended = false;
+            let mut again = false;
             for (until, node) in due {
-                let Some(rows) = t.get(*node).and_then(|i| i.control.as_ref()).map(|c| c.leaving()) else {
+                let Some(control) = t.get(*node).and_then(|i| i.control.as_ref()) else {
                     continue;
                 };
-                let offstage: Vec<Id> = rows
+                let resolved: Vec<_> = control
+                    .leaving()
                     .into_iter()
-                    .filter(|&r| {
-                        t.get(r).is_some_and(|i| {
-                            #[cfg(test)]
-                            count_hidden_lookup();
-                            hidden.contains(&i.scope.id().owner_id())
-                        })
+                    .filter_map(|id| {
+                        let owner = t.get(id)?.scope.id().owner_id();
+                        #[cfg(test)]
+                        count_hidden_lookup();
+                        Some((id, *reports.get(&owner)?))
                     })
                     .collect();
-                if !offstage.is_empty()
-                    && t.get_mut(*node)
-                        .and_then(|i| i.control.as_mut())
-                        .is_some_and(|c| c.end_now(&offstage))
+                if let Some(next) = t
+                    .get_mut(*node)
+                    .and_then(|i| i.control.as_mut())
+                    .and_then(|c| c.report_exits(&resolved))
                 {
-                    *until = 0;
-                    ended = true;
+                    *until = Some(until.map_or(next, |end| end.min(next)));
+                    again |= next <= now;
                 }
             }
-            ended
+            again
         })
     })
 }
@@ -1889,7 +1882,7 @@ pub(crate) fn publish_exits_play(play: bool) {
         // Every leaving row ends now: each node holding one commits.
         DUE.with(|d| {
             for (until, _) in d.borrow_mut().iter_mut() {
-                *until = 0;
+                *until = Some(0);
             }
         });
     }
@@ -1910,7 +1903,7 @@ pub(crate) fn end_exits_due(now: u64) {
             d.retain(|&(until, id)| {
                 if t.get(id).is_none() {
                     false
-                } else if until <= now {
+                } else if until.is_some_and(|end| end <= now) {
                     due.push(id);
                     false
                 } else {

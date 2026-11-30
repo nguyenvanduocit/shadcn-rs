@@ -36,43 +36,43 @@ use std::rc::Rc;
 
 use crate::element::Element;
 
-/// When the exits `out` declares, started at `since`, have all ended
-/// (nanoseconds on the frame clock): the latest end of a fixed
-/// [`crate::motion::MotionStyle::exit`] on any of its nodes, through
-/// layers. `None` when none declares one that takes time (none, an endless
-/// one, or one of no length): such a row is torn down at once.
-pub(crate) fn exit_until(out: &[Element], since: u64) -> Option<u64> {
-    let mut until: Option<u64> = None;
-    let mut todo: Vec<&Element> = out.iter().collect();
+/// Whether layout must decide this row's exit lifetime (D144).
+pub(crate) fn may_exit(out: &[Element]) -> bool {
+    let mut todo: Vec<_> = out.iter().collect();
     while let Some(el) = todo.pop() {
         if let Element::Deferred(d) = el {
             todo.push(&d.child);
             continue;
         }
-        if let Some(end) = el
-            .common()
-            .and_then(|c| c.style.motion.as_deref())
-            .and_then(|m| m.exit_end(since))
-            .filter(|&end| end > since)
-        {
-            until = Some(until.map_or(end, |u| u.max(end)));
+        if el.common().is_some_and(|c| {
+            !c.bindings.is_empty()
+                || c.style
+                    .motion
+                    .as_deref()
+                    .and_then(|m| m.exit_end(0))
+                    .is_some_and(|d| d > 0)
+        }) {
+            return true;
         }
-        if let Some(kids) = el.kids() {
-            todo.extend(kids);
-        }
+        todo.extend(el.kids().unwrap_or_default());
     }
-    until
+    false
 }
 
-/// `el` as a leaving row shows it (ADR-0026, "Leaving"): inert (no
-/// handlers, no focus, the pointer passes through, out of the layer stack
-/// and the reader's tree, [`crate::Div::inert`]), each exit it declares
-/// playing. Until K4e's paths carry a leave mark (`Common.leaving`, staged),
-/// an exit plays as the node's animation, started the frame the row left,
-/// and is no exit any more: the node leaves the tree, once torn down, with
-/// nothing more to play. Its bindings are held with `owner`, the row's
-/// (ADR-0036, [`crate::engine::Site::Binding`]): they keep what they last
-/// gave while it leaves.
+/// Apply the engine's leaving layer to the resolved user style.
+pub(crate) fn leave_style(style: &mut crate::Style) {
+    if let Some(m) = style.motion.as_mut()
+        && (m.exit.is_some() || m.animation.is_some())
+    {
+        let plays = m.exit_end(0).is_some_and(|d| d > 0);
+        let m = Rc::make_mut(m);
+        m.animation = m.exit.take().filter(|_| plays);
+    }
+}
+
+/// Make the leaving subtree inert and stamp its bindings with the row's
+/// owner so they keep their last values. Layout uses the root stamp to
+/// report the exit duration and applies [`leave_style`] after style resolve.
 pub(crate) fn leaving_copy(el: &mut Element, owner: Option<crate::reactive::OwnerId>) {
     let mut todo = vec![(el, true)];
     while let Some((el, root)) = todo.pop() {
@@ -81,7 +81,6 @@ pub(crate) fn leaving_copy(el: &mut Element, owner: Option<crate::reactive::Owne
             continue;
         }
         if let Some(c) = el.common_mut() {
-            let already_leaving = c.held_by.is_some();
             c.held_by = owner;
             c.fix("node_ref", |a| a.semantics.node = None);
             if root {
@@ -99,16 +98,6 @@ pub(crate) fn leaving_copy(el: &mut Element, owner: Option<crate::reactive::Owne
             c.focusable = false;
             c.pass_through = true;
             c.fix("inert", |a| a.inert = true);
-            if let Some(m) = c.style.motion.as_mut()
-                && !already_leaving
-                && (m.exit.is_some() || m.animation.is_some())
-            {
-                let m = Rc::make_mut(m);
-                // An entry cannot delay a listener's exit. Only a finite
-                // exit contributes to this retained row's lifetime.
-                let plays = m.exit_end(0).is_some_and(|end| end > 0);
-                m.animation = m.exit.take().filter(|_| plays);
-            }
         }
         if let Some(kids) = el.kids_mut() {
             todo.extend(kids.iter_mut().map(|kid| (kid, false)));
@@ -126,11 +115,7 @@ pub(crate) struct Exit<I, R> {
     /// The identity it stands before; `None`: last.
     before: Option<I>,
     /// When it started leaving, nanoseconds on the frame clock.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "K4f's devtools show when an exit started; tests now")
-    )]
-    since: u64,
+    pub(super) since: u64,
 }
 
 #[cfg(test)]
@@ -193,9 +178,9 @@ impl<I: Copy + Eq + Hash, R> Exits<I, R> {
     }
 
     /// The row's exit state, found by identity without walking other exits.
-    pub(crate) fn row_mut(&mut self, id: I) -> Option<&mut R> {
+    pub(crate) fn get_mut(&mut self, id: I) -> Option<&mut Exit<I, R>> {
         let slot = *self.at.get(&id)?;
-        self.slots.get_mut(slot)?.as_mut().map(|exit| &mut exit.row)
+        self.slots.get_mut(slot)?.as_mut()
     }
 
     /// Row `id` starts leaving at `since`, standing before `before` (what

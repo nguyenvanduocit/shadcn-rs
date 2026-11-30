@@ -39,7 +39,8 @@ pub use control::{
     DuplicateKey, Dynamic, Each, Row, Show, StructureStats, dynamic_view, each, show, structure_stats,
     take_duplicate_keys,
 };
-pub(crate) use control::{end_exits_due, end_hidden_exits, exits_froze, leaving_hidden, publish_exits_play};
+pub(crate) use control::{end_exits_due, end_hidden_exits, exits_froze, leaving_until, publish_exits_play};
+pub(crate) use presence::leave_style;
 
 /// What an instance's setup gets: its props, reactive.
 pub struct Ctx<P: 'static> {

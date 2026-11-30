@@ -1100,12 +1100,7 @@ impl Element {
             return self;
         }
         if let Some(common) = self.common_mut() {
-            // Over the node's bindings when it has any, so a property the
-            // node bound is the parent's when the parent writes it too.
-            let f: Rc<dyn Fn(Style) -> Style> = Rc::new(f);
-            if !common.bindings.restyle(Rc::clone(&f)) {
-                common.style = f(std::mem::take(&mut common.style));
-            }
+            common.bindings.restyle(Rc::new(f));
         }
         self
     }

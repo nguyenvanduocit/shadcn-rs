@@ -744,7 +744,7 @@ enum Kind {
     Fixed,
     /// A bound setter.
     Bound,
-    /// A parent's restyle of a node that has bindings
+    /// A parent's tracked restyle of a node
     /// ([`crate::Element::restyle`]): it runs after the node's own writes,
     /// so the properties it writes are the parent's. The fixed style does
     /// not have it.
@@ -1046,13 +1046,9 @@ impl Bindings {
 
     /// Replay `f` after every write the node made, as a parent's restyle
     /// of it: what `f` writes is the parent's, over a binding of the same
-    /// property. `false`, and nothing kept, when nothing is bound: the
-    /// caller then applies `f` to the fixed style itself.
+    /// property. A fixed node also needs replay to track the parent's reads.
     pub(crate) fn restyle(&mut self, f: Rc<dyn Fn(Style) -> Style>) -> bool {
-        let Some(ops) = &mut self.0 else {
-            return false;
-        };
-        Rc::make_mut(ops).push(Op {
+        Rc::make_mut(self.0.get_or_insert_default()).push(Op {
             fields: Fields::of(&[]),
             kind: Kind::Restyle,
             run: Run::Write(Rc::new(move |s| *s = f(std::mem::take(s)))),

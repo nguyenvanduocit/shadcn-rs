@@ -511,6 +511,7 @@ pub struct RandomTree {
     nodes: Vec<Node>,
     next_key: u64,
     topology: Topology,
+    parent_override: crate::Signal<bool>,
 }
 
 impl RandomTree {
@@ -533,6 +534,7 @@ impl RandomTree {
             }],
             next_key: 1,
             topology,
+            parent_override: crate::Signal::new(seed & 1 != 0),
         };
         for _ in 0..count {
             let parent = tree.parent_for_new(&mut rng);
@@ -626,7 +628,11 @@ impl RandomTree {
         } else {
             0
         };
-        match rng.below(5) {
+        match rng.below(6) {
+            5 => {
+                self.toggle_parent_override();
+                "toggle parent style".to_owned()
+            }
             0 | 1 if n > 1 || pick == 0 => {
                 let parent = self.parent_for_new(rng);
                 self.add(rng, parent);
@@ -702,6 +708,11 @@ impl RandomTree {
         removed
     }
 
+    /// Change only the parent's placement style, leaving the tree model intact.
+    pub fn toggle_parent_override(&self) {
+        self.parent_override.update(|on| *on = !*on);
+    }
+
     /// The tree as `gui` elements.
     #[must_use]
     pub fn element(&self) -> Element {
@@ -718,6 +729,38 @@ impl RandomTree {
         let Some(n) = self.nodes.get(i) else {
             return Element::Empty;
         };
+        if let Some((w, h)) = n.size {
+            let active = self.parent_override;
+            let pad = n.key & 4 != 0;
+            let place = move |s: crate::Style| {
+                if !active.get() {
+                    s
+                } else if pad {
+                    s.padding(12.0)
+                } else {
+                    s.width(177.0)
+                }
+            };
+            let leaf = move |n: &Node, w, h| {
+                let d = div()
+                    .key(n.key)
+                    .background(Color::hex(n.color))
+                    .padding(n.pad)
+                    .height(h)
+                    .when(n.grow, |d| d.flex(Flex::grow(1.0)));
+                if n.key & 2 == 0 { d.width(w) } else { d.width(move || w) }
+            };
+            return if n.key & 1 == 0 {
+                crate::component::component((n.clone(), w, h), move |cx| {
+                    move || cx.props().with(|(n, w, h)| leaf(n, *w, *h).into_element())
+                })
+                .key(n.key)
+                .into_element()
+                .restyle(place)
+            } else {
+                leaf(n, w, h).into_element().restyle(place)
+            };
+        }
         if n.kind == Kind::Text {
             let words: Vec<&str> = (0..n.words)
                 .map(|w| {
@@ -746,10 +789,7 @@ impl RandomTree {
                 .flex_direction(FlexDirection::Row)
                 .flex_wrap(true),
             Kind::Grid => d.display(Display::Grid).grid_columns(Tracks::repeat(3, Track::Fr(1.0))),
-            Kind::Fixed => match n.size {
-                Some((w, h)) => d.width(w).height(h),
-                None => d,
-            },
+            Kind::Fixed => d,
             Kind::Column | Kind::Text => d.display(Display::Flex).flex_direction(FlexDirection::Column),
         };
         if n.grow {

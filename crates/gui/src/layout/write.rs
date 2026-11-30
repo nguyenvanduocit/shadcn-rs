@@ -23,6 +23,55 @@ pub(super) enum Write {
 }
 
 #[cfg(test)]
+crate::engine::engine_local! {
+    [Fresh] static LIVE_PASSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+#[test]
+fn presence_bound_no_exit_passes() -> Result<(), crate::ScenarioError> {
+    use crate::prelude::*;
+    for count in [1, 64] {
+        let measure = |bound| -> Result<u64, crate::ScenarioError> {
+            let shown = crate::Signal::new(true);
+            let mut scene = crate::Scenario::measuring(
+                move || {
+                    crate::div()
+                        .child(crate::component::each(
+                            move || if shown.get() { (0..count).collect() } else { Vec::new() },
+                            |k| *k,
+                            move |_| {
+                                if bound {
+                                    crate::div().height(|| 4.0)
+                                } else {
+                                    crate::div().height(4.0)
+                                }
+                            },
+                        ))
+                        .into_element()
+                },
+                100,
+                300,
+                1.0,
+            )?;
+            scene.play_motion();
+            scene.settle()?;
+            let before = LIVE_PASSES.get();
+            scene.act("clear", || shown.set(false));
+            scene.frame("clear")?;
+            Ok(LIVE_PASSES.get().saturating_sub(before))
+        };
+        let fixed = measure(false)?;
+        let bound = measure(true)?;
+        assert!(
+            bound <= fixed.saturating_add(1),
+            "removing {count} rows took {bound} passes with bindings and {fixed} with fixed heights"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 #[test]
 fn exit_visibility_queries_only_nominated_roots() {
     use crate::element::IntoElement;
@@ -119,6 +168,10 @@ impl LayoutTree {
         motion: &mut Motion,
         text: &mut TextSystem,
     ) -> &Frame {
+        #[cfg(test)]
+        if !self.detached && !crate::reactive::is_cold() {
+            LIVE_PASSES.set(LIVE_PASSES.get().saturating_add(1));
+        }
         // The referee sees every pass's elements, a pass inside a frame too
         // (it judges only the frame): what one pass removed is gone.
         #[cfg(debug_assertions)]
@@ -142,24 +195,49 @@ impl LayoutTree {
         #[cfg(test)]
         let mut checks = 0_usize;
         for owner in nominees.drain() {
-            let shown = self.exit_roots.get(&owner).is_some_and(|roots| {
-                roots.iter().any(|&slot| {
-                    #[cfg(test)]
-                    {
-                        checks = checks.saturating_add(1);
-                    }
-                    self.placed_at(&self.frame, slot).is_some()
-                })
+            let duration = self.exit_roots.get(&owner).and_then(|roots| {
+                roots
+                    .iter()
+                    .filter_map(|&slot| {
+                        #[cfg(test)]
+                        {
+                            checks = checks.saturating_add(1);
+                        }
+                        self.resolved_exit_duration(slot)
+                    })
+                    .max()
             });
-            if !shown {
-                crate::component::leaving_hidden(owner);
-            }
+            crate::component::leaving_until(owner, duration);
         }
         self.exit_nominees = nominees;
         #[cfg(test)]
         {
             self.exit_checks = checks;
         }
+    }
+
+    /// Each placed subtree is a contiguous frame range, plus its deferred layers.
+    fn resolved_exit_duration(&self, slot: u32) -> Option<u64> {
+        let start = self.placed_at(&self.frame, slot)?;
+        let end = self.extra(slot)?.frame_end;
+        let mut duration = None;
+        for node in self.frame.nodes.get(start..end)? {
+            let ex = self.by_id.get(&node.id).and_then(|&(u, _)| self.extra(u))?;
+            let style = ex
+                .style_binding
+                .as_deref()
+                .and_then(super::binding::StyleBinding::resolved)
+                .or_else(|| ex.element.common().map(|c| &c.style));
+            let own = style
+                .and_then(|s| s.motion.as_deref())
+                .and_then(|m| m.exit_end(0))
+                .filter(|&d| d > 0);
+            duration = duration.max(own);
+            for layer in ex.layers.iter().filter_map(|l| l.node.as_ref()) {
+                duration = duration.max(self.resolved_exit_duration(layer.user));
+            }
+        }
+        duration
     }
 
     /// After a pass that panicked: what it released left the tree, as

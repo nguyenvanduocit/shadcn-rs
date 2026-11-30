@@ -925,6 +925,9 @@ impl LayoutTree {
             self.bind_flags(pass.state, el, common, disabled, ex, layer, focused);
         }
         let mut style = self.resolve_style(common, ex, u);
+        if common.held_by.is_some() {
+            crate::component::leave_style(&mut style);
+        }
         let hidden = style.display == Display::None;
         let quiet = hidden || hid;
         if !quiet {

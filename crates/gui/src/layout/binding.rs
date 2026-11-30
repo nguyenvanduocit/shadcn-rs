@@ -401,6 +401,11 @@ pub(super) struct StyleBinding {
     /// What the replay itself read: made only while a parent's restyle
     /// replays (the one write that may read signals).
     replay: Option<Node>,
+    /// A dependency-free restyle still replays when its input style changes.
+    has_restyle: bool,
+    /// The replay panicked in a turn.
+    held_replay: bool,
+    frozen_replay: bool,
     /// The writes, the fixed style and the style replayed, as last resolved.
     memo: Option<(Rc<Vec<crate::value::Op>>, Style, Style)>,
 }
@@ -429,14 +434,17 @@ pub(super) struct BoundRun {
 /// One bound write a style binding holds over a run that panicked, by its
 /// place among the node's writes: what it last gave (`None`: it never
 /// gave, so it writes nothing), for a cold build to write in its place.
-pub(super) type HeldWrite = (usize, Option<Box<dyn crate::value::Mounted>>);
+pub(super) enum HeldWrite {
+    Bound(usize, Option<Box<dyn Mounted>>),
+    Replay(Box<Style>),
+}
 
 /// What one node's bindings hold over runs that panicked in turns
 /// (ADR-0015, rule 12): what a cold build of the frame reuses as the live
 /// node holds it, never running those closures again, so a hold never
-/// switches the check off and everything else is checked. A style holds
-/// per setter: its other bound writes run fresh in the cold build, so a
-/// held width hides no stale height on the same node. Each field is
+/// switches the check off and everything else is checked. A panicking bound
+/// setter holds its own write. A panicking parent restyle holds the whole
+/// resolved style, including the child writes it replayed over (D143). Each field is
 /// empty or `None` when that binding holds nothing.
 #[derive(Default)]
 pub(super) struct HeldNode {
@@ -635,20 +643,34 @@ impl StyleBinding {
         Self {
             mark: resolve_mark(marks, u),
             replay: None,
+            has_restyle: false,
+            held_replay: false,
+            frozen_replay: false,
             runs: Vec::new(),
             memo: None,
         }
     }
 
-    /// Each bound write that holds what it gave over a run that panicked,
-    /// by its place ([`HeldNode`]): the rest are not held.
+    /// The last user result, before the engine's leaving layer.
+    pub(super) fn resolved(&self) -> Option<&Style> {
+        self.memo.as_ref().map(|(_, _, style)| style)
+    }
+
+    /// A panicking or frozen replay holds the whole resolved style, including
+    /// the child's bound writes. Otherwise only the bound
+    /// writes that hold a value contribute to the cold snapshot.
     fn held(&self) -> Vec<HeldWrite> {
+        if (self.held_replay || self.frozen_replay)
+            && let Some((_, _, out)) = &self.memo
+        {
+            return vec![HeldWrite::Replay(Box::new(out.clone()))];
+        }
         self.runs
             .iter()
             .enumerate()
             .filter_map(|(k, r)| {
                 let r = r.as_ref().filter(|r| r.held || r.frozen)?;
-                Some((k, r.mounted.as_ref().map(|m| m.snapshot())))
+                Some(HeldWrite::Bound(k, r.mounted.as_ref().map(|m| m.snapshot())))
             })
             .collect()
     }
@@ -662,6 +684,9 @@ impl StyleBinding {
     /// ([`HeldNode`]), each written as it last gave in its place, its
     /// closure never run; every other write runs fresh. Live, none.
     pub(super) fn get(&mut self, ops: &Rc<Vec<crate::value::Op>>, base: &Style, held: &[HeldWrite]) -> Style {
+        if let [HeldWrite::Replay(out)] = held {
+            return (**out).clone();
+        }
         // Out while it runs: a closure that panics (a binding's, a
         // restyle's) leaves none, and the next resolve binds and replays
         // every write anew rather than trust what it half did.
@@ -671,7 +696,12 @@ impl StyleBinding {
             self.runs.resize_with(ops.len(), || None);
         }
         let mut changed = !same_ops;
-        let held_at = |k: usize| held.iter().find(|(at, _)| *at == k).map(|(_, m)| m.as_deref());
+        let held_at = |k: usize| {
+            held.iter().find_map(|w| match w {
+                HeldWrite::Bound(at, m) if *at == k => Some(m.as_deref()),
+                _ => None,
+            })
+        };
         // Its node shows a leaving row (ADR-0036, [`Holding`]): no closure
         // runs; each mount keeps what it gave. Asked once per resolve, at
         // its first bound write.
@@ -704,7 +734,20 @@ impl StyleBinding {
                 }
             }
         }
+        if !same_ops {
+            self.has_restyle = ops.iter().any(crate::value::Op::restyles);
+        }
+        let was_frozen = self.frozen_replay;
+        self.frozen_replay = self.has_restyle && *frozen.get_or_insert_with(Holding::held);
+        if self.frozen_replay
+            && let Some((_, _, out)) = &memo
+        {
+            let out = out.clone();
+            self.memo = memo;
+            return out;
+        }
         if !changed
+            && !was_frozen
             && !self.replay.as_deref().is_some_and(|n| n.is_marked())
             && let Some((_, b, out)) = &memo
             && b == base
@@ -719,7 +762,7 @@ impl StyleBinding {
         // given nothing (its first run panicked in a turn, held) is absent:
         // the property keeps what the writes before it left (ADR-0015, a
         // contained getter runs once per pass).
-        let replay = || {
+        let replay = |apply_restyles: bool| {
             let mut s = base.clone();
             for (k, op) in ops.iter().enumerate() {
                 if op.bound().is_some() {
@@ -730,7 +773,7 @@ impl StyleBinding {
                     if let Some(m) = mount {
                         m.write(&mut s);
                     }
-                } else {
+                } else if apply_restyles || !op.restyles() {
                     op.apply(&mut s);
                 }
             }
@@ -738,12 +781,28 @@ impl StyleBinding {
         };
         // Only a parent's restyle reads as it replays: a fixed write writes
         // a value, a bound one what its mount gave above.
-        let out = if ops.iter().any(crate::value::Op::restyles) {
+        self.held_replay = false;
+        let out = if self.has_restyle && !self.frozen_replay {
+            if same_ops && self.replay.as_deref().is_some_and(|n| n.is_marked()) {
+                crate::component::count_binding();
+            }
             let node = **self.replay.get_or_insert_with(|| tracker(&self.mark));
-            node.track(replay)
+            let result =
+                crate::engine::attempt(|| node.track(|| crate::reactive::rendering("restyle", || replay(true))));
+            if !node.has_deps() {
+                drop(self.replay.take());
+            }
+            match result {
+                Ok(out) => out,
+                Err(failed) => {
+                    crate::component::contain_binding(failed);
+                    self.held_replay = true;
+                    memo.as_ref().map_or_else(|| replay(false), |(_, _, out)| out.clone())
+                }
+            }
         } else {
             drop(self.replay.take());
-            crate::reactive::untracked(replay)
+            crate::reactive::untracked(|| replay(false))
         };
         match &mut memo {
             Some((o, b, v)) => {

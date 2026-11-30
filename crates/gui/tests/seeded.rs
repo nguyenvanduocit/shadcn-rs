@@ -38,6 +38,14 @@ fn edit_random_trees() {
         let mut s = Scenario::measuring(move || tree.with(RandomTree::element), 800, 600, 1.0).expect("a scenario");
         s.check_cold(true);
         s.settle().expect("the first frame");
+        s.act("toggle only the parent style", || {
+            tree.with_untracked(RandomTree::toggle_parent_override)
+        });
+        let frame = s.frame("style resolve").expect("matches the cold build");
+        assert!(
+            frame.rendered.is_empty(),
+            "seed {seed}: a parent restyle rendered a component"
+        );
         let rng = Rc::new(RefCell::new(Rng::new(seed)));
         for step in 0..12 {
             let r = Rc::clone(&rng);
@@ -50,5 +58,343 @@ fn edit_random_trees() {
         }
         let built = s.last().nodes.len();
         assert!(built > 1, "seed {seed}: the tree was laid out");
+    });
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ExitStyle {
+    Fixed,
+    Identity,
+    Parent,
+    Descendant,
+    Layer,
+    Removed,
+    BoundOnly,
+}
+
+impl ExitStyle {
+    fn row(self, ms: f32) -> gui::Element {
+        use gui::prelude::*;
+        use gui::{Animation, Positioning, div};
+        let fade = move |s: gui::Style| s.duration_ms(ms).exit_animation(Animation::exit().fade(0.0));
+        let box_for = || div().named("fade").size(12.0).background(gui::Color::WHITE);
+        match self {
+            Self::Fixed => box_for()
+                .duration_ms(ms)
+                .exit_animation(Animation::exit().fade(0.0))
+                .into_element(),
+            Self::Identity => Self::Fixed.row(ms).restyle(|s| s),
+            Self::Parent => box_for().into_element().restyle(fade),
+            Self::Descendant => div().child(Self::Parent.row(ms)).into_element(),
+            Self::Layer => div()
+                .child(gui::deferred(Positioning::Fill, Self::Parent.row(ms)))
+                .into_element(),
+            Self::Removed => Self::Fixed.row(ms).restyle(|mut s| {
+                s.motion = None;
+                s
+            }),
+            Self::BoundOnly => box_for().height(|| 12.0).into_element(),
+        }
+    }
+}
+
+fn exercise_exit(style: ExitStyle, duration_ms: u16, revive: bool) -> Result<(), gui::ScenarioError> {
+    use gui::prelude::*;
+    use std::cell::Cell;
+    use std::time::Duration;
+    let shown = Signal::new(true);
+    let ended = Rc::new(Cell::new(0usize));
+    let count = ended.clone();
+    let mut s = Scenario::measuring(
+        move || {
+            let count = count.clone();
+            gui::div()
+                .child(gui::component::show(
+                    move || shown.get(),
+                    move || {
+                        let count = count.clone();
+                        gui::component::on_unmounted(move || count.set(count.get().saturating_add(1)));
+                        style.row(f32::from(duration_ms))
+                    },
+                ))
+                .into_element()
+        },
+        100,
+        100,
+        1.0,
+    )?;
+    s.play_motion();
+    s.settle()?;
+    let row = |s: &Scenario| {
+        s.last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some("fade"))
+            .map(|n| (n.id, n.moving.is_some()))
+    };
+    let id = row(&s).expect("mounted fade").0;
+    s.act("hide", || shown.set(false));
+    s.frame("first exit frame")?;
+    if matches!(style, ExitStyle::Removed | ExitStyle::BoundOnly) {
+        assert_eq!(ended.get(), 1, "{style:?}: no resolved exit");
+        assert!(row(&s).is_none());
+        return Ok(());
+    }
+    assert_eq!(ended.get(), 0, "{style:?}: exit owner");
+    assert_eq!(row(&s), Some((id, true)), "{style:?}: compositor fade");
+    let deadline = Duration::from_secs_f32(f32::from(duration_ms) / 1000.0);
+    s.wait(deadline.saturating_sub(Duration::from_nanos(1)));
+    s.settle()?;
+    assert_eq!(ended.get(), 0, "{style:?}: whole fade");
+    if revive {
+        s.act("revive", || shown.set(true));
+        s.settle()?;
+        assert_eq!(row(&s).map(|r| r.0), Some(id));
+    }
+    s.wait(Duration::from_nanos(1));
+    s.settle()?;
+    assert_eq!(ended.get(), usize::from(!revive), "{style:?}: deadline");
+    Ok(())
+}
+
+#[test]
+fn parent_exit_owns_the_row_until_its_deadline() {
+    exercise_exit(ExitStyle::Parent, 200, false).expect("exit");
+}
+
+#[test]
+fn identity_restyle_preserves_the_fixed_fade() {
+    for style in [ExitStyle::Fixed, ExitStyle::Identity] {
+        exercise_exit(style, 200, false).expect("fade");
+    }
+}
+
+#[test]
+fn descendant_and_layer_exits_keep_the_row() {
+    for style in [ExitStyle::Descendant, ExitStyle::Layer] {
+        exercise_exit(style, 200, false).expect("nested fade");
+    }
+}
+
+#[test]
+fn opaque_rows_without_resolved_exits_end_in_the_removal_frame() {
+    for style in [ExitStyle::Removed, ExitStyle::BoundOnly] {
+        exercise_exit(style, 200, false).expect("removed");
+    }
+}
+
+#[test]
+fn cold_replays_the_pre_layer_style() {
+    // The regular frame oracle checks the first fade and the revived node.
+    exercise_exit(ExitStyle::Identity, 240, true).expect("revival");
+}
+
+#[test]
+fn a_pending_row_can_revive_before_layout_reports() {
+    use gui::prelude::*;
+    let scope = gui::Scope::detached();
+    scope.run(|| {
+        let shown = Signal::new(true);
+        let ended = Rc::new(std::cell::Cell::new(false));
+        let count = ended.clone();
+        let root = gui::component::Root::new(move || {
+            let count = count.clone();
+            gui::div()
+                .child(gui::component::show(
+                    move || shown.get(),
+                    move || {
+                        let count = count.clone();
+                        gui::on_cleanup(move || count.set(true));
+                        ExitStyle::Parent.row(200.0)
+                    },
+                ))
+                .into_element()
+        });
+        root.resolve();
+        shown.set(false);
+        root.resolve();
+        assert!(!ended.get());
+        shown.set(true);
+        root.resolve();
+        assert!(!ended.get());
+    });
+    scope.dispose();
+}
+
+#[test]
+fn queued_panicking_restyle_is_frozen_on_the_leaving_pass() -> Result<(), gui::ScenarioError> {
+    use gui::prelude::*;
+    let bad = Signal::new(false);
+    let shown = Signal::new(true);
+    let mut s = Scenario::measuring(
+        move || {
+            gui::div()
+                .child(gui::component::show(
+                    move || shown.get(),
+                    move || {
+                        ExitStyle::Parent.row(200.0).restyle(move |style| {
+                            assert!(!bad.get(), "queued restyle ran while its owner leaves");
+                            style
+                        })
+                    },
+                ))
+                .into_element()
+        },
+        100,
+        100,
+        1.0,
+    )?;
+    s.play_motion();
+    s.settle()?;
+    s.act("queue and hide", || {
+        bad.set(true);
+        shown.set(false);
+    });
+    assert_eq!(s.frame("exit")?.bindings, 0);
+    assert!(
+        s.last()
+            .nodes
+            .iter()
+            .any(|n| n.name == Some("fade") && n.moving.is_some())
+    );
+    Ok(())
+}
+
+#[test]
+fn a_held_restyle_panic_keeps_its_exit_through_leave_and_revival() -> Result<(), gui::ScenarioError> {
+    use gui::prelude::*;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let bad = Signal::new(false);
+    let shown = Signal::new(true);
+    let mut scene = Scenario::measuring(
+        move || {
+            gui::div()
+                .child(gui::component::show(
+                    move || shown.get(),
+                    move || {
+                        gui::div()
+                            .named("held")
+                            .size(20.0)
+                            .into_element()
+                            .restyle(move |style| {
+                                assert!(!bad.get(), "restyle fault");
+                                style
+                                    .duration_ms(200.0)
+                                    .exit_animation(gui::Animation::exit().fade(0.0))
+                            })
+                    },
+                ))
+                .into_element()
+        },
+        100,
+        100,
+        1.0,
+    )?;
+    scene.play_motion();
+    scene.settle()?;
+    let id = scene
+        .last()
+        .nodes
+        .iter()
+        .find(|n| n.name == Some("held"))
+        .expect("row")
+        .id;
+    scene.act("restyle fault", || bad.set(true));
+    let fault = catch_unwind(AssertUnwindSafe(|| scene.settle())).expect_err("fault reached caller");
+    assert_eq!(fault.downcast_ref::<&str>(), Some(&"restyle fault"));
+    scene.act("leave", || shown.set(false));
+    scene.settle()?;
+    assert!(scene.last().nodes.iter().any(|n| n.id == id && n.moving.is_some()));
+    scene.act("recover and revive", || {
+        bad.set(false);
+        shown.set(true);
+    });
+    scene.settle()?;
+    assert!(scene.last().nodes.iter().any(|n| n.id == id && n.moving.is_none()));
+    Ok(())
+}
+
+#[test]
+fn shared_child_placements_keep_their_own_exit_deadlines() -> Result<(), gui::ScenarioError> {
+    use gui::prelude::*;
+    use std::time::Duration;
+    let duration = Signal::new(100.0_f32);
+    let shared = gui::div().named("shared").size(12.0).into_element().restyle(move |s| {
+        s.duration_ms(duration.get())
+            .exit_animation(gui::Animation::exit().fade(0.0))
+    });
+    let shown = [Signal::new(true), Signal::new(true)];
+    let ended = Rc::new(std::cell::Cell::new([false; 2]));
+    let record = ended.clone();
+    let mut s = Scenario::measuring(
+        move || {
+            gui::div()
+                .children(shown.into_iter().enumerate().map(|(index, visible)| {
+                    let shared = shared.clone();
+                    let record = record.clone();
+                    gui::component::show(
+                        move || visible.get(),
+                        move || {
+                            let record = record.clone();
+                            gui::on_cleanup(move || {
+                                let mut ends = record.get();
+                                if let Some(v) = ends.get_mut(index) {
+                                    *v = true;
+                                }
+                                record.set(ends);
+                            });
+                            gui::div().child(shared.clone())
+                        },
+                    )
+                }))
+                .into_element()
+        },
+        100,
+        100,
+        1.0,
+    )?;
+    s.play_motion();
+    s.settle()?;
+    let [first, second] = shown;
+    s.act("freeze the first placement", || first.set(false));
+    s.settle()?;
+    s.act("extend the active placement", || duration.set(240.0));
+    s.settle()?;
+    s.act("freeze the second placement", || second.set(false));
+    s.settle()?;
+    assert_eq!(ended.get(), [false, false]);
+    s.wait(Duration::from_millis(101));
+    s.settle()?;
+    assert_eq!(ended.get(), [true, false]);
+    s.wait(Duration::from_millis(140));
+    s.settle()?;
+    assert_eq!(ended.get(), [true, true]);
+    Ok(())
+}
+
+#[test]
+fn generated_exit_rows_match_lifetime_and_compositor_referees() {
+    run_seeded(SEEDS, &[], |seed| {
+        let mut rng = Rng::new(seed);
+        let mut styles = [
+            ExitStyle::Fixed,
+            ExitStyle::Identity,
+            ExitStyle::Parent,
+            ExitStyle::Descendant,
+            ExitStyle::Layer,
+            ExitStyle::Removed,
+            ExitStyle::BoundOnly,
+        ];
+        for i in (1..styles.len()).rev() {
+            styles.swap(i, rng.index(i.saturating_add(1)));
+        }
+        for style in styles {
+            exercise_exit(
+                style,
+                100_u16.saturating_add(u16::try_from(rng.below(400)).expect("bounded")),
+                rng.chance(0.5),
+            )
+            .expect("generated exit");
+        }
     });
 }
