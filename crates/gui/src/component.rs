@@ -244,10 +244,12 @@ impl<T: Clone + PartialEq + 'static> Model<T> {
 
     /// The value, tracked.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn get(&self) -> T {
         self.signal.get()
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         self.signal.with(f)
     }
@@ -1665,7 +1667,7 @@ fn mount_child(parent: Id, slot: InstanceKey, body: &dyn Fn() -> Element, name: 
     });
     with_tree(|t| t.current.push(id));
     let guard = PopCurrent;
-    let raw = scope.run(|| crate::reactive::rendering(name, || crate::reactive::untracked(body)));
+    let raw = crate::reactive::body(scope, name, body);
     install(id, raw);
     drop(guard);
     count(|s| s.setups = s.setups.saturating_add(1));

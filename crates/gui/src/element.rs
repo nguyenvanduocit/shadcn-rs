@@ -315,7 +315,9 @@ pub(crate) struct Attrs {
     /// It and its subtree take no input, no focus and no screen reader.
     pub(crate) inert: bool,
     /// It and its subtree are dormant ([`Div::dormant`]).
-    pub(crate) dormant: bool,
+    dormant: bool,
+    /// The component's independent dormancy condition.
+    dormant_when: bool,
     /// Clicks pass through it and its subtree ([`Div::pass_through_all`]).
     pub(crate) pass_through_all: bool,
     /// Tab visits its children last first ([`Div::tab_children_reversed`]).
@@ -328,6 +330,10 @@ pub(crate) struct Attrs {
 }
 
 impl Attrs {
+    pub(crate) fn dormant(&self) -> bool {
+        self.dormant || self.dormant_when
+    }
+
     /// Authored semantics after attribute bindings. Layout projects a virtual
     /// row's slot onto the resolved item-role node.
     pub(crate) fn told(&self) -> Semantics {
@@ -2151,6 +2157,14 @@ impl<K> Node<K> {
     #[must_use]
     pub fn dormant<M>(self, dormant: impl crate::value::IntoValue<bool, M>) -> Self {
         self.attr("dormant", dormant, |a, v| a.dormant = v)
+    }
+
+    /// A component's own dormancy condition. Its subtree sleeps when this
+    /// condition or the caller's [`Self::dormant`] value is true. Each setter
+    /// owns its own value, in either order.
+    #[must_use]
+    pub fn dormant_when<M>(self, dormant: impl crate::value::IntoValue<bool, M>) -> Self {
+        self.attr("dormant_when", dormant, |a, v| a.dormant_when = v)
     }
 
     /// Name this node for other nodes' relations to it. A binding can

@@ -115,7 +115,8 @@ impl<C: FormValue> Unset<C> {
     #[must_use]
     #[track_caller]
     pub fn new(control: C) -> Self {
-        let blank = control.value();
+        // The initial blank stays the reference point for the lifetime of this unset control.
+        let blank = gui::untracked(|| control.value());
         let entered = Signal::new(false);
         let left = blank.clone();
         watch(
@@ -270,7 +271,8 @@ impl<C: FormValue> FormField<C> {
     #[must_use]
     #[track_caller]
     pub fn new(control: C, checks: Checks, rule: impl Fn(&C::Value) -> Vec<String> + 'static) -> Self {
-        let initial = control.value();
+        // Reset restores the value the field had at registration even after later edits.
+        let initial = gui::untracked(|| control.value());
         let rule: Rule<C::Value> = Rc::new(rule);
         let field = Self {
             control,

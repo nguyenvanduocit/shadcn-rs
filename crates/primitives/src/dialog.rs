@@ -328,7 +328,8 @@ impl Dialog {
         };
         // What holds focus as it opens, read before its content takes focus
         // (reka's `recordFocusBeforeOpen`): a toggle that opened it by code.
-        let record = move || d.opener.set(gui::focus::focused());
+        // Each opening keeps the focus it will restore even after focus moves inside the dialog.
+        let record = move || d.opener.set(gui::untracked(gui::focus::focused));
         if gui::untracked(|| d.is_open()) {
             record();
         }

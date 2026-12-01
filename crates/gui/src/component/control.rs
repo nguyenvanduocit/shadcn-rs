@@ -81,11 +81,13 @@ impl<T: Clone + 'static, K: Clone + 'static> Row<T, K> {
     /// The row's item, tracked: a binding that reads it runs again when a
     /// commit gives this key new data.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn item(&self) -> T {
         self.item.get()
     }
 
     /// The row's item, tracked, by reference.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with_item<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         self.item.with(f)
     }
@@ -99,6 +101,7 @@ impl<T: Clone + 'static, K: Clone + 'static> Row<T, K> {
     /// Its index among the rows present now, tracked: written by a commit
     /// that moved it, never by one that did not.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn index(&self) -> usize {
         self.place.with(|p| p.index)
     }
@@ -358,7 +361,7 @@ where
     fn fresh(&self) -> Box<dyn State> {
         Box::new(Rows {
             desc: self.clone(),
-            next_row: Cell::new(0),
+            next_row: 0,
             rows: Vec::new(),
             read: None,
             held: Vec::new(),
@@ -406,7 +409,7 @@ struct Read<T, K> {
 
 struct Rows<T: 'static, K: 'static> {
     /// Mount order within this control. The keyed diff keeps each placement through moves and revival.
-    next_row: Cell<u64>,
+    next_row: u64,
     desc: Desc<T, K>,
     /// The rows, in the order the parent is given them.
     rows: Vec<Kept<T, K>>,
@@ -453,7 +456,7 @@ impl<T: Clone + 'static, K: Clone + 'static> Clone for Rows<T, K> {
     fn clone(&self) -> Self {
         Self {
             desc: self.desc.clone(),
-            next_row: self.next_row.clone(),
+            next_row: self.next_row,
             rows: self.rows.clone(),
             read: self.read.clone(),
             held: self.held.clone(),
@@ -478,21 +481,28 @@ where
     /// Mount the row of (`key`, `occ`) at `index`: its view runs once, in
     /// a scope of its own under the node's. `None` when the view panicked
     /// in a turn (held, [`Self::held`]).
-    fn mount(&self, me: Id, scope: Scope, key: K, occ: u32, item: T, index: usize) -> Option<Kept<T, K>> {
+    fn mount(
+        desc: &Desc<T, K>,
+        next_row: &mut u64,
+        me: Id,
+        scope: Scope,
+        (key, occ): (K, u32),
+        item: T,
+        index: usize,
+    ) -> Option<Kept<T, K>> {
         let namespace = with_tree(|tree| tree.get(me).map(|node| node.namespace))?;
         // A structural placement can be reproduced in another window or thread.
         // The generational instance and scope remain the identities for callbacks.
-        let serial = self.next_row.get();
+        let serial = *next_row;
         let ident = path_step(namespace, serial);
-        self.next_row
-            .set(serial.checked_add(1).unwrap_or_else(|| crate::engine::exhausted_ids()));
-        let view = Rc::clone(&self.desc.view);
+        *next_row = serial.checked_add(1).unwrap_or_else(|| crate::engine::exhausted_ids());
+        let view = Rc::clone(&desc.view);
         let place = Place {
             key: key.clone(),
             index,
         };
         let mut made = None;
-        let inst = mount_row(me, scope, ident, self.desc.name, || {
+        let inst = mount_row(me, scope, ident, desc.name, || {
             let item = Signal::new(item);
             let place = Signal::new(place);
             made = Some((item, place));
@@ -945,7 +955,7 @@ where
             if suppressed(Suppress::Insert) {
                 continue;
             }
-            match self.mount(me, scope, key.clone(), o, item, index) {
+            match Self::mount(&self.desc, &mut self.next_row, me, scope, (key.clone(), o), item, index) {
                 Some(row) => rows.push(row),
                 None => self.held.push((key.clone(), o)),
             }
@@ -979,7 +989,15 @@ where
             if let Some(&id) = live.get(&(key, o)) {
                 order.push(id);
             } else if !self.held.iter().any(|(k, h)| k == key && *h == o)
-                && let Some(row) = self.mount(me, scope, key.clone(), o, item, order.len())
+                && let Some(row) = Self::mount(
+                    &self.desc,
+                    &mut self.next_row,
+                    me,
+                    scope,
+                    (key.clone(), o),
+                    item,
+                    order.len(),
+                )
             {
                 order.push(row.inst);
             }
@@ -1319,8 +1337,7 @@ fn mount_row(
     });
     with_tree(|t| t.current.push(id));
     let pop = PopCurrent;
-    let made =
-        crate::engine::attempt(|| own.run(|| crate::reactive::rendering(name, || crate::reactive::untracked(setup))));
+    let made = crate::engine::attempt(|| crate::reactive::body(own, name, setup));
     drop(pop);
     match made {
         Ok(element) => {
@@ -1776,7 +1793,7 @@ pub(crate) fn merge_allocations(n: usize) -> u64 {
         .collect();
     let mut state = Rows {
         desc,
-        next_row: Cell::new(u64::try_from(n).unwrap_or_default()),
+        next_row: u64::try_from(n).unwrap_or_default(),
         rows,
         read: None,
         held: Vec::new(),

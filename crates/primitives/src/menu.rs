@@ -131,6 +131,7 @@ pub const GRACE_BLEED: f32 = 5.0;
 /// `v-model:open`, a menubar's value.
 pub trait OpenModel {
     /// Tracked.
+    #[cfg_attr(debug_assertions, track_caller)]
     fn get(&self) -> bool;
     /// Untracked.
     fn get_untracked(&self) -> bool {
@@ -504,6 +505,7 @@ impl Menu {
 
     /// Whether this level is open (tracked).
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn is_open(self) -> bool {
         // A binding of a node on its way out may read a level whose scope
         // has ended: it is closed.
@@ -1175,13 +1177,19 @@ impl Menu {
     /// stop), this level's keys and the pointer's highlight; the root's is
     /// the menu's [`Layer`] (ADR-0024), modal as its options say, giving
     /// focus to itself as it opens. Place it in a `gui::deferred` whose
-    /// placement is [`Menu::placed`]. Build it in the open branch of a
-    /// structural view. It reads whether the
-    /// level is open (tracked): a content kept mounted while closed
-    /// ([`MenuOptions::keep_mounted`]) is hidden from assistive technology
-    /// and is no layer, takes no keys and traps nothing, so it opens afresh.
+    /// placement is [`Menu::placed`]. This entry point owns visibility for
+    /// a continuously mounted panel. Its layer sleeps while the menu is closed
+    /// or the caller's panel is dormant.
     #[must_use]
     pub fn content(self, d: Div) -> Div {
+        self.open_content(d.dormant_when(move || !self.is_open()))
+    }
+
+    /// Build the active panel inside a structural control that owns its
+    /// visibility, including exit and revival. The control decides when
+    /// this layer and its focus scope participate.
+    #[must_use]
+    pub fn open_content(self, d: Div) -> Div {
         let (focus, link, labelled, parent, modal, trigger) = self.with(|l| {
             (
                 l.content,
@@ -1192,10 +1200,6 @@ impl Menu {
                 l.trigger,
             )
         });
-        if !self.is_open() {
-            // Kept mounted while closed: hidden, no layer, no keys, no trap.
-            return d.role(Role::Menu).aria_hidden(true);
-        }
         let d = link
             .content(d, labelled || parent.is_some())
             .role(Role::Menu)
@@ -1401,6 +1405,89 @@ pub fn indicator_shown(checked: Toggled, force_mount: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::in_polygon;
+
+    fn caller_and_menu_dormancy(before: bool) -> Result<(), gui::ScenarioError> {
+        use gui::prelude::*;
+        let open = gui::Signal::new(before);
+        let sleeping = gui::Signal::new(before);
+        let mut scene = gui::Scenario::measuring(
+            move || {
+                let menu = super::Menu::new(open, super::MenuOptions::DEFAULT.keep_mounted(true));
+                let panel = gui::div().size(40.0).dormant(true);
+                if before {
+                    menu.content(panel.dormant(sleeping))
+                } else {
+                    menu.content(panel).dormant(sleeping)
+                }
+            },
+            160,
+            100,
+            1.0,
+        )?;
+        scene.settle()?;
+        assert!(scene.open_layers().is_empty());
+        for (visible, dormant) in [(true, false), (false, true), (true, true), (false, false)] {
+            scene.act("set visibility", || {
+                open.set(visible);
+                sleeping.set(dormant);
+            });
+            scene.settle()?;
+            assert_eq!(scene.open_layers().len(), usize::from(visible && !dormant));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn snapshot_menu_preserves_caller_dormancy_before_content() -> Result<(), gui::ScenarioError> {
+        caller_and_menu_dormancy(true)
+    }
+
+    #[test]
+    fn snapshot_menu_preserves_caller_dormancy_after_content() -> Result<(), gui::ScenarioError> {
+        caller_and_menu_dormancy(false)
+    }
+
+    #[test]
+    fn a_kept_menu_content_activates_its_layer_on_each_open() -> Result<(), gui::app::ScenarioError> {
+        use gui::prelude::*;
+        let open = gui::Signal::new(false);
+        let mut scenario = gui::app::Scenario::measuring(
+            move || {
+                let menu = super::Menu::new(open, super::MenuOptions::DEFAULT.keep_mounted(true));
+                menu.content(gui::div().size(60.0))
+            },
+            180,
+            120,
+            1.0,
+        )?;
+        for visible in [false, true, false, true] {
+            scenario.act("set menu visibility", || open.set(visible));
+            scenario.settle()?;
+            assert_eq!(scenario.open_layers().len(), usize::from(visible));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_show_owned_menu_panel_follows_its_visibility_control() -> Result<(), gui::ScenarioError> {
+        use gui::prelude::*;
+        let visible = gui::Signal::new(false);
+        let mut scene = gui::Scenario::measuring(
+            move || {
+                let menu = super::Menu::new(gui::Signal::new(false), super::MenuOptions::DEFAULT);
+                gui::component::show(move || visible.get(), move || menu.open_content(gui::div().size(40.0)))
+            },
+            160,
+            100,
+            1.0,
+        )?;
+        for shown in [true, false, true] {
+            scene.act("set structural visibility", || visible.set(shown));
+            scene.settle()?;
+            assert_eq!(scene.open_layers().len(), usize::from(shown));
+        }
+        Ok(())
+    }
 
     #[test]
     fn the_grace_pentagon_holds_its_exit_point() {

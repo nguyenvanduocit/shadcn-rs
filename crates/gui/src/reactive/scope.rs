@@ -39,7 +39,8 @@ impl Scope {
     }
 
     /// Run `f` with this scope as the owner of what it makes. Reads in `f`
-    /// subscribe nothing.
+    /// subscribe nothing. A synchronous read while constructing a run-once
+    /// body still belongs to that body for the debug stale-snapshot check.
     pub fn run<R>(&self, f: impl FnOnce() -> R) -> R {
         let alive = runtime::with(|rt| rt.live(self.id).is_some());
         if !alive {

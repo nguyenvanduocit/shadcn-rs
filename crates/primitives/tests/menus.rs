@@ -2544,6 +2544,17 @@ fn navigation_with_viewport() -> (
     [FocusHandle; 4],
     NavigationMenu,
 ) {
+    #[derive(Clone, Copy, Debug)]
+    struct PanelItem(NavigationMenuItem);
+
+    impl PartialEq for PanelItem {
+        fn eq(&self, other: &Self) -> bool {
+            self.0.trigger_ref() == other.0.trigger_ref()
+        }
+    }
+
+    impl Eq for PanelItem {}
+
     let value = Signal::new(None);
     let triggers = Signal::new(Vec::new());
     let links = [(); 4].map(|()| FocusHandle::new());
@@ -2567,9 +2578,9 @@ fn navigation_with_viewport() -> (
             let viewport = gui::component::once::component(move || {
                 nav.use_viewport();
                 let panel = gui::component::dynamic_view(
-                    move || nav.open_item().map(NavigationMenuItem::trigger_ref),
-                    move |_| {
-                        let Some(item) = nav.open_item() else {
+                    move || nav.open_item().map(PanelItem),
+                    move |selected| {
+                        let Some(PanelItem(item)) = *selected else {
                             return Element::Empty;
                         };
                         let at = if nav.item("two") == Some(item) { 2 } else { 0 };

@@ -15,8 +15,8 @@ use gui::component::{dynamic_view, each, once};
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
 use gui::{
-    Color, Div, Element, Figure, Path, PathBuilder, Positioning, Side, SideAlign, Signal, deferred, div, figures, px,
-    text, watch,
+    Color, Div, Figure, Path, PathBuilder, Positioning, Side, SideAlign, Signal, deferred, div, figures, px, text,
+    watch,
 };
 use std::rc::Rc;
 
@@ -53,6 +53,34 @@ pub enum ChartMark {
     Bar { group_padding: f32, bar_padding: f32 },
     /// One line per series.
     Line,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MarkKind {
+    Area,
+    Bar,
+    Line,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PlotShape {
+    kind: MarkKind,
+    series: usize,
+    crosshair: bool,
+}
+
+impl ChartXy {
+    fn shape(&self) -> PlotShape {
+        PlotShape {
+            kind: match self.mark {
+                ChartMark::Area => MarkKind::Area,
+                ChartMark::Bar { .. } => MarkKind::Bar,
+                ChartMark::Line => MarkKind::Line,
+            },
+            series: self.config.len(),
+            crosshair: self.crosshair.is_some(),
+        }
+    }
 }
 
 /// The swatch beside each tooltip row (`indicator`, or `hideIndicator`).
@@ -158,26 +186,28 @@ pub fn chart_xy<M>(chart: impl IntoValue<ChartXy, M>) -> Div {
                 })
             });
             let geometry = Computed::new(move || Geometry::new(props.get(), slot.get()));
-            let shape =
-                move || props.with(|c| (std::mem::discriminant(&c.mark), c.config.len(), c.crosshair.is_some()));
-            let layers = dynamic_view(shape, move |&(_, n, _)| {
-                once::component(move || {
-                    let active: Signal<Option<usize>> = Signal::labeled("chart active", None);
-                    let data: Vec<Series> = (0..n).map(|_| series()).collect();
-                    let fill = data.clone();
-                    // The rows into the series, now and whenever they change.
-                    let rows = move || props.with(|c| (c.mark, c.rows.clone()));
-                    let load = move |(mark, rows): &(ChartMark, Vec<ChartRow>)| {
-                        let xs: Vec<i64> = rows.iter().map(|r| data_x(r.x)).collect();
-                        for (s, values) in fill.iter().zip(stacked(*mark, rows, fill.len())) {
-                            s.set(&xs, &values);
-                        }
-                    };
-                    load(&rows());
-                    let _rows = watch(rows, move |new, _| load(new));
-                    xy(geometry, props, &data, active)
-                })
-            });
+            let layers = dynamic_view(
+                move || props.with(|c| c.shape()),
+                move |&shape| {
+                    once::component(move || {
+                        let active: Signal<Option<usize>> = Signal::labeled("chart active", None);
+                        let data: Vec<Series> = (0..shape.series).map(|_| series()).collect();
+                        let fill = data.clone();
+                        // The rows into the series, now and whenever they change.
+                        let rows = move || props.with(|c| (c.mark, c.rows.clone()));
+                        let load = move |(mark, rows): &(ChartMark, Vec<ChartRow>)| {
+                            let xs: Vec<i64> = rows.iter().map(|r| data_x(r.x)).collect();
+                            for (s, values) in fill.iter().zip(stacked(*mark, rows, fill.len())) {
+                                s.set(&xs, &values);
+                            }
+                        };
+                        // Seed the mounted series once; the watch delivers every subsequent change of mark or rows.
+                        load(&gui::untracked(rows));
+                        let _rows = watch(rows, move |new, _| load(new));
+                        xy(shape, geometry, props, &data, active)
+                    })
+                },
+            );
             div()
                 .position(Position::Absolute)
                 .left(0.0)
@@ -231,9 +261,15 @@ fn units(px: f32, per: f64) -> i64 {
 /// The chart's frame, grid, plot and ticks. What hovering shows (the dots
 /// and the tooltip) are instances of their own that read `active`, so
 /// hovering renders them, not the plot.
-fn xy(g: Computed<Geometry>, chart: Computed<Rc<ChartXy>>, data: &[Series], active: Signal<Option<usize>>) -> Div {
+fn xy(
+    shape: PlotShape,
+    g: Computed<Geometry>,
+    chart: Computed<Rc<ChartXy>>,
+    data: &[Series],
+    active: Signal<Option<usize>>,
+) -> Div {
     let t = crate::theme::use_theme();
-    let marks = g.with(|geometry| geometry.marks(data, active, g));
+    let marks = shape.marks(data, active, g);
     let left = Computed::new(move || g.with(|g| g.left));
     let base = Computed::new(move || g.with(|g| g.base));
     let width = Computed::new(move || g.with(|g| g.slot.0));
@@ -242,51 +278,32 @@ fn xy(g: Computed<Geometry>, chart: Computed<Rc<ChartXy>>, data: &[Series], acti
     let grid = grid_lines(g, t);
     let ticks = tick_labels(g, chart, t);
     let hovered = move || {
-        active.get().and_then(|i| {
-            g.with(|g| {
-                let row = g.chart.rows.get(i)?;
-                let crosshair = g.chart.crosshair?;
-                let colors: Vec<_> = g
-                    .chart
-                    .config
-                    .iter()
-                    .map(|s| {
-                        (
-                            s.label.clone(),
-                            [s.color.r, s.color.g, s.color.b, s.color.a].map(f32::to_bits),
-                        )
-                    })
-                    .collect();
-                Some((
-                    i,
-                    row.label.clone(),
-                    row.values.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-                    colors,
-                    g.xs.get(i)?.to_bits(),
-                    g.column(i)?.0.to_bits(),
-                    g.column(i)?.1.to_bits(),
-                    g.slot.1.to_bits(),
-                    g.base.to_bits(),
-                    g.unit.to_bits(),
-                    crosshair,
-                ))
-            })
-        })
+        let i = active.get()?;
+        chart.with(|c| Some((i, c.config.len().min(c.rows.get(i)?.values.len()), c.crosshair?)))
     };
     let dots = dynamic_view(hovered, move |hit| {
-        hit.as_ref().map(|(i, ..)| {
-            g.with(|g| {
-                figures(g.dots(*i))
-                    .position(Position::Absolute)
-                    .top(0.0)
-                    .left(0.0)
-                    .width(g.slot.0)
-                    .height(g.slot.1)
-            })
+        hit.map(|(i, _, _)| {
+            let ys = Computed::new(move || g.with(|g| g.dot_positions(i)));
+            div()
+                .position(Position::Absolute)
+                .left(move || g.with(|g| g.xs.get(i).copied().unwrap_or(0.0) - DOT))
+                .top(0.0)
+                .pass_through_all(true)
+                .children((0..shape.series).map(|series| {
+                    div()
+                        .position(Position::Absolute)
+                        .left(0.0)
+                        .top(move || ys.with(|ys| ys.get(series).copied().unwrap_or(0.0) - DOT))
+                        .size(2.0 * DOT)
+                        .radius(DOT)
+                        .background(move || {
+                            chart.with(|c| c.config.get(series).map_or(Color::TRANSPARENT, |s| s.color))
+                        })
+                }))
         })
     });
     let tooltip = dynamic_view(hovered, move |hit| {
-        hit.as_ref().and_then(|(i, ..)| g.with(|g| category(g, *i)))
+        hit.map(|(i, series, crosshair)| category(g, chart, i, series, crosshair))
     });
     div()
         .position(Position::Absolute)
@@ -295,9 +312,7 @@ fn xy(g: Computed<Geometry>, chart: Computed<Rc<ChartXy>>, data: &[Series], acti
         .width(move || width.get())
         .height(move || height.get())
         .child(grid)
-        .when(g.with(|g| !matches!(g.chart.mark, ChartMark::Bar { .. })), |d| {
-            d.child(dots)
-        })
+        .when(shape.kind != MarkKind::Bar, |d| d.child(dots))
         .child(
             marks
                 .build()
@@ -433,43 +448,49 @@ fn tick_labels(g: Computed<Geometry>, chart: Computed<Rc<ChartXy>>, theme: crate
     .text_color(move || theme.color(crate::theme::ColorRole::MutedForeground))
 }
 
-fn category(g: &Geometry, i: usize) -> Option<Element> {
-    let chart = &g.chart;
-    let crosshair = chart.crosshair?;
-    let row = chart.rows.get(i)?;
-    let (left, right) = g.column(i)?;
-    let items: Vec<ChartTooltipItem> = chart
-        .config
-        .iter()
-        .zip(&row.values)
-        .map(|(s, v)| ChartTooltipItem {
-            label: s.label.clone(),
-            value: chart_value(*v),
-            color: s.color,
-        })
-        .collect();
-    let label = (!crosshair.hide_label).then_some(row.label.as_str());
-    Some(
-        div()
-            .named("chart-category")
-            .pass_through()
-            .position(Position::Absolute)
-            .left(px(left))
-            .top(0.0)
-            .width((right - left).max(0.0))
-            .height(g.base)
-            .child(deferred(
-                Positioning::Anchored {
-                    side: Side::Right,
-                    align: SideAlign::Center,
-                    offset: 8.0,
-                    match_width: false,
-                    fit_height: false,
-                },
-                chart_tooltip_content(label, &items, crosshair.indicator),
-            ))
-            .into_element(),
-    )
+fn category(
+    g: Computed<Geometry>,
+    chart: Computed<Rc<ChartXy>>,
+    i: usize,
+    series: usize,
+    crosshair: ChartCrosshair,
+) -> Div {
+    let bounds = Computed::new(move || g.with(|g| g.column(i).unwrap_or_default()));
+    let title = (!crosshair.hide_label).then(|| {
+        gui::text_bound(move || chart.with(|c| c.rows.get(i).map_or_else(String::new, |row| row.label.clone())))
+    });
+    let items = (0..series).map(|j| {
+        let label =
+            gui::text_bound(move || chart.with(|c| c.config.get(j).map_or_else(String::new, |s| s.label.clone())));
+        let value = gui::text_bound(move || {
+            chart.with(|c| {
+                c.rows
+                    .get(i)
+                    .and_then(|row| row.values.get(j))
+                    .map_or_else(String::new, |v| chart_value(*v))
+            })
+        });
+        let color = move || chart.with(|c| c.config.get(j).map(|s| s.color));
+        (label, value, color)
+    });
+    div()
+        .named("chart-category")
+        .pass_through()
+        .position(Position::Absolute)
+        .left(move || bounds.with(|b| px(b.0)))
+        .top(0.0)
+        .width(move || bounds.with(|b| (b.1 - b.0).max(0.0)))
+        .height(move || g.with(|g| g.base))
+        .child(deferred(
+            Positioning::Anchored {
+                side: Side::Right,
+                align: SideAlign::Center,
+                offset: 8.0,
+                match_width: false,
+                fit_height: false,
+            },
+            tooltip_card(title, items, crosshair.indicator),
+        ))
 }
 
 /// A pie or donut, slices clockwise from twelve o'clock in config order.
@@ -519,8 +540,26 @@ pub fn chart_pie(pie: &ChartPie<'_>) -> Div {
 /// row per series with its swatch, name and value.
 #[must_use]
 pub fn chart_tooltip_content(label: Option<&str>, items: &[ChartTooltipItem], indicator: ChartIndicator) -> Div {
+    tooltip_card(
+        label.map(text),
+        items
+            .iter()
+            .map(|item| (text(item.label.clone()), text(item.value.clone()), item.color)),
+        indicator,
+    )
+}
+
+fn tooltip_card<C, M>(
+    mut label: Option<gui::Text>,
+    items: impl ExactSizeIterator<Item = (gui::Text, gui::Text, C)>,
+    indicator: ChartIndicator,
+) -> Div
+where
+    C: IntoValue<Option<Color>, M>,
+{
     let t = crate::use_theme();
     let nest_label = items.len() == 1 && indicator != ChartIndicator::Dot;
+    let mut nested = if nest_label { label.take() } else { None };
     div()
         .named("chart-tooltip")
         .display(Display::Grid)
@@ -552,46 +591,49 @@ pub fn chart_tooltip_content(label: Option<&str>, items: &[ChartTooltipItem], in
                 color: Color::BLACK.opacity(0.1),
             },
         ])
-        .when_some(label.filter(|_| !nest_label), |d, l| d.child(text(l).font_weight(500)))
-        .child(div().display(Display::Grid).gap(6.0).children(items.iter().map(|item| {
-            let swatch = match indicator {
-                ChartIndicator::Dot => Some(div().size(10.0)),
-                ChartIndicator::Line => Some(div().width(4.0)),
-                ChartIndicator::Hidden => None,
-            };
+        .when_some(label, |d, l| d.child(l.font_weight(500)))
+        .child(
             div()
-                .display(Display::Flex)
-                .width(pct(100.0))
-                .flex_wrap(true)
-                .gap(8.0)
-                .align_items(Align::Stretch)
-                .when(indicator == ChartIndicator::Dot, |d| d.align_items(Align::Center))
-                .when_some(swatch, |d, s| {
-                    d.child(s.flex_shrink(0.0).radius(2.0).background(item.color))
-                })
-                .child(
+                .display(Display::Grid)
+                .gap(6.0)
+                .children(items.map(|(name, value, color)| {
+                    let swatch = match indicator {
+                        ChartIndicator::Dot => Some(div().size(10.0)),
+                        ChartIndicator::Line => Some(div().width(4.0)),
+                        ChartIndicator::Hidden => None,
+                    };
                     div()
                         .display(Display::Flex)
-                        .flex(Flex::grow(1.0))
-                        .justify_content(Justify::Between)
-                        .line_height(LineHeight::Relative(1.0))
-                        .when(nest_label, |d| d.align_items(Align::End))
-                        .when(!nest_label, |d| d.align_items(Align::Center))
+                        .width(pct(100.0))
+                        .flex_wrap(true)
+                        .gap(8.0)
+                        .align_items(Align::Stretch)
+                        .when(indicator == ChartIndicator::Dot, |d| d.align_items(Align::Center))
+                        .when_some(swatch, |d, s| d.child(s.flex_shrink(0.0).radius(2.0).background(color)))
                         .child(
                             div()
-                                .display(Display::Grid)
-                                .gap(6.0)
-                                .when_some(label.filter(|_| nest_label), |d, l| d.child(text(l).font_weight(500)))
-                                .child(text(item.label.clone()).text_color(move || t.colors().muted_foreground)),
+                                .display(Display::Flex)
+                                .flex(Flex::grow(1.0))
+                                .justify_content(Justify::Between)
+                                .line_height(LineHeight::Relative(1.0))
+                                .when(nest_label, |d| d.align_items(Align::End))
+                                .when(!nest_label, |d| d.align_items(Align::Center))
+                                .child(
+                                    div()
+                                        .display(Display::Grid)
+                                        .gap(6.0)
+                                        .when_some(nested.take(), |d, l| d.child(l.font_weight(500)))
+                                        .child(name.text_color(move || t.colors().muted_foreground)),
+                                )
+                                .child(
+                                    value
+                                        .font_family(FontFamily::GEIST_MONO)
+                                        .font_weight(500)
+                                        .text_color(move || t.colors().foreground),
+                                ),
                         )
-                        .child(
-                            text(item.value.clone())
-                                .font_family(FontFamily::GEIST_MONO)
-                                .font_weight(500)
-                                .text_color(move || t.colors().foreground),
-                        ),
-                )
-        })))
+                })),
+        )
 }
 
 /// The legend (`ChartLegendContent`): each series' swatch and name, centred under the chart.
@@ -796,45 +838,6 @@ impl Geometry {
         let x1 = x0.saturating_add(units(width, per).max(1));
         (x0, x1)
     }
-    fn marks(
-        &self,
-        data: &[Series],
-        active: Signal<Option<usize>>,
-        geometry: Computed<Self>,
-    ) -> gui::chunk::plot::Plot {
-        let chart = &self.chart;
-        let mut p = plot()
-            .x_with(move || geometry.with(Self::x_range))
-            .y_with(move || geometry.with(|g| (0.0, f64::from(g.max))))
-            .base(0.0);
-        for (j, s) in data.iter().enumerate() {
-            let ink =
-                Computed::new(move || geometry.with(|g| g.chart.config.get(j).map_or(Color::TRANSPARENT, |s| s.color)));
-            let color = move || ink.get();
-            p = p.mark(match chart.mark {
-                ChartMark::Area => {
-                    let a = area(*s)
-                        .natural()
-                        .color(move || color().opacity(0.4))
-                        .stroke(color, 1.0);
-                    match j.checked_sub(1).and_then(|b| data.get(b)) {
-                        Some(below) => a.on(*below),
-                        None => a,
-                    }
-                }
-                ChartMark::Line => line(*s).natural().color(color).width(2.0),
-                ChartMark::Bar { .. } => bars(*s)
-                    .width(move || geometry.with(|g| g.bar(j).1))
-                    .offset(move || geometry.with(|g| g.bar(j).0))
-                    .radius(BAR_RADIUS)
-                    .color(color),
-            });
-        }
-        if chart.crosshair.is_some() {
-            p = p.on_hover(move |h| active.set(h.and_then(|h| usize::try_from(h.index).ok())));
-        }
-        p
-    }
 
     /// Bar `j` of a group: its left edge from the group's x and its width,
     /// on a d3 band scale whose inner and outer padding are both `padding`.
@@ -852,9 +855,9 @@ impl Geometry {
         (start + count(j) * step, width)
     }
 
-    /// The crosshair's dots at row `i`.
-    fn dots(&self, i: usize) -> Vec<Figure> {
-        let (Some(&x), Some(row)) = (self.xs.get(i), self.chart.rows.get(i)) else {
+    /// Heights of the crosshair dots at row `i`, stacked in series order for an area chart.
+    fn dot_positions(&self, i: usize) -> Vec<f32> {
+        let Some(row) = self.chart.rows.get(i) else {
             return Vec::new();
         };
         let mut below = 0.0;
@@ -862,7 +865,7 @@ impl Geometry {
             .config
             .iter()
             .enumerate()
-            .map(|(j, series)| {
+            .map(|(j, _)| {
                 let value = row.values.get(j).copied().unwrap_or(0.0).max(0.0);
                 let y = if self.chart.mark == ChartMark::Area {
                     below += value;
@@ -870,9 +873,50 @@ impl Geometry {
                 } else {
                     value
                 };
-                Path::circle(x, self.y(y), DOT).fill(series.color)
+                self.y(y)
             })
             .collect()
+    }
+}
+
+impl PlotShape {
+    fn marks(
+        self,
+        data: &[Series],
+        active: Signal<Option<usize>>,
+        geometry: Computed<Geometry>,
+    ) -> gui::chunk::plot::Plot {
+        let mut p = plot()
+            .x_with(move || geometry.with(Geometry::x_range))
+            .y_with(move || geometry.with(|g| (0.0, f64::from(g.max))))
+            .base(0.0);
+        for (j, s) in data.iter().enumerate() {
+            let ink =
+                Computed::new(move || geometry.with(|g| g.chart.config.get(j).map_or(Color::TRANSPARENT, |s| s.color)));
+            let color = move || ink.get();
+            p = p.mark(match self.kind {
+                MarkKind::Area => {
+                    let a = area(*s)
+                        .natural()
+                        .color(move || color().opacity(0.4))
+                        .stroke(color, 1.0);
+                    match j.checked_sub(1).and_then(|b| data.get(b)) {
+                        Some(below) => a.on(*below),
+                        None => a,
+                    }
+                }
+                MarkKind::Line => line(*s).natural().color(color).width(2.0),
+                MarkKind::Bar => bars(*s)
+                    .width(move || geometry.with(|g| g.bar(j).1))
+                    .offset(move || geometry.with(|g| g.bar(j).0))
+                    .radius(BAR_RADIUS)
+                    .color(color),
+            });
+        }
+        if self.crosshair {
+            p = p.on_hover(move |h| active.set(h.and_then(|h| usize::try_from(h.index).ok())));
+        }
+        p
     }
 }
 
@@ -906,4 +950,111 @@ fn arc(mut shape: PathBuilder, c: f32, r: f32, from: f32, to: f32) -> PathBuilde
         at += step;
     }
     shape
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hovered_row_keeps_its_tooltip_through_resize_and_value_changes() -> Result<(), gui::ScenarioError> {
+        let width = Signal::new(180_u16);
+        let value = Signal::new(10_u8);
+        let mut scene = gui::Scenario::measuring(
+            move || {
+                div()
+                    .width(move || f32::from(width.get()))
+                    .child(chart_xy(move || ChartXy {
+                        mark: ChartMark::Line,
+                        config: vec![ChartSeries {
+                            label: "Series".into(),
+                            color: Color::BLACK,
+                        }],
+                        rows: [(0.0, value.get()), (1.0, 40)]
+                            .map(|(x, v)| ChartRow {
+                                x,
+                                tick: String::new(),
+                                label: "Row".into(),
+                                values: vec![f32::from(v)],
+                            })
+                            .to_vec(),
+                        axes: false,
+                        y_ticks: None,
+                        crosshair: Some(ChartCrosshair::default()),
+                    }))
+            },
+            360,
+            200,
+            1.0,
+        )?;
+        scene.settle()?;
+        scene.hover(25.0, 45.0);
+        scene.settle()?;
+        let tooltip = |s: &gui::Scenario| {
+            s.last()
+                .nodes
+                .iter()
+                .find(|n| n.name == Some("chart-tooltip"))
+                .map(|n| n.id)
+        };
+        let original = tooltip(&scene).expect("hovered tooltip");
+        let before = gui::component::stats();
+        scene.act("resize and grow the hovered value", || {
+            width.set(280);
+            value.set(32);
+        });
+        scene.settle()?;
+        assert_eq!(tooltip(&scene), Some(original));
+        assert!(scene.last().nodes.iter().any(|n| matches!(&n.content,
+            gui::layout::Content::Text { content, .. } if content.as_ref() == "32")));
+        let after = gui::component::stats();
+        assert_eq!((after.setups, after.unmounts), (before.setups, before.unmounts));
+        Ok(())
+    }
+
+    #[test]
+    fn a_mounted_chart_repaints_a_changed_series_value() -> Result<(), gui::ScenarioError> {
+        let first = Signal::new(0_u8);
+        let mut scene = gui::Scenario::measuring(
+            move || {
+                chart_xy(move || ChartXy {
+                    mark: ChartMark::Bar {
+                        group_padding: 0.0,
+                        bar_padding: 0.0,
+                    },
+                    config: vec![ChartSeries {
+                        label: "Series".into(),
+                        color: Color::hex(0xff0000),
+                    }],
+                    rows: [first.get(), 1]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, v)| ChartRow {
+                            x: if i == 0 { 0.0 } else { 1.0 },
+                            tick: String::new(),
+                            label: String::new(),
+                            values: vec![f32::from(v)],
+                        })
+                        .collect(),
+                    axes: false,
+                    y_ticks: None,
+                    crosshair: None,
+                })
+                .width(180.0)
+                .height(100.0)
+            },
+            180,
+            100,
+            1.0,
+        )?;
+        scene.settle()?;
+        let ink = Some([255, 0, 0, 255]);
+        let before = scene.shot(false)?;
+        assert_ne!(before.pixel(30, 50), ink);
+        assert_eq!(before.pixel(150, 50), ink);
+        scene.act("grow first bar", || first.set(1));
+        scene.settle()?;
+        assert_eq!(scene.shot(false)?.pixel(30, 50), ink);
+        Ok(())
+    }
 }

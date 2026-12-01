@@ -140,3 +140,8 @@ Each class names the question to ask and where it bit us.
     (occlusion, clip, modal, coordinate frame) and its state.
     *PLOT-HOVER r1: a re-hit by id ignored an overlay, an ancestor clip and the compositor scroll,
     and told a leave twice.*
+27. **Stale snapshot in a run-once body.** A mounted body embeds a signal value in its description.
+    Can a later write leave that value on screen? The cold traversal reuses the description. The write must
+    identify the live body, signal and read site, including reads through a computed, collection or nested
+    construction scope. A trigger that collects several inputs must check them all before notifying anyone.
+    Exercise explicit snapshots, nested callbacks, failed setup, disposal and reuse of the same arena slot.

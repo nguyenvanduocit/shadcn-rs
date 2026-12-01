@@ -100,8 +100,7 @@ impl<T: PartialEq + 'static> Computed<T> {
 }
 
 impl<T: 'static> Computed<T> {
-    /// Up to date, and subscribed by the running reader. A Shared init
-    /// reads none: [`runtime::with`] refuses it (ADR-0028, R4).
+    /// Up to date. A Shared init reads none: [`runtime::with`] refuses it (ADR-0028, R4).
     fn fresh(&self) -> Rc<Cell<T>> {
         let i = self.id.index;
         if runtime::with(|rt| rt.live(self.id).is_none()) {
@@ -114,13 +113,29 @@ impl<T: 'static> Computed<T> {
         let Some(Ok(cell)) = value.map(Rc::downcast::<Cell<T>>) else {
             runtime::disposed("computed", self.created_at);
         };
-        runtime::with(|rt| rt.track(i));
         cell
     }
 
     /// Borrow the value, subscribing the running reader.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         let cell = self.fresh();
+        #[cfg(debug_assertions)]
+        let site = Location::caller();
+        runtime::with(|rt| {
+            rt.track(self.id.index);
+            #[cfg(debug_assertions)]
+            rt.capture(self.id, site);
+        });
+        self.with_borrow(&cell, f)
+    }
+
+    /// Borrow this value without subscribing to it. Other reads made by `f` keep their context.
+    pub fn with_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        self.with_borrow(&self.fresh(), f)
+    }
+
+    fn with_borrow<R>(&self, cell: &Cell<T>, f: impl FnOnce(&T) -> R) -> R {
         let _batch = runtime::BatchGuard::new();
         let value = cell.try_borrow().ok();
         match value.as_deref() {
@@ -134,6 +149,7 @@ impl<T: 'static> Computed<T> {
     }
 
     /// The value, subscribing the running reader.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn get(&self) -> T
     where
         T: Clone,

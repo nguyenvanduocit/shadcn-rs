@@ -145,7 +145,7 @@ impl<T: Clone + 'static> Signal<T> {
 }
 
 impl<T: 'static> Signal<T> {
-    fn create(value: T, label: Option<&'static str>, created_at: &'static Location<'static>) -> Self {
+    pub(super) fn create(value: T, label: Option<&'static str>, created_at: &'static Location<'static>) -> Self {
         let cell: Rc<RefCell<Slot<T>>> = Rc::new(RefCell::new(Slot {
             value,
             before: None,
@@ -234,10 +234,16 @@ impl<T: 'static> Signal<T> {
     ///
     /// What `f` writes runs its effects after `f` returns, never while the
     /// value is borrowed.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         let cell = self.read(true);
         let _batch = runtime::BatchGuard::new();
         let slot = borrow(&cell, self.created_at);
+        #[cfg(debug_assertions)]
+        {
+            let site = Location::caller();
+            runtime::with(|rt| rt.capture(self.id, site));
+        }
         // A lend to user code: no check opens inside it (ADR-0035, D4).
         crate::engine::lend(|| f(&slot.value))
     }
@@ -252,6 +258,7 @@ impl<T: 'static> Signal<T> {
     }
 
     /// The value, subscribing the running reader.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn get(&self) -> T
     where
         T: Clone,
@@ -280,7 +287,7 @@ impl<T: 'static> Signal<T> {
             if crate::engine::lend(|| slot.value == value) {
                 return;
             }
-            runtime::check_write(self.id.index);
+            runtime::check_write(self.id);
             if runtime::cold_refuses(self.id) {
                 return;
             }
@@ -298,7 +305,7 @@ impl<T: 'static> Signal<T> {
 
     /// Write `value` and run what read the signal, equal or not.
     pub fn replace(&self, value: T) {
-        runtime::check_write(self.id.index);
+        runtime::check_write(self.id);
         if runtime::cold_refuses(self.id) {
             return;
         }
@@ -315,7 +322,7 @@ impl<T: 'static> Signal<T> {
     /// Change the value in place; what read it runs, once `f` has returned
     /// and the value is no longer borrowed (so do effects of what `f` writes).
     pub fn update(&self, f: impl FnOnce(&mut T)) {
-        runtime::check_write(self.id.index);
+        runtime::check_write(self.id);
         if runtime::cold_refuses(self.id) {
             return;
         }
@@ -332,7 +339,7 @@ impl<T: 'static> Signal<T> {
 
     /// Run what read the signal, as if it had changed.
     pub fn trigger(&self) {
-        runtime::check_write(self.id.index);
+        runtime::check_write(self.id);
         if runtime::cold_refuses(self.id) {
             return;
         }

@@ -197,6 +197,7 @@ pub trait Held<T>: 'static {
     /// implementor shares state behind `Rc` unsaid.
     fn fork_policy(&self) -> HeldFork;
     /// The value, subscribing the reader.
+    #[cfg_attr(debug_assertions, track_caller)]
     fn get(&self) -> T;
     fn get_untracked(&self) -> T;
     /// Write it; an equal value is no write (ADR-0025 §1).
@@ -291,11 +292,15 @@ impl<T: Clone + PartialEq + 'static> Bound<T> {
 
     /// The value, subscribing the reader.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn get(self) -> T
     where
         T: Default,
     {
-        self.held().map(|h| h.get()).unwrap_or_default()
+        match self.held() {
+            Some(held) => held.get(),
+            None => T::default(),
+        }
     }
 
     #[must_use]
@@ -1664,6 +1669,22 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> crate::form::FormValue for Li
 #[cfg(test)]
 mod tests {
     use super::{Choice, SelectionBehavior};
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_bound_read_reports_the_body_call_site() -> Result<(), gui::ScenarioError> {
+        let value = gui::Signal::new(false);
+        let bound = super::Bound::new(value);
+        let site = line!() + 1;
+        let body = move || gui::div().aria_expanded(bound.get());
+        let mut scene = gui::Scenario::measuring(body, 80, 80, 1.0)?;
+        scene.settle()?;
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| value.set(true)))
+            .expect_err("the mounted body captured the signal through Bound");
+        let message = failure.downcast_ref::<String>().expect("diagnostic");
+        assert!(message.contains(&format!("{}:{site}:", file!())), "{message}");
+        Ok(())
+    }
 
     #[test]
     fn one_or_several_choose_by_the_rule() {

@@ -119,6 +119,7 @@ impl<T: Clone + PartialEq + 'static> UseModel<T> {
 
     /// The value, tracked, or none after the binding or source was disposed.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn get(&self) -> Option<T> {
         self.with(Clone::clone)
     }
@@ -130,6 +131,7 @@ impl<T: Clone + PartialEq + 'static> UseModel<T> {
     }
 
     /// Borrow the live value, tracked, or skip the call after disposal.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
         if !self.is_alive() {
             return None;

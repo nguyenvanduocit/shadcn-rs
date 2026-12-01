@@ -196,7 +196,11 @@ impl IntoElement for TooltipRoot {
                                 vec![(placement.side, [ink.r, ink.g, ink.b, ink.a].map(f32::to_bits))]
                             },
                             |(side, ink)| (std::mem::discriminant(side), *ink),
-                            move |row| tooltip_arrow(row.item_untracked().0, theme.color(ColorRole::Foreground)),
+                            |row| {
+                                let (side, bits) = row.item_untracked();
+                                let [r, g, b, a] = bits.map(f32::from_bits);
+                                tooltip_arrow(side, Color { r, g, b, a })
+                            },
                         ));
                     tip.floating(surface, &at)
                 },

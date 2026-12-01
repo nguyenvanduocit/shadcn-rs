@@ -1001,7 +1001,8 @@ impl<T: Clone + PartialEq + 'static> MessageScrollerViewport<T> {
             move || count.get(),
             move |i| lookup(i).0,
             move |handle| {
-                let initial = items.with(|rows| {
+                // The mounted row keeps this fallback; its computed below reads every later item and index.
+                let initial = items.with_untracked(|rows| {
                     usize::try_from(handle.index_untracked())
                         .ok()
                         .and_then(|i| rows.get(i))

@@ -937,7 +937,7 @@ impl LayoutTree {
         let (own_disabled, own_inert, own_dormant, own_passes, tab_reversed) = (
             attrs.disabled,
             attrs.inert,
-            attrs.dormant,
+            attrs.dormant(),
             attrs.pass_through_all,
             attrs.tab_reversed,
         );

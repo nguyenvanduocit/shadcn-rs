@@ -164,7 +164,11 @@ impl<T: Clone + 'static> Collection<T> {
             log: VecDeque::new(),
         };
         Self {
-            state: Signal::new(state),
+            state: Signal::create(
+                state,
+                cfg!(debug_assertions).then_some("collection"),
+                Location::caller(),
+            ),
         }
     }
 
@@ -176,6 +180,7 @@ impl<T: Clone + 'static> Collection<T> {
 
     /// The contents now, subscribing the running reader. O(1).
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn snapshot(&self) -> Snapshot<T> {
         self.state.with(|s| Snapshot {
             items: s.items.clone(),
@@ -185,23 +190,27 @@ impl<T: Clone + 'static> Collection<T> {
 
     /// How many items, subscribing the running reader.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn len(&self) -> usize {
         self.state.with(|s| s.items.len())
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
     /// The current version, subscribing the running reader.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn version(&self) -> u64 {
         self.state.with(|s| s.version)
     }
 
     /// What changed after `version`, subscribing the running reader.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn changes_since(&self, version: u64) -> Changes {
         self.state.with(|s| {
             if version == s.version {

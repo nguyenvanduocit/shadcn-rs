@@ -425,7 +425,7 @@ pub(crate) fn mounted_panel(
         move || {
             gui::deferred_at(
                 position,
-                menu.content(node.clone().children(rows.iter().map(|row| row.build(menu)))),
+                menu.open_content(node.clone().children(rows.iter().map(|row| row.build(menu)))),
             )
             .placement(menu.placed())
         },

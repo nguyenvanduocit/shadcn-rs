@@ -220,6 +220,7 @@ impl ThemeHandle {
 
     /// `tone` in the scheme in scope, kept in OKLCH, with the palette's `foreground` as the content colour.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn oklch(self, tone: Tone) -> Oklch {
         let (scheme, read) = self.groups(|g| (g.scheme, g.read));
         let scheme = scheme.get();
@@ -231,6 +232,7 @@ impl ThemeHandle {
 
     /// `tone` painted, in the scheme in scope; [`super::Ink::Content`] is the palette's `foreground`.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn ink(self, tone: Tone) -> Color {
         self.oklch(tone).into()
     }
@@ -243,6 +245,7 @@ impl ThemeHandle {
 
     /// The token `role`, painted, in the scheme in scope.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn color(self, role: ColorRole) -> Color {
         self.ink(Tone::role(role))
     }

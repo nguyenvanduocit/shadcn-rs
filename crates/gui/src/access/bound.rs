@@ -970,6 +970,7 @@ const SETTERS: &[&str] = &[
     "pass_through_all",
     "inert",
     "dormant",
+    "dormant_when",
     "node_ref",
     "labelled_by",
     "described_by",
@@ -1012,6 +1013,7 @@ fn every_attribute_setter_takes_a_closure() {
         .pass_through_all(|| true)
         .inert(|| true)
         .dormant(|| true)
+        .dormant_when(|| false)
         .node_ref(move || Some(r))
         .labelled_by(move || r)
         .described_by(move || vec![r])

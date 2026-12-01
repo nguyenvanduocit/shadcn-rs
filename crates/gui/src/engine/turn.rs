@@ -561,6 +561,9 @@ pub(crate) fn call_out_of<R>(site: Site, owner: Option<crate::reactive::OwnerId>
     if super::forking() || hold(site, owner).is_some() {
         return None;
     }
+    // A callback entered synchronously during construction is its own read context.
+    #[cfg(debug_assertions)]
+    let f = || crate::reactive::outside_body(f);
     reach_owned(site, owner, f)
 }
 
@@ -1145,6 +1148,7 @@ impl<T: Clone + PartialEq + std::fmt::Debug + 'static> Owned<T> {
     }
 
     /// Read it (tracked).
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn get(self) -> T {
         self.0.get()
     }

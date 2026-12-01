@@ -51,6 +51,8 @@ pub(crate) mod flag {
 /// of its own: `set_flags` and every run write the flag byte whole, so a
 /// state that must outlive a run cannot live there (D037).
 pub(crate) mod state {
+    #[cfg(debug_assertions)]
+    pub(crate) const CAPTURED: u8 = 128;
     /// Frozen (ADR-0026, "Leaving"): it runs nothing, reads nothing, and is
     /// woken by nothing until thawed.
     pub(crate) const FROZEN: u8 = 1;
@@ -432,6 +434,12 @@ impl Counts {
 
 #[derive(Default)]
 pub(crate) struct Runtime {
+    #[cfg(debug_assertions)]
+    body: Option<(NodeId, &'static str)>,
+    #[cfg(debug_assertions)]
+    captures: std::collections::HashMap<NodeId, std::collections::BTreeMap<(usize, u32), BodyReads>>,
+    #[cfg(debug_assertions)]
+    body_signals: std::collections::HashMap<NodeId, std::collections::HashSet<NodeId>>,
     nodes: Vec<Node>,
     /// Each slot's next generations, live and a fork's, by the one slot
     /// rule of every arena ([`crate::engine::Generations`], ADR-0028 rule
@@ -670,6 +678,10 @@ fn untracked_call(f: impl FnOnce()) {
 /// Clears the running subscriber, and sets the owner if asked, until dropped
 /// (on return or unwind).
 pub(crate) struct OwnerGuard {
+    #[cfg(debug_assertions)]
+    prev_body: Option<(NodeId, &'static str)>,
+    #[cfg(debug_assertions)]
+    building: Option<NodeId>,
     prev_sub: usize,
     prev_owner: Option<Option<NodeId>>,
     /// What runs under it is user code: a check opened in it is refused
@@ -684,6 +696,16 @@ impl OwnerGuard {
     pub(crate) fn enter(owner: Option<NodeId>, set_owner: bool) -> Self {
         crate::engine::allocating(|| {
             with(|rt| Self {
+                #[cfg(debug_assertions)]
+                // Changing allocation owner preserves synchronous body construction.
+                // Entering it from a subscriber keeps that subscriber's reads excluded.
+                prev_body: if set_owner && rt.active_sub == NONE {
+                    rt.body
+                } else {
+                    rt.body.take()
+                },
+                #[cfg(debug_assertions)]
+                building: None,
                 prev_sub: std::mem::replace(&mut rt.active_sub, NONE),
                 prev_owner: set_owner.then(|| std::mem::replace(&mut rt.active_owner, owner)),
                 _user: crate::engine::UserCode::enter(),
@@ -698,6 +720,15 @@ impl Drop for OwnerGuard {
         crate::engine::allocating(|| {
             try_with(|rt| {
                 rt.active_sub = sub;
+                #[cfg(debug_assertions)]
+                {
+                    rt.body = self.prev_body;
+                    if rt.cold.is_none()
+                        && let Some(scope) = self.building
+                    {
+                        rt.forget_captures(scope);
+                    }
+                }
                 if let Some(owner) = owner {
                     rt.active_owner = owner;
                 }
@@ -1693,6 +1724,12 @@ impl Runtime {
         if !self.node(i).is_some_and(|n| n.alive) {
             return;
         }
+        #[cfg(debug_assertions)]
+        if self.cold.is_none()
+            && let Some(id) = self.id_of(i)
+        {
+            self.forget_captures(id);
+        }
         if crate::field::enabled()
             && let Some(owner) = self.id_of(i)
         {
@@ -2067,8 +2104,194 @@ impl Drop for Marked {
 
 /// Reject writes to existing signals from a bind getter, and in debug
 /// builds from a render or computed getter, before the signal changes.
-pub(crate) fn check_write(i: usize) {
-    with(|rt| rt.check_render_write(i));
+pub(crate) fn check_write(signal: NodeId) {
+    with(|rt| rt.check_render_write(signal.index));
+    #[cfg(debug_assertions)]
+    if let Some(message) = with(|rt| {
+        let node = rt.live(signal)?;
+        if rt.cold.is_some() || node.state & state::CAPTURED == 0 {
+            return None;
+        }
+        rt.snapshot_fault(signal)
+    }) {
+        misuse(&message);
+    }
+}
+
+#[cfg(debug_assertions)]
+enum BodyReads {
+    Body {
+        name: &'static str,
+        sites: Vec<&'static Location<'static>>,
+    },
+    /// A captured computed depended on this node when its value was read.
+    Computed(NodeId),
+}
+
+#[cfg(debug_assertions)]
+impl Runtime {
+    fn snapshot_fault(&self, source: NodeId) -> Option<String> {
+        let mut pending = vec![source];
+        let mut visited = std::collections::HashSet::new();
+        while let Some(id) = pending.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            for read in self.captures.get(&id)?.values() {
+                match read {
+                    BodyReads::Computed(parent) => pending.push(*parent),
+                    BodyReads::Body { name, sites } => {
+                        let site = sites.first()?;
+                        let node = self.live(id)?;
+                        if id != source {
+                            return Some(format!(
+                                "stale snapshot in `{name}`: computed made at {} read at {site}, invalidated by {} (made at {})",
+                                node.created_at,
+                                self.signal_ref(source.index),
+                                self.live(source)?.created_at
+                            ));
+                        }
+                        let kind = if node.kind == Kind::Computed { "computed " } else { "" };
+                        return Some(format!(
+                            "stale snapshot in `{name}`: {kind}{} (made at {}) read at {site}",
+                            self.signal_ref(id.index),
+                            node.created_at
+                        ));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub(crate) fn capture(&mut self, signal: NodeId, site: &'static Location<'static>) {
+        let Some((owner, name)) = self.body else { return };
+        if self.active_sub != NONE
+            || self.cold.is_some()
+            || self.live(owner).is_none()
+            || self.live(signal).is_none()
+            || matches!(self.rendering, Some((_, Pure::BindGetter)))
+        {
+            return;
+        }
+        let first = self.live(signal).is_some_and(|n| n.state & state::CAPTURED == 0);
+        let reads = self
+            .captures
+            .entry(signal)
+            .or_default()
+            .entry((owner.index, owner.generation))
+            .or_insert_with(|| BodyReads::Body {
+                name,
+                sites: Vec::new(),
+            });
+        if let BodyReads::Body { sites, .. } = reads
+            && !sites.contains(&site)
+        {
+            sites.push(site);
+        }
+        self.body_signals.entry(owner).or_default().insert(signal);
+        if let Some(node) = self.live_mut(signal) {
+            node.state |= state::CAPTURED;
+        }
+        if first && self.live(signal).is_some_and(|n| n.kind == Kind::Computed) {
+            self.capture_inputs(signal);
+        }
+    }
+
+    /// Index the actual dependencies of the cached value. Any write that could change
+    /// them is rejected before mutation, so repeated reads share this index.
+    fn capture_inputs(&mut self, root: NodeId) {
+        let mut pending = vec![root];
+        while let Some(computed) = pending.pop() {
+            let mut link = self.live(computed).map_or(NONE, |n| n.deps);
+            while link != NONE {
+                let index = self.l(link).dep;
+                link = self.l(link).next_dep;
+                let Some(input) = self.id_of(index) else { continue };
+                let Some(node) = self.live_mut(input) else { continue };
+                if !matches!(node.kind, Kind::Signal | Kind::Computed) {
+                    continue;
+                }
+                if node.kind == Kind::Computed && node.state & state::CAPTURED == 0 {
+                    pending.push(input);
+                }
+                node.state |= state::CAPTURED;
+                self.captures
+                    .entry(input)
+                    .or_default()
+                    .insert((computed.index, computed.generation), BodyReads::Computed(computed));
+                self.body_signals.entry(computed).or_default().insert(input);
+            }
+        }
+    }
+
+    fn forget_captures(&mut self, id: NodeId) {
+        let mut retiring = Vec::new();
+        let mut owner = Some(id);
+        while let Some(id) = owner {
+            if let Some(signals) = self.body_signals.remove(&id) {
+                for signal in signals {
+                    if let Some(bodies) = self.captures.get_mut(&signal) {
+                        bodies.remove(&(id.index, id.generation));
+                        if bodies.is_empty() {
+                            self.captures.remove(&signal);
+                            if let Some(node) = self.live_mut(signal) {
+                                node.state &= !state::CAPTURED;
+                                if node.kind == Kind::Computed {
+                                    retiring.push(signal);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            owner = retiring.pop();
+        }
+        if let Some(bodies) = self.captures.remove(&id) {
+            for (index, generation) in bodies.into_keys() {
+                if let Some(owner) = self.id_of(index).filter(|owner| owner.generation == generation)
+                    && let Some(signals) = self.body_signals.get_mut(&owner)
+                {
+                    signals.remove(&id);
+                    if signals.is_empty() {
+                        self.body_signals.remove(&owner);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Run setup under its scope. The untracked guard restores the enclosing
+/// body across nested setup, callback entry, or unwind.
+pub(crate) fn body<R>(scope: super::Scope, name: &'static str, f: impl FnOnce() -> R) -> R {
+    scope.run(|| {
+        rendering(name, || {
+            let guard = OwnerGuard::enter(None, false);
+            #[cfg(debug_assertions)]
+            let mut guard = guard;
+            #[cfg(debug_assertions)]
+            {
+                guard.building = Some(scope.id());
+                with(|rt| rt.body = Some((scope.id(), name)));
+            }
+            let result = f();
+            #[cfg(debug_assertions)]
+            {
+                guard.building = None;
+            }
+            drop(guard);
+            result
+        })
+    })
+}
+
+/// A callback's reads belong to the callback, even when setup called it synchronously.
+#[cfg(debug_assertions)]
+pub(crate) fn outside_body<R>(f: impl FnOnce() -> R) -> R {
+    let in_body = crate::engine::allocating(|| with(|rt| rt.body.is_some() && rt.active_sub == NONE));
+    let _guard = in_body.then(|| OwnerGuard::enter(None, false));
+    f()
 }
 
 /// Run a bind getter in the current reader, permitting writes only to signals it creates.
@@ -2556,10 +2779,23 @@ pub(crate) fn trigger(f: impl FnOnce(), created_at: &'static Location<'static>) 
     // One batch around it all: a write inside `f` and the wake after it run
     // what depends on them once.
     let _batch = BatchGuard::new();
-    {
+    let collected = crate::engine::attempt(|| {
         let prev = with(|rt| std::mem::replace(&mut rt.active_sub, temp.index));
         let _restore = RestoreSub(prev, crate::engine::UserCode::enter());
         f();
+        // Preflight the whole batch before unlinking a reader or delivering a notification.
+        let mut link = with(|rt| rt.node(temp.index).map_or(NONE, |n| n.deps));
+        while link != NONE {
+            let (dep, next) = with(|rt| (rt.id_of(rt.l(link).dep), rt.l(link).next_dep));
+            if let Some(dep) = dep {
+                check_write(dep);
+            }
+            link = next;
+        }
+    });
+    if let Err(failure) = collected {
+        with(|rt| rt.dispose(temp));
+        failure.go_on();
     }
     with(|rt| {
         rt.set_flags(temp.index, flag::NONE);

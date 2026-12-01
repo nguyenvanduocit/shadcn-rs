@@ -118,7 +118,8 @@ impl ModalRoot<DrawerProps> {
     }
 }
 pub(crate) fn drawer_layer(d: Drawer, overlay: Value<bool>, root: Div, look: ModalLook) -> Element {
-    let direction = d.options().direction;
+    // The drawer's construction fixes its edge for this panel's lifetime.
+    let direction = gui::untracked(|| d.options().direction);
     let mut content = d.content(placed(root, direction, d)).into_element();
     if direction == DrawerDirection::Down
         && let Some(children) = content.children_mut()

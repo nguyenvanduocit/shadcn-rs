@@ -1215,6 +1215,248 @@ fn a_signal_with_a_hundred_thousand_effects_notifies_them_all_once() {
 /// xorshift64*: the same sequence for a seed on every machine.
 struct Rng(u64);
 
+#[cfg(debug_assertions)]
+fn snapshot_fault(f: impl FnOnce()) -> Option<String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .err()
+        .map(|e| {
+            let message = *e.downcast::<String>().expect("snapshot fault message");
+            assert!(message.contains("stale snapshot"), "{message}");
+            message
+        })
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn snapshot_body_restores_context_after_disposal_unwind_and_reentry() {
+    let outer = Scope::new();
+    let inner = Scope::new();
+    let captured = Signal::new(1);
+    let excluded = Signal::new(1);
+    let aborted = Signal::new(1);
+    body(outer, "outer", || {
+        let handler = crate::Callback::new(move |()| excluded.get());
+        assert_eq!(handler.call(()), Some(1));
+        excluded.with_untracked(|_| ());
+        assert_eq!(untrack(|| excluded.get()), 1);
+        bind_getter(|| excluded.get());
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            body(inner, "inner", || {
+                aborted.get();
+                panic!("setup failed");
+            })
+        }));
+        assert!(failed.is_err());
+        captured.with(|_| ());
+    });
+    excluded.set(2);
+    aborted.set(2);
+    assert!(snapshot_fault(|| captured.replace(2)).is_some_and(|m| m.contains("outer")));
+    outer.dispose();
+    captured.update(|v| *v += 1);
+    inner.dispose();
+    for s in [excluded, aborted, captured] {
+        s.dispose();
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn snapshot_computed_chain_releases_each_body_and_ignores_an_equal_set() {
+    let count = Signal::new(1);
+    let enabled = Computed::new(move || count.get() > 0);
+    let shown = Computed::new(move || if enabled.get() { "enabled" } else { "disabled" });
+    let first = Scope::new();
+    let second = Scope::new();
+    body(first, "first", || shown.get());
+    body(second, "second", || enabled.get());
+    count.set(1);
+    // A different source may be masked by an arbitrary getter. Admission happens before the write.
+    assert!(snapshot_fault(|| count.set(2)).is_some());
+    first.dispose();
+    assert!(snapshot_fault(|| count.set(0)).is_some_and(|s| s.contains("second")));
+    second.dispose();
+    count.set(0);
+    assert_eq!(shown.get(), "disabled");
+    count.dispose();
+    shown.dispose();
+    enabled.dispose();
+}
+
+#[test]
+fn a_panicking_trigger_collector_lets_go_of_its_reader() {
+    let signal = Signal::new(0);
+    let before = graph();
+    let failure = std::panic::catch_unwind(|| {
+        trigger(|| {
+            signal.get();
+            panic!("collector interrupted");
+        })
+    });
+    assert!(failure.is_err());
+    assert_eq!(graph(), before);
+    signal.set(1);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn snapshot_read_disposed_mid_body_cannot_capture_a_reused_slot() {
+    let owner = Scope::new();
+    let first = Signal::new(1);
+    let other = Signal::new(2);
+    body(owner, "ended", || {
+        first.get();
+        owner.dispose();
+        other.get();
+    });
+    first.set(3);
+    other.set(4);
+    let owner = Scope::new();
+    body(owner, "replacement", || first.get());
+    first.dispose();
+    let recycled = Signal::new(5);
+    recycled.trigger();
+    owner.dispose();
+    other.dispose();
+    recycled.dispose();
+}
+
+#[cfg(debug_assertions)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SnapshotRead {
+    Direct,
+    Computed,
+    Scope,
+    Owned,
+    Detached,
+    Length,
+    Iteration,
+}
+
+#[cfg(debug_assertions)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BrokenSnapshot {
+    Untracked(SnapshotRead),
+    SilentTrigger,
+    FirstInputOnly,
+}
+
+#[cfg(debug_assertions)]
+fn snapshot_stream(seed: u64, broken: Option<BrokenSnapshot>) -> bool {
+    use SnapshotRead::*;
+    let mut rng = Rng(seed.wrapping_add(1));
+    let signals = [Signal::new(0), Signal::new(0), Signal::new(0)];
+    let derived = signals.map(|s| super::Computed::new(move || s.get()));
+    let rows = signals.map(|_| Collection::new([0]));
+    let paths = [Direct, Computed, Scope, Owned, Detached, Length, Iteration];
+    let mut bodies = Vec::new();
+    let mut matched = true;
+    for _ in 0..32 {
+        let which = rng.below(signals.len());
+        let signal = signals[which];
+        let path = paths[rng.below(paths.len())];
+        let collection = matches!(path, Length | Iteration);
+        let tracked = rng.below(2) == 0;
+        let scope = super::Scope::new();
+        body(scope, "generated body", || {
+            let read = || match path {
+                Direct => {
+                    signal.get();
+                }
+                Computed => {
+                    derived[which].get();
+                }
+                Scope => {
+                    super::Scope::new().run(|| signal.get());
+                }
+                Owned => {
+                    run_owned(owner(), || signal.get());
+                }
+                Detached => {
+                    detached(|| signal.get());
+                }
+                Length => {
+                    std::hint::black_box(rows[which].len());
+                }
+                Iteration => {
+                    std::hint::black_box(rows[which].snapshot().iter().next());
+                }
+            };
+            if !tracked {
+                bind_getter(read);
+            } else if broken == Some(BrokenSnapshot::Untracked(path)) {
+                untracked(read);
+            } else {
+                read();
+            }
+        });
+        bodies.push((scope, which, collection, tracked));
+        if rng.below(2) == 0 {
+            let removed = rng.below(bodies.len());
+            bodies.swap_remove(removed).0.dispose();
+        }
+        let first = rng.below(signals.len());
+        let second = rng.below(signals.len());
+        let captured = |index, list| {
+            bodies
+                .iter()
+                .any(|&(_, i, c, tracked)| tracked && i == index && c == list)
+        };
+        let (expected, fault) = match rng.below(3) {
+            0 => (captured(first, true), snapshot_fault(|| rows[first].push(1))),
+            1 => (
+                captured(first, false),
+                snapshot_fault(|| {
+                    if broken != Some(BrokenSnapshot::SilentTrigger) {
+                        signals[first].trigger();
+                    }
+                }),
+            ),
+            _ => (
+                captured(first, false) || captured(second, true),
+                snapshot_fault(|| {
+                    trigger(|| {
+                        signals[first].get();
+                        if broken != Some(BrokenSnapshot::FirstInputOnly) {
+                            std::hint::black_box(rows[second].len());
+                        }
+                    });
+                }),
+            ),
+        };
+        matched &= fault.is_some() == expected;
+    }
+    for (scope, _, _, _) in bodies {
+        scope.dispose();
+    }
+    for row in rows {
+        row.dispose();
+    }
+    for computed in derived {
+        computed.dispose();
+    }
+    for signal in signals {
+        signal.dispose();
+    }
+    matched
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn snapshot_referee_detects_a_broken_body_read() {
+    use SnapshotRead::*;
+    let variants = [Direct, Computed, Scope, Owned, Detached, Length, Iteration].map(BrokenSnapshot::Untracked);
+    for step in variants
+        .into_iter()
+        .chain([BrokenSnapshot::SilentTrigger, BrokenSnapshot::FirstInputOnly])
+    {
+        assert!(
+            (0..64).any(|seed| !snapshot_stream(seed, Some(step))),
+            "missed broken {step:?}"
+        );
+    }
+}
+
 impl Rng {
     fn next(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;
@@ -1295,6 +1537,11 @@ fn seeded_graphs_match_a_full_recompute_after_every_step() {
 
 #[expect(clippy::too_many_lines, reason = "one graph, built, driven and checked in order")]
 fn seeded_graph(seed: u64) {
+    #[cfg(debug_assertions)]
+    assert!(
+        snapshot_stream(seed, None),
+        "snapshot fault disagrees with live mounts at seed {seed}"
+    );
     let mut rng = Rng(seed.wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
     let scope = Scope::new();
     let signals = 2_usize.saturating_add(rng.below(6));

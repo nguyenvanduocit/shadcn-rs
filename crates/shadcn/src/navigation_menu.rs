@@ -395,7 +395,8 @@ impl NavigationContent {
                 .exit_animation(Animation::exit().fade(0.0).zoom(0.95))
                 .duration_ms(200.0)
         };
-        item.content(root.animation(opening(item.motion())))
+        // This panel keeps the direction of its own entrance when selection moves to the next panel.
+        item.content(root.animation(opening(gui::untracked(|| item.motion()))))
     }
 }
 

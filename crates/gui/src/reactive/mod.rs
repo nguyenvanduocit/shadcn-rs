@@ -76,6 +76,7 @@ pub use effect::{Effect, on_cleanup, watch};
 #[cfg(all(debug_assertions, test))]
 pub(crate) use runtime::arena;
 pub(crate) use runtime::bind_getter;
+pub(crate) use runtime::body;
 #[cfg(all(debug_assertions, test))]
 pub(crate) use runtime::cold_steps;
 #[cfg(debug_assertions)]
@@ -89,6 +90,7 @@ pub use trace::{
     Graph, ReactiveTrace, SignalRef, SignalValue, cleanups, graph, held_bytes, probes, start_trace, stop_trace,
     take_trace, write_probe,
 };
+pub use untracked as untrack;
 
 /// Run `f` as one update: writes inside it mark what depends on them, and
 /// effects run once when it returns (or unwinds). Reads inside it are fresh.
@@ -104,6 +106,9 @@ pub fn untracked<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+#[cfg(debug_assertions)]
+pub(crate) use runtime::outside_body;
+
 /// Run `f`, then run what depends on each signal and computed it read, as if
 /// each had changed (alien-signals' `trigger`): for a value changed in place
 /// behind the graph's back.
@@ -115,7 +120,8 @@ pub fn trigger(f: impl FnOnce()) {
 /// Run `f` with no owner and no reader: what it makes lives until disposed
 /// by hand, whatever runs now. For state that outlives any component (a
 /// thread's focus, a global setting) made lazily, from wherever it is first
-/// touched.
+/// touched. Detaching changes ownership. Use `untracked` for a deliberate
+/// snapshot while constructing a run-once body.
 pub fn detached<R>(f: impl FnOnce() -> R) -> R {
     let _guard = runtime::OwnerGuard::enter(None, true);
     f()
@@ -125,6 +131,11 @@ pub fn detached<R>(f: impl FnOnce() -> R) -> R {
 /// What owns what is made now, if it is alive.
 pub(crate) fn owner() -> Option<OwnerId> {
     runtime::with(|rt| rt.active_owner.filter(|&o| rt.live(o).is_some())).map(runtime::NodeId::owner_id)
+}
+
+/// Whether the current callback is still running under an owner it disposed.
+pub(crate) fn owner_disposed() -> bool {
+    runtime::with(|rt| rt.active_owner.is_some_and(|id| rt.live(id).is_none()))
 }
 
 /// Run `f` with `owner` (if still alive, and of this thread) owning what

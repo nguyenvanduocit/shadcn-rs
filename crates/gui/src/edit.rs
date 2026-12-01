@@ -549,7 +549,8 @@ impl TextField {
         } else {
             self.edit.set(TextEdit::new(text));
         }
-        if self.focus.is_focused() {
+        // The caret reveal is for this edit only.
+        if crate::untracked(|| self.focus.is_focused()) {
             self.reveal();
         }
     }
