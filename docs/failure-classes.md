@@ -145,3 +145,8 @@ Each class names the question to ask and where it bit us.
     identify the live body, signal and read site, including reads through a computed, collection or nested
     construction scope. A trigger that collects several inputs must check them all before notifying anyone.
     Exercise explicit snapshots, nested callbacks, failed setup, disposal and reuse of the same arena slot.
+28. **A ratchet looser than the step it locks.** Does the gate a round adds (a ceiling, a budget, a count
+    assertion) still pass when that round's change is reverted? Show both outcomes on the same assertion:
+    green with the change, red without it.
+    *TOAST-ALLOC r1 (Codex, Claude): a 2,650 Burst 30 ceiling also accepted the pre-change 2,641; r2 set 2,150,
+    green at 2,146 and red at 2,626 with the old announcer restored.*
