@@ -6,8 +6,19 @@ import { defineConfig } from "vite"
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 
+// run.sh's port (`VERDICT_PORT`, 5298 when unset), so a clone can serve its own tree beside the checkout's.
+const port = Number(process.env.VERDICT_PORT ?? 5298)
+
 export default defineConfig({
   plugins: [
+    // Which tree this server serves: run.sh shoots a tree only from its own server,
+    // never from one another checkout or clone started on the same port.
+    {
+      name: "verdict-root",
+      configureServer(server) {
+        server.middlewares.use("/__verdict_root", (_req, res) => res.end(here(".")))
+      },
+    },
     vue(),
     tailwindcss(),
     // The demos are written for Nuxt, which imports Vue's and VueUse's
@@ -40,7 +51,7 @@ export default defineConfig({
   },
   server: {
     host: "127.0.0.1",
-    port: 5298,
+    port,
     strictPort: true,
     // An error overlay would be shot as if it were the demo; shoot.mjs reports errors instead.
     hmr: { overlay: false },

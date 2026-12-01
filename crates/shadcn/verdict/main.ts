@@ -5,6 +5,7 @@
 import type { Component } from "vue"
 import { TooltipProvider } from "reka-ui"
 import { Suspense, createApp, h, nextTick } from "vue"
+import { loadHighlighter } from "@/registry/bases/reka/ui/code-block/highlighter"
 import { THEMES } from "@/registry/themes"
 import { choices } from "./design-system"
 import { NuxtLink } from "./nuxt-components"
@@ -136,17 +137,38 @@ async function fetchesQuiet() {
 const mountTimers = new Map<number, () => void>()
 let mounting = false
 const { setTimeout: setTimer, clearTimeout: clearTimer } = window
+const { setInterval: setRepeat, clearInterval: clearRepeat } = window
+const { requestAnimationFrame: requestFrame, cancelAnimationFrame: cancelFrame } = window
+
+/**
+ * Every timer, interval and animation frame the page has pending, and whether
+ * the page is frozen ([`freeze`]): once frozen, nothing the page schedules runs.
+ */
+const pending = { timers: new Set<number>(), repeats: new Set<number>(), frames: new Set<number>() }
+let frozen = false
+/** Animation frames: they run while the page is not frozen and while [`freeze`] drains them. */
+let frames: "running" | "draining" | "frozen" = "running"
+
 window.setTimeout = ((run: TimerHandler, ms?: number, ...args: unknown[]) => {
-  if (!mounting || typeof run !== "function")
-    return setTimer(run, ms, ...args)
+  if (frozen)
+    return 0
+  if (typeof run !== "function") {
+    const id = setTimer(run, ms, ...args)
+    pending.timers.add(id)
+    return id
+  }
+  const mount = mounting
   let done = () => {}
   const fired = new Promise<void>(r => (done = r))
   const id = setTimer(() => {
+    pending.timers.delete(id)
     mountTimers.delete(id)
     done()
     run(...args)
   }, ms)
-  mountTimers.set(id, done)
+  pending.timers.add(id)
+  if (mount)
+    mountTimers.set(id, done)
   void fired
   return id
 }) as typeof window.setTimeout
@@ -154,8 +176,69 @@ window.clearTimeout = ((id?: number) => {
   if (id !== undefined)
     mountTimers.get(id)?.()
   mountTimers.delete(id ?? -1)
+  pending.timers.delete(id ?? -1)
   clearTimer(id)
 }) as typeof window.clearTimeout
+window.setInterval = ((run: TimerHandler, ms?: number, ...args: unknown[]) => {
+  if (frozen)
+    return 0
+  const id = setRepeat(run, ms, ...args)
+  pending.repeats.add(id)
+  return id
+}) as typeof window.setInterval
+window.clearInterval = ((id?: number) => {
+  pending.repeats.delete(id ?? -1)
+  clearRepeat(id)
+}) as typeof window.clearInterval
+window.requestAnimationFrame = (run: FrameRequestCallback) => {
+  if (frames === "frozen")
+    return 0
+  const id = requestFrame((t) => {
+    pending.frames.delete(id)
+    run(t)
+  })
+  pending.frames.add(id)
+  return id
+}
+window.cancelAnimationFrame = (id: number) => {
+  pending.frames.delete(id)
+  cancelFrame(id)
+}
+
+/**
+ * Stops the page where it comes to rest. The shot is taken some time after
+ * `ready`, set by shoot.mjs's round trips and the machine's load; a page still
+ * moving then (an autoplay re-arming, a stream on a timer, a blinking caret)
+ * would be shot at a random moment, and its row would ratchet to a lucky frame.
+ * So: no timer or interval runs from here on (the next autoplay step never
+ * comes); a loop on animation frames already running (Embla's scroll to the
+ * slide the last step chose) runs to its end, at most 2s, and then none runs;
+ * every animation pauses; and no caret shows, as Playwright's screenshots hide
+ * it (`caret: "hide"`), since its blink phase is the clock's.
+ */
+async function freeze() {
+  frozen = true
+  for (const id of pending.timers)
+    clearTimer(id)
+  for (const id of pending.repeats)
+    clearRepeat(id)
+  pending.timers.clear()
+  pending.repeats.clear()
+  frames = "draining"
+  for (let waited = 0, idle = 0; idle < 2 && waited < 2000; waited += 20) {
+    await new Promise(r => setTimer(r, 20))
+    idle = pending.frames.size === 0 ? idle + 1 : 0
+  }
+  frames = "frozen"
+  for (const id of pending.frames)
+    cancelFrame(id)
+  pending.frames.clear()
+  for (const a of document.getAnimations())
+    a.pause()
+  const hide = document.createElement("style")
+  hide.textContent = "* { caret-color: transparent !important; }"
+  document.head.append(hide)
+}
 
 /** Resolves once every timer set while mounting has run or been cleared. */
 async function mountTimersDone() {
@@ -173,8 +256,35 @@ async function styleQuiet(root: HTMLElement) {
   seen.disconnect()
 }
 
+/**
+ * The languages CodeBlock highlights (registry/bases/reka/ui/code-block/highlighter.ts:11-38,
+ * `languages` and `ansi`). It loads each grammar the first time a block uses it, and colours
+ * the block when that load ends, which can be after the shot's waits under load: the same code
+ * was shot plain one run and coloured the next. Loaded here, one at a time, before the demo
+ * mounts, every block is coloured from its first render. Each is also run once over a few lines
+ * of common syntax: the tokenizer stops a line after 500ms of the wall clock
+ * (`tokenizeTimeLimit`, @shikijs/primitive; vscode-textmate's `_tokenizeString`), and the first
+ * lines a grammar meets pay for compiling its scanners, so under load a demo's first lines came
+ * out half coloured. Compiled here, the demo's own lines take a fraction of that.
+ */
+const HIGHLIGHTED = ["ansi", "bash", "css", "diff", "html", "javascript", "json", "jsx", "markdown",
+  "python", "sql", "tsx", "typescript", "vue", "yaml"]
+
+const WARM_UP = [
+  "import { a, b } from \"c\"",
+  "const d = { e: 'f', g: 1, h: [true, null] } // i",
+  "export async function j(k: string): Promise<number> { return `l${k}` }",
+  "<template><div class=\"m\" @click=\"n\">{{ o }}</div></template>",
+  "def p(q): return f\"{q}\"  # r",
+  "SELECT s FROM t WHERE u = 'v';",
+  ".w { x: 1px; } @media (y) { z: 0 }",
+  "- a: [b]\n# c",
+].join("\n")
+
 async function mount() {
   await applyTheme()
+  for (const language of HIGHLIGHTED)
+    (await loadHighlighter(language))?.highlight(WARM_UP)
   const entry = Object.entries(demos).find(([path]) => path.endsWith(`/${name}.vue`))
   const specimen = document.createElement("div")
   specimen.id = "specimen"
@@ -240,6 +350,7 @@ async function mount() {
       a.currentTime = 0
     }
   }
+  await freeze()
   specimen.dataset.ready = "1"
 }
 

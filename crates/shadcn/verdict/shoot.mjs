@@ -1,6 +1,6 @@
 // Shoot shadcn-vue's demos for the gallery's verdict.
 //
-//   node shoot.mjs <dir> --now=<ms> --zone=<IANA zone> [--style=<name>] [--theme=<spec>] [--dark] < demos.txt
+//   node shoot.mjs <dir> --now=<ms> --zone=<IANA zone> [--port=<n>] [--style=<name>] [--theme=<spec>] [--dark] < demos.txt
 //
 // Reads `<page> <Demo>.vue` lines (the gallery's `--demos`), and for each
 // writes `<dir>/<page>/<Demo>/ref-full.png` (the page at 2x) and `ref.rect`
@@ -11,7 +11,7 @@
 // TZ) and each page's clock starts at `--now` (index.html), the instant the
 // docs are at (`docs --clock`), so a demo that shows today shows the docs'
 // day, whatever the date. Needs the reference app served on
-// 5298 (`npx vite`) and agent-browser. The browser is
+// `--port` (5298 when not given: run.sh's VERDICT_PORT, `npx vite`) and agent-browser. The browser is
 // $AGENT_BROWSER_EXECUTABLE_PATH when set, else the newest CloakBrowser
 // Chromium in ~/.cloakbrowser when there is one, else agent-browser's own.
 import { execFileSync } from "node:child_process"
@@ -30,6 +30,7 @@ const now = Number(flag("now"))
 const zone = flag("zone")
 const style = flag("style") ?? "vega"
 const theme = flag("theme") ?? ""
+const port = Number(flag("port") ?? 5298)
 if (!Number.isSafeInteger(now) || now <= 0 || !zone) {
   console.error("shoot.mjs: --now=<ms since the epoch> and --zone=<IANA zone> are required (docs --clock)")
   process.exit(2)
@@ -48,6 +49,10 @@ const env = {
   AGENT_BROWSER_SESSION: `shadcn-verdict-${process.pid}`,
   // The browser this session launches reads its time zone from TZ.
   TZ: zone,
+  // GPU raster stays on, though it anti-aliases a rounded corner a level or two differently from
+  // one shot to the next (code-block demos' ref.png hashes vary; scores hold): CPU raster
+  // (--disable-gpu) gives identical shots but scores 15 baseline rows 0.1–0.3 lower, and the
+  // baseline was set on GPU raster. Filed under S9 (S9E).
   ...(executable && { AGENT_BROWSER_EXECUTABLE_PATH: executable }),
 }
 const browser = (...args) => execFileSync("agent-browser", args, { env, encoding: "utf8" }).trim()
@@ -67,7 +72,7 @@ for (const line of lines) {
   mkdirSync(out, { recursive: true })
   try {
     const query = new URLSearchParams({ demo, now: String(now), style, theme, ...(dark && { dark: "1" }) })
-    browser("open", `http://127.0.0.1:5298/?${query}`)
+    browser("open", `http://127.0.0.1:${port}/?${query}`)
     browser("wait", "--fn", "document.querySelector('#specimen')?.dataset.ready || document.querySelector('#specimen')?.dataset.error || document.body.dataset.error")
     const probe = JSON.parse(JSON.parse(browser("eval", `JSON.stringify((() => {
       const s = document.querySelector('#specimen')

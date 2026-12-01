@@ -18,7 +18,9 @@
 # verdict::Tolerance); the summary prints the tolerance it judged with.
 #
 # Lists the demos each page reproduces (docs --demos), shoots shadcn-vue's in
-# a browser (shoot.mjs, reference app on 5298): the base components under
+# a browser (shoot.mjs, reference app on $VERDICT_PORT, 5298 when unset, served
+# from this tree: a server on that port serving another checkout or clone
+# fails the run, so pick another port there): the base components under
 # `.style-<name>` with the theme's variables, as apps/v4 previews a style,
 # pinned to the docs' clock and time zone (docs --clock); then crops, overlays
 # and scores ours, in the same style and theme, against theirs (docs
@@ -100,10 +102,17 @@ main() {
   if [ ! -f "$here/node_modules/.package-lock.json" ] || [ "$here/package-lock.json" -nt "$here/node_modules/.package-lock.json" ]; then
     (cd "$here" && npm ci --no-audit --no-fund)
   fi
-  if ! curl -s -o /dev/null 127.0.0.1:5298; then
+  port="${VERDICT_PORT:-5298}"
+  if ! curl -s -o /dev/null "127.0.0.1:$port"; then
     # Its own session: the server is shared by every run, so it must outlive the one that started it.
-    (cd "$here" && perl -MPOSIX -e 'setsid; exec @ARGV' npx vite >"$reports/vite.log" 2>&1 &)
-    for _ in $(seq 1 60); do curl -s -o /dev/null 127.0.0.1:5298 && break; sleep 0.5; done
+    (cd "$here" && VERDICT_PORT="$port" perl -MPOSIX -e 'setsid; exec @ARGV' npx vite >"$reports/vite.log" 2>&1 &)
+    for _ in $(seq 1 60); do curl -s -o /dev/null "127.0.0.1:$port" && break; sleep 0.5; done
+  fi
+  # The server must serve this tree: one another checkout started would shoot its demos and harness, not these.
+  served="$(curl -s "127.0.0.1:$port/__verdict_root" || true)"
+  if [ "${served%/}" != "${here%/}" ]; then
+    echo "port $port serves ${served:-another tree (no /__verdict_root)}, not $here: set VERDICT_PORT to a free port" >&2
+    exit 2
   fi
 
   # The last run of this directory, judged against the same reference: what this one must not fall below
@@ -118,7 +127,7 @@ main() {
   # The instant and time zone the docs are at: the browser is pinned to them,
   # so a demo showing today shows the docs' day, not the run's.
   read -r now zone < <(docs --clock)
-  node "$here/shoot.mjs" "$out" --now="$now" --zone="$zone" --style="$style" --theme="$spec" $dark \
+  node "$here/shoot.mjs" "$out" --now="$now" --zone="$zone" --port="$port" --style="$style" --theme="$spec" $dark \
     < "$out/demos.txt" > "$out/shoot.txt" || true
   grep -v '^shot' "$out/shoot.txt" || true
 
