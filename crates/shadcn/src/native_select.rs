@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gui::Color;
 use gui::Properties;
 use gui::prelude::*;
-use gui::{Bind, Div, Element, FocusHandle, Icon, Model, NamedKey, Slot, div, icon, text_bound};
+use gui::{Bind, Div, Element, FocusHandle, Icon, Model, NamedKey, div, icon, text_bound};
 
 use crate::design::use_design;
 use crate::focus::StateLook;
@@ -81,7 +81,7 @@ fn choices(entries: &[NativeSelectEntry], in_group: bool) -> Vec<Choice> {
 
 /// Classes for the `<select>` and the column its chevron is centred in, as a
 /// caller's `class` and `**:data-[slot=…]` selectors restyle them.
-type BoxClass = Slot<Rc<dyn Fn(Div, Div) -> (Div, Div)>>;
+type BoxClass = Rc<dyn Fn(Div, Div) -> (Div, Div)>;
 
 /// A native select of `entries` (`<NativeSelect>`): a box as wide as its
 /// longest option (as a `<select>` sizes itself) showing the chosen option,
@@ -170,7 +170,7 @@ impl NativeSelect {
     /// Restyle the `<select>` and its chevron's column, after their own classes.
     #[must_use]
     pub fn class(mut self, f: impl Fn(Div, Div) -> (Div, Div) + 'static) -> Self {
-        self.class = Some(Slot(Rc::new(f)));
+        self.class = Some(Rc::new(f));
         self
     }
 }

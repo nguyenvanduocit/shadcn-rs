@@ -49,7 +49,7 @@ impl Probes {
     }
 }
 
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 800, 400, 1.0).expect("a scenario");
     s.check_cold(true);
     s.settle().expect("settled");

@@ -429,18 +429,21 @@ mod tests {
     #[cfg(debug_assertions)]
     #[test]
     fn a_waiting_delay_renders_the_same_cold() {
-        use gui::{IntoElement, div, text};
+        use gui::{IntoElement, div, text_bound};
         let delay = gui::detached(super::Delay::new);
         // Read untracked, so asked again as this moves.
         let asked = gui::Signal::new(0_u32);
         let mut s = gui::Scenario::measuring(
             move || {
-                asked.get();
                 div()
-                    .child(text(if delay.pending() {
-                        "waiting a long while"
-                    } else {
-                        "idle"
+                    .child(text_bound(move || {
+                        asked.get();
+                        if delay.pending() {
+                            "waiting a long while"
+                        } else {
+                            "idle"
+                        }
+                        .to_owned()
                     }))
                     .into_element()
             },
@@ -457,6 +460,7 @@ mod tests {
         });
         s.frame("waiting")
             .expect("the cold frame renders it as the live one does");
+        assert!(s.locate("waiting a long while").is_ok());
         assert!(gui::testing::in_check(move || delay.pending()), "pending, read cold");
         delay.cancel();
     }

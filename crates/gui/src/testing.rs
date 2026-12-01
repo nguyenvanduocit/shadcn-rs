@@ -713,7 +713,111 @@ impl RandomTree {
         self.parent_override.update(|on| *on = !*on);
     }
 
-    /// The tree as `gui` elements.
+    /// Mount the model by key. A row finds its current data by key after an edit,
+    /// even when a removal shifts its index in the model.
+    pub fn mounted(tree: crate::Signal<Self>) -> Element {
+        let children = crate::Computed::new(move || {
+            tree.with(|model| {
+                let mut children = std::collections::HashMap::<u64, Vec<u64>>::new();
+                for node in &model.nodes {
+                    if let Some(parent) = node.parent.and_then(|p| model.nodes.get(p)) {
+                        children.entry(parent.key).or_default().push(node.key);
+                    }
+                }
+                children
+            })
+        });
+        Self::mounted_node(tree, children, 0)
+    }
+
+    fn mounted_node(
+        tree: crate::Signal<Self>,
+        children: crate::Computed<std::collections::HashMap<u64, Vec<u64>>>,
+        key: u64,
+    ) -> Element {
+        let current = crate::Computed::new(move || {
+            tree.with(|model| {
+                let i = model.nodes.binary_search_by_key(&key, |n| n.key).ok()?;
+                Some((i, model.nodes.get(i)?.clone()))
+            })
+        });
+        let Some((_, initial)) = current.get_untracked() else {
+            return Element::Empty;
+        };
+        let active = tree.with_untracked(|m| m.parent_override);
+        let content = div().key(key);
+        let content = match initial.kind {
+            Kind::Text => content.child(
+                crate::text_bound(move || {
+                    current.with(|n| {
+                        n.as_ref().map_or_else(String::new, |(i, n)| {
+                            (0..n.words)
+                                .filter_map(|j| WORDS.get(i.saturating_add(j).checked_rem(WORDS.len())?).copied())
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        })
+                    })
+                })
+                .text_size(14.0)
+                .line_height(20.0),
+            ),
+            Kind::Fixed => content,
+            kind => {
+                let container = match kind {
+                    Kind::Grid => content
+                        .display(Display::Grid)
+                        .grid_columns(Tracks::repeat(3, Track::Fr(1.0))),
+                    Kind::Wrap => content
+                        .display(Display::Flex)
+                        .flex_direction(FlexDirection::Row)
+                        .flex_wrap(true),
+                    Kind::Row => content.display(Display::Flex).flex_direction(FlexDirection::Row),
+                    _ => content.display(Display::Flex).flex_direction(FlexDirection::Column),
+                };
+                container.child(crate::component::each(
+                    move || children.with(|by_parent| by_parent.get(&key).cloned().unwrap_or_default()),
+                    |k| *k,
+                    move |row| Self::mounted_node(tree, children, row.key()),
+                ))
+            }
+        };
+        let node = content.into_element().restyle(move |style| {
+            current.with(|n| {
+                let Some((_, n)) = n else { return style };
+                let mut style = style.padding(n.pad);
+                if n.grow {
+                    style = style.flex(Flex::grow(1.0));
+                }
+                if n.kind != Kind::Text {
+                    style = style.background(Color::hex(n.color));
+                }
+                if let Some((w, h)) = n.size {
+                    style = style.width(w).height(h);
+                    if active.get() {
+                        style = if key & 4 != 0 {
+                            style.padding(12.0)
+                        } else {
+                            style.width(177.0)
+                        };
+                    }
+                } else if n.kind != Kind::Text {
+                    style = style.gap(n.gap);
+                }
+                style
+            })
+        });
+        if initial.kind == Kind::Fixed && key & 3 == 0 {
+            crate::once::component(move || crate::component::show(|| true, move || node.clone()))
+                .key(key)
+                .into_element()
+        } else if initial.kind == Kind::Fixed && key & 1 == 0 {
+            crate::once::component(move || node).key(key).into_element()
+        } else {
+            node
+        }
+    }
+
+    /// Independently build the current model from scratch.
     #[must_use]
     pub fn element(&self) -> Element {
         let mut children: Vec<Vec<usize>> = vec![Vec::new(); self.nodes.len()];
@@ -750,16 +854,7 @@ impl RandomTree {
                     .when(n.grow, |d| d.flex(Flex::grow(1.0)));
                 if n.key & 2 == 0 { d.width(w) } else { d.width(move || w) }
             };
-            return if n.key & 1 == 0 {
-                crate::component::component((n.clone(), w, h), move |cx| {
-                    move || cx.props().with(|(n, w, h)| leaf(n, *w, *h).into_element())
-                })
-                .key(n.key)
-                .into_element()
-                .restyle(place)
-            } else {
-                leaf(n, w, h).into_element().restyle(place)
-            };
+            return leaf(n, w, h).into_element().restyle(place);
         }
         if n.kind == Kind::Text {
             let words: Vec<&str> = (0..n.words)

@@ -34,7 +34,7 @@ use primitives::Availability;
 use primitives::autocomplete::Autocomplete;
 use primitives::collection::{Item, Items};
 use primitives::combobox::{Combobox, ComboboxConfig};
-use primitives::command::{Command, CommandItem, CommandSection, Row as CommandRow, options_of};
+use primitives::command::{Command, CommandItem, CommandSection, Row as CommandRow};
 use primitives::filter::Filter;
 use primitives::listbox::{Bound, Held as Keeps, ListConfig, ListCore, ListKey, Options};
 use primitives::select::{PRESS_SLOP, SCROLL_EVERY, Select};
@@ -42,7 +42,7 @@ use primitives::tags_input::{TagsConfig, TagsInput};
 use primitives::tree::{Tree, TreeConfig, TreeData};
 use primitives::typeahead::RESET;
 
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 800, 600, 1.0).expect("a scenario");
     // Every frame is checked against a cold one (a render is pure),
     // with `GUI_COLD_CHECK` set or not, so the lists' virtual windows
@@ -435,15 +435,17 @@ fn an_opened_select_mounted_and_unmounted_leaves_nothing_behind() {
     let open = Signal::new(true);
     let mounted = Signal::new(false);
     let mut s = scenario(move || {
-        if mounted.get() {
-            select_ui(SelectProps {
-                value: Bind::default().with_model(value),
-                open: Bind::default().with_model(open),
-                height: Some(60.0),
-            })
-        } else {
-            div().into_element()
-        }
+        gui::component::show(
+            move || mounted.get(),
+            move || {
+                select_ui(SelectProps {
+                    value: Bind::default().with_model(value),
+                    open: Bind::default().with_model(open),
+                    height: Some(60.0),
+                })
+            },
+        )
+        .into_element()
     });
     let baseline = gui::ScrollHandle::live();
     for _ in 0..5 {
@@ -2646,11 +2648,10 @@ fn command_scenario_of(
             {
                 let flat = model.flat;
                 model.state.fit_rows(Some(300.0));
-                let options = gui::Computed::new(move || options_of(&flat.get().0.rows));
                 let row_model = model.clone();
                 let body = gui::list::virtual_each_in(
                     &model.state,
-                    move || flat.with(|f| u64::try_from(f.0.rows.len()).unwrap_or(u64::MAX)),
+                    model.clone(),
                     move |i| flat.with(|f| f.0.key(usize::try_from(i).unwrap_or(usize::MAX))),
                     move |row| {
                         let record = flat.with_untracked(|f| {
@@ -2668,11 +2669,9 @@ fn command_scenario_of(
                                     sections[section].heading(),
                                     (false, section, item),
                                     move || {
-                                        options.with(|places| {
-                                            places
-                                                .get(usize::try_from(row.index()).unwrap_or(usize::MAX))
-                                                .copied()
-                                                .flatten()
+                                        flat.with(|f| {
+                                            f.0.item_position(usize::try_from(row.index()).ok()?)
+                                                .map(|p| (p, f.0.item_count()))
                                         })
                                     },
                                 )
@@ -2769,7 +2768,14 @@ fn command_a11y() {
     s.settle().expect("settled");
     typed(&mut s, "number 12");
     plain(&mut s, NamedKey::ArrowDown);
-    insta::assert_snapshot!("command_a11y", a11y(&mut s));
+    let tree = access_tree(&mut s, &mut gui::text::TextSystem::new());
+    let list = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == gui::Role::ListBox)
+        .expect("command list");
+    assert_eq!(list.1.row_count(), Some(111));
+    insta::assert_snapshot!("command_a11y", dump(&tree));
 }
 
 #[test]
@@ -3771,41 +3777,47 @@ fn a_list_state_reused_after_its_listbox_left_calls_nothing_of_it() {
     let st = state;
     let mut s = scenario(move || {
         let state = st;
-        if boxed.get() {
-            gui::component::once::component(move || {
-                let list: Listbox<usize, Option<usize>> = Listbox::new(Bound::new(value), ListConfig::LISTBOX);
-                list.set_virtual(state, Rc::new(million));
-                {
-                    let options = million();
-                    let body = gui::list::virtual_each_in(
+        gui::component::dynamic_view(
+            move || boxed.get(),
+            move |boxed| {
+                if *boxed {
+                    gui::component::once::component(move || {
+                        let list: Listbox<usize, Option<usize>> = Listbox::new(Bound::new(value), ListConfig::LISTBOX);
+                        list.set_virtual(state, Rc::new(million));
+                        {
+                            let options = million();
+                            let body = gui::list::virtual_each_in(
+                                &state,
+                                move || 1000,
+                                |i| i,
+                                move |row| {
+                                    let i = usize::try_from(row.index()).unwrap_or(usize::MAX);
+                                    list.virtual_option(div().named("option").height(30.0), &*options, i)
+                                        .into_element()
+                                },
+                                |v| v,
+                            )
+                            .height(300.0)
+                            .width(300.0);
+                            list.virtual_content(body).into_element()
+                        }
+                    })
+                    .into_element()
+                } else {
+                    gui::list::virtual_each_in(
                         &state,
                         move || 1000,
                         |i| i,
-                        move |row| {
-                            let i = usize::try_from(row.index()).unwrap_or(usize::MAX);
-                            list.virtual_option(div().named("option").height(30.0), &*options, i)
-                                .into_element()
-                        },
+                        |_| div().named("row").height(30.0).into_element(),
                         |v| v,
                     )
                     .height(300.0)
-                    .width(300.0);
-                    list.virtual_content(body).into_element()
+                    .width(300.0)
+                    .into_element()
                 }
-            })
-            .into_element()
-        } else {
-            gui::list::virtual_each_in(
-                &state,
-                move || 1000,
-                |i| i,
-                |_| div().named("row").height(30.0).into_element(),
-                |v| v,
-            )
-            .height(300.0)
-            .width(300.0)
-            .into_element()
-        }
+            },
+        )
+        .into_element()
     });
     let o = spot(&s, "option", 2);
     s.click(o.0, o.1);

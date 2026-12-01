@@ -427,8 +427,12 @@ fn a_fault_held_in_one_window_leaves_anothers_cold_check_on() {
     let boom = Signal::new(false);
     let mut a = Scenario::measuring(
         move || {
-            assert!(!boom.get(), "held");
-            div().into_element()
+            div()
+                .width(move || {
+                    assert!(!boom.get(), "held");
+                    10.0
+                })
+                .into_element()
         },
         100,
         100,
@@ -439,10 +443,14 @@ fn a_fault_held_in_one_window_leaves_anothers_cold_check_on() {
     let probe = Rc::clone(&sampled);
     let mut b = Scenario::measuring(
         move || {
-            if gui::engine::forking() {
-                probe.set(true);
-            }
-            div().into_element()
+            div()
+                .width(move || {
+                    if gui::engine::forking() {
+                        probe.set(true);
+                    }
+                    10.0
+                })
+                .into_element()
         },
         100,
         100,

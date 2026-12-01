@@ -29,6 +29,36 @@ use std::path::{Path, PathBuf};
 /// Statics allowed though neither registered nor of an immutable type:
 /// the file (from the workspace root), the name, and why.
 const ALLOWED: &[(&str, &str, &str)] = &[
+    (
+        "crates/gui/src/clock.rs",
+        "EPOCH",
+        "The process wall-clock epoch is initialized once.",
+    ),
+    (
+        "crates/gui/src/field/replay.rs",
+        "ORIGINS",
+        "The serialized replay session publishes this origin to its driver and workers.",
+    ),
+    (
+        "crates/gui/src/field/replay.rs",
+        "REPLAYING",
+        "Cross-thread flag identifying a running replay under SERIAL.",
+    ),
+    (
+        "crates/gui/src/field/replay.rs",
+        "SERIAL",
+        "Serializes replay sessions sharing the process origin.",
+    ),
+    (
+        "crates/gui/src/field/replay.rs",
+        "SESSION",
+        "Monotonic identity of a replay session across its worker threads.",
+    ),
+    (
+        "crates/shadcn/examples/docs/docs/mod.rs",
+        "PAGE",
+        "Static page descriptor created by the docs macro, including its build function.",
+    ),
     // Data made once and never changed after (ADR-0028's list).
     ("crates/gui/src/icon.rs", "DRAWINGS", "the icon drawings, parsed once"),
     ("crates/gui/src/text/fonts.rs", "BLOB", "the font data, loaded once"),
@@ -351,12 +381,6 @@ const HANDLES: &[(&str, &str, &str)] = &[
         "Fork by value: one layout's output, as `Frame`; its `scroll_built` is the render's plan, never written after it is made",
     ),
     (
-        // K4c round 4, D034.
-        "crates/gui/src/list/virtual_list.rs",
-        "Taken",
-        "Fork by value, inside `State` (Fork(log)): which plan was taken in, a kept plan's number or a `Weak` naming a render's plan by identity, only compared, never upgraded or written through; a fork's copy is its own and goes with the fork",
-    ),
-    (
         "crates/gui/src/scroll.rs",
         "State",
         "Fork(log): a scroll handle's state, held in the handles' `ForkSlab` and saved whole at a fork's first write; the plan it is handed (`Built`) is never written after it is made, and its hooks are callbacks",
@@ -375,21 +399,6 @@ const HANDLES: &[(&str, &str, &str)] = &[
         "crates/primitives/src/splitter.rs",
         "Entry",
         "Shared: a splitter group's entry in its family's `Registry`, as `InFamily`: a registration a cold render does not make; its member is written by handlers and the drag, which a fork never runs",
-    ),
-    (
-        "crates/shadcn/src/combobox.rs",
-        "ComboboxContext",
-        "Shared: the provider's parts (a primitives combobox), whose state is signals and listed handles; given by context, never written through",
-    ),
-    (
-        "crates/shadcn/src/toggle_group.rs",
-        "ToggleGroupContext",
-        "Shared: the provider's group (a primitives toggle group), whose state is signals; an item's setup and unmount queue `refresh` after layout, which writes `order`, a signal the reactive arena forks",
-    ),
-    (
-        "crates/shadcn/src/resizable.rs",
-        "SaveLayout",
-        "Shared: an app's storage, as `MemoryStorage`: written only by `save`, which a timer runs after the layout changed, never a fork",
     ),
     // K4g: `Signal::new` asks `T: Clone` (ADR-0028), so the state a part
     // keeps in its signal derives `Clone`; no code clones it (the signal
@@ -648,6 +657,11 @@ fn policy_before(before: &str) -> Option<String> {
 /// `[Fork]` counters (an integer `Cell`) that are no identity, each with why: the
 /// rest mint only through `engine::unique_id` (ADR-0028, rule 3).
 const COUNTS: &[(&str, &str, &str)] = &[
+    (
+        "crates/gui/src/compositor/mod.rs",
+        "DRAWING_SEARCHES",
+        "Test measurement of drawing lookups, independent of resource identity.",
+    ),
     (
         "crates/gui/src/random.rs",
         "STATE",
@@ -1036,6 +1050,16 @@ fn advanced_by_hand(src: &str, f: &str) -> bool {
 /// immutable once made (ADR-0028), as a fork neither enters nor puts it
 /// back, so what one wrote there would stand live.
 const SHARED_CELLS: &[(&str, &str, &str)] = &[
+    (
+        "crates/gui/src/field/replay.rs",
+        "PUBLISHER",
+        "Published by the replay driver. Field time and progress writes check field_world_is_live.",
+    ),
+    (
+        "crates/gui/src/field/replay.rs",
+        "TRACE",
+        "The replay driver's observations. Recorder contributions run in with_live and read_paste checks field_world_is_live before consuming input.",
+    ),
     (
         "crates/gui/src/field.rs",
         "LIVE",
@@ -1738,6 +1762,28 @@ fn unlisted_handles(found: &[(String, String)]) -> Vec<String> {
 /// only through `engine::call_out`). A new one fails until it is reviewed
 /// and listed here (Codex 1, Opus nit 3, F1 review 6).
 const CLOSURES: &[&str] = &[
+    "crates/gui/src/component.rs | BindGetter.0 | Reads an externally bound model inline under the getter guard.",
+    "crates/gui/src/chunk/plot.rs | Reader.0 | Samples the plot property inside its owner’s phase.",
+    "crates/gui/src/component.rs | Mount.Body | Instance setup invoked untracked once by mount_child inside the owning scope.",
+    "crates/gui/src/element.rs | InputRead.read | Pure input mode read during layout.",
+    "crates/gui/src/element.rs | TabTarget.Bound.read | Pure focus ordering read during layout.",
+    "crates/gui/src/layer.rs | BoundLayer.read | Pure layer policy evaluated in the owning node's phase.",
+    "crates/gui/src/layout/binding.rs | PhaseBinding.read | Evaluated inline by the phase tracker of the mounted node.",
+    "crates/shadcn/src/calendar.rs | HeadingBuilder | Builds the calendar heading in its owning view.",
+    "crates/shadcn/src/code_block.rs | CodeBlock.body_styles | Consumed while constructing the styled code block.",
+    "crates/shadcn/src/combobox.rs | DrawRow | Builds an option within the windowed row's view.",
+    "crates/shadcn/src/dialog.rs | ModalRoot.trigger_when | Tracked visibility predicate of the trigger's show.",
+    "crates/shadcn/src/dropdown_menu.rs | ChoiceBody.0 | Builds a choice in its menu view.",
+    "crates/shadcn/src/dropdown_menu.rs | MenuTrigger.0 | Constructs the menu trigger within its view.",
+    "crates/shadcn/src/dropdown_menu.rs | RowBody.0 | Builds a mounted menu row.",
+    "crates/shadcn/src/message_scroller.rs | MessageScrollerViewport.viewport | Styles the virtual list viewport as the list is built.",
+    "crates/shadcn/src/navigation_menu.rs | PanelChild | Builds a child in the navigation panel's view.",
+    "crates/shadcn/src/navigation_menu.rs | PanelView | Constructs navigation panel content in its owner's view.",
+    "crates/shadcn/src/number_field.rs | Content | Configures the field parts during their construction.",
+    "crates/shadcn/src/popover.rs | PopoverRoot.wrap | Constructs the popover wrapper in the component body.",
+    "crates/shadcn/src/radio_group.rs | MakeRow | Builds an item in the radio group's view.",
+    "crates/shadcn/src/tags_input.rs | TagsInputRoot.item | Constructs the tag in the mounted keyed row.",
+    "crates/shadcn/src/tooltip.rs | TooltipRoot.enabled | Reads the tooltip's availability at its owner.",
     "crates/gui/src/element.rs | Deferred.bound | pure positioning read by the retained layer's layout binding",
     "crates/gui/src/members.rs | ValueOf | borrows a member's resolved value during registration, for the duration of the join only",
     "crates/shadcn/src/select.rs | SelectRoot.body | builds the select parts in the root's setup, once per mount",
@@ -1779,11 +1825,8 @@ const CLOSURES: &[&str] = &[
     "crates/gui/src/testing.rs | Run | a test scheduler's step",
     "crates/gui/src/component.rs | Callback.f | `Callback`'s closure: `call` goes through `call_out`",
     "crates/gui/src/component.rs | Derive.0 | a derivation, run by the render: pure",
-    "crates/gui/src/component.rs | Render | a component's render: pure",
-    "crates/gui/src/component.rs | Pending.<F> | a component's setup, run as it mounts: pure, by the render's rule",
     "crates/gui/src/component.rs | Fallthrough | a style passed down, run by the build: pure",
     "crates/gui/src/component.rs | Instance.mounted | post hooks: `run_post` runs none in a fork",
-    "crates/gui/src/component.rs | Instance.updated | post hooks: `run_post` runs none in a fork",
     "crates/gui/src/component.rs | PostHook | post hooks: `run_post` runs none in a fork",
     "crates/gui/src/mailbox.rs | Wake | wakes the window from another thread: no state of a fork",
     "crates/gui/src/mailbox.rs | Drain | a mailbox's drain: `deliver` runs none in a fork",
@@ -1819,7 +1862,6 @@ const CLOSURES: &[&str] = &[
     "crates/gui/src/list/view.rs | Inner.wake | the views' own: asks again, never in a fork",
     // primitives: derivations a render or layout reads (pure), and the
     // components' own writes, whose callers' callbacks are `Callback`s.
-    "crates/primitives/src/accordion.rs | State.options | options read by the render: pure",
     "crates/primitives/src/avatar.rs | AvatarImage.load | the image's load state, read: pure",
     "crates/primitives/src/avatar.rs | Fallback.status | the image's status, read: pure",
     "crates/primitives/src/carousel.rs | CarouselNames.slide_label | an accessible name, formatted: pure",
@@ -1857,7 +1899,6 @@ const CLOSURES: &[&str] = &[
     "crates/primitives/src/tree.rs | TreeData.label | a node's text for typeahead, read: pure",
     "crates/primitives/src/tree.rs | TreeData.availability | a node's availability, read: pure",
     // shadcn: what builds or styles a part (run by the render: pure).
-    "crates/shadcn/src/alert_dialog.rs | AlertDialogButton.part | builds a button part, run by the render: pure",
     "crates/shadcn/src/checkbox.rs | Class | styles a part, run by the render: pure",
     "crates/shadcn/src/command.rs | RowFn | builds a row, run by the render: pure",
     "crates/shadcn/src/input.rs | Refine | refines an input as it is built: pure",
@@ -1866,15 +1907,9 @@ const CLOSURES: &[&str] = &[
     "crates/shadcn/src/message_scroller.rs | IsAnchor | whether a row anchors: a predicate, pure",
     "crates/shadcn/src/message_scroller.rs | Row | builds a row, run by the render: pure",
     "crates/shadcn/src/message_scroller.rs | Meta | a message's id and whether it anchors, read by the render: pure",
-    "crates/shadcn/src/message_scroller.rs | MessageScrollerViewportProps.viewport | styles the viewport, run by the render: pure",
     "crates/shadcn/src/native_select.rs | BoxClass | styles a part, run by the render: pure",
-    "crates/shadcn/src/navigation_menu.rs | PanelSlot | builds a panel, run by the render: pure",
-    "crates/shadcn/src/questionnaire.rs | QuestionnaireView.0 | builds a step's view, run by the render: pure",
     "crates/shadcn/src/sonner.rs | ToastDescription.View | builds a description, run by the render: pure",
     "crates/shadcn/src/sonner.rs | ToastClass | styles a toast, run by the render: pure",
-    "crates/shadcn/src/stepper.rs | Fill | builds a step, run by the render: pure",
-    "crates/shadcn/src/theme/handle.rs | Edit.0 | a theme edit, applied to the value it is given: pure",
-    "crates/shadcn/src/toggle_group.rs | ToggleGroupContext.look | the look read by the render: pure",
 ];
 
 /// Whether `CLOSURES` lists `name` of `path`.

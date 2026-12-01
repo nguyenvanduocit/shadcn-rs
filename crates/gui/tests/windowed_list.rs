@@ -1,18 +1,12 @@
-//! The windowed list (ADR-0026, K4c) against the list whose window is
-//! chosen at render, like for like: the stress scene `list`'s rows (one
-//! in seven two lines tall) and its script (wheel 5000, the middle, wheel
-//! 3000 and -6000, the end, the start, then 30 wheels of 100), at ten
-//! thousand and ten million rows. Each step's median time over the runs
-//! and its most allocations on the UI thread are printed (run it with
-//! `--release --nocapture` for numbers); the windowed list's steps stay
-//! within the scene's allocation budgets, a frame at rest allocates no
-//! more than the other list's, and no scroll moves a row.
+//! The windowed list (ADR-0026, K4c) drives the stress scene's scroll script at
+//! ten thousand and ten million rows. Each step records its median time,
+//! maximum UI-thread allocations and actual keyed row operations.
 
 use std::time::{Duration, Instant};
 
 use gui::app::Scenario;
 use gui::component::{StructureStats, structure_stats};
-use gui::list::{ListState, virtual_each, virtual_list};
+use gui::list::{ListState, virtual_each};
 use gui::prelude::*;
 use gui::{Color, Element, div, text};
 
@@ -47,20 +41,9 @@ fn row(i: u64) -> Element {
     d.into_element()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Path {
-    /// `virtual_list`: the window chosen as its owner renders.
-    Render,
-    /// `virtual_each`: the window a keyed `each`'s source.
-    Each,
-}
-
-fn page(path: Path, state: ListState, count: u64) -> impl Fn() -> Element + 'static {
+fn page(state: ListState, count: u64) -> impl Fn() -> Element + Clone + 'static {
     move || {
-        let list = match path {
-            Path::Render => virtual_list(&state, count, |i| i, row),
-            Path::Each => virtual_each(&state, move || count, |i| i, |r| row(r.index_untracked())),
-        };
+        let list = virtual_each(&state, move || count, |i| i, |r| row(r.key()));
         div()
             .size(pct(100.0))
             .padding(24.0)
@@ -121,9 +104,9 @@ fn since(before: StructureStats) -> StructureStats {
 }
 
 #[expect(clippy::unwrap_used, reason = "a scenario that cannot run is a failed test")]
-fn run(path: Path, count: u64, runs: usize) -> (Vec<Step>, u64) {
+fn run(count: u64, runs: usize) -> (Vec<Step>, u64) {
     let state = ListState::new(36.0);
-    let mut s = Scenario::measuring(page(path, state, count), 1024, 768, 1.0).unwrap();
+    let mut s = Scenario::measuring(page(state, count), 1024, 768, 1.0).unwrap();
     s.settle().unwrap();
     s.hover(500.0, 400.0);
     // Warm: the glyphs, the layout pool.
@@ -178,28 +161,30 @@ fn run(path: Path, count: u64, runs: usize) -> (Vec<Step>, u64) {
 }
 
 #[test]
-fn the_windowed_list_against_the_list_built_at_render() {
+fn the_windowed_list_keeps_its_scroll_and_steady_frame_budgets() {
     let runs = if cfg!(debug_assertions) { 1 } else { 15 };
-    for count in [10_000, 10_000_000] {
-        let (render, render_steady) = run(Path::Render, count, runs);
-        let (each, each_steady) = run(Path::Each, count, runs);
+    // Recorded K4c release binary from 2026-11-27, 15 runs per workload.
+    // See docs/m10/k8-r1-report.md for the executable and full measurement.
+    for (count, render, render_steady) in [
+        (10_000, [2645, 4747, 3976, 3434, 3689, 3492, 1059], 4_u64),
+        (10_000_000, [2645, 4973, 4147, 3587, 3906, 3493, 1063], 4),
+    ] {
+        let (each, each_steady) = run(count, runs);
         eprintln!(
-            "{count} rows, median of {runs}: step | render ms, allocations/frame | each ms, allocations/frame, mounts, unmounts, moves"
+            "{count} rows, median of {runs}: step | historical render allocations/frame | ms, allocations/frame, mounts, unmounts, moves"
         );
-        for (r, e) in render.iter().zip(&each) {
+        for (e, previous) in each.iter().zip(render) {
             eprintln!(
-                "  {:<14} | {:>7.2} {:>6} | {:>7.2} {:>6} {:>4} {:>4} {:>2}",
-                r.name,
-                r.time.as_secs_f64() * 1e3,
-                r.allocations,
+                "  {:<14} | {previous:>6} | {:>7.2} {:>6} {:>4} {:>4} {:>2}",
+                e.name,
                 e.time.as_secs_f64() * 1e3,
                 e.allocations,
                 e.structure.mounts,
                 e.structure.unmounts,
-                e.structure.moves,
+                e.structure.moves
             );
         }
-        eprintln!("  at rest, allocations | render {render_steady} | each {each_steady}");
+        eprintln!("  at rest: {each_steady} allocations");
         for e in &each {
             assert_eq!(e.structure.moves, 0, "{count} rows, {}: a scroll moves no row", e.name);
         }

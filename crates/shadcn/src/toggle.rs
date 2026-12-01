@@ -8,7 +8,7 @@
 
 use gui::Properties;
 use gui::prelude::*;
-use gui::{Bind, Div, Element, Model, Slot, div};
+use gui::{Bind, Div, Element, Model, div};
 use primitives::{Availability, toggle as part};
 
 use crate::focus::StateLook;
@@ -42,7 +42,7 @@ pub fn toggle<V, S>(variant: impl IntoValue<ToggleVariant, V>, size: impl IntoVa
         pressed: Bind::default(),
         shown: None,
         disabled: Prop::fixed(false),
-        children: Slot(Vec::new()),
+        children: Vec::new(),
     }
 }
 
@@ -54,7 +54,7 @@ pub struct Toggle {
     pressed: Bind<bool>,
     shown: Option<Prop<bool>>,
     disabled: Prop<bool>,
-    children: Slot<Vec<Element>>,
+    children: Vec<Element>,
 }
 
 impl Toggle {
@@ -97,7 +97,7 @@ impl Toggle {
 
     #[must_use]
     pub fn child(mut self, child: impl IntoElement) -> Self {
-        self.children.0.push(child.into_element());
+        self.children.push(child.into_element());
         self
     }
 }
@@ -114,7 +114,7 @@ impl IntoElement for Toggle {
                     change.call(v);
                 },
             )
-            .children(self.children.0)
+            .children(self.children)
         })
         .named("toggle")
         .into_element()

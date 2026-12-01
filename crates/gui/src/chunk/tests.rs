@@ -586,7 +586,7 @@ mod plots {
         s.push(1000, 3.0);
         sc.settle().unwrap();
         let r = sc.take_reports().pop().unwrap();
-        assert!(r.rendered.is_empty(), "no instance renders: {:?}", r.rendered);
+        assert!(r.setups.is_empty(), "no instance sets up: {:?}", r.setups);
         assert_eq!(r.paint.recorded, 1, "only the plot's chunk records: {}", r.paint);
         assert!(r.drawn.uploaded < 4096, "one point and its nodes: {}", r.drawn.uploaded);
     }

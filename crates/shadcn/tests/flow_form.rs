@@ -502,7 +502,7 @@ fn click_control(s: &mut Scenario, name: &str) -> Result<(), ScenarioError> {
 }
 
 fn controlled_bool(
-    build: impl Fn(Signal<bool>, gui::Callback<bool>) -> gui::Element + 'static,
+    build: impl Fn(Signal<bool>, gui::Callback<bool>) -> gui::Element + Clone + 'static,
 ) -> Result<(), ScenarioError> {
     let shown = Signal::new(true);
     let requests = Signal::new(Vec::<bool>::new());

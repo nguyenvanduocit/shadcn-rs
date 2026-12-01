@@ -27,7 +27,7 @@ pub(super) fn kind_of(el: &Element) -> u8 {
         Element::Figures(_) => 5,
         Element::Image(_) => 6,
         Element::Deferred(_) => 7,
-        Element::Component(_) => 8,
+        Element::Instance(_) => 8,
         Element::Drawn(_) => 9,
         Element::Empty => 0,
     }
@@ -117,6 +117,6 @@ fn element_shows(el: &Element, kind: u8) -> bool {
         Element::Drawn(_) => kind == 4 || kind == 0,
         Element::Image(_) => kind == 5 || kind == 0,
         Element::Input(_) => kind == 6,
-        Element::Deferred(_) | Element::Component(_) | Element::Empty => false,
+        Element::Deferred(_) | Element::Instance(_) | Element::Empty => false,
     }
 }

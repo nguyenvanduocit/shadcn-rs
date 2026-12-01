@@ -600,7 +600,7 @@ fn differential(
 ) -> (Vec<String>, Vec<String>) {
     use crate::app::Scenario;
     use crate::element::{IntoElement, div, text};
-    use crate::list::{ListState, View, Views, virtual_list};
+    use crate::list::{ListState, View, Views, virtual_each};
     use crate::reactive::{Collection, Scope};
     use crate::style::FontFamily;
     use crate::styled::Styled;
@@ -671,8 +671,12 @@ fn differential(
     let app_root = Rc::new(root_scope.as_ref().map(|o| {
         o.run(|| {
             crate::component::Root::new(move || {
-                assert!(!fail.get(), "the app's root fails");
-                text("app root").into_element()
+                crate::component::dynamic_view(
+                    move || {
+                        assert!(!fail.get(), "the app's root fails");
+                    },
+                    |()| text("app root"),
+                )
             })
         })
     }));
@@ -708,103 +712,108 @@ fn differential(
     let root_scope_ui = root_scope;
     let ui = move || {
         let armed = Rc::clone(&armed);
-        if super::forking() {
-            match window_probe_ui.take() {
-                Some(true) => {
-                    if let Some(w) = second_ui.borrow_mut().as_mut() {
-                        // The check's copy of the window closes; what
-                        // its close says is the check's too.
-                        drop(w.close());
+        let only_checked = div()
+            .font_family(FontFamily::GEIST_MONO)
+            .font_weight(800)
+            .child(text("only the check"))
+            .display(move || {
+                if super::forking() {
+                    match window_probe_ui.take() {
+                        Some(true) => {
+                            if let Some(w) = second_ui.borrow_mut().as_mut() {
+                                // The check's copy of the window closes; what
+                                // its close says is the check's too.
+                                drop(w.close());
+                            }
+                        }
+                        Some(false) => drop(second_ui.borrow_mut().take()),
+                        None => {}
                     }
                 }
-                Some(false) => drop(second_ui.borrow_mut().take()),
-                None => {}
-            }
-        }
-        // In a check only: text no live frame shows, and the parked values
-        // whose disposal faults.
-        let mut only_checked = None;
-        if super::forking()
-            && let Some(ends) = spec_ui.take()
-        {
-            if let Some(r) = root_ui.as_ref() {
-                let _ = r.resolve();
-                if ends {
-                    r.close();
+                // In a check only: text no live frame shows, and the parked values
+                // whose disposal faults.
+                if super::forking()
+                    && let Some(ends) = spec_ui.take()
+                {
+                    if let Some(r) = root_ui.as_ref() {
+                        let _ = r.resolve();
+                        if ends {
+                            r.close();
+                        }
+                    }
+                    if ends && let Some(o) = root_scope_ui {
+                        o.dispose();
+                    }
                 }
-            }
-            if ends && let Some(o) = root_scope_ui {
-                o.dispose();
-            }
-        }
-        if super::forking() {
-            if stray_ui.get() {
-                only_checked = Some(
-                    div()
-                        .font_family(FontFamily::GEIST_MONO)
-                        .font_weight(800)
-                        .child(text("only the check"))
-                        .into_element(),
-                );
-            }
-            if let Some(pins) = teardown_ui.take() {
-                // The engine's own writes first: its copies of live
-                // handles, which the disposal drops past every fault.
-                // (The list's own scroll handle is written by every
-                // check's layout: its shadow shares the live callbacks.)
-                HELD.with_borrow_mut(|h| {
-                    if let Some(copied) = h.get(&1).cloned() {
-                        h.insert(1, copied);
-                    }
+                if super::forking()
+                    && let Some(pins) = teardown_ui.take()
+                {
+                    // The engine's own writes first: its copies of live
+                    // handles, which the disposal drops past every fault.
+                    // (The list's own scroll handle is written by every
+                    // check's layout: its shadow shares the live callbacks.)
+                    HELD.with_borrow_mut(|h| {
+                        if let Some(copied) = h.get(&1).cloned() {
+                            h.insert(1, copied);
+                        }
+                    });
+                    let boom: Box<dyn std::any::Any> = Box::new(Boom);
+                    let again: Box<dyn std::any::Any> = Box::new(Boom);
+                    let views: Box<dyn std::any::Any> = Box::new(old_ui.borrow().clone());
+                    PARKED.with_borrow_mut(|v| {
+                        // Two faults, the views between or after them.
+                        if pins {
+                            v.extend([boom, views, again]);
+                        } else {
+                            v.extend([views, boom, again]);
+                        }
+                    });
+                }
+                SLAB.with_borrow_mut(|s| {
+                    let handle = s.insert(7);
+                    s.remove(handle);
                 });
-                let boom: Box<dyn std::any::Any> = Box::new(Boom);
-                let again: Box<dyn std::any::Any> = Box::new(Boom);
-                let views: Box<dyn std::any::Any> = Box::new(old_ui.borrow().clone());
-                PARKED.with_borrow_mut(|v| {
-                    // Two faults, the views between or after them.
-                    if pins {
-                        v.extend([boom, views, again]);
-                    } else {
-                        v.extend([views, boom, again]);
-                    }
-                });
-            }
-        }
-        let mono_text = mono.get().then(|| {
-            div()
-                .font_family(FontFamily::GEIST_MONO)
-                .font_weight(500)
-                .child(text("mono"))
-                .into_element()
-        });
-        let row = move |i: u64| {
-            if let Some(at) = armed.get()
-                && super::forking()
-                && super::fork_work_done() > at
-            {
-                armed.set(None);
-                panic!("a row of the check fails");
-            }
-            let shown = view.with(|v| v.row(usize::try_from(i).unwrap_or(usize::MAX)));
-            div().height(24.0).child(text(format!("row {shown:?}"))).into_element()
+                if super::forking() && stray_ui.get() {
+                    crate::Display::Block
+                } else {
+                    crate::Display::None
+                }
+            });
+        let mono_text = crate::component::show(
+            move || mono.get(),
+            || {
+                div()
+                    .font_family(FontFamily::GEIST_MONO)
+                    .font_weight(500)
+                    .child(text("mono"))
+                    .into_element()
+            },
+        );
+        let row = move |row: crate::list::ListRow| {
+            let armed = Rc::clone(&armed);
+            div().height(24.0).child(crate::text_bound(move || {
+                if let Some(at) = armed.get()
+                    && super::forking()
+                    && super::fork_work_done() > at
+                {
+                    armed.set(None);
+                    panic!("a row of the check fails");
+                }
+                let shown = view.with(|v| v.row(usize::try_from(row.index()).unwrap_or(usize::MAX)));
+                format!("row {shown:?}")
+            }))
         };
-        // The render makes and ends a handle (a slab entry), as a render
-        // may: a check renders again, so it allocates in the check's world.
-        SLAB.with_borrow_mut(|s| {
-            let handle = s.insert(7);
-            s.remove(handle);
-        });
         div()
             .width(300.0)
             .child(
                 div()
                     .height(40.0)
-                    .child(text(format!("count {}", count.get())))
+                    .child(crate::text_bound(move || format!("count {}", count.get())))
                     .on_click(move |_| count.update(|n| *n += 1)),
             )
             .child(mono_text)
             .child(only_checked)
-            .child(virtual_list(&st, u64::from(ROWS), |i| i, row).height(360.0))
+            .child(virtual_each(&st, || u64::from(ROWS), |i| i, row).height(360.0))
             .into_element()
     };
     let mut s = Scenario::measuring(ui, 300, 400, 1.0).expect("a scenario");
@@ -1198,33 +1207,39 @@ fn checks_at_generated_boundaries_change_no_live_step() {
 #[test]
 fn a_check_cancelled_midway_reports_cancelled_and_changes_nothing_live() {
     use crate::app::Scenario;
-    use crate::element::{IntoElement, div, text};
+    use crate::element::{IntoElement, div, text_bound};
     use crate::styled::Styled;
     use std::rc::Rc;
     let armed = Rc::new(Cell::new(false));
     let a = Rc::clone(&armed);
-    // Whether the cancelled check built past its next point: the child's
-    // render is one, so it must not run.
+    // Whether the cancelled check built past its next point: the text binding
+    // belongs to layout, after the structure source's cancellation point.
     let reached = Rc::new(Cell::new(false));
     let r = Rc::clone(&reached);
     let count = crate::Signal::new(0_u32);
     let ui = move || {
-        if a.get() && super::forking() {
-            a.set(false);
-            super::cancel_check();
-        }
+        let a = Rc::clone(&a);
         let r = Rc::clone(&r);
         div()
             .width(200.0)
-            .child(text(format!("count {}", count.get())))
-            .child(crate::component::component((), move |_| {
+            .child(crate::component::show(
                 move || {
-                    if super::forking() {
-                        r.set(true);
+                    if a.get() && super::forking() {
+                        a.set(false);
+                        super::cancel_check();
                     }
-                    crate::element::Element::Empty
-                }
-            }))
+                    true
+                },
+                move || {
+                    let r = Rc::clone(&r);
+                    text_bound(move || {
+                        if super::forking() {
+                            r.set(true);
+                        }
+                        format!("count {}", count.get())
+                    })
+                },
+            ))
             .on_click(move |_| count.update(|n| *n += 1))
             .into_element()
     };
@@ -1236,7 +1251,7 @@ fn a_check_cancelled_midway_reports_cancelled_and_changes_nothing_live() {
     reached.set(false);
     assert_eq!(s.check_report(), super::CheckReport::Cancelled);
     assert!(!armed.get(), "the check ran up to its cancellation");
-    assert!(!reached.get(), "and stopped at its next point: the child's render");
+    assert!(!reached.get(), "and stopped before evaluating the child's binding");
     assert_eq!(
         crate::inspect::dump(&s.pipeline().frame().nodes),
         before,
@@ -1701,8 +1716,8 @@ struct Page {
 /// list shows a worker's order of the rows and a second view waits on the
 /// list's heights (a claimant).
 fn page_checks(n: u64, worker: bool) -> Page {
-    use crate::element::{IntoElement, div, text};
-    use crate::list::{ListState, View, Views, virtual_list};
+    use crate::element::{IntoElement, div};
+    use crate::list::{ListState, View, Views, virtual_each};
     use crate::reactive::Collection;
     use crate::styled::Styled;
     use std::time::Instant;
@@ -1740,13 +1755,15 @@ fn page_checks(n: u64, worker: bool) -> Page {
         keep.push(waiting);
     }
     let ui = move || {
-        let row = move |i: u64| {
-            let shown = view.with(|v| v.row(usize::try_from(i).unwrap_or(usize::MAX)));
-            text(format!("row {shown:?}")).into_element()
+        let row = move |r: crate::list::ListRow| {
+            crate::text_bound(move || {
+                let shown = view.with(|v| v.row(usize::try_from(r.index()).unwrap_or(usize::MAX)));
+                format!("row {shown:?}")
+            })
         };
         div()
             .width(300.0)
-            .child(virtual_list(&list, n, |i| i, row).height(400.0))
+            .child(virtual_each(&list, move || n, |i| i, row).height(400.0))
             .into_element()
     };
     let mut s = crate::app::Scenario::measuring(ui, 300, 400, 1.0).expect("a scenario");

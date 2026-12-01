@@ -14,7 +14,7 @@ use primitives::context::{MissingRoot, take_missing_roots};
 use shadcn::{command_input, command_list};
 
 /// What `make` reported when mounted: drained before, so only this mount's.
-fn reports(make: impl Fn() -> Element + 'static) -> Vec<MissingRoot> {
+fn reports(make: impl Fn() -> Element + Clone + 'static) -> Vec<MissingRoot> {
     take_missing_roots();
     let mut s = Scenario::measuring(make, 400, 300, 1.0).expect("a scenario");
     s.settle().expect("settled");

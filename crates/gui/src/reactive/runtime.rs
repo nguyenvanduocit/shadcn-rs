@@ -203,9 +203,6 @@ pub(crate) struct Node {
     pub(crate) label: Option<&'static str>,
     flush_epoch: u32,
     flush_runs: u32,
-    /// The signal whose write last notified it (an effect or render: why
-    /// it runs; devtools' "why did this render").
-    woken_by: usize,
     /// The frame ([`Runtime::frame`]) its last tracked read was in, and the
     /// phases that read it in that frame (bits of [`Phase`]): the late-write
     /// check (ADR-0013).
@@ -238,7 +235,6 @@ impl Node {
             label: None,
             flush_epoch: 0,
             flush_runs: 0,
-            woken_by: NONE,
             read_frame: 0,
             read_phases: 0,
             born_in: 0,
@@ -281,7 +277,6 @@ impl Node {
             label: self.label,
             flush_epoch: self.flush_epoch,
             flush_runs: self.flush_runs,
-            woken_by: self.woken_by,
             read_frame: self.read_frame,
             read_phases: self.read_phases,
             born_in: self.born_in,
@@ -483,10 +478,6 @@ pub(crate) struct Runtime {
     pub(crate) settle: Settle,
     pub(crate) counts: Counts,
     pub(crate) trace: Option<ReactiveTrace>,
-    /// The signal being written while its subscribers are notified.
-    writer: usize,
-    /// While a render's mark runs: the signal whose write woke it.
-    pub(crate) waking: Option<SignalRef>,
     /// The frame running now and its phase (the late-write check). In the
     /// layout phase, `settles` says another pass follows a write that
     /// dirties what was read (the frame's layout loop): such a write is not late.
@@ -563,7 +554,6 @@ crate::engine::engine_local! {
     /// live state kept on its first write and put back at the end.
     [Fork(cold_enter, cold_drain, cold_exit)] static RUNTIME: RefCell<Runtime> = RefCell::new(Runtime {
         active_sub: NONE,
-        writer: NONE,
         frame: 1,
         ..Runtime::default()
     });
@@ -1556,11 +1546,7 @@ impl Runtime {
 
     /// Queue `effect`, and every watching effect that owns it, owners first.
     fn notify(&mut self, effect: usize) {
-        let writer = self.writer;
-        let structure = self.node_mut(effect).is_some_and(|n| {
-            n.woken_by = writer;
-            n.state & state::STRUCTURE != 0
-        });
+        let structure = self.node(effect).is_some_and(|n| n.state & state::STRUCTURE != 0);
         // A control node's source changed: its commit is pending, and
         // controlled effects wait for it (D037).
         if structure {
@@ -1897,9 +1883,7 @@ impl Runtime {
         let subs = self.node(i).map_or(NONE, |n| n.subs);
         if subs != NONE {
             let inner = self.run_depth > 0;
-            let outer = std::mem::replace(&mut self.writer, i);
             self.propagate(subs, inner);
-            self.writer = outer;
             return self.batch_depth == 0;
         }
         false
@@ -2160,14 +2144,11 @@ fn run(i: usize) {
         // the frame renders it through `track_render`.
         let mark = with(|rt| {
             rt.set_flags(i, flag::DIRTY);
-            let by = rt.node(i).map_or(NONE, |n| n.woken_by);
-            rt.waking = (by != NONE).then(|| rt.signal_ref(by));
             rt.node(i).and_then(|n| n.run.clone())
         });
         if let Some(mark) = mark {
             untracked_call(|| mark());
         }
-        with(|rt| rt.waking = None);
         return;
     }
     if dirty {
@@ -2853,8 +2834,6 @@ struct Aside {
     settle: Settle,
     counts: Counts,
     trace: Option<ReactiveTrace>,
-    writer: usize,
-    waking: Option<SignalRef>,
     frame: u32,
     phase: Phase,
     settles: bool,
@@ -3044,8 +3023,6 @@ impl Runtime {
             settle,
             counts,
             trace,
-            writer,
-            waking,
             frame,
             phase,
             settles,
@@ -3083,8 +3060,6 @@ impl Runtime {
         self.active_owner = active_owner;
         self.unwatching = unwatching;
         self.counts = counts;
-        self.writer = writer;
-        self.waking = waking;
         self.frame = frame;
         self.phase = phase;
         self.settles = settles;
@@ -3123,8 +3098,6 @@ fn cold_enter() -> Box<dyn Any> {
             settle: std::mem::take(&mut rt.settle),
             counts: rt.counts,
             trace: rt.trace.take(),
-            writer: std::mem::replace(&mut rt.writer, NONE),
-            waking: rt.waking.take(),
             frame: rt.frame,
             phase: rt.phase,
             settles: rt.settles,

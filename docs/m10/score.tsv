@@ -11,3 +11,4 @@ date	commit	dirty	legacy_total	once_sites	legacy_slice	legacy_base	legacy_form	l
 2026-11-30 20:42	26431064	119	187	401	13	0	0	0	0	6	33	5	0	112	18	0		85	81	96	24h old	85		5.356	9128	4321	0	14h old	28/34	2.0	0.0	PORT-form done	2973	27				K8 PORT-form PORT-data PORT-content API RELEASE	36	24
 2026-11-30 21:02	26431064	130	181	415	13	0	0	0	0	0	33	5	0	112	18	0		85	81	96	25h old	85		5.356	9128	4321	0	15h old	28/34	2.0	0.0	PORT-form round 2 verification	2997	38	55	0	0	K8 PORT-form PORT-data PORT-content API RELEASE	35	24	38	38
 2026-11-30 21:23	3f1c4f67	16	181	415	13	0	0	0	0	0	33	5	0	112	18	0		85	81	96	25h old	85		5.356	9128	4321	0	15h old	30/34	2.0	0.1	PORT-form + PORT-data done (3f1c4f67)	2998	38				K8 PORT-content API RELEASE	31	22		
+2026-12-01 14:38	3ab3ddb4	152	0	478	0	0	0	0	0	0	0	0	0	0	0	0		85	81	96	42h old	85		5.356	9128	4321	0	32h old	31/34	2.0	0.1	K8 D151–D156, run-once roots and keyed virtual rows	3049	41	57	0	0	K8 API RELEASE	26	24	41	41

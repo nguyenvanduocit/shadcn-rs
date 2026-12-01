@@ -134,7 +134,7 @@ fn swatch(_: usize) -> ComponentElement {
 type Installed = Rc<Cell<Option<(ThemeHandle, DesignHandle)>>>;
 
 /// An app installing `Theme::default()` and vega in its root's setup, around what `body` builds.
-fn app<B: IntoElement>(body: impl Fn() -> B + Clone + 'static) -> (impl Fn() -> gui::Element, Installed) {
+fn app<B: IntoElement>(body: impl Fn() -> B + Clone + 'static) -> (impl Fn() -> gui::Element + Clone, Installed) {
     let installed: Installed = Rc::new(Cell::new(None));
     let keep = Rc::clone(&installed);
     let render = move || {
@@ -163,7 +163,7 @@ fn switch(s: &mut Scenario, cause: &str, f: &dyn Fn()) {
     let r = s.frame(cause);
     assert!(r.is_ok(), "{cause}: a frame");
     let Ok(r) = r else { return };
-    assert!(r.rendered.is_empty(), "{cause}: no instance renders: {:?}", r.rendered);
+    assert!(r.setups.is_empty(), "{cause}: no instance sets up: {:?}", r.setups);
     assert_eq!(r.layout.misses, 0, "{cause}: nothing lays out: {:?}", r.layout);
     assert_eq!(
         r.layout.placements, 0,
@@ -210,7 +210,7 @@ fn switching_theme_or_scheme_renders_and_lays_out_nothing() {
     s.act("height", || d.update(|d| d.size.default = 40.0));
     let r = s.frame("height");
     assert!(
-        r.as_ref().is_ok_and(|r| r.rendered.is_empty()),
+        r.as_ref().is_ok_and(|r| r.setups.is_empty()),
         "a style switch renders nothing"
     );
     assert!(r.is_ok_and(|r| r.layout.misses > 0), "a height lays out");
@@ -242,7 +242,7 @@ fn a_subtree_override_follows_an_app_wide_switch() {
 
     s.act("dark", || t.update(|t| t.scheme = Scheme::Dark));
     let r = s.frame("dark");
-    assert!(r.is_ok_and(|r| r.rendered.is_empty()), "the override renders nothing");
+    assert!(r.is_ok_and(|r| r.setups.is_empty()), "the override renders nothing");
     assert_eq!(it.scheme(), Scheme::Dark, "the subtree follows the app's scheme");
     assert_eq!(it.radius(), 0.0, "and keeps its own radius");
     assert_eq!(

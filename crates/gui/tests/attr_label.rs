@@ -218,21 +218,25 @@ fn label_activates_the_live_carrier_in_either_order() {
         let calls = Signal::new(Vec::new());
         let mut s = Scenario::measuring(
             move || {
-                let g = generation.get();
                 let label = label(target).key(7).child(gui::text("Choice"));
-                let mut control = div().key(8).disabled(move || disabled.get());
-                if g != 0 {
-                    control = control.child(
-                        div()
-                            .key(g)
-                            .node_ref(target)
-                            .track_focus(focus)
-                            .role(role)
-                            .on_click(move |_| calls.update(|v| v.push(g)))
-                            .on_click(move |_| calls.update(|v| v.push(9)))
-                            .child(gui::text("Control")),
-                    );
-                }
+                let control = div()
+                    .key(8)
+                    .disabled(move || disabled.get())
+                    .child(gui::component::dynamic_view(
+                        move || generation.get(),
+                        move |&g| {
+                            (g != 0).then(|| {
+                                div()
+                                    .key(g)
+                                    .node_ref(target)
+                                    .track_focus(focus)
+                                    .role(role)
+                                    .on_click(move |_| calls.update(|v| v.push(g)))
+                                    .on_click(move |_| calls.update(|v| v.push(9)))
+                                    .child(gui::text("Control"))
+                            })
+                        },
+                    ));
                 let mut root = if before {
                     div().child(label).child(control)
                 } else {
@@ -322,22 +326,24 @@ fn label_handler_changes_the_control_before_its_default_click() {
     let clicked = Signal::new(Vec::new());
     let mut s = Scenario::measuring(
         move || {
-            let g = generation.get();
             div()
                 .child(
                     label(target)
                         .on_click(move |_| generation.update(|n| *n += 1))
                         .child(gui::text("Label")),
                 )
-                .child(
-                    div()
-                        .key(g)
-                        .node_ref(target)
-                        .disabled(g == 2)
-                        .unavailable(g == 3)
-                        .track_focus(if g == 3 { unavailable_focus } else { focus })
-                        .on_click(move |_| clicked.update(|v| v.push(g))),
-                )
+                .child(gui::component::dynamic_view(
+                    move || generation.get(),
+                    move |&g| {
+                        div()
+                            .key(g)
+                            .node_ref(target)
+                            .disabled(g == 2)
+                            .unavailable(g == 3)
+                            .track_focus(if g == 3 { unavailable_focus } else { focus })
+                            .on_click(move |_| clicked.update(|v| v.push(g)))
+                    },
+                ))
                 .into_element()
         },
         200,
@@ -398,46 +404,50 @@ impl ClickScene {
         let child_focus = gui::FocusHandle::new();
         let scenario = Scenario::measuring(
             move || {
-                let c = case.get();
-                let mut label = div().role(Role::Label);
-                if associated {
-                    label = label.label_for(target);
-                }
-                let child = match c.child {
-                    LabelChild::Text => div(),
-                    LabelChild::SpinButton => div()
-                        .role(Role::SpinButton)
-                        .track_focus(child_focus)
-                        .on_key_down(|_| false),
-                    LabelChild::Focusable => div().track_focus(child_focus),
-                    LabelChild::Keyboard => div().on_key_down(|_| false),
-                    LabelChild::Role(role) => div().role(role),
-                };
-                let label = label.child(child.child(gui::text("Choice")));
-                let mut control = div()
-                    .role(Role::CheckBox)
-                    .node_ref(target)
-                    .track_focus(control_focus)
-                    .disabled(disabled)
-                    .focus_on_press(move |_| {
-                        if c.disable_on_focus {
-                            disabled.set(true);
-                        }
-                        true
-                    })
-                    .child(gui::text("Control"));
-                let mut wrapper = div();
-                if c.wrapper_handler {
-                    wrapper = wrapper.on_click(move |_| calls.update(|v| v.push("wrapper")));
-                } else {
-                    control = control.on_click(move |_| calls.update(|v| v.push("control")));
-                }
                 let root = div().on_click(move |_| calls.update(|v| v.push("row")));
-                if c.inside_control {
-                    root.child(wrapper.child(control.child(label)))
-                } else {
-                    root.child(label).child(wrapper.child(control))
-                }
+                root.child(gui::component::dynamic_view(
+                    move || case.get(),
+                    move |&c| {
+                        let mut label = div().role(Role::Label);
+                        if associated {
+                            label = label.label_for(target);
+                        }
+                        let child = match c.child {
+                            LabelChild::Text => div(),
+                            LabelChild::SpinButton => div()
+                                .role(Role::SpinButton)
+                                .track_focus(child_focus)
+                                .on_key_down(|_| false),
+                            LabelChild::Focusable => div().track_focus(child_focus),
+                            LabelChild::Keyboard => div().on_key_down(|_| false),
+                            LabelChild::Role(role) => div().role(role),
+                        };
+                        let label = label.child(child.child(gui::text("Choice")));
+                        let mut control = div()
+                            .role(Role::CheckBox)
+                            .node_ref(target)
+                            .track_focus(control_focus)
+                            .disabled(disabled)
+                            .focus_on_press(move |_| {
+                                if c.disable_on_focus {
+                                    disabled.set(true);
+                                }
+                                true
+                            })
+                            .child(gui::text("Control"));
+                        let mut wrapper = div();
+                        if c.wrapper_handler {
+                            wrapper = wrapper.on_click(move |_| calls.update(|v| v.push("wrapper")));
+                        } else {
+                            control = control.on_click(move |_| calls.update(|v| v.push("control")));
+                        }
+                        if c.inside_control {
+                            wrapper.child(control.child(label))
+                        } else {
+                            div().child(label).child(wrapper.child(control))
+                        }
+                    },
+                ))
                 .into_element()
             },
             240,

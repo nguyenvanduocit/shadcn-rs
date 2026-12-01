@@ -6,6 +6,28 @@ use gui::div;
 use gui::field::FieldConfig;
 use gui::prelude::*;
 
+#[expect(clippy::expect_used, reason = "the test waits for published incident evidence")]
+fn published_logs(dir: &Path, incident: &str) -> Vec<String> {
+    let start = std::time::Instant::now();
+    loop {
+        let logs: Vec<_> = std::fs::read_dir(dir)
+            .expect("session directory")
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "log"))
+            .map(|path| std::fs::read_to_string(path).expect("published session log"))
+            .collect();
+        if logs.iter().any(|body| body.contains(incident)) {
+            return logs;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "session did not publish {incident}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[expect(
     clippy::panic,
     clippy::expect_used,
@@ -68,12 +90,7 @@ fn record_panic(dir: &Path, shifted: bool, replace_hook: bool, cleanup: bool) ->
         std::thread::sleep(Duration::from_millis(5));
     }
     drop(app);
-    let log = std::fs::read_dir(dir)
-        .expect("session directory")
-        .map(|e| e.expect("entry").path())
-        .find(|p| p.extension().is_some_and(|e| e == "log"))
-        .expect("incident log");
-    let body = std::fs::read_to_string(log).expect("read incident log");
+    let body = published_logs(dir, " incident panic ").join("\n");
     assert!(!body.contains("do not write this payload"));
     let panics: Vec<_> = body.lines().filter(|line| line.contains(" incident panic ")).collect();
     assert_eq!(panics.len(), 1, "{body}");
@@ -150,7 +167,6 @@ fn drop_does_not_wait_for_a_busy_handler() {
     let mut app = gui::offscreen(
         move || {
             move || {
-                let entered = entered.clone();
                 div()
                     .size(100.0)
                     .on_click(move |_| {
@@ -188,7 +204,9 @@ fn drop_does_not_wait_for_a_busy_handler() {
         if std::fs::read_dir(&dir)
             .expect("fixture")
             .flatten()
-            .any(|e| std::fs::read_to_string(e.path()).is_ok_and(|s| s.ends_with("cut\nend clean\n")))
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|ext| ext == "log"))
+            .any(|p| std::fs::read_to_string(p).is_ok_and(|s| s.ends_with("cut\nend clean\n")))
         {
             break;
         }
@@ -218,7 +236,15 @@ fn abort_is_recovered_by_the_next_open() {
         .expect("field session")
     };
     if let Some(path) = std::env::var_os(CHILD) {
-        let _session = open(Path::new(&path));
+        let session = open(Path::new(&path));
+        let start = std::time::Instant::now();
+        while session.presented().commit == 0 {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "child did not present its first frame"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
         std::process::abort();
     }
     let result = std::process::Command::new(std::env::current_exe().expect("test executable"))
@@ -227,14 +253,14 @@ fn abort_is_recovered_by_the_next_open() {
         .output()
         .expect("run abort child");
     assert!(!result.status.success());
-    drop(open(&dir));
-    let logs: Vec<_> = std::fs::read_dir(&dir)
-        .expect("recording directory")
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|s| s == "log"))
-        .map(|p| std::fs::read_to_string(p).expect("read log"))
-        .collect();
+    let session = open(&dir);
+    let start = std::time::Instant::now();
+    while session.presented().commit == 0 {
+        assert!(start.elapsed() < Duration::from_secs(5), "recovery did not open");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(session);
+    let logs = published_logs(&dir, " incident abort ");
     assert_eq!(
         logs.iter()
             .flat_map(|l| l.lines())
@@ -287,12 +313,8 @@ fn a_sixty_millisecond_live_frame_records_one_hang() {
         std::thread::sleep(Duration::from_millis(5));
     }
     drop(app);
-    let hangs = std::fs::read_dir(&dir)
-        .expect("session directory")
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "log"))
-        .map(|p| std::fs::read_to_string(p).expect("read report"))
+    let hangs = published_logs(&dir, " incident hang ")
+        .into_iter()
         .map(|s| {
             s.lines()
                 .filter(|l| l.contains(" incident hang ") && l.contains(" frame 1 "))

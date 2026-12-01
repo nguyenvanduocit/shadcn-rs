@@ -235,14 +235,23 @@ fn a_later_payload_that_reaches_the_gate_as_it_drops_is_dropped_quietly() {
 /// frame: the hook's, first in time, goes on.
 #[test]
 fn a_hooks_panic_before_a_renders_stays_first() {
+    let attempted = Rc::new(Cell::new(false));
+    let record = Rc::clone(&attempted);
     let boom = Signal::new(false);
     let mut s = Scenario::measuring(
         move || {
-            if boom.get() {
-                panic!("render")
-            }
             div()
                 .size(10.)
+                .child(gui::component::show(
+                    move || {
+                        if boom.get() {
+                            record.set(true);
+                            panic!("render")
+                        }
+                        false
+                    },
+                    div,
+                ))
                 .on_measured(move |_| {
                     if !boom.get_untracked() {
                         boom.set(true);
@@ -258,6 +267,7 @@ fn a_hooks_panic_before_a_renders_stays_first() {
     .expect("scenario");
     let r = catch_unwind(AssertUnwindSafe(|| s.settle()));
     assert_eq!(r.as_ref().err().and_then(said), Some("hook"));
+    assert!(attempted.get(), "the later source also panicked");
 }
 
 /// Opus r15 I2 (ungated user code in layout): a binding that panics as
@@ -351,6 +361,30 @@ fn texts(s: &Scenario) -> Vec<String> {
         .collect()
 }
 
+#[test]
+fn a_root_body_that_panics_at_mount_retries_next_turn() {
+    let attempts = Rc::new(Cell::new(0));
+    let count = Rc::clone(&attempts);
+    let mut s = Scenario::measuring(
+        move || {
+            let n = count.get();
+            count.set(n + 1);
+            assert!(n != 0, "mount failed");
+            gui::text("mounted").into_element()
+        },
+        100,
+        100,
+        1.,
+    )
+    .expect("scenario");
+    let failed = catch_unwind(AssertUnwindSafe(|| s.frame("first")));
+    assert_eq!(failed.as_ref().err().and_then(said), Some("mount failed"));
+    assert!(texts(&s).is_empty());
+    s.frame("next turn").expect("remount");
+    assert_eq!(texts(&s), ["mounted"]);
+    assert_eq!(attempts.get(), 2);
+}
+
 /// The coordinator's r15 ask (a failing component does not blank the
 /// window): the app's root render panicking on every try keeps the
 /// window as it was (its last output, and the input routed into it), and
@@ -360,10 +394,13 @@ fn a_root_render_that_panics_keeps_the_window_as_it_was() {
     let boom = Signal::new(false);
     let mut s = Scenario::measuring(
         move || {
-            if boom.get() {
-                panic!("render")
-            }
-            div().size(100.).child(gui::text("shown")).into_element()
+            div()
+                .size(100.)
+                .child(gui::component::dynamic_view(
+                    move || assert!(!boom.get(), "render"),
+                    |()| gui::text("shown"),
+                ))
+                .into_element()
         },
         100,
         100,
@@ -394,10 +431,16 @@ fn a_render_panicking_as_input_lays_out_drops_no_input() {
     let a = Rc::clone(&armed);
     let mut s = Scenario::measuring(
         move || {
-            if boom.get() && a.replace(false) {
-                panic!("render")
-            }
-            div().size(100.).into_element()
+            div()
+                .size(100.)
+                .child(gui::component::show(
+                    move || {
+                        assert!(!(boom.get() && a.replace(false)), "render");
+                        false
+                    },
+                    || gui::Element::Empty,
+                ))
+                .into_element()
         },
         100,
         100,
@@ -456,52 +499,6 @@ fn a_failing_component_keeps_its_last_output_and_the_rest_draws() {
     assert_eq!(texts(&s), ["a 2", "b 1"]);
 }
 
-/// The coordinator's r15 report (components.rs, props compared): props
-/// whose comparison panics leave the child as it was, its instance, its
-/// props and its output; the next props passed reach it, with no mount
-/// again (a mount would compare nothing, and keep what was refused).
-#[test]
-fn a_props_comparison_that_panics_leaves_the_child_as_it_was() {
-    /// Props whose comparison panics for 13.
-    #[derive(Clone)]
-    struct Touchy(i32);
-    impl PartialEq for Touchy {
-        fn eq(&self, other: &Self) -> bool {
-            assert!(other.0 != 13 && self.0 != 13, "13 is not compared");
-            self.0 == other.0
-        }
-    }
-    let n = Signal::new(1_i32);
-    let setups = Rc::new(Cell::new(0_u32));
-    let counted = Rc::clone(&setups);
-    let mut s = Scenario::measuring(
-        move || {
-            let counted = Rc::clone(&counted);
-            div()
-                .child(gui::text(format!("parent {}", n.get())))
-                .child(gui::component(Touchy(n.get()), move |cx| {
-                    counted.set(counted.get() + 1);
-                    let props = cx.props();
-                    move || gui::text(format!("child {}", props.with(|p| p.0))).into_element()
-                }))
-                .into_element()
-        },
-        200,
-        100,
-        1.,
-    )
-    .expect("scenario");
-    s.settle().expect("frame");
-    s.act("13", || n.set(13));
-    let r = catch_unwind(AssertUnwindSafe(|| s.settle()));
-    assert!(r.is_err(), "the panic reaches the caller");
-    assert_eq!(texts(&s), ["parent 13", "child 1"], "the child as it was");
-    s.act("14", || n.set(14));
-    s.settle().expect("frame");
-    assert_eq!(texts(&s), ["parent 14", "child 14"]);
-    assert_eq!(setups.get(), 1, "never mounted again");
-}
-
 /// The coordinator's r15 ask: a child whose setup panics is torn down
 /// alone, its slot empty; its siblings and its parent draw.
 #[test]
@@ -512,16 +509,23 @@ fn a_child_whose_setup_panics_leaves_its_slot_empty_and_the_rest_drawn() {
     let mut s = Scenario::measuring(
         move || {
             let a = Rc::clone(&a);
-            let v = n.get();
-            let failing = (v > 0).then(|| {
-                gui::component::once::component(move || {
-                    assert!(!a.replace(false), "setup");
-                    gui::text("late")
-                })
-            });
+            let failing = gui::component::dynamic_view(
+                move || n.get(),
+                move |v| {
+                    if *v == 0 {
+                        return gui::Element::Empty;
+                    }
+                    let a = Rc::clone(&a);
+                    gui::component::once::component(move || {
+                        assert!(!a.replace(false), "setup");
+                        gui::text("late")
+                    })
+                    .into_element()
+                },
+            );
             div()
-                .child(gui::text(format!("n {v}")))
-                .children(failing)
+                .child(gui::text_bound(move || format!("n {}", n.get())))
+                .child(failing)
                 .child(gui::component::once::component(|| gui::text("sibling")))
                 .into_element()
         },

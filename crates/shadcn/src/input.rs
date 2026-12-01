@@ -19,8 +19,8 @@ const SEGMENT_START: StackPlace = StackPlace {
 };
 use gui::value::Bindings;
 use gui::{
-    Bind, Color, Div, Element, InputType, Interaction, Model, Properties, Signal, Slot, Style, TextField, TextInput,
-    div, text, text_input,
+    Bind, Color, Div, Element, InputType, Interaction, Model, Properties, Signal, Style, TextField, TextInput, div,
+    text, text_input,
 };
 use primitives::Availability;
 use primitives::date::DateStrings;
@@ -55,7 +55,7 @@ pub struct Input {
     read_only: Prop<bool>,
     disabled: Prop<bool>,
     multiline: bool,
-    refine: Option<Slot<Refine>>,
+    refine: Option<Refine>,
 }
 
 /// A caller's change to the text input, after its own styles.
@@ -155,7 +155,7 @@ impl Input {
             Some(before) => Rc::new(move |el| f(before(el))),
             None => Rc::new(f),
         };
-        self.refine = Some(Slot(f));
+        self.refine = Some(f);
         self
     }
 

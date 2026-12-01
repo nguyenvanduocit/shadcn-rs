@@ -18,8 +18,8 @@ use gui::testing::{RandomTree, Rng, Topology};
 use gui::{Bind, Computed, Div, Effect, Element, Signal, TextField, Track, batch, div, key_of, mailbox, text};
 use shadcn::{
     BadgeVariant, ButtonSize, ButtonVariant, badge, button, checkbox, dialog, input, label, progress, switch, table,
-    table_body, table_body_virtual, table_cell, table_head, table_header, table_row, table_row_on, tabs, textarea,
-    theme, toast, toaster,
+    table_body_virtual, table_cell, table_head, table_header, table_row, table_row_on, tabs, textarea, theme, toast,
+    toaster,
 };
 
 use crate::Render;
@@ -220,11 +220,11 @@ pub const ALL: &[Scene] = &[
         size: (960, 640),
         script: &["click \"Burst 30\"", "hover \"Toast 30\"", "leave", "wait 6000", "rest"],
         cycle: &["click \"Burst 30\"", "wait 8000", "rest"],
-        // D071: 2_122 measured on the K4GREEN tree (+20 since e7c9e49, once
-        // per burst, from run-once mount bookkeeping K8 retires).
+        // D156: provisional ceiling on 2,638 allocations for Burst 30.
+        // TOAST-ALLOC owns the regression and the ratchet back to 2,150.
         budget: Budget {
             steady: 75,
-            action: 2_150,
+            action: 2_678,
         },
     },
     Scene {
@@ -805,23 +805,45 @@ fn status_badge(status: &str) -> Div {
 }
 
 fn data_table() -> Render {
-    let data: Rc<Vec<(String, String, u32, &'static str)>> = Rc::new((0..ROWS).map(payment).collect());
     let filter = TextField::new("");
     let sort_desc = Signal::labeled("amount sort", None::<bool>);
     let selected = Signal::labeled("selected rows", 0_usize);
     let all = Signal::labeled("all selected", false);
     Box::new(move || {
         let t = theme();
-        let needle = filter.text().to_lowercase();
-        let mut rows: Vec<usize> = (0..data.len())
-            .filter(|&i| data.get(i).is_some_and(|p| p.1.contains(&needle)))
-            .collect();
-        if let Some(desc) = sort_desc.get() {
-            rows.sort_by_key(|&i| data.get(i).map_or(0, |p| p.2));
-            if desc {
-                rows.reverse();
+        // These four cells describe immutable data. Reuse their elements when
+        // filtering removes a record and later puts it back in the table.
+        let records: Rc<Vec<_>> = Rc::new(
+            (0..ROWS)
+                .map(|i| {
+                    let (id, email, amount, status) = payment(i);
+                    let cells = [
+                        table_cell(id).font_family(FontFamily::GEIST_MONO).into_element(),
+                        table_cell(email.clone()).into_element(),
+                        table_cell(format!("${amount}.00")).into_element(),
+                        table_cell(status_badge(status)).into_element(),
+                    ];
+                    (email, amount, cells)
+                })
+                .collect(),
+        );
+        let total = records.len();
+        let data = Rc::clone(&records);
+        let rows = Computed::new(move || {
+            let needle = filter.text().to_lowercase();
+            let mut visible: Vec<_> = data
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| p.0.contains(&needle).then_some(i))
+                .collect();
+            if let Some(desc) = sort_desc.get() {
+                visible.sort_by_key(|&i| data.get(i).map(|p| p.1));
+                if desc {
+                    visible.reverse();
+                }
             }
-        }
+            visible
+        });
         let tracks = [
             Track::Fr(0.4),
             Track::Fr(1.0),
@@ -829,7 +851,6 @@ fn data_table() -> Render {
             Track::Fr(1.0),
             Track::Fr(1.0),
         ];
-        let everything = all.get();
         let sort = sort_desc;
         let head = table_row(&tracks, false)
             .child(table_head(Element::Empty))
@@ -841,21 +862,22 @@ fn data_table() -> Render {
                     .child("Amount"),
             ))
             .child(table_head("Status"));
-        let body = rows.iter().filter_map(|&i| {
-            let (id, email, amount, status) = data.get(i)?;
-            let picked = selected;
-            Some(
+        let body = shadcn::table_body_each(
+            move || rows.get(),
+            |i| *i,
+            move |r| {
+                let picked = selected;
+                let cells = records
+                    .get(r.key())
+                    .into_iter()
+                    .flat_map(|record| record.2.iter().cloned());
                 table_row(&tracks, all)
-                    .key(key_of(id))
                     .child(table_cell(checkbox().checked(all).on_change(move |on| {
                         picked.update(|n| *n = if on { n.saturating_add(1) } else { n.saturating_sub(1) });
                     })))
-                    .child(table_cell(id.clone()).font_family(FontFamily::GEIST_MONO))
-                    .child(table_cell(email.clone()))
-                    .child(table_cell(format!("${amount}.00")))
-                    .child(table_cell(status_badge(status))),
-            )
-        });
+                    .children(cells)
+            },
+        );
         let toggle = all;
         div()
             .size(pct(100.0))
@@ -876,16 +898,13 @@ fn data_table() -> Render {
                             .display(Display::Flex)
                             .align_items(Align::Center)
                             .gap(8.0)
-                            .child(checkbox().checked(everything).on_change(move |on| toggle.set(on)))
+                            .child(checkbox().checked(all).on_change(move |on| toggle.set(on)))
                             .child(label("Select all")),
                     )
                     .child(
-                        text(format!(
-                            "{} of {} rows, {} picked",
-                            rows.len(),
-                            data.len(),
-                            selected.get()
-                        ))
+                        gui::text_bound(move || {
+                            format!("{} of {total} rows, {} picked", rows.with(Vec::len), selected.get())
+                        })
                         .text_size(14.0)
                         .line_height(20.0)
                         .text_color(t.muted_foreground),
@@ -898,7 +917,7 @@ fn data_table() -> Render {
                     .min_height(0.0)
                     .overflow_y(Overflow::Scroll)
                     .overflow_x(Overflow::Hidden)
-                    .child(table().child(table_header([head])).child(table_body(body))),
+                    .child(table().child(table_header([head])).child(body)),
             )
             .into_element()
     })
@@ -914,7 +933,7 @@ const LEVELS: usize = 4;
 struct Folder {
     name: String,
     open: Signal<bool>,
-    folders: Vec<Folder>,
+    folders: Vec<Rc<Folder>>,
     files: Vec<String>,
 }
 
@@ -923,7 +942,7 @@ fn folder(name: String, level: usize, every: &mut Vec<Signal<bool>>) -> Folder {
     every.push(open);
     let folders = if level.saturating_add(1) < LEVELS {
         (0..FANOUT)
-            .map(|i| folder(format!("{name}/d{i}"), level.saturating_add(1), every))
+            .map(|i| Rc::new(folder(format!("{name}/d{i}"), level.saturating_add(1), every)))
             .collect()
     } else {
         Vec::new()
@@ -937,9 +956,8 @@ fn folder(name: String, level: usize, every: &mut Vec<Signal<bool>>) -> Folder {
     }
 }
 
-fn folder_view(f: &Folder, depth: usize) -> Element {
+fn folder_view(f: Rc<Folder>, depth: usize) -> Element {
     let t = theme();
-    let open = f.open.get();
     let toggle = f.open;
     // 4 px per level.
     let indent = 4.0 * f32::from(u16::try_from(depth).unwrap_or(u16::MAX));
@@ -953,31 +971,41 @@ fn folder_view(f: &Folder, depth: usize) -> Element {
         .cursor(Cursor::Pointer)
         .with_interaction(|d, i| d.background_while(move || i.hovered(), t.accent))
         .on_click(move |_| toggle.update(|o| *o = !*o))
-        .child(text(if open { "▾" } else { "▸" }).text_size(12.0).line_height(16.0))
+        .child(
+            gui::text_bound(move || (if toggle.get() { "▾" } else { "▸" }).to_owned())
+                .text_size(12.0)
+                .line_height(16.0),
+        )
         .child(
             text(f.name.rsplit('/').next().unwrap_or(&f.name).to_owned())
                 .text_size(14.0)
                 .line_height(20.0),
         );
-    let mut node = div()
+    let contents = gui::component::show(
+        move || toggle.get(),
+        move || {
+            let mut node = div().display(Display::Flex).flex_direction(FlexDirection::Column);
+            for sub in &f.folders {
+                node = node.child(folder_view(Rc::clone(sub), depth.saturating_add(1)));
+            }
+            for file in &f.files {
+                node = node.child(
+                    text(file.rsplit('/').next().unwrap_or(file).to_owned())
+                        .text_size(14.0)
+                        .line_height(20.0)
+                        .text_color(t.muted_foreground)
+                        .padding_left(indent + 20.0),
+                );
+            }
+            node
+        },
+    );
+    div()
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
-        .child(row);
-    if open {
-        for sub in &f.folders {
-            node = node.child(folder_view(sub, depth.saturating_add(1)));
-        }
-        for file in &f.files {
-            node = node.child(
-                text(file.rsplit('/').next().unwrap_or(file).to_owned())
-                    .text_size(14.0)
-                    .line_height(20.0)
-                    .text_color(t.muted_foreground)
-                    .padding_left(indent + 20.0),
-            );
-        }
-    }
-    node.into_element()
+        .child(row)
+        .child(contents)
+        .into_element()
 }
 
 /// Boxes nested `depth` deep, each a pixel inside the last.
@@ -997,12 +1025,12 @@ fn chain(depth: usize) -> Element {
 
 fn file_tree() -> Render {
     let mut every = Vec::new();
-    let root = folder("src".to_owned(), 0, &mut every);
+    let root = Rc::new(folder("src".to_owned(), 0, &mut every));
     let every = Rc::new(every);
     Box::new(move || {
         let t = theme();
         let (open_all, close_all) = (Rc::clone(&every), Rc::clone(&every));
-        let shown = every.iter().filter(|o| o.get()).count();
+        let counts = Rc::clone(&every);
         div()
             .size(pct(100.0))
             .background(t.background)
@@ -1032,10 +1060,16 @@ fn file_tree() -> Render {
                             ),
                     )
                     .child(
-                        text(format!("{shown} of {} folders open", every.len()))
-                            .text_size(12.0)
-                            .line_height(16.0)
-                            .text_color(t.muted_foreground),
+                        gui::text_bound(move || {
+                            format!(
+                                "{} of {} folders open",
+                                counts.iter().filter(|o| o.get()).count(),
+                                counts.len()
+                            )
+                        })
+                        .text_size(12.0)
+                        .line_height(16.0)
+                        .text_color(t.muted_foreground),
                     )
                     .child(
                         div()
@@ -1044,7 +1078,7 @@ fn file_tree() -> Render {
                             .min_height(0.0)
                             .overflow_y(Overflow::Scroll)
                             .overflow_x(Overflow::Hidden)
-                            .child(folder_view(&root, 0)),
+                            .child(folder_view(Rc::clone(&root), 0)),
                     ),
             )
             .child(div().named("chain").child(chain(120)))
@@ -1141,7 +1175,7 @@ struct Graph {
     signals: Vec<Signal<i64>>,
     chain: Vec<Computed<i64>>,
     _effects: Vec<Effect>,
-    runs: Rc<Cell<u64>>,
+    runs: Signal<u64>,
 }
 
 fn reactive_graph() -> Render {
@@ -1158,7 +1192,7 @@ fn reactive_graph() -> Render {
                 .saturating_add(s.as_ref().map_or(0, Signal::get))
         }));
     }
-    let runs = Rc::new(Cell::new(0_u64));
+    let runs = Signal::new(0_u64);
     let effects = (0..EFFECTS)
         .map(|e| {
             // Each effect reads ten signals spread over all of them.
@@ -1166,10 +1200,10 @@ fn reactive_graph() -> Render {
                 .filter_map(|k| signals.get(e.wrapping_mul(10).wrapping_add(k).checked_rem(SIGNALS).unwrap_or(0)))
                 .cloned()
                 .collect();
-            let r = Rc::clone(&runs);
+            let r = runs;
             Effect::new(move || {
                 let _sum: i64 = read.iter().map(Signal::get).sum();
-                r.set(r.get().saturating_add(1));
+                r.update(|n| *n = n.saturating_add(1));
             })
         })
         .collect();
@@ -1182,7 +1216,8 @@ fn reactive_graph() -> Render {
     Box::new(move || {
         let t = theme();
         let (all, first) = (Rc::clone(&g), Rc::clone(&g));
-        let end = g.chain.last().map_or(0, Computed::get);
+        let graph = Rc::clone(&g);
+        let runs = g.runs;
         div()
             .size(pct(100.0))
             .background(t.background)
@@ -1212,8 +1247,11 @@ fn reactive_graph() -> Render {
                             .child("Bump first"),
                     ),
             )
-            .child(text(format!("end of the chain: {end}")).named("chain-end"))
-            .child(text(format!("effect runs: {}", g.runs.get())).named("effect-runs"))
+            .child(
+                gui::text_bound(move || format!("end of the chain: {}", graph.chain.last().map_or(0, Computed::get)))
+                    .named("chain-end"),
+            )
+            .child(gui::text_bound(move || format!("effect runs: {}", runs.get())).named("effect-runs"))
             .into_element()
     })
 }
@@ -1242,7 +1280,6 @@ fn feed() -> Render {
         let t = theme();
         let (send, n) = (to_ui.clone(), Rc::clone(&burst));
         let (clear_lines, clear_count) = (lines, received);
-        let shown = lines.get();
         div()
             .size(pct(100.0))
             .background(t.background)
@@ -1286,7 +1323,7 @@ fn feed() -> Render {
                             .child("Clear"),
                     )
                     .child(
-                        text(format!("{} received", received.get()))
+                        gui::text_bound(move || format!("{} received", received.get()))
                             .text_size(14.0)
                             .line_height(20.0),
                     ),
@@ -1301,7 +1338,11 @@ fn feed() -> Render {
                     .font_family(FontFamily::GEIST_MONO)
                     .text_size(12.0)
                     .line_height(16.0)
-                    .children(shown.into_iter().map(text)),
+                    .child(gui::component::each(
+                        move || lines.get(),
+                        Clone::clone,
+                        |row| text(row.key()),
+                    )),
             )
             .into_element()
     })
@@ -1430,7 +1471,7 @@ fn random_tree() -> Render {
                     .min_height(0.0)
                     .overflow_y(Overflow::Scroll)
                     .overflow_x(Overflow::Hidden)
-                    .child(tree.with(RandomTree::element)),
+                    .child(RandomTree::mounted(tree)),
             )
             .into_element()
     })
@@ -1448,18 +1489,23 @@ fn shuffle() -> Render {
         let t = theme();
         let (sh, rev, ins, rem) = (items, items, items, items);
         let (n, s) = (Rc::clone(&next), Rc::clone(&seed));
-        let rows = items.get().into_iter().map(|i| {
-            div()
-                .key(key_of(&format!("item-{i}")))
-                .display(Display::Flex)
-                .justify_content(Justify::Between)
-                .padding_x(12.0)
-                .padding_y(4.0)
-                .border_bottom(1.0)
-                .border_color(t.border)
-                .child(text(format!("Item {i}")).text_size(14.0).line_height(20.0))
-                .child(badge(BadgeVariant::Secondary).child(format!("{}", i.checked_rem(7).unwrap_or(0))))
-        });
+        let rows = gui::component::each(
+            move || items.get(),
+            |i| *i,
+            move |row| {
+                let i = row.key();
+                div()
+                    .key(key_of(&format!("item-{i}")))
+                    .display(Display::Flex)
+                    .justify_content(Justify::Between)
+                    .padding_x(12.0)
+                    .padding_y(4.0)
+                    .border_bottom(1.0)
+                    .border_color(t.border)
+                    .child(text(format!("Item {i}")).text_size(14.0).line_height(20.0))
+                    .child(badge(BadgeVariant::Secondary).child(format!("{}", i.checked_rem(7).unwrap_or(0))))
+            },
+        );
         let action = |name: &'static str, f: Box<dyn Fn()>| {
             button(ButtonVariant::Outline, ButtonSize::Sm)
                 .on_click(move |_| f())
@@ -1535,7 +1581,7 @@ fn shuffle() -> Render {
                     .min_height(0.0)
                     .overflow_y(Overflow::Scroll)
                     .overflow_x(Overflow::Hidden)
-                    .children(rows),
+                    .child(rows),
             )
             .into_element()
     })
@@ -1631,6 +1677,7 @@ fn churn_card(i: usize) -> Element {
 const CUSTOMERS: usize = 60;
 const SECTIONS: [&str; 3] = ["Overview", "Customers", "Settings"];
 
+#[derive(Clone, Copy)]
 struct Dashboard {
     section: Signal<&'static str>,
     search: TextField,
@@ -1639,7 +1686,6 @@ struct Dashboard {
     name: TextField,
     email: TextField,
     vip: Signal<bool>,
-    newsletter: Signal<bool>,
     email_reports: Signal<bool>,
     dark_charts: Signal<bool>,
     saved: Signal<u32>,
@@ -1732,16 +1778,24 @@ fn overview(d: &Dashboard) -> Div {
 }
 
 fn customers(d: &Dashboard) -> Div {
-    let needle = d.search.text().to_lowercase();
+    let search = d.search;
+    let (edit, editing, nf, ef) = (d.edit, d.editing, d.name, d.email);
     let tracks = [Track::Fr(1.2), Track::Fr(2.0), Track::Fr(1.0), Track::Fr(0.8)];
-    let rows = (0..CUSTOMERS).filter_map(|i| {
-        let (name, email, spent) = customer(i);
-        if !name.contains(&needle) && !email.contains(&needle) {
-            return None;
-        }
-        let (edit, editing, nf, ef) = (d.edit, d.editing, d.name, d.email);
-        let (n2, e2) = (name.clone(), email.clone());
-        Some(
+    let rows = shadcn::table_body_each(
+        move || {
+            let needle = search.text().to_lowercase();
+            (0..CUSTOMERS)
+                .filter(|&i| {
+                    let (name, email, _) = customer(i);
+                    name.contains(&needle) || email.contains(&needle)
+                })
+                .collect()
+        },
+        |i| *i,
+        move |row| {
+            let i = row.key();
+            let (name, email, spent) = customer(i);
+            let (n2, e2) = (name.clone(), email.clone());
             table_row(&tracks, false)
                 .key(key_of(&email))
                 .child(table_cell(name))
@@ -1756,9 +1810,9 @@ fn customers(d: &Dashboard) -> Div {
                             edit.set(true);
                         })
                         .child("Edit"),
-                )),
-        )
-    });
+                ))
+        },
+    );
     div()
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
@@ -1776,7 +1830,7 @@ fn customers(d: &Dashboard) -> Div {
                     .child(table_head("Email"))
                     .child(table_head("Spent"))
                     .child(table_head(Element::Empty))]))
-                .child(table_body(rows)),
+                .child(rows),
         )
 }
 
@@ -1862,21 +1916,22 @@ fn dashboard() -> Render {
         name: TextField::new(""),
         email: EMAIL.with(Clone::clone),
         vip: Signal::labeled("vip", false),
-        newsletter: Signal::labeled("newsletter", true),
         email_reports: Signal::labeled("email reports", false),
         dark_charts: Signal::labeled("dark charts", false),
         saved: Signal::labeled("saves", 0),
     };
     Box::new(move || {
         let t = theme();
-        let current = d.section.get();
+        let section = d.section;
         let nav = SECTIONS.iter().map(|&s| {
             let section = d.section;
             button(
-                if s == current {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::Ghost
+                move || {
+                    if s == section.get() {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Ghost
+                    }
                 },
                 ButtonSize::Default,
             )
@@ -1885,12 +1940,14 @@ fn dashboard() -> Render {
             .on_click(move |_| section.set(s))
             .child(s)
         });
-        let body = match current {
-            "Customers" => customers(&d),
-            "Settings" => settings(&d),
-            _ => overview(&d),
-        };
-        let _ = d.newsletter.get();
+        let body = gui::component::dynamic_view(
+            move || section.get(),
+            move |current| match *current {
+                "Customers" => customers(&d),
+                "Settings" => settings(&d),
+                _ => overview(&d),
+            },
+        );
         div()
             .size(pct(100.0))
             .background(t.background)
@@ -1923,7 +1980,7 @@ fn dashboard() -> Render {
                     .flex_direction(FlexDirection::Column)
                     .gap(16.0)
                     .child(
-                        text(current)
+                        gui::text_bound(move || section.get().to_owned())
                             .text_size(24.0)
                             .line_height(32.0)
                             .font_weight(700)

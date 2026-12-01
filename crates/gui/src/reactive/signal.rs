@@ -314,38 +314,6 @@ impl<T: 'static> Signal<T> {
 
     /// Change the value in place; what read it runs, once `f` has returned
     /// and the value is no longer borrowed (so do effects of what `f` writes).
-    /// Store `value` without waking anything: only for a value equal to the
-    /// current one (a component's props whose `Callback`s are new).
-    pub(crate) fn store_quiet(&self, value: T) {
-        if runtime::cold_refuses(self.id) {
-            return;
-        }
-        let (cell, _) = self.slot();
-        borrow_mut(&cell, self.created_at).value = value;
-    }
-
-    /// The engine passes `value` (a component's props) in a cold frame: the
-    /// frame's own copy of the signal holds it, the live value untouched,
-    /// and what read it is told, as by a write.
-    #[cfg(debug_assertions)]
-    pub(crate) fn store_cold(&self, value: T) {
-        runtime::cold_owns(self.id);
-        runtime::replace_value(
-            self.id,
-            Rc::new(RefCell::new(Slot {
-                value,
-                before: None,
-                forced: true,
-            })),
-        );
-        runtime::with(|rt| {
-            if let Some(n) = rt.live_mut(self.id) {
-                n.check = None;
-            }
-        });
-        self.notify();
-    }
-
     pub fn update(&self, f: impl FnOnce(&mut T)) {
         runtime::check_write(self.id.index);
         if runtime::cold_refuses(self.id) {

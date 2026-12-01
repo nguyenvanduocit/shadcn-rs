@@ -365,3 +365,13 @@ Machine rebooted ~08:28; /tmp/m10 wiped. Restored from transcripts (Write/Edit/R
 - K8-PORT r2 is running: it ports 5 tests that had been wrongly put on the delete list.
 - PLOT-HOVER r1 failed with 5 IMPORTANT findings from one root cause: a second resting-pointer path that bypasses the window hit test. It is now in an architect design step.
 - The road to RELEASE after PORT-content: K8 (tests 112, gui-internal 18, slice 13 and docs-app 5, plus 18 K8 issues), then a full Vega run (R5 floor 96; the 85 on record is stale), API, and RELEASE (R7: the open issues on the path).
+- 2026-12-01, tasks done:
+  - K8-PORT (5cad11f8);
+  - S9D-LAND (37392fdc);
+  - FIELD-GATE (526ff16d, issue 222);
+  - GALLERY (2d988225; docs-app is now 0);
+  - PLOT-HOVER (fe79954f, r3, D149, class 26, issue 220).
+- Legacy left: 21 sites, 3 in tests and 18 gui-internal. K8 removes them all.
+- D150 (architect): the cold mismatch on overlay triggers (issue 229) comes from `motion::transition`, which is not idempotent at the same `now`, and from a mix whose ends are not exact.
+  - That work is the new engine task MOTION-PURE, which is running.
+- K8 r1 is running, from brief `docs/m10/k8-r1-brief.md`.

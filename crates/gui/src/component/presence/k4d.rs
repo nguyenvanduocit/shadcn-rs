@@ -21,7 +21,7 @@ fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
 
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 400, 400, 1.0).expect("a scenario");
     s.check_cold(true);
     s.play_motion();

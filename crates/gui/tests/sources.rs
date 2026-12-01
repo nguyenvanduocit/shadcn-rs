@@ -345,7 +345,7 @@ fn hovering_runs_the_hover_mounts_alone() {
         let (x, y) = s.locate(row).expect("the row");
         s.hover(x, y);
         let r = s.frame(&format!("hover {step}")).expect("a frame");
-        assert!(r.rendered.is_empty(), "no component renders: {:?}", r.rendered);
+        assert!(r.setups.is_empty(), "no component sets up: {:?}", r.setups);
         if step > 0 {
             assert_eq!(r.visits.resolved, 2, "the row left and the row entered: {}", r.visits);
             assert_eq!(r.bindings, 2, "their hover mounts alone run");
@@ -608,14 +608,17 @@ fn a_source_rebound_to_another_flag_follows_that_flag() {
     let ring = Signal::new(false);
     let ui = move || {
         div()
-            .child({
-                let bg = if ring.get() {
-                    h.when(Flag::FocusVisible, REST, LIT)
-                } else {
-                    h.hover(REST, LIT)
-                };
-                div().named("reader").size(20.0).background(bg)
-            })
+            .child(gui::component::dynamic_view(
+                move || ring.get(),
+                move |ring| {
+                    let bg = if *ring {
+                        h.when(Flag::FocusVisible, REST, LIT)
+                    } else {
+                        h.hover(REST, LIT)
+                    };
+                    div().named("reader").size(20.0).background(bg)
+                },
+            ))
             .child(div().interaction(h).focusable().size(40.0).child(text("target")))
             .into_element()
     };

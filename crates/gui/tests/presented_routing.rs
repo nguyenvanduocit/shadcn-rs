@@ -35,10 +35,10 @@ struct Lists {
 fn scene(l: Lists, swapped: Signal<bool>) -> Scenario {
     Scenario::measuring(
         move || {
-            let list = |h: &ScrollHandle, left: f32| {
+            let list = |h: &ScrollHandle, left: bool| {
                 div()
                     .position(Position::Absolute)
-                    .left(left)
+                    .left(move || if swapped.get() == left { 200.0 } else { 0.0 })
                     .top(0.0)
                     .width(100.0)
                     .height(100.0)
@@ -46,7 +46,6 @@ fn scene(l: Lists, swapped: Signal<bool>) -> Scenario {
                     .track_scroll(h)
                     .child(div().height(400.0))
             };
-            let (a, b) = if swapped.get() { (200.0, 0.0) } else { (0.0, 200.0) };
             div()
                 .width(400.0)
                 .height(100.0)
@@ -57,8 +56,8 @@ fn scene(l: Lists, swapped: Signal<bool>) -> Scenario {
                         .position(Position::Relative)
                         .width(400.0)
                         .height(300.0)
-                        .child(list(&l.left, a))
-                        .child(list(&l.right, b)),
+                        .child(list(&l.left, true))
+                        .child(list(&l.right, false)),
                 )
                 .into_element()
         },
@@ -266,17 +265,18 @@ fn layered(
 ) -> Scenario {
     Scenario::measuring(
         move || {
-            let r = radius.get();
-            let filters = if filtered.get() {
-                gui::style::Filters::repeat(1, Filter::Brightness(1.0))
-            } else {
-                gui::style::Filters::default()
+            let filters = move || {
+                if filtered.get() {
+                    gui::style::Filters::repeat(1, Filter::Brightness(1.0))
+                } else {
+                    gui::style::Filters::default()
+                }
             };
             let card = |c: gui::element::Div| {
                 div()
                     .width(60.0)
                     .height(60.0)
-                    .radius(Corners::all(r))
+                    .radius(move || Corners::all(radius.get()))
                     .overflow(Overflow::Hidden)
                     .child(c)
             };

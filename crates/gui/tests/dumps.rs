@@ -23,12 +23,11 @@ use gui::{Color, Element, Scenario, Signal, TextField, div, text, text_input};
 
 /// A settings card: a heading, a labelled field, a checkbox, a list of
 /// three, and two buttons, one disabled. Clicking "Remember me" toggles it.
-fn settings() -> impl Fn() -> Element + 'static {
+fn settings() -> impl Fn() -> Element + Clone + 'static {
     let remember = Signal::labeled("remember", false);
     let name = TextField::new("");
     move || {
         let r = remember;
-        let checked = remember.get();
         div()
             .size(pct(100.0))
             .padding(16.0)
@@ -74,13 +73,13 @@ fn settings() -> impl Fn() -> Element + 'static {
                             .gap(8.0)
                             .role(Role::CheckBox)
                             .aria_label("Remember me")
-                            .aria_checked(checked)
+                            .aria_checked(move || remember.get())
                             .on_click(move |_| r.update(|v| *v = !*v))
                             .child(
                                 div()
                                     .size(16.0)
                                     .border(1.0)
-                                    .when(checked, |d| d.background(Color::BLACK)),
+                                    .background(move || remember.get().then_some(Color::BLACK)),
                             )
                             .child(text("Remember me").text_size(14.0).line_height(20.0)),
                     )

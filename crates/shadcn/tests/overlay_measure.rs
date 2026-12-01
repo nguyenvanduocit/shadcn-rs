@@ -10,10 +10,10 @@ fn measure(s: &mut Scenario, case: &str, act: impl FnOnce()) -> Result<(), Scena
     s.act(case, act);
     let frame = s.frame(case)?;
     let bindings = frame.bindings;
-    let renders = frame.rendered.len();
+    let frame_setups = frame.setups.len();
     let after = gui::component::stats();
     println!(
-        "OVERLAY-MEASURE {case}: setups {} unmounts {} bindings {bindings} renders {renders}",
+        "OVERLAY-MEASURE {case}: setups {} unmounts {} bindings {bindings} frame_setups {frame_setups}",
         after.setups.abs_diff(before.setups),
         after.unmounts.abs_diff(before.unmounts)
     );

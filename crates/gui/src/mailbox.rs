@@ -156,6 +156,11 @@ impl std::fmt::Display for Closed {
 impl std::error::Error for Closed {}
 
 impl<T: Send> Sender<T> {
+    #[cfg(test)]
+    pub(crate) fn address(&self) -> Address {
+        self.bell.at
+    }
+
     /// Hand `value` to the UI thread and wake the window; [`Closed`] once
     /// the mailbox is gone (its scope ended, or its thread), the value
     /// dropped (ADR-0028, "The outbox").

@@ -20,7 +20,7 @@
 //! word and line and follows the caret. `SetTextSelection` comes back as
 //! input ([`selection_in`]).
 //!
-//! **Rows** (a node with a row index, as [`crate::list::virtual_list`] marks
+//! **Rows** (a node with a row index, as [`crate::list::virtual_each`] marks
 //! its rows) take the role their list's role implies and their place in the
 //! whole list: position and size of set, row index; the list carries the
 //! row count.
@@ -60,6 +60,41 @@ use crate::geometry::Bounds;
 use crate::layout::{Behaviour, Changed, Content, Frame, FrameNode, ReadAt, Since, input_text};
 use crate::style::ResolvedText;
 use crate::text::{TextRun, TextSystem};
+
+/// Where the application declared a virtual row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowSource {
+    pub list: &'static str,
+    pub component: &'static str,
+    pub site: &'static std::panic::Location<'static>,
+}
+
+impl RowSource {
+    #[track_caller]
+    pub(crate) fn of<T>(_: &T) -> Self {
+        let list = std::any::type_name::<T>().trim_end_matches("::{{closure}}");
+        Self {
+            list,
+            component: list,
+            site: std::panic::Location::caller(),
+        }
+    }
+}
+
+/// A mounted virtual row whose semantic roots disagree with its list's model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowFault {
+    pub list: &'static str,
+    pub component: &'static str,
+    pub site: &'static std::panic::Location<'static>,
+    pub reason: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowRole {
+    Generic,
+    Item(usize),
+}
 
 /// Accessibility's reader of laid-out geometry ([`crate::layout::Sight`]).
 #[derive(Clone, Copy)]
@@ -886,9 +921,14 @@ fn inputs_of<'f>(
 ) -> Option<Inputs<'f>> {
     let n = frame.nodes.get(i)?;
     let s = &b.semantics;
-    let role = s
-        .role
-        .or_else(|| s.row_index.map(|_| row_role(set.map(|(r, _)| r))))
+    let projection = frame.row_roles.get(&n.id);
+    let (explicit, row_index, selected, place) = match projection {
+        Some(RowRole::Generic) => (Some(Role::GenericContainer), None, None, None),
+        Some(RowRole::Item(index)) => (s.role, s.row_index.or(Some(*index)), s.selected, None),
+        None => (s.role, s.row_index, s.selected, s.set),
+    };
+    let role = explicit
+        .or_else(|| row_index.map(|_| row_role(set.map(|(r, _)| r))))
         .or_else(|| implied_role(n, b, s))?;
     let label = match &s.label {
         Some(label) => Some(Cow::Borrowed(label.as_str())),
@@ -913,16 +953,19 @@ fn inputs_of<'f>(
         // down from the slot around it.
         disabled: b.disabled || unavailable,
         checked: s.checked,
-        selected: s.selected,
+        selected,
         expanded: s.expanded,
         orientation: s.orientation,
         range: s.range.as_ref().map(Cow::Borrowed),
         row_count: s.row_count,
-        row_index: s.row_index,
-        set: s
-            .set
-            .map(|(at, of)| (at, Some(of)))
-            .or_else(|| s.row_index.map(|r| (r.saturating_add(1), set.map(|(_, rows)| rows)))),
+        row_index,
+        set: place.map(|(at, of)| (at, Some(of))).or_else(|| {
+            let rank = match projection {
+                Some(RowRole::Item(index)) => Some(*index),
+                _ => row_index,
+            };
+            rank.map(|r| (r.saturating_add(1), set.map(|(_, rows)| rows)))
+        }),
         modal: b.handlers.layer.as_ref().is_some_and(|l| l.is_modal()),
         hidden,
         relations: Cow::Borrowed(&s.relations),
@@ -1243,6 +1286,7 @@ pub fn is_row_role(role: Role) -> bool {
             | Role::MenuItem
             | Role::MenuItemCheckBox
             | Role::MenuItemRadio
+            | Role::Tab
     )
 }
 
@@ -1252,6 +1296,7 @@ fn row_role(list: Option<Role>) -> Role {
         Some(Role::ListBox) => Role::ListBoxOption,
         Some(Role::Table | Role::Grid | Role::TreeGrid | Role::RowGroup) => Role::Row,
         Some(Role::Tree) => Role::TreeItem,
+        Some(Role::TabList) => Role::Tab,
         Some(Role::Menu | Role::MenuBar) => Role::MenuItem,
         _ => Role::ListItem,
     }

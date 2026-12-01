@@ -2252,12 +2252,12 @@ fn a_keyed_move_keeps_focus_and_motion_on_the_moved_node() {
                     .height(30.0)
                     .animation(Animation::pulse())
             };
-            let rows = if swapped.get() {
-                [row(2, "b"), row(1, "a")]
-            } else {
-                [row(1, "a"), row(2, "b")]
-            };
-            div().width(400.0).height(100.0).children(rows).into_element()
+            let rows = crate::component::each(
+                move || if swapped.get() { vec![2, 1] } else { vec![1, 2] },
+                |k| *k,
+                move |r| row(r.key(), if r.key() == 1 { "a" } else { "b" }),
+            );
+            div().width(400.0).height(100.0).child(rows).into_element()
         },
         400,
         100,
@@ -2810,20 +2810,20 @@ fn another_component_where_ones_output_hid_is_another_node() {
     let stage = crate::reactive::Signal::new(0);
     let root = crate::reactive::Scope::detached().run(|| {
         crate::component::Root::new(move || {
-            let c = if stage.get() < 2 {
-                crate::component::component((), move |_| {
-                    move || {
-                        div()
-                            .named("x")
-                            .size(4.0)
-                            .display(display_if(stage.get() == 0))
-                            .into_element()
-                    }
-                })
-            } else {
-                crate::component::component((), |_| || div().named("x").size(4.0).into_element())
-            };
-            div().child(c.key(99_u64)).into_element()
+            div()
+                .child(crate::component::dynamic_view(
+                    move || stage.get() < 2,
+                    move |&first| {
+                        crate::once::component(move || {
+                            div()
+                                .named("x")
+                                .size(4.0)
+                                .display(move || display_if(!first || stage.get() == 0))
+                        })
+                        .key(99_u64)
+                    },
+                ))
+                .into_element()
         })
     });
     let (mut t, mut m, mut ts) = tree3();
@@ -2898,16 +2898,18 @@ fn follows(before: &[Option<NodeId>], after: &[Option<NodeId>]) {
 /// components, each rendering `out(stage)`.
 fn keyed_component(
     stage: crate::reactive::Signal<u32>,
-    out: impl Fn(u32) -> Element + Copy + 'static,
+    out: impl Fn(crate::Signal<u32>) -> Element + Copy + 'static,
 ) -> crate::component::Root {
     crate::reactive::Scope::detached().run(|| {
+        // This direct layout harness has no pipeline to settle pending exits.
+        crate::component::publish_exits_play(false);
         crate::component::Root::new(move || {
-            let c = if stage.get() < 2 {
-                crate::component::component((), move |_| move || out(stage.get()))
-            } else {
-                crate::component::component((), move |_| move || out(stage.get()))
-            };
-            div().child(c.key(99_u64)).into_element()
+            div()
+                .child(crate::component::dynamic_view(
+                    move || stage.get() < 2,
+                    move |_| crate::once::component(move || out(stage)).key(99_u64),
+                ))
+                .into_element()
         })
     })
 }
@@ -2922,12 +2924,21 @@ fn a_new_instances_children_take_none_of_what_its_predecessor_hid() {
     let root = keyed_component(stage, |s| {
         div()
             .named("parent")
-            .child(div().key(7).size(5.0).named("x").display(display_if(s != 1)))
             .child(
                 div()
-                    .key(8)
+                    .key(7)
                     .size(5.0)
-                    .child(div().key(9).size(3.0).named("y").display(display_if(s != 1))),
+                    .named("x")
+                    .display(move || display_if(s.get() != 1)),
+            )
+            .child(
+                div().key(8).size(5.0).child(
+                    div()
+                        .key(9)
+                        .size(3.0)
+                        .named("y")
+                        .display(move || display_if(s.get() != 1)),
+                ),
             )
             .into_element()
     });
@@ -2955,8 +2966,8 @@ fn a_new_instances_children_take_none_of_what_its_predecessor_hid() {
 fn a_replaced_components_descendants_take_new_ids() {
     for mode in 0..3_u32 {
         let stage = crate::reactive::Signal::new(0_u32);
-        let content = move |s: u32| {
-            let x = text("x").named("x").display(display_if(s != 1));
+        let content = move |s: crate::Signal<u32>| {
+            let x = text("x").named("x").display(move || display_if(s.get() != 1));
             if mode == 1 {
                 div()
                     .child(deferred(crate::element::Positioning::At { x: 0.0, y: 0.0 }, x))
@@ -2993,7 +3004,7 @@ fn a_hidden_scroller_below_a_replaced_root_gives_none_of_its_offset() {
                     .named("x")
                     .height(50.0)
                     .overflow_y(Overflow::Scroll)
-                    .display(display_if(s != 1))
+                    .display(move || display_if(s.get() != 1))
                     .child(div().named("row").height(400.0)),
             )
             .into_element()
@@ -3041,20 +3052,23 @@ fn keyed_layers_reordered_pass_the_cold_check_with_their_own_ids() {
     let flip = crate::reactive::Signal::new(false);
     let mut s = crate::Scenario::measuring(
         move || {
-            let a = deferred(
-                crate::element::Positioning::At { x: 0.0, y: 0.0 },
-                text("a").key(1).named("a"),
-            );
-            let b = deferred(
-                crate::element::Positioning::At { x: 20.0, y: 0.0 },
-                text("b").key(2).named("b"),
-            );
-            if flip.get() {
-                div().child(b).child(a)
-            } else {
-                div().child(a).child(b)
-            }
-            .into_element()
+            div()
+                .child(crate::component::each(
+                    move || if flip.get() { vec![2_u64, 1] } else { vec![1, 2] },
+                    |key| *key,
+                    |row| {
+                        let key = row.key();
+                        let name = if key == 1 { "a" } else { "b" };
+                        crate::element::deferred_at(
+                            move || crate::element::Positioning::At {
+                                x: if row.index() == 0 { 0.0 } else { 20.0 },
+                                y: 0.0,
+                            },
+                            text(name).key(key).named(name),
+                        )
+                    },
+                ))
+                .into_element()
         },
         200,
         100,
@@ -3064,9 +3078,12 @@ fn keyed_layers_reordered_pass_the_cold_check_with_their_own_ids() {
     s.check_cold(true);
     s.frame("before").expect("a frame");
     let before = named_ids(s.last(), ["a", "b"]);
+    let positions = [find(s.last(), "a").bounds.x, find(s.last(), "b").bounds.x];
+    assert!(positions[0] < positions[1]);
     flip.set(true);
     s.frame("after").expect("a frame");
     follows(&before, &named_ids(s.last(), ["a", "b"]));
+    assert_eq!([find(s.last(), "b").bounds.x, find(s.last(), "a").bounds.x], positions);
 }
 
 /// Fresh Codex 3 `show_ancestor_while_inner_stays_hidden`: an ancestor

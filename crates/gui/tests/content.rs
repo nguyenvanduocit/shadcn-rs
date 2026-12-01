@@ -105,7 +105,7 @@ fn hover_card(cold: bool) {
             s.hover(x, y);
         }
         let r = s.frame(&format!("hover {step}")).expect("a frame");
-        assert!(r.rendered.is_empty(), "no component renders: {:?}", r.rendered);
+        assert!(r.setups.is_empty(), "no component sets up: {:?}", r.setups);
         if !cold {
             hover_counts(&r);
         }
@@ -268,7 +268,7 @@ fn span_binding(cold: bool) {
 
     s.act("hot", || hot.set(true));
     let r = s.frame("hot").expect("a frame");
-    assert!(r.rendered.is_empty(), "no component renders: {:?}", r.rendered);
+    assert!(r.setups.is_empty(), "no component sets up: {:?}", r.setups);
     if !cold {
         assert_eq!(r.visits.resolved, 1, "the paragraph alone resolves: {}", r.visits);
         assert_eq!(r.bindings, 1, "the span's colour binding alone runs");
@@ -279,7 +279,7 @@ fn span_binding(cold: bool) {
 
     s.act("big", || big.set(true));
     let r = s.frame("big").expect("a frame");
-    assert!(r.rendered.is_empty(), "no component renders: {:?}", r.rendered);
+    assert!(r.setups.is_empty(), "no component sets up: {:?}", r.setups);
     if !cold {
         assert_eq!(r.visits.resolved, 1, "the paragraph alone resolves: {}", r.visits);
         assert!(r.layout.misses > 0, "a size lays out");
@@ -325,7 +325,7 @@ fn colour_frames(span_binds: bool) -> Vec<u64> {
         .map(|step| {
             s.act("hot", || hot.set(step % 2 == 0));
             let r = s.frame(&format!("hot {step}")).expect("a frame");
-            assert!(r.rendered.is_empty(), "no component renders: {:?}", r.rendered);
+            assert!(r.setups.is_empty(), "no component sets up: {:?}", r.setups);
             assert_eq!(r.layout.calls, 0, "a colour lays out nothing");
             assert_eq!(r.visits.resolved, 1, "the paragraph alone resolves: {}", r.visits);
             r.footprint.built.map_or(u64::MAX, |t| t.allocations)
@@ -351,12 +351,15 @@ fn a_span_that_stops_binding_reads_nothing() {
     let big = Signal::new(false);
     let mut s = Scenario::measuring(
         move || {
-            let first = span("hot");
-            let first = if binds.get() {
-                first.text_color(move || Some(if hot.get() { lit() } else { rest() }))
-            } else {
-                first.text_color(own())
-            };
+            let first = span("hot").text_color(move || {
+                Some(if !binds.get() {
+                    own()
+                } else if hot.get() {
+                    lit()
+                } else {
+                    rest()
+                })
+            });
             text("a ")
                 .span(first)
                 .span(span(" big").text_size(move || if big.get() { 24.0 } else { 16.0 }))

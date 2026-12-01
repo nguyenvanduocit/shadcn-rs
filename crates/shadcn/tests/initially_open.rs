@@ -27,7 +27,7 @@ use shadcn::{
 };
 
 /// `f` mounted under the cold check, settled, two frames drawn.
-fn mounted(f: impl Fn() -> Element + 'static) -> Scenario {
+fn mounted(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 800, 600, 1.0).expect("a scenario");
     s.check_cold(true);
     s.settle().expect("settled");

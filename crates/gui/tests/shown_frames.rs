@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gui::app::Scenario;
-use gui::element::{span, text};
+use gui::element::{span, text, text_spans};
 use gui::interact::hit_presented;
 use gui::prelude::*;
 use gui::window::Input;
@@ -82,20 +82,20 @@ fn a_frame_entered_before_the_pointer_moved_onto_its_box_is_hovered_at_its_vblan
                         show.set(true);
                     }
                 });
-                if show.get() {
-                    base.child(
+                base.child(gui::component::show(
+                    move || show.get(),
+                    move || {
+                        let observe = Arc::clone(&observe);
                         div()
                             .position(Position::Absolute)
                             .left(150.)
                             .top(10.)
                             .width(70.)
                             .height(60.)
-                            .on_hover(move |v| observe.store(v, SeqCst)),
-                    )
-                    .into_element()
-                } else {
-                    base.into_element()
-                }
+                            .on_hover(move |v| observe.store(v, SeqCst))
+                    },
+                ))
+                .into_element()
             }
         },
         Default::default(),
@@ -142,17 +142,20 @@ fn a_click_queued_under_a_frame_picks_the_span_it_showed_when_only_the_spans_tex
     let picked = Signal::new(0u8);
     let mut s = Scenario::measuring(
         move || {
-            let first = if long.get() { "aaaaaaaaaaaa" } else { "aaaa" };
             div()
                 .width(300.)
                 .height(60.)
                 .child(
-                    text("")
-                        .key(1)
-                        .width(300.)
-                        .height(40.)
-                        .span(span(first).on_click(move |_| picked.set(1)))
-                        .span(span("bbbbbbbb").on_click(move |_| picked.set(2))),
+                    text_spans(move || {
+                        let first = if long.get() { "aaaaaaaaaaaa" } else { "aaaa" };
+                        vec![
+                            span(first).on_click(move |_| picked.set(1)),
+                            span("bbbbbbbb").on_click(move |_| picked.set(2)),
+                        ]
+                    })
+                    .key(1)
+                    .width(300.)
+                    .height(40.),
                 )
                 .into_element()
         },
@@ -188,7 +191,7 @@ fn a_click_queued_under_a_picks_the_span_a_showed() {
     let picked = Signal::new(0u8);
     let mut s = Scenario::measuring(
         move || {
-            let size = if wide.get() { 28. } else { 12. };
+            let size = move || if wide.get() { 28. } else { 12. };
             div()
                 .width(300.)
                 .height(60.)
@@ -219,6 +222,12 @@ fn a_click_queued_under_a_picks_the_span_a_showed() {
     s.handle(down);
     s.handle(up);
     assert_eq!(picked.get_untracked(), 2, "queued under A");
+    s.click(35., 14.);
+    assert_eq!(
+        picked.get_untracked(),
+        1,
+        "a fresh click sees the enlarged span under B"
+    );
 }
 
 /// A click queued under frame A puts the caret where A showed the text,
@@ -233,7 +242,7 @@ fn a_click_queued_under_a_puts_the_caret_where_a_showed_the_text() {
             gui::text_input(&f)
                 .width(300.)
                 .height(60.)
-                .text_size(if wide.get() { 28. } else { 12. })
+                .text_size(move || if wide.get() { 28. } else { 12. })
                 .into_element()
         },
         300,
@@ -421,10 +430,12 @@ fn field_typed(f: gui::TextField, masked: Signal<bool>) -> Scenario {
             gui::text_input(&f)
                 .width(300.)
                 .height(40.)
-                .input_type(if masked.get() {
-                    InputType::Password
-                } else {
-                    InputType::Text
+                .input_type(move || {
+                    if masked.get() {
+                        InputType::Password
+                    } else {
+                        InputType::Text
+                    }
                 })
                 .into_element()
         },
@@ -541,7 +552,7 @@ fn a_cursor_changed_alone_shows_with_its_frame() {
             div()
                 .width(40.)
                 .height(40.)
-                .cursor(if grab.get() { Cursor::Grab } else { Cursor::Text })
+                .cursor(move || if grab.get() { Cursor::Grab } else { Cursor::Text })
                 .on_hover(|_| {})
                 .into_element()
         },
@@ -618,15 +629,26 @@ fn a_click_queued_under_a_keyed_span_reaches_it_after_spans_were_put_before_it()
     let picked = Signal::new(0u8);
     let mut s = Scenario::measuring(
         move || {
-            let mut t = text("").key(1).width(300.).height(40.);
-            if extra.get() {
-                t = t.span(span("x").key(3).on_click(move |_| picked.set(3)));
-            }
-            t = t.span(span("aaaa").key(1).on_click(move |_| picked.set(1)));
-            if !gone.get() {
-                t = t.span(span("bbbbbbbb").key(2).on_click(move |_| picked.set(2)));
-            }
-            div().width(300.).height(60.).child(t).into_element()
+            div()
+                .width(300.)
+                .height(60.)
+                .child(
+                    text_spans(move || {
+                        let mut spans = Vec::new();
+                        if extra.get() {
+                            spans.push(span("x").key(3).on_click(move |_| picked.set(3)));
+                        }
+                        spans.push(span("aaaa").key(1).on_click(move |_| picked.set(1)));
+                        if !gone.get() {
+                            spans.push(span("bbbbbbbb").key(2).on_click(move |_| picked.set(2)));
+                        }
+                        spans
+                    })
+                    .key(1)
+                    .width(300.)
+                    .height(40.),
+                )
+                .into_element()
         },
         300,
         60,
@@ -690,7 +712,7 @@ fn a_click_routed_in_a_frame_gets_the_bounds_that_frame_showed() {
             div()
                 .child(
                     div()
-                        .width(if wide.get() { 200. } else { 100. })
+                        .width(move || if wide.get() { 200. } else { 100. })
                         .height(40.)
                         .on_click(move |e| right.set(Some(e.x - e.bounds.x >= e.bounds.width / 2.))),
                 )
@@ -723,11 +745,14 @@ fn a_node_removed_since_shows_its_frames_cursor_until_a_frame_without_it() {
     let visible = Signal::new(true);
     let mut p = gui::app::Pipeline::new(
         move || {
-            let mut root = div().width(300.).height(60.);
-            if visible.get() {
-                root = root.child(div().width(40.).height(40.).cursor(Cursor::Grab).on_hover(|_| {}));
-            }
-            root.into_element()
+            div()
+                .width(300.)
+                .height(60.)
+                .child(gui::component::show(
+                    move || visible.get(),
+                    || div().width(40.).height(40.).cursor(Cursor::Grab).on_hover(|_| {}),
+                ))
+                .into_element()
         },
         false,
     );
@@ -756,15 +781,25 @@ fn a_span_taken_away_since_shows_its_frames_cursor_until_a_frame_without_it() {
     let gone = Signal::new(false);
     let mut p = gui::app::Pipeline::new(
         move || {
-            let mut t = text("").width(300.).height(40.);
-            if !gone.get() {
-                t = t.span(
-                    span("a link to follow")
-                        .cursor(|| Some(Cursor::Pointer))
-                        .on_click(|_| {}),
-                );
-            }
-            div().width(300.).height(60.).child(t).into_element()
+            div()
+                .width(300.)
+                .height(60.)
+                .child(
+                    text_spans(move || {
+                        if gone.get() {
+                            Vec::new()
+                        } else {
+                            vec![
+                                span("a link to follow")
+                                    .cursor(|| Some(Cursor::Pointer))
+                                    .on_click(|_| {}),
+                            ]
+                        }
+                    })
+                    .width(300.)
+                    .height(40.),
+                )
+                .into_element()
         },
         false,
     );
@@ -1094,4 +1129,190 @@ fn an_unchanged_input_method_area_is_not_worked_out_again() {
         took[1],
         took[0]
     );
+}
+
+#[test]
+fn updating_rich_text_shapes_only_its_retained_paragraph() {
+    let change = Signal::new(false);
+    let mut s = Scenario::measuring(
+        move || {
+            div()
+                .child(text_spans(move || vec![span(if change.get() { "changed" } else { "original" })]).named("bound"))
+                .child(text("kept"))
+        },
+        250,
+        100,
+        1.0,
+    )
+    .expect("scenario");
+    s.frame("initial").expect("frame");
+    let id = s
+        .last()
+        .nodes
+        .iter()
+        .find(|n| n.name == Some("bound"))
+        .expect("paragraph")
+        .id;
+    s.act("change", || change.set(true));
+    let report = s.frame("edited").expect("frame");
+    assert!(s.locate("changed").is_ok());
+    assert_eq!(
+        s.last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some("bound"))
+            .expect("paragraph")
+            .id,
+        id
+    );
+    assert_eq!((report.visits.resolved, report.shaped), (1, 1));
+}
+
+#[test]
+fn a_rich_text_fault_keeps_its_last_good_runs_and_owner() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let broken = Signal::new(false);
+    let picked = Signal::new(false);
+    let mut s = Scenario::measuring(
+        move || {
+            gui::component(move || {
+                text_spans(move || {
+                    assert!(!broken.get(), "bad runs");
+                    vec![span("kept").key(1).on_click(move |_| picked.set(true))]
+                })
+            })
+            .named("paragraph-owner")
+        },
+        200,
+        100,
+        1.0,
+    )
+    .expect("scenario");
+    s.frame("mount").expect("frame");
+    s.act("break", || broken.set(true));
+    let failure = catch_unwind(AssertUnwindSafe(|| s.frame("fault")));
+    let message = failure
+        .err()
+        .and_then(|p| p.downcast::<String>().ok())
+        .expect("named fault");
+    assert!(
+        message.contains("paragraph-owner") && message.contains("shown_frames.rs:") && message.contains("bad runs"),
+        "{message}"
+    );
+    s.frame("held").expect("frame");
+    assert!(s.locate("kept").is_ok());
+    s.click(8., 9.);
+    assert!(
+        picked.get_untracked(),
+        "held handler still belongs to the mounted paragraph"
+    );
+}
+
+#[test]
+fn rich_text_rejects_another_span_source() {
+    for many in [false, true] {
+        let bad = std::panic::catch_unwind(|| {
+            let t = text_spans(Vec::new);
+            if many {
+                t.spans(Vec::<gui::element::Span>::new())
+            } else {
+                t.span("extra")
+            }
+        });
+        assert!(bad.is_err(), "mixed spans, many={many}");
+    }
+}
+
+#[test]
+fn queued_span_edits_preserve_generated_keys() {
+    for seed in gui::testing::seeds(6, &[]) {
+        let mut rng = gui::testing::Rng::new(seed);
+        let edits = Signal::new(vec![0_u64, 1, 2]);
+        let chosen = Signal::new(None);
+        let mut s = Scenario::measuring(
+            move || {
+                text_spans(move || {
+                    edits.with(|keys| {
+                        keys.iter()
+                            .map(|&key| span("WWW").key(key).on_click(move |_| chosen.set(Some(key))))
+                            .collect()
+                    })
+                })
+                .text_size(16.)
+                .width(300.)
+            },
+            300,
+            60,
+            1.,
+        )
+        .expect("scenario");
+        s.frame("start").expect("frame");
+        for next in 3..7 {
+            let first = edits.with_untracked(|keys| keys[0]);
+            let down = s.queue(Input::MouseDown { x: 5., y: 10. });
+            let up = s.queue(Input::MouseUp { x: 5., y: 10. });
+            s.act("move and insert", || {
+                chosen.set(None);
+                edits.update(|keys| {
+                    let by = rng.index(keys.len() - 1) + 1;
+                    keys.rotate_left(by);
+                    keys.insert(0, next);
+                });
+            });
+            s.frame("changed").expect("frame");
+            s.handle(down);
+            s.handle(up);
+            assert_eq!(chosen.get_untracked(), Some(first), "seed {seed}, edit {next}");
+            s.click(5., 10.);
+            assert_eq!(chosen.get_untracked(), Some(next), "fresh hit, seed {seed}");
+        }
+    }
+}
+
+#[test]
+fn a_prebuilt_span_handler_belongs_to_the_paragraph_that_binds_it() {
+    let old = gui::Scope::new();
+    let called = Signal::new(false);
+    let link = old.run(|| span("link").on_click(move |_| called.set(true)));
+    let mut s = Scenario::measuring(move || text_spans(move || vec![link.clone()]), 120, 40, 1.).expect("scenario");
+    s.frame("mounted").expect("frame");
+    old.dispose();
+    s.click(6., 8.);
+    assert!(called.get_untracked(), "the paragraph still owns the link");
+}
+
+#[test]
+fn a_bound_span_style_updates_without_reading_the_paragraph_source_again() {
+    use std::{cell::Cell, rc::Rc};
+    let large = Signal::new(false);
+    let chosen = Signal::new(0_u8);
+    let reads = Rc::new(Cell::new(0_u32));
+    let counted = Rc::clone(&reads);
+    let mut s = Scenario::measuring(
+        move || {
+            text_spans(move || {
+                if !gui::engine::forking() {
+                    counted.set(counted.get() + 1);
+                }
+                vec![
+                    span("aaaa")
+                        .text_size(move || if large.get() { 28.0 } else { 12.0 })
+                        .on_click(move |_| chosen.set(1)),
+                    span("bbbbbbbb").on_click(move |_| chosen.set(2)),
+                ]
+            })
+        },
+        300,
+        60,
+        1.,
+    )
+    .expect("scenario");
+    s.frame("small").expect("frame");
+    s.click(35., 14.);
+    assert_eq!(chosen.get_untracked(), 2);
+    s.act("change the span style", || large.set(true));
+    s.frame("large").expect("frame");
+    s.click(35., 14.);
+    assert_eq!(chosen.get_untracked(), 1);
+    assert_eq!(reads.get(), 1, "only the span style re-read");
 }

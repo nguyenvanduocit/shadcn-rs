@@ -53,9 +53,9 @@
 //!   `pub use` re-export when two definitions share its name;
 //! - a cell a stored closure captured (a `Div`'s membership `Join`, which
 //!   captures its list's `Members`), or one behind a `dyn Trait` (a
-//!   component element's `Box<dyn Mount>`): their types name none of it;
+//!   component element's boxed body): their types name none of it;
 //! - a new cell deeper inside a field already listed (an entry reviews the
-//!   field, and all it holds: `PartProps.slot`, the caller's `Div`);
+//!   field and everything it holds);
 //! - a cell captured through a field, a function's return, a pattern other
 //!   than a name, a tuple or a typed name, or a closure parameter that
 //!   shadows it;

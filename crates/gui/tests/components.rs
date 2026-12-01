@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gui::component::{dynamic_view, show};
 use gui::prelude::*;
-use gui::{Color, Computed, Effect, Scenario, Signal, component, div, text, text_bound};
+use gui::{Color, Computed, Effect, Scenario, Signal, div, text, text_bound};
 
 fn texts(s: &Scenario) -> Vec<String> {
     s.last()
@@ -81,7 +81,7 @@ fn a_binding_changes_the_frame_without_rendering() {
         wide.set(true);
     });
     let r = s.frame("bound").expect("a frame");
-    assert!(r.rendered.is_empty(), "no instance renders: {:?}", r.rendered);
+    assert!(r.setups.is_empty(), "no instance sets up: {:?}", r.setups);
     assert!(r.bindings >= 2, "the bindings ran: {}", r.bindings);
     assert_eq!(texts(&s), ["b"]);
     let w = s
@@ -216,52 +216,6 @@ fn a_model_is_kept_by_the_component_or_bound_to_the_caller() {
     assert_eq!(texts(&s), ["n 2", "n 11", "n 22"]);
 }
 
-#[test]
-fn a_parent_restyles_a_components_root_through_every_render() {
-    let n = Signal::new(0_i32);
-    let mut s = Scenario::measuring(
-        move || {
-            div()
-                .child(
-                    component((), move |_| {
-                        move || {
-                            div()
-                                .named("own")
-                                .width(40.0)
-                                .child(text(format!("n {}", n.get())))
-                                .into_element()
-                        }
-                    })
-                    .into_element()
-                    .restyle(|st| st.width(120.0)),
-                )
-                .into_element()
-        },
-        400,
-        100,
-        1.0,
-    )
-    .expect("a scenario");
-    let width = |s: &Scenario| {
-        s.last()
-            .nodes
-            .iter()
-            .find(|n| n.name == Some("own"))
-            .map(|n| n.bounds(gui::inspect::OUTSIDE).width)
-    };
-    s.frame("first").expect("a frame");
-    assert_eq!(
-        width(&s),
-        Some(120.0),
-        "the parent's width wins over the component's own"
-    );
-    s.act("write", || n.set(1));
-    let r = s.frame("rendered again").expect("a frame");
-    assert_eq!(r.rendered.len(), 1, "{:?}", r.rendered);
-    assert_eq!(texts(&s), ["n 1"]);
-    assert_eq!(width(&s), Some(120.0), "a new output keeps the parent's style");
-}
-
 fn own_width(s: &Scenario) -> Option<f32> {
     s.last()
         .nodes
@@ -307,12 +261,11 @@ fn a_new_parent_restyle_reaches_a_clean_root_with_bindings() {
     let h = Signal::new(20.0_f32);
     let mut s = Scenario::measuring(
         move || {
-            let wide = wide.get();
             div()
                 .child(
                     gui::component::once::component(move || div().named("own").height(move || h.get()).into_element())
                         .into_element()
-                        .restyle(move |st| st.width(if wide { 200.0 } else { 50.0 })),
+                        .restyle(move |st| st.width(if wide.get() { 200.0 } else { 50.0 })),
                 )
                 .into_element()
         },
@@ -343,13 +296,18 @@ fn a_node_restyled_through_style_mut_resolves_its_new_base() {
     let own = div().named("own").height(move || h.get()).into_element();
     let mut s = Scenario::measuring(
         move || {
-            let mut el = own.clone();
-            if wide.get()
-                && let Some(st) = el.style_mut()
-            {
-                st.width = gui::Length::Px(200.0);
-            }
-            div().child(el).into_element()
+            div()
+                .child(gui::component::dynamic_view(
+                    move || wide.get(),
+                    move |wide| {
+                        let mut el = own.clone();
+                        if *wide && let Some(st) = el.style_mut() {
+                            st.width = gui::Length::Px(200.0);
+                        }
+                        el
+                    },
+                ))
+                .into_element()
         },
         400,
         100,
@@ -668,47 +626,6 @@ fn a_childs_panicking_effect_leaves_its_parents_output_in_place() {
     s.act("the child alone changes", || n.set(1));
     s.settle().expect("settled");
     assert_eq!(texts(&s), ["parent on", "child 1"]);
-}
-
-/// Props whose comparison (user code, run as the parent passes them)
-/// panics for 13.
-#[derive(Clone)]
-struct Touchy(i32);
-
-impl PartialEq for Touchy {
-    fn eq(&self, other: &Self) -> bool {
-        assert!(other.0 != 13 && self.0 != 13, "13 is not compared");
-        self.0 == other.0
-    }
-}
-
-/// Passing a child new props runs user code (their comparison) that
-/// panics; the caller catches it. The child keeps its props in place: the
-/// next props passed reach it and it renders them.
-#[test]
-fn a_panic_as_props_are_passed_leaves_the_childs_props_in_place() {
-    let n = Signal::new(1_i32);
-    let mut s = Scenario::measuring(
-        move || {
-            div()
-                .child(component(Touchy(n.get()), |cx| {
-                    let props = cx.props();
-                    move || text(format!("child {}", props.with(|p| p.0))).into_element()
-                }))
-                .into_element()
-        },
-        200,
-        100,
-        1.0,
-    )
-    .expect("a scenario");
-    s.settle().expect("settled");
-    s.act("13", || n.set(13));
-    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.settle()));
-    assert!(failed.is_err(), "the panic reaches the caller");
-    s.act("14", || n.set(14));
-    s.settle().expect("settled");
-    assert_eq!(texts(&s), ["child 14"]);
 }
 
 /// Two hooks due after layout, the first panicking: the second runs all

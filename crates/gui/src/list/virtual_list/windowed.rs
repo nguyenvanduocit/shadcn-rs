@@ -31,7 +31,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::{Index, LISTS, ListState, Plan, pixels, resize, row_wrapper, thumb, total};
+use super::{LISTS, ListState, Plan, pixels, resize, row_wrapper, thumb, total};
 #[cfg(debug_assertions)]
 use crate::component::{DuplicateKey, report_duplicate};
 use crate::component::{Row, each};
@@ -187,7 +187,7 @@ impl ListState {
 #[cfg(debug_assertions)]
 fn check_keys(
     s: ListState,
-    rows: Rc<dyn Fn() -> u64>,
+    rows: Rc<dyn ListRows>,
     key: Rc<dyn Fn(u64) -> ElementKey>,
     site: &'static std::panic::Location<'static>,
 ) {
@@ -199,7 +199,7 @@ fn check_keys(
         if s.peek(|_| ()).is_none() {
             return;
         }
-        let n = rows();
+        let n = rows.row_count();
         if n > KEYS_CHECKED_MAX {
             if !too_large.replace(true) {
                 report_duplicate(DuplicateKey {
@@ -248,6 +248,26 @@ fn check_keys(
     });
 }
 
+/// The display rows of a virtual list and their positions among accessible items.
+pub trait ListRows {
+    fn row_count(&self) -> u64;
+
+    fn item_count(&self) -> usize {
+        usize::try_from(self.row_count()).unwrap_or(usize::MAX)
+    }
+
+    /// One-based rank in the item set, or None for a decorative row.
+    fn item_position(&self, index: usize) -> Option<usize> {
+        index.checked_add(1)
+    }
+}
+
+impl<F: Fn() -> u64> ListRows for F {
+    fn row_count(&self) -> u64 {
+        self()
+    }
+}
+
 /// A list of `rows()` rows, each built by `view` once, when its key comes
 /// into view or the prefetch margin around it, and disposed when it leaves
 /// (ADR-0026, K4c): a windowed [`each`] keyed `key(i)`. Size it as any box
@@ -263,7 +283,7 @@ fn check_keys(
 #[track_caller]
 pub fn virtual_each<E: IntoElement>(
     state: &ListState,
-    rows: impl Fn() -> u64 + 'static,
+    rows: impl ListRows + 'static,
     key: impl Fn(u64) -> ElementKey + 'static,
     view: impl Fn(ListRow) -> E + 'static,
 ) -> Div {
@@ -275,7 +295,7 @@ pub fn virtual_each<E: IntoElement>(
 #[track_caller]
 pub fn virtual_each_in<E: IntoElement>(
     state: &ListState,
-    rows: impl Fn() -> u64 + 'static,
+    rows: impl ListRows + 'static,
     key: impl Fn(u64) -> ElementKey + 'static,
     view: impl Fn(ListRow) -> E + 'static,
     viewport: impl FnOnce(Div) -> Div,
@@ -285,16 +305,18 @@ pub fn virtual_each_in<E: IntoElement>(
         // Its owner ended: it holds no rows.
         return div().named("virtual-list");
     };
-    let rows: Rc<dyn Fn() -> u64> = Rc::new(rows);
+    let rows: Rc<dyn ListRows> = Rc::new(rows);
     let key: Rc<dyn Fn(u64) -> ElementKey> = Rc::new(key);
     #[cfg(debug_assertions)]
     check_keys(s, Rc::clone(&rows), Rc::clone(&key), std::panic::Location::caller());
     let source = {
         let rows = Rc::clone(&rows);
-        move || s.slots(rows(), &*key)
+        move || s.slots(rows.row_count(), &*key)
     };
+    let row_source = crate::access::RowSource::of(&view);
+    let positions = Rc::clone(&rows);
     let built = each(source, Slot::key, move |r: RowOf| match r.item_untracked() {
-        Slot::Row { key, .. } => placed(r, key, &view),
+        Slot::Row { key, .. } => placed(r, key, &view, row_source, Rc::clone(&positions)),
         Slot::End { .. } => end(r),
     });
     let scroller = viewport(
@@ -317,14 +339,14 @@ pub fn virtual_each_in<E: IntoElement>(
         .position(Position::Relative)
         .overflow(Overflow::Hidden)
         .role(Role::List)
-        .aria_row_count(move || usize::try_from(count()).unwrap_or(usize::MAX))
+        .aria_row_count(move || count.item_count())
         .child(scroller)
         .child(thumb(s, hidden));
     match fit {
         Some(max) => {
             // Its rows' height so far; measured after layout, bound there.
             // Before its first layout, from the heights it starts with.
-            let n = crate::reactive::untracked(|| rows());
+            let n = crate::reactive::untracked(|| rows.row_count());
             let rows_h = s
                 .peek(|st| {
                     let mut ext = st.extents.clone();
@@ -346,10 +368,19 @@ pub fn virtual_each_in<E: IntoElement>(
 /// pinned, kept built with its bottom on the viewport's top, out of the
 /// scroll range. Where it is placed is bound to its item, so the same row
 /// goes from one to the other.
-fn placed<E: IntoElement>(r: RowOf, k: ElementKey, view: &impl Fn(ListRow) -> E) -> Element {
+fn placed<E: IntoElement>(
+    r: RowOf,
+    k: ElementKey,
+    view: &impl Fn(ListRow) -> E,
+    source: crate::access::RowSource,
+    rows: Rc<dyn ListRows>,
+) -> Element {
     let pinned = move || r.with_item(|s| matches!(s, Slot::Row { pinned: true, .. }));
     let built = view(ListRow { row: r, key: k }).into_element();
-    row_wrapper(Index::Bound(r), k, built)
+    let wrapper = div()
+        .key(k)
+        .virtual_item_position(move || rows.item_position(usize::try_from(row_of(r)).ok()?));
+    row_wrapper(wrapper, built, source)
         .flex(Flex::NONE)
         .width(pct(100.0))
         .left(0.0)

@@ -249,6 +249,9 @@ impl LayoutTree {
         self.repair();
         // Repair forgets each extra's last declaration, so the next
         // patch rebuilds the sparse index from its stamped roots.
+        self.row_nominees.clear();
+        self.row_targets.clear();
+        self.retired_rows.clear();
         self.exit_roots.clear();
         self.exit_nominees.clear();
         self.focused_slots.clear();
@@ -649,6 +652,7 @@ impl LayoutTree {
                 .collect();
         }
         self.layer_ids_now = std::mem::replace(&mut self.layer_ids, placed);
+        self.resolve_row_roles(&mut frame);
         frame.changes.trim(frame.nodes.len());
         // What is shown now, before anything after layout (a list's
         // watcher, a hook) asks for focus.
@@ -664,6 +668,152 @@ impl LayoutTree {
         motion.left(&self.released, &|id| self.by_id.contains_key(&id));
         self.released.clear();
         self.frame = frame;
+    }
+
+    /// Only a newly placed row, a changed subtree, or a bound role/index
+    /// change nominates a row. Scroll offsets leave these projections intact.
+    fn resolve_row_roles(&mut self, frame: &mut Frame) {
+        use crate::access::RowRole;
+        for id in self.retired_rows.drain(..) {
+            frame.row_roles.remove(&id);
+            frame.row_faults.remove(&id);
+        }
+        let mut pending = std::mem::take(&mut self.row_nominees);
+        for slot in pending.drain() {
+            let Some(ex) = self.extra(slot) else { continue };
+            let Some(source) = ex.element.common().and_then(|c| c.virtual_row) else {
+                continue;
+            };
+            let id = ex.id;
+            let end = ex.frame_end;
+            let Some(start) = self.placed_at(frame, slot) else {
+                continue;
+            };
+            let index = frame.behaviour(start).and_then(|b| b.semantics.row_index);
+            self.visits.row_role_checks = self.visits.row_role_checks.saturating_add(1);
+            let mut targets = Vec::new();
+            let (roots, decorative_root) = self.collect_row_roles(frame, start, end, true, &mut targets);
+            let old = self.row_targets.remove(&id).unwrap_or_default();
+            let one = targets.len() == 1;
+            let decorative = targets.is_empty() && roots == 1 && decorative_root;
+            let reason = match (targets.len(), decorative, index) {
+                (2.., _, _) => Some("multiple-row-roles"),
+                (_, true, Some(_)) => Some("decorative-row-with-position"),
+                (_, false, None) => Some("item-row-without-position"),
+                _ => None,
+            };
+            // During a fault the wrapper is the sole semantic item. Its newly generic
+            // children can expose item-role grandchildren that the outermost walk skipped.
+            if reason.is_some() && !targets.is_empty() {
+                targets.clear();
+                self.collect_row_roles(frame, start, end, false, &mut targets);
+            }
+            self.set_row_role(
+                frame,
+                id,
+                (reason.is_none() && (one || decorative)).then_some(RowRole::Generic),
+            );
+            for &target in &old {
+                if !targets.contains(&target) {
+                    self.set_row_role(frame, target, None);
+                }
+            }
+            for &target in &targets {
+                self.set_row_role(
+                    frame,
+                    target,
+                    if one && reason.is_none() {
+                        index.map(RowRole::Item)
+                    } else {
+                        Some(RowRole::Generic)
+                    },
+                );
+            }
+            if let Some(reason) = reason {
+                let fault = crate::access::RowFault {
+                    list: source.list,
+                    component: source.component,
+                    site: source.site,
+                    reason,
+                };
+                if frame.row_faults.insert(id, fault) != Some(fault) && !self.detached {
+                    eprintln!(
+                        "gui: {} in list `{}`, row `{}` at {}",
+                        reason, source.list, source.component, source.site
+                    );
+                    crate::field::row_role_fault(fault);
+                }
+            } else {
+                frame.row_faults.remove(&id);
+            }
+            if !targets.is_empty() {
+                self.row_targets.insert(id, targets);
+            }
+        }
+        self.row_nominees = pending;
+    }
+
+    /// Collect visible item roles within this list's row, stopping at nested lists.
+    fn collect_row_roles(
+        &self,
+        frame: &Frame,
+        start: usize,
+        end: usize,
+        outermost: bool,
+        targets: &mut Vec<crate::geometry::NodeId>,
+    ) -> (usize, bool) {
+        use crate::access::is_row_role;
+
+        let mut roots = 0_usize;
+        let mut decorative_root = false;
+        let mut at = start.saturating_add(1);
+        while at < end {
+            let Some(n) = frame.nodes.get(at) else { break };
+            let Some(b) = frame.behaviour(at) else { break };
+            if n.parent == Some(start) {
+                roots = roots.saturating_add(1);
+                decorative_root = b.semantics.role.is_some_and(|role| !is_row_role(role));
+            }
+            let item = b.semantics.role.is_some_and(is_row_role);
+            let shown = frame.shown(at) && !b.semantics.hidden;
+            if shown && item {
+                targets.push(n.id);
+            }
+            if !shown || (outermost && item) || b.semantics.row_count.is_some() {
+                at = self
+                    .by_id
+                    .get(&n.id)
+                    .and_then(|&(u, _)| self.extra(u))
+                    .map_or(at, |e| e.frame_end.saturating_sub(1))
+                    .max(at);
+            }
+            at = at.saturating_add(1);
+        }
+        (roots, decorative_root)
+    }
+
+    fn set_row_role(&self, frame: &mut Frame, id: crate::geometry::NodeId, role: Option<crate::access::RowRole>) {
+        if frame.row_roles.get(&id).copied() == role {
+            return;
+        }
+        match role {
+            Some(value) => {
+                frame.row_roles.insert(id, value);
+            }
+            None => {
+                frame.row_roles.remove(&id);
+            }
+        }
+        if let Some(at) = self.by_id.get(&id).and_then(|&(u, _)| self.placed_at(frame, u))
+            && let Some(node) = frame.nodes.get(at)
+            && let Ok(index) = u32::try_from(at)
+        {
+            frame.changes.log.push(super::Changed {
+                index,
+                before: node.bounds,
+                repainted: false,
+            });
+        }
     }
 
     /// Drop the frame's nodes from `start` on, keeping them as they were

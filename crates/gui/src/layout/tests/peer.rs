@@ -798,14 +798,17 @@ fn exit_removed(hidden_when_removed: bool) -> (Option<u64>, bool) {
                             .key(1)
                             .size(40.0)
                             .display(bound_display(hide))
-                            .children(on.get().then(|| {
-                                div()
-                                    .key(2)
-                                    .named("leaving")
-                                    .size(20.0)
-                                    .duration_ms(200.0)
-                                    .exit_animation(crate::Animation::exit().fade(0.0))
-                            })),
+                            .child(crate::component::show(
+                                move || on.get(),
+                                || {
+                                    div()
+                                        .key(2)
+                                        .named("leaving")
+                                        .size(20.0)
+                                        .duration_ms(200.0)
+                                        .exit_animation(crate::Animation::exit().fade(0.0))
+                                },
+                            )),
                     )
                     .into_element()
             },

@@ -15,7 +15,7 @@ use std::{cell::Cell, rc::Rc};
 mod blocks_a11y;
 use blocks_a11y::dump;
 
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 800, 600, 1.0).expect("a scenario");
     s.settle().expect("settled");
     s

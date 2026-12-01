@@ -1,16 +1,6 @@
-//! Component instances (ADR-0013): `setup` runs once per instance and returns
-//! its render; the render is tracked and runs again only when something it
-//! read changed, or when its parent passes props that differ.
-//!
-//! [`component`] makes a placeholder ([`Element::Component`]). Each frame
-//! [`Root::resolve`] expands the tree: an instance whose render and subtree
-//! are clean gives its last output back without running anything; a dirty one
-//! renders; a child that left its parent's output unmounts, disposing its
-//! scope. Identity is the path of keys (or positions) from the parent's
-//! output root plus the type of the setup, as Flutter's and Dioxus' are. A
-//! [`crate::Deferred`] layer is no step of that path: content moved between
-//! its place in the flow and a floating layer keeps its instances, state
-//! and scopes, as content under Vue's `Teleport` does.
+//! Retained component instances and keyed structure controls (ADR-0026).
+//! Each body builds its output once in its own scope. A source change
+//! marks its control and the path to it from the root.
 //!
 //! [`provide`] and [`use_context`] follow the instance tree, each instance
 //! sharing its parent's table until it provides something of its own
@@ -42,78 +32,7 @@ pub use control::{
 pub(crate) use control::{end_exits_due, end_hidden_exits, exits_froze, leaving_until, publish_exits_play};
 pub(crate) use presence::leave_style;
 
-/// What an instance's setup gets: its props, reactive.
-pub struct Ctx<P: 'static> {
-    props: Signal<P>,
-}
-
-impl<P: 'static> Clone for Ctx<P> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<P: 'static> Copy for Ctx<P> {}
-
-impl<P: 'static> Ctx<P> {
-    /// The props, as a signal: a render that reads them runs again when the
-    /// parent passes props that differ.
-    #[must_use]
-    pub fn props(&self) -> Signal<P> {
-        self.props
-    }
-
-    /// A stable handle to the event callback `field` finds in the props
-    /// (React's `useEffectEvent`): each call reads the instance's props as
-    /// they are then and calls the callback there. Kept in setup, a timer
-    /// or a handler on its output, it calls the closure the parent passed
-    /// last, which renders nothing again (callbacks compare equal). The
-    /// handle is the instance's own: it writes nothing anywhere, and
-    /// called once the instance is gone it does nothing (`R::default()`).
-    #[must_use]
-    pub fn event<A: 'static, R: Default + 'static>(
-        &self,
-        field: impl Fn(&P) -> &Callback<A, R> + 'static,
-    ) -> Callback<A, R> {
-        self.event_opt(move |p| Some(field(p)))
-    }
-
-    /// [`Self::event`] for an optional callback: one absent when called
-    /// gives `R::default()`.
-    #[must_use]
-    pub fn event_opt<A: 'static, R: Default + 'static>(
-        &self,
-        field: impl Fn(&P) -> Option<&Callback<A, R>> + 'static,
-    ) -> Callback<A, R> {
-        let props = self.props;
-        Callback {
-            f: Rc::new(move |arg| {
-                let now = props
-                    .is_alive()
-                    .then(|| props.with_untracked(|p| field(p).cloned()))
-                    .flatten();
-                now.and_then(|f| f.call(arg)).unwrap_or_default()
-            }),
-            // The callback it finds runs as its own maker.
-            owner: None,
-        }
-    }
-}
-
-/// A function a parent passes down for an *event* (a click, a change, a
-/// pick), compared equal whatever it holds, so passing a new closure each
-/// render does not render the child again. It is immutable: a clone is
-/// the same closure. It runs untracked, in the instance it was made in
-/// (the parent whose render made it, [`handler_owner`]), wherever it is
-/// called from: a timer or effect it makes is the parent's, and outlives
-/// the child that called it.
-///
-/// A child that keeps a callback beyond the render that read it (in
-/// setup, a timer, a handler on an output that is not rendered again)
-/// keeps [`Ctx::event`]'s handle, which calls the one passed last.
-///
-/// A function a child calls *while it renders*, to compute what it shows
-/// (a predicate, a formatter), is a [`Derive`] instead.
+/// An immutable event callback invoked untracked under its maker's scope.
 pub struct Callback<A: 'static, R: 'static = ()> {
     f: Rc<dyn Fn(A) -> R>,
     owner: Option<crate::reactive::OwnerId>,
@@ -230,8 +149,7 @@ impl<A: 'static, R: 'static, F: Fn(A) -> R + 'static> From<F> for Derive<A, R> {
     }
 }
 
-/// A value shared by pointer: props holding one compare by `Rc::ptr_eq`, so a
-/// large collection costs nothing to compare.
+/// An immutable shared value whose equality compares its `Rc` pointers.
 pub struct Shared<T: ?Sized>(pub Rc<T>);
 
 impl<T: ?Sized> Clone for Shared<T> {
@@ -549,257 +467,26 @@ impl<T: 'static> Bind<T> {
     }
 }
 
-/// What a component's setup makes of a [`Bind`] prop (Vue's `useModel`):
-/// read it and write it as one value, whoever keeps it. `Copy`.
-pub struct UseModel<P: 'static, T: 'static> {
-    props: Signal<P>,
-    pick: fn(&P) -> &Bind<T>,
-    local: Signal<T>,
-    /// Whether the caller keeps the value: decided once, by the bind the
-    /// instance was made with (reka's `useVModel` and its `passive` flag).
-    caller: bool,
-}
+pub use once::{UseModel, component, use_model};
 
-impl<P: 'static, T: 'static> Clone for UseModel<P, T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<P: 'static, T: 'static> Copy for UseModel<P, T> {}
-
-impl<P: 'static, T: 'static> fmt::Debug for UseModel<P, T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("UseModel")
-    }
-}
-
-/// The model of the [`Bind`] that `pick` finds in `props`, called in setup:
-/// a value the component keeps itself is made here, starting at the
-/// bind's default (or, when it is bound, at the bound value).
-///
-/// Who keeps the value is decided here, once, as reka's `useVModel` decides
-/// it (ADR-0025): a bind made with a model or a value is the caller's for
-/// the instance's life, one made with a default the instance's own. A caller
-/// that later drops its value shows the bind's default; one that later
-/// passes a value to an instance keeping its own pushes that value in,
-/// which no `on_change` echoes; a model it later binds is written by
-/// [`UseModel::set`] too.
-#[must_use]
-#[track_caller]
-pub fn use_model<P: 'static, T: Clone + PartialEq + 'static>(
-    props: Signal<P>,
-    pick: fn(&P) -> &Bind<T>,
-) -> UseModel<P, T> {
-    let (first, caller) = props.with_untracked(|p| match &pick(p).source {
-        Source::Model(m) => (m.get_untracked(), true),
-        Source::Value(v) => (v.clone(), true),
-        Source::Getter(f) => (crate::reactive::untracked(|| f.read()), true),
-        Source::Default(v) => (v.clone(), false),
-    });
-    let local = Signal::new(first);
-    if !caller {
-        crate::reactive::watch(
-            move || {
-                props.with(|p| match &pick(p).source {
-                    Source::Model(m) => Some(m.get()),
-                    Source::Value(v) => Some(v.clone()),
-                    Source::Getter(f) => Some(f.read()),
-                    Source::Default(_) => None,
-                })
-            },
-            move |pushed, _| {
-                if let Some(v) = pushed
-                    && local.with_untracked(|l| l != v)
-                {
-                    local.set(v.clone());
-                }
-            },
-        );
-    }
-    UseModel {
-        props,
-        pick,
-        local,
-        caller,
-    }
-}
-
-impl<P: 'static, T: Clone + PartialEq + 'static> UseModel<P, T> {
-    /// The value, tracked.
-    #[must_use]
-    pub fn get(&self) -> T {
-        if !self.caller {
-            return self.local.get();
-        }
-        self.props.with(|p| match &(self.pick)(p).source {
-            Source::Model(m) => m.get(),
-            Source::Value(v) | Source::Default(v) => v.clone(),
-            Source::Getter(f) => f.read(),
-        })
-    }
-
-    /// Whether the caller keeps the value (controlled), decided as the
-    /// instance was made.
-    #[must_use]
-    pub fn is_controlled(&self) -> bool {
-        self.caller
-    }
-
-    /// The value, untracked.
-    #[must_use]
-    pub fn get_untracked(&self) -> T {
-        crate::reactive::untracked(|| self.get())
-    }
-
-    /// Borrow the value, tracked.
-    pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        if !self.caller {
-            return self.local.with(f);
-        }
-        self.props.with(|p| match &(self.pick)(p).source {
-            Source::Model(m) => m.with(f),
-            Source::Value(v) | Source::Default(v) => f(v),
-            Source::Getter(get) => f(&get.read()),
-        })
-    }
-
-    /// Write `value`: up to the caller's model, or to the component's own;
-    /// then `on_change`. A caller holding a plain value is only told (it
-    /// writes the value back, or the shown value stays). An instance
-    /// keeping its own value that a caller later binds to a model writes
-    /// both, so the model keeps matching what is shown (Vue's passive
-    /// `v-model` emits `update:modelValue` the same way). Nothing happens
-    /// when it equals the current value, whoever keeps it: one equality
-    /// rule, `T`'s `PartialEq` (ADR-0025).
-    pub fn set(&self, value: T) {
-        let (model, on_change) = self.props.with_untracked(|p| {
-            let b = (self.pick)(p);
-            let model = match &b.source {
-                Source::Model(m) => Some(m.clone()),
-                Source::Value(_) | Source::Getter(_) | Source::Default(_) => None,
-            };
-            (model, b.on_change.clone())
-        });
-        if self.get_untracked() == value {
-            return;
-        }
-        if !self.caller {
-            self.local.set(value.clone());
-        }
-        if let Some(m) = model {
-            m.set(value.clone());
-        }
-        if let Some(f) = on_change {
-            f.call(value);
-        }
-    }
-
-    /// Change the value in place.
-    pub fn update(&self, f: impl FnOnce(&mut T)) {
-        let mut v = self.get_untracked();
-        f(&mut v);
-        self.set(v);
-    }
-}
-
-/// What a parent passes a component to show (Vue's slot content, an
-/// `as-child` element): built in the parent's render and never equal, so a
-/// parent that renders again renders the component again with what it
-/// passes now, as Vue does for slots it cannot prove stable. A component
-/// rendering again on its own reuses the last one passed, whose instances
-/// stay as they are.
-pub struct Slot<T>(pub T);
-
-impl<T: Clone> Clone for Slot<T> {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
-}
-
-impl<T> PartialEq for Slot<T> {
-    fn eq(&self, _: &Self) -> bool {
-        false
-    }
-}
-
-impl<T> fmt::Debug for Slot<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Slot")
-    }
-}
-
-impl<T> std::ops::Deref for Slot<T> {
-    type Target = T;
-    fn deref(&self) -> &T {
-        &self.0
-    }
-}
-
-/// Made by a parent's render and consumed when the frame resolves it.
-trait Mount {
-    /// Run setup (inside the instance's scope); the props signal and render.
-    fn setup(&self) -> (Rc<dyn Any>, Render);
-    /// Pass new props to a live instance; it renders again if they differ.
-    fn update(&self, props: &dyn Any);
-}
-
-/// A render: `Fn`, as Compose's and Flutter's are. What it keeps between
-/// runs lives in signals and hooks (made in setup, or `remember`ed), never
-/// in its own captures, so running it again (the cold check does) changes
-/// nothing of the instance's.
-type Render = Rc<dyn Fn() -> Element>;
-
-struct Pending<P, S> {
-    props: P,
-    setup: S,
-}
-
-impl<P, S, R> Mount for Pending<P, S>
-where
-    P: Clone + PartialEq + 'static,
-    S: Clone + FnOnce(Ctx<P>) -> R + 'static,
-    R: Fn() -> Element + 'static,
-{
-    fn setup(&self) -> (Rc<dyn Any>, Render) {
-        let props = Signal::new(self.props.clone());
-        let render = (self.setup.clone())(Ctx { props });
-        (Rc::new(props), Rc::new(render))
-    }
-
-    fn update(&self, props: &dyn Any) {
-        let Some(signal) = props.downcast_ref::<Signal<P>>() else {
-            return;
-        };
-        // A cold frame passes them all, to its own copy of the signal.
-        #[cfg(debug_assertions)]
-        if crate::reactive::is_cold() {
-            signal.store_cold(self.props.clone());
-            return;
-        }
-        if signal.with_untracked(|old| *old == self.props) {
-            // Equal (a `Callback` always is): stored quietly, so a handle
-            // calls the latest closures and the child does not render again.
-            signal.store_quiet(self.props.clone());
-        } else {
-            signal.set(self.props.clone());
-        }
-    }
+/// What is mounted at this place in the element tree.
+enum Mount {
+    Body(Box<dyn Fn() -> Element>),
+    Control(Rc<dyn control::Control>),
 }
 
 /// A component placeholder in an element tree (see [`component`]).
 pub struct ComponentElement {
     pub(crate) key: Option<ElementKey>,
     pub(crate) name: &'static str,
-    mount: Box<dyn Mount>,
+    mount: Mount,
+    /// Failure to mount the application body invalidates the whole window, including its decoration.
+    retry_window: bool,
     type_id: TypeId,
     /// The style its parent gives its output's root (Vue's attribute
     /// fallthrough: a parent that joins or sizes its children by position
     /// styles a component's root as it would a node's).
     pub(crate) fallthrough: Option<Fallthrough>,
-    /// A control node's description ([`show`], [`each`], [`dynamic_view`]):
-    /// its rows are spliced into its parent's children, with no box.
-    control: Option<Rc<dyn control::Control>>,
     /// The slot a typed parent gives it (ADR-0027): its output's root's,
     /// through every component whose root it is, with no box of its own.
     pub(crate) slot: Option<crate::layout::engine::Item>,
@@ -810,6 +497,11 @@ pub struct ComponentElement {
 pub(crate) type Fallthrough = Rc<dyn Fn(crate::Style) -> crate::Style>;
 
 impl ComponentElement {
+    pub(crate) fn app_body(mut self) -> Self {
+        self.retry_window = true;
+        self
+    }
+
     /// Its identity among its siblings.
     #[must_use]
     pub fn key(mut self, key: impl Into<ElementKey>) -> Self {
@@ -827,69 +519,7 @@ impl ComponentElement {
 
 impl IntoElement for ComponentElement {
     fn into_element(self) -> Element {
-        Element::Component(Rc::new(self))
-    }
-}
-
-/// A component instance at this place in the tree: `setup` runs once, the
-/// render it returns runs tracked, again only when what it read changed or
-/// the parent passes `props` that differ.
-///
-/// Its place is its [`ComponentElement::key`] among its siblings, else its
-/// position, as Compose's and React's are: an unkeyed component that a
-/// sibling is inserted before is another instance (its state, scopes and
-/// a drag on its output start over). Children that come and go before
-/// others take keys.
-///
-/// The render is `Fn`, as Compose's composables and Flutter's `build`
-/// are: what it keeps from one run to the next is state the runtime holds
-/// (a signal or a computed made in `setup`), never a capture it mutates,
-/// so a cold frame (the debug check that incremental equals cold) works
-/// on that state as it does on the rest of the runtime. A render that
-/// memoises keeps its memo in a hook:
-///
-/// ```
-/// use gui::{Computed, Ctx, IntoElement, component, div, text};
-/// let _ = component(2_u32, |cx: Ctx<u32>| {
-///     let props = cx.props();
-///     let squared = Computed::new(move || props.get() * props.get());
-///     move || div().child(text(squared.get().to_string())).into_element()
-/// });
-/// ```
-///
-/// A memo in a mutable capture does not compile:
-///
-/// ```compile_fail,E0594
-/// use gui::{Ctx, IntoElement, component, div, text};
-/// let _ = component(2_u32, |cx: Ctx<u32>| {
-///     let props = cx.props();
-///     let mut memo: Option<(u32, u32)> = None;
-///     move || {
-///         let p = props.get();
-///         let squared = match memo {
-///             Some((q, s)) if q == p => s,
-///             _ => p * p,
-///         };
-///         memo = Some((p, squared));
-///         div().child(text(squared.to_string())).into_element()
-///     }
-/// });
-/// ```
-#[must_use]
-pub fn component<P, S, R>(props: P, setup: S) -> ComponentElement
-where
-    P: Clone + PartialEq + 'static,
-    S: Clone + FnOnce(Ctx<P>) -> R + 'static,
-    R: Fn() -> Element + 'static,
-{
-    ComponentElement {
-        key: None,
-        name: short_name::<S>(),
-        type_id: TypeId::of::<S>(),
-        mount: Box::new(Pending { props, setup }),
-        fallthrough: None,
-        control: None,
-        slot: None,
+        Element::Instance(Rc::new(self))
     }
 }
 
@@ -925,6 +555,8 @@ type Context = Rc<HashMap<TypeId, Rc<dyn Any>>>;
 
 struct Instance {
     generation: u32,
+    /// The structural path to this instance within its window, independent of arena allocation.
+    namespace: u64,
     /// The key its output's root is placed by ([`Chain`]): every keyed
     /// component in the chain whose root it is, nested. Its output's root
     /// keeps its place (its path) as keyed siblings move.
@@ -940,31 +572,19 @@ struct Instance {
     /// The slot its output's root takes (ADR-0027): its placeholder's, or
     /// the instance's whose root it is.
     slot: Option<crate::layout::engine::Item>,
-    /// Its last render's output as given and as marked ([`marked`]), when
-    /// it was given a node shared with another (a cached output): the
-    /// same output given again is the same marked node.
+    /// The original and placed copies of a shared output root ([`marked`]).
+    /// Resolving the same root again can reuse its placed copy.
     marked: Option<(Element, Element)>,
     parent: Option<Id>,
     depth: u32,
     name: &'static str,
     scope: Scope,
     node: Option<RenderNode>,
-    /// Shared, so new props are passed to it without taking it out (the
-    /// reactive code they run may panic).
-    props: Rc<dyn Any>,
-    render: Render,
-    /// The scopes of the last renders (what a render makes, such as a
-    /// builder's signal, lives while its output may be on screen).
-    render_scopes: Vec<Scope>,
-    /// Its own render must run.
+    /// Its structure tracker has work to commit.
     dirty: bool,
-    /// Why it is dirty.
-    why: Why,
-    /// How soon it must render.
-    lane: Priority,
-    /// Something below it must render.
+    /// A descendant has structure to resolve.
     below: bool,
-    /// The last render's output, with placeholders.
+    /// The mounted declaration before resolving its children.
     raw: Option<Element>,
     /// `raw` with every placeholder replaced by its instance's output.
     output: Option<Element>,
@@ -976,11 +596,8 @@ struct Instance {
     styled: Option<(Element, Fallthrough, Element)>,
     context: Context,
     mounted: Vec<Box<dyn FnOnce()>>,
-    updated: Vec<Rc<dyn Fn()>>,
-    renders: u64,
-    /// The placeholder it was last resolved from: met again (its parent's
-    /// render reused it), it keeps the props it has. Kept here, in the
-    /// instance tree, not on the placeholder its parent's output shares.
+    /// The mounted declaration, held weakly so the structure referee can
+    /// inspect the instance without extending the declaration’s lifetime.
     met: std::rc::Weak<ComponentElement>,
     /// What panics of user code caught at it in turns left it holding
     /// ([`contain`]): part of its root's state, so one root's hold is
@@ -988,8 +605,7 @@ struct Instance {
     /// it is ([`Holds`]).
     holds: Holds,
     /// A control node's rows and description ([`control`]); its rows are
-    /// its children, each an instance whose render gives back what its
-    /// view built once.
+    /// its children, each holding the output its view built at mount.
     control: Option<Box<dyn control::State>>,
     /// A control node's last range: its rows' outputs, in order. For
     /// another instance, its output's range when its output is a control
@@ -1001,15 +617,11 @@ struct Instance {
 
 /// What an instance holds over panics of its user code caught in turns
 /// ([`contain`], ADR-0015). A cold frame treats each as opaque: it
-/// reuses what the live tree holds (the output, the props, the empty
-/// slot), never running the code again, and checks everything else.
+/// reuses the held output or empty slot while checking the rest of the tree.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 struct Holds {
-    /// Its render panicked: it shows its last output.
+    /// Its structure source panicked. The previous output remains visible.
     render: bool,
-    /// The comparison of the props passed to it panicked: it keeps its
-    /// props (and its output).
-    props: bool,
     /// The setups of the children made at these slots of its output
     /// panicked: each slot is empty until its output is expanded again.
     setups: Vec<InstanceKey>,
@@ -1020,6 +632,7 @@ impl Instance {
     fn cold_copy(&self) -> Self {
         Self {
             generation: self.generation,
+            namespace: self.namespace,
             key: self.key,
             at: self.at,
             place: self.place,
@@ -1030,12 +643,7 @@ impl Instance {
             name: self.name,
             scope: self.scope,
             node: self.node,
-            props: Rc::clone(&self.props),
-            render: Rc::clone(&self.render),
-            render_scopes: self.render_scopes.clone(),
             dirty: self.dirty,
-            why: self.why,
-            lane: self.lane,
             below: self.below,
             raw: self.raw.clone(),
             output: self.output.clone(),
@@ -1043,8 +651,6 @@ impl Instance {
             styled: self.styled.clone(),
             context: Rc::clone(&self.context),
             mounted: Vec::new(),
-            updated: self.updated.clone(),
-            renders: self.renders,
             met: self.met.clone(),
             holds: self.holds.clone(),
             control: self.control.as_ref().map(|c| c.clone_box()),
@@ -1135,9 +741,6 @@ pub(crate) fn cold_tree_steps() -> usize {
     with_tree(|t| t.cold.as_ref().map_or(0, |l| l.undo.len()))
 }
 
-/// A render node's mark: instance, generation, the write that woke it, its lane.
-type Mark = (Id, u32, Option<SignalRef>, Priority);
-
 /// Work due after layout (ADR-0036): a hook after layout, or a mail
 /// delivery or port post held for its owner, kept in the window it was
 /// queued in (it runs there; once that window closed, never) with its
@@ -1151,14 +754,8 @@ crate::engine::engine_local! {
     [Fork(tree_cold_enter, tree_cold_drain, tree_cold_exit)] static TREE: RefCell<Tree> = RefCell::new(Tree::default());
     /// Instances whose render was marked since the last resolve: their
     /// generation and the signal whose write marked them.
-    [Fresh] static MARKED: RefCell<Vec<Mark>> = const { RefCell::new(Vec::new()) };
-    /// Idle instances left dirty by the last resolve (its budget ran out).
-    [Fresh] static DEFERRED: RefCell<Vec<(Id, u32)>> = const { RefCell::new(Vec::new()) };
-    /// The priority writes made now mark renders with.
-    [Fork] static PRIORITY: Cell<Priority> = const { Cell::new(Priority::Input) };
-    /// Until when the resolve running now may render idle instances.
-    [Fork] static DEADLINE: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
-    /// Hooks due after the frame is laid out (`on_mounted`, `on_updated`).
+    [Fresh] static MARKED: RefCell<Vec<Id>> = const { RefCell::new(Vec::new()) };
+    /// Hooks due after the frame is laid out (`on_mounted`).
     /// Each by the scope that owns it: one whose owner was disposed
     /// meanwhile never runs.
     /// In the order queued, each with its place in that order
@@ -1185,9 +782,9 @@ crate::engine::engine_local! {
     /// The last resolve left an instance due below the root (marked as
     /// its siblings resolved): another pass is.
     [Fresh] static STRANDED: Cell<bool> = const { Cell::new(false) };
-    /// The instances rendered since the last [`take_rendered`].
-    [Fresh] static RENDERED: RefCell<Vec<Rendered>> = const { RefCell::new(Vec::new()) };
-    [Fork] static STATS: Cell<Stats> = const { Cell::new(Stats { renders: 0, setups: 0, unmounts: 0 }) };
+    /// Component bodies that finished mounting since the last frame report.
+    [Fresh] static SETUPS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+    [Fork] static STATS: Cell<Stats> = const { Cell::new(Stats { setups: 0, unmounts: 0 }) };
 }
 
 /// A panic of user code the layout ran (a binding) caught in a turn: to
@@ -1208,9 +805,6 @@ pub(crate) fn contain_binding(failed: crate::engine::Failed) {
 enum Fault {
     /// Its render panicked: it shows its last output.
     Render,
-    /// The comparison of the props passed to it panicked: it keeps its
-    /// props (and its output).
-    Props,
     /// The setup of the child at this slot of its output panicked: the
     /// slot is empty until its output is expanded again.
     Setup(InstanceKey),
@@ -1233,7 +827,6 @@ fn contain(failed: crate::engine::Failed, id: Id, fault: Fault) {
         let Some(i) = t.get_mut(id) else { return };
         match fault {
             Fault::Render => i.holds.render = true,
-            Fault::Props => i.holds.props = true,
             Fault::Setup(slot) => {
                 if !i.holds.setups.contains(&slot) {
                     i.holds.setups.push(slot);
@@ -1243,8 +836,7 @@ fn contain(failed: crate::engine::Failed, id: Id, fault: Fault) {
     });
 }
 
-/// Instance `id` no longer holds `fault`: it rendered, or was passed
-/// props, through. A cold frame changes no hold: it reads the live ones.
+/// Clear a fault after the live operation succeeds. A cold check reads the live holds.
 fn cleared(id: Id, fault: Fault) {
     if crate::engine::is_cold() {
         return;
@@ -1253,7 +845,6 @@ fn cleared(id: Id, fault: Fault) {
         let Some(i) = t.get_mut(id) else { return };
         match fault {
             Fault::Render => i.holds.render = false,
-            Fault::Props => i.holds.props = false,
             Fault::Setup(slot) => i.holds.setups.retain(|s| *s != slot),
         }
     });
@@ -1281,84 +872,14 @@ fn opaque(id: Id, fault: Fault) -> bool {
         && with_tree(|t| {
             t.get(id).is_some_and(|i| match fault {
                 Fault::Render => i.holds.render,
-                Fault::Props => i.holds.props,
                 Fault::Setup(slot) => i.holds.setups.contains(&slot),
             })
         })
 }
 
-/// How soon a render a write causes must show (ADR-0013's scheduler).
-/// `Input` and `Animation` render in the frame they were written for;
-/// `Idle` renders while the frame has time left, checked between instances,
-/// and otherwise in a later frame, its old output shown until then.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Priority {
-    #[default]
-    Input,
-    Animation,
-    Idle,
-}
-
-/// Run `f`, the renders its writes cause marked with `priority`.
-pub fn with_priority<R>(priority: Priority, f: impl FnOnce() -> R) -> R {
-    struct Restore(Priority);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            PRIORITY.set(self.0);
-        }
-    }
-    let _restore = Restore(PRIORITY.replace(priority));
-    f()
-}
-
-/// Run `f`, the renders its writes cause done when the frame has time (a
-/// search over a long list as the reader types, React's `startTransition`).
-pub fn idle<R>(f: impl FnOnce() -> R) -> R {
-    with_priority(Priority::Idle, f)
-}
-
-crate::engine::engine_local! {
-    /// How long a frame may spend on idle renders.
-    [Fork] static IDLE_BUDGET: Cell<std::time::Duration> = const { Cell::new(std::time::Duration::from_millis(4)) };
-}
-
-/// Set how long a frame may spend on idle renders (4 ms by default).
-pub fn set_idle_budget(budget: std::time::Duration) {
-    IDLE_BUDGET.set(budget);
-}
-
-/// Why an instance rendered (devtools' "why did this render").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Why {
-    /// Its first render.
-    Mount,
-    /// A signal it read was written.
-    Signal(SignalRef),
-    /// Its parent passed props that differ.
-    Props,
-}
-
-impl fmt::Display for Why {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Mount => f.write_str("mount"),
-            Self::Signal(s) => write!(f, "{s}"),
-            Self::Props => f.write_str("props"),
-        }
-    }
-}
-
-/// An instance that rendered, and why.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rendered {
-    pub name: &'static str,
-    pub why: Why,
-}
-
 /// Counts since the thread started (devtools, tests, benches).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
-    pub renders: u64,
     pub setups: u64,
     pub unmounts: u64,
 }
@@ -1398,7 +919,6 @@ pub fn take_due() -> bool {
     frame
         || STRANDED.get()
         || MARKED.with(|m| !m.borrow().is_empty())
-        || DEFERRED.with(|d| !d.borrow().is_empty())
         // A hook waiting for layout: the next input is routed after it ran.
         // One the gate holds (its owner leaves or is pending) waits for
         // its release, not for a layout.
@@ -1590,17 +1110,8 @@ impl Tree {
     }
 
     /// Mark `id` to render and its ancestors as having work below.
-    fn mark(&mut self, id: Id, generation: u32, why: Why, lane: Priority) {
+    fn mark(&mut self, id: Id) {
         let Some(inst) = self.get_mut(id) else { return };
-        if inst.generation != generation {
-            return;
-        }
-        if inst.dirty {
-            inst.lane = inst.lane.min(lane);
-        } else {
-            inst.why = why;
-            inst.lane = lane;
-        }
         inst.dirty = true;
         let mut up = inst.parent;
         while let Some(p) = up {
@@ -1621,32 +1132,22 @@ fn apply_marks() {
         return;
     }
     with_tree(|t| {
-        for (id, generation, by, lane) in marked {
-            t.mark(id, generation, by.map_or(Why::Props, Why::Signal), lane);
+        for id in marked {
+            t.mark(id);
         }
     });
 }
 
 /// A tree of instances under one root, which a pipeline resolves each frame.
 ///
-/// In a turn, a panic of user code as it resolves is held by the one
-/// instance it failed at ([`contain`]): a render keeps its last output,
-/// props compared keep the props, a setup's half-made instance is torn
-/// down alone (ADR-0015, the turn rule: a failing component does not
-/// blank the window). Outside a turn (and for the engine's own panics) it
-/// poisons the root: its whole tree is torn down at once, every cleanup
-/// run, and the panic goes on to the caller, once; the next resolve mounts
-/// the tree again from the root's render, fresh. Either way nothing a
-/// frame left half done is reused (ADR-0013): a render and a comparison
-/// are pure, and what a setup half made is gone.
-///
-/// A handle: an id and its render, both fixed as it is made. What changes
-/// (the root instance, whether it is poisoned or ended) is the registry's
-/// ([`ROOTS`], ADR-0034, S1; review r17, decision 1), so what a check does
-/// to a root it reaches is the check's, by construction.
+/// A failing control source keeps its previous output. A failing child setup
+/// tears down the partial instance and leaves its slot empty. A failure at
+/// the application body tears down the root so the next resolve can remount it.
+/// The registry holds this handle's current mount and teardown state
+/// ([`ROOTS`], ADR-0034 S1).
 pub struct Root {
     life: Rc<Life>,
-    render: Render,
+    element: Element,
     /// Its last handle's end ([`RootEnd`]).
     _end: crate::engine::Ends<RootEnd>,
 }
@@ -1672,7 +1173,7 @@ crate::engine::engine_local! {
 }
 
 impl Root {
-    /// A root instance rendering `render`, owned by what runs now: the
+    /// A root that mounts `body` once, owned by what runs now: the
     /// scope running, else the window whose code runs. Its tree unmounts
     /// as the first of that owner and its last handle ends ([`Life`],
     /// ADR-0034 S4), so a handle something else pins (a value a runaway
@@ -1684,8 +1185,8 @@ impl Root {
     /// (a test's top level): make it in a [`Scope`], whose `dispose` ends
     /// it, or in a window.
     #[track_caller]
-    pub fn new(render: impl Fn() -> Element + 'static) -> Self {
-        let root = Self::made(Rc::new(render));
+    pub fn new<E: IntoElement>(body: impl FnOnce() -> E + Clone + 'static) -> Self {
+        let root = Self::of_pipeline(body);
         let as_owned: Rc<dyn crate::focus::WindowOwned> = Rc::<Life>::clone(&root.life);
         crate::engine::own("gui::Root::new", &as_owned);
         drop(as_owned);
@@ -1694,12 +1195,10 @@ impl Root {
 
     /// A pipeline's root: its pipeline is its owner, and unmounts it as
     /// its window closes ([`Self::close`]).
-    pub(crate) fn of_pipeline(render: impl Fn() -> Element + 'static) -> Self {
-        Self::made(Rc::new(render))
-    }
-
-    fn made(render: Render) -> Self {
-        let id = create(None, Scope::detached(), Box::new(()), Rc::clone(&render), "app");
+    pub(crate) fn of_pipeline<E: IntoElement>(body: impl FnOnce() -> E + Clone + 'static) -> Self {
+        let root = once::component(body).named("app").app_body().into_element();
+        let id = create(None, Scope::detached(), "root slot", false);
+        install(id, root.clone());
         let key = crate::engine::allocate(
             &ROOTS,
             RootState {
@@ -1711,7 +1210,7 @@ impl Root {
         );
         Self {
             life: Rc::new(Life { key }),
-            render,
+            element: root,
             _end: crate::engine::Ends::new(RootEnd(key)),
         }
     }
@@ -1778,7 +1277,8 @@ impl Root {
             if state.down.is_now() {
                 return Element::Empty;
             }
-            let id = create(None, Scope::detached(), Box::new(()), Rc::clone(&self.render), "app");
+            let id = create(None, Scope::detached(), "root slot", false);
+            install(id, self.element.clone());
             self.life.write(|s| {
                 s.poisoned = false;
                 s.id = id;
@@ -1805,7 +1305,6 @@ impl Root {
     /// panics (those panics later than the one that poisoned it: to the
     /// arbiter after it, inside a turn; dropped outside one).
     fn poison(&self) {
-        DEADLINE.set(None);
         STRANDED.set(false);
         // What this resolve left its caller to dispose goes now, with the
         // rest: nothing of the tree outlives it.
@@ -1841,18 +1340,8 @@ impl Root {
 
     fn resolve_live(&self) -> Element {
         let root = self.id();
-        // What the last resolve left for later is due again.
-        let deferred = DEFERRED.with(|d| std::mem::take(&mut *d.borrow_mut()));
-        with_tree(|t| {
-            for (id, generation) in deferred {
-                let (why, lane) = t.get(id).map_or((Why::Props, Priority::Idle), |i| (i.why, i.lane));
-                t.mark(id, generation, why, lane);
-            }
-        });
         apply_marks();
-        DEADLINE.set(std::time::Instant::now().checked_add(IDLE_BUDGET.get()));
-        let out = resolve(root);
-        DEADLINE.set(None);
+        let out = resolve(root, false);
         let left = with_tree(|t| t.get(root).is_some_and(|i| i.dirty || i.below));
         STRANDED.set(left);
         out
@@ -1929,13 +1418,9 @@ impl Root {
     }
 }
 
-/// A frame built cold, inside [`Root::cold`]: one transaction over every
-/// piece of per-thread engine state ([`crate::engine::fork`]), the root's
-/// instances all due to render. Whatever it does (renders, props passed,
-/// instances mounted or unmounted, hooks and cleanups registered, its
-/// layout, bindings and paint) is undone as the closure ends, on return or
-/// unwind. Engine-private (ADR-0034, S10): no caller outside `gui` holds
-/// one, so none can keep one past its check.
+/// The fork used by a cold check (ADR-0028). It resolves every descendant
+/// and verifies its structure sources. Mounts, hooks, layout, bindings and
+/// paint in the fork are discarded when the check finishes.
 #[cfg(debug_assertions)]
 pub(crate) struct ColdFrame {
     root: Id,
@@ -1944,15 +1429,13 @@ pub(crate) struct ColdFrame {
 #[cfg(debug_assertions)]
 impl ColdFrame {
     fn begin(root: Id) -> Self {
-        // Every instance under the root renders, as a tree built from
-        // nothing does; another root's are not touched.
+        // Revisit the full mounted tree in the fork.
         with_tree(|t| {
             let mut todo = vec![root];
             while let Some(id) = todo.pop() {
                 let Some(inst) = t.get(id) else { continue };
-                let generation = inst.generation;
                 todo.extend(inst.children.values().copied());
-                t.mark(id, generation, Why::Props, Priority::Input);
+                t.mark(id);
             }
         });
         Self { root }
@@ -1973,7 +1456,7 @@ impl ColdFrame {
             )));
         }
         apply_marks();
-        resolve(self.root)
+        resolve(self.root, false)
     }
 
     /// The live signals the frame tried to write (none: a render, a
@@ -2105,15 +1588,26 @@ pub(crate) fn post_summary() -> usize {
 }
 
 /// Make an instance (its setup runs in [`mount_child`]).
-fn create(parent: Option<Id>, scope: Scope, props: Box<dyn Any>, render: Render, name: &'static str) -> Id {
-    let (depth, context) = with_tree(|t| {
-        parent.and_then(|p| t.get(p)).map_or((0, Context::default()), |p| {
-            (p.depth.saturating_add(1), Rc::clone(&p.context))
-        })
+fn create(placement: Option<(Id, u64)>, scope: Scope, name: &'static str, tracked: bool) -> Id {
+    let parent = placement.map(|(parent, _)| parent);
+    let (depth, context, namespace) = with_tree(|t| {
+        placement
+            .and_then(|(parent, step)| Some((t.get(parent)?, step)))
+            .map_or_else(
+                || (0, Context::default(), 0),
+                |(p, step)| {
+                    (
+                        p.depth.saturating_add(1),
+                        Rc::clone(&p.context),
+                        path_step(p.namespace, step),
+                    )
+                },
+            )
     });
     let id = with_tree(|t| {
         t.insert(Instance {
             generation: 0,
+            namespace,
             key: None,
             at: 0,
             place: None,
@@ -2124,12 +1618,7 @@ fn create(parent: Option<Id>, scope: Scope, props: Box<dyn Any>, render: Render,
             name,
             scope,
             node: None,
-            props: Rc::from(props),
-            render,
-            render_scopes: Vec::new(),
             dirty: true,
-            why: Why::Mount,
-            lane: Priority::Input,
             below: false,
             raw: None,
             output: None,
@@ -2137,8 +1626,6 @@ fn create(parent: Option<Id>, scope: Scope, props: Box<dyn Any>, render: Render,
             styled: None,
             context,
             mounted: Vec::new(),
-            updated: Vec::new(),
-            renders: 0,
             met: std::rc::Weak::new(),
             holds: Holds::default(),
             control: None,
@@ -2146,12 +1633,12 @@ fn create(parent: Option<Id>, scope: Scope, props: Box<dyn Any>, render: Render,
             boxed: None,
         })
     });
-    let generation = id.generation;
+    if !tracked {
+        return id;
+    }
     let node = scope.run(|| {
         RenderNode::new(move || {
-            let by = crate::reactive::waking();
-            let lane = PRIORITY.get();
-            MARKED.with(|m| m.borrow_mut().push((id, generation, by, lane)));
+            MARKED.with(|m| m.borrow_mut().push(id));
         })
     });
     with_tree(|t| {
@@ -2163,14 +1650,14 @@ fn create(parent: Option<Id>, scope: Scope, props: Box<dyn Any>, render: Render,
 }
 
 /// Mount a child from `mount` under `parent`, at `slot` among its children.
-fn mount_child(parent: Id, slot: InstanceKey, mount: &dyn Mount, name: &'static str) -> Id {
+fn mount_child(parent: Id, slot: InstanceKey, body: &dyn Fn() -> Element, name: &'static str) -> Id {
     let scope = with_tree(|t| t.get(parent).map(|p| p.scope));
     let scope = scope.map_or_else(Scope::detached, |s| s.run(Scope::new));
     // Setup runs as the instance, so `provide`, hooks and context find it;
     // it is pushed before it exists and filled in after.
-    let id = create(Some(parent), scope, Box::new(()), Rc::new(Element::default), name);
-    // Its parent owns it before its setup runs: a setup that panics
-    // poisons the root, whose teardown reaches it through its parent.
+    let id = create(Some((parent, slot.path)), scope, name, false);
+    // Register the child before invoking its body so teardown reaches even
+    // a partially mounted instance.
     with_tree(|t| {
         if let Some(p) = t.get_mut(parent) {
             p.children.insert(slot, id);
@@ -2178,16 +1665,33 @@ fn mount_child(parent: Id, slot: InstanceKey, mount: &dyn Mount, name: &'static 
     });
     with_tree(|t| t.current.push(id));
     let guard = PopCurrent;
-    let (props, render) = scope.run(|| crate::reactive::rendering(name, || mount.setup()));
+    let raw = scope.run(|| crate::reactive::rendering(name, || crate::reactive::untracked(body)));
+    install(id, raw);
     drop(guard);
+    count(|s| s.setups = s.setups.saturating_add(1));
+    SETUPS.with(|names| names.borrow_mut().push(name));
+    id
+}
+
+/// Retain the output built in the instance scope. Only structure sources
+/// have a tracker. A cold traversal reads the same mounted description.
+fn install(id: Id, raw: Element) {
     with_tree(|t| {
-        if let Some(inst) = t.get_mut(id) {
-            inst.props = props;
-            inst.render = render;
+        let Some(i) = t.get_mut(id) else { return };
+        let owner = i.scope.id().owner_id();
+        i.raw = Some(mark_root(
+            &mut i.marked,
+            mark_statics(raw),
+            (i.key, i.place, i.slot),
+            owner,
+        ));
+        let hooks = std::mem::take(&mut i.mounted);
+        if let Some(admitted) = crate::engine::admit().admitted() {
+            queue_post(hooks.into_iter().map(|f| {
+                crate::engine::Stored::owned(crate::engine::Site::AfterLayout, Some(owner), f, admitted.clone())
+            }));
         }
     });
-    count(|s| s.setups = s.setups.saturating_add(1));
-    id
 }
 
 struct PopCurrent;
@@ -2221,22 +1725,21 @@ fn unmount_by(id: Id, end: fn(Scope)) {
     for child in inst.children.values().rev() {
         all.run(|| unmount_by(*child, end));
     }
-    let mut scopes = inst.render_scopes;
-    scopes.push(inst.scope);
+
     // Left to the resolve's caller, or disposed now: `on_unmounted` and
     // `on_cleanup` run as the scope is disposed.
     let kept = LEAVING.with(|l| match l.borrow_mut().as_mut() {
         Some(leaving) => {
-            leaving.extend(scopes.drain(..).map(|scope| LeavingScope {
-                scope,
+            leaving.push(LeavingScope {
+                scope: inst.scope,
                 natural_exit: false,
-            }));
+            });
             true
         }
         None => false,
     });
     if !kept {
-        all.run(|| each_to_completion(scopes, end));
+        all.run(|| end(inst.scope));
     }
     count(|s| s.unmounts = s.unmounts.saturating_add(1));
     all.finish();
@@ -2244,8 +1747,7 @@ fn unmount_by(id: Id, end: fn(Scope)) {
 
 /// The instances a resolve unmounted, their scopes not yet disposed
 /// ([`Root::resolve_leaving`]): what they own is alive until it is dropped,
-/// which disposes them, each instance's render scopes then its own, the
-/// deepest first.
+/// which disposes the instance scopes deepest first.
 #[must_use]
 pub(crate) struct Leaving(crate::engine::Ends<Scopes>);
 
@@ -2402,20 +1904,9 @@ fn hold_renders(id: Id) {
     }
 }
 
-/// How many render scopes an instance keeps: what is on screen and what a
-/// leaving node may still be found in.
-const KEPT_RENDERS: usize = 2;
-
-fn resolve(id: Id) -> Element {
-    let past = DEADLINE.get().is_some_and(|d| std::time::Instant::now() >= d);
+fn resolve(id: Id, splice: bool) -> Element {
     let (dirty, below, cached) = with_tree(|t| {
         t.get(id).map_or((false, false, None), |i| {
-            // An idle render waits when the frame's time is spent: its old
-            // output stays on screen, and it renders in a later frame.
-            let defer = i.dirty && i.lane == Priority::Idle && i.output.is_some() && past;
-            if defer {
-                DEFERRED.with(|d| d.borrow_mut().push((id, i.generation)));
-            }
             // Inside a leaving row (frozen, ADR-0026 "Leaving"): its last
             // output, live and cold alike (a cold frame, which marks every
             // instance due, renders none of it again).
@@ -2424,7 +1915,7 @@ fn resolve(id: Id) -> Element {
             let frozen = (i.dirty || i.below)
                 && i.output.is_some()
                 && crate::engine::hold(crate::engine::Site::Render, Some(i.scope.id().owner_id())).is_some();
-            let dirty = i.dirty && !defer && !frozen;
+            let dirty = i.dirty && !frozen;
             let cached = (frozen || (!dirty && !i.below)).then(|| i.output.clone()).flatten();
             (dirty, i.below, cached.map(|c| (c, frozen)))
         })
@@ -2436,7 +1927,12 @@ fn resolve(id: Id) -> Element {
         return out;
     }
     if dirty {
-        render(id);
+        crate::engine::cancel_point();
+        with_tree(|t| {
+            if let Some(i) = t.get_mut(id) {
+                i.dirty = false;
+            }
+        });
     } else if !below {
         return Element::Empty;
     }
@@ -2458,18 +1954,23 @@ fn resolve(id: Id) -> Element {
     // parent that splices it (a row of a control node), and given to any
     // other in one implicit box.
     let (out, range) = match &raw {
-        Element::Component(c) if c.control.is_some() => {
+        Element::Instance(c) if matches!(c.mount, Mount::Control(_)) => {
             let (ctl, range) = expand_control(id, c, 0, &before, &mut seen);
-            // The box stands in for this instance's root: placed by the
-            // instance's key, made by it, as `mark_root` places a root.
-            let place = with_tree(|t| t.get(id).map(|i| (i.key, i.place, i.scope.id().owner_id(), i.slot)));
-            let (key, at, owner, slot) = place.map_or((None, None, None, None), |(k, p, o, s)| (k, p, Some(o), s));
-            (boxed(ctl, &range, (key, at, slot), owner), Some(range))
+            let out = if splice {
+                Element::Empty
+            } else {
+                let place = with_tree(|t| t.get(id).map(|i| (i.key, i.place, i.scope.id().owner_id(), i.slot)));
+                let (key, at, owner, slot) = place.map_or((None, None, None, None), |(k, p, o, s)| (k, p, Some(o), s));
+                boxed(ctl, &range, (key, at, slot), owner)
+            };
+            (out, Some(range))
         }
-        _ => (
-            expand(id, &raw, 0, chain, &before, &mut seen).unwrap_or_else(|| raw.clone()),
-            None,
-        ),
+        _ => {
+            let mut range = None;
+            let out = resolve_element(id, &raw, 0, chain, &before, &mut seen, (splice, &mut range))
+                .unwrap_or_else(|| raw.clone());
+            (out, range)
+        }
     };
     // Those that left, the last placed first (the teardown order).
     each_to_completion(
@@ -2497,8 +1998,8 @@ fn resolve(id: Id) -> Element {
     out
 }
 
-/// The range of control node `ctl` in one box, where no box takes it (a
-/// component's root, a layer's content, a paragraph's inline): the same
+/// The range of control node `ctl` in one box, where no box takes it (the
+/// window's root, a layer's content, a paragraph's inline): the same
 /// box while the range and its place are the same, so layout patches it as
 /// kept. The box takes the place of what it stands in for (`key`: the
 /// owning instance's key, or the static slot or key of the layer it is the
@@ -2547,7 +2048,7 @@ fn boxed(
 /// What instance `id` gives a parent that splices: its range when its
 /// output is a control node's, else its one output.
 fn resolve_into(id: Id, out: &mut Vec<Element>) {
-    let one = resolve(id);
+    let one = resolve(id, true);
     match with_tree(|t| t.get(id).and_then(|i| i.range.clone())) {
         Some(range) if control::truncated(range.len()) => out.extend(range.iter().take(1).cloned()),
         Some(range) => out.extend(range.iter().cloned()),
@@ -2602,13 +2103,14 @@ fn path_step(path: u64, step: u64) -> u64 {
 /// instance's output, or `None` when `raw` holds no placeholder. What holds
 /// none is shared, not copied: only the boxes on the way to a placeholder
 /// are new. In `raw` they stay placeholders, with their mounts consumed.
-fn expand(
+fn resolve_element(
     parent: Id,
     raw: &Element,
     path: u64,
     chain: Chain,
     before: &Children,
     seen: &mut Children,
+    (splice, range): (bool, &mut Option<Rc<[Element]>>),
 ) -> Option<Element> {
     match raw {
         // A control node where no box takes a range (a layer's content, a
@@ -2616,7 +2118,7 @@ fn expand(
         // live and cold alike (ADR-0026, "Control nodes").
         // The box takes the place the chain gives (a component's key, a
         // static slot beside a range), else its position.
-        Element::Component(c) if c.control.is_some() => {
+        Element::Instance(c) if matches!(c.mount, Mount::Control(_)) => {
             let (ctl, range) = expand_control(parent, c, path, before, seen);
             let (key, place) = match chain {
                 Chain::Root(key, _, place) => (key, place),
@@ -2624,7 +2126,7 @@ fn expand(
             };
             Some(boxed(ctl, &range, (key, place, root_slot(parent, path, chain)), None))
         }
-        Element::Component(c) => {
+        Element::Instance(c) => {
             let slot = InstanceKey {
                 path,
                 type_id: c.type_id,
@@ -2640,37 +2142,7 @@ fn expand(
             // reused it) passes nothing new; one whose instance left mounts
             // again.
             let child = match before.get(&slot) {
-                Some(&child) => {
-                    let fresh = with_tree(|t| {
-                        t.get_mut(child).is_some_and(|i| {
-                            let met = std::rc::Weak::ptr_eq(&i.met, &Rc::downgrade(c));
-                            if !met {
-                                i.met = Rc::downgrade(c);
-                            }
-                            !met
-                        })
-                    });
-                    // Shared, not taken out, while new props are passed:
-                    // writing them runs reactive code that may read the
-                    // tree, or panic.
-                    let props = fresh
-                        .then(|| with_tree(|t| t.get(child).map(|i| Rc::clone(&i.props))))
-                        .flatten();
-                    // Their comparison is user code: one that panics in a
-                    // turn leaves the child its props and its output
-                    // ([`contain`]); the next props passed reach it.
-                    // A cold frame keeps the props the live child holds.
-                    if let Some(props) = props
-                        && !opaque(child, Fault::Props)
-                    {
-                        let passed = crate::engine::attempt(|| c.mount.update(&*props));
-                        match passed {
-                            Ok(()) => cleared(child, Fault::Props),
-                            Err(failed) => contain(failed, child, Fault::Props),
-                        }
-                    }
-                    child
-                }
+                Some(&child) => child,
                 None => {
                     // A setup that panics in a turn leaves nothing of the
                     // instance it was making: torn down, its slot empty
@@ -2679,10 +2151,16 @@ fn expand(
                     if opaque(parent, Fault::Setup(slot)) {
                         return Some(Element::Empty);
                     }
-                    let made = crate::engine::attempt(|| mount_child(parent, slot, &*c.mount, c.name));
+                    let Mount::Body(body) = &c.mount else { return None };
+                    let made = crate::engine::attempt(|| mount_child(parent, slot, &**body, c.name));
                     let child = match made {
                         Ok(child) => child,
                         Err(failed) => {
+                            // The application body owns the entire window. Root::failed
+                            // tears down its partial mount and retries on the next turn.
+                            if c.retry_window {
+                                failed.go_on();
+                            }
                             // Outside a turn, on to the caller first: the
                             // root's teardown reaches the half-made one
                             // through its parent.
@@ -2726,7 +2204,23 @@ fn expand(
                 }
             });
             apply_marks();
-            let out = resolve(child);
+            let out = resolve(child, splice);
+            *range = with_tree(|t| t.get(child).and_then(|i| i.range.clone()));
+            if range.is_some() && c.fallthrough.is_some() {
+                let failure = crate::engine::Failed::fault(format!(
+                    "gui: restyle requires a box root; component `{}` returned a range",
+                    c.name
+                ));
+                contain(failure, parent, Fault::Setup(slot));
+                *range = None;
+                seen.remove(&slot);
+                // A newly mounted child is absent from the old children that resolve tears down.
+                if !before.contains_key(&slot) {
+                    with_tree(|t| t.get_mut(parent).and_then(|p| p.children.remove(&slot)));
+                    unmount(child);
+                }
+                return Some(Element::Empty);
+            }
             Some(match &c.fallthrough {
                 Some(f) => fall_through(child, out, f),
                 None => out,
@@ -2748,11 +2242,11 @@ fn expand(
             };
             // Beside a range, an unkeyed component's root is placed by its
             // static place, as [`mark_statics`] places the other nodes.
-            let ranged = splices && all.iter().any(is_control);
+            let ranged = splices && all.iter().any(|kid| matches!(kid, Element::Instance(_)));
             for (i, rc) in all.iter().enumerate() {
                 let at = path_step(path, child_step(rc, i));
-                if let Element::Component(c) = rc
-                    && c.control.is_some()
+                if let Element::Instance(c) = rc
+                    && matches!(c.mount, Mount::Control(_))
                     && splices
                 {
                     let (_, range) = expand_control(parent, c, at, before, seen);
@@ -2760,7 +2254,7 @@ fn expand(
                     continue;
                 }
                 let chain = match rc {
-                    Element::Component(c) if ranged && c.key.is_none() => Chain::Root(None, i, u32::try_from(i).ok()),
+                    Element::Instance(c) if ranged && c.key.is_none() => Chain::Root(None, i, u32::try_from(i).ok()),
                     // A layer whose content is a range: its box is placed
                     // by the layer's static slot.
                     Element::Deferred(d) if ranged && is_control(&d.child) => {
@@ -2768,7 +2262,13 @@ fn expand(
                     }
                     _ => Chain::Child(i),
                 };
-                match expand(parent, rc, at, chain, before, seen) {
+                let mut range = None;
+                match resolve_element(parent, rc, at, chain, before, seen, (splices, &mut range)) {
+                    Some(_) if splices && range.is_some() => {
+                        if let Some(rows) = range {
+                            kids.get_or_insert_with(|| copied(i)).extend(rows.iter().cloned());
+                        }
+                    }
                     Some(new) => kids.get_or_insert_with(|| copied(i)).push(new),
                     None => {
                         if let Some(kids) = kids.as_mut() {
@@ -2781,16 +2281,18 @@ fn expand(
         }
         // A layer adds no step: what moves between its place in the flow and
         // a floating layer keeps its instances (Vue's `Teleport`).
-        Element::Deferred(r) => expand(parent, &r.child, path, chain, before, seen).map(|child| {
-            Element::Deferred(Rc::new(crate::element::Deferred {
-                positioning: r.positioning,
-                bound: r.bound.clone(),
-                placed: r.placed,
-                anchor_part: r.anchor_part,
-                tab_after: r.tab_after.clone(),
-                child,
-            }))
-        }),
+        Element::Deferred(r) => {
+            resolve_element(parent, &r.child, path, chain, before, seen, (false, &mut None)).map(|child| {
+                Element::Deferred(Rc::new(crate::element::Deferred {
+                    positioning: r.positioning,
+                    bound: r.bound.clone(),
+                    placed: r.placed,
+                    anchor_part: r.anchor_part,
+                    tab_after: r.tab_after.clone(),
+                    child,
+                }))
+            })
+        }
         _ => None,
     }
 }
@@ -2815,7 +2317,7 @@ fn expand_control(
             Rc::from(Vec::new()),
         )
     };
-    let Some(desc) = c.control.as_ref() else {
+    let Mount::Control(desc) = &c.mount else {
         return none();
     };
     let slot = InstanceKey {
@@ -2830,24 +2332,11 @@ fn expand_control(
         return none();
     }
     let child = match before.get(&slot) {
-        Some(&child) => {
-            with_tree(|t| {
-                if let Some(i) = t.get_mut(child)
-                    && !std::rc::Weak::ptr_eq(&i.met, &Rc::downgrade(c))
-                {
-                    i.met = Rc::downgrade(c);
-                    if let Some(state) = i.control.as_mut() {
-                        state.renew(desc.as_any());
-                    }
-                    i.dirty = true;
-                }
-            });
-            child
-        }
+        Some(&child) => child,
         None => {
             let scope = with_tree(|t| t.get(parent).map(|p| p.scope));
             let scope = scope.map_or_else(Scope::detached, |s| s.run(Scope::new));
-            let child = create(Some(parent), scope, Box::new(()), Rc::new(Element::default), c.name);
+            let child = create(Some((parent, slot.path)), scope, c.name, true);
             // D037: what its rows make is controlled (their effects wait
             // while its commit is pending), and a write to its source
             // means a commit is pending.
@@ -2873,7 +2362,7 @@ fn expand_control(
 }
 
 fn is_control(el: &Element) -> bool {
-    matches!(el, Element::Component(c) if c.control.is_some())
+    matches!(el, Element::Instance(c) if matches!(c.mount, Mount::Control(_)))
 }
 
 /// Whether `el` holds a control node, not looking into components (each
@@ -2883,7 +2372,7 @@ fn holds_control(el: &Element) -> bool {
         Element::Deferred(d) => holds_control(&d.child),
         other => other
             .kids()
-            .is_some_and(|k| k.iter().any(|k| is_control(k) || holds_control(k))),
+            .is_some_and(|k| k.iter().any(|k| matches!(k, Element::Instance(_)) || holds_control(k))),
     }
 }
 
@@ -2903,7 +2392,10 @@ fn mark_statics(mut raw: Element) -> Element {
         d.child = mark_statics(std::mem::take(&mut d.child));
         return raw;
     }
-    let ranged = matches!(raw, Element::Div(_)) && raw.kids().is_some_and(|k| k.iter().any(is_control));
+    let ranged = matches!(raw, Element::Div(_))
+        && raw
+            .kids()
+            .is_some_and(|k| k.iter().any(|kid| matches!(kid, Element::Instance(_))));
     if let Some(kids) = raw.kids_mut() {
         for (i, kid) in kids.iter_mut().enumerate() {
             if ranged {
@@ -2947,6 +2439,7 @@ fn mark_root(
     }
     if let Some((from, to)) = cache.as_ref()
         && from.ptr_eq(&raw)
+        && !unmarked(to, mark, owner)
     {
         return to.clone();
     }
@@ -2975,7 +2468,7 @@ fn root_slot(parent: Id, path: u64, chain: Chain) -> Option<crate::layout::engin
 fn unmarked(raw: &Element, mark @ (key, place, slot): RootMark, owner: crate::reactive::OwnerId) -> bool {
     match raw {
         // A component at the root marks its own, placed by this key.
-        Element::Component(_) => false,
+        Element::Instance(_) => false,
         Element::Deferred(d) => unmarked(&d.child, mark, owner),
         other => other.common().is_some_and(|c| {
             c.component_key != key
@@ -3044,7 +2537,7 @@ fn fall_through(id: Id, out: Element, f: &Fallthrough) -> Element {
 /// A child's step in a path: its key when it has one, else its position.
 fn child_step(el: &Element, index: usize) -> u64 {
     let key = match el {
-        Element::Component(c) => c.key,
+        Element::Instance(c) => c.key,
         // A layer is its content's place: keyed as its content is.
         Element::Deferred(d) => return child_step(&d.child, index),
         other => other.common().and_then(|c| c.key),
@@ -3052,100 +2545,9 @@ fn child_step(el: &Element, index: usize) -> u64 {
     key.map_or(u64::try_from(index).unwrap_or(u64::MAX), |k| path_step(0x006b_6579, k))
 }
 
-/// Run instance `id`'s render, tracked, inside a fresh render scope.
-fn render(id: Id) {
-    // A cancellation point per instance a check renders (ADR-0028).
-    crate::engine::cancel_point();
-    // A render is user code the gate holds with its instance (ADR-0036;
-    // asked in `resolve` before it gets here).
-    crate::engine::stored_kind(crate::engine::Site::Render);
-    // A cold frame reuses the output the live instance holds over its
-    // render's panic, never running it again ([`Holds`]).
-    let held = opaque(id, Fault::Render);
-    let Some((f, node, scope, rendered)) = with_tree(|t| {
-        let i = t.get_mut(id)?;
-        i.dirty = false;
-        if held {
-            return None;
-        }
-        let rendered = Rendered {
-            name: i.name,
-            why: i.why,
-        };
-        Some((Rc::clone(&i.render), i.node?, i.scope, Some(rendered)))
-    }) else {
-        return;
-    };
-    let rs = scope.run(Scope::new);
-    with_tree(|t| t.current.push(id));
-    let pop = PopCurrent;
-    let name = rendered.as_ref().map_or("component", |r| r.name);
-    // Running already (a render that resolves itself), it gives nothing.
-    let ran = crate::engine::attempt(|| rs.run(|| crate::reactive::rendering(name, || node.track(|| f()))));
-    drop(pop);
-    let raw = match ran {
-        Ok(raw) => raw,
-        Err(failed) => {
-            // A render is pure: one that panicked changed nothing of the
-            // instance but what it made in its own scope, disposed now.
-            // In a turn the instance keeps its last output (none before
-            // its first render) and renders again when what it read
-            // before the panic changes ([`contain`]).
-            contain(failed, id, Fault::Render);
-            rs.dispose();
-            return;
-        }
-    };
-    cleared(id, Fault::Render);
-    let (old, first, updated, scope) = with_tree(|t| {
-        let Some(i) = t.get_mut(id) else {
-            return (Vec::new(), true, Vec::new(), None);
-        };
-        let (key, place, slot, owner) = (i.key, i.place, i.slot, i.scope.id().owner_id());
-        i.raw = Some(mark_root(&mut i.marked, mark_statics(raw), (key, place, slot), owner));
-        i.renders = i.renders.saturating_add(1);
-        i.render_scopes.push(rs);
-        let excess = i.render_scopes.len().saturating_sub(KEPT_RENDERS);
-        let old: Vec<Scope> = i.render_scopes.drain(..excess).collect();
-        let first = i.renders == 1;
-        let updated = if first { Vec::new() } else { i.updated.clone() };
-        if first {
-            let mounted = std::mem::take(&mut i.mounted);
-            // Refused (D083), the hooks are dropped here.
-            if let Some(admitted) = crate::engine::admit().admitted() {
-                queue_post(mounted.into_iter().map(|f| {
-                    crate::engine::Stored::owned(crate::engine::Site::AfterLayout, Some(owner), f, admitted.clone())
-                }));
-            }
-        }
-        (old, first, updated, Some(owner))
-    });
-    // The engine's re-run retirement (ADR-0035, D3): a check's re-render
-    // of a live instance retires its old scope as the arena's transaction.
-    each_to_completion(old, Scope::retire);
-    if let Some(owner) = scope
-        && !first
-        && let Some(admitted) = crate::engine::admit().admitted()
-    {
-        queue_post(updated.into_iter().map(|f| -> PostHook {
-            crate::engine::Stored::owned(
-                crate::engine::Site::AfterLayout,
-                Some(owner),
-                Box::new(move || f()),
-                admitted.clone(),
-            )
-        }));
-    }
-    count(|s| s.renders = s.renders.saturating_add(1));
-    if let Some(rendered) = rendered {
-        RENDERED.with(|r| r.borrow_mut().push(rendered));
-    }
-}
-
-/// The instances rendered since the last call, in order, and why.
-#[must_use]
-pub fn take_rendered() -> Vec<Rendered> {
-    RENDERED.with(|r| std::mem::take(&mut *r.borrow_mut()))
+/// Names of the component setups that completed since the last frame report.
+pub(crate) fn take_setups() -> Vec<&'static str> {
+    SETUPS.with(|names| std::mem::take(&mut *names.borrow_mut()))
 }
 
 /// Run the hooks due after the frame was laid out; whether there were any.
@@ -3290,6 +2692,15 @@ fn current() -> Option<Id> {
     with_tree(|t| t.current.last().copied())
 }
 
+pub(crate) fn current_name() -> &'static str {
+    with_tree(|t| {
+        t.current
+            .last()
+            .and_then(|id| t.get(*id))
+            .map_or("paragraph", |i| i.name)
+    })
+}
+
 /// What a handler made now runs in ([`crate::Div::on_click`] and the
 /// rest): the component instance rendering now, by its scope, which lives
 /// as long as it does (not the render's own scope, which a later render
@@ -3298,15 +2709,6 @@ pub(crate) fn handler_owner() -> Option<crate::reactive::OwnerId> {
     current()
         .and_then(|id| with_tree(|t| t.get(id).map(|i| i.scope.id().owner_id())))
         .or_else(crate::reactive::owner)
-}
-
-/// Whether a cold frame runs ([`ColdFrame`]): its renders, its layout and
-/// its bindings, which render every instance again to compare. For what
-/// counts renders or binding runs (a test's "renders nothing"). Never in
-/// a release build.
-#[must_use]
-pub fn is_cold_render() -> bool {
-    crate::reactive::is_cold()
 }
 
 /// Run `f` once, after the next layout pass (Vue's `nextTick`): what it
@@ -3400,23 +2802,6 @@ pub fn on_mounted(f: impl FnOnce() + 'static) {
     }
 }
 
-/// Run `f` after each frame in which this instance rendered again.
-pub fn on_updated(f: impl Fn() + 'static) {
-    // Refused (D083): kept by no instance, dropped here.
-    if let crate::engine::Admission::Refuse = crate::engine::admit() {
-        drop(f);
-        return;
-    }
-    match current() {
-        Some(id) => with_tree(|t| {
-            if let Some(i) = t.get_mut(id) {
-                i.updated.push(Rc::new(f));
-            }
-        }),
-        None => eprintln!("gui: `on_updated` outside a component's setup never runs"),
-    }
-}
-
 /// Run `f` when this instance unmounts.
 #[track_caller]
 pub fn on_unmounted(f: impl FnOnce() + 'static) {
@@ -3464,8 +2849,7 @@ pub fn use_context<T: Clone + 'static>() -> Option<T> {
 pub struct InstanceInfo {
     pub name: &'static str,
     pub depth: u32,
-    pub renders: u64,
-    /// What its last render read: a write to one of these renders it again.
+    /// The source dependencies of a structure control in this instance.
     pub reads: Vec<SignalRef>,
 }
 
@@ -3479,7 +2863,6 @@ pub fn instances() -> Vec<InstanceInfo> {
             .map(|i| InstanceInfo {
                 name: i.name,
                 depth: i.depth,
-                renders: i.renders,
                 reads: i.node.map(RenderNode::deps).unwrap_or_default(),
             })
             .collect()

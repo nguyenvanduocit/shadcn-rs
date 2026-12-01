@@ -756,7 +756,7 @@ fn dump(update: &TreeUpdate) -> String {
     out
 }
 
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 800, 600, 1.0).expect("a scenario");
     s.settle().expect("settled");
     s

@@ -28,7 +28,7 @@ fn ms(n: u64) -> Duration {
 }
 
 /// A scenario with motion on its clock and the cold check on.
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 600, 400, 1.0).expect("a scenario");
     s.check_cold(true);
     s.play_motion();

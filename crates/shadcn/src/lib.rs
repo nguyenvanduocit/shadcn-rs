@@ -123,7 +123,6 @@ pub use native_select::*;
 pub use navigation_menu::*;
 pub use number_field::*;
 pub use pagination::*;
-pub use part::Part;
 pub use pin_input::*;
 pub use popover::*;
 pub use progress::*;

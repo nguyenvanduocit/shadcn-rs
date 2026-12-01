@@ -80,7 +80,7 @@ fn retirement() {
     let result = check(move || {
         let owner = gui::Scope::new();
         let root = owner.run(|| {
-            gui::Root::new(move || {
+            gui::Root::new(move || -> gui::Element {
                 let guard = Dispose(victim);
                 gui::reactive::on_cleanup(move || drop(guard));
                 panic!("render");

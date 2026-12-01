@@ -2,9 +2,8 @@
 //! judged frame by frame, and the holes the architect's ruling names
 //! (H1–H4) probed one by one.
 
-use std::cell::RefCell;
+use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
-use std::rc::Rc;
 use std::time::Duration;
 
 use super::Referee;
@@ -160,9 +159,50 @@ fn shown(hidden: bool) -> Display {
     if hidden { Display::None } else { Display::Block }
 }
 
+/// A mounted component range for a generated node. Layout receives successive
+/// declarations directly, including changes to the window root's key.
+struct ModelRange {
+    root: crate::component::Root,
+    keys: Signal<Vec<u64>>,
+    seen: bool,
+}
+
+impl ModelRange {
+    fn new() -> Self {
+        let keys = Signal::new(Vec::<u64>::new());
+        let root = crate::component::Root::of_pipeline(move || {
+            div().child(crate::component(move || {
+                each(move || keys.get(), |key| *key, |row| text(row.key().to_string()))
+            }))
+        });
+        Self { root, keys, seen: true }
+    }
+
+    fn children(&mut self, keys: &[u64]) -> Vec<Element> {
+        self.seen = true;
+        if !self.keys.with_untracked(|old| old == keys) {
+            self.keys.set(keys.to_vec());
+        }
+        self.root.resolve().kids().unwrap_or_default().to_vec()
+    }
+}
+
+impl Drop for ModelRange {
+    fn drop(&mut self) {
+        self.root.close();
+        self.keys.dispose();
+    }
+}
+
 /// The element `m` declares. `boom`: the number of a node whose width
 /// binding panics.
-fn build(m: &M, scopes: &[Scope], boom: Signal<u32>, modes: &[(Signal<bool>, bool)]) -> Element {
+fn build(
+    m: &M,
+    scopes: &[Scope],
+    boom: Signal<u32>,
+    modes: &[(Signal<bool>, bool)],
+    ranges: &mut HashMap<u32, ModelRange>,
+) -> Element {
     let mut el = if m.text {
         let mut t = text("t").display(shown(m.hidden));
         if let Some(r) = m.reference {
@@ -174,21 +214,31 @@ fn build(m: &M, scopes: &[Scope], boom: Signal<u32>, modes: &[(Signal<bool>, boo
         t.into_element()
     } else {
         let n = m.n;
-        let mut d = div()
-            .height(6.0)
-            .display(shown(m.hidden))
-            .width(move || {
-                if boom.get() == n {
-                    std::panic::panic_any("boom");
+        let mut d = div().height(6.0).display(shown(m.hidden)).width(move || {
+            if boom.get() == n {
+                std::panic::panic_any("boom");
+            }
+            30.0
+        });
+        if let Some(keys) = &m.rows {
+            d = d.children(ranges.entry(n).or_insert_with(ModelRange::new).children(keys));
+        }
+        for (index, kid) in m.kids.iter().enumerate() {
+            let mut child = build(kid, scopes, boom, modes, ranges);
+            if m.rows.is_some() {
+                let mut content = &mut child;
+                while let Element::Deferred(layer) = content {
+                    content = &mut std::rc::Rc::make_mut(layer).child;
                 }
-                30.0
-            })
-            .children(
-                m.rows
-                    .clone()
-                    .map(|rows| each(move || rows.clone(), |r| *r, |r| text(r.key().to_string())).into_element()),
-            )
-            .children(m.kids.iter().map(|k| build(k, scopes, boom, modes)));
+                if let Some(common) = content.common_mut()
+                    && common.key.is_none()
+                    && common.component_key.is_none()
+                {
+                    common.place = u32::try_from(index.saturating_add(1)).ok();
+                }
+            }
+            d = d.child(child);
+        }
         if let Some(r) = m.reference {
             d = d.node_ref(r);
         }
@@ -555,7 +605,13 @@ fn tracked_edits(seed: u64, steps: usize, broken: bool) {
     }
     let boom = Signal::new(0);
     let reads = modes.clone();
-    let mut s = crate::Scenario::measuring(move || build(&model, &[], boom, &reads), 300, 300, 1.0).expect("scenario");
+    let mut s = crate::Scenario::measuring(
+        move || build(&model, &[], boom, &reads, &mut HashMap::new()),
+        300,
+        300,
+        1.0,
+    )
+    .expect("scenario");
     s.check_cold(true);
     s.frame("inline").expect("frame");
     for _ in 0..steps {
@@ -592,52 +648,25 @@ fn generate_with(seed: u64, steps: usize, faults: crate::layout::Faults) {
         for _ in 0..6 {
             log.push(edit(&mut root, &mut rng, &mut next, scopes.len(), &mut pool).0);
         }
-        let model = Rc::new(RefCell::new(root));
-        let version = Signal::new(0_u64);
-        let boom = Signal::new(0_u32);
-        let (m, sc) = (Rc::clone(&model), scopes.clone());
-        let mut s = crate::Scenario::measuring(
-            move || {
-                if version.get() == u64::MAX {
-                    return div().into_element();
-                }
-                build(&m.borrow(), &sc, boom, &[])
-            },
-            300,
-            300,
-            1.0,
-        )
-        .expect("a scenario");
-        s.check_cold(true);
-        s.play_motion();
-        log.push("first frame".into());
-        let frame = |s: &mut crate::Scenario, log: &[String], panics: bool| {
-            let r = std::panic::catch_unwind(AssertUnwindSafe(|| s.frame("step")));
-            if let Err(p) = r {
-                let why = said(&*p);
-                assert!(panics && why == "boom", "seed {seed}: {why}\nafter {log:#?}");
-            } else if let Ok(r) = r {
-                r.expect("a frame");
-            }
-        };
-        frame(&mut s, &log, false);
-        for step in 0..steps {
-            let (mut what, n) = edit(&mut model.borrow_mut(), &mut rng, &mut next, scopes.len(), &mut pool);
+        let mut layout = GeneratedLayout::new();
+        let boom = Signal::new(0);
+        layout.frame(&root, &scopes, boom, seed, &log, false);
+        for _ in 0..steps {
+            let (mut what, n) = edit(&mut root, &mut rng, &mut next, scopes.len(), &mut pool);
             if controls.chance(0.4)
-                && let Some(more) = edit_rows(&mut model.borrow_mut(), &mut controls)
+                && let Some(more) = edit_rows(&mut root, &mut controls)
             {
                 what = format!("{what}; {more}");
             }
-            log.push(format!("{what} => {}", shape(&model.borrow())));
+            log.push(format!("{what} => {}", shape(&root)));
             boom.set(n);
-            version.set(u64::try_from(step).unwrap_or_default() + 1);
-            frame(&mut s, &log, n != 0);
+            layout.frame(&root, &scopes, boom, seed, &log, n != 0);
             if n != 0 {
                 boom.set(0);
-                frame(&mut s, &log, false);
+                layout.frame(&root, &scopes, boom, seed, &log, false);
             }
-            s.wait(Duration::from_millis(rng.below(150)));
-            frame(&mut s, &log, false);
+            crate::clock::advance_to(crate::clock::current_time() + Duration::from_millis(rng.below(150)));
+            layout.frame(&root, &scopes, boom, seed, &log, false);
         }
     });
     if let Err(p) = run.join() {
@@ -645,35 +674,54 @@ fn generate_with(seed: u64, steps: usize, faults: crate::layout::Faults) {
     }
 }
 
-/// Run the declared trees `states` in turn through a window, the referee
-/// judging each layout, and motion played out between them.
+struct GeneratedLayout {
+    tree: LayoutTree,
+    motion: Motion,
+    text: TextSystem,
+    referee: Referee,
+    ranges: HashMap<u32, ModelRange>,
+}
+
+impl GeneratedLayout {
+    fn new() -> Self {
+        let (tree, motion, text, referee) = tree3();
+        Self {
+            tree,
+            motion,
+            text,
+            referee,
+            ranges: HashMap::new(),
+        }
+    }
+
+    fn frame(&mut self, model: &M, scopes: &[Scope], boom: Signal<u32>, seed: u64, log: &[String], may_panic: bool) {
+        let el = build(model, scopes, boom, &[], &mut self.ranges);
+        self.ranges.retain(|_, range| std::mem::take(&mut range.seen));
+        self.referee.observe(&el);
+        let laid = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            judge(&mut self.tree, &mut self.motion, &mut self.text, &mut self.referee, &el)
+        }));
+        match laid {
+            Ok(Ok(())) => {}
+            Ok(Err(why)) => panic!("seed {seed}: {why}\nafter {log:#?}"),
+            Err(p) => {
+                let why = said(&*p);
+                assert!(may_panic && why == "boom", "seed {seed}: {why}\nafter {log:#?}");
+            }
+        }
+    }
+}
+
 fn run_states(states: Vec<M>) {
     let run = std::thread::spawn(move || {
-        super::force(true);
         let scopes: Vec<Scope> = (0..4).map(|_| Scope::new()).collect();
-        let model = Rc::new(RefCell::new(states[0].clone()));
-        let version = Signal::new(0_usize);
-        let m = Rc::clone(&model);
-        let sc = scopes;
-        let mut s = crate::Scenario::measuring(
-            move || {
-                version.get();
-                build(&m.borrow(), &sc, Signal::new(0), &[])
-            },
-            300,
-            300,
-            1.0,
-        )
-        .expect("a scenario");
-        s.check_cold(true);
-        s.play_motion();
-        s.frame("first").expect("a frame");
-        for (i, state) in states.into_iter().enumerate().skip(1) {
-            *model.borrow_mut() = state;
-            version.set(i);
-            s.frame("step").unwrap_or_else(|e| panic!("state {i}: {e}"));
-            s.wait(Duration::from_millis(50));
-            s.frame("after").unwrap_or_else(|e| panic!("state {i}, after: {e}"));
+        let boom = Signal::new(0);
+        let mut layout = GeneratedLayout::new();
+        for (i, model) in states.iter().enumerate() {
+            let log = [format!("state {i}: {}", shape(model))];
+            layout.frame(model, &scopes, boom, 0, &log, false);
+            crate::clock::advance_to(crate::clock::current_time() + Duration::from_millis(50));
+            layout.frame(model, &scopes, boom, 0, &log, false);
         }
     });
     if let Err(p) = run.join() {
@@ -967,9 +1015,9 @@ fn h4_an_exit_meets_a_hidden_parent() {
                         .child(
                             div()
                                 .key(2)
-                                .display(shown(hide.get()))
+                                .display(move || shown(hide.get()))
                                 .child(div().key(1).height(10.0))
-                                .children(on.get().then_some(leaving)),
+                                .child(crate::component::show(move || on.get(), move || leaving.clone())),
                         )
                         .into_element()
                 },

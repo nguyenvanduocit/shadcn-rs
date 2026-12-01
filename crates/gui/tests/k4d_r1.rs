@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use gui::app::Scenario;
-use gui::component::{Owner, Priority, each, set_idle_budget, show, with_priority};
+use gui::component::{Owner, each, show};
 use gui::prelude::*;
 use gui::{Animation, Div, Effect, Element, Root, Scope, Signal, div, on_cleanup, text};
 
@@ -34,7 +34,7 @@ fn bump(c: &Cell<u32>) {
     c.set(c.get().saturating_add(1));
 }
 
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 400, 300, 1.0).expect("a scenario");
     s.check_cold(true);
     s.play_motion();
@@ -64,7 +64,7 @@ fn act(s: &mut Scenario, what: &str, f: impl FnOnce()) {
 
 /// A tree whose `show` branch holds an effect that must never see `open`
 /// false: its branch leaves (frozen) before the effect could run again.
-fn branch_watching(open: Signal<bool>, seen: &Rc<Cell<bool>>) -> impl Fn() -> Element + 'static {
+fn branch_watching(open: Signal<bool>, seen: &Rc<Cell<bool>>) -> impl Fn() -> Element + Clone + 'static {
     let seen = Rc::clone(seen);
     move || {
         let seen = Rc::clone(&seen);
@@ -119,20 +119,16 @@ fn another_windows_frame_cannot_release_a_leaving_effect() {
     assert!(!seen.get(), "its own commit froze it first");
 }
 
-/// A: a resolve stopped at its idle deadline leaves the commit pending,
-/// and the effects waiting for it wait on.
+/// Closing the branch keeps its effect pending until its owner's commit.
 #[test]
-fn a_resolve_stopped_at_its_idle_deadline_releases_nothing() {
+fn a_pending_structure_commit_releases_no_leaving_effect() {
     let open = Signal::new(true);
     let seen = Rc::new(Cell::new(false));
     let scope = Scope::new();
     let root = scope.run(|| Root::new(branch_watching(open, &seen)));
     let _ = root.resolve();
-    set_idle_budget(Duration::ZERO);
-    with_priority(Priority::Idle, || open.set(false));
-    let _ = root.resolve();
-    assert!(!seen.get(), "a resolve that did not commit released the effect");
-    set_idle_budget(ms(4));
+    open.set(false);
+    assert!(!seen.get(), "the pending commit released the effect");
     let _ = root.resolve();
     let _ = root.resolve();
     assert!(!seen.get());

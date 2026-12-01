@@ -138,7 +138,7 @@ enum Hidden {
 
 /// A parent resolved again and again (its width follows `tick`) over `n`
 /// children hidden by `shown`, through a source, or by a fixed value.
-fn hiding(tick: Signal<f32>, shown: Signal<bool>, by: Hidden, n: usize) -> impl Fn() -> Element + 'static {
+fn hiding(tick: Signal<f32>, shown: Signal<bool>, by: Hidden, n: usize) -> impl Fn() -> Element + Clone + 'static {
     move || {
         let display = |on: bool| if on { Display::Block } else { Display::None };
         let child = |k: usize| {

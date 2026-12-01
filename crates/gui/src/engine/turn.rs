@@ -327,7 +327,7 @@ sites! {
     Timer,
     /// A mailbox's handler.
     Mail,
-    /// A hook run after layout (`on_mounted`, `on_updated`).
+    /// A hook run after layout (`on_mounted`).
     AfterLayout,
     /// A node's presence milestone, including its own frozen exit.
     Stage,
@@ -733,6 +733,17 @@ impl Drop for Gather {
 pub(crate) struct Failed(ToldPanic);
 
 impl Failed {
+    pub(crate) fn fault(message: String) -> Self {
+        Self(ToldPanic::capture(Box::new(message)))
+    }
+
+    /// Attach the bound source's identity without losing the original field-recording context.
+    pub(crate) fn contextualize(mut self, context: std::fmt::Arguments<'_>) -> Self {
+        let message = format!("{context}: {}", said_of(&self.0.payload));
+        drop_quietly(std::mem::replace(&mut self.0.payload, Box::new(message)));
+        self
+    }
+
     /// To the arbiter ([`raise`]): inside a turn, kept or dropped by time;
     /// outside one, raised now.
     pub(crate) fn report(self) {

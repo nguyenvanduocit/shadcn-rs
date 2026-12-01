@@ -759,8 +759,8 @@ pub struct FrameReport {
     /// What led to this frame (clicks, keys, resizes, explicit actions), in order.
     pub causes: Vec<String>,
     pub reactive: ReactiveTrace,
-    /// The component instances that rendered, in order (ADR-0013).
-    pub rendered: Vec<crate::component::Rendered>,
+    /// Names of component bodies that finished setup, in mount order.
+    pub setups: Vec<&'static str>,
     /// Bound closures run while laying out (ADR-0013's bindings by phase).
     pub bindings: u64,
     /// Pieces of text shaped (ADR-0019): none on a resize or a relayout,
@@ -873,9 +873,9 @@ impl fmt::Display for FrameReport {
         )?;
         writeln!(
             f,
-            "  renders  {} [{}]  bindings {}",
-            self.rendered.len(),
-            rendered(&self.rendered),
+            "  setups   {} [{}]  bindings {}",
+            self.setups.len(),
+            self.setups.join(", "),
             self.bindings
         )?;
         writeln!(
@@ -924,29 +924,6 @@ impl FrameReport {
             if p.recorded { (rec + a, mov) } else { (rec, mov + a) }
         })
     }
-}
-
-/// Instances and why each rendered (`grid_button ← props ×3`): a run of
-/// the same is counted, cut at 12 runs.
-fn rendered(all: &[crate::component::Rendered]) -> String {
-    let mut runs: Vec<(String, usize)> = Vec::new();
-    for r in all {
-        let one = format!("{} ← {}", r.name, r.why);
-        match runs.last_mut() {
-            Some((last, k)) if *last == one => *k = k.saturating_add(1),
-            _ => runs.push((one, 1)),
-        }
-    }
-    let more = runs.len().saturating_sub(12);
-    let mut out: Vec<String> = runs
-        .iter()
-        .take(12)
-        .map(|(n, k)| if *k > 1 { format!("{n} ×{k}") } else { n.clone() })
-        .collect();
-    if more > 0 {
-        out.push(format!("… {more} more"));
-    }
-    out.join(", ")
 }
 
 impl Footprint {

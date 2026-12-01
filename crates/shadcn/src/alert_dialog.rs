@@ -99,7 +99,7 @@ mod tests {
     use super::*;
 
     /// The inset of the named node's content box from its left edge.
-    fn inset(name: &'static str, el: impl Fn() -> Element + 'static) -> f32 {
+    fn inset(name: &'static str, el: impl Fn() -> Element + Clone + 'static) -> f32 {
         let mut s = Scenario::measuring(el, 400, 200, 1.0).expect("a scenario");
         s.settle().expect("settled");
         let n = s

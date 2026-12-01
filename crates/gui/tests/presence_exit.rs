@@ -22,7 +22,7 @@ fn leaf(f: impl Fn(Stage) + 'static) -> Div {
         .on_stage(f)
 }
 
-fn scenario(build: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(build: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(build, 80, 80, 1.0).expect("scenario");
     s.play_motion();
     frame(&mut s);

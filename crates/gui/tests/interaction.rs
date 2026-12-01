@@ -89,7 +89,7 @@ fn hover_rows_pass(pass: Pass, n: usize) {
         });
         let r = s.frame(&format!("hover {step}")).unwrap();
         pass.measured(|| {
-            assert!(r.rendered.is_empty(), "no component renders: {:?}", r.rendered);
+            assert!(r.setups.is_empty(), "no component sets up: {:?}", r.setups);
             assert_eq!(r.layout.calls, 0, "nothing lays out");
             assert_eq!(
                 r.visits.resolved, 2,
@@ -124,7 +124,7 @@ fn hover_rows_pass(pass: Pass, n: usize) {
     pass.measured(|| assert_eq!(frame.visits.resolved, 0, "a steady frame resolves nothing"));
 }
 
-/// Hovering a part: no instance renders, nothing lays out, only the two
+/// Hovering a part: no instance sets up, nothing lays out, only the two
 /// rows' paint bindings run, and the UI thread allocates nothing for the
 /// frame, end to end, at 30 rows and at 600.
 #[test]
@@ -258,21 +258,23 @@ fn a_handle_a_render_makes_starts_as_its_node_is() {
     let keep = Rc::clone(&seen);
     let mut s = Scenario::measuring(
         move || {
-            let _ = tick.get();
-            let i = Interaction::new();
-            // The cold check's render of every instance is not one of its own.
-            if !gui::engine::forking() {
-                keep.set(Some(i));
-            }
             div()
                 .padding(10.0)
-                .child(
-                    div()
-                        .interaction(i)
-                        .size(40.0)
-                        .background(move || if i.hovered() { LIT } else { REST })
-                        .child(text("part")),
-                )
+                .child(gui::component::dynamic_view(
+                    move || tick.get(),
+                    move |_| {
+                        let i = Interaction::new();
+                        // The cold check's render of every instance is not one of its own.
+                        if !gui::engine::forking() {
+                            keep.set(Some(i));
+                        }
+                        div()
+                            .interaction(i)
+                            .size(40.0)
+                            .background(move || if i.hovered() { LIT } else { REST })
+                            .child(text("part"))
+                    },
+                ))
                 .into_element()
         },
         200,
@@ -286,9 +288,11 @@ fn a_handle_a_render_makes_starts_as_its_node_is() {
     s.settle().unwrap();
     // A render under the resting pointer makes a new handle: the tree
     // writes it hovered before its binding reads it.
+    let original = seen.get().expect("original handle");
     s.act("tick", || tick.set(1));
     s.settle().unwrap();
     let i = seen.get().expect("a handle");
+    assert_ne!(i, original, "the edit replaced the handle");
     assert!(i.hovered(), "the new handle starts hovered");
     s.hover(150.0, 150.0);
     s.settle().unwrap();
@@ -357,20 +361,25 @@ fn a_render_makes_no_signal_for_its_handles() {
     let keep = Rc::clone(&seen);
     let mut s = Scenario::measuring(
         move || {
-            let _ = tick.get();
             div()
                 .padding(10.0)
                 .children((0..20).map(|r| {
-                    div()
-                        .with_interaction(|d, i| {
-                            // The cold check's render of every instance is not one of its own.
-                            if r == 0 && !gui::engine::forking() {
-                                keep.set(Some(i));
-                            }
-                            d.background(move || if i.hovered() { LIT } else { REST })
-                        })
-                        .height(30.0)
-                        .child(text(format!("part {r}")))
+                    let keep = Rc::clone(&keep);
+                    gui::component::dynamic_view(
+                        move || tick.get(),
+                        move |_| {
+                            div()
+                                .with_interaction(|d, i| {
+                                    // The cold check's render of every instance is not one of its own.
+                                    if r == 0 && !gui::engine::forking() {
+                                        keep.set(Some(i));
+                                    }
+                                    d.background(move || if i.hovered() { LIT } else { REST })
+                                })
+                                .height(30.0)
+                                .child(text(format!("part {r}")))
+                        },
+                    )
                 }))
                 .into_element()
         },
@@ -669,7 +678,7 @@ fn hover_labels(label: fn(usize) -> String, underline: bool) {
 
 /// Hover rows 3 and 4 of `ui`, found by `label`, by turns once warm: each
 /// frame draws both again, and nothing on the UI thread allocates.
-fn hover_rows_allocating_nothing(ui: impl Fn() -> gui::Element + 'static, label: fn(usize) -> String) {
+fn hover_rows_allocating_nothing(ui: impl Fn() -> gui::Element + Clone + 'static, label: fn(usize) -> String) {
     hover_rows_checking(ui, label, |_, _| {});
 }
 
@@ -677,7 +686,7 @@ fn hover_rows_allocating_nothing(ui: impl Fn() -> gui::Element + 'static, label:
 /// once warm (its allocations measured), given whether row 3 (else row
 /// 4) is hovered.
 fn hover_rows_checking(
-    ui: impl Fn() -> gui::Element + 'static,
+    ui: impl Fn() -> gui::Element + Clone + 'static,
     label: fn(usize) -> String,
     check: impl Fn(&mut Scenario, bool),
 ) {
@@ -691,7 +700,7 @@ fn hover_rows_checking(
 #[expect(clippy::unwrap_used, reason = "a scenario that cannot run is a failed test")]
 fn hover_rows_pass_checking(
     pass: Pass,
-    ui: impl Fn() -> gui::Element + 'static,
+    ui: impl Fn() -> gui::Element + Clone + 'static,
     label: fn(usize) -> String,
     check: &impl Fn(&mut Scenario, bool),
 ) {
@@ -1198,18 +1207,23 @@ fn hiding_dialog(
     let clicks = Rc::new(Cell::new(0_u32));
     let mut s = Scenario::measuring(
         move || {
-            let d = open.get().then(|| {
-                let layer = gui::Layer::new()
-                    .modal(true)
-                    .dismiss(gui::DismissPolicy::DEFAULT.focus_outside(false))
-                    .focus_scope(gui::FocusScope::trapped());
-                let region = div()
-                    .layer(layer)
-                    .invisible(move || gone.get())
-                    .child(focus_button("D1", d1, &clicks))
-                    .child(focus_button("D2", d2, &clicks).invisible(move || hide.get()));
-                gui::deferred(gui::Positioning::At { x: 300.0, y: 100.0 }, region)
-            });
+            let in_dialog = Rc::clone(&clicks);
+            let d = gui::component::show(
+                move || open.get(),
+                move || {
+                    let clicks = Rc::clone(&in_dialog);
+                    let layer = gui::Layer::new()
+                        .modal(true)
+                        .dismiss(gui::DismissPolicy::DEFAULT.focus_outside(false))
+                        .focus_scope(gui::FocusScope::trapped());
+                    let region = div()
+                        .layer(layer)
+                        .invisible(move || gone.get())
+                        .child(focus_button("D1", d1, &clicks))
+                        .child(focus_button("D2", d2, &clicks).invisible(move || hide.get()));
+                    gui::deferred(gui::Positioning::At { x: 300.0, y: 100.0 }, region)
+                },
+            );
             div()
                 .child(focus_button("Open", opener, &clicks).on_click(move |_| open.set(true)))
                 .child(d)
@@ -1422,7 +1436,7 @@ fn inert_pair(inert: gui::Signal<bool>, [a, b]: [gui::FocusHandle; 2]) -> Scenar
         move || {
             div()
                 .child(focus_button("A", a, &clicks))
-                .child(focus_button("B", b, &clicks).inert(inert.get()))
+                .child(focus_button("B", b, &clicks).inert(move || inert.get()))
                 .into_element()
         },
         400,
@@ -1506,7 +1520,10 @@ fn a_focused_node_removed_and_laid_out_again_is_not_focused() {
         move || {
             div()
                 .child(text("page"))
-                .child(shown.get().then(|| focus_button("B", h, &clicks)))
+                .child(gui::component::show(
+                    move || shown.get(),
+                    move || focus_button("B", h, &clicks),
+                ))
                 .into_element()
         },
         400,
@@ -1531,6 +1548,7 @@ fn a_focused_node_removed_and_laid_out_again_is_not_focused() {
 #[test]
 fn an_inner_dialog_gone_with_its_opener_leaves_focus_in_the_outer() {
     let (outer, inner) = (gui::Signal::new(false), gui::Signal::new(false));
+    let dialog_open = gui::Signal::new(false);
     let f = [
         gui::FocusHandle::new(),
         gui::FocusHandle::new(),
@@ -1545,20 +1563,35 @@ fn an_inner_dialog_gone_with_its_opener_leaves_focus_in_the_outer() {
     };
     let mut s = Scenario::measuring(
         move || {
-            let d = outer.get().then(|| {
-                // The opener and its dialog, removed together.
-                let opening = inner.get().then(|| {
-                    let dialog = div().layer(trapped()).child(focus_button("I1", f[2], &clicks));
-                    div()
-                        .child(focus_button("Opener", f[1], &clicks))
-                        .child(gui::deferred(gui::Positioning::At { x: 400.0, y: 300.0 }, dialog))
-                });
-                let region = div()
-                    .layer(trapped())
-                    .child(focus_button("O1", f[0], &clicks))
-                    .child(opening);
-                gui::deferred(gui::Positioning::At { x: 100.0, y: 100.0 }, region)
-            });
+            let d = gui::component::show(
+                move || outer.get(),
+                move || {
+                    // The opener and its dialog, removed together.
+                    let dialog_clicks = Rc::clone(&clicks);
+                    let opening = gui::component::show(
+                        move || inner.get(),
+                        move || {
+                            let clicks = Rc::clone(&dialog_clicks);
+                            let inner_clicks = Rc::clone(&clicks);
+                            div()
+                                .child(focus_button("Opener", f[1], &clicks))
+                                .child(gui::component::show(
+                                    move || dialog_open.get(),
+                                    move || {
+                                        let dialog =
+                                            div().layer(trapped()).child(focus_button("I1", f[2], &inner_clicks));
+                                        gui::deferred(gui::Positioning::At { x: 400.0, y: 300.0 }, dialog)
+                                    },
+                                ))
+                        },
+                    );
+                    let region = div()
+                        .layer(trapped())
+                        .child(focus_button("O1", f[0], &clicks))
+                        .child(opening);
+                    gui::deferred(gui::Positioning::At { x: 100.0, y: 100.0 }, region)
+                },
+            );
             div().child(text("page")).child(d).into_element()
         },
         800,
@@ -1567,10 +1600,14 @@ fn an_inner_dialog_gone_with_its_opener_leaves_focus_in_the_outer() {
     )
     .unwrap();
     s.settle().unwrap();
-    s.act("open both", || {
+    s.act("show the outer dialog and opener", || {
         outer.set(true);
         inner.set(true);
     });
+    s.settle().unwrap();
+    s.act("focus the inner dialog opener", || f[1].focus());
+    s.settle().unwrap();
+    s.act("open the inner dialog", || dialog_open.set(true));
     s.settle().unwrap();
     s.act("focus I1", || f[2].focus());
     s.settle().unwrap();
@@ -1646,7 +1683,7 @@ fn a_dialog_opened_from_a_dormant_node_sleeps_with_it() {
                 .child(focus_button("Page", gui::FocusHandle::new(), &p))
                 .child(
                     div()
-                        .dormant(sleep.get())
+                        .dormant(move || sleep.get())
                         .child(gui::deferred(gui::Positioning::At { x: 300.0, y: 200.0 }, region)),
                 )
                 .into_element()

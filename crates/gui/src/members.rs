@@ -295,7 +295,18 @@ pub(crate) const BOUND_MEMBERS: [&str; 8] = [
 /// to another, so `T` needs no `PartialEq` (the binding runs only when what
 /// it read changed, and the lists are filled each pass anyway).
 #[derive(Clone)]
-pub(crate) struct Given<T>(pub(crate) T);
+pub(crate) struct Given<T>(pub(crate) T, pub(crate) Option<MemberFlags>);
+
+pub(crate) type AvailabilityOf<T> = fn(&T) -> (bool, bool);
+
+/// The same binding that supplies a collection item may also supply its
+/// availability. The binding's slot distinguishes multiple memberships.
+#[derive(Clone, Copy)]
+pub(crate) struct MemberFlags {
+    pub(crate) slot: u8,
+    pub(crate) disabled: bool,
+    pub(crate) unavailable: bool,
+}
 
 impl<T> PartialEq for Given<T> {
     fn eq(&self, _: &Self) -> bool {
@@ -310,7 +321,7 @@ pub(crate) fn bound_join<T: Clone + 'static>(list: &Members<T>, name: &'static s
     let list = list.clone();
     Rc::new(move |lists, value_of| {
         value_of(name, &mut |v| {
-            if let Some(Given(v)) = v.downcast_ref::<Given<T>>() {
+            if let Some(Given(v, _)) = v.downcast_ref::<Given<T>>() {
                 list.push(lists, v.clone());
             }
         });
@@ -338,7 +349,7 @@ mod tests {
             if name == BOUND_MEMBERS[0]
                 && let Some(v) = given.get()
             {
-                f(&Given(v));
+                f(&Given(v, None));
             }
         };
         lists.begin_pass();

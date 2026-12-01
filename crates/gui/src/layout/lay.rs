@@ -110,7 +110,7 @@ fn slotted(mut el: Element, item: Item) -> Element {
             let d = Rc::make_mut(d);
             d.child = slotted(std::mem::take(&mut d.child), item);
         }
-        Element::Component(c) => match Rc::get_mut(c) {
+        Element::Instance(c) => match Rc::get_mut(c) {
             Some(c) => c.slot = Some(item),
             None => eprintln!("gui: `{}` is placed twice; only its first place takes a slot", c.name),
         },

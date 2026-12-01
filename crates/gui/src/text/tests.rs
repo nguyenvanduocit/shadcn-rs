@@ -4499,15 +4499,23 @@ fn one_of_two_textareas(
     use crate::styled::Styled;
     let mut s = crate::app::Scenario::measuring(
         move || {
-            let field = if which.get() { a } else { b };
             div()
                 .padding_top(20.0)
                 .padding_left(20.0)
-                .children(
-                    shown
-                        .get()
-                        .then(|| text_input(&field).width(120.0).multiline().height(48.0)),
-                )
+                .child(crate::component::show(
+                    move || shown.get(),
+                    move || {
+                        crate::component::dynamic_view(
+                            move || which.get(),
+                            move |first| {
+                                text_input(if *first { &a } else { &b })
+                                    .width(120.0)
+                                    .multiline()
+                                    .height(48.0)
+                            },
+                        )
+                    },
+                ))
                 .into_element()
         },
         300,
@@ -4754,7 +4762,7 @@ fn a_field_moved_from_a_closing_layer_to_the_page_in_one_frame_keeps_its_focus()
     // and focus stays on it.
     use crate::app::Scenario;
     use crate::edit::TextField;
-    use crate::element::{IntoElement, Positioning, deferred, div, text_input};
+    use crate::element::{IntoElement, Positioning, div, text_input};
     use crate::reactive::Signal;
     use crate::styled::Styled;
     let field = TextField::new("hello");
@@ -4762,14 +4770,18 @@ fn a_field_moved_from_a_closing_layer_to_the_page_in_one_frame_keeps_its_focus()
     let f = field;
     let mut s = Scenario::measuring(
         move || {
-            let input = text_input(&f).width(120.0);
-            if in_layer.get() {
-                div()
-                    .child(deferred(Positioning::At { x: 20.0, y: 100.0 }, input))
-                    .into_element()
-            } else {
-                div().child(input).into_element()
-            }
+            div()
+                .child(crate::deferred_at(
+                    move || {
+                        if in_layer.get() {
+                            Positioning::At { x: 20.0, y: 100.0 }
+                        } else {
+                            Positioning::InFlow
+                        }
+                    },
+                    text_input(&f).width(120.0),
+                ))
+                .into_element()
         },
         300,
         300,
@@ -4796,38 +4808,27 @@ fn a_field_moved_from_a_closing_layer_to_the_page_in_one_frame_keeps_its_focus()
 
 #[test]
 fn one_field_node_shown_with_a_thousand_handles_by_turns_holds_one_claim() {
-    // One node patched from handle to handle: each patch moves its
-    // claim, so the claims are one, the one it shows.
-    use crate::app::Scenario;
-    use crate::edit::TextField;
     use crate::element::{IntoElement, div, text_input};
-    use crate::reactive::Signal;
     use crate::styled::Styled;
-    let shown = Signal::new(TextField::new("0"));
-    let mut s = Scenario::measuring(
-        move || div().child(text_input(&shown.get()).width(120.0)).into_element(),
-        300,
-        200,
-        1.0,
-    )
-    .unwrap();
-    s.settle().unwrap();
-    let path = |s: &Scenario| {
-        s.last()
+    let mut tree = crate::layout::LayoutTree::new();
+    let mut motion = crate::motion::Motion::default();
+    let mut text = TextSystem::new();
+    let mut place = |field| {
+        let root = div().child(text_input(&field).width(120.0)).into_element();
+        let frame = tree.layout(&root, 300.0, 200.0, &Default::default(), &mut motion, &mut text);
+        let node = frame
             .nodes
             .iter()
             .find(|n| matches!(n.content, crate::layout::Content::Input { .. }))
-            .map(|n| n.id)
+            .expect("field");
+        node.id
     };
-    let first = path(&s);
+    let first = place(crate::TextField::new("0"));
     for k in 1..=1000 {
-        let next = TextField::new(k.to_string());
-        s.act("next", || shown.set(next));
-        s.settle().unwrap();
+        assert_eq!(place(crate::TextField::new(k.to_string())), first, "the one node");
     }
-    assert_eq!(path(&s), first, "the one node");
-    assert_eq!(s.pipeline().field_claims(), 1, "a claim per handle it showed");
-    assert_eq!(s.pipeline().focus_entries(), 1, "a focus entry per handle it showed");
+    assert_eq!(tree.field_claims(), 1, "a claim per handle it showed");
+    assert_eq!(tree.focus_entries(), 1, "a focus entry per handle it showed");
 }
 
 #[test]
@@ -4847,7 +4848,10 @@ fn a_composition_left_in_a_field_whose_scope_is_gone_is_dropped_untouched() {
     let mut s = Scenario::measuring(
         move || {
             div()
-                .children(shown.get().then(|| text_input(&f).width(120.0)))
+                .child(crate::component::show(
+                    move || shown.get(),
+                    move || text_input(&f).width(120.0),
+                ))
                 .into_element()
         },
         300,
@@ -5009,11 +5013,16 @@ fn a_value_set_after_layout_past_a_queued_reveal_has_its_caret_revealed() {
                 .padding_top(20.0)
                 .padding_left(20.0)
                 .child(text_input(&f).width(120.0).multiline().height(48.0))
-                .child(div().width(10.0 + tick.get()).height(4.0).on_measured(move |_| {
-                    if arm.replace(false) {
-                        f.set_text(LONG);
-                    }
-                }))
+                .child(
+                    div()
+                        .width(move || 10.0 + tick.get())
+                        .height(4.0)
+                        .on_measured(move |_| {
+                            if arm.replace(false) {
+                                f.set_text(LONG);
+                            }
+                        }),
+                )
                 .into_element()
         },
         300,

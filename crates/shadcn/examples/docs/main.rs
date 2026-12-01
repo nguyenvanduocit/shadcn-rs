@@ -91,7 +91,7 @@ pub struct Page {
 
 impl Page {
     /// Root factory for a standalone gallery page.
-    fn scenario_root(&self) -> impl Fn() -> Element + use<> {
+    fn scenario_root(&self) -> impl Fn() -> Element + Clone + use<> {
         let body = self.render;
         move || gui::component::once::component(body).into_element()
     }
@@ -454,16 +454,16 @@ fn inspect(args: &[String]) -> Result<bool, String> {
     let scale = flag("scale")
         .map_or(Ok(2.0), str::parse::<f32>)
         .map_err(|_| "--scale is a number")?;
-    let render: Box<dyn Fn() -> Element> = if whole {
-        docs::app()
+    let render: std::rc::Rc<dyn Fn() -> Element> = if whole {
+        docs::app().into()
     } else {
         let page = pages::ALL
             .iter()
             .find(|p| p.name == target)
             .ok_or_else(|| format!("no page {target:?}"))?;
-        Box::new(page.scenario_root())
+        std::rc::Rc::new(page.scenario_root())
     };
-    let scenario = Scenario::measuring(render, w, h, scale).map_err(|e| e.to_string())?;
+    let scenario = Scenario::measuring(move || render(), w, h, scale).map_err(|e| e.to_string())?;
     let mut session = gui::devtools::Session::new(scenario).map_err(|e| e.to_string())?;
     let lines = commands(args)?;
     session

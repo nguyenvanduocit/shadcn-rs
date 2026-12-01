@@ -44,7 +44,7 @@ gui::engine_local! {
 
 /// `f` in a window, in a box of its own: the window's root fills it, the
 /// box sizes to what is inside.
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let wrapped = move || div().align_items(Align::Start).child(div().child(f())).into_element();
     let mut s = Scenario::measuring(wrapped, 800, 600, 1.0).expect("a scenario");
     s.settle().expect("settled");
@@ -3335,11 +3335,12 @@ fn splitter_saves_its_layout_100_ms_after_the_last_change_and_starts_from_it() {
     let held: PxHeld = Rc::default();
     let (h, hd) = (Rc::clone(&held), heard);
     let mut s = scenario(move || {
-        if shown.get() {
-            px_splitter(width, Some(Rc::clone(&store)), &hd, &h)
-        } else {
-            Element::Empty
-        }
+        let (store, hd, h) = (Rc::clone(&store), hd.clone(), Rc::clone(&h));
+        gui::component::show(
+            move || shown.get(),
+            move || px_splitter(width, Some(Rc::clone(&store)), &hd, &h),
+        )
+        .into_element()
     });
     let (sp, f) = held.get().expect("made");
     s.at(1.0);

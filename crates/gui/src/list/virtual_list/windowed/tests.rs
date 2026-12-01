@@ -91,7 +91,7 @@ fn page(
     key: impl Fn(u64) -> ElementKey + Clone + 'static,
     log: &Rc<Log>,
     shown: Signal<bool>,
-) -> impl Fn() -> Element + 'static {
+) -> impl Fn() -> Element + Clone + 'static {
     let log = Rc::clone(log);
     move || {
         let log = Rc::clone(&log);
@@ -109,7 +109,7 @@ fn page(
     }
 }
 
-fn scenario(page: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(page: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(page, 300, 400, 1.0).unwrap();
     s.settle().unwrap();
     s
@@ -577,7 +577,7 @@ fn focusable(
     rows: Signal<u64>,
     key: impl Fn(u64) -> ElementKey + Clone + 'static,
     handles: &Handles,
-) -> impl Fn() -> Element + 'static {
+) -> impl Fn() -> Element + Clone + 'static {
     let handles = Rc::clone(handles);
     move || {
         let h = Rc::clone(&handles);
@@ -900,7 +900,7 @@ fn sibling_layout_updates_pin() {
 }
 
 /// Two 1 000-row lists in one page, 200 tall each.
-fn two_lists(first: ListState, second: ListState) -> impl Fn() -> Element + 'static {
+fn two_lists(first: ListState, second: ListState) -> impl Fn() -> Element + Clone + 'static {
     let rows = |r: ListRow| {
         div()
             .height(24.0)

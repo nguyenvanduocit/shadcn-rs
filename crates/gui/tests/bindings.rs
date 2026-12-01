@@ -167,7 +167,7 @@ fn a_bound_padding_lays_out_without_rendering() {
     s.take_reports();
     s.act("pad", || pad.set(12.0));
     let r = s.frame("padded").unwrap();
-    assert!(r.rendered.is_empty(), "no component renders: {:?}", r.rendered);
+    assert!(r.setups.is_empty(), "no component sets up: {:?}", r.setups);
     assert_eq!(r.visits.resolved, 1, "the bound node alone resolves: {}", r.visits);
     assert!(r.layout.misses > 0, "a padding lays out");
 }

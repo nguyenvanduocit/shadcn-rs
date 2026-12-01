@@ -397,6 +397,8 @@ pub struct Layer {
 #[derive(Clone, Default)]
 pub struct Frame {
     pub(super) refs: FrameRefs,
+    pub(crate) row_roles: foldhash::HashMap<NodeId, crate::access::RowRole>,
+    pub(crate) row_faults: foldhash::HashMap<NodeId, crate::access::RowFault>,
     pub nodes: Vec<FrameNode>,
     /// Shared with the layout tree, which keeps each node's.
     pub(crate) behaviour: Vec<Rc<Behaviour>>,
@@ -543,6 +545,11 @@ impl Before {
 }
 
 impl Frame {
+    /// Mounted virtual rows with ambiguous item roles or inconsistent positions.
+    pub fn row_role_faults(&self) -> impl Iterator<Item = &crate::access::RowFault> {
+        self.row_faults.values()
+    }
+
     pub(crate) fn ref_index(&self, name: crate::NodeRef) -> Option<usize> {
         self.refs.carriers.get(&name)?.first().copied()
     }

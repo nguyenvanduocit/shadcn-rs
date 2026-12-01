@@ -193,45 +193,53 @@ fn check_key_path(edit: DuringKey) {
                 }
                 false
             };
-            let mut root = div()
+            let root = div()
                 .on_key_down(move |_| record("floor"))
                 .on_window_key(move |_| record("window"));
-            if edit != RemoveParent || !removed.get() {
-                let mut parent = div().key(1).on_key_down(move |_| record("parent"));
-                if removed.get() {
-                    parent = parent.child(
-                        div()
-                            .key(4)
-                            .focusable()
-                            .on_key_down(move |_| record("replacement"))
-                            .on_click(move |_| {
-                                record("replacement click");
-                            }),
-                    );
-                } else if edit == RemoveButton {
-                    parent = parent.child(
-                        div()
-                            .key(3)
-                            .role(gui::Role::Button)
-                            .track_focus(field.focus)
-                            .on_key_down(handler)
-                            .on_click(move |_| {
-                                record("button click");
-                            }),
-                    );
-                } else {
-                    parent = parent.child(text_input(&field).key(3).on_key_down(handler));
-                }
-                root = root.child(parent);
-            }
-            root.child(
-                div()
-                    .key(2)
-                    .on_key_down(move |_| record("other parent"))
-                    .child(text_input(&other)),
-            )
-            .child(div().key(5).track_focus(after))
-            .into_element()
+            let parent = gui::component::show(
+                move || edit != RemoveParent || !removed.get(),
+                move || {
+                    div()
+                        .key(1)
+                        .on_key_down(move |_| record("parent"))
+                        .child(gui::component::dynamic_view(
+                            move || removed.get(),
+                            move |&gone| {
+                                if gone {
+                                    div()
+                                        .key(4)
+                                        .focusable()
+                                        .on_key_down(move |_| record("replacement"))
+                                        .on_click(move |_| {
+                                            record("replacement click");
+                                        })
+                                        .into_element()
+                                } else if edit == RemoveButton {
+                                    div()
+                                        .key(3)
+                                        .role(gui::Role::Button)
+                                        .track_focus(field.focus)
+                                        .on_key_down(handler)
+                                        .on_click(move |_| {
+                                            record("button click");
+                                        })
+                                        .into_element()
+                                } else {
+                                    text_input(&field).key(3).on_key_down(handler).into_element()
+                                }
+                            },
+                        ))
+                },
+            );
+            root.child(parent)
+                .child(
+                    div()
+                        .key(2)
+                        .on_key_down(move |_| record("other parent"))
+                        .child(text_input(&other)),
+                )
+                .child(div().key(5).track_focus(after))
+                .into_element()
         },
         320,
         160,
@@ -273,27 +281,30 @@ fn blur_on_escape_still_dismisses_the_dialog() {
     let field = TextField::new("a");
     let mut s = Scenario::measuring(
         move || {
-            let mut root = div();
-            if open.get() {
-                root = root.child(gui::deferred(
-                    gui::Positioning::Fill,
-                    div()
-                        .layer(
-                            gui::Layer::new()
-                                .modal(true)
-                                .dismiss(gui::DismissPolicy::NONE.escape(true))
-                                .on_dismiss(move |_| {
-                                    open.set(false);
-                                    gui::Dismiss::Close
-                                }),
+            div()
+                .child(gui::component::show(
+                    move || open.get(),
+                    move || {
+                        gui::deferred(
+                            gui::Positioning::Fill,
+                            div()
+                                .layer(
+                                    gui::Layer::new()
+                                        .modal(true)
+                                        .dismiss(gui::DismissPolicy::NONE.escape(true))
+                                        .on_dismiss(move |_| {
+                                            open.set(false);
+                                            gui::Dismiss::Close
+                                        }),
+                                )
+                                .child(text_input(&field).on_key_down(move |_| {
+                                    field.focus.blur();
+                                    false
+                                })),
                         )
-                        .child(text_input(&field).on_key_down(move |_| {
-                            field.focus.blur();
-                            false
-                        })),
-                ));
-            }
-            root.into_element()
+                    },
+                ))
+                .into_element()
         },
         200,
         100,
@@ -318,20 +329,25 @@ fn keydown_cannot_edit_a_locked_removed_or_newly_focused_field() {
             let shown = Signal::new(true);
             let mut s = Scenario::measuring(
                 move || {
-                    let mut root = div();
-                    if shown.get() {
-                        root = root.child(text_input(&original).key(1).read_only(move || lock.get()).on_key_down(
-                            move |_| {
-                                match action {
-                                    0 => lock.set(true),
-                                    1 => other.focus.focus(),
-                                    _ => shown.set(false),
-                                }
-                                false
+                    div()
+                        .child(gui::component::show(
+                            move || shown.get(),
+                            move || {
+                                text_input(&original)
+                                    .key(1)
+                                    .read_only(move || lock.get())
+                                    .on_key_down(move |_| {
+                                        match action {
+                                            0 => lock.set(true),
+                                            1 => other.focus.focus(),
+                                            _ => shown.set(false),
+                                        }
+                                        false
+                                    })
                             },
-                        ));
-                    }
-                    root.child(text_input(&other).key(2)).into_element()
+                        ))
+                        .child(text_input(&other).key(2))
+                        .into_element()
                 },
                 200,
                 100,

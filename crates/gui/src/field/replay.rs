@@ -553,13 +553,16 @@ fn invalid(why: impl Into<String>) -> Replayed {
 /// Replay a field log in a new headless engine using the app's setup.
 ///
 /// Setup runs on a fresh UI thread, as it does in [crate::run].
-pub fn replay<C: Fn() -> crate::Element + 'static>(log: &str, setup: impl FnOnce() -> C + Send + 'static) -> Replayed {
+pub fn replay<C: FnOnce() -> crate::Element + Clone + 'static>(
+    log: &str,
+    setup: impl FnOnce() -> C + Send + 'static,
+) -> Replayed {
     execute(log, setup, RunOptions::default(), None, || {}).outcome
 }
 
 /// Exercise the watchdog with test limits and an engine-start fault.
 #[doc(hidden)]
-pub fn replay_with_watch<C: Fn() -> crate::Element + 'static>(
+pub fn replay_with_watch<C: FnOnce() -> crate::Element + Clone + 'static>(
     log: &str,
     watch: Watch,
     engine_start: impl FnOnce() + Send + 'static,
@@ -569,7 +572,7 @@ pub fn replay_with_watch<C: Fn() -> crate::Element + 'static>(
     (result.outcome, result.stalls)
 }
 
-fn execute<C: Fn() -> crate::Element + 'static>(
+fn execute<C: FnOnce() -> crate::Element + Clone + 'static>(
     text: &str,
     setup: impl FnOnce() -> C + Send + 'static,
     options: RunOptions,
@@ -736,7 +739,7 @@ fn prepare(log: &InputLog) -> Result<(Trace, bool), String> {
     Ok((trace, env_differs))
 }
 
-fn session<C: Fn() -> crate::Element + 'static>(
+fn session<C: FnOnce() -> crate::Element + Clone + 'static>(
     text: &str,
     log: InputLog,
     setup: impl FnOnce() -> C,
@@ -1062,7 +1065,7 @@ fn export(spec: &str, log: &str, outcome: &Replayed) -> io::Result<()> {
     result
 }
 
-pub(crate) fn run_replay<C: Fn() -> crate::Element + 'static>(
+pub(crate) fn run_replay<C: FnOnce() -> crate::Element + Clone + 'static>(
     path: OsString,
     setup: impl FnOnce() -> C + Send + 'static,
     options: RunOptions,

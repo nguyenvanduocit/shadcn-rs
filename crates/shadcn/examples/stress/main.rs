@@ -91,8 +91,8 @@ fn session(scene: &scenes::Scene) -> Result<Session, String> {
     // made in a scope of the scene's own, never disposed, which ends them
     // with the process, as `gui::run`'s window ends an app's. At the top
     // level with no owner, a debug build refuses them (engine::own).
-    let render = gui::Scope::detached().run(|| (scene.render)());
-    let scenario = Scenario::measuring(render, scene.size.0, scene.size.1, 1.0).map_err(|e| e.to_string())?;
+    let render: std::rc::Rc<dyn Fn() -> Element> = gui::Scope::detached().run(|| (scene.render)()).into();
+    let scenario = Scenario::measuring(move || render(), scene.size.0, scene.size.1, 1.0).map_err(|e| e.to_string())?;
     Session::new(scenario).map_err(|e| e.to_string())
 }
 
@@ -633,7 +633,8 @@ fn main() {
                 // On the UI thread, where the app's state lives (ADR-0015).
                 move || {
                     install(Theme::default(), VEGA);
-                    (sc.render)()
+                    let render: std::rc::Rc<dyn Fn() -> Element> = (sc.render)().into();
+                    move || render()
                 },
                 gui::RunOptions {
                     debug: gui::DebugTools {

@@ -2493,36 +2493,34 @@ type MailSlot = std::sync::Arc<std::sync::Mutex<Option<crate::mailbox::Sender<u3
 fn a_mail_page(
     calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     slot: MailSlot,
-) -> impl FnOnce() -> Box<dyn Fn() -> crate::Element> + Send + 'static {
+) -> impl Fn() -> crate::Element + Clone + 'static {
     fn note(c: &std::sync::Arc<std::sync::Mutex<Vec<String>>>, s: String) {
         c.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(s);
     }
+    let h = ScrollHandle::new();
+    let mail = calls.clone();
+    let tx = crate::mailbox(move |n: u32| {
+        note(&mail, format!("mail {n} at {:?}", h.offset()));
+        h.scroll_to((0.0, 7.0 * crate::convert::u32_to_f32(n)));
+    });
+    *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tx);
     move || {
-        let h = ScrollHandle::new();
-        let mail = calls.clone();
-        let tx = crate::mailbox(move |n: u32| {
-            note(&mail, format!("mail {n} at {:?}", h.offset()));
-            h.scroll_to((0.0, 7.0 * crate::convert::u32_to_f32(n)));
-        });
-        *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tx);
-        Box::new(move || {
-            let click = calls.clone();
-            div()
-                .width(300.0)
-                .child(
-                    div()
-                        .height(40.0)
-                        .on_click(move |_| note(&click, format!("click at {:?}", h.offset()))),
-                )
-                .child(
-                    div()
-                        .height(200.0)
-                        .overflow_y(Overflow::Scroll)
-                        .track_scroll(&h)
-                        .child(div().height(5_000.0)),
-                )
-                .into_element()
-        })
+        let click = calls.clone();
+        div()
+            .width(300.0)
+            .child(
+                div()
+                    .height(40.0)
+                    .on_click(move |_| note(&click, format!("click at {:?}", h.offset()))),
+            )
+            .child(
+                div()
+                    .height(200.0)
+                    .overflow_y(Overflow::Scroll)
+                    .track_scroll(&h)
+                    .child(div().height(5_000.0)),
+            )
+            .into_element()
     }
 }
 
@@ -2539,7 +2537,8 @@ fn mail_from_another_thread_replays_in_its_place_among_the_input() {
 
     let live_calls: Arc<Mutex<Vec<String>>> = Arc::default();
     let live_slot: MailSlot = Arc::default();
-    let page = a_mail_page(Arc::clone(&live_calls), Arc::clone(&live_slot));
+    let args = (Arc::clone(&live_calls), Arc::clone(&live_slot));
+    let page = move || a_mail_page(args.0, args.1);
     let Ok(mut w) = crate::app::offscreen(
         page,
         crate::app::RunOptions::default(),
@@ -2622,7 +2621,7 @@ fn mail_from_another_thread_replays_in_its_place_among_the_input() {
     let slot: MailSlot = Arc::default();
     // The page's setup, run here at the test's top level (no window's code
     // runs: ADR-0015, the thread-window rule), in a scope of the test's.
-    let page = crate::engine::owned(a_mail_page(Arc::clone(&calls), Arc::clone(&slot)));
+    let page = crate::engine::owned(|| a_mail_page(Arc::clone(&calls), Arc::clone(&slot)));
     let mut s = Scenario::measuring(page, 300, 300, 1.0).expect("a scenario");
     s.settle().expect("a frame");
     // The outside world sends the replay what it sent live, on its own
@@ -2666,7 +2665,8 @@ fn a_sender_dropped_with_nothing_sent_logs_no_mail_and_replays_alike() {
 
     let live_calls: Arc<Mutex<Vec<String>>> = Arc::default();
     let live_slot: MailSlot = Arc::default();
-    let page = a_mail_page(Arc::clone(&live_calls), Arc::clone(&live_slot));
+    let args = (Arc::clone(&live_calls), Arc::clone(&live_slot));
+    let page = move || a_mail_page(args.0, args.1);
     let Ok(mut w) = crate::app::offscreen(
         page,
         crate::app::RunOptions::default(),
@@ -2720,7 +2720,7 @@ fn a_sender_dropped_with_nothing_sent_logs_no_mail_and_replays_alike() {
 
     let calls: Arc<Mutex<Vec<String>>> = Arc::default();
     let slot: MailSlot = Arc::default();
-    let page = crate::engine::owned(a_mail_page(Arc::clone(&calls), Arc::clone(&slot)));
+    let page = crate::engine::owned(|| a_mail_page(Arc::clone(&calls), Arc::clone(&slot)));
     let mut s = Scenario::measuring(page, 300, 300, 1.0).expect("a scenario");
     s.settle().expect("a frame");
     // The replay's producer holds its sender the whole replay.
@@ -2744,94 +2744,91 @@ fn a_sender_dropped_with_nothing_sent_logs_no_mail_and_replays_alike() {
 fn a_faulted_page(
     calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     mail: std::sync::Arc<()>,
-) -> impl FnOnce() -> Box<dyn Fn() -> crate::Element> + Send + 'static {
+) -> impl Fn() -> crate::Element + Clone + 'static {
+    let (inner, outer, fine) = (ScrollHandle::new(), ScrollHandle::new(), ScrollHandle::new());
+    // Each click builds the page again, and makes a scope of its own,
+    // disposing the one before: the mailbox that one made is let go
+    // of, its handler (holding `mail`) with it, at once, with no
+    // delivery to it (decision 5; `mail_kept` counts what is not).
+    // The click does it, not the build: a build changes app heap only
+    // through signals (ADR-0034, the render-purity contract), as a
+    // cold check builds it again in a world of its own, which a scope
+    // kept here and swapped by the build would leak out of.
+    let clicks = crate::reactive::Signal::new(0_u32);
+    let scope: std::rc::Rc<std::cell::RefCell<Option<crate::Scope>>> = std::rc::Rc::default();
     move || {
-        let (inner, outer, fine) = (ScrollHandle::new(), ScrollHandle::new(), ScrollHandle::new());
-        // Each click builds the page again, and makes a scope of its own,
-        // disposing the one before: the mailbox that one made is let go
-        // of, its handler (holding `mail`) with it, at once, with no
-        // delivery to it (decision 5; `mail_kept` counts what is not).
-        // The click does it, not the build: a build changes app heap only
-        // through signals (ADR-0034, the render-purity contract), as a
-        // cold check builds it again in a world of its own, which a scope
-        // kept here and swapped by the build would leak out of.
-        let clicks = crate::reactive::Signal::new(0_u32);
-        let scope: std::rc::Rc<std::cell::RefCell<Option<crate::Scope>>> = std::rc::Rc::default();
-        Box::new(move || {
-            let note = |c: &std::sync::Arc<std::sync::Mutex<Vec<String>>>, s: String| {
-                c.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(s);
-            };
-            let built = clicks.get();
-            // Weak: only a mailbox's handler holds `mail`, not the builds.
-            let (scope, mail) = (std::rc::Rc::clone(&scope), std::sync::Arc::downgrade(&mail));
-            let (click, drag, wheel) = (calls.clone(), calls.clone(), calls.clone());
-            div()
-                .width(300.0)
-                .child(div().height(20.0).on_click(move |_| {
-                    note(
-                        &click,
-                        format!(
-                            "click inner {:?} outer {:?} fine {:?}",
-                            inner.offset(),
-                            outer.offset(),
-                            fine.offset()
-                        ),
-                    );
-                    if let Some(before) = scope.borrow_mut().take() {
-                        before.dispose();
-                    }
-                    let now = crate::Scope::new();
-                    let held = mail.upgrade();
-                    let sender = now.run(|| {
-                        crate::mailbox::mailbox(move |(): ()| {
-                            std::hint::black_box(&held);
-                        })
-                    });
-                    *scope.borrow_mut() = Some(now);
-                    drop(sender);
-                    clicks.set(built.saturating_add(1));
-                }))
-                // Steps finer than motion's unit, whose exact sum the
-                // matrix knows (decision 4, [`FINE_STEP`]).
-                .child(
-                    div()
-                        .height(20.0)
-                        .overflow_y(Overflow::Scroll)
-                        .track_scroll(&fine)
-                        .child(div().height(400.0)),
-                )
-                .child(
-                    div()
-                        .height(260.0)
-                        .overflow_y(Overflow::Scroll)
-                        .track_scroll(&outer)
-                        .child(div().height(40.0).on_drag(move |d| {
-                            if d.phase != DragPhase::Move {
-                                note(&drag, format!("drag {:?} {} {}", d.phase, d.x, d.y));
-                            }
-                        }))
-                        .child(
-                            div()
-                                .display(Display::Flex)
-                                .height(150.0)
-                                .child(
-                                    div()
-                                        .width(200.0)
-                                        .height(150.0)
-                                        .overflow_y(Overflow::Scroll)
-                                        .track_scroll(&inner)
-                                        .child(div().height(4_000.0)),
-                                )
-                                .child(div().width(100.0).height(150.0)),
-                        )
-                        .child(div().height(60.0).on_wheel(move |w| {
-                            note(&wheel, format!("wheel {} {}", w.dx, w.dy));
-                            true
-                        }))
-                        .child(div().height(2_000.0)),
-                )
-                .into_element()
-        })
+        let note = |c: &std::sync::Arc<std::sync::Mutex<Vec<String>>>, s: String| {
+            c.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(s);
+        };
+        // Weak: only a mailbox's handler holds `mail`, not the builds.
+        let (scope, mail) = (std::rc::Rc::clone(&scope), std::sync::Arc::downgrade(&mail));
+        let (click, drag, wheel) = (calls.clone(), calls.clone(), calls.clone());
+        div()
+            .width(300.0)
+            .child(div().height(20.0).on_click(move |_| {
+                note(
+                    &click,
+                    format!(
+                        "click inner {:?} outer {:?} fine {:?}",
+                        inner.offset(),
+                        outer.offset(),
+                        fine.offset()
+                    ),
+                );
+                if let Some(before) = scope.borrow_mut().take() {
+                    before.dispose();
+                }
+                let now = crate::Scope::new();
+                let held = mail.upgrade();
+                let sender = now.run(|| {
+                    crate::mailbox::mailbox(move |(): ()| {
+                        std::hint::black_box(&held);
+                    })
+                });
+                *scope.borrow_mut() = Some(now);
+                drop(sender);
+                clicks.update(|n| *n = n.saturating_add(1));
+            }))
+            // Steps finer than motion's unit, whose exact sum the
+            // matrix knows (decision 4, [`FINE_STEP`]).
+            .child(
+                div()
+                    .height(20.0)
+                    .overflow_y(Overflow::Scroll)
+                    .track_scroll(&fine)
+                    .child(div().height(400.0)),
+            )
+            .child(
+                div()
+                    .height(260.0)
+                    .overflow_y(Overflow::Scroll)
+                    .track_scroll(&outer)
+                    .child(div().height(40.0).on_drag(move |d| {
+                        if d.phase != DragPhase::Move {
+                            note(&drag, format!("drag {:?} {} {}", d.phase, d.x, d.y));
+                        }
+                    }))
+                    .child(
+                        div()
+                            .display(Display::Flex)
+                            .height(150.0)
+                            .child(
+                                div()
+                                    .width(200.0)
+                                    .height(150.0)
+                                    .overflow_y(Overflow::Scroll)
+                                    .track_scroll(&inner)
+                                    .child(div().height(4_000.0)),
+                            )
+                            .child(div().width(100.0).height(150.0)),
+                    )
+                    .child(div().height(60.0).on_wheel(move |w| {
+                        note(&wheel, format!("wheel {} {}", w.dx, w.dy));
+                        true
+                    }))
+                    .child(div().height(2_000.0)),
+            )
+            .into_element()
     }
 }
 
@@ -3003,8 +3000,9 @@ fn run_faulted(faults: &[(usize, Fault)], tag: usize) -> Option<Faulted> {
     crate::priority::set_current(crate::priority::ThreadType::Platform);
     let calls: Arc<Mutex<Vec<String>>> = Arc::default();
     let mail: Arc<()> = Arc::default();
+    let args = (Arc::clone(&calls), Arc::clone(&mail));
     let mut w = crate::app::offscreen(
-        a_faulted_page(Arc::clone(&calls), Arc::clone(&mail)),
+        move || a_faulted_page(args.0, args.1),
         crate::app::RunOptions::default(),
         (300, 300),
         1.0,
@@ -3210,7 +3208,7 @@ fn replay_faulted(run: &Faulted) -> Result<(), String> {
     use std::sync::{Arc, Mutex, PoisonError};
 
     let calls: Arc<Mutex<Vec<String>>> = Arc::default();
-    let page = a_faulted_page(Arc::clone(&calls), Arc::default())();
+    let page = a_faulted_page(Arc::clone(&calls), Arc::default());
     let mut s = Scenario::measuring(page, 300, 300, 1.0).map_err(|e| format!("{e:?}"))?;
     s.settle().map_err(|e| format!("{e:?}"))?;
     let frames =
@@ -3308,7 +3306,7 @@ fn a_gesture_whose_momentum_ended_while_diverted_still_flings() {
         line(3_018.0, "up");
         let log = InputLog::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
         let calls: std::sync::Arc<std::sync::Mutex<Vec<String>>> = std::sync::Arc::default();
-        let page = a_faulted_page(std::sync::Arc::clone(&calls), std::sync::Arc::default())();
+        let page = a_faulted_page(std::sync::Arc::clone(&calls), std::sync::Arc::default());
         let mut s = Scenario::measuring(page, 300, 300, 1.0).expect("a scenario");
         s.settle().expect("a frame");
         replay_observed(&mut s, &log);

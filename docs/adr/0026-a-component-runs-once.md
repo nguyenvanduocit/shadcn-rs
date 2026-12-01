@@ -162,9 +162,7 @@ are kept in signals.
   Content of a `Deferred` layer is mounted by its opener, so its owner chain is the logical parent; `child_step`'s
   special case for layers goes.
 - **A parent styles a child's root.** `restyle` on a `component` applies to the root its body returns, at mount; the
-  cached `Fallthrough` per output is deleted. **A component's root is always a box** (amended by ADR-0027,
-  2026-11-24): a boxless range (`show`, `each`, `dynamic_view`) appears only inline in the body that builds its
-  parent, so `restyle` never meets a boxless root. A parent that styles by place passes the place: a constant for a
+  cached `Fallthrough` per output is deleted. Under D153, a range root splices into the parent. Applying `restyle` to one reports a fault naming its component. A parent that styles by place passes the place: a constant for a
   fixed child, `row.index()` under `each`.
 - **A typed part's behaviour is registered by its mount** (tabs' `Item::active`, handlers, roving membership). A part
   that moves or changes key takes its registrations with it; one that unmounts takes them back.
@@ -220,12 +218,10 @@ are kept in signals.
   item count of the parent.
   - *Nested ranges* (K4a, review r1): a range splices through any number of control nodes, so `show { each }` or a
     row whose view is an `each` gives the inner rows to the nearest box, as its direct children.
-  - *Where no box takes a range* (a component's root, a layer's content, a paragraph's inline), the range is placed
-    whole in one implicit, unstyled box, live and cold alike; nothing is dropped. The same box is kept while the
-    range is the same. The box takes the place of what it stands in for (K4a round 3): a component's root box is
-    placed by the component's key (its own, its static slot beside a range, or the row it is the root of), a
-    layer's by the layer's place, so a reorder or an opening branch leaves its path as a box root's would be. A component's root should still be a box (ADR-0027); the implicit box only keeps a
-    misplaced range whole and refereed.
+  - *Where no box takes a range* (the window's root slot, a layer's content, a paragraph's inline), the range is
+    placed whole in one implicit, unstyled box, live and cold alike. A component has no box of its own: its output
+    splices into the nearest box as a control's range does, and its nodes take ids under the component's key or
+    static slot. `restyle` reaches a box root only; on a range root it is a fault naming the component (D153).
   - *A node beside a range keeps its static place.* An unkeyed sibling of a control node is placed by its position
     in its parent's element list, not by its index after splicing, so opening a branch or inserting rows before it
     leaves its path, scroll, motion and accessibility id as they were. (K4a marks it when its parent's body is

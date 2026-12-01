@@ -38,7 +38,7 @@ use primitives::stepper::Stepper;
 use primitives::toggle_group::ToggleGroup;
 use primitives::{switch, toggle};
 
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 800, 600, 1.0).expect("a scenario");
     s.settle().expect("settled");
     s
@@ -914,23 +914,21 @@ fn a_field_unmounted_while_a_finger_holds_its_button_repeats_no_more() {
     let value = Signal::new(0.0);
     let mounted = Signal::new(true);
     let mut s = scenario(move || {
-        let field = gui::component::once::component(move || {
-            let n = NumberField::new(
-                gui::component::once::use_model(Bind::model(value)),
-                NumberConfig::default(),
-            );
-            {
-                n.root(div().display(Display::Flex))
-                    .child(n.button(div().width(24.0).height(24.0).child(text("+")), StepDirection::Up))
-                    .into_element()
-            }
-        });
-        div()
-            .child(if mounted.get() {
-                field.into_element()
-            } else {
-                div().into_element()
+        let field = move || {
+            gui::component::once::component(move || {
+                let n = NumberField::new(
+                    gui::component::once::use_model(Bind::model(value)),
+                    NumberConfig::default(),
+                );
+                {
+                    n.root(div().display(Display::Flex))
+                        .child(n.button(div().width(24.0).height(24.0).child(text("+")), StepDirection::Up))
+                        .into_element()
+                }
             })
+        };
+        div()
+            .child(gui::component::show(move || mounted.get(), field))
             .into_element()
     });
     let up = s.locate("+").expect("the + button");

@@ -66,15 +66,15 @@ pub use access::NodeRef;
 pub use app::{DebugTools, RunOptions, Scenario, ScenarioError, offscreen, run, snapshot};
 pub use color::Color;
 pub use component::{
-    Bind, Callback, ComponentElement, Ctx, Derive, Model, Owner, Priority, Root, Shared, Slot, UseModel, after_layout,
-    component, idle, on_mounted, on_unmounted, on_updated, provide, use_context, use_model, with_priority,
+    Bind, Callback, ComponentElement, Derive, Model, Owner, Root, Shared, UseModel, after_layout, component,
+    on_mounted, on_unmounted, once, provide, use_context, use_model,
 };
 pub use edit::{Preedit, TextEdit, TextField};
 pub use element::{
     Announce, AriaCurrent, AutoComplete, Deferred, Div, Drawn, Element, ElementKey, Figures, HasPopup, IconElement,
     Image, InputMode, InputType, IntoElement, Live, Positioning, Relations, Role, Semantics, Side, SideAlign, Span,
     Text, TextInput, Toggled, ValueRange, View, deferred, deferred_at, div, drawing, figures, icon, image, key_of,
-    span, text, text_bound, text_input,
+    span, text, text_bound, text_input, text_spans,
 };
 pub use events::{
     CaptureGroup, ClickEvent, DragEvent, DragPhase, ImeEvent, Key, KeyEvent, Modifiers, NamedKey, PointerEvent,
@@ -91,7 +91,7 @@ pub use layer::{
     Dismiss, DismissPolicy, DismissReason, Layer, LayerHandle, PointerButton, PointerKind, PointerOutside,
 };
 pub use layout::{Lay, Reverse, column, row, stack};
-pub use list::{ListState, virtual_list};
+pub use list::{ListState, virtual_each};
 pub use mailbox::{Closed, Sender, mailbox};
 pub use members::Members;
 pub use motion::{Animation, Easing, Motion, Properties, Slide, Stage};

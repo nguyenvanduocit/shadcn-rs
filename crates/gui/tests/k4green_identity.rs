@@ -250,7 +250,12 @@ fn reattaching_layer_part_with_identical_geometry_replaces_memoized_origin() {
     let other = NodeRef::new();
     let mut s = Scenario::measuring(
         move || {
-            let swap = second.get();
+            let carrier = move |first| {
+                gui::component::dynamic_view(
+                    move || second.get(),
+                    move |&swapped| div().size(5.0).node_ref(if swapped == first { other } else { part }),
+                )
+            };
             div()
                 .padding_left(60.0)
                 .child(
@@ -259,12 +264,8 @@ fn reattaching_layer_part_with_identical_geometry_replaces_memoized_origin() {
                         div()
                             .named("popup")
                             .width(90.0)
-                            .child(div().size(5.0).node_ref(if swap { other } else { part }))
-                            .child(div().padding_left(20.0).child(div().size(5.0).node_ref(if swap {
-                                part
-                            } else {
-                                other
-                            }))),
+                            .child(carrier(true))
+                            .child(div().padding_left(20.0).child(carrier(false))),
                     )),
                 )
                 .into_element()
@@ -387,11 +388,14 @@ fn a_control_node_added_beside_unkeyed_siblings_leaves_the_one_before_it_alone()
     let on = Signal::new(true);
     let mut s = Scenario::measuring(
         move || {
-            let mut d = div().child(div().named("a").size(4.0));
-            if more.get() {
-                d = d.child(show(move || on.get(), || div().named("shown").size(4.0)));
-            }
-            d.child(div().named("b").size(4.0)).into_element()
+            div()
+                .child(div().named("a").size(4.0))
+                .child(show(
+                    move || more.get(),
+                    move || show(move || on.get(), || div().named("shown").size(4.0)),
+                ))
+                .child(div().named("b").size(4.0))
+                .into_element()
         },
         200,
         200,

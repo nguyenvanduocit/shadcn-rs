@@ -268,7 +268,7 @@ fn repeated_layout_script_has_the_same_digest() {
     let digest = format!("{:016x}", changed.1);
     println!("second digest {digest}");
     assert_eq!(
-        digest, "b399a6f76351ca44",
+        digest, "d51c70d14cec1046",
         "the engine changed the recorded layout digest"
     );
     std::fs::remove_dir_all(base).expect("remove test directory");

@@ -44,6 +44,11 @@ pub(crate) fn may_exit(out: &[Element]) -> bool {
             todo.push(&d.child);
             continue;
         }
+        // A descendant already leaving belongs to its own ledger. Its exit
+        // cannot start a second lifetime for the parent being removed.
+        if el.common().is_some_and(|c| c.exit_root.is_some()) {
+            continue;
+        }
         if el.common().is_some_and(|c| {
             !c.bindings.is_empty()
                 || c.style

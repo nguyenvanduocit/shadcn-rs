@@ -128,7 +128,7 @@ fn fruit_select(value: Bind<Option<String>>, open: Bind<bool>, banana: Signal<St
     .into_element()
 }
 
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 800, 600, 1.0).expect("a scenario");
     s.check_cold(true);
     s.settle().expect("settled");

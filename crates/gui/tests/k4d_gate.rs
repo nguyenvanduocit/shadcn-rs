@@ -44,7 +44,7 @@ use gui::prelude::*;
 use gui::window::Input;
 use gui::{
     Animation, Callback, Dismiss, DismissPolicy, Div, Effect, Element, FocusHandle, Layer, ListState, Members,
-    PointerKind, Positioning, Preedit, Scope, ScrollHandle, Signal, deferred, div, key_of, virtual_list,
+    PointerKind, Positioning, Preedit, Scope, ScrollHandle, Signal, deferred, div, key_of, virtual_each,
 };
 
 #[global_allocator]
@@ -257,11 +257,14 @@ fn portal(cx: &Cx, members: &Members<u32>, scroll: &ScrollHandle, list: &ListSta
         )))
         .child(div().height(300.0))
         .child(div().key(key_of("far")).aria_label("far").focusable().height(40.0));
-    let v = virtual_list(
+    let v = virtual_each(
         list,
-        100,
+        || 100,
         |i| key_of(&format!("r{i}")),
-        |i| div().height(20.0).child(gui::text(format!("row {i}"))).into_element(),
+        |row| {
+            let i = row.index_untracked();
+            div().height(20.0).child(gui::text(format!("row {i}"))).into_element()
+        },
     )
     .position(Position::Absolute)
     .left(0.0)
@@ -313,7 +316,6 @@ fn fixture() -> (Scenario, Cx) {
             div()
                 .child(each(move || rows.get(), |r| *r, move |r| row(r.key(), &c1)))
                 .child(show(move || c2.shown.get(), {
-                    let c = c.clone();
                     move || c.portal.borrow().clone().expect("built")
                 }))
                 .into_element()

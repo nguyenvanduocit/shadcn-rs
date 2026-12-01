@@ -50,7 +50,7 @@ fn from_record(r: &gui::inspect::FrameReport) -> (u64, u64) {
 /// first, its frames checked against a cold build and its allocations not
 /// judged, then the measured one, whose scenario it returns.
 fn hover(
-    build: impl Fn() -> gui::Element + 'static,
+    build: impl Fn() -> gui::Element + Clone + 'static,
     at: [(f32, f32); 2],
     size: (u32, u32),
     records: usize,
@@ -66,7 +66,7 @@ fn hover(
 #[expect(clippy::unwrap_used, reason = "a scenario that cannot run is a failed test")]
 fn hover_pass(
     pass: Pass,
-    build: impl Fn() -> gui::Element + 'static,
+    build: impl Fn() -> gui::Element + Clone + 'static,
     at: [(f32, f32); 2],
     size: (u32, u32),
     records: usize,

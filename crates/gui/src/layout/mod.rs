@@ -673,6 +673,8 @@ pub struct Visits {
     /// Passes that rebuilt the whole frame (nodes came, went or moved
     /// among their siblings).
     pub rebuilt: u64,
+    /// Virtual rows whose resolved semantic item roles were checked.
+    pub row_role_checks: u64,
 }
 
 impl std::fmt::Display for Visits {
@@ -692,6 +694,7 @@ impl Visits {
         self.repainted = self.repainted.saturating_add(o.repainted);
         self.placed = self.placed.saturating_add(o.placed);
         self.rebuilt = self.rebuilt.saturating_add(o.rebuilt);
+        self.row_role_checks = self.row_role_checks.saturating_add(o.row_role_checks);
     }
 }
 
@@ -761,6 +764,9 @@ pub struct LayoutTree {
     exit_roots: foldhash::HashMap<crate::reactive::OwnerId, foldhash::HashSet<u32>>,
     /// Rows whose visibility this pass could have changed.
     exit_nominees: foldhash::HashSet<crate::reactive::OwnerId>,
+    row_nominees: foldhash::HashSet<u32>,
+    row_targets: foldhash::HashMap<NodeId, Vec<NodeId>>,
+    retired_rows: Vec<NodeId>,
     #[cfg(test)]
     exit_checks: usize,
     by_focus: foldhash::HashMap<FocusId, u32>,
@@ -1004,6 +1010,9 @@ impl LayoutTree {
             by_id: foldhash::HashMap::default(),
             exit_roots: foldhash::HashMap::default(),
             exit_nominees: foldhash::HashSet::default(),
+            row_nominees: Default::default(),
+            row_targets: Default::default(),
+            retired_rows: Vec::new(),
             #[cfg(test)]
             exit_checks: 0,
             by_focus: foldhash::HashMap::default(),
@@ -1372,6 +1381,13 @@ impl LayoutTree {
         if let Some(slot) = usize::try_from(node.user).ok().and_then(|i| self.extras.get_mut(i))
             && let Some(mut ex) = slot.take()
         {
+            if ex.element.common().is_some_and(|c| c.virtual_row.is_some()) {
+                self.row_nominees.remove(&node.user);
+                self.retired_rows.push(ex.id);
+                if let Some(mut targets) = self.row_targets.remove(&ex.id) {
+                    self.retired_rows.append(&mut targets);
+                }
+            }
             self.set_exit_root(node.user, ex.element.common().and_then(|c| c.exit_root), None);
             #[cfg(test)]
             {

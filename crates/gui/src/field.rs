@@ -864,7 +864,7 @@ impl Incident {
 #[derive(Clone, Default)]
 pub(crate) struct Summary {
     number: u64,
-    counts: [u64; 13],
+    counts: [u64; 14],
     timings: Timings,
     visits: crate::layout::Visits,
     paint: crate::inspect::PaintStats,
@@ -900,7 +900,7 @@ impl Summary {
         }
         self.number = report.number;
         self.counts = [
-            count(report.rendered.len()),
+            count(report.setups.len()),
             report.layout.placements,
             report.layout.misses,
             report.layout.measures,
@@ -913,6 +913,7 @@ impl Summary {
             resized,
             repainted,
             count(report.paint.recorded),
+            report.bindings,
         ];
         self.timings = report.timings;
         self.visits = report.visits;
@@ -920,7 +921,7 @@ impl Summary {
         self.footprint = report.footprint;
         self.drawn = report.drawn;
         self.types.clear();
-        self.types.extend(report.rendered.iter().map(|r| r.name));
+        self.types.extend(report.setups.iter().copied());
     }
 
     fn digest(&self, access_nodes: usize) -> u64 {
@@ -1147,6 +1148,19 @@ pub(crate) fn finish_frame(access_nodes: usize, report: Option<&FrameReport>) {
 
 pub(crate) fn fault(kind: &'static str, site: &'static str, phase: &'static str) {
     with_live(|live| live.incident(Incident::new(kind, site, phase, None, [None; 3], live.frame)));
+}
+
+pub(crate) fn row_role_fault(source: crate::access::RowFault) {
+    with_live(|live| {
+        live.incident(Incident::new(
+            source.reason,
+            source.list,
+            "layout",
+            Some((source.site.file().to_owned(), source.site.line())),
+            [None; 3],
+            live.frame,
+        ))
+    });
 }
 
 pub(crate) fn slow_input(took: Duration) {
@@ -1459,6 +1473,37 @@ mod tests {
         let same = make("/home/b/.cargo/registry/src/index-b/alpha-1.2.0/src/lib.rs");
         assert_ne!(a.signature(), b.signature());
         assert_eq!(a.signature(), same.signature());
+    }
+
+    #[test]
+    fn frame_history_records_named_mounts_and_subsequent_binding_work() {
+        use crate::IntoElement;
+        let label = crate::Signal::new(String::from("first"));
+        let mut scenario = crate::Scenario::measuring(
+            move || {
+                crate::once::component(move || crate::text_bound(move || label.get()))
+                    .named("history-label")
+                    .into_element()
+            },
+            128,
+            64,
+            1.0,
+        )
+        .expect("scenario");
+        let mut history = Summary::default();
+        history.read(&scenario.frame("mount").expect("frame"));
+        assert!(history.types.contains(&"history-label"));
+        assert_eq!(history.counts[0], count(history.types.len()));
+        assert!(history.text(0.0).contains("history-label"));
+
+        label.set(String::from("changed"));
+        history.read(&scenario.frame("changed label").expect("frame"));
+        assert!(history.types.is_empty());
+        assert_eq!(history.counts[0], 0);
+        assert!(history.counts[13] > 0);
+        let digest = history.digest(0);
+        history.counts[13] = 0;
+        assert_ne!(history.digest(0), digest);
     }
 
     #[test]

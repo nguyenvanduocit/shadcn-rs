@@ -18,7 +18,7 @@ use shadcn::dropdown_menu::{
 };
 use shadcn::menubar::{menubar, menubar_content, menubar_item, menubar_menu, menubar_trigger};
 
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 800, 600, 1.0).expect("a scenario");
     s.settle().expect("settled");
     s

@@ -12,7 +12,7 @@ use crate::form::Prop;
 use gui::component::once;
 use gui::prelude::*;
 use gui::value::IntoValue;
-use gui::{Bind, Div, Element, Icon, Model, Slot, icon};
+use gui::{Bind, Div, Element, Icon, Model, icon};
 pub use primitives::checkbox::CheckedState;
 use primitives::{Availability, checkbox};
 
@@ -21,7 +21,7 @@ use crate::theme::{ColorRole, use_theme};
 
 /// Classes a caller adds after a control's own (Vue's `class` prop), run in
 /// the control's render: what it reads there renders the control again.
-pub type Class = Slot<Rc<dyn Fn(Div) -> Div>>;
+pub type Class = Rc<dyn Fn(Div) -> Div>;
 
 /// A checkbox (`<Checkbox>`): unchecked and kept by itself until given a
 /// value. A click, or Space while focused, checks it unless it is checked
@@ -107,8 +107,8 @@ impl Checkbox {
     #[must_use]
     pub fn class(mut self, f: impl Fn(Div) -> Div + 'static) -> Self {
         self.class = Some(match self.class {
-            Some(previous) => Slot(Rc::new(move |node| f(previous(node)))),
-            None => Slot(Rc::new(f)),
+            Some(previous) => Rc::new(move |node| f(previous(node))),
+            None => Rc::new(f),
         });
         self
     }

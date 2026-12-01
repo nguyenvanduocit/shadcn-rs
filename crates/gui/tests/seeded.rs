@@ -61,7 +61,7 @@ fn callback_bind_edits_match_a_cold_counter() {
             let expected = rng.next_u64();
             s.act("caller changes value", || value.set(expected));
             let frame = s.frame("caller change").expect("matches cold rebuild");
-            assert!(frame.rendered.is_empty());
+            assert!(frame.setups.is_empty());
             let wanted = format!("n Some({expected})");
             assert!(
                 s.last().nodes.iter().any(|node| matches!(&node.content,
@@ -162,7 +162,7 @@ fn sibling_proposals_follow_the_live_value(model_first: bool, rng: &mut Rng) {
 fn edit_random_trees() {
     run_seeded(SEEDS, &[], |seed| {
         let tree = Signal::new(RandomTree::new(seed, 160, Topology::of_seed(seed)));
-        let mut s = Scenario::measuring(move || tree.with(RandomTree::element), 800, 600, 1.0).expect("a scenario");
+        let mut s = Scenario::measuring(move || RandomTree::mounted(tree), 800, 600, 1.0).expect("a scenario");
         s.check_cold(true);
         s.settle().expect("the first frame");
         s.act("toggle only the parent style", || {
@@ -170,10 +170,11 @@ fn edit_random_trees() {
         });
         let frame = s.frame("style resolve").expect("matches the cold build");
         assert!(
-            frame.rendered.is_empty(),
+            frame.setups.is_empty(),
             "seed {seed}: a parent restyle rendered a component"
         );
         let rng = Rc::new(RefCell::new(Rng::new(seed)));
+        let mut fonts = gui::text::TextSystem::new();
         for step in 0..12 {
             let r = Rc::clone(&rng);
             let mut what = String::new();
@@ -182,10 +183,58 @@ fn edit_random_trees() {
             });
             s.settle()
                 .unwrap_or_else(|e| panic!("seed {seed} step {step} ({what}): {e}"));
+            assert!(
+                matches_random_model(&s, tree, &mut fonts),
+                "seed {seed} step {step} ({what})"
+            );
         }
         let built = s.last().nodes.len();
         assert!(built > 1, "seed {seed}: the tree was laid out");
     });
+}
+
+fn matches_random_model(scenario: &Scenario, tree: Signal<RandomTree>, fonts: &mut gui::text::TextSystem) -> bool {
+    let fresh = gui::layout::layout(
+        &tree.with_untracked(RandomTree::element),
+        800.0,
+        600.0,
+        &gui::layout::UiState::default(),
+        &mut gui::motion::Motion::default(),
+        fonts,
+    );
+    let live = &scenario.last().nodes;
+    live.len() == fresh.nodes.len()
+        && live.iter().zip(&fresh.nodes).all(|(a, b)| {
+            a.parent == b.parent
+                && a.bounds(gui::inspect::OUTSIDE) == b.bounds(gui::inspect::OUTSIDE)
+                && a.content == b.content
+        })
+}
+
+#[test]
+fn random_tree_referee_rejects_a_model_snapshotted_at_mount() {
+    let tree = Signal::new(RandomTree::new(3, 16, Topology::Wide));
+    let mut scenario = Scenario::measuring(
+        move || RandomTree::mounted(Signal::new(tree.get_untracked())),
+        800,
+        600,
+        1.0,
+    )
+    .expect("a scenario");
+    scenario.settle().expect("mounted");
+    let mut fonts = gui::text::TextSystem::new();
+    assert!(matches_random_model(&scenario, tree, &mut fonts));
+    let mut rng = Rng::new(3);
+    for _ in 0..12 {
+        tree.update(|model| {
+            model.mutate(&mut rng);
+        });
+        scenario.settle().expect("settled");
+        if !matches_random_model(&scenario, tree, &mut fonts) {
+            return;
+        }
+    }
+    panic!("seed 3: the independent model accepted every edit to a frozen live tree");
 }
 
 #[derive(Clone, Copy, Debug)]

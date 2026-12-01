@@ -15,9 +15,8 @@
 //!   lands exactly where asked: the anchor asked for is held until the rows
 //!   around it are measured and the viewport shows it, estimates or not.
 //! - **The window** (the rows built) is the viewport plus the prefetch
-//!   margin above and below, decided at render from the anchor and the
-//!   viewport last laid out ([`virtual_list`]), or by the source of a keyed
-//!   `each` that is the window, in a list built once ([`virtual_each`],
+//!   margin above and below. The source of the keyed window reads the anchor
+//!   and the viewport last laid out ([`virtual_each`],
 //!   ADR-0026: a moved window mounts and disposes rows and runs nothing
 //!   else). The rows are the children of a scroll
 //!   container whose offset is local to the window; after each layout the
@@ -51,10 +50,10 @@
 //!   on a row brings it into view by its index.
 
 use std::fmt;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 
 use super::extent_tree::{ExtentTree, UNITS, pixels, units};
-use crate::element::{Div, Element, ElementKey, IntoElement, Role, div};
+use crate::element::{Div, Element, ElementKey, div};
 use crate::engine::{ForkSlab, SlabId};
 use crate::events::{DragEvent, DragPhase};
 use crate::prelude::*;
@@ -65,7 +64,7 @@ use crate::style::{BackgroundImage, Calc, LinearGradient, Stop, StopColor};
 mod pins;
 mod windowed;
 
-pub use windowed::{ListRow, virtual_each, virtual_each_in};
+pub use windowed::{ListRow, ListRows, virtual_each, virtual_each_in};
 
 /// The viewport height a list assumes before its first layout.
 const FIRST_VIEWPORT: f32 = 600.0;
@@ -380,7 +379,7 @@ struct State {
     active_from: crate::Holder<ActiveFrom>,
     /// The plan last taken in: taken once, and again after the rows built
     /// were let go ([`forget_built`]).
-    taken: Taken,
+    taken: Option<u64>,
     /// The plan a windowed list's last commit built its rows from
     /// ([`virtual_each`]) and its number: its source's result, kept while
     /// an equal one comes again, never written in part.
@@ -391,17 +390,6 @@ struct State {
     /// at: the pins check compares only a plan as new as the inputs
     /// ([`ListState::check_pins`]).
     planned_at: u64,
-}
-
-/// Which plan was taken in last ([`ListState::take`]): a render's, known by
-/// its allocation, or a windowed list's, by its number. `None` after the
-/// rows built were let go, so the plan standing is taken in again whole.
-#[derive(Clone, Default)]
-enum Taken {
-    #[default]
-    None,
-    Render(Weak<dyn std::any::Any>),
-    Kept(u64),
 }
 
 /// The row holding focus now, found among the rows built while they are
@@ -439,7 +427,7 @@ fn forget_built(s: &mut State, focus: FocusNow) {
     s.pins.set_focus_row(focus.0);
     s.window = Window::default();
     Built::set(&mut s.built, &[], &[], 0, Signalled::default());
-    s.taken = Taken::None;
+    s.taken = None;
 }
 
 /// The rows the last render built ([`State::built`]): replaced whole when
@@ -539,9 +527,6 @@ impl crate::engine::Parts for State {
         hook.parts(out);
         waiting.parts(out);
         built.parts(out);
-        if let Taken::Render(taken) = taken {
-            taken.parts(out);
-        }
         planned.map(|(_, plan)| plan).parts(out);
         // The engine's own: memory, a box each where it has drop glue.
         whole(extents, out);
@@ -576,6 +561,7 @@ impl crate::engine::Parts for State {
             dragging,
             pins,
             active_from,
+            taken,
             plans,
             planned_at,
         );
@@ -666,7 +652,7 @@ impl crate::engine::ForkClone for State {
             viewport_path: viewport_path.clone(),
             pins: *pins,
             active_from: *active_from,
-            taken: taken.clone(),
+            taken: *taken,
             planned: planned.as_ref().map(|(n, plan)| (*n, Rc::clone(plan))),
             plans: *plans,
             planned_at: *planned_at,
@@ -1228,7 +1214,7 @@ impl ListState {
             pins: pins::Pins::default(),
             active_from: detached(crate::Holder::new),
             viewport_path: None,
-            taken: Taken::None,
+            taken: None,
             planned: None,
             plans: 0,
             planned_at: 0,
@@ -2486,42 +2472,18 @@ impl ListState {
         }
     }
 
-    /// Take in what the render built from, once until the rows built are
-    /// let go ([`forget_built`]): the heights matched to its data, the
-    /// anchor kept on its key, the rows it built. A render's plan is known
-    /// by its own allocation (the `Weak` held keeps it from being reused), a
-    /// windowed list's by the number it was kept under; a plan taken again
-    /// changes nothing. Taken after every layout pass that laid them out,
-    /// the frame's last too. Whether it put the container elsewhere.
+    /// Apply the windowed control's current plan once, or again after its
+    /// built rows were released. Returns whether the scroll offset moved.
     fn take(&self, built: &crate::scroll::Built) -> bool {
-        // A windowed list's container says so: the plan is the one its
-        // last commit kept ([`State::planned`]).
-        let (plan, this): (crate::scroll::Built, Taken) = if built.is::<windowed::Windowed>() {
-            match self.peek(|s| s.planned.clone()).flatten() {
-                Some((n, p)) => (p, Taken::Kept(n)),
-                None => return false,
-            }
-        } else {
-            (Rc::clone(built), Taken::Render(Rc::downgrade(built)))
-        };
-        let fresh = self.write(|s| {
-            let same = match (&s.taken, &this) {
-                (Taken::Kept(a), Taken::Kept(b)) => a == b,
-                (Taken::Render(a), Taken::Render(b)) => Weak::ptr_eq(a, b),
-                _ => false,
-            };
-            if same {
-                return false;
-            }
-            s.taken = this;
-            true
-        });
-        if fresh != Some(true) {
+        if !built.is::<windowed::Windowed>() {
             return false;
         }
-        let Some(p) = plan.downcast_ref::<Plan>() else {
+        let Some((number, p)) = self.peek(|s| s.planned.clone()).flatten() else {
             return false;
         };
+        if self.write(|s| s.taken.replace(number)) == Some(Some(number)) {
+            return false;
+        }
         let Some(scroll) = self.scroll() else {
             return false;
         };
@@ -2650,47 +2612,13 @@ fn thumb_ink() -> BackgroundImage {
     .into()
 }
 
-/// A row's index in its data: fixed for a render that builds the rows
-/// again (`virtual_list`), or the row's own, which a windowed list's
-/// commit writes when data moved its key ([`virtual_each`]).
-#[derive(Clone, Copy)]
-enum Index {
-    Fixed(u64),
-    Bound(windowed::RowOf),
-}
-
-impl Index {
-    /// Read where it is bound (tracked there).
-    fn get(self) -> usize {
-        let row = match self {
-            Self::Fixed(row) => row,
-            Self::Bound(r) => windowed::row_of(r),
-        };
-        usize::try_from(row).unwrap_or(usize::MAX)
+/// The physical row owns the slot. Layout assigns it to the outermost
+/// semantic item after component and control ranges have been placed.
+fn row_wrapper(mut d: Div, el: Element, mut source: crate::access::RowSource) -> Div {
+    if let Element::Instance(component) = &el {
+        source.component = component.name;
     }
-}
-
-/// Row `index` (keyed `k`) of a list, built as `el`: when it names a row's
-/// role (a table's row, an option) it is the row and carries the index;
-/// when it names another (a heading among options) it is left as it is;
-/// else it is wrapped in a row whose role its list's implies. Which it is
-/// is decided as its role resolves (a bound one, held over a panic,
-/// included): a node given a role is marked as the row at its index, told
-/// while that role is a row's and it sets no index of its own. A bound
-/// index is bound wherever it is carried.
-fn row_wrapper(index: Index, k: ElementKey, mut el: Element) -> Div {
-    let named = el.common_mut().filter(|c| c.gives_role()).map(|c| {
-        c.row_slot(match index {
-            Index::Fixed(_) => crate::value::Value::Fixed(index.get()),
-            Index::Bound(_) => crate::value::Value::Bound(Rc::new(move || index.get())),
-        });
-    });
-    let d = div().key(k);
-    let d = match (named, index) {
-        (Some(()), _) => d,
-        (None, Index::Fixed(_)) => d.aria_row_index(index.get()),
-        (None, Index::Bound(_)) => d.aria_row_index(move || index.get()),
-    };
+    d.common.virtual_row = Some(source);
     d.child(el)
 }
 
@@ -2725,109 +2653,11 @@ fn thumb(s: ListState, hidden: impl Fn() -> bool + 'static) -> Div {
         .on_drag(move |e| s.drag_thumb(e))
 }
 
-/// A list of `rows` rows, `row(i)` built for those in view and prefetched,
-/// each keyed `key(i)`. Size it as any box (it fills what it is given: give
-/// it a height, or [`ListState::fit_rows`]); it scrolls by itself.
-pub fn virtual_list(
-    state: &ListState,
-    rows: u64,
-    key: impl Fn(u64) -> ElementKey,
-    row: impl Fn(u64) -> Element,
-) -> Div {
-    virtual_list_in(state, rows, key, row, |viewport| viewport)
-}
-
-/// [`virtual_list`] with its scroll container (`virtual-list-viewport`)
-/// styled by `viewport`: a fade over its edge, a gap's worth of padding.
-pub fn virtual_list_in(
-    state: &ListState,
-    rows: u64,
-    key: impl Fn(u64) -> ElementKey,
-    row: impl Fn(u64) -> Element,
-    viewport: impl FnOnce(Div) -> Div,
-) -> Div {
-    let Some((version, end_space, scroll, no_scrollbar, fit)) =
-        state.read(|s| (s.version, s.end_space, s.scroll, s.no_scrollbar, s.fit))
-    else {
-        // Its owner ended: it holds no rows.
-        return div().named("virtual-list");
-    };
-    // Read so a moved window renders again.
-    let at = version.with(|v| *v);
-    let plan = state.plan(rows, &key);
-    // The plan this render builds is the one for version `at` (a cache
-    // of what it read: no reader's scroll moves, nothing is told).
-    LISTS.with_borrow(|l| l.write(state.0, |s| s.planned_at = at));
-    let w = plan.window;
-    let total = plan.total;
-    let row_at = |i: u64, k: ElementKey| {
-        row_wrapper(Index::Fixed(i), k, row(i))
-            .flex(Flex::NONE)
-            .width(pct(100.0))
-            .into_element()
-    };
-    let before = plan.pins_before;
-    // Kept built where nothing shows them: their bottom on the viewport's
-    // top, out of the scroll range.
-    let pinned = |&(i, k): &(u64, ElementKey)| {
-        row_wrapper(Index::Fixed(i), k, row(i))
-            .position(Position::Absolute)
-            .left(0.0)
-            .width(pct(100.0))
-            .bottom(Length::Fraction(1.0))
-            .into_element()
-    };
-    let pins_before: Vec<Element> = plan.pins.iter().take(before).map(pinned).collect();
-    let pins_after: Vec<Element> = plan.pins.iter().skip(before).map(pinned).collect();
-    let built = pins_before
-        .into_iter()
-        .chain((w.first..w.last).zip(&plan.keys).map(|(i, &k)| row_at(i, k)))
-        .chain(pins_after);
-    let room =
-        (w.last >= rows && end_space > 0.0).then(|| div().named("virtual-list-end").flex(Flex::NONE).height(end_space));
-    let scroller = viewport(
-        div()
-            .named("virtual-list-viewport")
-            .position(Position::Absolute)
-            .inset(0.0)
-            .display(Display::Flex)
-            .flex_direction(FlexDirection::Column)
-            .overflow_y(Overflow::Scroll)
-            .overflow_x(Overflow::Hidden)
-            .scrollbar_hidden(true),
-    )
-    .children(built.collect::<Vec<_>>())
-    .child(room);
-    let scroller = scroller.track_scroll_built(&scroll, Rc::new(plan));
-    // The thumb's place and size are bound to the layout (ADR-0013): set
-    // after each layout from the anchor over the whole extent, they move the
-    // thumb without building the list again.
-    let s = *state;
-    let thumb = (!no_scrollbar.get()).then(|| thumb(s, || false));
-    let list = div()
-        .named("virtual-list")
-        .position(Position::Relative)
-        .overflow(Overflow::Hidden)
-        .role(Role::List)
-        .aria_row_count(usize::try_from(rows).unwrap_or(usize::MAX))
-        .child(scroller)
-        .child(thumb);
-    match fit {
-        Some(max) => {
-            // Its rows' height so far; measured after layout, bound there.
-            // Before its first layout, from the heights it starts with.
-            let rows_h = crate::convert::f64_to_f32(pixels(total)).min(max);
-            list.flex(Flex::NONE)
-                .height(move || s.peek(|st| st.height).and_then(|h| h.get()).unwrap_or(rows_h))
-        }
-        None => list,
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::Scenario;
-    use crate::element::text;
+    use crate::element::{IntoElement, text};
     use crate::inspect::OUTSIDE;
     use crate::layout::Content;
     use std::cell::Cell;
@@ -2838,11 +2668,12 @@ mod tests {
         div()
             .width(300.0)
             .child(
-                virtual_list(
+                virtual_each(
                     state,
-                    ROWS,
+                    move || ROWS,
                     |i| i,
-                    |i| {
+                    move |row| {
+                        let i = row.key();
                         div()
                             .height(if i % 3 == 0 { 40.0 } else { 24.0 })
                             .child(text(format!("row {i}")))
@@ -2895,11 +2726,12 @@ mod tests {
             div()
                 .width(300.0)
                 .child(
-                    virtual_list(
+                    virtual_each(
                         &st,
-                        ROWS,
+                        move || ROWS,
                         |i| i,
-                        move |i| {
+                        move |row| {
+                            let i = row.key();
                             let d = div().height(24.0).child(text(format!("row {i}")));
                             let d = if i == 3 { d.track_focus(h) } else { d };
                             d.into_element()
@@ -2940,8 +2772,8 @@ mod tests {
             };
             div()
                 .width(300.0)
-                .child(virtual_list(&sa, ROWS, |i| i, rows(Some(h))).height(200.0))
-                .child(virtual_list(&sb, ROWS, |i| i, rows(None)).height(200.0))
+                .child(virtual_each(&sa, || ROWS, |i| i, move |r| rows(Some(h))(r.key())).height(200.0))
+                .child(virtual_each(&sb, || ROWS, |i| i, move |r| rows(None)(r.key())).height(200.0))
                 .into_element()
         };
         let mut s = Scenario::measuring(ui, 300, 400, 1.0).unwrap();
@@ -3086,7 +2918,18 @@ mod tests {
             move || {
                 div()
                     .width(300.0)
-                    .child(virtual_list(&st, n.get(), |i| i, |i| text(format!("row {i}")).into_element()).height(400.0))
+                    .child(
+                        virtual_each(
+                            &st,
+                            move || n.get(),
+                            |i| i,
+                            move |row| {
+                                let i = row.key();
+                                text(format!("row {i}")).into_element()
+                            },
+                        )
+                        .height(400.0),
+                    )
                     .into_element()
             },
             300,
@@ -3110,11 +2953,14 @@ mod tests {
                 div()
                     .width(300.0)
                     .child(
-                        virtual_list(
+                        virtual_each(
                             &st,
-                            1_000_000,
+                            move || 1_000_000,
                             |i| i,
-                            |i| div().height(24.0).child(text(format!("row {i}"))).into_element(),
+                            move |row| {
+                                let i = row.key();
+                                div().height(24.0).child(text(format!("row {i}"))).into_element()
+                            },
                         )
                         .height(300.0),
                     )
@@ -3191,11 +3037,14 @@ mod tests {
                     .width(300.0)
                     .child(div().height(40.0).on_click(move |_| edit(st)).child(text("Edit")))
                     .child(
-                        virtual_list(
+                        virtual_each(
                             &st,
-                            1_000_000,
+                            move || 1_000_000,
                             |i| i,
-                            |i| div().height(24.0).child(text(format!("row {i}"))).into_element(),
+                            move |row| {
+                                let i = row.key();
+                                div().height(24.0).child(text(format!("row {i}"))).into_element()
+                            },
                         )
                         .height(300.0),
                     )
@@ -3261,8 +3110,8 @@ mod tests {
             move || {
                 div()
                     .width(300.0)
-                    .child(virtual_list(&b, 10, |i| i, row).height(100.0))
-                    .child(virtual_list(&a, 1_000_000, |i| i, row).height(200.0))
+                    .child(virtual_each(&b, || 10, |i| i, move |r| row(r.key())).height(100.0))
+                    .child(virtual_each(&a, || 1_000_000, |i| i, move |r| row(r.key())).height(200.0))
                     .into_element()
             },
             300,
@@ -3301,8 +3150,8 @@ mod tests {
             move || {
                 div()
                     .width(300.0)
-                    .child(virtual_list(&b, 10, |i| i, row).height(100.0))
-                    .child(virtual_list(&a, 1_000_000, |i| i, row).height(200.0))
+                    .child(virtual_each(&b, || 10, |i| i, move |r| row(r.key())).height(100.0))
+                    .child(virtual_each(&a, || 1_000_000, |i| i, move |r| row(r.key())).height(200.0))
                     .into_element()
             },
             300,
@@ -3336,11 +3185,14 @@ mod tests {
                 div()
                     .width(300.0)
                     .child(
-                        virtual_list(
+                        virtual_each(
                             &st,
-                            n.get(),
+                            move || n.get(),
                             |i| i,
-                            |i| div().height(24.0).child(text(format!("row {i}"))).into_element(),
+                            move |row| {
+                                let i = row.key();
+                                div().height(24.0).child(text(format!("row {i}"))).into_element()
+                            },
                         )
                         .height(300.0),
                     )
@@ -3393,31 +3245,28 @@ mod tests {
 
     /// A list of 200 rows 24 px tall in a 300 px viewport, each showing
     /// the id `ids` holds at its index, keyed by it.
-    fn swappable(state: &ListState, ids: Signal<Vec<u64>>) -> Scenario {
-        let st = *state;
-        Scenario::measuring(
-            move || {
-                let v = Rc::new(ids.get());
-                let (k, r) = (Rc::clone(&v), Rc::clone(&v));
-                let at = move |v: &[u64], i: u64| usize::try_from(i).ok().and_then(|i| v.get(i)).copied().unwrap_or(0);
-                div()
-                    .width(300.0)
-                    .child(
-                        virtual_list(
-                            &st,
-                            u64::try_from(v.len()).unwrap_or(0),
-                            move |i| at(&k, i),
-                            move |i| {
-                                div()
-                                    .height(24.0)
-                                    .child(text(format!("row {}", at(&r, i))))
-                                    .into_element()
-                            },
-                        )
-                        .height(300.0),
-                    )
-                    .into_element()
+    fn swappable_list(state: ListState, ids: Signal<Vec<u64>>) -> Div {
+        virtual_each(
+            &state,
+            move || ids.with(|items| u64::try_from(items.len()).unwrap_or(0)),
+            move |i| {
+                ids.with(|items| {
+                    usize::try_from(i)
+                        .ok()
+                        .and_then(|index| items.get(index))
+                        .copied()
+                        .unwrap_or(0)
+                })
             },
+            |row| div().height(24.0).child(text(format!("row {}", row.key()))),
+        )
+        .height(300.0)
+    }
+
+    fn swappable(state: &ListState, ids: Signal<Vec<u64>>) -> Scenario {
+        let state = *state;
+        Scenario::measuring(
+            move || div().width(300.0).child(swappable_list(state, ids)),
             300,
             300,
             1.0,
@@ -3486,33 +3335,16 @@ mod tests {
         let st = state;
         let mut s = Scenario::measuring(
             move || {
-                let v = Rc::new(ids.get());
-                let (k, r) = (Rc::clone(&v), Rc::clone(&v));
-                let at = move |v: &[u64], i: u64| usize::try_from(i).ok().and_then(|i| v.get(i)).copied().unwrap_or(0);
-                let asker = go.get().then(|| {
-                    crate::component((), move |_| {
-                        let _ask = crate::Effect::new(move || st.scroll_to_row(100));
-                        || Element::Empty
-                    })
-                    .into_element()
-                });
                 div()
                     .width(300.0)
-                    .child(
-                        virtual_list(
-                            &st,
-                            u64::try_from(v.len()).unwrap_or(0),
-                            move |i| at(&k, i),
-                            move |i| {
-                                div()
-                                    .height(24.0)
-                                    .child(text(format!("row {}", at(&r, i))))
-                                    .into_element()
-                            },
-                        )
-                        .height(300.0),
-                    )
-                    .child(asker)
+                    .child(swappable_list(st, ids))
+                    .child(crate::component::show(
+                        move || go.get(),
+                        move || {
+                            let _ask = crate::Effect::new(move || st.scroll_to_row(100));
+                            Element::Empty
+                        },
+                    ))
                     .into_element()
             },
             300,
@@ -3648,20 +3480,18 @@ mod tests {
         let st = state;
         let mut s = Scenario::measuring(
             move || {
-                let v = Rc::new(ids.get());
-                let (k, r) = (Rc::clone(&v), Rc::clone(&v));
                 let at = move |v: &[u64], i: u64| usize::try_from(i).ok().and_then(|i| v.get(i)).copied().unwrap_or(0);
                 div()
                     .width(300.0)
                     .child(
-                        virtual_list(
+                        virtual_each(
                             &st,
-                            u64::try_from(v.len()).unwrap_or(0),
-                            move |i| at(&k, i),
-                            move |i| {
+                            move || ids.with(|v| u64::try_from(v.len()).unwrap_or(0)),
+                            move |i| ids.with(|v| at(v, i)),
+                            move |row| {
                                 div()
                                     .height(24.0)
-                                    .child(text(format!("row {}", at(&r, i))))
+                                    .child(text(format!("row {}", row.key())))
                                     .into_element()
                             },
                         )
@@ -3750,11 +3580,14 @@ mod tests {
                     .width(300.0)
                     .display(Display::Flex)
                     .flex_direction(FlexDirection::Column)
-                    .child(virtual_list(
+                    .child(virtual_each(
                         &state,
-                        n.get(),
+                        move || n.get(),
                         |i| i,
-                        |i| div().height(25.0).child(text(format!("row {i}"))).into_element(),
+                        move |row| {
+                            let i = row.key();
+                            div().height(25.0).child(text(format!("row {i}"))).into_element()
+                        },
                     ))
                     .child(text("below"))
                     .into_element()
@@ -3788,11 +3621,14 @@ mod tests {
                 div()
                     .width(300.0)
                     .child(
-                        virtual_list(
+                        virtual_each(
                             &st,
-                            30,
+                            move || 30,
                             |i| i,
-                            |i| div().height(25.0).child(text(format!("row {i}"))).into_element(),
+                            move |row| {
+                                let i = row.key();
+                                div().height(25.0).child(text(format!("row {i}"))).into_element()
+                            },
                         )
                         .height(400.0),
                     )
@@ -3842,15 +3678,18 @@ mod tests {
         let st = state;
         let mut s = Scenario::measuring(
             move || {
-                let h = height.get();
                 div()
                     .width(300.0)
                     .child(
-                        virtual_list(
+                        virtual_each(
                             &st,
-                            1_000,
+                            || 1_000,
                             |i| i,
-                            move |i| div().height(h).child(text(format!("row {i}"))).into_element(),
+                            move |row| {
+                                div()
+                                    .height(move || height.get())
+                                    .child(text(format!("row {}", row.key())))
+                            },
                         )
                         .height(300.0),
                     )
@@ -3880,18 +3719,16 @@ mod tests {
         let st = state;
         let mut s = Scenario::measuring(
             move || {
-                let v = Rc::new(ids.get());
-                let (k, r) = (Rc::clone(&v), Rc::clone(&v));
                 let at = move |v: &[u64], i: u64| usize::try_from(i).ok().and_then(|i| v.get(i)).copied().unwrap_or(0);
                 div()
                     .width(300.0)
                     .child(
-                        virtual_list(
+                        virtual_each(
                             &st,
-                            200,
-                            move |i| at(&k, i),
-                            move |i| {
-                                let id = at(&r, i);
+                            move || 200,
+                            move |i| ids.with(|v| at(v, i)),
+                            move |row| {
+                                let id = row.key();
                                 div().height(tall(id)).child(text(format!("row {id}"))).into_element()
                             },
                         )
@@ -4477,18 +4314,16 @@ mod tests {
         let st = *state;
         Scenario::measuring(
             move || {
-                let v = Rc::new(ids.get());
-                let (k, r) = (Rc::clone(&v), Rc::clone(&v));
                 let at = move |v: &[u64], i: u64| usize::try_from(i).ok().and_then(|i| v.get(i)).copied().unwrap_or(0);
                 div()
                     .width(300.0)
                     .child(
-                        virtual_list(
+                        virtual_each(
                             &st,
-                            u64::try_from(v.len()).unwrap_or(0),
-                            move |i| at(&k, i),
-                            move |i| {
-                                let id = at(&r, i);
+                            move || ids.with(|v| u64::try_from(v.len()).unwrap_or(0)),
+                            move |i| ids.with(|v| at(v, i)),
+                            move |row| {
+                                let id = row.key();
                                 let d = div().height(tall(id)).child(text(format!("row {id}")));
                                 match focus {
                                     Some((f, h)) if f == id => d.track_focus(h),
@@ -4629,11 +4464,14 @@ mod tests {
         let built = scope.run(|| {
             let state = ListState::new(24.0);
             state.fit_rows(Some(200.0));
-            virtual_list(
+            virtual_each(
                 &state,
-                50,
+                move || 50,
                 |i| i,
-                |i| div().height(24.0).child(text(format!("row {i}"))).into_element(),
+                move |row| {
+                    let i = row.key();
+                    div().height(24.0).child(text(format!("row {i}"))).into_element()
+                },
             )
             .into_element()
         });

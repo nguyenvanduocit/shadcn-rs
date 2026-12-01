@@ -264,6 +264,7 @@ struct Copy {
 }
 
 /// A scripted chat sent turn by turn (the provider outlives the empty state).
+#[derive(Clone)]
 struct Chat {
     chat: DemoChat,
     props: MessageScrollerProps,

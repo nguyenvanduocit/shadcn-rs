@@ -13,7 +13,7 @@ use crate::form::Prop;
 use crate::toggle::{ToggleSize, ToggleVariant, toggle_variants};
 use gui::prelude::*;
 use gui::value::IntoValue;
-use gui::{Bind, Callback, Color, Div, Element, FocusHandle, Model, Signal, Slot, div};
+use gui::{Bind, Callback, Color, Div, Element, FocusHandle, Model, Signal, div};
 pub use primitives::toggle_group::Pressing;
 use primitives::toggle_group::ToggleGroup;
 use primitives::{Availability, use_direction};
@@ -214,7 +214,7 @@ impl ToggleGroupItem {
         self
     }
     pub fn class(mut self, f: impl Fn(Div) -> Div + 'static) -> Self {
-        self.class = Some(Slot(Rc::new(f)));
+        self.class = Some(Rc::new(f));
         self
     }
     pub fn on_click(mut self, f: impl Into<Callback<()>>) -> Self {

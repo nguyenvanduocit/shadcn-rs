@@ -16,7 +16,7 @@ use gui::prelude::*;
 use gui::{Element, KeyEvent, Scenario, Signal, div};
 use shadcn::{checkbox, switch, tags_input, tags_input_input};
 
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 800, 600, 1.0).expect("a scenario");
     s.settle().expect("settled");
     s
@@ -129,20 +129,20 @@ fn a_tree_switched_under_an_open_tooltip_leaves_the_provider_nothing_of_it() {
     use shadcn::{ButtonSize, ButtonVariant, button, tooltip};
     let page = Signal::new(0_u8);
     let mut s = scenario(move || {
-        let label = if page.get() == 0 { "Hover" } else { "Other" };
         div()
             .width(400.0)
             .height(300.0)
-            .child(
-                gui::component::once::component(move || {
+            .child(gui::component::dynamic_view(
+                move || page.get(),
+                move |page| {
+                    let label = if *page == 0 { "Hover" } else { "Other" };
                     tooltip(
                         button(ButtonVariant::Outline, ButtonSize::Default).child(label),
                         gui::text("Tip"),
                     )
                     .into_element()
-                })
-                .key(u64::from(page.get_untracked())),
-            )
+                },
+            ))
             .into_element()
     });
     let at = s.locate("Hover").expect("the trigger");
@@ -172,11 +172,11 @@ fn a_sidebar_menu_buttons_click_opens_its_group() {
         })
         .on_click(move |_| open.update(|o| *o = !*o))
         .child(gui::text("Models"));
-        let mut d = div().width(300.0).child(button);
-        if open.get() {
-            d = d.child(gui::text("Genesis"));
-        }
-        d.into_element()
+        div()
+            .width(300.0)
+            .child(button)
+            .child(gui::component::show(move || open.get(), || gui::text("Genesis")))
+            .into_element()
     });
     s.click_text("Models").expect("the button");
     s.settle().expect("settled");
@@ -389,12 +389,15 @@ fn an_open_tooltip_unmounted_after_its_provider_was_disposed_leaves_it_alone() {
         div()
             .width(400.0)
             .height(300.0)
-            .children(shown.get().then(|| {
-                tooltip(
-                    button(ButtonVariant::Outline, ButtonSize::Default).child("Hover"),
-                    gui::text("Tip"),
-                )
-            }))
+            .child(gui::component::show(
+                move || shown.get(),
+                || {
+                    tooltip(
+                        button(ButtonVariant::Outline, ButtonSize::Default).child("Hover"),
+                        gui::text("Tip"),
+                    )
+                },
+            ))
             .into_element()
     });
     let at = s.locate("Hover").expect("the trigger");

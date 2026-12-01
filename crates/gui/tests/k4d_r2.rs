@@ -38,7 +38,7 @@ fn leaving(d: Div) -> Div {
     d.duration_ms(EXIT_MS).exit_animation(Animation::exit().fade(0.0))
 }
 
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 400, 300, 1.0).expect("a scenario");
     s.check_cold(true);
     s.play_motion();
@@ -342,11 +342,14 @@ fn list_on_layout_in_a_leaving_row() {
             });
         }
         leaving(div()).width(100.0).height(60.0).child(
-            gui::virtual_list(
+            gui::virtual_each(
                 &list,
-                10,
+                || 10,
                 |i| key_of(&format!("v{i}")),
-                |i| div().height(20.0).child(text(format!("v{i}"))).into_element(),
+                |row| {
+                    let i = row.index_untracked();
+                    div().height(20.0).child(text(format!("v{i}"))).into_element()
+                },
             )
             .height(60.0),
         )

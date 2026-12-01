@@ -2,7 +2,7 @@
 //! the only places where structure changes after a mount.
 //!
 //! A control node has no box: what it holds is a range of its parent's
-//! children, spliced in where it was placed ([`super::expand`]). Each row
+//! children, spliced in where it was placed ([`super::resolve_element`]). Each row
 //! (a branch of `show` or `dynamic_view` is a row too) has a scope of its
 //! own, a child of the control node's, and its view runs in it **once**,
 //! untracked: the element it returns is kept and given back every frame,
@@ -29,7 +29,7 @@
 //! range the node gave its parent and with each row's signals. It shares no
 //! code with the diff, the LIS or the commit.
 
-use std::any::{Any, TypeId};
+use std::any::TypeId;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt::{self, Debug};
@@ -285,34 +285,21 @@ where
         name,
     });
     ComponentElement {
+        retry_window: false,
         key: None,
         name,
-        mount: Box::new(NoMount),
+        mount: super::Mount::Control(desc),
         type_id: TypeId::of::<Desc<T, K>>(),
         fallthrough: None,
-        control: Some(desc),
         slot: None,
     }
     .into_element()
-}
-
-/// A control node mounts no setup: its instance is made by
-/// [`super::expand_control`].
-struct NoMount;
-
-impl super::Mount for NoMount {
-    fn setup(&self) -> (Rc<dyn Any>, super::Render) {
-        (Rc::new(()), Rc::new(Element::default))
-    }
-
-    fn update(&self, _: &dyn Any) {}
 }
 
 /// A control node's description: immutable, shared by every mount of it.
 pub(super) trait Control {
     /// The state of a new mount of it.
     fn fresh(&self) -> Box<dyn State>;
-    fn as_any(&self) -> &dyn Any;
 }
 
 /// What a control node's instance keeps ([`super::Instance::control`]).
@@ -320,9 +307,6 @@ pub(super) trait Control {
 pub(super) trait State {
     /// A copy, for a cold frame's log of the instance.
     fn clone_box(&self) -> Box<dyn State>;
-    /// A parent on the old path rendered again and gave a new description:
-    /// it is the one used from now on (kept rows keep what they built).
-    fn renew(&mut self, desc: &dyn Any);
     /// Read the source (the caller tracks it), kept for the commit.
     fn read(&mut self);
     /// The live structure commit; the row instances in order.
@@ -374,6 +358,7 @@ where
     fn fresh(&self) -> Box<dyn State> {
         Box::new(Rows {
             desc: self.clone(),
+            next_row: Cell::new(0),
             rows: Vec::new(),
             read: None,
             held: Vec::new(),
@@ -384,10 +369,6 @@ where
             shown: None,
             merged: Vec::new(),
         })
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
     }
 }
 
@@ -424,6 +405,8 @@ struct Read<T, K> {
 }
 
 struct Rows<T: 'static, K: 'static> {
+    /// Mount order within this control. The keyed diff keeps each placement through moves and revival.
+    next_row: Cell<u64>,
     desc: Desc<T, K>,
     /// The rows, in the order the parent is given them.
     rows: Vec<Kept<T, K>>,
@@ -470,6 +453,7 @@ impl<T: Clone + 'static, K: Clone + 'static> Clone for Rows<T, K> {
     fn clone(&self) -> Self {
         Self {
             desc: self.desc.clone(),
+            next_row: self.next_row.clone(),
             rows: self.rows.clone(),
             read: self.read.clone(),
             held: self.held.clone(),
@@ -495,7 +479,13 @@ where
     /// a scope of its own under the node's. `None` when the view panicked
     /// in a turn (held, [`Self::held`]).
     fn mount(&self, me: Id, scope: Scope, key: K, occ: u32, item: T, index: usize) -> Option<Kept<T, K>> {
-        let ident = next_ident();
+        let namespace = with_tree(|tree| tree.get(me).map(|node| node.namespace))?;
+        // A structural placement can be reproduced in another window or thread.
+        // The generational instance and scope remain the identities for callbacks.
+        let serial = self.next_row.get();
+        let ident = path_step(namespace, serial);
+        self.next_row
+            .set(serial.checked_add(1).unwrap_or_else(|| crate::engine::exhausted_ids()));
         let view = Rc::clone(&self.desc.view);
         let place = Place {
             key: key.clone(),
@@ -620,6 +610,11 @@ fn declares_exit<'a>(el: &'a Element, todo: &mut Vec<&'a Element>) -> bool {
     while let Some(el) = todo.pop() {
         if let Element::Deferred(d) = el {
             todo.push(&d.child);
+            continue;
+        }
+        // A descendant already leaving belongs to its own ledger. Its exit
+        // cannot start a second lifetime for the parent being removed.
+        if el.common().is_some_and(|c| c.exit_root.is_some()) {
             continue;
         }
         if el
@@ -766,12 +761,6 @@ where
 {
     fn clone_box(&self) -> Box<dyn State> {
         Box::new(self.clone())
-    }
-
-    fn renew(&mut self, desc: &dyn Any) {
-        if let Some(d) = desc.downcast_ref::<Desc<T, K>>() {
-            self.desc = d.clone();
-        }
     }
 
     fn read(&mut self) {
@@ -1319,7 +1308,7 @@ fn mount_row(
     setup: impl FnOnce() -> Element,
 ) -> Option<Id> {
     let own = scope.run(Scope::new);
-    let id = create(Some(control), own, Box::new(()), Rc::new(Element::default), name);
+    let id = create(Some((control, ident)), own, name, false);
     with_tree(|t| {
         if let Some(i) = t.get_mut(id) {
             i.key = Some(ident);
@@ -1335,11 +1324,7 @@ fn mount_row(
     drop(pop);
     match made {
         Ok(element) => {
-            with_tree(|t| {
-                if let Some(i) = t.get_mut(id) {
-                    i.render = Rc::new(move || element.clone());
-                }
-            });
+            super::install(id, element);
             Some(id)
         }
         Err(failed) => {
@@ -1449,6 +1434,24 @@ fn anchor(id: Id, tree: &Physical) -> Option<(usize, usize)> {
     below.into_iter().filter_map(|c| anchor(c, tree)).min()
 }
 
+fn declaration_splices(raw: &Element, desc: &Rc<ComponentElement>) -> Option<bool> {
+    if let Element::Deferred(layer) = raw {
+        if matches!(&layer.child, Element::Instance(c) if Rc::ptr_eq(c, desc)) {
+            return Some(false);
+        }
+        return declaration_splices(&layer.child, desc);
+    }
+    for child in raw.kids()? {
+        if matches!(child, Element::Instance(c) if Rc::ptr_eq(c, desc)) {
+            return Some(matches!(raw, Element::Div(_)));
+        }
+        if let Some(spliced) = declaration_splices(child, desc) {
+            return Some(spliced);
+        }
+    }
+    None
+}
+
 /// For an instance whose output is a range placed in an implicit box (its
 /// parent is no control node, which would splice it): the box must be at
 /// the place the instance is assigned (its key), holding the range's rows.
@@ -1459,9 +1462,23 @@ fn unplaced(id: Id, tree: &Physical) -> Option<String> {
         if i.control.is_some() || i.range.is_none() {
             return None;
         }
-        let spliced = i.parent.and_then(|p| t.get(p)).is_some_and(|p| p.control.is_some());
-        if spliced {
-            return None;
+        // A component in a box contributes its rows to that box. A layer
+        // or inline still needs the physical box whose placement we check here.
+        let mut current = i;
+        while let Some(parent) = current.parent.and_then(|p| t.get(p)) {
+            if parent.control.is_some() {
+                return None;
+            }
+            let raw = parent.raw.as_ref()?;
+            let desc = current.met.upgrade()?;
+            if matches!(raw, Element::Instance(c) if Rc::ptr_eq(c, &desc)) {
+                current = parent;
+                continue;
+            }
+            if declaration_splices(raw, &desc)? {
+                return None;
+            }
+            break;
         }
         let ctl = i
             .children
@@ -1751,7 +1768,7 @@ pub(crate) fn merge_allocations(n: usize) -> u64 {
         .map(|k| Kept {
             key: k,
             occ: 0,
-            ident: next_ident(),
+            ident: u64::try_from(k).unwrap_or_default(),
             inst: Id { slot: k, generation: 0 },
             item: Signal::new(k),
             place: Signal::new(Place { key: k, index: k }),
@@ -1759,6 +1776,7 @@ pub(crate) fn merge_allocations(n: usize) -> u64 {
         .collect();
     let mut state = Rows {
         desc,
+        next_row: Cell::new(u64::try_from(n).unwrap_or_default()),
         rows,
         read: None,
         held: Vec::new(),
@@ -1794,15 +1812,6 @@ fn bump(f: impl FnOnce(&mut StructureStats)) {
     let mut s = STRUCTURE.get();
     f(&mut s);
     STRUCTURE.set(s);
-}
-
-/// A key for a new row's root: never one another row had.
-/// An identity, minted once and never rolled back (ADR-0028, rule 3): a
-/// row a cold frame mounts takes one from the forks' space.
-fn next_ident() -> ElementKey {
-    /// The rows mounted, numbered.
-    static ROWS: crate::engine::IdKind = crate::engine::IdKind::new("control row");
-    path_step(0x0072_6f77, crate::engine::unique_id(&ROWS))
 }
 
 crate::engine::engine_local! {
@@ -1918,7 +1927,7 @@ pub(crate) fn end_exits_due(now: u64) {
     }
     with_tree(|t| {
         for id in due {
-            t.mark(id, id.generation, super::Why::Props, super::Priority::Input);
+            t.mark(id);
         }
     });
 }

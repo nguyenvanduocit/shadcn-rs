@@ -1,15 +1,7 @@
 //! The run-once API (ADR-0026, ADR-0037): a body that runs once per mount
 //! and a model whose form is fixed at the call.
 //!
-//! Before K8, run-once and old descriptions share the one expander
-//! (ADR-0037, A6): [`component`] is an instance whose setup runs the body
-//! once and whose render gives back what it built, so nothing of the body
-//! runs again. Values change through bindings, structure through `show`,
-//! `each` and `dynamic_view`. Keep a theme, design, or model handle in the
-//! body and read its changing properties in an attribute binding or a
-//! structure control. A value read in the body is a mount-time snapshot.
-//! K8 re-exports this module at the root and
-//! deletes the old forms.
+//! Changing values are read in bindings, and controls own changing structure.
 
 use std::fmt;
 
@@ -21,20 +13,22 @@ use crate::reactive::Signal;
 /// it makes, provides and registers is the instance's, ended as it
 /// unmounts), and builds the description it shows for its life.
 ///
-/// A run-once description inside an old render is built in that
-/// component's setup, never by the render (ADR-0026, "Migration").
 #[must_use]
 pub fn component<E, F>(body: F) -> ComponentElement
 where
     E: IntoElement,
     F: FnOnce() -> E + Clone + 'static,
 {
-    let mut c = super::component((), move |_| {
-        let built = body().into_element();
-        move || built.clone()
-    });
-    c.name = super::short_name::<F>();
-    c
+    crate::engine::stored_kind(crate::engine::Site::Render);
+    ComponentElement {
+        retry_window: false,
+        key: None,
+        name: super::short_name::<F>(),
+        mount: super::Mount::Body(Box::new(move || body.clone()().into_element())),
+        type_id: std::any::TypeId::of::<F>(),
+        fallthrough: None,
+        slot: None,
+    }
 }
 
 /// A bind as a run-once body reads and writes it (Vue's `useModel`): its
@@ -202,7 +196,7 @@ mod tests {
     use crate::styled::Styled;
     use crate::{Bind, Element, div};
 
-    fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+    fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
         let mut s = Scenario::measuring(f, 400, 200, 1.0).expect("a scenario");
         s.check_cold(true);
         s.settle().expect("settled");
@@ -224,9 +218,9 @@ mod tests {
         let tick = Signal::new(0_u32);
         let r = Rc::clone(&runs);
         let mut s = scenario(move || {
-            tick.get();
             let r = Rc::clone(&r);
             div()
+                .width(move || if tick.get() == 0 { 50.0 } else { 60.0 })
                 .child(component(move || {
                     r.set(r.get() + 1);
                     div().width(10.0).height(10.0)

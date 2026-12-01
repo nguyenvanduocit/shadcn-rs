@@ -27,7 +27,7 @@ use gui::{Element, IntoElement, Reverse, Signal, column, div, row, stack, text};
 
 /// `view` under a root box (the root takes the window's size, as CSS's
 /// root element does), every frame checked against a cold build.
-fn scenario(view: impl Fn() -> Element + 'static, w: u32) -> Scenario {
+fn scenario(view: impl Fn() -> Element + Clone + 'static, w: u32) -> Scenario {
     let mut s = Scenario::measuring(move || div().child(view()).into_element(), w, 200, 1.0).unwrap();
     s.check_cold(true);
     s.settle().unwrap();
@@ -325,13 +325,17 @@ fn a_kept_child_given_another_slot_lays_its_parent_out_again() {
     let wide = Signal::new(false);
     let mut s = scenario(
         move || {
-            let wide = wide.get();
             row(move |r| {
-                if wide {
-                    r.fill(1.0, bar("x", 1.0));
-                } else {
-                    r.fixed(20.0, bar("x", 1.0));
-                }
+                r.dynamic_view(
+                    move || wide.get(),
+                    |r, &wide| {
+                        if wide {
+                            r.fill(1.0, bar("x", 1.0));
+                        } else {
+                            r.fixed(20.0, bar("x", 1.0));
+                        }
+                    },
+                );
                 r.hug(bar("y", 10.0));
             })
             .width(100.0)
@@ -405,14 +409,18 @@ fn a_wrapper_components_slot_reaches_the_inner_root() {
     let wide = Signal::new(false);
     let mut s = scenario(
         move || {
-            let wide = wide.get();
             row(move |r| {
-                let wrapper = gui::component::once::component(|| comp("inner", 5.0));
-                if wide {
-                    r.fill(1.0, wrapper);
-                } else {
-                    r.fixed(30.0, wrapper);
-                }
+                r.dynamic_view(
+                    move || wide.get(),
+                    |r, &wide| {
+                        let wrapper = gui::component::once::component(|| comp("inner", 5.0));
+                        if wide {
+                            r.fill(1.0, wrapper);
+                        } else {
+                            r.fixed(30.0, wrapper);
+                        }
+                    },
+                );
                 r.hug(bar("after", 10.0));
             })
             .width(100.0)

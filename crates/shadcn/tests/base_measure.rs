@@ -174,7 +174,7 @@ fn switch() -> Result<(u64, u64, u64), gui::ScenarioError> {
     s.act("dark scheme", || theme.update(|t| t.scheme = Scheme::Dark));
     let frame = s.frame("dark scheme")?;
     let after = gui::component::stats();
-    assert!(frame.rendered.is_empty());
+    assert!(frame.setups.is_empty());
     assert_eq!((after.setups, after.unmounts), (before.setups, before.unmounts));
     assert_badge_color(&s, theme);
     Ok((

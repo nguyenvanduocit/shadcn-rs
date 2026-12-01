@@ -130,7 +130,7 @@ fn shows(el: &Element, content: &Content) -> bool {
         Element::Figures(_) => matches!(content, Content::Figures(_)),
         Element::Image(_) => matches!(content, Content::Image { .. } | Content::None),
         Element::Drawn(_) => matches!(content, Content::Drawn(_) | Content::None),
-        Element::Deferred(_) | Element::Component(_) | Element::Empty => false,
+        Element::Deferred(_) | Element::Instance(_) | Element::Empty => false,
     }
 }
 

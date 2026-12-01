@@ -71,7 +71,7 @@ Measure
   perf                       frame times over the logged frames: total/build/layout/paint p50/p95/max
   memory                     the process (resident, CPU), the heap (process and this thread),
                              what each owner holds (frame, layout, paint, reactive, GPU), the graph
-  counters [N]               the last N frames (default 10) phase by phase: renders and bindings,
+  counters [N]               the last N frames (default 10) phase by phase: setups and bindings,
                              layout calls/misses/measures/placed, text shaped, chunks recorded and
                              moved, GPU encoded/uploaded/damage, allocations (this thread, process)
   paints                     where the last frame's paint recorded again or only moved (what the
@@ -85,7 +85,7 @@ Measure
                              what the heap kept, with the steps that led there
 
 Act (each draws the next frame and prints its report)
-  instances                  the component instances: renders, and what each read
+  instances                  mounted instances and their structure sources
   click SEL                  press and release at the node's centre
   rclick SEL                 the secondary button
   hover SEL | leave          move the pointer onto a node, or out of the window
@@ -128,8 +128,8 @@ pub struct Hang {
     pub at: Duration,
     pub timings: inspect::Timings,
     pub causes: Vec<String>,
-    /// Instances rendered, layout's counters, chunks recorded, bytes uploaded.
-    pub rendered: usize,
+    /// Instances mounted, layout's counters, chunks recorded, bytes uploaded.
+    pub setups: usize,
     pub layout: inspect::LayoutStats,
     pub recorded: usize,
     pub uploaded: u64,
@@ -143,7 +143,7 @@ impl Hang {
             at,
             timings: report.timings,
             causes: report.causes.clone(),
-            rendered: report.rendered.len(),
+            setups: report.setups.len(),
             layout: report.layout,
             recorded: report.paint.recorded,
             uploaded: report.drawn.uploaded,
@@ -173,7 +173,7 @@ impl std::fmt::Display for Hang {
         write!(
             f,
             "frame {} at {:.1}s took {} (build {} layout {} paint {}, most in {}): {causes}\n  \
-             renders {}  layout calls {} misses {} measures {} placed {}  recorded {}  uploaded {}",
+             setups {}  layout calls {} misses {} measures {} placed {}  recorded {}  uploaded {}",
             self.number,
             self.at.as_secs_f32(),
             ms(t.total()),
@@ -181,7 +181,7 @@ impl std::fmt::Display for Hang {
             ms(t.layout),
             ms(t.paint),
             self.worst(),
-            self.rendered,
+            self.setups,
             self.layout.calls,
             self.layout.misses,
             self.layout.measures,
@@ -254,7 +254,7 @@ impl FrameLog {
             |n, (_, r)| {
                 n.saturating_add(inspect::bytes_of::<inspect::NodeChange>(r.diff.changes.len()))
                     .saturating_add(inspect::bytes_of::<inspect::Repaint>(r.painted.capacity()))
-                    .saturating_add(inspect::bytes_of::<crate::component::Rendered>(r.rendered.capacity()))
+                    .saturating_add(inspect::bytes_of::<&'static str>(r.setups.capacity()))
             },
         )
     }
@@ -1817,7 +1817,7 @@ fn counters(log: &FrameLog, n: usize) -> String {
     let mut out = format!(
         "{:>6}  {:>13}  {:>32}  {:>6}  {:>16}  {:>26}  {:>15}\n",
         "frame",
-        "render (bind)",
+        "setups (bind)",
         "layout calls/miss/measure/placed",
         "shaped",
         "paint chunks/rec/mv",
@@ -1834,7 +1834,7 @@ fn counters(log: &FrameLog, n: usize) -> String {
         out.push_str(&format!(
             "{:>6}  {:>13}  {:>32}  {:>6}  {:>16}  {:>26}  {:>15}\n",
             r.number,
-            format!("{} ({})", r.rendered.len(), r.bindings),
+            format!("{} ({})", r.setups.len(), r.bindings),
             format!("{}/{}/{}/{}", l.calls, l.misses, l.measures, l.placements),
             r.shaped,
             format!("{}/{}/{}", r.paint.chunks, r.paint.recorded, r.paint.moved),
@@ -1845,7 +1845,7 @@ fn counters(log: &FrameLog, n: usize) -> String {
     let spread = |f: &dyn Fn(&FrameReport) -> u64| Spread::of(reports.iter().map(|r| f(r)));
     let line = |name: &str, s: Spread<u64>| format!("{name:<16} p50 {}  max {}\n", s.p50, s.max);
     let usize_u64 = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
-    out.push_str(&line("renders", spread(&|r| usize_u64(r.rendered.len()))));
+    out.push_str(&line("setups", spread(&|r| usize_u64(r.setups.len()))));
     out.push_str(&line("layout misses", spread(&|r| r.layout.misses)));
     out.push_str(&line("layout measures", spread(&|r| r.layout.measures)));
     out.push_str(&line("chunks recorded", spread(&|r| usize_u64(r.paint.recorded))));
@@ -2589,16 +2589,14 @@ impl Attached {
     }
 }
 
-/// The component instances, the most rendered first: name, renders, reads.
+/// Mounted instances, with the source dependencies of each structure control.
 fn instances() -> String {
-    let mut all = crate::component::instances();
-    all.sort_by_key(|i| std::cmp::Reverse(i.renders));
+    let all = crate::component::instances();
     let mut out = format!("{} instances\n", all.len());
     for i in all.iter().take(40) {
         let reads: Vec<String> = i.reads.iter().map(ToString::to_string).collect();
         out.push_str(&format!(
-            "  {:>5} renders  {}{}  reads [{}]\n",
-            i.renders,
+            "  {}{}  reads [{}]\n",
             "  ".repeat(usize::try_from(i.depth.min(8)).unwrap_or(0)),
             i.name,
             reads.join(", ")
@@ -2631,7 +2629,7 @@ mod tests {
                             .on_click(move |_| c.update(|n| *n = n.saturating_add(1)))
                             .child(text("Add")),
                     )
-                    .child(text(format!("count is {}", count.get())))
+                    .child(crate::text_bound(move || format!("count is {}", count.get())))
                     .into_element()
             },
             320,
@@ -2706,7 +2704,6 @@ mod tests {
         let on = Signal::labeled("on", false);
         let scenario = Scenario::measuring(
             move || {
-                let color = if on.get() { 0x0022_c55e } else { 0x0094_a3b8 };
                 div()
                     .size(pct(100.0))
                     .padding(32.0)
@@ -2717,7 +2714,7 @@ mod tests {
                             .named("swatch")
                             .width(40.0)
                             .height(30.0)
-                            .background(crate::Color::hex(color))
+                            .background(move || crate::Color::hex(if on.get() { 0x0022_c55e } else { 0x0094_a3b8 }))
                             .on_click(move |_| on.update(|v| *v = !*v)),
                     )
                     .child(
@@ -2744,10 +2741,10 @@ mod tests {
         assert_eq!(
             snapshot(&s.run("counters 2").expect("counters")).trim_start(),
             "\
- frame  render (bind)  layout calls/miss/measure/placed  shaped  paint chunks/rec/mv   gpu encoded/upload/damage   alloc thr/proc
-     2          1 (0)                           0/0/0/0       0             2/1/0                1/124 B/1344                -
+ frame  setups (bind)  layout calls/miss/measure/placed  shaped  paint chunks/rec/mv   gpu encoded/upload/damage   alloc thr/proc
+     2          0 (1)                           0/0/0/0       0             2/1/0                1/124 B/1344                -
      3          0 (0)                           0/0/0/0       0             2/0/0                     0/0 B/0                -
-renders          p50 0  max 1
+setups           p50 0  max 0
 layout misses    p50 0  max 0
 layout measures  p50 0  max 0
 chunks recorded  p50 0  max 1
@@ -2778,7 +2775,7 @@ frame 2: 1 recorded again (1200 px²), 0 moved, faded or clipped (0 px²); gpu s
             "\
 1 frames over Tms in 2 (the last 64 kept)
 frame 2 at Ts took Tms (build Tms layout Tms paint Tms, most in layout): click (52,47) -> 0/0 swatch: Div #94a3b8
-  renders 1  layout calls 0 misses 0 measures 0 placed 0  recorded 1  uploaded 124 B"
+  setups 0  layout calls 0 misses 0 measures 0 placed 0  recorded 1  uploaded 124 B"
         );
     }
 
@@ -2883,7 +2880,7 @@ frame 2 at Ts took Tms (build Tms layout Tms paint Tms, most in layout): click (
         let (swapped, pressed) = (Signal::new(false), Signal::labeled("pressed", Vec::<&str>::new()));
         let scenario = Scenario::measuring(
             move || {
-                let button = |who: &'static str, k: u64| {
+                let button = move |who: &'static str, k: u64| {
                     div()
                         .key(k)
                         .named(who)
@@ -2892,13 +2889,23 @@ frame 2 at Ts took Tms (build Tms layout Tms paint Tms, most in layout): click (
                         .on_click(move |_| pressed.update(|v| v.push(who)))
                         .child(text(who))
                 };
-                let (a, b) = (button("one", 1), button("two", 2));
-                let (first, second) = if swapped.get() { (b, a) } else { (a, b) };
                 div()
                     .size(pct(100.0))
                     .display(Display::Flex)
-                    .child(first)
-                    .child(second)
+                    .child(crate::component::each(
+                        move || {
+                            if swapped.get() {
+                                vec![("two", 2_u64), ("one", 1)]
+                            } else {
+                                vec![("one", 1), ("two", 2)]
+                            }
+                        },
+                        |(_, key)| *key,
+                        move |row| {
+                            let (name, key) = row.item_untracked();
+                            button(name, key)
+                        },
+                    ))
                     .into_element()
             },
             320,
@@ -3027,7 +3034,7 @@ frame 2 at Ts took Tms (build Tms layout Tms paint Tms, most in layout): click (
         let (added, pressed) = (Signal::new(false), Signal::labeled("pressed", Vec::<&str>::new()));
         let scenario = Scenario::measuring(
             move || {
-                let clickable = |who: &'static str| {
+                let clickable = move |who: &'static str| {
                     div()
                         .named(who)
                         .width(80.0)
@@ -3038,11 +3045,8 @@ frame 2 at Ts took Tms (build Tms layout Tms paint Tms, most in layout): click (
                     .width(200.0)
                     .height(80.0)
                     .on_click(move |_| pressed.update(|v| v.push("outer")));
-                let (outer, lone) = if added.get() {
-                    (outer.child(clickable("inner")), Some(clickable("lone")))
-                } else {
-                    (outer, None)
-                };
+                let outer = outer.child(crate::component::show(move || added.get(), move || clickable("inner")));
+                let lone = crate::component::show(move || added.get(), move || clickable("lone"));
                 let covered = div()
                     .position(crate::style::Position::Relative)
                     .width(80.0)
@@ -3060,7 +3064,7 @@ frame 2 at Ts took Tms (build Tms layout Tms paint Tms, most in layout): click (
                     .pass_through()
                     .display(Display::Flex)
                     .child(outer)
-                    .children(lone)
+                    .child(lone)
                     .child(covered)
                     .child(div().named("ghost").pass_through().width(20.0).height(20.0))
                     .into_element()

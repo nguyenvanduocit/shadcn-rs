@@ -31,7 +31,7 @@ use gui::Properties;
 use gui::component::{once, show};
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
-use gui::{Bind, Div, Element, FocusHandle, Icon, Slot, Style, div, icon, text_bound};
+use gui::{Bind, Div, Element, FocusHandle, Icon, Style, div, icon, text_bound};
 
 use crate::checkbox::Class;
 use primitives::Availability;
@@ -706,7 +706,7 @@ impl<'s, M: SelectModel> SelectItem<'s, M> {
 
     /// Classes after the item's own, its highlight's included.
     pub fn class(mut self, f: impl Fn(Div) -> Div + 'static) -> Self {
-        self.class = Some(Slot(Rc::new(f)));
+        self.class = Some(Rc::new(f));
         self
     }
 }
@@ -777,7 +777,7 @@ impl<'s, M: SelectModel> SelectItem<'s, M> {
             .child(item_text)
             .children(children);
         let d = match &class {
-            Some(f) => (f.0)(d),
+            Some(f) => f(d),
             None => d,
         };
         let availability = move || {

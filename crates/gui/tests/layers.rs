@@ -75,7 +75,7 @@ fn below() -> Positioning {
     }
 }
 
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl FnOnce() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 800, 600, 1.0).expect("a scenario");
     s.settle().expect("settled");
     s
@@ -122,14 +122,23 @@ fn a_dismiss_request_carries_its_reason_and_the_owner_may_veto_it() {
     let clicks = Rc::new(Cell::new(0));
     let (l, v, c) = (Rc::clone(&log), Rc::clone(&veto), Rc::clone(&clicks));
     let mut s = scenario(move || {
-        let popover = open.get().then(|| {
-            let layer = Layer::new().focus_scope(FocusScope::new().cycle(false)).handle(handle);
-            let region = div()
-                .layer(answering("popover", layer, open, &l, &v))
-                .padding(8.0)
-                .child(button("Inside", inside, &c));
-            deferred(below(), region)
-        });
+        let popover = {
+            let l = Rc::clone(&l);
+            let v = Rc::clone(&v);
+            let c = Rc::clone(&c);
+            gui::component::show(
+                move || open.get(),
+                move || {
+                    let layer = Layer::new().focus_scope(FocusScope::new().cycle(false)).handle(handle);
+                    let region = div()
+                        .layer(answering("popover", layer, open, &l, &v))
+                        .padding(8.0)
+                        .child(button("Inside", inside, &c));
+                    deferred(below(), region)
+                },
+            )
+            .into_element()
+        };
         let owner = div()
             .child(button("Trigger", trigger, &c).on_click(move |_| open.update(|o| *o = !*o)))
             .child(popover);
@@ -225,28 +234,44 @@ fn escape_goes_to_the_top_layer_alone_and_never_while_an_input_method_composes()
     let field = TextField::new("");
     let (l, v) = (Rc::clone(&log), Rc::clone(&veto));
     let mut s = scenario(move || {
-        let pop = popover.get().then(|| {
-            let region = div()
-                .layer(answering("popover", Layer::new(), popover, &l, &v))
-                .child(text("Nested"));
-            deferred(below(), region)
-        });
-        let d = dialog.get().then(|| {
-            // A filter clears its text before Escape reaches the layer.
-            let input = text_input(&field).width(200.0).on_key_down(move |e| {
-                let clears = e.is(NamedKey::Escape) && !field.edit.with_untracked(|e| e.text().is_empty());
-                if clears {
-                    field.set_text("");
-                }
-                clears
-            });
-            let layer = Layer::new().modal(true).focus_scope(FocusScope::trapped());
-            let region = div()
-                .layer(answering("dialog", layer, dialog, &l, &v))
-                .child(input)
-                .child(div().child(text("Menu")).child(pop));
-            deferred(Positioning::At { x: 200.0, y: 100.0 }, region)
-        });
+        let pop = {
+            let l = Rc::clone(&l);
+            let v = Rc::clone(&v);
+            gui::component::show(
+                move || popover.get(),
+                move || {
+                    let region = div()
+                        .layer(answering("popover", Layer::new(), popover, &l, &v))
+                        .child(text("Nested"));
+                    deferred(below(), region)
+                },
+            )
+            .into_element()
+        };
+        let d = {
+            let l = Rc::clone(&l);
+            let v = Rc::clone(&v);
+            gui::component::show(
+                move || dialog.get(),
+                move || {
+                    // A filter clears its text before Escape reaches the layer.
+                    let input = text_input(&field).width(200.0).on_key_down(move |e| {
+                        let clears = e.is(NamedKey::Escape) && !field.edit.with_untracked(|e| e.text().is_empty());
+                        if clears {
+                            field.set_text("");
+                        }
+                        clears
+                    });
+                    let layer = Layer::new().modal(true).focus_scope(FocusScope::trapped());
+                    let region = div()
+                        .layer(answering("dialog", layer, dialog, &l, &v))
+                        .child(input)
+                        .child(div().child(text("Menu")).child(pop.clone()));
+                    deferred(Positioning::At { x: 200.0, y: 100.0 }, region)
+                },
+            )
+            .into_element()
+        };
         div().child(text("Page")).child(d).into_element()
     });
     assert_eq!(
@@ -299,17 +324,25 @@ fn a_modal_layer_stops_hit_testing_hover_and_the_wheel_below_it() {
     let pointer_outside = Rc::new(Cell::new(false));
     let po = Rc::clone(&pointer_outside);
     let mut s = scenario(move || {
-        let layer = modal.get().then(|| {
-            let spec = Layer::new()
-                .modal(true)
-                .dismiss(DismissPolicy::DEFAULT.pointer_outside(po.get()));
-            let region = div()
-                .layer(answering("modal", spec, modal, &l, &v))
-                .width(100.0)
-                .height(50.0)
-                .child(text("Modal"));
-            deferred(Positioning::At { x: 500.0, y: 400.0 }, region)
-        });
+        let layer = {
+            let l = Rc::clone(&l);
+            let v = Rc::clone(&v);
+            gui::component::show(
+                move || modal.get(),
+                move || {
+                    let spec = Layer::new()
+                        .modal(true)
+                        .dismiss(DismissPolicy::DEFAULT.pointer_outside(po.get()));
+                    let region = div()
+                        .layer(answering("modal", spec, modal, &l, &v))
+                        .width(100.0)
+                        .height(50.0)
+                        .child(text("Modal"));
+                    deferred(Positioning::At { x: 500.0, y: 400.0 }, region)
+                },
+            )
+            .into_element()
+        };
         div()
             .child(button("Page", FocusHandle::new(), &c).interaction(page))
             .child(
@@ -350,6 +383,7 @@ fn a_modal_layer_stops_hit_testing_hover_and_the_wheel_below_it() {
     // A press outside a modal that takes it dismisses it, and presses
     // nothing below.
     s.act("close", || modal.set(false));
+    s.settle().expect("closed before reopening with the new policy");
     pointer_outside.set(true);
     s.act("modal", || modal.set(true));
     s.settle().expect("settled");
@@ -373,28 +407,46 @@ fn focus_scopes_stack_take_focus_as_they_open_and_give_it_back_unless_taken() {
     let clicks = Rc::new(Cell::new(0));
     let (l, v, c) = (Rc::clone(&log), Rc::clone(&veto), Rc::clone(&clicks));
     let mut s = scenario(move || {
-        let d = dialog.get().then(|| {
-            // As a modal dialog does, it does not close for focus outside.
-            let layer = Layer::new()
-                .modal(true)
-                .dismiss(DismissPolicy::DEFAULT.focus_outside(false))
-                .focus_scope(FocusScope::trapped());
-            let region = div()
-                .layer(answering("dialog", layer, dialog, &l, &v))
-                .child(button("D1", d1, &c))
-                .child(button("D2", d2, &c))
-                .child(button("Close", close, &c).on_click(move |_| dialog.set(false)));
-            deferred(Positioning::At { x: 300.0, y: 100.0 }, region)
-        });
+        let d = {
+            let l = Rc::clone(&l);
+            let v = Rc::clone(&v);
+            let c = Rc::clone(&c);
+            gui::component::show(
+                move || dialog.get(),
+                move || {
+                    // As a modal dialog does, it does not close for focus outside.
+                    let layer = Layer::new()
+                        .modal(true)
+                        .dismiss(DismissPolicy::DEFAULT.focus_outside(false))
+                        .focus_scope(FocusScope::trapped());
+                    let region = div()
+                        .layer(answering("dialog", layer, dialog, &l, &v))
+                        .child(button("D1", d1, &c))
+                        .child(button("D2", d2, &c))
+                        .child(button("Close", close, &c).on_click(move |_| dialog.set(false)));
+                    deferred(Positioning::At { x: 300.0, y: 100.0 }, region)
+                },
+            )
+            .into_element()
+        };
         // Declared after the dialog, owned by the page: painted above it.
-        let p = panel.get().then(|| {
-            let layer = Layer::new().focus_scope(FocusScope::new().auto_focus(AutoFocus::Node(p2)));
-            let region = div()
-                .layer(answering("panel", layer, panel, &l, &v))
-                .child(button("P1", p1, &c))
-                .child(button("P2", p2, &c));
-            deferred(Positioning::At { x: 600.0, y: 400.0 }, region)
-        });
+        let p = {
+            let l = Rc::clone(&l);
+            let v = Rc::clone(&v);
+            let c = Rc::clone(&c);
+            gui::component::show(
+                move || panel.get(),
+                move || {
+                    let layer = Layer::new().focus_scope(FocusScope::new().auto_focus(AutoFocus::Node(p2)));
+                    let region = div()
+                        .layer(answering("panel", layer, panel, &l, &v))
+                        .child(button("P1", p1, &c))
+                        .child(button("P2", p2, &c));
+                    deferred(Positioning::At { x: 600.0, y: 400.0 }, region)
+                },
+            )
+            .into_element()
+        };
         div()
             .child(
                 div()
@@ -452,19 +504,26 @@ fn a_scope_focuses_as_it_is_told_and_a_trapped_one_that_does_not_cycle_stops_at_
     let clicks = Rc::new(Cell::new(0));
     let c = Rc::clone(&clicks);
     let mut s = scenario(move || {
-        let layer = open.get().then(|| {
-            let scope = match mode.get() {
-                0 => FocusScope::trapped().cycle(false),
-                1 => FocusScope::new().auto_focus(AutoFocus::Keep),
-                _ => FocusScope::new().auto_focus(AutoFocus::Region),
-            };
-            let region = div()
-                .track_focus(region_focus)
-                .layer(Layer::new().focus_scope(scope))
-                .child(button("A", a, &c))
-                .child(button("B", b, &c));
-            deferred(Positioning::At { x: 300.0, y: 300.0 }, region)
-        });
+        let layer = {
+            let c = Rc::clone(&c);
+            gui::component::show(
+                move || open.get(),
+                move || {
+                    let scope = match mode.get() {
+                        0 => FocusScope::trapped().cycle(false),
+                        1 => FocusScope::new().auto_focus(AutoFocus::Keep),
+                        _ => FocusScope::new().auto_focus(AutoFocus::Region),
+                    };
+                    let region = div()
+                        .track_focus(region_focus)
+                        .layer(Layer::new().focus_scope(scope))
+                        .child(button("A", a, &c))
+                        .child(button("B", b, &c));
+                    deferred(Positioning::At { x: 300.0, y: 300.0 }, region)
+                },
+            )
+            .into_element()
+        };
         div().child(text_input(&field).width(200.0)).child(layer).into_element()
     });
     s.act("open", || open.set(true));
@@ -482,6 +541,7 @@ fn a_scope_focuses_as_it_is_told_and_a_trapped_one_that_does_not_cycle_stops_at_
     assert!(focused(&mut s, a), "and Shift+Tab at the first");
 
     s.act("close", || open.set(false));
+    s.settle().expect("closed before restoring field focus");
     s.act("focus the field", || field.focus.focus());
     s.act("keep", || {
         mode.set(1);
@@ -546,12 +606,20 @@ fn a_touch_is_a_tap_within_10_px_and_a_long_press_at_700_ms() {
     );
     let mut s = scenario(move || {
         let lp = Rc::clone(&lp);
-        let pop = open.get().then(|| {
-            let region = div()
-                .layer(answering("popover", Layer::new(), open, &l, &v))
-                .child(text("Pop"));
-            deferred(Positioning::At { x: 600.0, y: 500.0 }, region)
-        });
+        let pop = {
+            let l = Rc::clone(&l);
+            let v = Rc::clone(&v);
+            gui::component::show(
+                move || open.get(),
+                move || {
+                    let region = div()
+                        .layer(answering("popover", Layer::new(), open, &l, &v))
+                        .child(text("Pop"));
+                    deferred(Positioning::At { x: 600.0, y: 500.0 }, region)
+                },
+            )
+            .into_element()
+        };
         div()
             .child(button("Tap me", FocusHandle::new(), &t).on_long_press(move |_| lp.set(lp.get() + 1)))
             .child(
@@ -636,18 +704,35 @@ fn a_scroll_of_its_owners_container_asks_a_layer_on_the_ui_and_on_the_compositor
     let (l, v, sc) = (Rc::clone(&log), Rc::clone(&veto), scroll);
     let mut s = scenario(move || {
         let scrolls = Layer::new().dismiss(DismissPolicy::NONE.scroll(true));
-        let tip_layer = tip.get().then(|| {
-            let region = div()
-                .layer(answering("tip", scrolls.clone(), tip, &l, &v))
-                .child(text("Tip"));
-            deferred(below(), region)
-        });
-        let aside_layer = aside.get().then(|| {
-            let region = div()
-                .layer(answering("aside", scrolls.clone(), aside, &l, &v))
-                .child(text("Aside"));
-            deferred(below(), region)
-        });
+        let tip_layer = {
+            let l = Rc::clone(&l);
+            let v = Rc::clone(&v);
+            let scrolls = scrolls.clone();
+            gui::component::show(
+                move || tip.get(),
+                move || {
+                    let region = div()
+                        .layer(answering("tip", scrolls.clone(), tip, &l, &v))
+                        .child(text("Tip"));
+                    deferred(below(), region)
+                },
+            )
+            .into_element()
+        };
+        let aside_layer = {
+            let l = Rc::clone(&l);
+            let v = Rc::clone(&v);
+            gui::component::show(
+                move || aside.get(),
+                move || {
+                    let region = div()
+                        .layer(answering("aside", scrolls.clone(), aside, &l, &v))
+                        .child(text("Aside"));
+                    deferred(below(), region)
+                },
+            )
+            .into_element()
+        };
         div()
             .child(
                 div()
@@ -709,14 +794,27 @@ fn an_inert_subtree_takes_no_pointer_no_focus_no_layer_and_no_reader() {
     let clicks = Rc::new(Cell::new(0));
     let (l, v, c) = (Rc::clone(&log), Rc::clone(&veto), Rc::clone(&clicks));
     let mut s = scenario(move || {
-        let layer = open.get().then(|| {
-            let region = div()
-                .layer(answering("inner", Layer::new(), open, &l, &v))
-                .child(text("Inner"));
-            deferred(below(), region)
-        });
+        let layer = {
+            let l = Rc::clone(&l);
+            let v = Rc::clone(&v);
+            gui::component::show(
+                move || open.get(),
+                move || {
+                    let region = div()
+                        .layer(answering("inner", Layer::new(), open, &l, &v))
+                        .child(text("Inner"));
+                    deferred(below(), region)
+                },
+            )
+            .into_element()
+        };
         div()
-            .child(div().inert(inert.get()).child(button("Ghost", ghost, &c)).child(layer))
+            .child(
+                div()
+                    .inert(move || inert.get())
+                    .child(button("Ghost", ghost, &c))
+                    .child(layer),
+            )
             .child(button("Live", live, &c))
             .into_element()
     });
@@ -811,26 +909,32 @@ fn relations_name_their_targets_and_a_modal_hides_the_rest_from_assistive_techno
         NodeRef::new(),
     );
     let mut s = scenario(move || {
-        let dialog = open.get().then(|| {
-            let region = div()
-                .node_ref(content)
-                .role(Role::Dialog)
-                .labelled_by(title)
-                .described_by(desc)
-                .described_by(missing)
-                .layer(Layer::new().modal(true).focus_scope(FocusScope::trapped()))
-                .child(text("Edit profile").node_ref(title))
-                .child(text("Make changes here.").node_ref(desc))
-                .child(
-                    div()
-                        .role(Role::ListBox)
-                        .focusable()
-                        .active_descendant(Some(option))
-                        .child(div().role(Role::ListBoxOption).node_ref(option).child(text("Vega")))
-                        .child(div().role(Role::ListBoxOption).child(text("Nova"))),
-                );
-            deferred(Positioning::Fill, div().size(gui::pct(100.0)).child(region))
-        });
+        let dialog = {
+            gui::component::show(
+                move || open.get(),
+                move || {
+                    let region = div()
+                        .node_ref(content)
+                        .role(Role::Dialog)
+                        .labelled_by(title)
+                        .described_by(desc)
+                        .described_by(missing)
+                        .layer(Layer::new().modal(true).focus_scope(FocusScope::trapped()))
+                        .child(text("Edit profile").node_ref(title))
+                        .child(text("Make changes here.").node_ref(desc))
+                        .child(
+                            div()
+                                .role(Role::ListBox)
+                                .focusable()
+                                .active_descendant(Some(option))
+                                .child(div().role(Role::ListBoxOption).node_ref(option).child(text("Vega")))
+                                .child(div().role(Role::ListBoxOption).child(text("Nova"))),
+                        );
+                    deferred(Positioning::Fill, div().size(gui::pct(100.0)).child(region))
+                },
+            )
+            .into_element()
+        };
         div()
             .child(
                 div()
@@ -879,14 +983,21 @@ fn layers_paint_and_take_escape_in_the_order_they_opened() {
     let mut s = scenario(move || {
         // Both at the same place; `late` is declared first in the tree.
         let layer = |name: &'static str, open: Signal<bool>, clicks: &Rc<Cell<u32>>| {
-            open.get().then(|| {
-                let region = div().layer(answering(name, Layer::new(), open, &l, &v)).child(button(
-                    name,
-                    FocusHandle::new(),
-                    clicks,
-                ));
-                deferred(Positioning::At { x: 300.0, y: 200.0 }, region)
-            })
+            let l = Rc::clone(&l);
+            let v = Rc::clone(&v);
+            let clicks = Rc::clone(clicks);
+            gui::component::show(
+                move || open.get(),
+                move || {
+                    let region = div().layer(answering(name, Layer::new(), open, &l, &v)).child(button(
+                        name,
+                        FocusHandle::new(),
+                        &clicks,
+                    ));
+                    deferred(Positioning::At { x: 300.0, y: 200.0 }, region)
+                },
+            )
+            .into_element()
         };
         div()
             .child(div().child(text("A")).child(layer("Late", late, &cl)))
@@ -964,12 +1075,19 @@ fn input_modality_is_one_fact_and_decides_the_ring_of_every_focus_move() {
     let clicks = Rc::new(Cell::new(0));
     let c = Rc::clone(&clicks);
     let mut s = scenario(move || {
-        let layer = open.get().then(|| {
-            let region = div()
-                .layer(Layer::new().focus_scope(FocusScope::new()))
-                .child(button("Inside", inside, &c));
-            deferred(below(), region)
-        });
+        let layer = {
+            let c = Rc::clone(&c);
+            gui::component::show(
+                move || open.get(),
+                move || {
+                    let region = div()
+                        .layer(Layer::new().focus_scope(FocusScope::new()))
+                        .child(button("Inside", inside, &c));
+                    deferred(below(), region)
+                },
+            )
+            .into_element()
+        };
         div()
             .child(div().child(button("Page", page, &c)).child(layer))
             .into_element()

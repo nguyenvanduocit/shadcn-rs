@@ -16,7 +16,7 @@ use gui::app::Scenario;
 use gui::interact::Flag;
 use gui::prelude::*;
 use gui::reactive::Signal;
-use gui::{Color, Element, FocusHandle, Interaction, ListState, ScrollHandle, div, text, text_input, virtual_list};
+use gui::{Color, Element, FocusHandle, Interaction, ListState, ScrollHandle, div, text, text_input, virtual_each};
 
 /// The background of the node named `name` as the last frame painted it.
 fn look(s: &Scenario, name: &str) -> Option<Color> {
@@ -80,7 +80,7 @@ fn a_focused_node_moved_to_another_box_lights_that_box_in_the_first_frame() {
     let (ia, ib) = (Interaction::new(), Interaction::new());
     let mut s = Scenario::measuring(
         move || -> Element {
-            let boxed = |name: &'static str, holds: bool| {
+            let boxed = move |name: &'static str, in_second: bool| {
                 let i = if name == "a" { ia } else { ib };
                 div()
                     .named(name)
@@ -88,10 +88,12 @@ fn a_focused_node_moved_to_another_box_lights_that_box_in_the_first_frame() {
                     .padding(10.0)
                     .height(44.0)
                     .background(i.when(Flag::FocusWithin, Color::WHITE, Color::BLACK))
-                    .children(holds.then(|| div().track_focus(focus).size(24.0)))
+                    .child(gui::component::show(
+                        move || in_b.get() == in_second,
+                        move || div().track_focus(focus).size(24.0),
+                    ))
             };
-            let b = in_b.get();
-            div().child(boxed("a", !b)).child(boxed("b", b)).into_element()
+            div().child(boxed("a", false)).child(boxed("b", true)).into_element()
         },
         400,
         200,
@@ -182,23 +184,25 @@ fn a_pinned_focused_row_stays_when_a_sibling_comes_before_its_list() {
     let st = state;
     let mut s = Scenario::measuring(
         move || -> Element {
-            let list = virtual_list(
+            let list = virtual_each(
                 &st,
-                10_000,
+                || 10_000,
                 |i| i,
-                move |i| {
+                move |row| {
+                    let i = row.key();
                     let d = div().height(24.0).child(text(format!("row {i}")));
                     if i == 3 { d.track_focus(focus) } else { d }.into_element()
                 },
             )
             .height(300.0);
-            let page = div().width(300.0);
-            let page = if before.get() {
-                page.child(div().height(20.0).child(text("before")))
-            } else {
-                page
-            };
-            page.child(div().child(list)).into_element()
+            div()
+                .width(300.0)
+                .child(gui::component::show(
+                    move || before.get(),
+                    || div().height(20.0).child(text("before")),
+                ))
+                .child(div().child(list))
+                .into_element()
         },
         300,
         400,

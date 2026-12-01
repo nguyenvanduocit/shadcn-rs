@@ -57,7 +57,7 @@ fn a_steady_frame_visits_nothing() {
             assert_eq!(r.layout.calls, 0, "nothing is laid out");
             assert_eq!(r.paint.visited, 0, "the painter visits no node: {}", r.paint);
             assert_eq!(r.paint.recorded, 0);
-            assert!(r.rendered.is_empty());
+            assert!(r.setups.is_empty());
         });
     });
 }
@@ -120,7 +120,7 @@ fn a_paint_binding_records_its_chunk_alone() {
         s.act("colour", || colour.set(Color::hex(0x18181b)));
         let r = s.frame("coloured").unwrap();
         pass.measured(|| {
-            assert!(r.rendered.is_empty(), "no component renders: {:?}", r.rendered);
+            assert!(r.setups.is_empty(), "no component sets up: {:?}", r.setups);
             assert_eq!(r.visits.resolved, 1, "the bound node alone resolves: {}", r.visits);
             assert!(r.visits.walked <= 2, "on the path to it: {}", r.visits);
             assert_eq!(r.visits.placed, 1, "{}", r.visits);
@@ -171,7 +171,7 @@ fn an_icon_stroke_binding_records_its_chunk_alone() {
         s.act("stroke", || width.set(1.5));
         let r = s.frame("thinner").unwrap();
         pass.measured(|| {
-            assert!(r.rendered.is_empty(), "no component renders: {:?}", r.rendered);
+            assert!(r.setups.is_empty(), "no component sets up: {:?}", r.setups);
             assert_eq!(r.visits.resolved, 1, "the icon alone resolves: {}", r.visits);
             assert_eq!(r.layout.misses, 0, "a stroke lays out nothing");
             assert_eq!(r.paint.recorded, 1, "its chunk alone records: {}", r.paint);
@@ -218,7 +218,7 @@ fn an_input_colour_binding_records_its_chunk_alone() {
         s.act("colour", || colour.set(Color::hex(0x18181b)));
         let r = s.frame("coloured").unwrap();
         pass.measured(|| {
-            assert!(r.rendered.is_empty(), "no component renders: {:?}", r.rendered);
+            assert!(r.setups.is_empty(), "no component sets up: {:?}", r.setups);
             assert_eq!(r.visits.resolved, 1, "the input alone resolves: {}", r.visits);
             assert_eq!(r.layout.misses, 0, "a colour lays out nothing");
             assert_eq!(r.paint.recorded, 1, "its chunk alone records: {}", r.paint);
@@ -267,7 +267,7 @@ fn a_layout_binding_lays_out_and_renders_nothing() {
         s.act("width", || width.set(80.0));
         let r = s.frame("wider").unwrap();
         pass.measured(|| {
-            assert!(r.rendered.is_empty(), "no component renders: {:?}", r.rendered);
+            assert!(r.setups.is_empty(), "no component sets up: {:?}", r.setups);
             assert_eq!(r.visits.resolved, 1, "the bound node alone resolves: {}", r.visits);
             assert!(r.layout.misses > 0, "and is laid out again: {:?}", r.layout);
             assert!(r.visits.placed <= 3, "the node and what its size moves: {}", r.visits);

@@ -207,6 +207,22 @@ impl<T: 'static, M: Choice<T>> std::fmt::Debug for Select<T, M> {
     }
 }
 
+/// The select data enumerates options directly. Group labels and separators
+/// live in the surrounding presentation and occupy no option index.
+impl<T: Clone + PartialEq + 'static, M: Choice<T>> gui::list::ListRows for Select<T, M> {
+    fn row_count(&self) -> u64 {
+        u64::try_from(self.item_count()).unwrap_or(u64::MAX)
+    }
+
+    fn item_count(&self) -> usize {
+        self.known.with(|items| items.len())
+    }
+
+    fn item_position(&self, index: usize) -> Option<usize> {
+        (index < self.item_count()).then(|| index.saturating_add(1))
+    }
+}
+
 impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
     /// A select holding `value` and opening as `open` says, navigating in
     /// `direction`; made in its root's setup (its watchers live in that

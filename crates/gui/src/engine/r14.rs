@@ -278,24 +278,30 @@ fn shutdown_release_through_the_pipeline() {
 /// waits on a later, unrelated drain point. Its own panic goes on.
 #[test]
 fn a_check_that_panics_releases_what_it_left_as_it_ends() {
-    use crate::element::{IntoElement, div};
+    use crate::element::IntoElement;
     let ran = Rc::new(Cell::new(false));
     let armed = Rc::new(Cell::new(false));
     let (r, a) = (Rc::clone(&ran), Rc::clone(&armed));
     let ui = move || {
-        if a.get() && crate::engine::forking() {
-            let r = Rc::clone(&r);
-            when_live(move || r.set(true));
-            panic!("the check fails");
-        }
-        div().into_element()
+        crate::text_bound(move || {
+            if a.get() && crate::engine::forking() {
+                let r = Rc::clone(&r);
+                when_live(move || r.set(true));
+                panic!("the check fails");
+            }
+            String::new()
+        })
+        .into_element()
     };
     let mut s = crate::app::Scenario::measuring(ui, 100, 100, 1.0).unwrap();
     s.check_cold(false);
     s.settle().unwrap();
     armed.set(true);
     let p = catch_unwind(std::panic::AssertUnwindSafe(|| s.check_now())).unwrap_err();
-    assert_eq!(fault_of(&p), "the check fails");
+    let diagnostic = fault_of(&p);
+    let (context, cause) = diagnostic.rsplit_once(": ").expect("the bound source names its site");
+    assert!(context.starts_with("gui: text_spans in `app` at ") && context.contains("engine/r14.rs:"));
+    assert_eq!(cause, "the check fails");
     assert!(ran.get(), "released as the check ended");
     assert_eq!(super::releases_pending(), 0);
 }

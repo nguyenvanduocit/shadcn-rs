@@ -1631,8 +1631,6 @@ macro_rules! parts_whole {
 pub(crate) use parts_whole;
 
 parts_whole!(
-    crate::component::Priority,
-    crate::component::Rendered,
     crate::reactive::Scope,
     crate::layer::LayerHandle,
     crate::mailbox::Address,
@@ -2949,7 +2947,7 @@ pub(crate) fn unique_id_in(kind: &'static IdKind, leases: &IdLeases) -> u64 {
 /// Ids run out (2^63 handed out in one process): never in practice;
 /// reported rather than an id reused.
 #[expect(clippy::panic, reason = "an id handed out twice would be a silent bug")]
-fn exhausted_ids() -> ! {
+pub(crate) fn exhausted_ids() -> ! {
     panic!("gui: the process handed out 2^63 ids")
 }
 

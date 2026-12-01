@@ -175,6 +175,8 @@ pub enum Row {
     Item {
         section: usize,
         item: usize,
+        /// One-based rank among the items in this list or footer.
+        position: usize,
         first: bool,
         last: bool,
     },
@@ -231,6 +233,21 @@ impl FlatRows {
     #[must_use]
     pub fn key(&self, row: usize) -> ElementKey {
         self.rows.get(row).map_or(0, |r| row_key(&self.sections, r))
+    }
+
+    /// Number of options in the scrollable list, excluding headings, separators and footer actions.
+    #[must_use]
+    pub fn item_count(&self) -> usize {
+        self.main
+    }
+
+    /// One-based option rank at a display row, computed when its section is flattened.
+    #[must_use]
+    pub fn item_position(&self, index: usize) -> Option<usize> {
+        match self.rows.get(index)? {
+            Row::Item { position, .. } => Some(*position),
+            _ => None,
+        }
     }
 
     /// The index among the items the keys reach of the option at `set`
@@ -344,6 +361,7 @@ fn flatten_into(
     }
     let any = shown.iter().any(|k| !k.is_empty());
     let mut rows = Vec::new();
+    let before = reach.len();
     for ((section, s), kept) in sections.iter().enumerate().zip(&shown) {
         match s {
             CommandSection::Separator => rows.push(Row::Separator { section }),
@@ -378,6 +396,7 @@ fn flatten_into(
                     rows.push(Row::Item {
                         section,
                         item,
+                        position: reach.len().saturating_sub(before),
                         first: grouped && k == 0 && heading.is_none(),
                         last: grouped && k == last_k,
                     });
@@ -430,6 +449,18 @@ pub struct CommandList {
     pub state: ListState,
     nodes: gui::Keyed<(bool, usize, usize), NodeRef>,
     pub on_select: Option<Callback<CommandItem>>,
+}
+
+impl gui::list::ListRows for CommandList {
+    fn row_count(&self) -> u64 {
+        self.flat.with(|f| u64::try_from(f.0.rows.len()).unwrap_or(u64::MAX))
+    }
+    fn item_count(&self) -> usize {
+        self.flat.with(|f| f.0.item_count())
+    }
+    fn item_position(&self, index: usize) -> Option<usize> {
+        self.flat.with(|f| f.0.item_position(index))
+    }
 }
 
 /// What picking an item does at the root.

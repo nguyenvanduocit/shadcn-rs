@@ -128,7 +128,7 @@ fn fixture(n: Nodes, shift: Signal<bool>) -> Scenario {
             let b = node("B", n.b, Cursor::Grab)
                 .focusable()
                 .position(Position::Absolute)
-                .left(if shift.get() { 0. } else { 100. })
+                .left(move || if shift.get() { 0. } else { 100. })
                 .top(0.)
                 .size(80.);
             node("R", n.root, Cursor::Default)

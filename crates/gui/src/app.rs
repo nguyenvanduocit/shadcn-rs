@@ -248,8 +248,8 @@ impl crate::engine::Ending for Closing {
 impl Pipeline {
     /// A pipeline for `component`, the app's root render. With `trace`, the
     /// reactive runtime records what each frame wrote and read.
-    pub fn new(component: impl Fn() -> Element + 'static, trace: bool) -> Self {
-        Self::made(trace, |_| component)
+    pub fn new<E: IntoElement>(component: impl FnOnce() -> E + Clone + 'static, trace: bool) -> Self {
+        Self::made(trace, |_| move || component().into_element())
     }
 
     /// A pipeline whose root render `make` gives, made in the window's
@@ -257,7 +257,7 @@ impl Pipeline {
     /// app's setup) reads and schedules is the window's. A `make` that
     /// panicked inside another window's turn (whose arbiter has the panic)
     /// leaves the window empty.
-    pub(crate) fn made<C: Fn() -> Element + 'static>(
+    pub(crate) fn made<C: FnOnce() -> Element + Clone + 'static>(
         trace: bool,
         make: impl FnOnce(&crate::engine::Turn) -> C,
     ) -> Self {
@@ -265,11 +265,10 @@ impl Pipeline {
             reactive::start_trace();
         }
         let focus = crate::focus::FocusRoot::new();
-        let component: Box<dyn Fn() -> Element> = match crate::engine::turn(&focus, make) {
-            Some(c) => Box::new(c),
-            None => Box::new(|| Element::Empty),
+        let root = match crate::engine::turn(&focus, make) {
+            Some(component) => Root::of_pipeline(component),
+            None => Root::of_pipeline(|| Element::Empty),
         };
-        let root = Root::of_pipeline(component);
         Self {
             _closing: crate::engine::Ends::new(Closing {
                 window: Rc::clone(&focus),
@@ -618,12 +617,6 @@ impl Pipeline {
         self.tree.field_claims()
     }
 
-    /// The focus handles layout finds nodes by.
-    #[cfg(test)]
-    pub(crate) fn focus_entries(&self) -> usize {
-        self.tree.focus_entries()
-    }
-
     /// What layout and input keep for text fields, for tests to see it
     /// stays bounded.
     #[cfg(test)]
@@ -956,7 +949,7 @@ impl Pipeline {
             // focus was, and one more pass, over where it is, settles them.
             // Asked before settling, which takes where it is in.
             let moved = !self.tree.focus_settled(self.input_state.state());
-            // Post-flush: scroll handles' hooks, `on_mounted`, `on_updated`.
+            // Post-flush: scroll handles' hooks, `on_mounted`.
             // And the layers' focus rules, on the frame just laid out
             // (ADR-0024); settling takes in where focus is now.
             // A leaving row the pass found offstage ends its exit (D046 §4):
@@ -995,7 +988,7 @@ impl Pipeline {
         // in this resolve, so the frame an exit ends in shows it gone.
         crate::component::publish_exits_play(self.motion.exits_play());
         crate::component::end_exits_due(clock::frame_nanos());
-        let (built, leaving) = reactive::in_phase(reactive::Phase::Render, false, || self.root.resolve_leaving());
+        let (root, leaving) = reactive::in_phase(reactive::Phase::Render, false, || self.root.resolve_leaving());
         // What the instances that left hold captured gets its cancel while
         // they are alive, in the frame that last held their nodes. Freeze
         // them for layout, then dispose in tree order once Motion has
@@ -1008,7 +1001,6 @@ impl Pipeline {
             });
         }
         leaving.freeze();
-        let root = self.motion.splice(built);
         let t1 = Instant::now();
         self.motion.begin();
         if self.trackers.whole.replace(false) {
@@ -1055,10 +1047,7 @@ impl Pipeline {
             self.layout_stats.add(stats);
             self.visits.add(visits);
         }
-        let again = {
-            let tree = &self.tree;
-            self.motion.finish(self.last_root.as_ref(), &|p| tree.holds(p))
-        };
+        let again = self.motion.finish(self.last_root.as_ref());
         reactive::in_phase(reactive::Phase::Render, false, || {
             leaving.end_with_stages(self.motion.reached())
         });
@@ -1225,7 +1214,7 @@ impl Pipeline {
         self.held = target.held();
         report.number = self.frames;
         report.reactive = reactive::take_trace();
-        report.rendered = crate::component::take_rendered();
+        report.setups = crate::component::take_setups();
         report.bindings = crate::component::take_bindings();
         report.shaped = shaped;
         report.timings = Timings {
@@ -1289,7 +1278,7 @@ impl Pipeline {
             number: self.frames,
             causes: vec!["compositor frame".to_owned()],
             reactive: crate::reactive::ReactiveTrace::default(),
-            rendered: Vec::new(),
+            setups: Vec::new(),
             bindings: 0,
             shaped: 0,
             timings: Timings {
@@ -1380,7 +1369,7 @@ impl Pipeline {
                     // shaped): a cancelled check unwinds at the next one
                     // and reports `Cancelled` (ADR-0028, ADR-0034 S10).
                     let mut motion = motion.clone();
-                    let root = motion.splice(frame.resolve());
+                    let root = frame.resolve();
                     crate::engine::cancel_point();
                     motion.begin();
                     let cold = crate::layout::layout_carrying(
@@ -1652,7 +1641,7 @@ pub fn cold_check_asked() -> bool {
 }
 
 /// How many times one frame may be resolved and laid out while post-flush
-/// hooks (scroll handles', `on_mounted`, `on_updated`), renders they dirty or
+/// hooks (scroll handles', `on_mounted`), renders they dirty or
 /// what moves keep changing it.
 const LAYOUT_PASSES: usize = 4;
 
@@ -2067,7 +2056,7 @@ impl WindowHandler for Live {
 /// what the debug tools do from the start.
 pub fn run<C>(title: &str, setup: impl FnOnce() -> C + Send + 'static, mut options: RunOptions) -> !
 where
-    C: Fn() -> Element + 'static,
+    C: FnOnce() -> Element + Clone + 'static,
 {
     if let Some(log) = std::env::var_os("GUI_REPLAY") {
         crate::field::run_replay(log, setup, options);
@@ -2092,7 +2081,7 @@ pub fn offscreen<C>(
     interval: Duration,
 ) -> Result<window::Offscreen, String>
 where
-    C: Fn() -> Element + 'static,
+    C: FnOnce() -> Element + Clone + 'static,
 {
     let field = crate::field::FieldConfig::configured(options.field.take());
     window::Offscreen::start_field(move || live(setup, options), size, scale, interval, field)
@@ -2101,7 +2090,7 @@ where
 /// The window's handler, made on the UI thread: `setup` runs there first.
 fn live<C>(setup: impl FnOnce() -> C, options: RunOptions) -> Box<dyn WindowHandler>
 where
-    C: Fn() -> Element + 'static,
+    C: FnOnce() -> Element + Clone + 'static,
 {
     let debug = options.debug;
     let attached = (debug.attach || std::env::var_os("GUI_DEVTOOLS").is_some())
@@ -2256,8 +2245,8 @@ struct ReplayWindow {
 impl Scenario {
     /// A scenario rendering `component` in a `width`×`height` logical window
     /// at `scale` into `dir`.
-    pub fn new(
-        component: impl Fn() -> Element + 'static,
+    pub fn new<E: IntoElement>(
+        component: impl FnOnce() -> E + Clone + 'static,
         dir: &Path,
         width: u32,
         height: u32,
@@ -2269,8 +2258,8 @@ impl Scenario {
 
     /// A scenario as [`Self::new`] makes, that writes no files: its frames
     /// are only measured.
-    pub fn measuring(
-        component: impl Fn() -> Element + 'static,
+    pub fn measuring<E: IntoElement>(
+        component: impl FnOnce() -> E + Clone + 'static,
         width: u32,
         height: u32,
         scale: f32,
@@ -2278,8 +2267,8 @@ impl Scenario {
         Self::create(component, None, width, height, scale)
     }
 
-    fn create(
-        component: impl Fn() -> Element + 'static,
+    fn create<E: IntoElement>(
+        component: impl FnOnce() -> E + Clone + 'static,
         dir: Option<PathBuf>,
         width: u32,
         height: u32,
@@ -2296,7 +2285,7 @@ impl Scenario {
         Self::from_pipeline(pipeline, dir, (pw, ph), blank, scale, None)
     }
 
-    pub(crate) fn field_replay<C: Fn() -> Element + 'static>(
+    pub(crate) fn field_replay<E: IntoElement, C: FnOnce() -> E + Clone + 'static>(
         setup: impl FnOnce() -> C,
         options: RunOptions,
         size: (u32, u32),
@@ -3055,7 +3044,7 @@ fn slug(name: &str) -> String {
 /// `scale` device pixels to one.
 pub fn snapshot(view: impl IntoElement, path: &Path, width: u32, height: u32, scale: f32) -> Result<(), ScenarioError> {
     let element = view.into_element();
-    let mut pipeline = Pipeline::new(move || element.clone(), false);
+    let mut pipeline = Pipeline::new(move || element, false);
     clock::script_fresh(Duration::ZERO);
     let size = |v: u32| crate::text::physical(crate::convert::u32_to_f32(v), scale);
     let (pw, ph) = (size(width), size(height));
@@ -3153,25 +3142,24 @@ mod tests {
     fn two_boxes(
         swapped: crate::reactive::Signal<bool>,
         log: &std::rc::Rc<std::cell::RefCell<Vec<String>>>,
-    ) -> impl Fn() -> Element + 'static {
+    ) -> impl Fn() -> Element + Clone + 'static {
         let into = std::rc::Rc::clone(log);
         move || {
-            let boxed = |who: &'static str, left: f32| {
+            let boxed = |who: &'static str, was_left: bool| {
                 let log = std::rc::Rc::clone(&into);
                 div()
                     .key(u64::from(who.as_bytes()[0]))
                     .position(Position::Absolute)
-                    .left(left)
+                    .left(move || if swapped.get() == was_left { 200.0 } else { 0.0 })
                     .top(0.0)
                     .width(100.0)
                     .height(40.0)
                     .on_hover(move |on| log.borrow_mut().push(format!("{who} {on}")))
             };
-            let (a, b) = if swapped.get() { (200.0, 0.0) } else { (0.0, 200.0) };
             div()
                 .size(pct(100.0))
-                .child(boxed("A", a))
-                .child(boxed("B", b))
+                .child(boxed("A", true))
+                .child(boxed("B", false))
                 .into_element()
         }
     }
@@ -3303,7 +3291,7 @@ mod tests {
                     move || {
                         div()
                             .interaction(crate::interact::Interaction::new())
-                            .child(text(n.get().to_string()))
+                            .child(crate::text_bound(move || n.get().to_string()))
                             .into_element()
                     },
                     100,
@@ -3315,6 +3303,7 @@ mod tests {
                 s.frame("first").expect("a frame");
                 s.act("tick", || n.set(1));
                 s.frame("second").expect("a frame");
+                assert!(s.locate("1").is_ok());
                 let next = crate::reactive::Signal::new(0_u8);
                 BuildHasherDefault::<DefaultHasher>::default().hash_one(next)
             })
@@ -3351,7 +3340,7 @@ mod tests {
                 move || {
                     div()
                         .interaction(crate::interact::Interaction::new())
-                        .child(text(n.get().to_string()))
+                        .child(crate::text_bound(move || n.get().to_string()))
                         .into_element()
                 },
                 100,
@@ -3370,6 +3359,7 @@ mod tests {
             let before = crate::engine::fork_work_done();
             small.frame("checked").expect("a frame");
             let done = crate::engine::fork_work_done() - before;
+            assert!(small.locate("1").is_ok());
             drop((small, big));
             done
         };
@@ -3386,11 +3376,15 @@ mod tests {
     fn a_dropped_cold_check_keeps_its_build_panic() {
         let mut s = Scenario::measuring(
             || {
-                if crate::engine::forking() {
-                    crate::engine::drop_fork("a test site");
-                    std::panic::panic_any("the cold build fails");
-                }
-                div().size(10.0).into_element()
+                div()
+                    .width(|| {
+                        if crate::engine::forking() {
+                            crate::engine::drop_fork("a test site");
+                            std::panic::panic_any("the cold build fails");
+                        }
+                        10.0
+                    })
+                    .height(10.0)
             },
             100,
             50,
@@ -3418,7 +3412,12 @@ mod tests {
     fn the_identity_referee_follows_the_cold_check() {
         let n = crate::reactive::Signal::new(0_u32);
         let mut s = Scenario::measuring(
-            move || div().size(10.0).child(text(format!("{}", n.get()))).into_element(),
+            move || {
+                div()
+                    .size(10.0)
+                    .child(crate::text_bound(move || n.get().to_string()))
+                    .into_element()
+            },
             100,
             50,
             1.0,
@@ -3453,12 +3452,14 @@ mod tests {
         let n = crate::reactive::Signal::new(0_u32);
         let mut s = Scenario::measuring(
             move || {
-                if crate::engine::forking() && a.get() {
-                    crate::engine::drop_fork("a test site");
-                }
                 div()
-                    .size(10.0 + f32::from(u16::try_from(n.get()).unwrap_or(0)))
-                    .into_element()
+                    .width(move || {
+                        if crate::engine::forking() && a.get() {
+                            crate::engine::drop_fork("a test site");
+                        }
+                        10.0 + f32::from(u16::try_from(n.get()).unwrap_or(0))
+                    })
+                    .height(10.0)
             },
             100,
             50,
@@ -3532,14 +3533,17 @@ mod tests {
         let shown = show;
         let mut s = Scenario::measuring(
             move || {
-                let groups = shown.get().then(|| {
-                    // A faded box inside a faded box, each over what it
-                    // holds: two layers at once.
-                    div()
-                        .opacity(0.5)
-                        .background(Color::BLACK)
-                        .child(div().opacity(0.5).background(Color::WHITE).child(text("nested")))
-                });
+                let groups = crate::component::show(
+                    move || shown.get(),
+                    || {
+                        // A faded box inside a faded box, each over what it
+                        // holds: two layers at once.
+                        div()
+                            .opacity(0.5)
+                            .background(Color::BLACK)
+                            .child(div().opacity(0.5).background(Color::WHITE).child(text("nested")))
+                    },
+                );
                 div().size(pct(100.0)).child(groups).into_element()
             },
             200,
@@ -3655,19 +3659,28 @@ mod tests {
         let (run, more) = (crate::reactive::Signal::new(false), crate::reactive::Signal::new(false));
         let mut s = Scenario::measuring(
             move || {
-                let on = run.get();
-                if on && !more.get_untracked() {
-                    crate::component::after_layout(move || more.set(true));
-                }
+                crate::Effect::new(move || {
+                    if run.get() && !more.get_untracked() {
+                        crate::component::after_layout(move || more.set(true));
+                    }
+                });
                 div()
-                    .child(div().named("grown").width(if on { 30.0 } else { 20.0 }).height(5.0))
+                    .child(
+                        div()
+                            .named("grown")
+                            .width(move || if run.get() { 30.0 } else { 20.0 })
+                            .height(5.0),
+                    )
                     .child(
                         div()
                             .named("painted")
                             .size(5.0)
-                            .background(if on { Color::BLACK } else { Color::WHITE }),
+                            .background(move || if run.get() { Color::BLACK } else { Color::WHITE }),
                     )
-                    .children(more.get().then(|| div().named("added").size(5.0)))
+                    .child(crate::component::show(
+                        move || more.get(),
+                        || div().named("added").size(5.0),
+                    ))
                     .into_element()
             },
             200,
@@ -3719,16 +3732,18 @@ mod tests {
         let (run, step) = (crate::reactive::Signal::new(false), crate::reactive::Signal::new(0_u16));
         let mut s = Scenario::measuring(
             move || {
-                let n = step.get();
                 // Each pass moves every box again (a post hook writes the
                 // step), up to the passes a frame takes.
-                if run.get() {
-                    crate::component::after_layout(move || step.set(step.get_untracked() + 1));
-                }
+                crate::Effect::new(move || {
+                    if run.get() {
+                        let n = step.get();
+                        crate::component::after_layout(move || step.set(n + 1));
+                    }
+                });
                 div()
                     .children((0..100).map(|_| {
                         div()
-                            .width(10.0 + f32::from(n))
+                            .width(move || 10.0 + f32::from(step.get()))
                             .height(2.0)
                             .child(div().width(pct(100.0)).height(1.0))
                     }))

@@ -52,7 +52,6 @@ fn a_scroll_records_nothing_again_and_lays_out_nothing() {
 /// A box faded or moved by a transition: every frame of it writes property
 /// entries only.
 fn moving(shown: Signal<bool>, opacity: bool) -> impl IntoElement {
-    let on = shown.get();
     let b = div()
         .width(120.0)
         .height(40.0)
@@ -61,10 +60,11 @@ fn moving(shown: Signal<bool>, opacity: bool) -> impl IntoElement {
         .ease(Easing::Linear)
         .child(text("moving"));
     let b = if opacity {
-        b.transition(Properties::OPACITY).opacity(if on { 1.0 } else { 0.2 })
+        b.transition(Properties::OPACITY)
+            .opacity(move || if shown.get() { 1.0 } else { 0.2 })
     } else {
         b.transition(Properties::TRANSFORM)
-            .translate_y(Calc::px(if on { 0.0 } else { 40.0 }))
+            .translate_y(move || Calc::px(if shown.get() { 0.0 } else { 40.0 }))
     };
     div().size(pct(100.0)).padding(8.0).child(b)
 }
@@ -205,24 +205,29 @@ fn paint_holds_the_same_across_grow_and_shrink_cycles() {
             div()
                 .display(Display::Flex)
                 .flex_direction(FlexDirection::Column)
-                .children((0..n.get()).map(|i| {
-                    let row = div()
-                        .height(4.0)
-                        .background(if i % 2 == 0 { Color::hex(0xf4f4f5) } else { Color::WHITE })
-                        .child(text(format!("{i}")));
-                    if i % 5 == 0 {
-                        let cast = Shadow {
-                            x: 0.0,
-                            y: 1.0,
-                            blur: 2.0,
-                            spread: 0.0,
-                            color: Color::BLACK,
-                        };
-                        row.shadow(gui::style::Shadows::repeat(8, cast))
-                    } else {
-                        row
-                    }
-                }))
+                .child(gui::component::each(
+                    move || (0..n.get()).collect(),
+                    |i| *i,
+                    |row| {
+                        let i = row.key();
+                        let row = div()
+                            .height(4.0)
+                            .background(if i % 2 == 0 { Color::hex(0xf4f4f5) } else { Color::WHITE })
+                            .child(text(format!("{i}")));
+                        if i % 5 == 0 {
+                            let cast = Shadow {
+                                x: 0.0,
+                                y: 1.0,
+                                blur: 2.0,
+                                spread: 0.0,
+                                color: Color::BLACK,
+                            };
+                            row.shadow(gui::style::Shadows::repeat(8, cast))
+                        } else {
+                            row
+                        }
+                    },
+                ))
                 .into_element()
         },
         300,

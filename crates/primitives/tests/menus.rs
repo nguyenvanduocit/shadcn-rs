@@ -56,7 +56,7 @@ fn hand_out_push<T: Clone + 'static>(to: Signal<Vec<T>>, v: T) {
     gui::Effect::new(move || gui::untracked(|| to.update(|t| t.push(v.clone()))));
 }
 
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 800, 600, 1.0).expect("a scenario");
     // Every frame is checked against a cold one (a render is pure),
     // with `GUI_COLD_CHECK` set or not, so the menus' virtual lists
@@ -2885,17 +2885,15 @@ fn a_navigation_viewport_replaced_in_one_update_still_shows_the_panels() {
         gui::component::once::component(move || {
             let nav = NavigationMenu::new(value, NavOptions::DEFAULT);
             out.set(Some(nav));
-            let viewport = gui::component::once::component(move || {
-                nav.use_viewport();
-                Element::Empty
-            });
             nav.root(div())
                 .child(nav.list(div()))
-                .child(
-                    div()
-                        .key(gui::key_of(if which.get() { "second" } else { "first" }))
-                        .child(viewport),
-                )
+                .child(gui::component::dynamic_view(
+                    move || which.get(),
+                    move |_| {
+                        nav.use_viewport();
+                        Element::Empty
+                    },
+                ))
                 .into_element()
         })
         .into_element()
@@ -2931,13 +2929,14 @@ fn a_filter_registered_again_with_the_same_field_stays_the_levels_filter() {
             hand_out(level, Some(dd.menu()));
             let picked = Rc::clone(&picked);
             let menu = dd.menu();
-            let search = div()
-                .key(gui::key_of(if which.get() { "second" } else { "first" }))
-                .child(gui::component::once::component(move || {
+            let search = gui::component::dynamic_view(
+                move || which.get(),
+                move |_| {
                     let filter = DropdownMenuFilter::new(menu, field, true, false);
                     filter.field(gui::text_input(&field).width(140.0)).into_element()
-                }))
-                .into_element();
+                },
+            )
+            .into_element();
             let mut kids = vec![search];
             kids.extend(items(menu, &foci, &picked, false));
             div()

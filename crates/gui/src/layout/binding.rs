@@ -1,5 +1,5 @@
+use crate::element::BoundText;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use crate::style::Style;
 use crate::value::{Bound, Mounted};
@@ -457,7 +457,7 @@ pub(super) struct HeldNode {
     /// Each span's held bound writes, by its place.
     pub(super) spans: Vec<(usize, Vec<HeldWrite>)>,
     /// The bound text (`None` inside: it never gave one).
-    pub(super) text: Option<Option<Arc<str>>>,
+    pub(super) text: Option<Option<BoundText>>,
     /// The drawing (`None` inside: it never drew).
     pub(super) draw: Option<Option<crate::chunk::Drawing>>,
     /// Its held bound attributes ([`super::attrs::AttrBinding`]).
@@ -821,5 +821,6 @@ impl StyleBinding {
 
 /// Its memo holds the text as shown: a resolve that finds it unchanged
 /// shares it, copying nothing.
-pub(super) type TextBinding = Tracked<dyn Fn() -> String, Arc<str>>;
+pub(super) type TextBinding = Tracked<dyn Fn() -> Vec<crate::element::Span>, BoundText>;
+
 pub(super) type DrawBinding = Tracked<dyn Fn() -> crate::chunk::Drawing, crate::chunk::Drawing>;

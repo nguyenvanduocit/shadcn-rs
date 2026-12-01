@@ -16,7 +16,7 @@ const N: usize = 12;
 type Installed = Rc<Cell<Option<ThemeHandle>>>;
 
 /// An app installing the default theme, around `N` swatches `swatch` makes.
-fn app(swatch: fn(ThemeHandle) -> gui::Div) -> (impl Fn() -> gui::Element, Installed) {
+fn app(swatch: fn(ThemeHandle) -> gui::Div) -> (impl Fn() -> gui::Element + Clone, Installed) {
     let installed: Installed = Rc::new(Cell::new(None));
     let keep = Rc::clone(&installed);
     let render = move || {
@@ -83,7 +83,7 @@ fn theme_sources_hold_no_tracker_and_wake_by_group() {
     let n = u64::try_from(N).unwrap_or(u64::MAX);
     s.act("dark", || t.update(|t| t.scheme = Scheme::Dark));
     let r = s.frame("dark").expect("a frame");
-    assert!(r.rendered.is_empty(), "no instance renders");
+    assert!(r.setups.is_empty(), "no instance sets up");
     assert_eq!(r.bindings, n, "the scheme runs the colour mounts alone");
     let painted = Theme::default().scheme(Scheme::Dark).palette().painted().card;
     assert_eq!(background(&s), Some(painted));

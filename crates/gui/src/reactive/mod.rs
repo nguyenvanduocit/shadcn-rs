@@ -199,11 +199,6 @@ pub(crate) fn has_owner() -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RenderNode(runtime::NodeId);
 
-/// While a render's mark runs: the signal whose write woke it.
-pub(crate) fn waking() -> Option<SignalRef> {
-    runtime::with(|rt| rt.waking)
-}
-
 /// What a [`RenderNode`] runs when something it read changed; one may be
 /// shared by several ([`RenderNode::marking`]).
 pub(crate) type Mark = runtime::Run;

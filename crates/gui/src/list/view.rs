@@ -1612,8 +1612,8 @@ mod tests {
     fn a_virtual_list_check_interrupted_after_its_first_write_leaves_the_engine_as_one_never_checked() {
         fn run(check: bool) -> Vec<String> {
             use crate::app::Scenario;
-            use crate::element::{IntoElement, div, text};
-            use crate::list::virtual_list;
+            use crate::element::{IntoElement, div};
+            use crate::list::virtual_each;
             use crate::styled::Styled;
             const ROWS: u32 = 1_000;
             static KIND: crate::engine::IdKind = crate::engine::IdKind::new("v5 slice");
@@ -1634,20 +1634,23 @@ mod tests {
             let (st, armed) = (list, Rc::clone(&trip));
             let ui = move || {
                 let armed = Rc::clone(&armed);
-                let row = move |i: u64| {
-                    if let Some(at) = armed.get()
-                        && crate::engine::forking()
-                        && crate::engine::fork_work_done() > at
-                    {
-                        armed.set(None);
-                        panic!("a row of the check fails");
-                    }
-                    let shown = view.with(|v| v.row(usize::try_from(i).unwrap_or(usize::MAX)));
-                    div().height(24.0).child(text(format!("row {shown:?}"))).into_element()
+                let row = move |row: crate::list::ListRow| {
+                    let armed = Rc::clone(&armed);
+                    div().height(24.0).child(crate::text_bound(move || {
+                        if let Some(at) = armed.get()
+                            && crate::engine::forking()
+                            && crate::engine::fork_work_done() > at
+                        {
+                            armed.set(None);
+                            panic!("a row of the check fails");
+                        }
+                        let shown = view.with(|v| v.row(usize::try_from(row.index()).unwrap_or(usize::MAX)));
+                        format!("row {shown:?}")
+                    }))
                 };
                 div()
                     .width(300.0)
-                    .child(virtual_list(&st, u64::from(ROWS), |i| i, row).height(400.0))
+                    .child(virtual_each(&st, || u64::from(ROWS), |i| i, row).height(400.0))
                     .into_element()
             };
             let mut s = Scenario::measuring(ui, 300, 400, 1.0).unwrap();
@@ -1775,6 +1778,8 @@ mod tests {
         let c = Collection::new([2_u32, 3, 1]);
         let list = ListState::new(24.0);
         let (views, shown) = views_into(&list, 3);
+        let address = views.0.shared.slot().to.as_ref().expect("worker mailbox").address();
+        let arrive = || assert!(crate::mailbox::deliver_one(address, std::time::Duration::from_secs(10)).got());
         let gate = Arc::new(Gate::default());
         let id = |v: &u32| u64::from(*v);
         views.spawn(c.snapshot(), id, held(&gate), Some(|a: &u32, b: &u32| a.cmp(b)));

@@ -4,6 +4,7 @@
     reason = "all scope indices are from the four fixture slots"
 )]
 use gui::app::Scenario;
+use gui::component::{dynamic_view, show};
 use gui::prelude::*;
 use gui::{FocusHandle, FocusScope, Layer, Positioning, ScenarioError, Signal, deferred, div};
 
@@ -13,16 +14,23 @@ fn changed_restore_target_is_used_on_close() -> Result<(), ScenarioError> {
     let (a, b, inside) = (FocusHandle::new(), FocusHandle::new(), FocusHandle::new());
     let mut s = Scenario::measuring(
         move || {
-            let panel = open.get().then(|| {
-                deferred(
-                    Positioning::Fill,
-                    div()
-                        .layer(move || {
-                            Layer::new().focus_scope(FocusScope::trapped().return_to(if swap.get() { b } else { a }))
-                        })
-                        .child(div().track_focus(inside)),
-                )
-            });
+            let panel = show(
+                move || open.get(),
+                move || {
+                    deferred(
+                        Positioning::Fill,
+                        div()
+                            .layer(move || {
+                                Layer::new().focus_scope(FocusScope::trapped().return_to(if swap.get() {
+                                    b
+                                } else {
+                                    a
+                                }))
+                            })
+                            .child(div().track_focus(inside)),
+                    )
+                },
+            );
             div()
                 .child(div().track_focus(a))
                 .child(div().track_focus(b))
@@ -83,14 +91,17 @@ fn sibling_trace(reverse: bool, focused_item: usize) -> Result<(), ScenarioError
         move || {
             let mut page = div();
             for i in if reverse { [1, 0] } else { [0, 1] } {
-                page = page.child(div().child(div().track_focus(triggers[i])).child(open.get().then(|| {
-                    deferred(
-                        Positioning::Fill,
-                        div()
-                            .layer(Layer::new().focus_scope(FocusScope::new().return_to(triggers[i])))
-                            .child(div().track_focus(items[i])),
-                    )
-                })));
+                page = page.child(div().child(div().track_focus(triggers[i])).child(show(
+                    move || open.get(),
+                    move || {
+                        deferred(
+                            Positioning::Fill,
+                            div()
+                                .layer(Layer::new().focus_scope(FocusScope::new().return_to(triggers[i])))
+                                .child(div().track_focus(items[i])),
+                        )
+                    },
+                )));
             }
             page.into_element()
         },
@@ -127,22 +138,28 @@ fn nested_trace(outer_modal: bool, inner_modal: bool) -> Result<(), ScenarioErro
         move || {
             div()
                 .child(div().track_focus(trigger))
-                .child(outer.get().then(|| {
-                    deferred(
-                        Positioning::Fill,
-                        div()
-                            .layer(Layer::new().modal(outer_modal).focus_scope(FocusScope::new()))
-                            .child(div().track_focus(button))
-                            .child(inner.get().then(|| {
-                                deferred(
-                                    Positioning::Fill,
-                                    div()
-                                        .layer(Layer::new().modal(inner_modal).focus_scope(FocusScope::new()))
-                                        .child(div().track_focus(item)),
-                                )
-                            })),
-                    )
-                }))
+                .child(show(
+                    move || outer.get(),
+                    move || {
+                        deferred(
+                            Positioning::Fill,
+                            div()
+                                .layer(Layer::new().modal(outer_modal).focus_scope(FocusScope::new()))
+                                .child(div().track_focus(button))
+                                .child(show(
+                                    move || inner.get(),
+                                    move || {
+                                        deferred(
+                                            Positioning::Fill,
+                                            div()
+                                                .layer(Layer::new().modal(inner_modal).focus_scope(FocusScope::new()))
+                                                .child(div().track_focus(item)),
+                                        )
+                                    },
+                                )),
+                        )
+                    },
+                ))
                 .into_element()
         },
         200,
@@ -190,18 +207,22 @@ fn replacement_history_stays_flat_over_1200_swaps() -> Result<(), ScenarioError>
     let trigger = FocusHandle::new();
     let mut s = Scenario::measuring(
         move || {
-            let g = generation.get();
             div()
                 .child(div().track_focus(trigger))
-                .child((g != 0).then(|| {
-                    deferred(
-                        Positioning::Fill,
-                        div()
-                            .key(g)
-                            .layer(Layer::new().modal(true).focus_scope(FocusScope::new()))
-                            .child(div().focusable()),
-                    )
-                }))
+                .child(dynamic_view(
+                    move || generation.get(),
+                    move |&g| {
+                        (g != 0).then(|| {
+                            deferred(
+                                Positioning::Fill,
+                                div()
+                                    .key(g)
+                                    .layer(Layer::new().modal(true).focus_scope(FocusScope::new()))
+                                    .child(div().focusable()),
+                            )
+                        })
+                    },
+                ))
                 .into_element()
         },
         200,
@@ -245,24 +266,28 @@ fn trace(masks: &[u8], reverse: bool, replace_trigger: bool) -> Result<(), Scena
     let menu_action = FocusHandle::new();
     let mut s = Scenario::measuring(
         move || {
-            let mut root = div()
-                .child(div().track_focus(backup))
-                .child(div().track_focus(if replaced.get() { replacement } else { trigger }));
+            let mut root = div().child(div().track_focus(backup)).child(dynamic_view(
+                move || replaced.get(),
+                move |&swap| div().track_focus(if swap { replacement } else { trigger }),
+            ));
             for index in if reverse { [3, 2, 1, 0] } else { [0, 1, 2, 3] } {
                 let scope = if index == 0 {
                     FocusScope::new().return_to(trigger)
                 } else {
                     FocusScope::new()
                 };
-                let overlay = visible[index].get().then(|| {
-                    deferred(
-                        Positioning::Fill,
-                        div()
-                            .layer(Layer::new().modal(true).focus_scope(scope))
-                            .child(div().track_focus(stops[index]))
-                            .child((index == 0).then(|| div().track_focus(menu_action))),
-                    )
-                });
+                let overlay = show(
+                    move || visible[index].get(),
+                    move || {
+                        deferred(
+                            Positioning::Fill,
+                            div()
+                                .layer(Layer::new().modal(true).focus_scope(scope))
+                                .child(div().track_focus(stops[index]))
+                                .child((index == 0).then(|| div().track_focus(menu_action))),
+                        )
+                    },
+                );
                 root = root.child(div().child(overlay));
             }
             root.into_element()

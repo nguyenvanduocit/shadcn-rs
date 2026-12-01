@@ -11,7 +11,7 @@ use crate::styled::Styled;
 /// A root owned by a scope of the test's own ([`Root::new`] needs an
 /// owner): the scope lives as long as the test's thread, so the root ends
 /// with its last handle, as these tests expect.
-fn owned_root(render: impl Fn() -> Element + 'static) -> Root {
+fn owned_root<E: IntoElement>(render: impl FnOnce() -> E + Clone + 'static) -> Root {
     Scope::detached().run(|| Root::new(render))
 }
 
@@ -115,7 +115,7 @@ fn callback_bind_changes_one_text_in_place() {
     s.settle().expect("initial frame");
     s.act("caller changes", || source.set(22));
     let frame = s.frame("change").expect("matches cold rebuild");
-    assert!(frame.rendered.is_empty());
+    assert!(frame.setups.is_empty());
     assert_eq!(frame.bindings, 1);
     assert!(s.last().nodes.iter().any(|n| matches!(&n.content,
         crate::layout::Content::Text { content, .. } if content.as_ref() == "n Some(22)")));
@@ -139,7 +139,14 @@ fn texts(el: &Element) -> Vec<String> {
 
 fn collect(el: &Element, out: &mut Vec<String>) {
     match el {
-        Element::Text(t) => out.push(t.kind.content.clone()),
+        Element::Text(t) => out.push(t.kind.bound.as_ref().map_or_else(
+            || t.kind.content.clone(),
+            |read| {
+                crate::element::BoundText::from_spans(read(), t.kind.bound_owner)
+                    .content
+                    .to_string()
+            },
+        )),
         Element::Div(d) => d.kind.iter().for_each(|c| collect(c, out)),
         Element::Deferred(d) => collect(&d.child, out),
         _ => {}
@@ -147,31 +154,43 @@ fn collect(el: &Element, out: &mut Vec<String>) {
 }
 
 #[test]
-fn setup_runs_once_and_render_only_when_what_it_read_changes() {
+fn setup_runs_once_and_its_binding_updates_when_the_value_it_read_changes() {
     let setups = counter();
     let renders = counter();
     let (s, r) = (Rc::clone(&setups), Rc::clone(&renders));
     let n = Signal::new(0_i32);
     let other = Signal::new(0_i32);
-    let root = owned_root(move || {
-        let (s, r) = (Rc::clone(&s), Rc::clone(&r));
-        component((), move |_| {
-            bump(&s);
-            move || {
-                bump(&r);
-                text(n.get().to_string()).into_element()
-            }
-        })
-        .into_element()
-    });
-    assert_eq!(texts(&root.resolve()), ["0"]);
+    let mut scene = crate::Scenario::measuring(
+        move || {
+            let (s, r) = (Rc::clone(&s), Rc::clone(&r));
+            once::component(move || {
+                bump(&s);
+                crate::text_bound(move || {
+                    if !crate::engine::is_cold() {
+                        bump(&r);
+                    }
+                    n.get().to_string()
+                })
+            })
+            .into_element()
+        },
+        160,
+        80,
+        1.0,
+    )
+    .expect("scenario");
+    scene.frame("mount").expect("frame");
+    assert!(crate::inspect::find_text(&scene.last().nodes, "0").is_some());
     other.set(1);
     assert!(!take_due());
-    assert_eq!(texts(&root.resolve()), ["0"]);
+    let frame = scene.frame("unrelated").expect("frame");
+    assert_eq!(frame.bindings, 0);
+    assert!(crate::inspect::find_text(&scene.last().nodes, "0").is_some());
     assert_eq!(renders.get(), 1);
     n.set(5);
-    assert!(take_due());
-    assert_eq!(texts(&root.resolve()), ["5"]);
+    let frame = scene.frame("changed").expect("frame");
+    assert_eq!(frame.bindings, 1);
+    assert!(crate::inspect::find_text(&scene.last().nodes, "5").is_some());
     assert_eq!((setups.get(), renders.get()), (1, 2));
 }
 
@@ -179,8 +198,7 @@ fn setup_runs_once_and_render_only_when_what_it_read_changes() {
 #[test]
 fn a_cold_re_render_leaves_what_is_due_to_render_due() {
     let n = Signal::new(0_i32);
-    let root =
-        owned_root(move || component((), move |_| move || text(n.get().to_string()).into_element()).into_element());
+    let root = owned_root(move || dynamic_view(move || n.get(), |n| text(n.to_string())));
     assert_eq!(texts(&root.resolve()), ["0"]);
     // Written after the frame's resolve: due in the next frame.
     n.set(1);
@@ -200,44 +218,19 @@ fn a_child_renders_alone_and_its_parent_keeps_its_output() {
         let c = Rc::clone(&c);
         div()
             .child(text("head"))
-            .child(component((), move |_| {
-                move || {
+            .child(dynamic_view(
+                move || n.get(),
+                move |value| {
                     bump(&c);
-                    text(n.get().to_string()).into_element()
-                }
-            }))
+                    text(value.to_string()).into_element()
+                },
+            ))
             .into_element()
     });
     assert_eq!(texts(&root.resolve()), ["head", "0"]);
     n.set(1);
     assert_eq!(texts(&root.resolve()), ["head", "1"]);
     assert_eq!((parent_renders.get(), child_renders.get()), (1, 2));
-}
-
-#[test]
-fn equal_props_skip_the_child_and_changed_ones_render_it() {
-    let child_renders = counter();
-    let c = Rc::clone(&child_renders);
-    let label = Signal::new("a".to_owned());
-    let unrelated = Signal::new(0_i32);
-    let root = owned_root(move || {
-        unrelated.get();
-        let c = Rc::clone(&c);
-        component(label.get(), move |cx: Ctx<String>| {
-            move || {
-                bump(&c);
-                text(cx.props().get()).into_element()
-            }
-        })
-        .into_element()
-    });
-    assert_eq!(texts(&root.resolve()), ["a"]);
-    unrelated.set(1);
-    assert_eq!(texts(&root.resolve()), ["a"]);
-    assert_eq!(child_renders.get(), 1, "equal props: skipped");
-    label.set("b".to_owned());
-    assert_eq!(texts(&root.resolve()), ["b"]);
-    assert_eq!(child_renders.get(), 2);
 }
 
 #[test]
@@ -249,22 +242,14 @@ fn a_callback_is_always_the_latest_and_never_renders_the_child() {
     let call: Rc<RefCell<Option<Callback<i32, i32>>>> = Rc::new(RefCell::new(None));
     let call_out = Rc::clone(&call);
     let root = owned_root(move || {
-        let b = base.get();
         let (c, call) = (Rc::clone(&c), Rc::clone(&call));
         div()
-            .child(text(b.to_string()))
-            .child(component(
-                Callback::new(move |x: i32| x + b),
-                move |cx: Ctx<Callback<i32, i32>>| {
-                    *call.borrow_mut() = Some(Callback::new(move |x| {
-                        cx.props().with_untracked(|f| f.call(x)).unwrap_or_default()
-                    }));
-                    move || {
-                        bump(&c);
-                        text("child").into_element()
-                    }
-                },
-            ))
+            .child(crate::text_bound(move || base.get().to_string()))
+            .child(once::component(move || {
+                *call.borrow_mut() = Some(Callback::new(move |x: i32| x + base.get_untracked()));
+                bump(&c);
+                text("child")
+            }))
             .into_element()
     });
     root.resolve();
@@ -278,185 +263,6 @@ fn a_callback_is_always_the_latest_and_never_renders_the_child() {
     assert_eq!(child_renders.get(), 1);
 }
 
-/// A handle the child kept in setup ([`Ctx::event`]) calls the closure
-/// the parent passed last, which captured another id; the new closure,
-/// equal as callbacks are, does not render the child again.
-#[test]
-fn a_callback_the_child_kept_in_setup_calls_the_closure_passed_last() {
-    let id = Signal::new(1_i32);
-    let child_renders = counter();
-    let c = Rc::clone(&child_renders);
-    let kept: Rc<RefCell<Option<Callback<(), i32>>>> = Rc::new(RefCell::new(None));
-    let k = Rc::clone(&kept);
-    let root = owned_root(move || {
-        let id = id.get();
-        let (k, c) = (Rc::clone(&k), Rc::clone(&c));
-        div()
-            .child(text(id.to_string()))
-            .child(component(
-                Callback::new(move |()| id),
-                move |cx: Ctx<Callback<(), i32>>| {
-                    *k.borrow_mut() = Some(cx.event(|p| p));
-                    move || {
-                        bump(&c);
-                        text("child").into_element()
-                    }
-                },
-            ))
-            .into_element()
-    });
-    root.resolve();
-    let kept = kept.borrow().clone().expect("kept in setup");
-    assert_eq!(kept.call(()), Some(1));
-    id.set(2);
-    root.resolve();
-    assert_eq!(kept.call(()), Some(2), "the closure passed last");
-    assert_eq!(child_renders.get(), 1, "the child not rendered again");
-}
-
-/// What a child keeps of its props: a plain clone of the callback (the
-/// same closure, never written over) and its handle.
-type KeptPair = Rc<RefCell<Vec<(Callback<(), &'static str>, Callback<(), &'static str>)>>>;
-
-fn keeping(kept: &KeptPair, cb: Callback<(), &'static str>) -> ComponentElement {
-    let kept = Rc::clone(kept);
-    component(cb, move |cx: Ctx<Callback<(), &'static str>>| {
-        kept.borrow_mut().push((cx.props().get_untracked(), cx.event(|p| p)));
-        || div().into_element()
-    })
-}
-
-/// One `save` given to two children; only the second is passed another
-/// closure later. Nothing writes into a callback: the first child's
-/// clone and handle still call `save`, the second's handle the new one.
-#[test]
-fn a_shared_callback_replaced_for_one_child_stays_for_the_other() {
-    let swapped = Signal::new(false);
-    let kept: KeptPair = Rc::default();
-    let k = Rc::clone(&kept);
-    let save: Callback<(), &'static str> = Callback::new(|()| "save");
-    let root = owned_root(move || {
-        let second = if swapped.get() {
-            Callback::new(|()| "other")
-        } else {
-            save.clone()
-        };
-        div()
-            .child(keeping(&k, save.clone()).key(1_u64))
-            .child(keeping(&k, second).key(2_u64))
-            .into_element()
-    });
-    root.resolve();
-    swapped.set(true);
-    root.resolve();
-    let kept = kept.borrow();
-    let calls: Vec<_> = kept
-        .iter()
-        .map(|(clone, handle)| (clone.call(()), handle.call(())))
-        .collect();
-    assert_eq!(calls, [(Some("save"), Some("save")), (Some("save"), Some("other"))]);
-}
-
-/// A parent passing, each render, a closure that wraps the one it passed
-/// before: the handle calls the newest, which calls the older once, with
-/// no recursion; and nothing keeps them once the tree is dropped.
-#[test]
-fn a_decorating_callback_calls_the_one_it_wraps_and_is_freed_with_the_tree() {
-    let n = Signal::new(0_i32);
-    let token = Rc::new(());
-    let weak = Rc::downgrade(&token);
-    let kept: Rc<RefCell<Option<Callback<i32, i32>>>> = Rc::default();
-    let k = Rc::clone(&kept);
-    let prev: Rc<RefCell<Option<Callback<i32, i32>>>> = Rc::default();
-    let root = owned_root(move || {
-        n.get();
-        let (t, before) = (Rc::clone(&token), prev.borrow().clone());
-        let cb = Callback::new(move |x: i32| {
-            let _ = &t;
-            before.as_ref().and_then(|b| b.call(x)).unwrap_or(x) + 1
-        });
-        *prev.borrow_mut() = Some(cb.clone());
-        let k = Rc::clone(&k);
-        div()
-            .child(text(n.get_untracked().to_string()))
-            .child(component(cb, move |cx: Ctx<Callback<i32, i32>>| {
-                *k.borrow_mut() = Some(cx.event(|p| p));
-                || div().into_element()
-            }))
-            .into_element()
-    });
-    root.resolve();
-    n.set(1);
-    root.resolve();
-    let handle = kept.borrow().clone().expect("kept");
-    assert_eq!(handle.call(0), Some(2), "the newest, wrapping the first once");
-    drop(root);
-    assert!(weak.upgrade().is_none(), "freed with the tree");
-    // `Ctx::event`'s handle is the instance's, made with no owner: it runs
-    // and finds nothing to call (ADR-0026 deletes it at K8).
-    assert_eq!(handle.call(0), Some(0), "its instance gone: nothing");
-}
-
-/// Props `(Option<Callback>, Callback)` going from `(None, b1)` to
-/// `(Some(a), b2)`: each handle calls what its own field holds.
-#[test]
-fn handles_to_an_optional_and_a_plain_callback_call_their_own_fields() {
-    type Named = Callback<(), &'static str>;
-    type Props = (Option<Named>, Named);
-    let with_a = Signal::new(false);
-    let kept: Rc<RefCell<Option<(Named, Named)>>> = Rc::default();
-    let k = Rc::clone(&kept);
-    let root = owned_root(move || {
-        let props: Props = if with_a.get() {
-            (Some(Callback::new(|()| "a")), Callback::new(|()| "b2"))
-        } else {
-            (None, Callback::new(|()| "b1"))
-        };
-        let k = Rc::clone(&k);
-        component(props, move |cx: Ctx<Props>| {
-            *k.borrow_mut() = Some((cx.event_opt(|p| p.0.as_ref()), cx.event(|p| &p.1)));
-            || div().into_element()
-        })
-        .into_element()
-    });
-    root.resolve();
-    let (a, b) = kept.borrow().clone().expect("kept");
-    assert_eq!((a.call(()), b.call(())), (Some(""), Some("b1")));
-    with_a.set(true);
-    root.resolve();
-    assert_eq!((a.call(()), b.call(())), (Some("a"), Some("b2")));
-}
-
-/// The cold check renders the parent again, which passes a closure of
-/// its own: a handle the child holds still calls the live one.
-#[cfg(debug_assertions)]
-#[test]
-fn a_cold_check_leaves_what_a_held_handle_calls() {
-    let renders = counter();
-    let r = Rc::clone(&renders);
-    let kept: Rc<RefCell<Option<Callback<(), u32>>>> = Rc::default();
-    let k = Rc::clone(&kept);
-    let root = owned_root(move || {
-        bump(&r);
-        let made = r.get();
-        let k = Rc::clone(&k);
-        component(Callback::new(move |()| made), move |cx: Ctx<Callback<(), u32>>| {
-            *k.borrow_mut() = Some(cx.event(|p| p));
-            || div().into_element()
-        })
-        .into_element()
-    });
-    root.resolve();
-    let handle = kept.borrow().clone().expect("kept");
-    assert_eq!(handle.call(()), Some(1));
-    root.cold(|frame| {
-        frame.resolve();
-        assert_eq!(renders.get(), 2, "the cold check rendered the parent");
-    });
-    assert_eq!(handle.call(()), Some(1), "the live closure, not the cold one");
-    assert_eq!(handle.call(()), Some(1));
-}
-
 #[test]
 fn a_child_that_leaves_unmounts_and_its_scope_is_disposed() {
     let show = Signal::new(true);
@@ -465,16 +271,15 @@ fn a_child_that_leaves_unmounts_and_its_scope_is_disposed() {
     let inner: Rc<Cell<Option<Signal<i32>>>> = Rc::new(Cell::new(None));
     let inner_out = Rc::clone(&inner);
     let root = owned_root(move || {
-        if !show.get() {
-            return Element::Empty;
-        }
-        let (u, inner) = (Rc::clone(&u), Rc::clone(&inner));
-        component((), move |_| {
-            inner.set(Some(Signal::new(1_i32)));
-            on_unmounted(move || bump(&u));
-            || text("x").into_element()
-        })
-        .into_element()
+        super::show(
+            move || show.get(),
+            move || {
+                let u = Rc::clone(&u);
+                inner.set(Some(Signal::new(1_i32)));
+                on_unmounted(move || bump(&u));
+                text("x")
+            },
+        )
     });
     root.resolve();
     let s = inner_out.get();
@@ -493,16 +298,18 @@ fn keyed_children_keep_their_state_when_reordered() {
     let root = owned_root(move || {
         let s = Rc::clone(&s);
         div()
-            .children(order.get().into_iter().map(move |k| {
-                let s = Rc::clone(&s);
-                component(k, move |cx: Ctx<u64>| {
-                    bump(&s);
-                    let born = cx.props().get_untracked();
-                    move || text(format!("{born}")).into_element()
-                })
-                .key(k)
-                .into_element()
-            }))
+            .child(each(
+                move || order.get(),
+                |k| *k,
+                move |row| {
+                    let s = Rc::clone(&s);
+                    once::component(move || {
+                        bump(&s);
+                        text(row.key().to_string())
+                    })
+                    .key(row.key())
+                },
+            ))
             .into_element()
     });
     assert_eq!(texts(&root.resolve()), ["1", "2", "3"]);
@@ -518,19 +325,25 @@ fn another_component_type_at_one_place_is_a_new_instance() {
     let s = Rc::clone(&setups);
     let root = owned_root(move || {
         let s = Rc::clone(&s);
-        if flip.get() {
-            component((), move |_| {
-                bump(&s);
-                || text("b").into_element()
-            })
-            .into_element()
-        } else {
-            component((), move |_| {
-                bump(&s);
-                || text("a").into_element()
-            })
-            .into_element()
-        }
+        dynamic_view(
+            move || flip.get(),
+            move |flipped| {
+                let s = Rc::clone(&s);
+                if *flipped {
+                    once::component(move || {
+                        bump(&s);
+                        text("b")
+                    })
+                    .into_element()
+                } else {
+                    once::component(move || {
+                        bump(&s);
+                        text("a")
+                    })
+                    .into_element()
+                }
+            },
+        )
     });
     assert_eq!(texts(&root.resolve()), ["a"]);
     flip.set(true);
@@ -542,9 +355,9 @@ fn another_component_type_at_one_place_is_a_new_instance() {
 struct Dark(bool);
 
 fn shows_theme() -> Element {
-    component((), |_| {
+    once::component(|| {
         let dark = use_context::<Dark>();
-        move || text(format!("{dark:?}")).into_element()
+        text(format!("{dark:?}")).into_element()
     })
     .into_element()
 }
@@ -553,13 +366,13 @@ fn shows_theme() -> Element {
 fn context_follows_the_tree() {
     let root = owned_root(|| {
         div()
-            .child(component((), |_| {
+            .child(once::component(|| {
                 provide(Dark(true));
-                || div().child(shows_theme()).into_element()
+                div().child(shows_theme()).into_element()
             }))
-            .child(component((), |_| {
+            .child(once::component(|| {
                 provide(Dark(false));
-                || div().child(shows_theme()).into_element()
+                div().child(shows_theme()).into_element()
             }))
             .into_element()
     });
@@ -567,28 +380,25 @@ fn context_follows_the_tree() {
 }
 
 #[test]
-fn mounted_runs_once_after_the_first_render_and_updated_after_each_other() {
+fn mounted_runs_after_the_first_layout_and_only_once() {
     let n = Signal::new(0_i32);
     let mounted = counter();
-    let updated = counter();
-    let (m, u) = (Rc::clone(&mounted), Rc::clone(&updated));
+    let m = Rc::clone(&mounted);
     let root = owned_root(move || {
-        let (m, u) = (Rc::clone(&m), Rc::clone(&u));
-        component((), move |_| {
+        once::component(move || {
             on_mounted(move || bump(&m));
-            on_updated(move || bump(&u));
-            move || text(n.get().to_string()).into_element()
+            crate::text_bound(move || n.get().to_string())
         })
         .into_element()
     });
     root.resolve();
     assert_eq!(mounted.get(), 0, "after the frame, not during it");
     assert!(run_post());
-    assert_eq!((mounted.get(), updated.get()), (1, 0));
+    assert_eq!(mounted.get(), 1);
     n.set(1);
     root.resolve();
     run_post();
-    assert_eq!((mounted.get(), updated.get()), (1, 1));
+    assert_eq!(mounted.get(), 1);
 }
 
 #[test]
@@ -616,17 +426,21 @@ fn incremental_resolve_equals_a_cold_one() {
         move || {
             let flags = Rc::clone(&flags);
             div()
-                .children(items.get().into_iter().map(move |k| {
-                    let f = flags.get(usize::try_from(k).unwrap_or(0) % 4).copied();
-                    component(k, move |cx: Ctx<u64>| {
-                        move || {
-                            let on = f.is_some_and(|f| f.get());
-                            text(format!("{}:{on}", cx.props().get())).into_element()
-                        }
-                    })
-                    .key(k)
-                    .into_element()
-                }))
+                .child(each(
+                    move || items.get(),
+                    |k| *k,
+                    move |row| {
+                        let k = row.key();
+                        let f = flags.get(usize::try_from(k).unwrap_or(0) % 4).copied();
+                        once::component(move || {
+                            crate::text_bound(move || {
+                                let on = f.is_some_and(|f| f.get());
+                                format!("{k}:{on}")
+                            })
+                        })
+                        .key(k)
+                    },
+                ))
                 .into_element()
         }
     };
@@ -647,71 +461,35 @@ fn incremental_resolve_equals_a_cold_one() {
 }
 
 #[test]
-fn a_write_from_a_handler_renders_only_the_reader() {
+fn a_write_from_a_handler_updates_only_the_reader() {
     let total = Signal::new(0_u32);
-    let root = owned_root(move || {
-        div()
-            .child(component((), move |_| {
-                move || text(format!("{}", total.get())).into_element()
-            }))
-            .into_element()
-    });
-    root.resolve();
-    drop(take_rendered());
-    total.update(|n| *n += 1);
-    root.resolve();
-    let names: Vec<&str> = take_rendered().iter().map(|r| r.name).collect();
-    assert_eq!(names.len(), 1, "{names:?}");
-}
-
-#[test]
-fn an_idle_render_waits_for_a_frame_with_time_and_input_never_does() {
-    let query = Signal::new(0_i32);
-    let typed = Signal::new(0_i32);
-    let root = owned_root(move || {
-        div()
-            .child(component((), move |_| {
-                move || text(format!("typed {}", typed.get())).into_element()
-            }))
-            .child(component((), move |_| {
-                move || text(format!("results {}", query.get())).into_element()
-            }))
-            .into_element()
-    });
-    assert_eq!(texts(&root.resolve()), ["typed 0", "results 0"]);
-    set_idle_budget(std::time::Duration::ZERO);
-    typed.set(1);
-    idle(|| query.set(1));
-    assert_eq!(
-        texts(&root.resolve()),
-        ["typed 1", "results 0"],
-        "the idle render waits"
-    );
-    assert!(take_due(), "and keeps a frame due");
-    set_idle_budget(std::time::Duration::from_secs(1));
-    assert_eq!(texts(&root.resolve()), ["typed 1", "results 1"]);
-    assert!(!take_due());
-}
-
-#[test]
-fn a_parent_renders_before_its_child_and_a_child_it_rendered_is_not_rendered_twice() {
-    let n = Signal::new(0_i32);
-    let root = owned_root(move || {
-        let v = n.get();
-        div()
-            .child(text(format!("parent {v}")))
-            .child(component(v, move |cx: Ctx<i32>| {
-                move || text(format!("child {} {}", cx.props().get(), n.get())).into_element()
-            }))
-            .into_element()
-    });
-    root.resolve();
-    drop(take_rendered());
-    n.set(1);
-    root.resolve();
-    let order: Vec<&str> = take_rendered().iter().map(|r| r.name).collect();
-    assert_eq!(order.len(), 2, "{order:?}");
-    assert_eq!(order.first().copied(), Some("app"), "parent first: {order:?}");
+    let other = Signal::new(7_u32);
+    let mut scenario = crate::Scenario::measuring(
+        move || {
+            div()
+                .width(160.0)
+                .height(80.0)
+                .on_click(move |_| total.update(|n| *n = n.saturating_add(1)))
+                .child(once::component(move || {
+                    crate::text_bound(move || total.get().to_string())
+                }))
+                .child(once::component(move || {
+                    crate::text_bound(move || other.get().to_string())
+                }))
+        },
+        160,
+        80,
+        1.0,
+    )
+    .expect("scenario");
+    scenario.settle().expect("mounted");
+    scenario.click(40.0, 40.0);
+    let report = scenario.frame("click").expect("updated");
+    assert_eq!(report.bindings, 1);
+    assert!(report.setups.is_empty());
+    for label in ["1", "7"] {
+        assert!(crate::inspect::find_text(&scenario.last().nodes, label).is_some());
+    }
 }
 
 /// A child panicking in the cold check's render, the panic caught: the
@@ -728,34 +506,27 @@ fn a_cold_render_that_panics_leaves_the_live_props_and_ends_the_cold_check() {
         bump(&r);
         let made = r.get();
         let k = Rc::clone(&k);
-        div()
-            .child(component(
-                Callback::new(move |()| made),
-                move |cx: Ctx<Callback<(), u32>>| {
-                    *k.borrow_mut() = Some(cx.event(|p| p));
-                    || div().into_element()
-                },
-            ))
-            .child(component((), |_| {
-                || {
-                    assert!(!is_cold_render(), "a cold render panics");
-                    div().into_element()
-                }
-            }))
-            .into_element()
+        *k.borrow_mut() = Some(Callback::new(move |()| made));
+        div().child(show(
+            || {
+                assert!(!crate::engine::is_cold(), "a cold source panics");
+                true
+            },
+            div,
+        ))
     });
     root.resolve();
     let handle = kept.borrow().clone().expect("kept");
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| root.cold(|f| f.resolve())));
     assert!(caught.is_err(), "the cold render panicked");
-    assert!(!is_cold_render(), "the cold check is over");
+    assert!(!crate::engine::is_cold(), "the cold check is over");
     assert_eq!(handle.call(()), Some(1), "the live closure");
 }
 
 /// A child's props signal, kept by a test.
 /// A value and a callback made with it, each render anew.
 #[cfg(debug_assertions)]
-type MadeProps = (u32, Callback<()>);
+type MadeProps = (u32, u32);
 #[cfg(debug_assertions)]
 type HeldCallback = Rc<RefCell<Option<Signal<MadeProps>>>>;
 
@@ -771,25 +542,18 @@ fn a_cold_check_run_while_a_childs_props_are_borrowed_writes_none_of_them() {
     let (h, r, saw) = (Rc::clone(&held), Rc::clone(&renders), Rc::clone(&cold_saw));
     let root = owned_root(move || {
         let (h, r, saw) = (Rc::clone(&h), Rc::clone(&r), Rc::clone(&saw));
-        let made = if is_cold_render() { 2 } else { 1 };
-        // A fresh placeholder each render: its props are passed each time.
-        // A fresh callback each render, never equal to the last; the value
-        // is read beside it, as a fork calls no caller's callback.
-        div()
-            .child(component((made, Callback::new(|()| {})), move |cx: Ctx<MadeProps>| {
-                *h.borrow_mut() = Some(cx.props());
-                let props = cx.props();
-                move || {
-                    let called = props.with(|p| p.0);
-                    if is_cold_render() {
-                        saw.set(called);
-                    } else {
-                        bump(&r);
-                    }
-                    div().into_element()
+        let props = Signal::new((1_u32, 2_u32));
+        *h.borrow_mut() = Some(props);
+        bump(&r);
+        div().child(show(
+            move || {
+                if crate::engine::is_cold() {
+                    saw.set(props.with(|p| p.1));
                 }
-            }))
-            .into_element()
+                true
+            },
+            div,
+        ))
     });
     root.resolve();
     let props = held.borrow().expect("the child's props");
@@ -799,12 +563,11 @@ fn a_cold_check_run_while_a_childs_props_are_borrowed_writes_none_of_them() {
     let refused = props.with_untracked(|_| root.cold(|f| f.resolve()));
     assert!(refused.is_none(), "a check opened inside a lend");
     assert_eq!(cold_saw.get(), 0);
-    root.cold(|f| f.resolve());
-    assert_eq!(
-        cold_saw.get(),
-        2,
-        "the cold render read the props its parent passed cold"
-    );
+    root.cold(|f| {
+        props.set((99, 99));
+        f.resolve()
+    });
+    assert_eq!(cold_saw.get(), 2, "the source ran in the cold frame");
     assert_eq!(props.with_untracked(|p| p.0), 1, "the live props are the live render's");
     assert!(!take_due(), "nothing is due to render");
     root.resolve();
@@ -817,17 +580,16 @@ fn a_cold_check_run_while_a_childs_props_are_borrowed_writes_none_of_them() {
 #[test]
 fn a_cold_render_that_panics_after_making_a_signal_leaks_no_scope() {
     let root = owned_root(|| {
-        div()
-            .child(component((), |_| {
-                || {
-                    if is_cold_render() {
-                        let made = Signal::new(0_u32);
-                        assert_eq!(made.get_untracked(), 1, "a cold render panics");
-                    }
-                    div().into_element()
+        div().child(show(
+            || {
+                if crate::engine::is_cold() {
+                    let made = Signal::new(0_u32);
+                    assert_eq!(made.get_untracked(), 1, "a cold source panics");
                 }
-            }))
-            .into_element()
+                true
+            },
+            div,
+        ))
     });
     root.resolve();
     let check = || {
@@ -860,30 +622,30 @@ fn an_update_queued_before_a_cold_check_that_panics_is_rendered_by_the_next_fram
     let root = owned_root(move || {
         let (l, m) = (Rc::clone(&l), Rc::clone(&m));
         div()
-            .children((n.get() == 2).then(|| {
-                component((), move |_| {
+            .child(show(
+                move || n.get() == 2,
+                move || {
                     let m = Rc::clone(&m);
                     let _ = crate::reactive::Effect::new(move || m.set(true));
-                    || div().into_element()
-                })
-            }))
-            .child(component((), move |_| {
-                let l = Rc::clone(&l);
-                move || {
-                    let v = n.get();
-                    if !is_cold_render() {
-                        l.set(v);
+                    div()
+                },
+            ))
+            .child(dynamic_view(
+                move || n.get(),
+                move |v| {
+                    if !crate::engine::is_cold() {
+                        l.set(*v);
                     }
-                    div().into_element()
-                }
-            }))
-            .child(component((), |_| {
+                    div()
+                },
+            ))
+            .child(show(
                 || {
-                    assert!(!is_cold_render(), "a cold render panics");
-                    div().into_element()
-                }
-            }))
-            .into_element()
+                    assert!(!crate::engine::is_cold(), "a cold source panics");
+                    true
+                },
+                div,
+            ))
     });
     root.resolve();
     assert_eq!(live.get(), 0);
@@ -984,8 +746,8 @@ fn a_keyed_component_and_a_sibling_node_with_its_key_never_share_a_path() {
     let mut s = crate::app::Scenario::measuring(
         || {
             // A keyed 7; B keyed 8, its root keyed 7 by itself.
-            let a = component((), |_| || div().width(10.0).height(10.0).into_element()).key(7_u64);
-            let b = component((0_u8,), |_| || div().key(7).width(10.0).height(10.0).into_element()).key(8_u64);
+            let a = once::component(|| div().width(10.0).height(10.0).into_element()).key(7_u64);
+            let b = once::component(|| div().key(7).width(10.0).height(10.0).into_element()).key(8_u64);
             div().child(a).child(b).into_element()
         },
         100,
@@ -1002,57 +764,6 @@ fn a_keyed_component_and_a_sibling_node_with_its_key_never_share_a_path() {
     );
 }
 
-/// A wrapper keyed 1 whose root is a component keyed `k`, its props never
-/// changing: kept as `k` changes, and not rendered again, it is placed by
-/// its new key, as one made with that key from the start is.
-#[test]
-fn a_kept_root_whose_key_changed_is_placed_by_its_new_one_without_rendering() {
-    use crate::element::IntoElement;
-    let made = |k: Signal<u64>, renders: Rc<Cell<u32>>| {
-        let mut s = crate::app::Scenario::measuring(
-            move || {
-                let renders = Rc::clone(&renders);
-                let wrapper = component((), move |_| {
-                    let renders = Rc::clone(&renders);
-                    move || {
-                        let renders = Rc::clone(&renders);
-                        component((0_u8,), move |_| {
-                            let renders = Rc::clone(&renders);
-                            move || {
-                                // The cold check's renders are not the instance's.
-                                if !is_cold_render() {
-                                    bump(&renders);
-                                }
-                                div().width(10.0).height(10.0).into_element()
-                            }
-                        })
-                        .key(k.get())
-                        .into_element()
-                    }
-                })
-                .key(1_u64);
-                div().child(wrapper).into_element()
-            },
-            100,
-            100,
-            1.0,
-        )
-        .expect("a scenario");
-        s.settle().expect("a frame");
-        s
-    };
-    let k = Signal::new(7_u64);
-    let renders = counter();
-    let mut s = made(k, Rc::clone(&renders));
-    let before = unique_paths(&s);
-    k.set(8);
-    s.settle().expect("a frame");
-    assert_eq!(renders.get(), 1, "kept, not rendered again");
-    let cold = made(Signal::new(8_u64), counter());
-    assert_ne!(unique_paths(&s), before, "placed by its new key");
-    assert_eq!(unique_paths(&s), unique_paths(&cold), "as one keyed so from the start");
-}
-
 /// A drag on the output of a keyed wrapper goes on, to the same node, as
 /// a sibling is inserted before the wrapper: its key keeps its instance
 /// and its path (an unkeyed one, by position, would be another).
@@ -1067,23 +778,19 @@ fn a_keyed_wrapper_keeps_its_drag_as_a_sibling_is_inserted_before_it() {
     let mut s = crate::app::Scenario::measuring(
         move || {
             let l = Rc::clone(&l);
-            let wrapper = component((), move |_| {
-                let l = Rc::clone(&l);
-                move || {
-                    let l = Rc::clone(&l);
-                    div()
-                        .width(100.0)
-                        .height(40.0)
-                        .on_drag(move |e| l.borrow_mut().push(e.phase))
-                        .into_element()
-                }
+            let wrapper = once::component(move || {
+                div()
+                    .width(100.0)
+                    .height(40.0)
+                    .on_drag(move |e| l.borrow_mut().push(e.phase))
             })
             .key(5_u64);
-            let mut root = div().width(200.0).height(200.0);
-            if before.get() {
-                root = root.child(div().key(1).width(100.0).height(20.0));
-            }
-            root.child(wrapper).into_element()
+            div()
+                .width(200.0)
+                .height(200.0)
+                .child(show(move || before.get(), || div().key(1).width(100.0).height(20.0)))
+                .child(wrapper)
+                .into_element()
         },
         200,
         200,
@@ -1118,17 +825,15 @@ fn a_keyed_component_marks_a_root_in_a_layer_and_the_root_of_a_memoized_child() 
     let mut s = crate::app::Scenario::measuring(
         || {
             // Its root a layer around a box.
-            let layered = component((), |_| {
-                || deferred(Positioning::At { x: 0.0, y: 0.0 }, div().width(10.0).height(10.0)).into_element()
+            let layered = once::component(|| {
+                deferred(Positioning::At { x: 0.0, y: 0.0 }, div().width(10.0).height(10.0)).into_element()
             })
             .key(5_u64);
             // Its root a child component made once and given back again
             // (a placeholder it cannot write in).
-            let memoized = component((0_u8,), |_| {
-                let inner = component((), |_| || div().width(10.0).height(10.0).into_element()).into_element();
-                move || inner.clone()
-            })
-            .key(6_u64);
+            let memoized =
+                once::component(|| once::component(|| div().width(10.0).height(10.0).into_element()).into_element())
+                    .key(6_u64);
             div().child(layered).child(memoized).into_element()
         },
         100,
@@ -1155,6 +860,8 @@ fn a_cached_root_given_again_is_marked_once_and_is_the_same_node() {
     let first = mark_root(&mut cache, cached.clone(), (Some(7), None, None), owner);
     let again = mark_root(&mut cache, cached.clone(), (Some(7), None, None), owner);
     assert!(first.ptr_eq(&again), "the same marked node");
+    let moved = mark_root(&mut cache, cached.clone(), (Some(8), None, None), owner);
+    assert_eq!(moved.common().and_then(|c| c.component_key), Some(8));
     assert!(!first.ptr_eq(&cached), "the cached one is left as it was");
     assert_eq!(first.common().and_then(|c| c.handlers.instance), Some(owner));
     assert_eq!(cached.common().and_then(|c| c.handlers.instance), None);
@@ -1171,22 +878,16 @@ fn a_computed_read_first_cold_leaves_its_live_cache_and_links_as_they_were() {
     let n = Signal::new(0_i32);
     let tick = Signal::new(0_u32);
     let root = owned_root(move || {
-        // Cold, the parent passes other props than it does live.
-        let props = if is_cold_render() { 7 } else { n.get() };
-        component(props, move |cx: Ctx<i32>| {
-            let props = cx.props();
-            let tenfold = crate::reactive::Computed::new(move || props.get() * 10);
-            move || {
-                tick.get();
-                // Read only once there are props: never live so far.
-                let shown = match props.get() {
-                    0 => "none".to_owned(),
-                    _ => tenfold.get().to_string(),
-                };
-                text(shown).into_element()
+        let props = move || if crate::engine::is_cold() { 7 } else { n.get() };
+        let tenfold = crate::reactive::Computed::new(move || props() * 10);
+        crate::text_bound(move || {
+            tick.get();
+            if props() == 0 {
+                "none".into()
+            } else {
+                tenfold.get().to_string()
             }
         })
-        .into_element()
     });
     assert_eq!(texts(&root.resolve()), ["none"]);
     let links = crate::reactive::graph().subscriptions;
@@ -1214,12 +915,8 @@ fn a_computed_read_first_cold_leaves_its_live_cache_and_links_as_they_were() {
 fn a_clean_computed_over_stale_props_is_computed_again_cold() {
     let n = Signal::new(1_i32);
     let root = owned_root(move || {
-        component(n.get(), move |cx: Ctx<i32>| {
-            let props = cx.props();
-            let doubled = crate::reactive::Computed::new(move || props.get_untracked() * 2);
-            move || text(doubled.get().to_string()).into_element()
-        })
-        .into_element()
+        let doubled = crate::reactive::Computed::new(move || n.get_untracked() * 2);
+        crate::text_bound(move || doubled.get().to_string())
     });
     assert_eq!(texts(&root.resolve()), ["2"]);
     n.set(5);
@@ -1237,12 +934,11 @@ fn a_width_binding_reads_the_props_the_cold_frame_passed() {
     use crate::element::IntoElement;
     let mut s = crate::app::Scenario::measuring(
         || {
-            let w = if is_cold_render() { 80.0_f32 } else { 40.0 };
-            // Not the window's root, which fills the window whatever its width.
             div()
-                .child(component(w, |cx: Ctx<f32>| {
-                    let props = cx.props();
-                    move || div().height(10.0).width(move || props.get()).into_element()
+                .child(once::component(|| {
+                    div()
+                        .height(10.0)
+                        .width(|| if crate::engine::is_cold() { 80.0_f32 } else { 40.0 })
                 }))
                 .into_element()
         },
@@ -1267,39 +963,29 @@ fn a_width_binding_reads_the_props_the_cold_frame_passed() {
     assert!(why.contains("differs from a cold one"), "{why}");
 }
 
+#[cfg(debug_assertions)]
 /// A child only the cold frame mounts registers hooks in its setup: they
 /// are the frame's, dropped with it, and never run, and the live state is
 /// as it was.
 #[test]
 fn hooks_a_cold_only_setup_registers_never_run() {
-    use crate::element::IntoElement;
     let (unmounted, laid_out, mounted) = (counter(), counter(), counter());
     let (u, l, m) = (Rc::clone(&unmounted), Rc::clone(&laid_out), Rc::clone(&mounted));
-    let mut s = crate::app::Scenario::measuring(
-        move || {
-            let (u, l, m) = (Rc::clone(&u), Rc::clone(&l), Rc::clone(&m));
-            let child = is_cold_render().then(|| {
-                component((), move |_| {
-                    let (u, l, m) = (Rc::clone(&u), Rc::clone(&l), Rc::clone(&m));
-                    on_unmounted(move || bump(&u));
-                    after_layout(move || bump(&l));
-                    on_mounted(move || bump(&m));
-                    // Nothing laid out: the frames compare equal.
-                    || Element::Empty
-                })
-            });
-            div().children(child).into_element()
-        },
-        100,
-        100,
-        1.0,
-    )
-    .expect("a scenario");
-    s.settle().expect("a frame");
+    let root = owned_root(div);
+    root.resolve();
     let cleanups = crate::reactive::cleanups();
-    s.check_cold(true);
-    for name in ["one", "two", "three"] {
-        s.frame(name).expect("a checked frame");
+    for _ in 0..3 {
+        let (u, l, m) = (Rc::clone(&u), Rc::clone(&l), Rc::clone(&m));
+        root.cold(move |_| {
+            let cold_only = Root::of_pipeline(move || {
+                on_unmounted(move || bump(&u));
+                after_layout(move || bump(&l));
+                on_mounted(move || bump(&m));
+                Element::Empty
+            });
+            cold_only.resolve();
+        })
+        .expect("a checked mount");
     }
     assert_eq!(
         (unmounted.get(), laid_out.get(), mounted.get()),
@@ -1364,10 +1050,7 @@ fn a_bound_write_in_a_check_calls_no_on_change() {
     let heard = counter();
     let h = Rc::clone(&heard);
     let owner = Scope::new();
-    let used = owner.run(|| {
-        let props = Signal::new(Bind::value(0_i32).on_change(move |_| bump(&h)));
-        use_model(props, |p| p)
-    });
+    let used = owner.run(|| use_model(Bind::value(0_i32).on_change(move |_| bump(&h))));
     {
         let _cold = crate::engine::ColdFrame::begin();
         used.set(1);
@@ -1404,26 +1087,42 @@ fn a_sibling_whose_setup_panics_is_torn_down_alone() {
     let (a, s) = (Rc::clone(&armed), Rc::clone(&a_setups));
     let mut sc = crate::app::Scenario::measuring(
         move || {
-            tick.get();
-            let (a, s) = (Rc::clone(&a), Rc::clone(&s));
-            let first = show_a.get().then(|| {
-                component((), move |_| {
-                    bump(&s);
-                    registry.register("a");
-                    || Element::Empty
-                })
-            });
-            let second = component((), move |_| {
-                assert!(!a.replace(false), "b's setup panics, once");
-                || Element::Empty
-            });
-            div().children(first).child(second).into_element()
+            let first = show(
+                move || show_a.get(),
+                move || {
+                    let s = Rc::clone(&s);
+                    once::component(move || {
+                        bump(&s);
+                        registry.register("a");
+                        Element::Empty
+                    })
+                    .named("a")
+                },
+            );
+            let second = dynamic_view(
+                move || tick.get(),
+                move |_| {
+                    let a = Rc::clone(&a);
+                    once::component(move || {
+                        assert!(!a.replace(false), "b's setup panics, once");
+                        Element::Empty
+                    })
+                    .named("b")
+                },
+            );
+            div().child(first).child(second).into_element()
         },
         100,
         100,
         1.0,
     )
     .expect("a scenario");
+    let instances = || {
+        super::instances()
+            .into_iter()
+            .filter(|i| matches!(i.name, "app" | "a" | "b"))
+            .count()
+    };
     assert!(panics(|| drop(sc.frame("b panics"))), "b's setup panicked");
     assert_eq!(registry.to_vec_untracked(), ["a"], "a stays, its entry with it");
     assert_eq!(instances(), 2, "the root and a: b alone is down");
@@ -1459,9 +1158,9 @@ fn an_observer_that_panics_at_a_registration_leaves_the_surviving_registry_empty
     });
     let mut sc = crate::app::Scenario::measuring(
         move || {
-            component((), move |_| {
+            once::component(move || {
                 registry.register("a");
-                || Element::Empty
+                Element::Empty
             })
             .into_element()
         },
@@ -1495,15 +1194,15 @@ fn a_mounted_hook_of_an_instance_a_poison_tore_down_never_runs() {
     let (r, s, a) = (Rc::clone(&ran), Rc::clone(&a_setups), Rc::clone(&armed));
     let root = owned_root(move || {
         let (r, s, a) = (Rc::clone(&r), Rc::clone(&s), Rc::clone(&a));
-        let first = component((), move |_| {
+        let first = once::component(move || {
             bump(&s);
             let (r, n) = (Rc::clone(&r), s.get());
             on_mounted(move || r.borrow_mut().push(n));
-            || text("a").into_element()
+            text("a").into_element()
         });
-        let second = component((), move |_| {
+        let second = once::component(move || {
             assert!(!a.replace(false), "b's setup panics, once");
-            || text("b").into_element()
+            text("b").into_element()
         });
         div().child(first).child(second).into_element()
     });
@@ -1526,10 +1225,10 @@ fn a_key_held_by_a_setup_that_panics_is_let_go_with_the_poison() {
     let (k, a) = (Rc::clone(&key), Rc::clone(&armed));
     let root = owned_root(move || {
         let (k, a) = (Rc::clone(&k), Rc::clone(&a));
-        component((), move |_| {
+        once::component(move || {
             keyed.hold(&k.get(), || u64::from(k.get()));
             assert!(!a.replace(false), "the setup fails, once");
-            || text("kid").into_element()
+            text("kid").into_element()
         })
         .into_element()
     });
@@ -1554,28 +1253,22 @@ fn a_hook_a_handler_queued_never_runs_once_its_instance_left() {
     let mut sc = crate::app::Scenario::measuring(
         move || {
             let r = Rc::clone(&r);
-            let kid = show.get().then(|| {
-                component((), move |_| {
+            let kid = super::show(
+                move || show.get(),
+                move || {
                     let n = Signal::new(1_u32);
                     let r = Rc::clone(&r);
-                    move || {
+                    div().width(50.0).height(50.0).on_click(move |_| {
                         let r = Rc::clone(&r);
-                        div()
-                            .width(50.0)
-                            .height(50.0)
-                            .on_click(move |_| {
-                                let r = Rc::clone(&r);
-                                after_layout(move || {
-                                    n.get();
-                                    bump(&r);
-                                });
-                                show.set(false);
-                            })
-                            .into_element()
-                    }
-                })
-            });
-            div().width(100.0).height(100.0).children(kid).into_element()
+                        after_layout(move || {
+                            n.get();
+                            bump(&r);
+                        });
+                        show.set(false);
+                    })
+                },
+            );
+            div().width(100.0).height(100.0).child(kid).into_element()
         },
         100,
         100,
@@ -1599,12 +1292,13 @@ fn a_slot_whose_generations_ran_out_is_never_reused() {
     let root = owned_root(move || {
         let i = Rc::clone(&i);
         div()
-            .children(show.get().then(|| {
-                component((), move |_| {
+            .child(super::show(
+                move || show.get(),
+                move || {
                     i.borrow_mut().extend(current());
-                    || text("kid").into_element()
-                })
-            }))
+                    text("kid")
+                },
+            ))
             .into_element()
     });
     assert_eq!(texts(&root.resolve()), ["kid"]);
@@ -1652,14 +1346,14 @@ fn a_setup_that_panics_after_a_panicking_cleanup_poisons_its_root_once() {
     let root = owned_root(move || {
         let (c, a) = (Rc::clone(&c), Rc::clone(&a));
         div()
-            .child(component((), move |_| {
+            .child(once::component(move || {
                 let c = Rc::clone(&c);
                 crate::reactive::on_cleanup(move || {
                     bump(&c);
                     assert!(c.get() > 1, "the cleanup fails");
                 });
                 assert!(!a.replace(false), "the setup fails");
-                || text("up").into_element()
+                text("up").into_element()
             }))
             .into_element()
     });
@@ -1681,12 +1375,13 @@ fn a_child_whose_cleanup_panics_leaves_another_roots_instances_alone() {
     let show = Signal::new(true);
     let first = owned_root(move || {
         div()
-            .children(show.get().then(|| {
-                component((), |_| {
+            .child(super::show(
+                move || show.get(),
+                || {
                     crate::reactive::on_cleanup(|| panic!("the child's cleanup fails"));
-                    || text("child").into_element()
-                })
-            }))
+                    text("child")
+                },
+            ))
             .into_element()
     });
     assert_eq!(texts(&first.resolve()), ["child"]);
@@ -1696,10 +1391,10 @@ fn a_child_whose_cleanup_panics_leaves_another_roots_instances_alone() {
     let c = Rc::clone(&cleaned);
     let second = owned_root(move || {
         let c = Rc::clone(&c);
-        component((), move |_| {
+        once::component(move || {
             let c = Rc::clone(&c);
             crate::reactive::on_cleanup(move || bump(&c));
-            || text("second").into_element()
+            text("second").into_element()
         })
         .into_element()
     });
@@ -1720,13 +1415,14 @@ fn a_poisoned_root_mounts_its_new_child_again_not_the_stale_output() {
     let a = Rc::clone(&armed);
     let root = owned_root(move || {
         let a = Rc::clone(&a);
-        let kid = show.get().then(|| {
-            component((), move |_| {
+        let kid = super::show(
+            move || show.get(),
+            move || {
                 assert!(!a.replace(false), "the new child's setup fails, once");
-                || text("new").into_element()
-            })
-        });
-        div().child(text("old")).children(kid).into_element()
+                text("new")
+            },
+        );
+        div().child(text("old")).child(kid).into_element()
     });
     assert_eq!(texts(&root.resolve()), ["old"]);
     show.set(true);
@@ -1744,16 +1440,18 @@ fn siblings_removed_together_are_all_torn_down_though_a_cleanup_panics() {
     let show = Signal::new(true);
     let mut sc = crate::app::Scenario::measuring(
         move || {
-            let kids = show.get().then(|| {
-                ["x", "y"].map(|name| {
-                    component((), move |_| {
+            div()
+                .child(each(
+                    move || if show.get() { vec!["x", "y"] } else { vec![] },
+                    |name| *name,
+                    move |row| {
+                        let name = row.key();
                         registry.register(name);
                         crate::reactive::on_cleanup(move || panic!("{name}'s cleanup"));
-                        || Element::Empty
-                    })
-                })
-            });
-            div().children(kids.into_iter().flatten()).into_element()
+                        Element::Empty
+                    },
+                ))
+                .into_element()
         },
         100,
         100,
@@ -1768,33 +1466,6 @@ fn siblings_removed_together_are_all_torn_down_though_a_cleanup_panics() {
     owner.dispose();
 }
 
-/// A placeholder the cold check meets before the live frame does (its
-/// parent held it, then passed it again) still passes its props live: what
-/// the cold frame noted of it is gone with the cold frame.
-#[cfg(debug_assertions)]
-#[test]
-fn a_cold_check_then_a_live_update_to_the_same_placeholder_passes_its_props() {
-    let child = |n: u32| {
-        component(n, |cx: Ctx<u32>| {
-            let p = cx.props();
-            move || text(p.get().to_string()).into_element()
-        })
-        .into_element()
-    };
-    let held = Rc::new(std::cell::RefCell::new(child(1)));
-    let tick = Signal::new(0_u32);
-    let h = Rc::clone(&held);
-    let root = owned_root(move || {
-        tick.get();
-        div().child(h.borrow().clone()).into_element()
-    });
-    assert_eq!(texts(&root.resolve()), ["1"]);
-    *held.borrow_mut() = child(2);
-    tick.set(1);
-    root.cold(|f| f.resolve());
-    assert_eq!(texts(&root.resolve()), ["2"], "the new props passed live");
-}
-
 /// What a cold frame costs is what it writes, not what the thread holds:
 /// beside another window of a hundred or ten thousand signals and
 /// instances, checking a small one logs the same steps.
@@ -1805,10 +1476,9 @@ fn a_cold_frame_costs_its_writes_not_the_size_of_another_window() {
         let big = owned_root(move || {
             let cells: Vec<Element> = (0..other)
                 .map(|i| {
-                    component(i, |cx: Ctx<usize>| {
-                        let p = cx.props();
+                    once::component(move || {
                         let own = Signal::new(0_u32);
-                        move || text(format!("{} {}", p.get(), own.get())).into_element()
+                        crate::text_bound(move || format!("{i} {}", own.get()))
                     })
                     .key(u64::try_from(i).unwrap())
                     .into_element()
@@ -1820,7 +1490,7 @@ fn a_cold_frame_costs_its_writes_not_the_size_of_another_window() {
         let n = Signal::new(1_u32);
         let small = owned_root(move || {
             div()
-                .child(component((), move |_| move || text(n.get().to_string()).into_element()))
+                .child(dynamic_view(move || n.get(), |value| text(value.to_string())))
                 .into_element()
         });
         small.resolve();

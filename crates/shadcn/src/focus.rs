@@ -59,18 +59,6 @@ pub trait StateLook: Styled {
             .ring(move || if again() { glow } else { off })
     }
 
-    /// [`focus_ring`] while `i` shows focus, read through a source (no tracker per binding).
-    #[must_use]
-    fn focus_ring_on(mut self, i: Interaction, t: &Colors) -> Self {
-        let ring = focus_ring(Style::default(), t);
-        let (border, off) = {
-            let s = self.style_mut();
-            (s.border_color, s.ring)
-        };
-        self.border_color(i.when(Flag::FocusVisible, border, ring.border_color))
-            .ring(i.when(Flag::FocusVisible, off, ring.ring))
-    }
-
     /// The background `color` while `on` holds (`move || i.hovered()`).
     #[must_use]
     fn background_while(mut self, on: impl Fn() -> bool + 'static, color: impl Into<Option<Color>>) -> Self {

@@ -713,7 +713,7 @@ mod tests {
                     .height(100.0)
                     .overflow_y(Overflow::Scroll)
                     .track_scroll(&handle)
-                    .child(div().height(20.0 * f32::from(u16::try_from(rows.get()).unwrap_or(0))))
+                    .child(div().height(move || 20.0 * f32::from(u16::try_from(rows.get()).unwrap_or(0))))
                     .into_element()
             },
             100,
@@ -1105,7 +1105,7 @@ mod tests {
     }
 
     /// A list 100 high over 2,000 of content, its offset held by `h`.
-    fn list_of(h: ScrollHandle) -> impl Fn() -> crate::Element {
+    fn list_of(h: ScrollHandle) -> impl Fn() -> crate::Element + Clone {
         move || {
             div()
                 .width(100.0)

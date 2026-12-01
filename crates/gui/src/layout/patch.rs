@@ -270,10 +270,31 @@ impl LayoutTree {
                 common.handlers.layer.clone()
             }
         };
+        let was_role = ex.behaviour.semantics.role;
+        let was_hidden = ex.behaviour.inert || ex.behaviour.semantics.hidden || ex.invisible;
+        let was_index = ex.behaviour.semantics.row_index;
         let r = tracker.run(probe, &marks, u, need::RESOLVE, || {
             self.resolve_own(pass, node, el, common, inherit, layer, &mut ex, hid, policy)
         });
         ex.resolve = tracker;
+        if common.virtual_row.is_some()
+            && (!ex.element.ptr_eq(el) || was_index != ex.behaviour.semantics.row_index || offstage != r.hidden)
+        {
+            self.row_nominees.insert(u);
+        }
+        if was_role != ex.behaviour.semantics.role
+            || was_hidden != (ex.behaviour.inert || ex.behaviour.semantics.hidden || ex.invisible)
+            || offstage != r.hidden
+        {
+            let mut up = ex.parent;
+            while let Some(parent) = self.extra(up) {
+                if parent.element.common().is_some_and(|c| c.virtual_row.is_some()) {
+                    self.row_nominees.insert(up);
+                    break;
+                }
+                up = parent.parent;
+            }
+        }
         // Hidden, or below a hidden node: what only a shown node does waits.
         let quiet = r.hidden || hid;
         self.set_exit_root(u, ex.element.common().and_then(|c| c.exit_root), common.exit_root);
@@ -995,6 +1016,32 @@ impl LayoutTree {
         };
         let style_changed = box_changed || typed_changed;
 
+        let bound_text = match el {
+            Element::Text(n) if let Some(f) = &n.kind.bound => {
+                let held = self.held.get(&ex.path).and_then(|h| h.text.clone());
+                Some(match held {
+                    Some(previous) => previous.unwrap_or_default(),
+                    None => {
+                        let binding = ex
+                            .text_binding
+                            .get_or_insert_with(|| Box::new(Tracked::new(&self.marks, u)));
+                        crate::reactive::run_owned(n.kind.bound_owner, || {
+                            binding.get(f, || crate::element::BoundText::from_spans(f(), n.kind.bound_owner))
+                        })
+                        .unwrap_or_default()
+                    }
+                })
+            }
+            _ => {
+                ex.text_binding = None;
+                None
+            }
+        };
+        let specs = match (el, &bound_text) {
+            (_, Some(t)) => t.spans.as_deref().unwrap_or_default(),
+            (Element::Text(n), None) => n.kind.spans.as_slice(),
+            _ => &[],
+        };
         // What it holds. A span's bound properties replay here, under
         // the paragraph's own trackers: a signal they read resolves the
         // paragraph, not the instance that built it.
@@ -1002,44 +1049,41 @@ impl LayoutTree {
         // changing allocates nothing for it.
         let mut bound_spans = std::mem::take(&mut ex.span_styles);
         bound_spans.clear();
-        match el {
-            Element::Text(n) if n.kind.spans.iter().any(|sp| !sp.bindings.is_empty()) => {
-                ex.span_bindings.resize_with(n.kind.spans.len(), || None);
-                // A cold build reuses each span's held writes, the rest run.
-                let held = self.held.get(&ex.path).map(|h| h.spans.as_slice()).unwrap_or_default();
-                let styles = n
-                    .kind
-                    .spans
-                    .iter()
-                    .zip(ex.span_bindings.iter_mut())
-                    .enumerate()
-                    .map(|(k, (sp, b))| {
-                        // A span that no longer binds drops its trackers:
-                        // what its old closures read resolves nothing.
-                        let Some(ops) = sp.bindings.ops() else {
-                            *b = None;
-                            return None;
-                        };
-                        let held = held
-                            .iter()
-                            .find(|(at, _)| *at == k)
-                            .map_or(&[][..], |(_, h)| h.as_slice());
-                        Some(
-                            b.get_or_insert_with(|| StyleBinding::new(&self.marks, u))
-                                .get(ops, &sp.style, held),
-                        )
-                    });
-                bound_spans.extend(styles);
-            }
-            _ => ex.span_bindings.clear(),
+        if specs.iter().any(|sp| !sp.bindings.is_empty()) {
+            ex.span_bindings.resize_with(specs.len(), || None);
+            // A cold build reuses each span's held writes, the rest run.
+            let held = self.held.get(&ex.path).map(|h| h.spans.as_slice()).unwrap_or_default();
+            let styles = specs
+                .iter()
+                .zip(ex.span_bindings.iter_mut())
+                .enumerate()
+                .map(|(k, (sp, b))| {
+                    // A span that no longer binds drops its trackers:
+                    // what its old closures read resolves nothing.
+                    let Some(ops) = sp.bindings.ops() else {
+                        *b = None;
+                        return None;
+                    };
+                    let held = held
+                        .iter()
+                        .find(|(at, _)| *at == k)
+                        .map_or(&[][..], |(_, h)| h.as_slice());
+                    Some(
+                        b.get_or_insert_with(|| StyleBinding::new(&self.marks, u))
+                            .get(ops, &sp.style, held),
+                    )
+                });
+            bound_spans.extend(styles);
+        } else {
+            ex.span_bindings.clear();
         }
         ex.span_content.clear();
         // Into the buffer it kept from its last resolve: runs resolved
         // again equal are compared there, and nothing is allocated.
         let mut runs = std::mem::take(&mut ex.runs);
         runs.clear();
-        if let Element::Text(n) = el {
-            runs.extend(n.kind.spans.iter().enumerate().map(|(k, sp)| {
+        {
+            runs.extend(specs.iter().enumerate().map(|(k, sp)| {
                 let own = match bound_spans.get(k).and_then(Option::as_ref) {
                     Some(st) => st,
                     None => &sp.style,
@@ -1059,13 +1103,13 @@ impl LayoutTree {
         fn acting<'a>(
             spans: &'a [crate::element::SpanSpec],
             bound: &'a [Option<Style>],
-        ) -> impl Iterator<Item = (usize, Option<Cursor>)> + 'a {
+        ) -> impl Iterator<Item = (usize, &'a crate::element::SpanSpec, Option<Cursor>)> + 'a {
             spans.iter().enumerate().filter_map(|(k, sp)| {
                 let cursor = bound
                     .get(k)
                     .and_then(Option::as_ref)
                     .map_or(sp.style.cursor, |st| st.cursor);
-                (sp.click.is_some() || cursor.is_some()).then_some((k, cursor))
+                (sp.click.is_some() || cursor.is_some()).then_some((k, sp, cursor))
             })
         }
         // Resolved again from the element it was built from (a binding
@@ -1078,58 +1122,32 @@ impl LayoutTree {
             && policy.as_ref().map(Rc::as_ptr) == ex.behaviour.handlers.layer.as_ref().map(Rc::as_ptr)
             && !attrs_changed
             && ex.behaviour.cursor == style.cursor
-            && match el {
-                Element::Text(n) if !bound_spans.is_empty() => acting(&n.kind.spans, &bound_spans)
-                    .map(|(k, cursor)| {
-                        let sp = n.kind.spans.get(k);
-                        (k, sp.map(|sp| &sp.range), cursor, sp.and_then(|sp| sp.key))
-                    })
+            && ((bound_text.is_none() && bound_spans.is_empty())
+                || acting(specs, &bound_spans)
+                    .map(|(k, sp, cursor)| (k, &sp.range, cursor, sp.key, sp.click.as_ref().map(Rc::as_ptr)))
                     .eq(ex
                         .behaviour
                         .spans
                         .iter()
-                        .map(|t| (t.index, Some(&t.range), t.cursor, t.key))),
-                _ => true,
-            };
-        let spans: Vec<SpanTarget> = match el {
-            Element::Text(_) if same => Vec::new(),
-            Element::Text(n) => acting(&n.kind.spans, &bound_spans)
-                .filter_map(|(k, cursor)| {
-                    let sp = n.kind.spans.get(k)?;
-                    Some(SpanTarget {
-                        index: k,
-                        key: sp.key,
-                        range: sp.range.clone(),
-                        click: sp.click.clone(),
-                        cursor,
-                        boxes: Vec::new(),
-                    })
+                        .map(|t| (t.index, &t.range, t.cursor, t.key, t.click.as_ref().map(Rc::as_ptr)))));
+        let spans: Vec<SpanTarget> = if same {
+            Vec::new()
+        } else {
+            acting(specs, &bound_spans)
+                .map(|(k, sp, cursor)| SpanTarget {
+                    index: k,
+                    key: sp.key,
+                    range: sp.range.clone(),
+                    click: sp.click.clone(),
+                    cursor,
+                    boxes: Vec::new(),
                 })
-                .collect(),
-            _ => Vec::new(),
+                .collect()
         };
         ex.span_styles = bound_spans;
         let (content, leaf) = match el {
             Element::Text(n) => {
-                // Its content no longer bound, the binding goes: what it
-                // read resolves nothing, and the text it gave is let go.
-                // A binding whose first run panicked gives nothing yet:
-                // its text is empty ([`Tracked`]).
-                let held = self.held.get(&ex.path).and_then(|h| h.text.clone());
-                let bound = match n.kind.bound.as_ref() {
-                    // A cold build reuses the text the live node holds.
-                    Some(_) if let Some(t) = held => Some(t.unwrap_or_else(|| Arc::from(""))),
-                    Some(f) => Some(
-                        ex.text_binding
-                            .get_or_insert_with(|| Box::new(Tracked::new(&self.marks, u)))
-                            .get(f, || Arc::from(f()))
-                            .unwrap_or_else(|| Arc::from("")),
-                    ),
-                    None => {
-                        ex.text_binding = None;
-                        None
-                    }
-                };
+                let bound = bound_text.map(|t| t.content);
                 let source = bound.as_deref().unwrap_or(&n.kind.content);
                 // Resolved again with what it showed (a binding of its
                 // style changed): what it held stays, copied nowhere; runs

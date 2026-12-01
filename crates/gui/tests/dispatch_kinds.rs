@@ -50,7 +50,7 @@ use gui::prelude::*;
 use gui::window::Input;
 use gui::{
     Callback, Dismiss, DismissPolicy, Effect, FocusHandle, Interaction, Layer, ListState, Members, PointerKind,
-    Positioning, Preedit, ScrollHandle, Signal, deferred, div, key_of, virtual_list,
+    Positioning, Preedit, ScrollHandle, Signal, deferred, div, key_of, virtual_each,
 };
 
 /// The payload of an injected panic.
@@ -283,10 +283,10 @@ fn fixture(p: Parts, members: Members<u32>) -> Scenario {
                 .position(Position::Absolute)
                 // Moved and renumbered while `shift`: measured anew, and
                 // the members' watcher sees another list.
-                .left(if p.shift.get() { 104. } else { 100. })
+                .left(move || if p.shift.get() { 104. } else { 100. })
                 .top(0.)
                 .size(80.)
-                .member(&members, if p.shift.get() { 2 } else { 1 })
+                .member(&members, move || if p.shift.get() { 2 } else { 1 })
                 .on_click(move |_| {
                     callback.call(1);
                 })
@@ -324,11 +324,14 @@ fn fixture(p: Parts, members: Members<u32>) -> Scenario {
                 .child(div().height(300.))
                 // Its own child, keyed: what its reveal hook is asked for.
                 .child(div().key(key_of("far")).aria_label("far").focusable().height(40.));
-            let v = virtual_list(
+            let v = virtual_each(
                 &p.list,
-                100,
+                || 100,
                 |i| key_of(&format!("r{i}")),
-                |i| div().height(20.).child(gui::text(format!("row {i}"))).into_element(),
+                |row| {
+                    let i = row.index_untracked();
+                    div().height(20.).child(gui::text(format!("row {i}"))).into_element()
+                },
             )
             .position(Position::Absolute)
             .left(0.)
@@ -388,28 +391,34 @@ fn fixture(p: Parts, members: Members<u32>) -> Scenario {
                     })
                 },
             ));
-            if p.shift.get() {
-                r = r.child(
+            r = r.child(gui::component::show(
+                move || shift.get(),
+                || {
                     div()
                         .position(Position::Absolute)
                         .left(100.)
                         .top(100.)
                         .size(20.)
-                        .on_stage(|s| call("C", "stage", format!("{s:?}"))),
-                );
-                // An instance shown while `shift`: its setup's effect runs
-                // first once the render returns, and its cleanup as the
-                // instance is unmounted.
-                r = r.child(gui::component::once::component(|| {
-                    gui::component::after_layout(|| call("C", "after_layout", "mounted"));
-                    // Two: the one that runs second is told though the
-                    // first panics.
-                    gui::on_unmounted(|| call("C", "cleanup", "unmount, second"));
-                    gui::on_unmounted(|| call("C", "cleanup", "unmount, first"));
-                    let _owned_by_the_instance = Effect::new(|| call("C", "effect", "first in a setup"));
-                    div().size(1.).into_element()
-                }));
-            }
+                        .on_stage(|s| call("C", "stage", format!("{s:?}")))
+                },
+            ));
+            // An instance shown while `shift`: its setup's effect runs
+            // first once the render returns, and its cleanup as the
+            // instance is unmounted.
+            r = r.child(gui::component::show(
+                move || shift.get(),
+                || {
+                    gui::component::once::component(|| {
+                        gui::component::after_layout(|| call("C", "after_layout", "mounted"));
+                        // Two: the one that runs second is told though the
+                        // first panics.
+                        gui::on_unmounted(|| call("C", "cleanup", "unmount, second"));
+                        gui::on_unmounted(|| call("C", "cleanup", "unmount, first"));
+                        let _owned_by_the_instance = Effect::new(|| call("C", "effect", "first in a setup"));
+                        div().size(1.).into_element()
+                    })
+                },
+            ));
             r.into_element()
         },
         300,

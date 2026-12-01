@@ -7,7 +7,7 @@ use gui::prelude::*;
 use gui::{Element, Scenario, ScenarioError, Signal, div};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-fn scene(build: impl Fn() -> Element + 'static) -> Result<Scenario, ScenarioError> {
+fn scene(build: impl Fn() -> Element + Clone + 'static) -> Result<Scenario, ScenarioError> {
     Scenario::measuring(move || div().child(build()).into_element(), 200, 120, 1.0)
 }
 
@@ -26,15 +26,19 @@ fn static_restyles_keep_no_trackers_and_changed_ops_can_subscribe() -> Result<()
     let mode = Signal::new(0);
     let height = Signal::new(4.0);
     let mut s = scene(move || {
-        let mode = mode.get();
         div()
             .children((0..64).map(|i| {
-                let child = div().height(4.0).into_element();
-                match mode {
-                    0 => child,
-                    2 if i == 0 => child.restyle(move |s| s.height(height.get())),
-                    _ => child.restyle(|s| s.height(4.0)),
-                }
+                gui::component::dynamic_view(
+                    move || mode.get(),
+                    move |mode| {
+                        let child = div().height(4.0).into_element();
+                        match mode {
+                            0 => child,
+                            2 if i == 0 => child.restyle(move |s| s.height(height.get())),
+                            _ => child.restyle(|s| s.height(4.0)),
+                        }
+                    },
+                )
             }))
             .into_element()
     })?;
@@ -129,7 +133,7 @@ fn toggle_measure() -> Result<(), ScenarioError> {
     let after = gui::component::stats();
     assert_eq!((after.setups, after.unmounts), (before.setups, before.unmounts));
     assert_eq!((frame.bindings, frame.visits.resolved), (1, 1));
-    assert!(frame.rendered.is_empty());
+    assert!(frame.setups.is_empty());
     println!(
         "RESTYLE-MEASURE toggle: setups 0 unmounts 0 bindings {}",
         frame.bindings
@@ -223,11 +227,13 @@ fn late_restyle_replaces_the_dependencies_of_the_live_node() -> Result<(), Scena
     let child = Signal::new(42.0);
     let mut s = scene(move || {
         let node = div().named("viewport").height(10.0).into_element();
-        if placed.get() {
-            node.restyle(move |s| if enabled.get() { s.height(child.get()) } else { s })
-        } else {
-            node
-        }
+        node.restyle(move |s| {
+            if placed.get() && enabled.get() {
+                s.height(child.get())
+            } else {
+                s
+            }
+        })
     })?;
     s.check_cold(true);
     s.settle()?;
@@ -235,7 +241,7 @@ fn late_restyle_replaces_the_dependencies_of_the_live_node() -> Result<(), Scena
     s.settle()?;
     s.act("read child", || enabled.set(true));
     let f = s.frame("read child")?;
-    assert!(f.rendered.is_empty());
+    assert!(f.setups.is_empty());
     assert_eq!(f.bindings, 1);
     assert_eq!(height(&s), 42.0);
     s.act("release child", || enabled.set(false));

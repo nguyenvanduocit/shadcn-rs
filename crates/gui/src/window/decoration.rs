@@ -32,7 +32,7 @@ use winit::window::{CursorIcon, ResizeDirection};
 
 use crate::clock;
 use crate::color::Color;
-use crate::element::{Div, Element, IntoElement, Role, div, icon, text};
+use crate::element::{Div, Element, IntoElement, Role, div, icon, text_bound};
 use crate::events::DragPhase;
 use crate::icon::Icon;
 use crate::prelude::*;
@@ -268,44 +268,45 @@ impl Palette {
     }
 }
 
-/// The app's root render `app` with the window's decorations around it
-/// while `chrome` says the window draws them; what they ask goes to
-/// `actions`. Without them the app's tree is the root, as it was.
-pub fn decorate(
+/// Mount the app inside a stable content box. Window chrome changes only the
+/// box's insets and the title bar.
+pub fn decorate<E: IntoElement>(
     chrome: Signal<Chrome>,
     actions: Actions,
-    app: impl Fn() -> Element + 'static,
-) -> impl Fn() -> Element + 'static {
-    let caption = Rc::new(RefCell::new(Caption::default()));
+    app: impl FnOnce() -> E + Clone + 'static,
+) -> impl FnOnce() -> Element + Clone + 'static {
     move || {
-        let c = chrome.get();
-        if !c.client {
-            return app();
-        }
-        framed(&c, &caption, &actions, app())
+        let caption = Rc::new(RefCell::new(Caption::default()));
+        let bar_visible = move || chrome.with(|c| c.client && !c.fullscreen);
+        let content = div()
+            .position(Position::Absolute)
+            .inset(0.0)
+            .top(move || if bar_visible() { HEADER } else { 0.0 })
+            .overflow(Overflow::Hidden)
+            .child(crate::once::component(app).named("content").app_body());
+        div()
+            .position(Position::Relative)
+            .size(pct(100.0))
+            .border(move || {
+                chrome.with(|c| {
+                    if c.client && !c.maximized && !c.fullscreen {
+                        BORDER
+                    } else {
+                        0.0
+                    }
+                })
+            })
+            .border_color(move || palette(chrome).border)
+            .child(content)
+            .child(crate::component::show(bar_visible, move || {
+                bar(chrome, &caption, &actions)
+            }))
+            .into_element()
     }
 }
 
-/// `app` inside the window's frame: below the bar, inside the border. The
-/// app comes first, so its place in the tree stays as the bar comes and goes.
-fn framed(c: &Chrome, caption: &Rc<RefCell<Caption>>, actions: &Actions, app: Element) -> Element {
-    let p = Palette::of(c.dark, c.active);
-    let floating = !c.maximized && !c.fullscreen;
-    let content = div()
-        .position(Position::Absolute)
-        .top(if c.fullscreen { 0.0 } else { HEADER })
-        .left(0.0)
-        .right(0.0)
-        .bottom(0.0)
-        .overflow(Overflow::Hidden)
-        .child(app);
-    div()
-        .position(Position::Relative)
-        .size(pct(100.0))
-        .when(floating, |d| d.border(BORDER).border_color(p.border))
-        .child(content)
-        .when(!c.fullscreen, |d| d.child(bar(c, &p, caption, actions)))
-        .into_element()
+fn palette(chrome: Signal<Chrome>) -> Palette {
+    chrome.with(|c| Palette::of(c.dark, c.active))
 }
 
 fn push(actions: &Actions, action: WindowAction) {
@@ -313,10 +314,11 @@ fn push(actions: &Actions, action: WindowAction) {
 }
 
 /// The title bar: the title centred, the buttons at the end.
-fn bar(c: &Chrome, p: &Palette, caption: &Rc<RefCell<Caption>>, actions: &Actions) -> Div {
-    let buttons = if c.resizable { 3.0 } else { 2.0 };
-    // The title keeps clear of the buttons on both sides, so it stays centred.
-    let reserve = buttons * BUTTON + (buttons - 1.0) * BUTTON_SPACING + 2.0 * BUTTON_MARGIN;
+fn bar(chrome: Signal<Chrome>, caption: &Rc<RefCell<Caption>>, actions: &Actions) -> Div {
+    let reserve = move || {
+        let buttons = if chrome.with(|c| c.resizable) { 3.0 } else { 2.0 };
+        buttons * BUTTON + (buttons - 1.0) * BUTTON_SPACING + 2.0 * BUTTON_MARGIN
+    };
     let title = div()
         .position(Position::Absolute)
         .inset(0.0)
@@ -326,8 +328,8 @@ fn bar(c: &Chrome, p: &Palette, caption: &Rc<RefCell<Caption>>, actions: &Action
         .padding_left(reserve)
         .padding_right(reserve)
         .child(
-            text(c.title.clone())
-                .text_color(p.title)
+            text_bound(move || chrome.with(|c| c.title.clone()))
+                .text_color(move || palette(chrome).title)
                 .text_size(14.0)
                 .line_height(20.0)
                 .font_weight(700)
@@ -336,11 +338,7 @@ fn bar(c: &Chrome, p: &Palette, caption: &Rc<RefCell<Caption>>, actions: &Action
                 .overflow_x(Overflow::Hidden)
                 .min_width(0.0),
         );
-    let (maximize, maximize_label) = if c.maximized {
-        (Icon::Copy, "Restore")
-    } else {
-        (Icon::Square, "Maximize")
-    };
+    let resize_actions = Rc::clone(actions);
     let controls = div()
         .position(Position::Relative)
         .display(Display::Flex)
@@ -350,17 +348,12 @@ fn bar(c: &Chrome, p: &Palette, caption: &Rc<RefCell<Caption>>, actions: &Action
         // A press here is a button's, never the bar's move or double click.
         .on_mouse_down(|_| {})
         .on_drag(|_| {})
-        .child(button(Icon::Minus, "Minimize", WindowAction::Minimize, p, actions))
-        .when(c.resizable, |d| {
-            d.child(button(
-                maximize,
-                maximize_label,
-                WindowAction::ToggleMaximize,
-                p,
-                actions,
-            ))
-        })
-        .child(button(Icon::X, "Close", WindowAction::Close, p, actions));
+        .child(button(WindowAction::Minimize, chrome, actions))
+        .child(crate::component::show(
+            move || chrome.with(|c| c.resizable),
+            move || button(WindowAction::ToggleMaximize, chrome, &resize_actions),
+        ))
+        .child(button(WindowAction::Close, chrome, actions));
     let (down, drag, menu) = (Rc::clone(caption), Rc::clone(caption), Rc::clone(caption));
     let (a_down, a_drag, a_menu) = (Rc::clone(actions), Rc::clone(actions), Rc::clone(actions));
     div()
@@ -369,7 +362,7 @@ fn bar(c: &Chrome, p: &Palette, caption: &Rc<RefCell<Caption>>, actions: &Action
         .left(0.0)
         .right(0.0)
         .height(HEADER)
-        .background(p.bar)
+        .background(move || palette(chrome).bar)
         .display(Display::Flex)
         .align_items(Align::Center)
         .justify_content(Justify::End)
@@ -396,8 +389,13 @@ fn bar(c: &Chrome, p: &Palette, caption: &Rc<RefCell<Caption>>, actions: &Action
 }
 
 /// A round window button showing `glyph`, asking `action` when clicked.
-fn button(glyph: Icon, label: &str, action: WindowAction, p: &Palette, actions: &Actions) -> Div {
-    let (rest, hover) = (p.button, p.button_hover);
+fn button(action: WindowAction, chrome: Signal<Chrome>, actions: &Actions) -> Div {
+    let (glyph, label) = match action {
+        WindowAction::Close => (Icon::X, "Close"),
+        WindowAction::ToggleMaximize => (Icon::Square, "Maximize"),
+        _ => (Icon::Minus, "Minimize"),
+    };
+    let restore = move || action == WindowAction::ToggleMaximize && chrome.with(|c| c.maximized);
     let actions = Rc::clone(actions);
     let i = crate::interact::Interaction::new();
     div()
@@ -407,16 +405,31 @@ fn button(glyph: Icon, label: &str, action: WindowAction, p: &Palette, actions: 
         .display(Display::Flex)
         .align_items(Align::Center)
         .justify_content(Justify::Center)
-        .background(move || if i.hovered() { hover } else { rest })
+        .background(move || {
+            let p = palette(chrome);
+            if i.hovered() { p.button_hover } else { p.button }
+        })
         .role(Role::Button)
-        .aria_label(label)
+        .aria_label(move || if restore() { "Restore" } else { label }.to_owned())
         .on_click(move |_| push(&actions, action))
-        .child(icon(glyph).text_color(p.icon))
+        .child(
+            icon(glyph)
+                .display(move || if restore() { Display::None } else { Display::Flex })
+                .text_color(move || palette(chrome).icon),
+        )
+        .when(action == WindowAction::ToggleMaximize, |d| {
+            d.child(
+                icon(Icon::Copy)
+                    .display(move || if restore() { Display::Flex } else { Display::None })
+                    .text_color(move || palette(chrome).icon),
+            )
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::element::text;
 
     fn floating() -> Chrome {
         Chrome {
@@ -600,12 +613,17 @@ mod tests {
     }
 
     #[test]
-    fn without_client_decorations_the_app_is_the_root() {
+    fn toggling_window_chrome_keeps_the_app_mounted() {
         let chrome = Signal::new(Chrome {
             client: false,
             ..floating()
         });
-        let app = || div().size(pct(100.0)).child(text("content")).into_element();
+        let mounts = Rc::new(std::cell::Cell::new(0));
+        let count = Rc::clone(&mounts);
+        let app = move || {
+            count.set(count.get() + 1);
+            div().size(pct(100.0)).child(text("content")).into_element()
+        };
         let made = crate::app::Scenario::measuring(decorate(chrome, Actions::default(), app), 400, 300, 1.0);
         let Ok(mut s) = made else {
             eprintln!("no GPU: skipped");
@@ -613,6 +631,46 @@ mod tests {
         };
         assert!(s.frame("plain").is_ok());
         assert!(s.locate("Notes").is_err(), "no title bar");
-        assert_eq!(s.last().nodes.len(), 2, "the app's own nodes only");
+        for (client, fullscreen, bar) in [(true, false, true), (true, true, false), (false, false, false)] {
+            s.act("chrome changed", || {
+                chrome.update(|c| {
+                    c.client = client;
+                    c.fullscreen = fullscreen;
+                })
+            });
+            s.settle().expect("chrome settled");
+            assert_eq!(s.locate("Notes").is_ok(), bar);
+            assert!(s.locate("content").is_ok());
+            assert_eq!(mounts.get(), 1);
+        }
+    }
+
+    #[test]
+    fn decorated_mount_retries_after_the_body_panics() {
+        use std::cell::Cell;
+        for seed in crate::testing::seeds(4, &[]) {
+            let chrome = Signal::new(Chrome {
+                client: seed & 1 != 0,
+                fullscreen: seed & 2 != 0,
+                ..Chrome::default()
+            });
+            let attempts = Rc::new(Cell::new(0_u32));
+            let calls = Rc::clone(&attempts);
+            let body = move || {
+                let previous = calls.replace(calls.get().saturating_add(1));
+                assert!(previous != 0, "first mount");
+                text("mounted")
+            };
+            let mut s = crate::Scenario::measuring(decorate(chrome, Actions::default(), body), 240, 120, 1.0)
+                .expect("scenario");
+            assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.frame("first"))).is_err());
+            let empty = s.last().nodes.is_empty();
+            s.frame("retry").expect("second turn");
+            assert_eq!(
+                (empty, attempts.get(), s.locate("mounted").is_ok()),
+                (true, 2, true),
+                "chrome seed {seed}"
+            );
+        }
     }
 }

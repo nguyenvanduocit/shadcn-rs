@@ -68,7 +68,7 @@ fn since(before: StructureStats) -> StructureStats {
 /// check (`GUI_COLD_CHECK`) runs every binding again in a tree of its own,
 /// so it is off here; parity with a cold build is its own test
 /// ([`every_bound_attribute_matches_a_cold_build`]).
-fn counting(render: impl Fn() -> Element + 'static, height: u32) -> Scenario {
+fn counting(render: impl Fn() -> Element + Clone + 'static, height: u32) -> Scenario {
     let mut s = Scenario::measuring(render, 200, height, 1.0).unwrap();
     s.check_cold(false);
     s
@@ -87,7 +87,7 @@ fn listbox(
     flags: &Rc<Vec<Signal<bool>>>,
     renders: &Rc<Cell<u32>>,
     views: &Rc<Cell<u32>>,
-) -> impl Fn() -> Element + use<> {
+) -> impl Fn() -> Element + Clone + use<> {
     let (flags, renders, views) = (Rc::clone(flags), Rc::clone(renders), Rc::clone(views));
     move || {
         bump(&renders);
@@ -146,7 +146,7 @@ fn a_bound_aria_selected_tells_its_node_alone_and_mounts_nothing() {
         let last = reports.last().unwrap();
         assert_eq!(last.bindings, 1, "flip {k}: its binding alone runs");
         assert_eq!(last.visits.resolved, 1, "flip {k}: its node alone resolves");
-        assert!(last.rendered.is_empty(), "flip {k}: {:?}", last.rendered);
+        assert!(last.setups.is_empty(), "flip {k}: {:?}", last.setups);
         assert_eq!(last.layout.calls, 0, "flip {k}: nothing lays out");
         assert_eq!(last.paint.recorded, 0, "flip {k}: nothing paints");
         tree.update_and_process_changes(u, &mut Quiet);
@@ -200,7 +200,7 @@ fn a_thousand_bound_flags_flipped_at_once_send_a_thousand_nodes() {
 /// the attribute fixed allocates, and runs no binding of it.
 #[test]
 fn an_unchanged_bound_attribute_allocates_nothing_when_its_node_resolves() {
-    fn rows(lit: Signal<bool>, bound: bool) -> impl Fn() -> Element {
+    fn rows(lit: Signal<bool>, bound: bool) -> impl Fn() -> Element + Clone {
         move || {
             let flag = Signal::new(false);
             div()
@@ -600,7 +600,11 @@ fn r9_hidden_by_own_bound_disabled_comes_back() {
             move || {
                 let i = Interaction::new();
                 let d = div().named("probe").height(20.0).interaction(i);
-                let d = if bound { d.disabled(off) } else { d.disabled(off.get()) };
+                let d = if bound {
+                    d.disabled(off)
+                } else {
+                    d.disabled(move || off.get())
+                };
                 div()
                     .child(d.display(move || if i.disabled() { Display::None } else { Display::Flex }))
                     .into_element()
@@ -703,13 +707,19 @@ fn r5_a_panicking_new_binding_does_not_inherit_another_attributes_value() {
     let changed = Signal::new(false);
     let mut s = counting(
         move || {
-            let d = div().height(10.0).role(Role::Tab);
-            let d = if changed.get() {
-                d.aria_expanded(|| -> bool { panic!("no expanded value") })
-            } else {
-                d.aria_selected(|| true)
-            };
-            div().child(d).into_element()
+            div()
+                .child(crate::component::dynamic_view(
+                    move || changed.get(),
+                    |changed| {
+                        let d = div().height(10.0).role(Role::Tab);
+                        if *changed {
+                            d.aria_expanded(|| -> bool { panic!("no expanded value") })
+                        } else {
+                            d.aria_selected(|| true)
+                        }
+                    },
+                ))
+                .into_element()
         },
         100,
     );
@@ -735,14 +745,20 @@ fn a_panicking_new_binding_leaves_its_own_fixed_value() {
     let changed = Signal::new(false);
     let mut s = counting(
         move || {
-            let d = div().height(10.0).role(Role::Tab);
-            let d = if changed.get() {
-                d.aria_expanded(false)
-                    .aria_expanded(|| -> bool { panic!("no expanded value") })
-            } else {
-                d.aria_selected(|| true)
-            };
-            div().child(d).into_element()
+            div()
+                .child(crate::component::dynamic_view(
+                    move || changed.get(),
+                    |changed| {
+                        let d = div().height(10.0).role(Role::Tab);
+                        if *changed {
+                            d.aria_expanded(false)
+                                .aria_expanded(|| -> bool { panic!("no expanded value") })
+                        } else {
+                            d.aria_selected(|| true)
+                        }
+                    },
+                ))
+                .into_element()
         },
         100,
     );
@@ -772,7 +788,7 @@ fn r8_virtual_row_with_bound_role_is_the_row() {
                     let d = if bound { d.role(|| Role::Row) } else { d.role(Role::Row) };
                     d.into_element()
                 };
-                crate::list::virtual_list(&state, 20, |i| i, row)
+                crate::list::virtual_each(&state, || 20, |i| i, move |item| row(item.key()))
                     .height(200.0)
                     .role(Role::Table)
                     .into_element()
@@ -805,7 +821,7 @@ fn a_virtual_rows_index_follows_its_bound_role() {
                     .role(move || if heading.get() { Role::Heading } else { Role::Row })
                     .into_element()
             };
-            crate::list::virtual_list(&state, 3, |i| i, row)
+            crate::list::virtual_each(&state, || 3, |i| i, move |item| row(item.key()))
                 .height(100.0)
                 .role(Role::Table)
                 .into_element()
@@ -1232,9 +1248,9 @@ fn one_row_table(row: impl Fn() -> Div + 'static) -> Scenario {
     counting(
         move || {
             let row = Rc::clone(&row);
-            crate::list::virtual_list(
+            crate::list::virtual_each(
                 &state,
-                1,
+                || 1,
                 |i| i,
                 move |_| row().height(24.0).aria_label("r").into_element(),
             )

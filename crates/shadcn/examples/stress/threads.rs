@@ -48,7 +48,7 @@ fn busy(on: Arc<AtomicBool>) {
 }
 
 /// A button, a spinning box and a list of 300 rows under them.
-fn app(on: Arc<AtomicBool>) -> impl Fn() -> gui::Element {
+fn app(on: Arc<AtomicBool>) -> impl Fn() -> gui::Element + Clone {
     busy(on);
     let pressed = Signal::new(false);
     move || {
@@ -64,10 +64,12 @@ fn app(on: Arc<AtomicBool>) -> impl Fn() -> gui::Element {
                             .named("button")
                             .width(120.0)
                             .height(40.0)
-                            .background(if pressed.get() {
-                                Color::hex(0x18181b)
-                            } else {
-                                Color::hex(0xe4e4e7)
+                            .background(move || {
+                                if pressed.get() {
+                                    Color::hex(0x18181b)
+                                } else {
+                                    Color::hex(0xe4e4e7)
+                                }
                             })
                             .on_click(move |_| pressed.update(|p| *p = !*p))
                             .child(text("press")),

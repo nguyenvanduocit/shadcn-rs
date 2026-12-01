@@ -5,12 +5,12 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use super::super::{Root, component, on_unmounted, take_due};
+use super::super::{Root, on_unmounted, take_due};
 use super::*;
 use crate::element::{div, text};
 use crate::reactive::{Scope, Signal};
 
-fn owned_root(render: impl Fn() -> Element + 'static) -> Root {
+fn owned_root(render: impl Fn() -> Element + Clone + 'static) -> Root {
     Scope::detached().run(|| Root::new(render))
 }
 
@@ -58,7 +58,7 @@ fn since(before: StructureStats) -> StructureStats {
 
 /// A box: "head", one text row per item, "tail". `views` counts the views
 /// run.
-fn listing(items: Signal<Vec<u32>>, views: &Rc<Cell<u32>>) -> impl Fn() -> Element + 'static {
+fn listing(items: Signal<Vec<u32>>, views: &Rc<Cell<u32>>) -> impl Fn() -> Element + Clone + 'static {
     let views = Rc::clone(views);
     move || {
         let views = Rc::clone(&views);
@@ -249,26 +249,23 @@ fn show_mounts_a_branch_per_mount_and_renders_nothing_around_it() {
     let (r, v) = (Rc::clone(&renders), Rc::clone(&views));
     let root = owned_root(move || {
         let (r, v) = (Rc::clone(&r), Rc::clone(&v));
-        component((), move |_| {
-            let (r, v) = (Rc::clone(&r), Rc::clone(&v));
-            move || {
-                bump(&r);
-                let v = Rc::clone(&v);
-                div()
-                    .child(text("before"))
-                    .child(
-                        show(
-                            move || open.get(),
-                            move || {
-                                bump(&v);
-                                text("open")
-                            },
-                        )
-                        .or_else(|| text("closed")),
+        crate::once::component(move || {
+            bump(&r);
+            let v = Rc::clone(&v);
+            div()
+                .child(text("before"))
+                .child(
+                    show(
+                        move || open.get(),
+                        move || {
+                            bump(&v);
+                            text("open")
+                        },
                     )
-                    .child(text("after"))
-                    .into_element()
-            }
+                    .or_else(|| text("closed")),
+                )
+                .child(text("after"))
+                .into_element()
         })
         .into_element()
     });
@@ -332,10 +329,9 @@ fn a_component_inside_a_row_keeps_its_state_through_a_move() {
                 move |row| {
                     let s = Rc::clone(&s);
                     let k = row.key();
-                    div().child(component(k, move |cx| {
+                    div().child(crate::once::component(move || {
                         bump(&s);
-                        let props = cx.props();
-                        move || text(props.get().to_string()).into_element()
+                        text(k.to_string())
                     }))
                 },
             ))
@@ -616,7 +612,7 @@ fn k4a_timing() {
 }
 
 /// Rows of `height` 20 in a column, each a box holding its key as text.
-fn window(items: Signal<Vec<u64>>) -> impl Fn() -> Element + 'static {
+fn window(items: Signal<Vec<u64>>) -> impl Fn() -> Element + Clone + 'static {
     use crate::styled::Styled;
     move || {
         div()
@@ -952,7 +948,7 @@ fn a_sibling_keeps_its_path_as_a_range_before_it_changes() {
                 .child(show(move || open.get(), || text("row")))
                 .child(each(move || items.get(), |i| *i, |r| text(r.key().to_string())))
                 .child(text("A"))
-                .child(text("B"))
+                .child(crate::once::component(|| show(|| true, || text("B"))))
                 .into_element()
         },
         200,
@@ -970,6 +966,114 @@ fn a_sibling_keeps_its_path_as_a_range_before_it_changes() {
     assert_eq!((ids(&s, "A"), ids(&s, "B")), (a, b), "inserting rows");
 }
 
+/// A component rooted in a control contributes its rows to the parent's flex line.
+#[test]
+fn a_component_range_places_absolute_children_against_its_parent() {
+    use crate::prelude::*;
+    let mut scene = crate::Scenario::measuring(
+        || {
+            div()
+                .named("parent")
+                .display(Display::Flex)
+                .flex_direction(FlexDirection::Row)
+                .child(div().width(100.0))
+                .child(crate::once::component(|| {
+                    show(
+                        || true,
+                        || div().named("marker").position(Position::Absolute).left(50.0).size(10.0),
+                    )
+                }))
+                .into_element()
+        },
+        300,
+        100,
+        1.0,
+    )
+    .expect("scenario");
+    scene.settle().expect("mount");
+    let nodes = &scene.last().nodes;
+    let marker = nodes.iter().find(|n| n.name == Some("marker")).expect("marker");
+    assert_eq!(marker.bounds(crate::inspect::OUTSIDE).x, 50.0);
+    assert_eq!(
+        marker.parent.and_then(|i| nodes.get(i)).and_then(|n| n.name),
+        Some("parent")
+    );
+}
+
+#[test]
+fn restyling_a_range_root_reports_its_component_name() {
+    use crate::styled::Styled;
+    let root = owned_root(|| {
+        div()
+            .child(
+                crate::once::component(|| show(|| true, || text("inner")))
+                    .named("range-owner")
+                    .into_element()
+                    .restyle(|style| style.width(24.0)),
+            )
+            .into_element()
+    });
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| root.resolve()));
+    let message = failed.err().and_then(|p| p.downcast::<String>().ok());
+    assert!(message.is_some_and(|s| s.contains("range-owner") && s.contains("restyle")));
+}
+
+#[test]
+fn a_bad_range_restyle_leaves_its_live_sibling_alone() {
+    use crate::styled::Styled;
+    for seed in crate::testing::seeds(4, &[]) {
+        let mut rng = crate::testing::Rng::new(seed);
+        let bad_first = rng.below(2) == 0;
+        let wrapper = rng.below(2) == 0;
+        let open = Signal::new(false);
+        let mounts = Rc::new(Cell::new(0));
+        let count = Rc::clone(&mounts);
+        let mut s = crate::Scenario::measuring(
+            move || {
+                let sibling = crate::component(move || {
+                    bump(&count);
+                    text("sibling")
+                });
+                let bad = show(
+                    move || open.get(),
+                    move || {
+                        let node = crate::component(|| show(|| true, || text("invalid")))
+                            .named("range-owner")
+                            .into_element()
+                            .restyle(|s| s.width(24.0));
+                        if wrapper {
+                            div().child(node).into_element()
+                        } else {
+                            node
+                        }
+                    },
+                );
+                if bad_first {
+                    div().child(bad).child(sibling)
+                } else {
+                    div().child(sibling).child(bad)
+                }
+            },
+            200,
+            100,
+            1.0,
+        )
+        .expect("scenario");
+        s.frame("before").expect("mount");
+        s.act("open", || open.set(true));
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.frame("open")));
+        let message = panic
+            .err()
+            .and_then(|p| p.downcast::<String>().ok())
+            .expect("named fault");
+        assert!(message.contains("range-owner") && message.contains("restyle"));
+        s.frame("after fault").expect("next frame");
+        assert!(s.locate("sibling").is_ok(), "seed {seed}");
+        assert!(s.locate("invalid").is_err());
+        assert_eq!(mounts.get(), 1, "seed {seed}");
+    }
+}
+
 /// K4a issue 25 (K4e): a control node added beside unkeyed siblings (a
 /// node, a component, a layer) leaves each its id: an unkeyed node beside
 /// a range is placed by its static place, the place it had before any
@@ -980,21 +1084,20 @@ fn a_range_added_beside_unkeyed_siblings_leaves_them_their_ids() {
     let ranged = Signal::new(false);
     let mut s = crate::Scenario::measuring(
         move || {
-            let d = div()
+            div()
                 .width(200.0)
                 .child(text("A"))
-                .child(component((), |_| || text("C").into_element()))
+                .child(show(
+                    move || ranged.get(),
+                    || each(|| vec![1_u32], |k| *k, |_| text("row")),
+                ))
+                .child(crate::once::component(|| text("C")))
                 .child(crate::element::deferred(
                     crate::element::Positioning::At { x: 0.0, y: 300.0 },
                     text("L"),
                 ))
-                .child(text("B"));
-            if ranged.get() {
-                d.child(show(|| true, || text("row")))
-            } else {
-                d
-            }
-            .into_element()
+                .child(text("B"))
+                .into_element()
         },
         200,
         400,
@@ -1035,8 +1138,8 @@ fn a_component_whose_root_is_a_range_keeps_its_path_beside_a_branch() {
         move || {
             div()
                 .child(show(move || open.get(), || text("row")))
-                .child(component((), |_| {
-                    || each(|| vec![1_u32, 2], |i| *i, |r| text(format!("c{}", r.key()))).into_element()
+                .child(crate::once::component(|| {
+                    each(|| vec![1_u32, 2], |i| *i, |r| text(format!("c{}", r.key())))
                 }))
                 .into_element()
         },
@@ -1047,9 +1150,11 @@ fn a_component_whose_root_is_a_range_keeps_its_path_beside_a_branch() {
     .expect("a scenario");
     s.frame("first").expect("a frame");
     let before = path_of(&s, "c1");
+    let identity = ids(&s, "c1");
     s.act("open", || open.set(true));
     s.frame("opened").expect("a frame");
     assert_eq!(path_of(&s, "c1"), before);
+    assert_eq!(ids(&s, "c1"), identity);
 }
 
 /// A (Opus r2-1): keyed components whose root is a range keep their paths
@@ -1059,16 +1164,16 @@ fn keyed_components_whose_root_is_a_range_keep_their_path_on_reorder() {
     let order = Signal::new(vec![1_u64, 2]);
     let mut s = crate::Scenario::measuring(
         move || {
-            let mut d = div();
-            for k in order.get() {
-                d = d.child(
-                    component((), move |_| {
-                        move || show(|| true, move || text(format!("k{k}"))).into_element()
-                    })
-                    .key(k),
-                );
-            }
-            d.into_element()
+            div()
+                .child(each(
+                    move || order.get(),
+                    |k| *k,
+                    |r| {
+                        let k = r.key();
+                        crate::once::component(move || show(|| true, move || text(format!("k{k}")))).key(k)
+                    },
+                ))
+                .into_element()
         },
         200,
         200,
@@ -1077,9 +1182,11 @@ fn keyed_components_whose_root_is_a_range_keep_their_path_on_reorder() {
     .expect("a scenario");
     s.frame("first").expect("a frame");
     let before = path_of(&s, "k1");
+    let identity = ids(&s, "k1");
     s.act("swap", || order.set(vec![2, 1]));
     s.frame("swapped").expect("a frame");
     assert_eq!(path_of(&s, "k1"), before);
+    assert_eq!(ids(&s, "k1"), identity);
 }
 
 /// A (Codex r2-1): a row's component whose root is a range keeps its path
@@ -1095,9 +1202,7 @@ fn component_root_range_keeps_path_on_move() {
                     |i| *i,
                     |row| {
                         let k = row.key();
-                        component((), move |_| {
-                            move || show(|| true, move || text(k.to_string())).into_element()
-                        })
+                        crate::once::component(move || show(|| true, move || text(k.to_string())))
                     },
                 ))
                 .into_element()
@@ -1121,9 +1226,11 @@ fn component_root_range_keeps_path_on_move() {
 fn the_referee_fails_a_box_away_from_its_owners_place() {
     for faulty in [false, true] {
         let root = owned_root(|| {
-            div()
-                .child(component((), |_| || show(|| true, || text("in")).into_element()).key(7_u64))
-                .into_element()
+            crate::element::deferred(
+                crate::element::Positioning::Fill,
+                crate::once::component(|| show(|| true, || text("in"))).key(7_u64),
+            )
+            .into_element()
         });
         suppress(faulty.then_some(Suppress::Unplaced));
         root.resolve();
@@ -1248,7 +1355,11 @@ fn leaves_below_a_static_place(grow: bool) {
                     |i| *i,
                     |r| div().height(20.0).child(text(format!("row {}", r.key()))),
                 ))
-                .child(div().height(40.0).children(on.get().then_some(leaving)))
+                .child(
+                    div()
+                        .height(40.0)
+                        .child(show(move || on.get(), move || leaving.clone())),
+                )
                 .into_element()
         },
         200,

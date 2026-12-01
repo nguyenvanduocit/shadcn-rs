@@ -19,7 +19,7 @@ use std::sync::Arc;
 use gui::component::once;
 use gui::list::{ListRow, virtual_each_in};
 use gui::prelude::*;
-use gui::{Bind, Callback, Div, Icon, Model, Slot, Text, TextField, div, icon, provide, text, text_input};
+use gui::{Bind, Callback, Div, Icon, Model, Text, TextField, div, icon, provide, text, text_input};
 
 use primitives::command::{Command, CommandList as ListModel, Row, options_of};
 pub use primitives::command::{CommandItem, CommandSection};
@@ -275,7 +275,7 @@ pub fn command_list(
         sections: sections.into(),
         footer: Arc::new(Vec::new()),
         on_select: None,
-        row: Slot(Rc::new(row)),
+        row: Rc::new(row),
         max_h: Some(300.0),
         names: COMMAND_NAMES,
         reported_as: ("command_list", "command"),
@@ -289,7 +289,7 @@ pub struct CommandList {
     sections: Arc<Vec<CommandSection>>,
     footer: Arc<Vec<CommandSection>>,
     on_select: Option<Callback<CommandItem>>,
-    row: Slot<RowFn>,
+    row: RowFn,
     max_h: Option<f32>,
     names: Names,
     /// Where the caller's code made it (a report of a missing command names it).
@@ -344,16 +344,6 @@ impl CommandList {
     }
 }
 
-/// Each row's place among the options ([`options_of`]), compared by
-/// pointer: worked out again only with the rows.
-struct Places(Rc<Vec<Option<(usize, usize)>>>);
-
-impl PartialEq for Places {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-}
-
 /// An item's row height before it is measured (`py-1.5` around a 20px line).
 const ROW: f32 = 32.0;
 
@@ -402,15 +392,10 @@ impl CommandList {
             cmd.highlighted_in(data)
                 .and_then(|i| data.item(i).map(|n| n.value.clone()))
         });
-        // Each option's place among the options (headings and separators
-        // are not), worked out once per search.
-        let options = gui::Computed::new(move || Places(Rc::new(options_of(&flat.get().0.rows))));
         let row_model = model.clone();
         let view = move |row: ListRow| {
             let model = row_model.clone();
-            // Give the virtual wrapper a semantic root. A component here would
-            // otherwise be announced as an extra option around the actual item.
-            let details = gui::component::dynamic_view(
+            gui::component::dynamic_view(
                 move || {
                     let i = usize::try_from(row.index()).unwrap_or(usize::MAX);
                     let record = flat.with(|f| f.0.rows.get(i).copied());
@@ -428,7 +413,8 @@ impl CommandList {
                         }),
                         _ => None,
                     });
-                    (record, options.with(|o| o.0.get(i).copied().flatten()), content)
+                    let set = flat.with(|f| f.0.item_position(i).map(|p| (p, f.0.item_count())));
+                    (record, set, content)
                 },
                 move |(record, set, _)| {
                     let Some(record) = record else {
@@ -440,19 +426,18 @@ impl CommandList {
                             list: &model,
                             on,
                             footer: false,
-                            row: &*p.row.0,
+                            row: &*p.row,
                             names,
                         }
                         .build(&p.sections, record, *set)
                         .into_element()
                     })
                 },
-            );
-            div().role(gui::Role::GenericContainer).child(details)
+            )
         };
         let body = virtual_each_in(
             &state,
-            move || flat.with(|f| u64::try_from(f.0.rows.len()).unwrap_or(u64::MAX)),
+            model.clone(),
             move |i| flat.with(|f| f.0.key(usize::try_from(i).unwrap_or(usize::MAX))),
             view,
             |viewport| viewport.overflow_x(Overflow::Hidden),
@@ -466,7 +451,7 @@ impl CommandList {
         let tail = gui::component::dynamic_view(
             move || (flat.with(|f| f.0.tail.clone()), props.with(|p| Arc::clone(&p.footer))),
             move |(tail, _): &(Vec<Row>, Arc<Vec<CommandSection>>)| {
-                let (footer, row) = props.with_untracked(|p| (Arc::clone(&p.footer), Rc::clone(&p.row.0)));
+                let (footer, row) = props.with_untracked(|p| (Arc::clone(&p.footer), Rc::clone(&p.row)));
                 let look = Rows {
                     cmd,
                     list: &tail_model,
@@ -549,6 +534,7 @@ impl Rows<'_> {
                 item,
                 first,
                 last,
+                ..
             } => {
                 let Some(it) = sections.get(section).and_then(|s| s.items().get(item)) else {
                     return div();

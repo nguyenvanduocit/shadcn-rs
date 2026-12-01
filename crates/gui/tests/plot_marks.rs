@@ -496,23 +496,26 @@ fn a_hover_write_changes_the_next_presented_plot_once() -> Result<(), gui::Scena
     let events = log.clone();
     let mut scene = Scenario::measuring(
         move || {
-            let key = generation.get();
-            let events = events.clone();
-            let chart = shown.get().then(|| {
-                plot()
-                    .x(0, 4)
-                    .y(0., 1.)
-                    .mark(bars(rows).width(move || width.get()).offset(0.))
-                    .on_hover(move |h| {
-                        events.borrow_mut().push((key, h.map(|v| v.index)));
-                        if key == 0 && h.is_some() {
-                            width.set(4.);
-                        }
-                    })
-                    .build()
-                    .key(key)
-                    .size(100.)
-            });
+            let chart = gui::component::show(
+                move || shown.get(),
+                move || {
+                    let key = generation.get_untracked();
+                    let events = events.clone();
+                    plot()
+                        .x(0, 4)
+                        .y(0., 1.)
+                        .mark(bars(rows).width(move || width.get()).offset(0.))
+                        .on_hover(move |h| {
+                            events.borrow_mut().push((key, h.map(|v| v.index)));
+                            if key == 0 && h.is_some() {
+                                width.set(4.);
+                            }
+                        })
+                        .build()
+                        .key(key)
+                        .size(100.)
+                },
+            );
             gui::div().child(chart).into_element()
         },
         100,
@@ -698,22 +701,26 @@ fn late_width_change_after_removal_does_not_run_the_reader() -> Result<(), gui::
     s.push(1, 0.5);
     let mut scene = Scenario::measuring(
         move || {
-            if shown.get() {
-                let watched = watched.clone();
-                plot()
-                    .x(0, 2)
-                    .y(0.0, 1.0)
-                    .mark(bars(s).width(move || {
-                        watched.set(watched.get() + 1);
-                        slot.get()
-                    }))
-                    .on_hover(move |_| calls.set(calls.get_untracked() + 1))
-                    .build()
-                    .size(64.0)
-                    .into_element()
-            } else {
-                gui::div().size(64.0).into_element()
-            }
+            gui::div()
+                .size(64.0)
+                .child(gui::component::show(
+                    move || shown.get(),
+                    move || {
+                        let watched = watched.clone();
+                        plot()
+                            .x(0, 2)
+                            .y(0.0, 1.0)
+                            .mark(bars(s).width(move || {
+                                watched.set(watched.get() + 1);
+                                slot.get()
+                            }))
+                            .on_hover(move |_| calls.set(calls.get_untracked() + 1))
+                            .build()
+                            .size(64.0)
+                            .into_element()
+                    },
+                ))
+                .into_element()
         },
         64,
         64,
@@ -793,7 +800,7 @@ fn scheme_switch_repaints_mounted_marks_like_a_fresh_plot() -> Result<(), gui::S
     assert_eq!(changed.paint.relaid, 0);
     assert_eq!(changed.layout.measures, 0);
     assert_eq!(changed.layout.placements, 0);
-    assert!(changed.rendered.is_empty());
+    assert!(changed.setups.is_empty());
     assert_eq!(ids(&live), mounted);
     let after = live.shot(false)?;
     // Inside the stacked fill, its top stroke, the standalone line and the bar.

@@ -226,14 +226,25 @@ fn cycles_drop_every_member_and_preserve_incoming_targets() {
                 move || {
                     let mut root = div();
                     for i in declaration.into_iter().chain([3]) {
-                        let layer = shown.get()[i].then(|| {
-                            let d = deferred(Positioning::Fill, div().node_ref(names[i]).track_focus(panels[i]));
-                            if i % 2 == 0 {
-                                d.tab_after(move || targets[i].get().map(|k| names[k]))
-                            } else {
-                                d.tab_after(targets[i].get().map(|k| names[k]))
-                            }
-                        });
+                        let layer = gui::component::show(
+                            move || shown.get()[i],
+                            move || {
+                                let panel = move || {
+                                    deferred(Positioning::Fill, div().node_ref(names[i]).track_focus(panels[i]))
+                                };
+                                if i % 2 == 0 {
+                                    panel()
+                                        .tab_after(move || targets[i].get().map(|k| names[k]))
+                                        .into_element()
+                                } else {
+                                    gui::component::dynamic_view(
+                                        move || targets[i].get(),
+                                        move |index| panel().tab_after(index.map(|k| names[k])),
+                                    )
+                                    .into_element()
+                                }
+                            },
+                        );
                         root = root.child(div().track_focus(owners[i]).child(layer));
                     }
                     root.into_element()
@@ -444,13 +455,18 @@ fn seeded_dispatch_follows_carriers_across_presence_edits() {
     let target = Signal::new(Some(a));
     let mut s = Scenario::measuring(
         move || {
-            let (left, right) = if swapped.get() { (b, a) } else { (a, b) };
+            let carrier = move |left, focus| {
+                gui::component::dynamic_view(
+                    move || swapped.get(),
+                    move |&swap| div().node_ref(if swap == left { b } else { a }).track_focus(focus),
+                )
+            };
             div()
                 .child(
                     div()
-                        .tab_children_reversed(reverse.get())
-                        .child(div().node_ref(left).track_focus(first))
-                        .child(div().node_ref(right).track_focus(second)),
+                        .tab_children_reversed(reverse)
+                        .child(carrier(true, first))
+                        .child(carrier(false, second)),
                 )
                 .child(
                     div()

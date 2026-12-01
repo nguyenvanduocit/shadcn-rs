@@ -2606,7 +2606,7 @@ mod tests {
     /// one on none.
     type Case = (
         &'static str,
-        Box<dyn Fn() -> crate::Element>,
+        std::rc::Rc<dyn Fn() -> crate::Element>,
         (u32, u32),
         (f32, f32),
         (f32, f32),
@@ -2662,28 +2662,28 @@ mod tests {
         let cases: [Case; 3] = [
             (
                 "rows 400x1",
-                Box::new(rows(400.0, 1.0)),
+                std::rc::Rc::new(rows(400.0, 1.0)),
                 (500, 400),
                 (200.0, 50.5),
                 (450.0, 50.0),
             ),
             (
                 "rows 1200x24",
-                Box::new(rows(1200.0, 24.0)),
+                std::rc::Rc::new(rows(1200.0, 24.0)),
                 (1300, 400),
                 (600.0, 100.0),
                 (1250.0, 100.0),
             ),
             (
                 "controls",
-                Box::new(controls),
+                std::rc::Rc::new(controls),
                 (1100, 400),
                 (55.0, 35.0),
                 (1050.0, 100.0),
             ),
         ];
         for (name, tree, (w, h), hit, miss) in cases {
-            let mut s = crate::app::Scenario::measuring(tree, w, h, 1.0).expect("a scenario");
+            let mut s = crate::app::Scenario::measuring(move || tree(), w, h, 1.0).expect("a scenario");
             s.frame("shown").expect("a frame");
             let p = s.presented();
             assert!(p.hits.len() >= N, "{name}: {} boxes", p.hits.len());

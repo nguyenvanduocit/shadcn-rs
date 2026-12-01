@@ -1,7 +1,6 @@
 # 0013. A component runs `setup` once and renders tracked
 
-Status: accepted, 2026-11-21; core built 2026-11-21, dirtiness per node and phase built 2026-11-21 (C4; see "As built") (C6, the shadcn components' rewrite, in progress). Supersedes the whole-app rebuild on any signal write (`take_changed`,
-ADR-0008's effect bridge into a rebuild); keeps ADR-0007's keyed motion and ADR-0009's semantics.
+Status: superseded for the component instance, render and scheduler by [ADR-0026](0026-a-component-runs-once.md). Accepted on 2026-11-21. The node and phase invalidation rules continue to apply.
 
 ## Context
 

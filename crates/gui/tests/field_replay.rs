@@ -311,7 +311,7 @@ fn foreign_environment_is_context_for_divergence() {
         Replayed::Diverged { frame: 7, why, .. } if why.contains("env differs")));
 }
 
-fn timer_page(delay: u64) -> impl Fn() -> gui::Element {
+fn timer_page(delay: u64) -> impl Fn() -> gui::Element + Clone {
     #[expect(clippy::panic, reason = "intentional timer fault in the replay fixture")]
     let _timer = gui::clock::after(std::time::Duration::from_millis(delay), || panic!("timer fixture"));
     || div().into_element()
@@ -389,7 +389,7 @@ fn absent_mail_names_the_address() {
     assert!(matches!(result, Replayed::Diverged { why, .. } if why.contains("mail 42 3")));
 }
 
-fn silent_page(send: bool) -> impl Fn() -> gui::Element {
+fn silent_page(send: bool) -> impl Fn() -> gui::Element + Clone {
     let more = gui::Signal::new(false);
     let mailbox = gui::mailbox::mailbox(move |()| more.set(true));
     let first = std::cell::Cell::new(send);
@@ -397,7 +397,11 @@ fn silent_page(send: bool) -> impl Fn() -> gui::Element {
         if first.replace(false) {
             mailbox.send(()).ok();
         }
-        rows(more.get())
+        div()
+            .size(100.0)
+            .child(div().size(10.0))
+            .child(gui::component::show(move || more.get(), || div().size(20.0)))
+            .into_element()
     }
 }
 
@@ -440,7 +444,6 @@ fn parked_handler_is_hung_in_turn() {
         || {},
         move || {
             move || {
-                let entered = entered.clone();
                 div()
                     .size(100.0)
                     .on_click(move |_| {
@@ -480,7 +483,6 @@ fn a_replay_queued_behind_a_hung_handler_gets_its_own_budget() {
             || {},
             move || {
                 move || {
-                    let entered = entered.clone();
                     div()
                         .size(100.0)
                         .on_click(move |_| {
@@ -538,7 +540,7 @@ type JobSample = (u64, std::time::Duration, std::time::SystemTime);
     clippy::expect_used,
     reason = "the fixture must observe the worker draw before the first frame"
 )]
-fn origin_job(report: impl FnOnce(JobSample)) -> impl Fn() -> gui::Element {
+fn origin_job(report: impl FnOnce(JobSample)) -> impl Fn() -> gui::Element + Clone {
     let (send, recv) = std::sync::mpsc::sync_channel(1);
     let task = gui::spawn(
         move |_| {
@@ -614,7 +616,7 @@ fn worker_origin_matches_live_across_replay_processes() {
 }
 
 #[expect(clippy::expect_used, reason = "recording a test fixture must succeed")]
-fn record_digests<C: Fn() -> gui::Element + 'static>(
+fn record_digests<C: Fn() -> gui::Element + Clone + 'static>(
     tag: &str,
     setup: impl FnOnce() -> C + Send + 'static,
     frame: u64,
@@ -692,7 +694,7 @@ fn replacing_the_header_seed_changes_a_recorded_digest() {
     );
 }
 
-fn clock_job(sample: std::sync::Arc<std::sync::OnceLock<std::time::Instant>>) -> impl Fn() -> gui::Element {
+fn clock_job(sample: std::sync::Arc<std::sync::OnceLock<std::time::Instant>>) -> impl Fn() -> gui::Element + Clone {
     let more = gui::Signal::new(false);
     let first = std::cell::Cell::new(true);
     let task = std::cell::RefCell::new(None);
@@ -709,7 +711,11 @@ fn clock_job(sample: std::sync::Arc<std::sync::OnceLock<std::time::Instant>>) ->
                 },
             ));
         }
-        rows(more.get())
+        div()
+            .size(100.0)
+            .child(div().size(10.0))
+            .child(gui::component::show(move || more.get(), || div().size(20.0)))
+            .into_element()
     }
 }
 
@@ -741,11 +747,11 @@ fn a_job_reading_the_real_clock_names_the_diverging_frame() {
 }
 
 #[expect(clippy::panic, reason = "intentional fault in the replay fixture")]
-fn panic_page() -> impl Fn() -> gui::Element {
+fn panic_page() -> impl Fn() -> gui::Element + Clone {
     || div().size(100.0).on_click(|_| panic!("replay fixture")).into_element()
 }
 
-fn setup() -> impl Fn() -> gui::Element {
+fn setup() -> impl Fn() -> gui::Element + Clone {
     let fails = std::env::var_os("GUI_FIELD_FIXTURE_BUG").is_some();
     let broken = panic_page();
     move || {
@@ -808,7 +814,7 @@ fn replay_cli_exports_a_test_and_reads_a_bench() {
     };
     let test = dir.join("click.rs");
     let report = run(&input, Some(format!("test:{}", test.display())), false, true);
-    assert!(report.contains("reproduced f71cbdc1b6099b24"), "{report}");
+    assert!(report.contains("reproduced 1ba4976151f161c2"), "{report}");
     assert_eq!(
         std::fs::read_to_string(&test).expect("generated test"),
         include_str!("field_generated/click.rs")

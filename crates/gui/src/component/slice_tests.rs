@@ -8,7 +8,7 @@ use crate::reactive::Signal;
 use crate::styled::Styled;
 use crate::{Element, FocusScope};
 
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 600, 400, 1.0).expect("a scenario");
     s.check_cold(true);
     s.settle().expect("settled");

@@ -113,7 +113,7 @@ fn class_19_disposed_policy_owner_cannot_be_called() {
             .into_element()
     });
     let mut s = Scenario::measuring(
-        move || div().child(deferred(Positioning::Fill, region.clone())).into_element(),
+        move || div().child(deferred(Positioning::Fill, region)).into_element(),
         100,
         100,
         1.0,
@@ -276,7 +276,7 @@ fn cold_holds_a_policy_that_panicked_before_its_first_value() {
     let observe = calls.clone();
     let mut s = Scenario::measuring(
         move || {
-            let calls = observe.clone();
+            let calls = observe;
             div()
                 .child(deferred(
                     Positioning::Fill,

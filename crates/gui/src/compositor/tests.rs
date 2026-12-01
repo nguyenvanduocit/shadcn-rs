@@ -433,7 +433,6 @@ fn a_commit_applied_is_the_ui_scene_and_composes_to_it() {
     let clicked = Signal::new(-1);
     let mut s = Scenario::measuring(
         move || {
-            let on = shown.get();
             div()
                 .size(pct(100.0))
                 .child(
@@ -444,7 +443,7 @@ fn a_commit_applied_is_the_ui_scene_and_composes_to_it() {
                         .duration_ms(200.0)
                         .ease(Easing::Linear)
                         .transition(crate::motion::Properties::OPACITY)
-                        .opacity(if on { 1.0 } else { 0.2 }),
+                        .opacity(move || if shown.get() { 1.0 } else { 0.2 }),
                 )
                 .child(div().height(150.0).child(rows(clicked)))
                 .into_element()
@@ -515,7 +514,7 @@ fn an_animation_is_evenly_spaced_at_predicted_present_times() {
                         .duration_ms(500.0)
                         .ease(Easing::Linear)
                         .transition(crate::motion::Properties::OPACITY)
-                        .opacity(if shown.get() { 1.0 } else { 0.0 }),
+                        .opacity(move || if shown.get() { 1.0 } else { 0.0 }),
                 )
                 .into_element()
         },
@@ -590,7 +589,7 @@ fn a_frame_the_ui_owes_still_moves_what_the_compositor_runs() {
                         .duration_ms(300.0)
                         .ease(Easing::Linear)
                         .transition(crate::motion::Properties::TRANSFORM)
-                        .translate_y(crate::style::Calc::px(if shown.get() { 0.0 } else { 60.0 })),
+                        .translate_y(move || crate::style::Calc::px(if shown.get() { 0.0 } else { 60.0 })),
                 )
                 .into_element()
         },
@@ -684,10 +683,12 @@ fn a_lost_device_or_a_render_panic_is_recovered_from_the_uis_arcs() {
                         div()
                             .width(80.0)
                             .height(40.0)
-                            .background(if dark.get() {
-                                Color::hex(0x18181b)
-                            } else {
-                                Color::hex(0xe4e4e7)
+                            .background(move || {
+                                if dark.get() {
+                                    Color::hex(0x18181b)
+                                } else {
+                                    Color::hex(0xe4e4e7)
+                                }
                             })
                             .on_click(move |_| dark.update(|d| *d = !*d)),
                     )
@@ -1232,7 +1233,7 @@ fn a_tree_as_deep_as_gui_takes_runs_on_the_app_threads() {
 
 #[test]
 fn a_compositor_scroll_within_its_reach_never_passes_the_rows_built() {
-    use crate::list::{ListState, virtual_list};
+    use crate::list::{ListState, virtual_each};
     // (frames the UI takes to answer, the wheel's speed in px/s): a UI that
     // answers at once under a fast fling, and one busy for six frames.
     for (late, speed) in [(0_u32, 12_000.0_f32), (6, 3_000.0)] {
@@ -1243,11 +1244,14 @@ fn a_compositor_scroll_within_its_reach_never_passes_the_rows_built() {
                 div()
                     .width(300.0)
                     .child(
-                        virtual_list(
+                        virtual_each(
                             &st,
-                            1_000_000,
+                            || 1_000_000,
                             |i| i,
-                            |i| div().height(24.0).child(text(format!("row {i}"))).into_element(),
+                            |row| {
+                                let i = row.index_untracked();
+                                div().height(24.0).child(text(format!("row {i}"))).into_element()
+                            },
                         )
                         .height(300.0),
                     )
@@ -1321,7 +1325,7 @@ fn input_lands_where_the_compositor_showed_a_node_scaled_not_where_its_commit_sc
                             crate::style::Calc::fraction(0.0),
                             crate::style::Calc::fraction(0.0),
                         ]))
-                        .scale(if big.get() { 2.0 } else { 1.0 }),
+                        .scale(move || if big.get() { 2.0 } else { 1.0 }),
                 )
                 .into_element()
         },
@@ -1400,14 +1404,13 @@ fn a_wheel_over_a_scroller_scaled_away_goes_to_what_is_under_it() {
 
 /// A wheel handler's box and a list scrolling down, side by side, each
 /// 100 px square: the handler on the left, or, `swapped`, the list.
-fn handler_and_list(swapped: bool) -> crate::element::Element {
-    let (handler, list) = if swapped { (200.0, 0.0) } else { (0.0, 200.0) };
+fn handler_and_list(swapped: Signal<bool>) -> crate::element::Element {
     div()
         .size(pct(100.0))
         .child(
             div()
                 .position(Position::Absolute)
-                .left(handler)
+                .left(move || if swapped.get() { 200.0 } else { 0.0 })
                 .top(0.0)
                 .width(100.0)
                 .height(100.0)
@@ -1416,7 +1419,7 @@ fn handler_and_list(swapped: bool) -> crate::element::Element {
         .child(
             div()
                 .position(Position::Absolute)
-                .left(list)
+                .left(move || if swapped.get() { 0.0 } else { 200.0 })
                 .top(0.0)
                 .width(100.0)
                 .height(100.0)
@@ -1432,7 +1435,7 @@ fn the_platforms_wheel_is_routed_in_the_frame_shown_as_it_came() {
 
     use super::thread::{FromRender, Pace, RenderThread, ToRender};
     let swapped = Signal::new(false);
-    let mut s = Scenario::measuring(move || handler_and_list(swapped.get()), 400, 100, 1.0).expect("a scenario");
+    let mut s = Scenario::measuring(move || handler_and_list(swapped), 400, 100, 1.0).expect("a scenario");
     s.frame("first").expect("a frame");
     // On screen as the wheel came: the handler on the left.
     let seen = s.parts().1.compositor.presented();
@@ -1502,7 +1505,7 @@ fn the_platforms_wheel_is_routed_in_the_frame_shown_as_it_came() {
 #[test]
 fn a_wheel_late_by_two_frames_is_routed_in_its_own_and_names_the_node_it_was_over() {
     let swapped = Signal::new(false);
-    let mut s = Scenario::measuring(move || handler_and_list(swapped.get()), 400, 100, 1.0).expect("a scenario");
+    let mut s = Scenario::measuring(move || handler_and_list(swapped), 400, 100, 1.0).expect("a scenario");
     s.frame("first").expect("a frame");
     let seen = s.shown().seen();
     let Seen::Frame(first) = seen else {
@@ -2224,17 +2227,18 @@ fn a_compositor_gesture_latched_to_a_list_a_modal_opened_over_scrolls_it_no_more
                 .overflow_y(Overflow::Scroll)
                 .child(div().height(400.0));
             let root = div().size(pct(100.0)).child(list);
-            if modal.get() {
-                root.child(crate::element::deferred(
-                    crate::element::Positioning::At { x: 200.0, y: 0.0 },
-                    div()
-                        .layer(crate::layer::Layer::new().modal(true))
-                        .width(100.0)
-                        .height(100.0),
-                ))
-            } else {
-                root
-            }
+            root.child(crate::component::show(
+                move || modal.get(),
+                || {
+                    crate::element::deferred(
+                        crate::element::Positioning::At { x: 200.0, y: 0.0 },
+                        div()
+                            .layer(crate::layer::Layer::new().modal(true))
+                            .width(100.0)
+                            .height(100.0),
+                    )
+                },
+            ))
             .into_element()
         },
         400,
@@ -2269,7 +2273,7 @@ fn a_compositor_gesture_latched_to_a_list_a_modal_opened_over_scrolls_it_no_more
 
 /// A list 100 high over 400 at the left, and, once `modal` is set, a modal
 /// layer opened beside it.
-fn list_and_modal(modal: Signal<bool>) -> impl Fn() -> crate::element::Element + 'static {
+fn list_and_modal(modal: Signal<bool>) -> impl Fn() -> crate::element::Element + Clone + 'static {
     move || {
         let list = div()
             .width(100.0)
@@ -2277,17 +2281,18 @@ fn list_and_modal(modal: Signal<bool>) -> impl Fn() -> crate::element::Element +
             .overflow_y(Overflow::Scroll)
             .child(div().height(400.0));
         let root = div().size(pct(100.0)).child(list);
-        if modal.get() {
-            root.child(crate::element::deferred(
-                crate::element::Positioning::At { x: 200.0, y: 0.0 },
-                div()
-                    .layer(crate::layer::Layer::new().modal(true))
-                    .width(100.0)
-                    .height(100.0),
-            ))
-        } else {
-            root
-        }
+        root.child(crate::component::show(
+            move || modal.get(),
+            || {
+                crate::element::deferred(
+                    crate::element::Positioning::At { x: 200.0, y: 0.0 },
+                    div()
+                        .layer(crate::layer::Layer::new().modal(true))
+                        .width(100.0)
+                        .height(100.0),
+                )
+            },
+        ))
         .into_element()
     }
 }
@@ -3284,19 +3289,25 @@ type Rows = (u64, u64, u64);
 fn flung_list(state: crate::list::ListState, rows: Signal<Rows>, at: u64) -> (Scenario, f32) {
     let mut s = Scenario::measuring(
         move || {
-            let (count, inserted, rotated) = rows.get();
-            let n = count.saturating_sub(inserted).max(1);
             div()
                 .width(300.0)
                 .child(
-                    crate::list::virtual_list(
+                    crate::list::virtual_each(
                         &state,
-                        count,
-                        move |j| match j.checked_sub(inserted) {
-                            None => u64::MAX.saturating_sub(j),
-                            Some(k) => k.wrapping_add(n).wrapping_sub(rotated).checked_rem(n).unwrap_or(k),
+                        move || rows.get().0,
+                        move |j| {
+                            let (count, inserted, rotated) = rows.get();
+                            let n = count.saturating_sub(inserted).max(1);
+                            match j.checked_sub(inserted) {
+                                None => u64::MAX.saturating_sub(j),
+                                Some(k) => k.wrapping_add(n).wrapping_sub(rotated).checked_rem(n).unwrap_or(k),
+                            }
                         },
-                        |i| div().height(24.0).child(text(format!("row {i}"))).into_element(),
+                        |row| {
+                            div()
+                                .height(24.0)
+                                .child(crate::text_bound(move || format!("row {}", row.index())))
+                        },
                     )
                     .height(300.0),
                 )
@@ -3434,7 +3445,7 @@ fn a_scroll_to_a_far_row_at_an_equal_local_offset_stops_a_fling() {
 /// every re-window to its natural end, as Chrome's goes on through
 /// anchoring's adjustments.
 #[test]
-fn a_fling_over_a_virtual_list_goes_on_through_its_re_windows() {
+fn a_fling_over_a_virtual_each_goes_on_through_its_re_windows() {
     let state = crate::list::ListState::new(24.0);
     let (mut s, t0) = flung_list(state, Signal::new((1_000_000, 0, 0)), 0);
     let rows = fling_frames(&mut s, state, t0, 0..240);
@@ -3846,7 +3857,7 @@ fn a_compositor_wheel_gesture_stays_on_its_container_and_the_next_passes_one_at_
 }
 
 /// Keyed lists A (key 1, at the left, while `a` holds) and B (key 2).
-fn keyed_lists(a: Signal<bool>) -> impl Fn() -> crate::element::Element + 'static {
+fn keyed_lists(a: Signal<bool>) -> impl Fn() -> crate::element::Element + Clone + 'static {
     move || {
         let list = |key: u64, left: f32| {
             div()
@@ -3861,7 +3872,7 @@ fn keyed_lists(a: Signal<bool>) -> impl Fn() -> crate::element::Element + 'stati
         };
         div()
             .size(pct(100.0))
-            .children(a.get().then(|| list(1, 0.0)))
+            .child(crate::component::show(move || a.get(), move || list(1, 0.0)))
             .child(list(2, 200.0))
             .into_element()
     }
@@ -3953,7 +3964,15 @@ fn list_of_type(which: bool) -> crate::element::Element {
 fn a_list_whose_component_is_replaced_at_its_key_mid_fling_does_not_move() {
     let which = Signal::new(true);
     let mut s = Scenario::measuring(
-        move || div().size(pct(100.0)).child(list_of_type(which.get())).into_element(),
+        move || {
+            div()
+                .size(pct(100.0))
+                .child(crate::component::dynamic_view(
+                    move || which.get(),
+                    |which| list_of_type(*which),
+                ))
+                .into_element()
+        },
         400,
         100,
         1.0,
@@ -4004,15 +4023,18 @@ fn a_gesture_whose_ui_target_goes_scrolls_the_list_it_goes_on_over() {
                 .height(100.0)
                 .overflow_y(Overflow::Scroll)
                 .child(div().height(400.0));
-            let over = handler.get().then(|| {
-                div()
-                    .position(Position::Absolute)
-                    .left(0.0)
-                    .top(0.0)
-                    .width(100.0)
-                    .height(100.0)
-                    .on_wheel(|_| true)
-            });
+            let over = crate::component::show(
+                move || handler.get(),
+                || {
+                    div()
+                        .position(Position::Absolute)
+                        .left(0.0)
+                        .top(0.0)
+                        .width(100.0)
+                        .height(100.0)
+                        .on_wheel(|_| true)
+                },
+            );
             div().size(pct(100.0)).child(list).child(over).into_element()
         },
         400,
@@ -4057,24 +4079,25 @@ fn a_gesture_latched_to_a_handler_a_modal_covered_goes_on_in_the_modals_list() {
         let root = div()
             .size(pct(100.0))
             .child(div().width(100.0).height(100.0).on_wheel(|_| true));
-        if modal.get() {
-            root.child(crate::element::deferred(
-                crate::element::Positioning::At { x: 0.0, y: 0.0 },
-                div()
-                    .layer(crate::layer::Layer::new().modal(true))
-                    .width(400.0)
-                    .height(100.0)
-                    .child(
-                        div()
-                            .width(100.0)
-                            .height(100.0)
-                            .overflow_y(Overflow::Scroll)
-                            .child(div().height(400.0)),
-                    ),
-            ))
-        } else {
-            root
-        }
+        root.child(crate::component::show(
+            move || modal.get(),
+            || {
+                crate::element::deferred(
+                    crate::element::Positioning::At { x: 0.0, y: 0.0 },
+                    div()
+                        .layer(crate::layer::Layer::new().modal(true))
+                        .width(400.0)
+                        .height(100.0)
+                        .child(
+                            div()
+                                .width(100.0)
+                                .height(100.0)
+                                .overflow_y(Overflow::Scroll)
+                                .child(div().height(400.0)),
+                        ),
+                )
+            },
+        ))
         .into_element()
     };
     let mut s = Scenario::measuring(page, 400, 100, 1.0).expect("a scenario");
@@ -4705,7 +4728,7 @@ fn pulls_outstanding_at_a_commit_land_in_order_each_clamped() {
 /// container however many wheels a stall holds.
 #[test]
 fn a_million_row_list_is_ordered_by_what_the_ui_saw() {
-    use crate::list::{ListState, virtual_list};
+    use crate::list::{ListState, virtual_each};
     let state = ListState::new(24.0);
     let page = move || {
         div()
@@ -4717,11 +4740,12 @@ fn a_million_row_list_is_ordered_by_what_the_ui_saw() {
                     .child(text("Top")),
             )
             .child(
-                virtual_list(
+                virtual_each(
                     &state,
-                    1_000_000,
+                    || 1_000_000,
                     |i| i,
-                    |i| {
+                    |row| {
+                        let i = row.key();
                         div()
                             .height(if i % 3 == 0 { 40.0 } else { 24.0 })
                             .child(text(format!("row {i}")))
@@ -5012,16 +5036,20 @@ fn remounted_list_does_not_take_previous_lists_wheel() {
     let mut s = Scenario::measuring(
         move || {
             let root = div().width(200.0);
-            if stage.get() == 1 {
-                return root.into_element();
-            }
-            root.child(
-                div()
-                    .height(100.0)
-                    .overflow_y(Overflow::Scroll)
-                    .track_scroll(if stage.get() == 0 { &a } else { &b })
-                    .child(div().height(1_000.0)),
-            )
+            root.child(crate::component::dynamic_view(
+                move || stage.get(),
+                move |stage| {
+                    if *stage == 1 {
+                        return crate::Element::Empty;
+                    }
+                    div()
+                        .height(100.0)
+                        .overflow_y(Overflow::Scroll)
+                        .track_scroll(if *stage == 0 { &a } else { &b })
+                        .child(div().height(1_000.0))
+                        .into_element()
+                },
+            ))
             .into_element()
         },
         200,

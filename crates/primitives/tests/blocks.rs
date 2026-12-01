@@ -31,7 +31,7 @@ use primitives::typeahead::{RESET, Typeahead, next_match};
 use primitives::visually_hidden::{Hidden, visually_hidden};
 use primitives::{Availability, Item, Keymap, Roving};
 
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 800, 600, 1.0).expect("a scenario");
     s.settle().expect("settled");
     s
@@ -154,7 +154,7 @@ fn a_roving_group_is_one_tab_stop_entered_at_its_active_item() {
 #[test]
 fn moving_the_tab_stop_renders_none_of_the_groups_items() {
     let (mut s, r) = radios(Keymap::RADIO_GROUP, Direction::Ltr);
-    let at_start = gui::component::stats().renders;
+    let at_start = gui::component::stats().setups;
     plain(&mut s, NamedKey::Tab);
     plain(&mut s, NamedKey::Tab);
     assert!(focused(&mut s, r.items[1]));
@@ -169,7 +169,7 @@ fn moving_the_tab_stop_renders_none_of_the_groups_items() {
     shift(&mut s, NamedKey::Tab);
     assert!(focused(&mut s, r.items[1]), "and enters at the active item again");
     assert_eq!(
-        gui::component::stats().renders,
+        gui::component::stats().setups,
         at_start,
         "the stop is bound to the node: no item rendered again"
     );
@@ -664,7 +664,7 @@ fn what_a_screen_reader_is_told() {
 fn a_highlight_moves_by_data_index_to_rows_never_built() {
     use std::borrow::Cow;
 
-    use gui::list::{ListState, virtual_list};
+    use gui::list::{ListState, virtual_each};
     use primitives::collection::{from_fn, step_in_list};
 
     const ROWS: usize = 1_000_000;
@@ -692,12 +692,12 @@ fn a_highlight_moves_by_data_index_to_rows_never_built() {
                 }
             })
             .child({
-                st.set_active(active.get().and_then(|i| u64::try_from(i).ok()));
-                virtual_list(
+                gui::Effect::new(move || st.set_active(active.get().and_then(|i| u64::try_from(i).ok())));
+                virtual_each(
                     &st,
-                    u64::try_from(ROWS).unwrap_or(u64::MAX),
+                    || u64::try_from(ROWS).unwrap_or(u64::MAX),
                     |i| i,
-                    |i| text(format!("row {i}")).into_element(),
+                    |row| text(format!("row {}", row.key())).into_element(),
                 )
                 .height(300.0)
             })

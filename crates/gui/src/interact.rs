@@ -7108,45 +7108,53 @@ mod tests {
                 )
                 .into_element()
         }
-        let (a, b) = (log.clone(), log.clone());
-        match which.get() {
-            "A" => crate::component::component((), move |_| move || logged(&a, "A")).into_element(),
-            _ => crate::component::component((0_u8,), move |_| move || logged(&b, "B")).into_element(),
-        }
+        let log = log.clone();
+        crate::component::dynamic_view(
+            move || which.get(),
+            move |&who| {
+                let log = log.clone();
+                crate::once::component(move || logged(&log, who))
+            },
+        )
+        .into_element()
     }
 
     #[test]
     fn a_keyed_component_moved_among_its_siblings_keeps_its_drag() {
-        use crate::component::component;
+        use crate::once::component;
         let log = Log::default();
         let swapped = Signal::new(false);
         let l = log.clone();
         let mut s = crate::app::Scenario::measuring(
             move || {
-                let row = |who: &'static str, key: u64| {
-                    let l = l.clone();
-                    // Its root unkeyed: the component's key keeps its place.
-                    component(who, move |cx| {
-                        move || {
-                            let (who, l) = (cx.props().get_untracked(), l.clone());
+                let l = l.clone();
+                let rows = crate::component::each(
+                    move || {
+                        if swapped.get() {
+                            vec![("B", 2_u64), ("A", 1)]
+                        } else {
+                            vec![("A", 1), ("B", 2)]
+                        }
+                    },
+                    |&(_, key)| key,
+                    move |row| {
+                        let (who, key) = row.item_untracked();
+                        let l = l.clone();
+                        component(move || {
                             crate::element::div()
                                 .width(100.0)
                                 .height(30.0)
                                 .on_drag(move |e| l.borrow_mut().push(format!("{who} {:?}", e.phase)))
-                                .into_element()
-                        }
-                    })
-                    .key(crate::element::ElementKey::from(key))
-                    .into_element()
-                };
-                let (a, b) = (row("A", 1), row("B", 2));
-                let rows = if swapped.get() { [b, a] } else { [a, b] };
+                        })
+                        .key(key)
+                    },
+                );
                 crate::element::div()
                     .width(400.0)
                     .height(100.0)
                     .display(crate::style::Display::Flex)
                     .flex_direction(crate::style::FlexDirection::Column)
-                    .children(rows)
+                    .child(rows)
                     .into_element()
             },
             400,
@@ -7176,7 +7184,7 @@ mod tests {
     /// screen never showed there, is not clicked.
     #[test]
     fn a_click_on_a_box_another_instance_replaced_since_it_was_shown_reaches_neither() {
-        use crate::component::component;
+        use crate::once::component;
         let log = Log::default();
         let which = Signal::new("A");
         let l = log.clone();
@@ -7189,11 +7197,14 @@ mod tests {
                         .on_click(move |_| l.borrow_mut().push(format!("{who} click")))
                         .into_element()
                 };
-                let (a, b) = (l.clone(), l.clone());
-                match which.get() {
-                    "A" => component((), move |_| move || clickable("A", a.clone())).into_element(),
-                    _ => component((0_u8,), move |_| move || clickable("B", b.clone())).into_element(),
-                }
+                crate::component::dynamic_view(
+                    move || which.get(),
+                    move |&who| {
+                        let l = l.clone();
+                        component(move || clickable(who, l))
+                    },
+                )
+                .into_element()
             },
             400,
             100,
@@ -7209,7 +7220,7 @@ mod tests {
 
     #[test]
     fn a_press_on_a_bare_node_whose_component_was_replaced_clicks_nothing() {
-        use crate::component::component;
+        use crate::once::component;
         let log = Log::default();
         let which = Signal::new("A");
         let l = log.clone();
@@ -7225,11 +7236,14 @@ mod tests {
                         .child(crate::element::div().width(100.0).height(30.0))
                         .into_element()
                 };
-                let (a, b) = (l.clone(), l.clone());
-                match which.get() {
-                    "A" => component((), move |_| move || clickable("A", a.clone())).into_element(),
-                    _ => component((0_u8,), move |_| move || clickable("B", b.clone())).into_element(),
-                }
+                crate::component::dynamic_view(
+                    move || which.get(),
+                    move |&who| {
+                        let l = l.clone();
+                        component(move || clickable(who, l))
+                    },
+                )
+                .into_element()
             },
             400,
             100,
@@ -7247,49 +7261,37 @@ mod tests {
 
     #[test]
     fn a_parents_callback_a_child_calls_runs_in_the_parent_and_outlives_the_child() {
-        use crate::component::{Callback, component};
+        use crate::component::Callback;
         let log = Log::default();
         let l = log.clone();
         let mut s = crate::app::Scenario::measuring(
             move || {
-                let l = l.clone();
-                component((), move |_| {
-                    let shown = Signal::new(true);
-                    move || {
-                        let timed = l.clone();
-                        // Made in the parent's render: it sets the parent's
-                        // timer, and hides the child that calls it.
-                        let act = Callback::new(move |()| {
-                            let timed = timed.clone();
-                            crate::clock::after(std::time::Duration::from_millis(100), move || {
-                                timed.borrow_mut().push("parent timer".to_owned());
-                            });
-                            shown.set(false);
-                        });
-                        let child = component(act, |cx| {
-                            move || {
-                                let act = cx.props().get_untracked();
-                                crate::element::div()
-                                    .width(100.0)
-                                    .height(30.0)
-                                    .on_click(move |_| {
-                                        act.call(());
-                                    })
-                                    .into_element()
-                            }
-                        });
-                        crate::element::div()
-                            .width(400.0)
-                            .height(100.0)
-                            .child(if shown.get() {
-                                child.into_element()
-                            } else {
-                                crate::element::div().into_element()
+                let shown = Signal::new(true);
+                let timed = l;
+                // Made in the parent's render: it sets the parent's
+                // timer, and hides the child that calls it.
+                let act = Callback::new(move |()| {
+                    let timed = timed.clone();
+                    crate::clock::after(std::time::Duration::from_millis(100), move || {
+                        timed.borrow_mut().push("parent timer".to_owned());
+                    });
+                    shown.set(false);
+                });
+                crate::element::div()
+                    .width(400.0)
+                    .height(100.0)
+                    .child(crate::component::show(
+                        move || shown.get(),
+                        move || {
+                            let act = act.clone();
+                            crate::once::component(move || {
+                                crate::element::div().width(100.0).height(30.0).on_click(move |_| {
+                                    act.call(());
+                                })
                             })
-                            .into_element()
-                    }
-                })
-                .into_element()
+                        },
+                    ))
+                    .into_element()
             },
             400,
             100,
@@ -7309,47 +7311,37 @@ mod tests {
 
     #[test]
     fn a_binds_on_change_a_child_writes_runs_in_the_parent_and_outlives_the_child() {
-        use crate::component::{Bind, component};
+        use crate::component::Bind;
         let log = Log::default();
         let l = log.clone();
         let mut s = crate::app::Scenario::measuring(
             move || {
-                let l = l.clone();
-                component((), move |_| {
-                    let shown = Signal::new(true);
-                    move || {
-                        let timed = l.clone();
-                        // Given in the parent's render: on a write it sets
-                        // the parent's timer, and hides the child that wrote.
-                        let bind = Bind::value(0_i32).on_change(move |v: i32| {
-                            let timed = timed.clone();
-                            crate::clock::after(std::time::Duration::from_millis(100), move || {
-                                timed.borrow_mut().push(format!("parent timer {v}"));
-                            });
-                            shown.set(false);
-                        });
-                        let child = component(bind, |cx| {
-                            move || {
-                                let bind = cx.props().get_untracked();
-                                crate::element::div()
-                                    .width(100.0)
-                                    .height(30.0)
-                                    .on_click(move |_| bind.emit(1))
-                                    .into_element()
-                            }
-                        });
-                        crate::element::div()
-                            .width(400.0)
-                            .height(100.0)
-                            .child(if shown.get() {
-                                child.into_element()
-                            } else {
-                                crate::element::div().into_element()
+                let shown = Signal::new(true);
+                let timed = l;
+                // Given in the parent's render: on a write it sets
+                // the parent's timer, and hides the child that wrote.
+                let bind = Bind::value(0_i32).on_change(move |v: i32| {
+                    let timed = timed.clone();
+                    crate::clock::after(std::time::Duration::from_millis(100), move || {
+                        timed.borrow_mut().push(format!("parent timer {v}"));
+                    });
+                    shown.set(false);
+                });
+                crate::element::div()
+                    .width(400.0)
+                    .height(100.0)
+                    .child(crate::component::show(
+                        move || shown.get(),
+                        move || {
+                            let bind = bind.clone();
+                            crate::once::component(move || {
+                                crate::element::div().width(100.0).height(30.0).on_click(move |_| {
+                                    bind.emit(1);
+                                })
                             })
-                            .into_element()
-                    }
-                })
-                .into_element()
+                        },
+                    ))
+                    .into_element()
             },
             400,
             100,

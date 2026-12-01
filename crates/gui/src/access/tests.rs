@@ -18,7 +18,7 @@ use crate::element::{Element, IntoElement, div, icon, text, text_input};
 use crate::icon::Icon;
 use crate::interact::InputState;
 use crate::layout::layout;
-use crate::list::{ListState, virtual_list};
+use crate::list::ListState;
 use crate::prelude::*;
 use crate::reactive::Signal;
 use crate::window::Input;
@@ -95,22 +95,27 @@ fn a_screen_reader_reads_names_roles_and_focus_and_can_press_and_type() {
 // ── A1: only what changed ────────────────────────────────────────────────────
 
 /// A label and `items` clickable rows under one parent.
-fn page(label: Signal<String>, items: Signal<usize>) -> impl Fn() -> Element {
+fn page(label: Signal<String>, items: Signal<usize>) -> impl Fn() -> Element + Clone {
     move || {
         div()
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
-            .child(text(label.get()))
+            .child(crate::text_bound(move || label.get()))
             .child(
                 div()
                     .display(Display::Flex)
                     .flex_direction(FlexDirection::Column)
-                    .children((0..items.get()).map(|i| {
-                        div()
-                            .key(u64::try_from(i).unwrap())
-                            .on_click(|_| {})
-                            .child(text(format!("item {i}")))
-                    })),
+                    .child(crate::component::each(
+                        move || (0..items.get()).collect(),
+                        |i| *i,
+                        |row| {
+                            let i = row.key();
+                            div()
+                                .key(u64::try_from(i).unwrap())
+                                .on_click(|_| {})
+                                .child(text(format!("item {i}")))
+                        },
+                    )),
             )
             .into_element()
     }
@@ -410,7 +415,7 @@ fn list_scenario(state: &ListState, rows: impl Fn(u64) -> Element + 'static, tab
     let mut s = Scenario::measuring(
         move || {
             let r = Rc::clone(&rows);
-            let list = virtual_list(&st, ROWS, |i| i, move |i| r(i)).height(200.0);
+            let list = crate::list::virtual_each(&st, || ROWS, |i| i, move |row| r(row.key())).height(200.0);
             let list = if table { list.role(Role::Table) } else { list };
             div().width(300.0).child(list).into_element()
         },
@@ -477,6 +482,312 @@ fn a_row_that_names_its_role_carries_its_index_itself() {
     assert_eq!(rows[2].size_of_set(), Some(usize::try_from(ROWS).unwrap()));
     let table = u.nodes.iter().find(|(_, n)| n.role() == Role::Table).unwrap();
     assert_eq!(table.1.row_count(), Some(usize::try_from(ROWS).unwrap()));
+}
+
+#[test]
+fn virtual_rows_with_a_semantic_component_root_are_announced_once() {
+    let state = ListState::new(24.0);
+    let branch = crate::Signal::new(false);
+    let mut s = list_scenario(
+        &state,
+        move |index| {
+            crate::component::dynamic_view(
+                move || branch.get(),
+                move |second| {
+                    div()
+                        .role(Role::Row)
+                        .height(24.0)
+                        .child(text(format!("{index}:{second}")))
+                },
+            )
+            .into_element()
+        },
+        true,
+    );
+    for flipped in [false, true] {
+        branch.set(flipped);
+        s.settle().expect("frame");
+        let tree = full(&mut s);
+        let rows: Vec<_> = tree.nodes.iter().filter(|(_, node)| node.role() == Role::Row).collect();
+        assert!(!rows.is_empty());
+        for (i, (_, row)) in rows.iter().enumerate() {
+            assert_eq!(row.row_index(), Some(i), "one row per item");
+            assert_eq!(row.size_of_set(), usize::try_from(ROWS).ok());
+        }
+    }
+}
+
+#[test]
+fn a_second_outermost_item_moves_the_semantic_slot_back_to_its_wrapper() {
+    for seed in crate::testing::seeds(5, &[]) {
+        let mut rng = crate::testing::Rng::new(seed);
+        let roles = [Role::ListBoxOption, Role::Tab, Role::TreeItem];
+        let nested_role = roles[rng.index(roles.len())];
+        let depth = rng.below(4);
+        let extra = Signal::new(true);
+        let state = ListState::new(24.0);
+        let mut s = list_scenario(
+            &state,
+            move |i| {
+                if i != 0 {
+                    return div().height(24.0).into_element();
+                }
+                crate::component(move || {
+                    div()
+                        .height(24.0)
+                        .child(div().role(Role::Row).aria_label("first").aria_selected(true).child(
+                            (0..depth).fold(div().role(nested_role).aria_label("nested"), |child, _| {
+                                div().child(child)
+                            }),
+                        ))
+                        .child(crate::component::show(
+                            move || extra.get(),
+                            || div().role(Role::Tab).aria_label("second"),
+                        ))
+                })
+                .named("MultiRow")
+                .into_element()
+            },
+            true,
+        );
+        for doubled in [true, false, true, false] {
+            s.act("change row structure", || extra.set(doubled));
+            s.settle().expect("settled");
+            let faults: Vec<_> = s.last().row_role_faults().collect();
+            assert_eq!(faults.len(), usize::from(doubled));
+            if let Some(fault) = faults.first() {
+                assert_eq!(fault.component, "MultiRow");
+                assert!(fault.site.file().ends_with("access/tests.rs"));
+                assert!(fault.site.line() > 0);
+            }
+            let u = full(&mut s);
+            let labelled = |label| u.nodes.iter().find(|(_, n)| n.label() == Some(label)).map(|(_, n)| n);
+            let first = labelled("first").expect("first");
+            assert_eq!(
+                labelled("nested").expect("nested").role(),
+                if doubled { Role::GenericContainer } else { nested_role },
+                "seed {seed}"
+            );
+            let (_, slot) = u
+                .nodes
+                .iter()
+                .find(|(_, n)| n.position_in_set() == Some(1))
+                .expect("slot");
+            assert_eq!(slot.size_of_set(), usize::try_from(ROWS).ok());
+            if doubled {
+                assert_eq!(first.role(), Role::GenericContainer);
+                assert_eq!(labelled("second").expect("second").role(), Role::GenericContainer);
+                assert_eq!(slot.role(), Role::Row);
+            } else {
+                assert_eq!(first.position_in_set(), Some(1));
+                assert_eq!(first.is_selected(), Some(true));
+                assert!(labelled("second").is_none());
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct GroupedRows {
+    mismatch: bool,
+}
+
+impl crate::list::ListRows for GroupedRows {
+    fn row_count(&self) -> u64 {
+        5
+    }
+    fn item_count(&self) -> usize {
+        3
+    }
+    fn item_position(&self, index: usize) -> Option<usize> {
+        match index {
+            0 if self.mismatch => Some(1),
+            1 if !self.mismatch => Some(1),
+            3 => Some(2),
+            4 => Some(3),
+            _ => None,
+        }
+    }
+}
+
+fn grouped_list(mismatch: bool, decoration: Role, item: Role) -> Scenario {
+    let state = ListState::new(24.0);
+    let mut s = Scenario::measuring(
+        move || {
+            crate::list::virtual_each(
+                &state,
+                GroupedRows { mismatch },
+                |i| i,
+                move |row| {
+                    let role = match row.key() {
+                        0 => decoration,
+                        2 => Role::Splitter,
+                        _ => item,
+                    };
+                    crate::component(move || div().height(24.0).role(role).child(text(format!("row {}", row.key()))))
+                },
+            )
+            .role(Role::ListBox)
+            .height(200.0)
+        },
+        300,
+        300,
+        1.0,
+    )
+    .unwrap();
+    s.settle().unwrap();
+    s
+}
+
+#[test]
+fn a_heading_and_separator_are_outside_the_virtual_item_set() {
+    let mut s = grouped_list(false, Role::Heading, Role::ListBoxOption);
+    let tree = full(&mut s);
+    let items: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.role() == Role::ListBoxOption)
+        .map(|(_, n)| (n.position_in_set(), n.size_of_set()))
+        .collect();
+    assert_eq!(items, [(Some(1), Some(3)), (Some(2), Some(3)), (Some(3), Some(3))]);
+    for role in [Role::Heading, Role::Splitter] {
+        let (_, n) = tree.nodes.iter().find(|(_, n)| n.role() == role).unwrap();
+        assert_eq!((n.position_in_set(), n.size_of_set()), (None, None));
+    }
+    assert_eq!(s.last().row_role_faults().count(), 0);
+}
+
+#[test]
+fn generated_explicit_non_item_roles_are_decorative() {
+    let decors = [Role::Note, Role::Button, Role::Group, Role::Heading];
+    let items = [Role::ListBoxOption, Role::TreeItem, Role::Tab];
+    for seed in crate::testing::seeds(8, &[]) {
+        let mut rng = crate::testing::Rng::new(seed);
+        let decor = if seed == 0 {
+            Role::Note
+        } else {
+            decors[rng.index(decors.len())]
+        };
+        let mut s = grouped_list(false, decor, items[rng.index(items.len())]);
+        assert_eq!(s.last().row_role_faults().count(), 0, "{decor:?}, seed {seed}");
+        let u = full(&mut s);
+        assert!(
+            u.nodes
+                .iter()
+                .any(|(_, n)| n.role() == decor && n.position_in_set().is_none())
+        );
+        assert_eq!(u.nodes.iter().filter(|(_, n)| n.size_of_set() == Some(3)).count(), 3);
+    }
+}
+
+#[test]
+fn both_kinds_of_disagreement_between_virtual_roles_and_item_positions_name_the_list() {
+    let s = grouped_list(true, Role::Heading, Role::ListBoxOption);
+    let faults: Vec<_> = s.last().row_role_faults().collect();
+    assert_eq!(faults.len(), 2);
+    assert!(
+        faults
+            .iter()
+            .all(|fault| fault.site.file().ends_with("access/tests.rs") && fault.list.contains("grouped_list"))
+    );
+    assert!(faults.iter().any(|fault| fault.reason == "item-row-without-position"));
+    assert!(
+        faults
+            .iter()
+            .any(|fault| fault.reason == "decorative-row-with-position")
+    );
+}
+
+/// A retained decorative row and its neighbours keep their ranks across an offset-only scroll.
+#[test]
+fn scrolling_a_grouped_window_does_not_read_item_positions_again() {
+    #[derive(Clone)]
+    struct Alternating {
+        reads: Rc<Cell<usize>>,
+    }
+    impl crate::list::ListRows for Alternating {
+        fn row_count(&self) -> u64 {
+            1_000_000
+        }
+        fn item_count(&self) -> usize {
+            500_000
+        }
+        fn item_position(&self, index: usize) -> Option<usize> {
+            if !crate::engine::forking() {
+                self.reads.set(self.reads.get().saturating_add(1));
+            }
+            (!index.is_multiple_of(2)).then(|| index / 2 + 1)
+        }
+    }
+    let state = ListState::new(24.0);
+    let reads = Rc::new(Cell::new(0));
+    let model = Alternating {
+        reads: Rc::clone(&reads),
+    };
+    let mut s = Scenario::measuring(
+        move || {
+            crate::list::virtual_each(
+                &state,
+                model,
+                |i| i,
+                |row| {
+                    let role = if row.key().is_multiple_of(2) {
+                        Role::Heading
+                    } else {
+                        Role::ListBoxOption
+                    };
+                    div().role(role).height(24.0)
+                },
+            )
+            .role(Role::ListBox)
+            .height(200.0)
+        },
+        300,
+        300,
+        1.0,
+    )
+    .unwrap();
+    s.settle().unwrap();
+    assert!(reads.replace(0) > 0);
+    s.take_reports();
+    s.act("scroll within the heading", || {
+        state.scroll_to(crate::list::Anchor {
+            row: 0,
+            key: Some(0),
+            offset: 2.0,
+        })
+    });
+    s.settle().unwrap();
+    assert_eq!(state.anchor().offset, 2.0);
+    assert_eq!(reads.get(), 0);
+    assert_eq!(
+        s.take_reports().iter().map(|f| f.visits.row_role_checks).sum::<u64>(),
+        0
+    );
+}
+
+#[test]
+fn scrolling_inside_the_same_virtual_window_checks_no_row_roles() {
+    let state = ListState::new(24.0);
+    let mut s = list_scenario(
+        &state,
+        |_| div().role(Role::ListItem).height(24.0).into_element(),
+        false,
+    );
+    let before = state.anchor().offset;
+    s.take_reports();
+    s.act("scroll within row zero", || {
+        state.scroll_to(crate::list::Anchor {
+            row: 0,
+            key: Some(0),
+            offset: 2.0,
+        })
+    });
+    s.settle().expect("scroll frame");
+    assert_ne!(before, state.anchor().offset, "scroll actually moved");
+    let frames = s.take_reports();
+    assert!(!frames.is_empty());
+    assert_eq!(frames.iter().map(|f| f.visits.row_role_checks).sum::<u64>(), 0);
 }
 
 #[test]
@@ -588,7 +899,7 @@ fn what_an_unavailable_node_holds_is_read_as_disabled_and_keeps_its_focus_and_cl
             div()
                 .role(Role::Group)
                 .aria_label("Group")
-                .unavailable(off.get())
+                .unavailable(off)
                 .child(
                     div()
                         .role(Role::Button)
@@ -1026,7 +1337,13 @@ fn a_clamped_textarea_of_a_hundred_thousand_lines_resized_compares_each_run_once
     let mut s = Scenario::measuring(
         move || {
             div()
-                .child(text_input(&f).width(w.get()).multiline().height(80.0).line_clamp(3))
+                .child(
+                    text_input(&f)
+                        .width(move || w.get())
+                        .multiline()
+                        .height(80.0)
+                        .line_clamp(3),
+                )
                 .into_element()
         },
         400,

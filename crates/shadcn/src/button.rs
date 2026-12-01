@@ -390,8 +390,7 @@ mod tests {
 
     fn padding_x(b: Button) -> (f32, f32) {
         let b = b.into_element();
-        let mut s =
-            gui::Scenario::measuring(move || div().child(b.clone()).into_element(), 240, 80, 1.0).expect("scenario");
+        let mut s = gui::Scenario::measuring(move || div().child(b).into_element(), 240, 80, 1.0).expect("scenario");
         s.settle().expect("mounted");
         let node = s
             .last()

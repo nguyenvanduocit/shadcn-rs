@@ -232,6 +232,8 @@ impl TabStop {
 pub struct Common {
     /// Layout's in-flow projection of a deferred declaration.
     pub(crate) docked: bool,
+    /// The row declared at this wrapper, used after component and control ranges have resolved.
+    pub(crate) virtual_row: Option<crate::access::RowSource>,
     pub(crate) key: Option<ElementKey>,
     /// The key of the component whose output's root it is, when that
     /// component is keyed: its path segment is the component's
@@ -321,24 +323,15 @@ pub(crate) struct Attrs {
     /// [`Div::aria_pos_in_set`]'s position and size as each was given:
     /// the set is told once both are.
     set_parts: (Option<usize>, Option<usize>),
-    /// Its index among a virtual list's rows, where the list built it
-    /// ([`Common::row_slot`]): told as its row index while the role it
-    /// resolves to is a row's and it sets no index of its own
-    /// ([`Self::told`]).
-    row_slot: Option<usize>,
+    /// Which bound membership supplies disabled and unavailable (one-based).
+    member_flags: [u8; 2],
 }
 
 impl Attrs {
-    /// What a screen reader is told of it: its semantics as resolved, with
-    /// what derives from them. A virtual row's index is decided here, from
-    /// the role the node resolved to (a bound role's, held over a panic
-    /// included), never by running the role's closure again.
+    /// Authored semantics after attribute bindings. Layout projects a virtual
+    /// row's slot onto the resolved item-role node.
     pub(crate) fn told(&self) -> Semantics {
-        let mut s = self.semantics.clone();
-        if s.row_index.is_none() && s.role.is_some_and(crate::access::is_row_role) {
-            s.row_index = self.row_slot;
-        }
-        s
+        self.semantics.clone()
     }
 }
 
@@ -380,6 +373,11 @@ impl Common {
 
     /// Drop the closure the attribute `name` is bound to, if any.
     fn unbind(&mut self, name: &'static str) {
+        match name {
+            "disabled" => self.attrs.member_flags[0] = 0,
+            "unavailable" => self.attrs.member_flags[1] = 0,
+            _ => {}
+        }
         if !self.bound_attrs.is_empty() {
             self.bound_attrs.retain(|op| op.name != name);
         }
@@ -391,23 +389,6 @@ impl Common {
     /// test keeps it so: `access::bound`).
     pub(crate) fn attrs_to_resolve(&self) -> (&Attrs, &[AttrOp]) {
         (&self.attrs, &self.bound_attrs)
-    }
-
-    /// Whether it was given a role at all, fixed or bound: what it is (its
-    /// role's value) is known only as it resolves ([`Attrs::told`]).
-    pub(crate) fn gives_role(&self) -> bool {
-        self.attrs.semantics.role.is_some() || self.bound_attrs.iter().any(|op| op.name == ROLE)
-    }
-
-    /// Mark it as the row at `index` of a virtual list (a value, or the
-    /// closure that gives it where a windowed list moves the row): its row
-    /// index while the role it resolves to is a row's ([`Attrs::told`]).
-    pub(crate) fn row_slot(&mut self, index: crate::value::Value<usize>) {
-        const SLOT: &str = "row_slot";
-        match index {
-            crate::value::Value::Fixed(at) => self.fix(SLOT, |a| a.row_slot = Some(at)),
-            crate::value::Value::Bound(read) => self.bind(SLOT, read, |a, at| a.row_slot = Some(at)),
-        }
     }
 
     /// The closure the attribute `name` is bound to, if it is bound to one
@@ -647,7 +628,8 @@ pub struct DrawSpec {
 pub struct TextSpec {
     pub(crate) content: String,
     /// Content bound to signals, read when laid out (see [`text_bound`]).
-    pub(crate) bound: Option<Rc<dyn Fn() -> String>>,
+    pub(crate) bound: Option<Rc<dyn Fn() -> Vec<Span>>>,
+    pub(crate) bound_owner: Option<crate::reactive::OwnerId>,
     pub(crate) spans: Vec<SpanSpec>,
     /// Elements laid in its lines as atomic inlines ([`Text::child`]), in
     /// order, child `i` on the [`crate::text::OBJECT`] at byte `objects[i]`.
@@ -683,8 +665,74 @@ pub struct Span {
     content: String,
     style: Style,
     bindings: crate::value::Bindings,
-    click: Option<Handler<ClickEvent>>,
+    listeners: Vec<SpanListener>,
     key: Option<ElementKey>,
+}
+
+#[derive(Clone)]
+struct SpanListener {
+    owner: Option<crate::reactive::OwnerId>,
+    callback: Handler<ClickEvent>,
+}
+
+/// A bound paragraph commits its string and corresponding byte ranges together.
+#[derive(Clone, Default)]
+pub(crate) struct BoundText {
+    pub(crate) content: std::sync::Arc<str>,
+    pub(crate) spans: Option<Rc<[SpanSpec]>>,
+}
+
+impl BoundText {
+    pub(crate) fn from_spans(mut spans: Vec<Span>, owner: Option<crate::reactive::OwnerId>) -> Self {
+        if spans.len() == 1
+            && spans.last().is_some_and(Span::plain)
+            && let Some(plain) = spans.pop()
+        {
+            return Self {
+                content: plain.content.into(),
+                spans: None,
+            };
+        }
+        let mut content = String::new();
+        let runs = spans
+            .into_iter()
+            .map(|span| span.append(&mut content, Some(owner)))
+            .collect();
+        Self {
+            content: content.into(),
+            spans: Some(runs),
+        }
+    }
+}
+
+impl Span {
+    fn plain(&self) -> bool {
+        self.style == Style::default() && self.bindings.is_empty() && self.listeners.is_empty()
+    }
+
+    // A static span keeps each listener's registration scope. A bound paragraph
+    // owns even listeners supplied by spans previously built in another scope.
+    fn append(self, content: &mut String, paragraph: Option<Option<crate::reactive::OwnerId>>) -> SpanSpec {
+        let start = content.len();
+        content.push_str(&self.content);
+        let click = self.listeners.into_iter().fold(None, |before, listener| {
+            let owner = paragraph.unwrap_or(listener.owner);
+            let next = in_owner(
+                Site::SpanClick,
+                owner,
+                move |event| (listener.callback)(event),
+                InFork::Same(()),
+            );
+            Some(then(before, next))
+        });
+        SpanSpec {
+            range: start..content.len(),
+            style: self.style,
+            bindings: self.bindings,
+            click,
+            key: self.key,
+        }
+    }
 }
 
 impl crate::styled::Fluent for Span {}
@@ -699,13 +747,10 @@ impl Span {
     /// Called on a click on the span's text (a link).
     #[must_use]
     pub fn on_click(mut self, f: impl Fn(&ClickEvent) + 'static) -> Self {
-        let f = in_owner(
-            crate::engine::Site::SpanClick,
-            crate::component::handler_owner(),
-            f,
-            InFork::Same(()),
-        );
-        self.click = Some(then(self.click.take(), f));
+        self.listeners.push(SpanListener {
+            owner: crate::component::handler_owner(),
+            callback: Rc::new(f),
+        });
         self
     }
 
@@ -741,7 +786,7 @@ pub fn span(content: impl Into<String>) -> Span {
         content: content.into(),
         style: Style::default(),
         bindings: crate::value::Bindings::default(),
-        click: None,
+        listeners: Vec::new(),
         key: None,
     }
 }
@@ -976,7 +1021,7 @@ pub enum Element {
     Deferred(Rc<Deferred>),
     /// A component instance's place (ADR-0013), replaced by its output
     /// when the frame resolves the tree.
-    Component(Rc<crate::component::ComponentElement>),
+    Instance(Rc<crate::component::ComponentElement>),
     #[default]
     Empty,
 }
@@ -991,7 +1036,7 @@ impl Element {
             Self::Figures(n) => Some(&n.common),
             Self::Image(n) => Some(&n.common),
             Self::Drawn(n) => Some(&n.common),
-            Self::Deferred(_) | Self::Component(_) | Self::Empty => None,
+            Self::Deferred(_) | Self::Instance(_) | Self::Empty => None,
         }
     }
 
@@ -1004,7 +1049,7 @@ impl Element {
             Self::Figures(n) => Some(&mut Rc::make_mut(n).common),
             Self::Image(n) => Some(&mut Rc::make_mut(n).common),
             Self::Drawn(n) => Some(&mut Rc::make_mut(n).common),
-            Self::Deferred(_) | Self::Component(_) | Self::Empty => None,
+            Self::Deferred(_) | Self::Instance(_) | Self::Empty => None,
         }
     }
 
@@ -1049,7 +1094,7 @@ impl Element {
             Self::Image(n) => Rc::strong_count(n) > 1,
             Self::Drawn(n) => Rc::strong_count(n) > 1,
             Self::Deferred(n) => Rc::strong_count(n) > 1,
-            Self::Component(n) => Rc::strong_count(n) > 1,
+            Self::Instance(n) => Rc::strong_count(n) > 1,
             Self::Empty => false,
         }
     }
@@ -1067,7 +1112,7 @@ impl Element {
             (Self::Image(a), Self::Image(b)) => Rc::ptr_eq(a, b),
             (Self::Drawn(a), Self::Drawn(b)) => Rc::ptr_eq(a, b),
             (Self::Deferred(a), Self::Deferred(b)) => Rc::ptr_eq(a, b),
-            (Self::Component(a), Self::Component(b)) => Rc::ptr_eq(a, b),
+            (Self::Instance(a), Self::Instance(b)) => Rc::ptr_eq(a, b),
             (Self::Empty, Self::Empty) => true,
             _ => false,
         }
@@ -1084,7 +1129,7 @@ impl Element {
             Self::Figures(n) => Some(&mut Rc::make_mut(n).common.style),
             Self::Image(n) => Some(&mut Rc::make_mut(n).common.style),
             Self::Drawn(n) => Some(&mut Rc::make_mut(n).common.style),
-            Self::Deferred(_) | Self::Component(_) | Self::Empty => None,
+            Self::Deferred(_) | Self::Instance(_) | Self::Empty => None,
         }
     }
 
@@ -1095,7 +1140,7 @@ impl Element {
     /// a layer or nothing is returned as it is.
     #[must_use]
     pub fn restyle(mut self, f: impl Fn(Style) -> Style + 'static) -> Self {
-        if let Self::Component(c) = &mut self {
+        if let Self::Instance(c) = &mut self {
             let Some(c) = Rc::get_mut(c) else {
                 eprintln!(
                     "gui: `{}` is placed twice; only its first place can be restyled",
@@ -1121,7 +1166,7 @@ impl Element {
     #[must_use]
     pub fn name(&self) -> Option<&'static str> {
         match self {
-            Self::Component(c) => Some(c.name),
+            Self::Instance(c) => Some(c.name),
             _ => self.common().and_then(|c| c.name),
         }
     }
@@ -1167,6 +1212,7 @@ impl Element {
                 kind: TextSpec {
                     content: n.kind.content.clone(),
                     bound: n.kind.bound.clone(),
+                    bound_owner: n.kind.bound_owner,
                     spans: n.kind.spans.clone(),
                     children: kids,
                     objects: n.kind.objects.clone(),
@@ -1364,27 +1410,71 @@ impl<K> Node<K> {
     ) -> Self {
         match value.into_value() {
             crate::value::Value::Fixed(v) => self.common.joins.push(crate::members::join(list, v)),
-            crate::value::Value::Bound(read) => {
-                let bound = self
-                    .common
-                    .bound_attrs
-                    .iter()
-                    .filter(|op| crate::members::BOUND_MEMBERS.contains(&op.name))
-                    .count();
-                let Some(&name) = crate::members::BOUND_MEMBERS.get(bound) else {
-                    #[expect(clippy::print_stderr, reason = "a misuse is reported, the node built on")]
-                    {
-                        eprintln!(
-                            "gui: a node joins more than eight lists by closures (`Div::member`); the ninth is dropped"
-                        );
-                    }
-                    return self;
-                };
-                let read: Rc<dyn Fn() -> crate::members::Given<T>> = Rc::new(move || crate::members::Given(read()));
-                self.common.bind(name, read, |_, _| {});
-                self.common.joins.push(crate::members::bound_join(list, name));
-            }
+            crate::value::Value::Bound(read) => return self.bound_member(list, move || read(), None),
         }
+        self
+    }
+
+    /// Join a collection whose bound item also supplies the node's disabled
+    /// and unavailable flags. The item is read once and kept at this node.
+    #[must_use]
+    pub fn member_with_availability<T: Clone + 'static>(
+        self,
+        list: &crate::Members<T>,
+        read: impl Fn() -> T + 'static,
+        availability: fn(&T) -> (bool, bool),
+    ) -> Self {
+        self.bound_member(list, read, Some(availability))
+    }
+
+    fn bound_member<T: Clone + 'static>(
+        mut self,
+        list: &crate::Members<T>,
+        read: impl Fn() -> T + 'static,
+        availability: Option<crate::members::AvailabilityOf<T>>,
+    ) -> Self {
+        let bound = self
+            .common
+            .bound_attrs
+            .iter()
+            .filter(|op| crate::members::BOUND_MEMBERS.contains(&op.name))
+            .count();
+        let Some(&name) = crate::members::BOUND_MEMBERS.get(bound) else {
+            #[expect(clippy::print_stderr, reason = "a misuse is reported, the node built on")]
+            {
+                eprintln!("gui: a node joins more than eight lists by closures (`Div::member`); the ninth is dropped");
+            }
+            return self;
+        };
+        let slot = u8::try_from(bound.saturating_add(1)).unwrap_or(u8::MAX);
+        if availability.is_some() {
+            self.common.unbind("disabled");
+            self.common.unbind("unavailable");
+            self.common.attrs.member_flags = [slot, slot];
+        }
+        let read = Rc::new(move || {
+            let item = read();
+            let flags = availability.map(|project| {
+                let (disabled, unavailable) = project(&item);
+                crate::members::MemberFlags {
+                    slot,
+                    disabled,
+                    unavailable,
+                }
+            });
+            crate::members::Given(item, flags)
+        });
+        self.common.bind(name, read, |attrs, crate::members::Given(_, flags)| {
+            if let Some(flags) = flags {
+                if attrs.member_flags[0] == flags.slot {
+                    attrs.disabled = flags.disabled;
+                }
+                if attrs.member_flags[1] == flags.slot {
+                    attrs.semantics.unavailable = flags.unavailable;
+                }
+            }
+        });
+        self.common.joins.push(crate::members::bound_join(list, name));
         self
     }
 
@@ -1561,6 +1651,12 @@ impl<K> Node<K> {
     #[must_use]
     pub fn aria_row_index<M>(self, row: impl crate::value::IntoValue<usize, M>) -> Self {
         self.attr("aria_row_index", row, |a, v| a.semantics.row_index = Some(v))
+    }
+
+    pub(crate) fn virtual_item_position(self, position: impl Fn() -> Option<usize> + 'static) -> Self {
+        self.attr("aria_row_index", position, |a, rank: Option<usize>| {
+            a.semantics.row_index = rank.and_then(|p| p.checked_sub(1))
+        })
     }
 
     /// Its place in its set, from 1, of `size` (`aria-posinset`, `aria-setsize`):
@@ -2202,20 +2298,23 @@ impl Div {
 }
 
 impl Text {
+    fn check_static_spans(&self) {
+        if self.kind.bound.is_some() {
+            crate::engine::go_on(Box::new(String::from(
+                "gui: span/spans cannot append to text_spans; the paragraph already has a content source",
+            )));
+        }
+    }
+
     /// Append `span` to the paragraph: plain text, or a [`span`] styled on its own.
     #[must_use]
     pub fn span(mut self, span: impl Into<Span>) -> Self {
+        self.check_static_spans();
         let span = span.into();
-        let start = self.kind.content.len();
-        self.kind.content.push_str(&span.content);
-        if span.style != Style::default() || !span.bindings.is_empty() || span.click.is_some() {
-            self.kind.spans.push(SpanSpec {
-                range: start..self.kind.content.len(),
-                style: span.style,
-                bindings: span.bindings,
-                click: span.click,
-                key: span.key,
-            });
+        if span.plain() {
+            self.kind.content.push_str(&span.content);
+        } else {
+            self.kind.spans.push(span.append(&mut self.kind.content, None));
         }
         self
     }
@@ -2223,6 +2322,7 @@ impl Text {
     /// Append each of `spans`, in order.
     #[must_use]
     pub fn spans<S: Into<Span>>(self, spans: impl IntoIterator<Item = S>) -> Self {
+        self.check_static_spans();
         spans.into_iter().fold(self, Self::span)
     }
 
@@ -2345,6 +2445,7 @@ pub fn text(content: impl Into<String>) -> Text {
         TextSpec {
             content: content.into(),
             bound: None,
+            bound_owner: None,
             spans: Vec::new(),
             children: Vec::new(),
             objects: Vec::new(),
@@ -2357,17 +2458,27 @@ pub fn text(content: impl Into<String>) -> Text {
 /// reads changes the text without rendering the instance that built it
 /// (Vue Vapor's and Leptos' text bindings).
 #[must_use]
+#[track_caller]
 pub fn text_bound(f: impl Fn() -> String + 'static) -> Text {
-    Node::new(
-        TextSpec {
-            content: String::new(),
-            bound: Some(Rc::new(f)),
-            spans: Vec::new(),
-            children: Vec::new(),
-            objects: Vec::new(),
-        },
-        Style::default(),
-    )
+    text_spans(move || vec![span(f())])
+}
+
+/// A retained paragraph whose layout reads `f`. Span keys keep queued input attached
+/// across edits. The binding supplies all content, so appending static spans is a fault.
+#[must_use]
+#[track_caller]
+pub fn text_spans(f: impl Fn() -> Vec<Span> + 'static) -> Text {
+    let site = std::panic::Location::caller();
+    let component = crate::component::current_name();
+    let mut t = text("");
+    t.kind.bound_owner = crate::component::handler_owner();
+    t.kind.bound = Some(Rc::new(move || match crate::engine::attempt(&f) {
+        Ok(runs) => runs,
+        Err(failed) => failed
+            .contextualize(format_args!("gui: text_spans in `{component}` at {site}"))
+            .go_on(),
+    }));
+    t
 }
 
 /// A lucide icon, as large as the `icon_size` provided to it (16px at the

@@ -52,7 +52,7 @@ use primitives::tooltip::{
 
 const MS: Duration = Duration::from_millis(1);
 
-fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
+fn scenario(f: impl FnOnce() -> Element + Clone + 'static) -> Scenario {
     let mut s = Scenario::measuring(f, 800, 600, 1.0).expect("a scenario");
     s.settle().expect("settled");
     s
@@ -2340,16 +2340,19 @@ fn a_drawer_is_not_settled_by_an_interrupted_close_nor_by_its_root_unmounting() 
     });
     let mut s = scenario(move || {
         div()
-            .child(shown.get().then(|| {
-                root(
-                    Open {
-                        open: Bind::model(open),
-                    },
-                    Rc::clone(&make),
-                    Rc::clone(&render),
-                    &g,
-                )
-            }))
+            .child(show(
+                move || shown.get(),
+                move || {
+                    root(
+                        Open {
+                            open: Bind::model(open),
+                        },
+                        Rc::clone(&make),
+                        Rc::clone(&render),
+                        &g,
+                    )
+                },
+            ))
             .into_element()
     });
     s.play_motion();
@@ -2398,16 +2401,18 @@ fn an_exit_in_a_layer_ends_and_is_told() {
         div()
             .child(deferred(
                 Positioning::Fill,
-                if open.get() {
-                    div()
-                        .size(100.0)
-                        .on_stage(move |st| log.borrow_mut().push(st))
-                        .duration_ms(200.0)
-                        .exit_animation(gui::Animation::exit().fade(0.0))
-                        .into_element()
-                } else {
-                    Element::Empty
-                },
+                show(
+                    move || open.get(),
+                    move || {
+                        let log = Rc::clone(&log);
+                        div()
+                            .size(100.0)
+                            .on_stage(move |st| log.borrow_mut().push(st))
+                            .duration_ms(200.0)
+                            .exit_animation(gui::Animation::exit().fade(0.0))
+                            .into_element()
+                    },
+                ),
             ))
             .into_element()
     });

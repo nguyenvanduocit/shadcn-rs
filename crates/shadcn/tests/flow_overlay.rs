@@ -191,10 +191,13 @@ fn updating_a_toast_keeps_focus_on_its_action() -> Result<(), ScenarioError> {
     Ok(())
 }
 
-#[expect(clippy::expect_used, reason = "a missing panel or accessibility node fails this scenario")]
+#[expect(
+    clippy::expect_used,
+    reason = "a missing panel or accessibility node fails this scenario"
+)]
 fn assert_live_modality(
     surface: &'static str,
-    make: impl Fn(Signal<bool>) -> gui::Element + 'static,
+    make: impl Fn(Signal<bool>) -> gui::Element + Clone + 'static,
 ) -> Result<(), ScenarioError> {
     let modal = Signal::new(false);
     let mut s = Scenario::measuring(move || make(modal), 640, 480, 1.0)?;

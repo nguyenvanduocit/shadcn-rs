@@ -56,6 +56,30 @@ use Class::{Guard, Plumbing, Test};
 
 /// Every `Drop` impl of the three crates' libraries.
 const ENTRIES: &[Entry] = &[
+    e(
+        "crates/gui/src/chunk/timing.rs",
+        "Lease",
+        Plumbing,
+        "releases one process GPU timestamp-query permit",
+    ),
+    e(
+        "crates/gui/src/field/replay.rs",
+        "OriginGuard",
+        Guard,
+        "clears the published process origin when its serialized replay exits",
+    ),
+    e(
+        "crates/gui/src/field.rs",
+        "ThreadExit",
+        Plumbing,
+        "reports an unwinding recorder thread through its atomic flag",
+    ),
+    e(
+        "crates/gui/src/field.rs",
+        "ContextGuard",
+        Guard,
+        "restores the live recorder's diagnostic context at the callback boundary",
+    ),
     // app.rs
     e(
         "crates/gui/src/app.rs",
@@ -85,12 +109,6 @@ const ENTRIES: &[Entry] = &[
         "puts the compare-by-content flag back",
     ),
     // component.rs
-    e(
-        "crates/gui/src/component.rs",
-        "Restore",
-        Guard,
-        "puts the render priority back",
-    ),
     e(
         "crates/gui/src/component.rs",
         "PopCurrent",
@@ -1007,6 +1025,16 @@ fn the_lint_catches_unlisted_gone_and_misclassified_drops() {
 /// does: (file, function, why no check can open inside it).
 const UNCOUNTED_LENDS: &[(&str, &str, &str)] = &[
     (
+        "crates/gui/src/component/once.rs",
+        "update",
+        "operates on an owned local copy, outside all engine borrows, then sets that value",
+    ),
+    (
+        "crates/gui/src/field/replay.rs",
+        "minimize",
+        "passes an input string owned by the minimizer, independent of all engine state",
+    ),
+    (
         "crates/gui/src/engine.rs",
         "with",
         "an engine piece's lend: a check opened inside it is refused as it begins, naming the piece",
@@ -1382,7 +1410,6 @@ const REGISTRARS: &[(&str, &str)] = &[
     ("crates/gui/src/clock.rs", "after"),
     ("crates/gui/src/component.rs", "after_layout"),
     ("crates/gui/src/component.rs", "on_mounted"),
-    ("crates/gui/src/component.rs", "on_updated"),
     ("crates/gui/src/reactive/effect.rs", "new"),
     ("crates/gui/src/reactive/effect.rs", "on_cleanup"),
     ("crates/gui/src/clipboard.rs", "answered"),

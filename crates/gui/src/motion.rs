@@ -6,12 +6,9 @@
 //! reka's `Presence`).
 //!
 //! A node is the same node across frames when its [`NodeId`] is (keys keep
-//! it through a reorder, ADR-0026). [`Motion`] holds, per node, what runs;
-//! a subtree that leaves keeps its path too, to put its last element back
-//! in its slot (the legacy ghost, until K4d's leaving lists); the layout
-//! asks it for each node's values this frame ([`Motion::sample`]) and tells it
-//! what the frame held ([`Motion::finish`]), which is when a node that was
-//! there and is gone starts leaving. Time is the frame clock's.
+//! it through a reorder, ADR-0026). The presence ledger keeps each exiting
+//! row mounted until its animation ends. Layout samples motion by node id
+//! on the frame clock and releases its state when the ledger drops the row.
 
 use std::collections::HashMap;
 use std::ops::BitOr;
@@ -800,9 +797,6 @@ struct Playing {
     /// When it started, nanoseconds on the frame clock; `None`: long ago
     /// (one ended as it started, or ended early).
     start: Option<u64>,
-    /// It is the exit of a node that left, which holds its last pose once it
-    /// ends (`forwards`), as the node is gone by then.
-    leaving: bool,
 }
 
 /// Seconds from `start` (`None`: long ago, an infinite span) to `now`.
@@ -816,11 +810,10 @@ impl Playing {
     fn ended(&self, m: &MotionStyle, now: u64) -> bool {
         let (duration, _) = self.animation.timing(m);
         duration <= 0.0
-            || (!self.leaving
-                && self
-                    .animation
-                    .iterations
-                    .is_some_and(|n| elapsed(self.start, now) - self.animation.delay >= duration * n))
+            || self
+                .animation
+                .iterations
+                .is_some_and(|n| elapsed(self.start, now) - self.animation.delay >= duration * n)
     }
 }
 
@@ -843,8 +836,6 @@ struct NodeState {
     padding: Option<Track<Edges<f32>>>,
     inset: Option<Track<Edges<Length>>>,
     playing: Option<Playing>,
-    /// Its exit animation and that animation's length, as last laid out.
-    exit: Option<(Rc<Animation>, f32)>,
     /// Its height with no animation setting one, for keyframes at [`Extent::Natural`].
     natural: Option<f32>,
     /// Its box this pass is its natural height: record it.
@@ -923,30 +914,10 @@ impl NodeState {
     }
 }
 
-/// A subtree that left the tree and plays its exit animations.
-#[derive(Clone)]
-struct Leaving {
-    /// The path of its root, which is also its slot's in the parent.
-    path: NodePath,
-    /// The nodes that left with an exit, its root's or below: the layout
-    /// builds them again (the ghost) with these ids.
-    ids: Vec<(NodeId, NodePath)>,
-    /// The element in the parent's slot as it last rendered, made inert (a
-    /// [`Element::Deferred`] when it is a layer).
-    slot: Element,
-    /// Where the slot sat among its siblings, for a keyed one.
-    index: usize,
-    /// When it started leaving and when its exit ends, nanoseconds on the
-    /// frame clock.
-    since: u64,
-    until: u64,
-}
-
 /// What runs, across frames, by node; the pipeline owns one.
 #[derive(Clone, Default)]
 pub struct Motion {
     nodes: HashMap<NodeId, NodeState>,
-    leaving: Vec<Leaving>,
     /// When the last finite motion of the last pass ends, nanoseconds on
     /// the frame clock.
     settles_at: Option<u64>,
@@ -959,8 +930,6 @@ pub struct Motion {
     wake_at: Option<u64>,
     /// Nodes whose after-mount animation started this pass.
     mounting: Vec<(NodeId, NodePath)>,
-    /// Nodes with an exit that left the tree this pass.
-    gone: Vec<(NodeId, NodePath)>,
     /// Stages reached this pass, told once it is laid out.
     stages: Vec<(StageReport, Stage)>,
     /// A node waited for its natural height and has it now: lay out again.
@@ -997,12 +966,6 @@ impl Motion {
     /// End every transition, finite animation and exit running now.
     fn finish_all(&mut self) {
         self.generation = self.generation.wrapping_add(1);
-        let left: Vec<NodeId> = self
-            .leaving
-            .drain(..)
-            .flat_map(|l| l.ids.into_iter().map(|(id, _)| id))
-            .collect();
-        self.nodes.retain(|id, _| !left.contains(id));
         for state in self.nodes.values_mut() {
             state.end_runs();
         }
@@ -1037,7 +1000,7 @@ impl Motion {
 
     /// Whether node `id` moves: it is sampled again next pass.
     pub(crate) fn busy(&self, id: NodeId) -> bool {
-        self.nodes.get(&id).is_some_and(|s| s.busy) || self.leaving_since(id).is_some()
+        self.nodes.get(&id).is_some_and(|s| s.busy)
     }
 
     /// Node `id` went offstage (hidden, retained: ADR-0026, "As built
@@ -1077,38 +1040,19 @@ impl Motion {
         }
     }
 
-    /// The nodes `released` (each with where it was) left the tree this
-    /// pass (`present` says which ids a node of the tree took again, as one
-    /// moved): those with an exit start leaving at [`Motion::finish`], the
-    /// others are forgotten. Asked by id, not by path: a node another
-    /// instance builds at the place is not the one that left.
+    /// Release sampled state after the presence ledger removes a node. A move
+    /// preserves the id and its motion. A retained exit already reported its stages.
     pub(crate) fn left(&mut self, released: &[(NodeId, NodePath)], present: &dyn Fn(NodeId) -> bool) {
-        for (id, path) in released {
-            if present(*id) {
-                continue;
-            }
-            let leaving = self.leaving_since(*id).is_some();
-            match self.nodes.get(id) {
-                Some(s)
-                    if !leaving
-                        && s.exit
-                            .as_ref()
-                            .is_some_and(|(a, duration)| a.end(0, *duration).is_some_and(|end| end > 0)) =>
-                {
-                    self.gone.push((*id, path.clone()));
+        for (id, _) in released {
+            if !present(*id)
+                && let Some(state) = self.nodes.remove(id)
+                && let Some(report) = state.report
+                && state.told != Some(Stage::Exited)
+            {
+                if state.told != Some(Stage::Exiting) {
+                    self.stages.push((report.clone(), Stage::Exiting));
                 }
-                Some(_) if !leaving => {
-                    if let Some(s) = self.nodes.remove(id)
-                        && let Some(r) = s.report
-                        && s.told != Some(Stage::Exited)
-                    {
-                        if s.told != Some(Stage::Exiting) {
-                            self.stages.push((r.clone(), Stage::Exiting));
-                        }
-                        self.stages.push((r, Stage::Exited));
-                    }
-                }
-                _ => {}
+                self.stages.push((report, Stage::Exited));
             }
         }
     }
@@ -1138,61 +1082,25 @@ impl Motion {
         self.wake_at = Some(self.wake_at.map_or(at, |w| w.min(at)));
     }
 
-    /// When the subtree holding node `id` started leaving.
-    fn leaving_since(&self, id: NodeId) -> Option<u64> {
-        self.leaving_of(id).map(|l| l.since)
-    }
-
-    /// Node `id`, at `path`, with no state here: when it is the legacy exit
-    /// ghost's node built where a leaving node was (a new node, with a new
-    /// id: ADR-0026, "As built (K4e)"), it takes that node's state and its
-    /// place among the leaving. Valid by path because [`Self::splice`] lets
-    /// a leaving subtree go before layout once its slot holds a node again:
-    /// while one leaves, its path holds only its ghost. Legacy: goes with
-    /// `splice` at K8.
-    fn take_over(&mut self, id: NodeId, path: &NodePath) {
-        let Some(old) = self
-            .leaving
-            .iter_mut()
-            .flat_map(|l| l.ids.iter_mut())
-            .find(|(_, p)| p == path)
-            .map(|entry| std::mem::replace(&mut entry.0, id))
-        else {
-            return;
-        };
-        if let Some(state) = self.nodes.remove(&old) {
-            self.nodes.insert(id, state);
-        }
-    }
-
-    /// The leaving subtree node `id` left with.
-    fn leaving_of(&self, id: NodeId) -> Option<&Leaving> {
-        self.leaving.iter().find(|l| l.ids.iter().any(|(i, _)| *i == id))
-    }
-
     /// Set what moves in `style`, the resolved style of the node at `path`,
     /// to its value this frame; whether its translation is moving (a
     /// transition or an animation set it apart from its own value), which
     /// paint then applies as a transform rather than in the node's place
     /// (ADR-0016: animated values beside layout values).
     pub(crate) fn sample(&mut self, id: NodeId, path: &NodePath, style: &mut Style, retained_exit: bool) -> Sampled {
-        if !self.leaving.is_empty() && !self.nodes.contains_key(&id) {
-            self.take_over(id, path);
-        }
         let moves = style.motion.as_deref().is_some_and(MotionStyle::moves);
         if !moves && (self.nodes.is_empty() || !self.nodes.contains_key(&id)) {
             return Sampled::default();
         }
         let rest = (style.transform.translate, style.transform.toward_anchor);
         let m = style.motion.take().unwrap_or_default();
-        let leaving = self.leaving_since(id);
         let now = clock::frame_nanos();
         let (reduced, hold) = (self.reduced, self.hold_loops);
         let finite_still = reduced || self.instant;
         let state = self.nodes.entry(id).or_default();
         // A reversed transition restarts even when both animations compare equal.
         let was_exiting = matches!(state.told, Some(Stage::Exiting | Stage::Exited));
-        if m.report.is_some() && was_exiting != retained_exit && leaving.is_none() {
+        if m.report.is_some() && was_exiting != retained_exit {
             state.playing = None;
         }
         if state.path != *path {
@@ -1201,20 +1109,11 @@ impl Motion {
         let mut busy = Busy::default();
         transitions(state, style, &m, finite_still, now, &mut busy);
 
-        state.exit = m.exit.as_ref().map(|a| {
-            let (duration, _) = a.timing(&m);
-            (a.clone(), duration)
-        });
         let natural_height = style.height == Length::Auto;
         state.measure = natural_height;
         state.wanted_natural = false;
-        let playing = match (leaving, &m.animation) {
-            (Some(since), _) => m.exit.clone().map(|animation| Playing {
-                animation,
-                start: Some(since),
-                leaving: true,
-            }),
-            (None, Some(a)) => {
+        let playing = match &m.animation {
+            Some(a) => {
                 if state.playing.as_ref().is_none_or(|p| &p.animation != a) {
                     state.mounting = a.after_mount;
                     if a.after_mount {
@@ -1227,12 +1126,11 @@ impl Motion {
                     state.playing = Some(Playing {
                         animation: a.clone(),
                         start: if ended { None } else { Some(now) },
-                        leaving: false,
                     });
                 }
                 state.playing.clone()
             }
-            (None, None) => {
+            None => {
                 state.playing = None;
                 None
             }
@@ -1240,9 +1138,7 @@ impl Motion {
         let still = |a: &Animation| reduced || (finite_still && a.iterations.is_some());
         let playing = playing.filter(|p| !still(&p.animation));
         state.report.clone_from(&m.report);
-        if leaving.is_none()
-            && let Some(r) = &m.report
-        {
+        if let Some(r) = &m.report {
             let (start, end) = if retained_exit {
                 (Stage::Exiting, Stage::Exited)
             } else {
@@ -1299,7 +1195,7 @@ impl Motion {
                     CurvePlay {
                         animation: Arc::new((*p.animation).clone()),
                         start: p.start,
-                        leaving: p.leaving,
+
                         duration,
                         easing,
                         hold,
@@ -1316,17 +1212,12 @@ impl Motion {
         if let Some(until) = busy.until.filter(|&u| u > now) {
             self.settles_at = Some(self.settles_at.map_or(until, |s| s.max(until)));
         }
-        let moving = busy.looping || busy.until.is_some_and(|u| u > now) || leaving.is_some();
+        let moving = busy.looping || busy.until.is_some_and(|u| u > now);
         state.busy = moving || curves.is_some() || state.mounting || state.wanted_natural;
         let measures = state.measure;
         if composited {
             if let Some(until) = busy.until.filter(|&u| u > now) {
                 self.wake_by(until);
-            }
-            if leaving.is_some()
-                && let Some(l) = self.leaving_of(id)
-            {
-                self.wake_by(l.until);
             }
         } else if moving {
             clock::request_frame();
@@ -1340,11 +1231,8 @@ impl Motion {
         }
     }
 
-    /// Take in the frame a pass laid out; `previous` is the tree the pass
-    /// before it laid out. Returns whether the frame must be laid out again:
-    /// a node that left starts leaving and must show, or a node waited for
-    /// its natural height.
-    pub(crate) fn finish(&mut self, previous: Option<&Element>, present: &dyn Fn(&NodePath) -> bool) -> bool {
+    /// Schedule a second pass when an after-mount animation or a natural height requires it.
+    pub(crate) fn finish(&mut self, previous: Option<&Element>) -> bool {
         let mut again = std::mem::take(&mut self.again);
 
         for (id, path) in std::mem::take(&mut self.mounting) {
@@ -1362,110 +1250,12 @@ impl Motion {
             }
         }
 
-        let gone: Vec<(NodeId, NodePath)> = std::mem::take(&mut self.gone)
-            .into_iter()
-            .filter(|(id, _)| self.leaving_since(*id).is_none())
-            .collect();
-        if !gone.is_empty() && !self.reduced && !self.instant {
-            let now = clock::frame_nanos();
-            for (_, path) in &gone {
-                // The topmost node that left with it is the one to keep.
-                let mut len = path.0.len();
-                while len > 1
-                    && path
-                        .0
-                        .get(..len.saturating_sub(1))
-                        .is_some_and(|parent| !present(&NodePath::new(parent.into())))
-                {
-                    len = len.saturating_sub(1);
-                }
-                let root = NodePath::new(path.0.get(..len).map(Into::into).unwrap_or_default());
-                if self.leaving.iter().any(|l| root.0.starts_with(&l.path.0)) {
-                    continue;
-                }
-                let with: Vec<(NodeId, NodePath)> =
-                    gone.iter().filter(|(_, p)| p.0.starts_with(&root.0)).cloned().collect();
-                let until = with
-                    .iter()
-                    .filter_map(|(id, _)| self.nodes.get(id)?.exit.as_ref())
-                    .filter_map(|(a, duration)| a.end(now, *duration))
-                    .fold(now, u64::max);
-                if let Some((mut slot, index)) = previous.and_then(|p| slot_at(p, &root)) {
-                    for (id, _) in &with {
-                        if let Some(r) = self.nodes.get(id).and_then(|s| s.report.clone()) {
-                            self.stages.push((r, Stage::Exiting));
-                        }
-                    }
-                    inert(&mut slot);
-                    self.leaving.push(Leaving {
-                        path: root,
-                        ids: with,
-                        slot,
-                        index,
-                        since: now,
-                        until,
-                    });
-                    again = true;
-                }
-            }
-        }
-        // What left and does not leave with an exit is forgotten.
-        for (id, _) in &gone {
-            if self.leaving_since(*id).is_none()
-                && let Some(r) = self.nodes.remove(id).and_then(|s| s.report)
-            {
-                self.stages.push((r.clone(), Stage::Exiting));
-                self.stages.push((r, Stage::Exited));
-            }
-        }
         again
     }
 
     /// The stages reached by this completed pass, in delivery order.
     pub(crate) fn reached(&mut self) -> impl Iterator<Item = (StageReport, Stage)> {
         self.stages.drain(..)
-    }
-
-    /// `root` with every subtree still leaving put back in its slot. A
-    /// subtree whose exit has ended, whose parent is gone, or whose slot is
-    /// taken again (it came back) is let go.
-    pub(crate) fn splice(&mut self, mut root: Element) -> Element {
-        let now = clock::frame_nanos();
-        let mut ended = Vec::new();
-        for l in std::mem::take(&mut self.leaving) {
-            // Its slot holds a node again: it came back before its exit
-            // ended, and enters anew rather than ending.
-            let mut back = false;
-            let kept = now < l.until
-                && l.path.0.split_last().is_some_and(|(last, parent)| {
-                    siblings_at(&mut root, parent).is_some_and(|kids| {
-                        let put = put_back(kids, *last, l.index, &l.slot);
-                        back = !put;
-                        put
-                    })
-                });
-            if kept {
-                self.leaving.push(l);
-            } else {
-                if !back {
-                    // In tree order, outer first, whatever the map's order.
-                    let mut told: Vec<(&NodePath, &StageReport)> = self
-                        .nodes
-                        .values()
-                        .filter(|s| s.path.0.starts_with(&l.path.0))
-                        .filter_map(|s| Some((&s.path, s.report.as_ref()?)))
-                        .collect();
-                    told.sort_by_cached_key(|(path, _)| (path.0.len(), format!("{:?}", path.0)));
-                    self.stages
-                        .extend(told.into_iter().map(|(_, r)| (r.clone(), Stage::Exited)));
-                }
-                ended.push(l.path);
-            }
-        }
-        // What left is forgotten; back again, it enters anew.
-        self.nodes
-            .retain(|_, s| !ended.iter().any(|e| s.path.0.starts_with(&e.0)));
-        root
     }
 }
 
@@ -1534,7 +1324,7 @@ fn animate(
 ) -> bool {
     let a = &p.animation;
     let (duration, easing) = a.timing(m);
-    let Some(progress) = progress(a, p.start, p.leaving, duration, hold, now, Some(busy)) else {
+    let Some(progress) = progress(a, p.start, duration, hold, now, Some(busy)) else {
         return false;
     };
     let frames = &a.keyframes;
@@ -1573,12 +1363,10 @@ fn animate(
 
 /// How far through its iteration animation `a`, playing since `start` for
 /// `duration` seconds an iteration, is at `now`, direction applied; `None`
-/// before it starts and after a finite one ends (an exit, `leaving`, holds
-/// its end). What still runs is noted in `busy`.
+/// before it starts and after a finite one ends. What still runs is noted in `busy`.
 fn progress(
     a: &Animation,
     start: Option<u64>,
-    leaving: bool,
     duration: f32,
     hold: bool,
     now: u64,
@@ -1589,14 +1377,7 @@ fn progress(
         return None;
     }
     let progress = match a.iterations {
-        Some(n) if elapsed >= duration * n => {
-            if !leaving {
-                return None;
-            }
-            // The end of the last iteration.
-            let last = n.fract();
-            if last == 0.0 { 1.0 } else { last }
-        }
+        Some(n) if elapsed >= duration * n => return None,
         Some(n) => {
             if let (Some(b), Some(start)) = (busy, start) {
                 b.ends_at(clock::shifted(start, a.delay + duration * n));
@@ -1704,7 +1485,6 @@ struct CurvePlay {
     animation: Arc<Animation>,
     /// As [`Playing::start`].
     start: Option<u64>,
-    leaving: bool,
     duration: f32,
     easing: Easing,
     hold: bool,
@@ -1755,7 +1535,7 @@ impl Curves {
             rotate: run(self.rotate.as_ref(), o.rotate, now),
         };
         if let Some(p) = &self.playing
-            && let Some(at) = progress(&p.animation, p.start, p.leaving, p.duration, p.hold, now, None)
+            && let Some(at) = progress(&p.animation, p.start, p.duration, p.hold, now, None)
         {
             v.keyframed(&p.animation.keyframes, at, p.easing);
         }
@@ -1806,53 +1586,6 @@ fn keyframed<T: Mix>(
     Some(from.mix(to, easing.at(local)))
 }
 
-/// The children of the box at `path` in `root`, a layer's root standing for
-/// the [`Element::Deferred`] that lifts it.
-fn siblings_at<'a>(root: &'a mut Element, path: &[PathSeg]) -> Option<&'a mut Vec<Element>> {
-    let (_, rest) = path.split_first()?;
-    let mut at = root;
-    for seg in rest {
-        at = child_mut(kids_mut(at)?, *seg)?;
-    }
-    boxed_mut(at)
-}
-
-/// The children of a box, to put one back among: a paragraph's atomic
-/// inlines stand on its content, and one leaving goes with its place.
-fn boxed_mut(el: &mut Element) -> Option<&mut Vec<Element>> {
-    match el {
-        Element::Div(d) => Some(&mut Rc::make_mut(d).kind),
-        Element::Deferred(d) => boxed_mut(&mut Rc::make_mut(d).child),
-        _ => None,
-    }
-}
-
-fn kids_mut(el: &mut Element) -> Option<&mut [Element]> {
-    match el {
-        Element::Deferred(d) => kids_mut(&mut Rc::make_mut(d).child),
-        _ => el.kids_mut(),
-    }
-}
-
-fn child_mut(kids: &mut [Element], seg: PathSeg) -> Option<&mut Element> {
-    let at = index_of(kids, seg)?;
-    kids.get_mut(at)
-}
-
-/// The element in the slot at `path` in `root`, and its place among its siblings.
-fn slot_at(root: &Element, path: &NodePath) -> Option<(Element, usize)> {
-    let (last, parent) = path.0.split_last()?;
-    let (_, rest) = parent.split_first()?;
-    let mut at = root;
-    for seg in rest {
-        let kids = kids(at)?;
-        at = kids.get(index_of(kids, *seg)?)?;
-    }
-    let kids = kids(at)?;
-    let index = index_of(kids, *last)?;
-    Some((kids.get(index)?.clone(), index))
-}
-
 /// Whether `root` has a node at `path`.
 fn holds(root: &Element, path: &[PathSeg]) -> bool {
     let Some((_, rest)) = path.split_first() else {
@@ -1886,64 +1619,6 @@ fn index_of(kids: &[Element], seg: PathSeg) -> Option<usize> {
         return Some(i);
     }
     kids.iter().enumerate().position(|(j, c)| c.seg(j) == seg)
-}
-
-/// Put `slot` back among `kids` at `seg`; false when something holds that
-/// place now (the node came back).
-fn put_back(kids: &mut Vec<Element>, seg: PathSeg, index: usize, slot: &Element) -> bool {
-    // Named by what it is (a key, a component, a static place beside a
-    // range), not by where it stands: back where it stood, unless one
-    // named so is there again.
-    let named = !matches!(seg, PathSeg::Index(_)) || slot.seg(usize::MAX) == seg;
-    match seg {
-        _ if named => {
-            if kids.iter().enumerate().any(|(i, c)| c.seg(i) == seg) {
-                return false;
-            }
-            kids.insert(index.min(kids.len()), slot.clone());
-            true
-        }
-        PathSeg::Key(_) | PathSeg::Component(..) => false,
-        PathSeg::Index(i) => match kids.get_mut(i) {
-            // A layer shares its content's place: one that holds nothing
-            // now is the place its leaving content goes back to.
-            Some(at)
-                if matches!(&*at, Element::Empty)
-                    || matches!(&*at, Element::Deferred(d) if matches!(d.child, Element::Empty)) =>
-            {
-                *at = slot.clone();
-                true
-            }
-            Some(_) => false,
-            None => {
-                kids.resize_with(i, Element::default);
-                kids.push(slot.clone());
-                true
-            }
-        },
-    }
-}
-
-/// Make a leaving subtree inert: no handlers, no focus, and the pointer
-/// passes through it (`pointer-events: none` while it animates out); it is
-/// [`crate::Div::inert`] too, so it leaves the layer stack and the reader's
-/// tree as it starts to leave.
-fn inert(el: &mut Element) {
-    if let Element::Deferred(d) = el {
-        inert(&mut Rc::make_mut(d).child);
-        return;
-    }
-    if let Some(c) = el.common_mut() {
-        c.fix("node_ref", |a| a.semantics.node = None);
-        c.handlers = crate::element::Handlers::default();
-        c.focus = None;
-        c.focusable = false;
-        c.pass_through = true;
-        c.fix("inert", |a| a.inert = true);
-    }
-    if let Some(kids) = el.kids_mut() {
-        kids.iter_mut().for_each(inert);
-    }
 }
 
 #[cfg(test)]
@@ -2288,7 +1963,7 @@ mod tests {
                 playing: Some(CurvePlay {
                     animation: Arc::clone(&pulse),
                     start: Some(base + 777),
-                    leaving: false,
+
                     duration: 1.0,
                     easing: Easing::Linear,
                     hold: false,

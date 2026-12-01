@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use gui::prelude::*;
 use gui::style::Calc;
-use gui::{Bind, Color, Div, Element, Model, Slot, div};
+use gui::{Bind, Color, Div, Element, Model, div};
 use primitives::{Availability, switch as part};
 
 use crate::checkbox::Class;
@@ -92,8 +92,8 @@ impl Switch {
     #[must_use]
     pub fn class(mut self, f: impl Fn(Div) -> Div + 'static) -> Self {
         self.class = Some(match self.class {
-            Some(previous) => Slot(Rc::new(move |node| f(previous(node)))),
-            None => Slot(Rc::new(f)),
+            Some(previous) => Rc::new(move |node| f(previous(node))),
+            None => Rc::new(f),
         });
         self
     }
