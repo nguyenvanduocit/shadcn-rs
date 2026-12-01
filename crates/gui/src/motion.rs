@@ -653,8 +653,8 @@ struct Timing {
 struct Run<T> {
     from: T,
     to: T,
-    /// When it starts, nanoseconds on the frame clock.
-    start: u64,
+    /// Logical start in nanoseconds. A negative delay may place it before clock zero.
+    start: i128,
     duration: f32,
     easing: Easing,
     /// What a reversal back to it is measured against.
@@ -662,21 +662,37 @@ struct Run<T> {
     reversing_factor: f32,
 }
 
+impl<T> Run<T> {
+    fn end(&self) -> u64 {
+        let end = self.start.saturating_add(i128::from(clock::span_nanos(self.duration)));
+        u64::try_from(end.max(0)).unwrap_or(u64::MAX)
+    }
+}
+
 impl<T: Mix> Run<T> {
     fn output(&self, now: u64) -> f32 {
+        let elapsed = i128::from(now).saturating_sub(self.start);
+        if elapsed < 0 {
+            return 0.0;
+        }
         if self.duration <= 0.0 {
             return 1.0;
         }
-        self.easing
-            .at((clock::span(self.start, now) / self.duration).clamp(0.0, 1.0))
-    }
-
-    fn end(&self) -> u64 {
-        clock::shifted(self.start, self.duration)
+        let seconds = clock::seconds_of(u64::try_from(elapsed).unwrap_or(u64::MAX));
+        let progress = (seconds / self.duration).clamp(0.0, 1.0);
+        // The cubic solver approximates interior points; its endpoints are known.
+        match progress {
+            0.0 | 1.0 => progress,
+            _ => self.easing.at(progress),
+        }
     }
 
     fn value(&self, now: u64) -> T {
-        self.from.mix(&self.to, self.output(now))
+        match self.output(now) {
+            0.0 => self.from.clone(),
+            1.0 => self.to.clone(),
+            t => self.from.mix(&self.to, t),
+        }
     }
 }
 
@@ -691,10 +707,7 @@ struct Track<T> {
 impl<T: Clone> Track<T> {
     /// Its run, while one runs at `now`.
     fn live(&self, now: u64) -> Option<Run<T>> {
-        self.run
-            .as_deref()
-            .filter(|r| now < clock::shifted(r.start, r.duration))
-            .cloned()
+        self.run.as_deref().filter(|r| now < r.end()).cloned()
     }
 }
 
@@ -737,34 +750,38 @@ fn transition<T: Mix>(track: &mut Option<Track<T>>, after: T, timing: Option<Tim
         track.run = match timing.filter(|t| t.duration + t.delay > 0.0) {
             _ if current == after => None,
             None => None,
-            Some(t) => Some(Box::new(match &track.run {
+            Some(t) => {
                 // Going back to where a run began: as much shorter as the
                 // way back is (the spec's reversing shortening factor).
-                Some(r) if r.reversing_from == after => {
-                    let factor = (r.output(now) * r.reversing_factor + 1.0 - r.reversing_factor)
+                let (factor, reversing_from) = if let Some(r) = &track.run
+                    && r.reversing_from == after
+                {
+                    let factor = (r.output(now) * r.reversing_factor + (1.0 - r.reversing_factor))
                         .abs()
                         .clamp(0.0, 1.0);
-                    Run {
-                        from: current,
-                        to: after.clone(),
-                        start: clock::shifted(now, t.delay),
-                        duration: t.duration * factor,
-                        easing: t.easing,
-                        reversing_from: r.to.clone(),
-                        reversing_factor: factor,
-                    }
-                }
-                _ => Run {
-                    from: current.clone(),
+                    (factor, r.to.clone())
+                } else {
+                    (1.0, current.clone())
+                };
+                let delay = if t.delay < 0.0 { t.delay * factor } else { t.delay };
+                let offset = i128::from(clock::span_nanos(delay.abs()));
+                Some(Run {
+                    from: current,
                     to: after.clone(),
-                    start: clock::shifted(now, t.delay),
-                    duration: t.duration,
+                    start: if delay < 0.0 {
+                        i128::from(now).saturating_sub(offset)
+                    } else {
+                        i128::from(now).saturating_add(offset)
+                    },
+                    duration: t.duration * factor,
                     easing: t.easing,
-                    reversing_from: current,
-                    reversing_factor: 1.0,
-                },
-            })),
-        };
+                    reversing_from,
+                    reversing_factor: factor,
+                })
+            }
+        }
+        .filter(|r| now < r.end())
+        .map(Box::new);
         track.target = after;
     }
     match &track.run {
@@ -854,11 +871,7 @@ impl NodeState {
     /// a shadow, a size) runs at `now`.
     fn runs_paint(&self, now: u64) -> bool {
         fn on<T>(t: Option<&Track<T>>, now: u64) -> bool {
-            t.is_some_and(|t| {
-                t.run
-                    .as_ref()
-                    .is_some_and(|r| now < clock::shifted(r.start, r.duration))
-            })
+            t.is_some_and(|t| t.run.as_ref().is_some_and(|r| now < r.end()))
         }
         on(self.background.as_ref(), now)
             || on(self.border.as_ref(), now)
@@ -1936,6 +1949,254 @@ fn inert(el: &mut Element) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_clock_hover_reversal_settles_in_the_leave_frame() {
+        use crate::prelude::*;
+        let i = crate::Interaction::new();
+        let mut scene = crate::app::Scenario::measuring(
+            move || {
+                crate::div()
+                    .interaction(i)
+                    .size(24.0)
+                    .transition(Properties::ALL)
+                    .background(move || if i.hovered() { Color::BLACK } else { Color::WHITE })
+                    .into_element()
+            },
+            40,
+            40,
+            1.0,
+        )
+        .unwrap();
+        scene.play_motion();
+        scene.settle().unwrap();
+        scene.hover(4.0, 4.0);
+        scene.frame("enter").unwrap();
+        assert!(i.hovered());
+        assert!(scene.pipeline_mut().motion().settles_at().is_some());
+        scene.leave();
+        scene.frame("leave at the same time").unwrap();
+        assert!(!i.hovered());
+        assert_eq!(scene.pipeline_mut().motion().settles_at(), None);
+    }
+
+    #[test]
+    fn same_clock_run_has_exact_mix_ends() {
+        for easing in [Easing::Linear, Easing::STANDARD] {
+            let run = Run {
+                from: Some(Color::WHITE),
+                to: None,
+                reversing_from: Some(Color::WHITE),
+                start: 0,
+                duration: 1.0,
+                easing,
+                reversing_factor: 1.0,
+            };
+            assert_eq!(run.value(0), run.from);
+            assert_eq!(run.value(run.end()), run.to);
+        }
+    }
+
+    #[test]
+    fn same_clock_repeated_transition_preserves_value_and_track() {
+        let mut track = None;
+        let timing = Some(Timing {
+            duration: 1.0,
+            easing: Easing::Linear,
+            delay: 0.0,
+        });
+        let mut busy = Busy::default();
+        transition(&mut track, Color::WHITE, timing, 0, &mut busy);
+        transition(&mut track, Color::BLACK, timing, 0, &mut busy);
+        let first = transition(&mut track, Color::WHITE, timing, 0, &mut busy);
+        let saved = track.clone().unwrap();
+        assert_eq!(first, transition(&mut track, Color::WHITE, timing, 0, &mut busy));
+        let repeated = track.unwrap();
+        assert_eq!(saved.run, repeated.run);
+        assert_eq!(saved.target, repeated.target);
+        assert_eq!(first, Color::WHITE);
+    }
+
+    #[test]
+    fn css_delay_reverse_scales_the_negative_delay() {
+        let now = 2_000_000_000;
+        let timing = Some(Timing {
+            duration: 1.0,
+            delay: -0.5,
+            easing: Easing::Linear,
+        });
+        let mut track = None;
+        transition(&mut track, 20.0, timing, now, &mut Busy::default());
+        assert_eq!(transition(&mut track, 100.0, timing, now, &mut Busy::default()), 60.0);
+        let mut busy = Busy::default();
+        assert_eq!(transition(&mut track, 20.0, timing, now, &mut busy), 40.0);
+        assert_eq!(busy.until, Some(now + 250_000_000));
+    }
+
+    #[test]
+    fn css_delay_zero_duration_holds_until_the_deadline() {
+        let timing = Some(Timing {
+            duration: 0.0,
+            delay: 0.5,
+            easing: Easing::Linear,
+        });
+        let mut track = None;
+        transition(&mut track, 20.0, timing, 0, &mut Busy::default());
+        for (now, expected) in [
+            (0, 20.0),
+            (499_999_999, 20.0),
+            (500_000_000, 100.0),
+            (500_000_001, 100.0),
+        ] {
+            let mut busy = Busy::default();
+            assert_eq!(transition(&mut track, 100.0, timing, now, &mut busy), expected);
+            assert_eq!(busy.until, (now < 500_000_000).then_some(500_000_000));
+        }
+    }
+
+    #[test]
+    fn css_delay_can_place_the_start_before_clock_zero() {
+        let timing = Some(Timing {
+            duration: 1.0,
+            delay: -0.5,
+            easing: Easing::Linear,
+        });
+        let mut track = None;
+        transition(&mut track, 20.0, timing, 0, &mut Busy::default());
+        let mut busy = Busy::default();
+        assert_eq!(transition(&mut track, 100.0, timing, 0, &mut busy), 60.0);
+        assert_eq!(busy.until, Some(500_000_000));
+    }
+
+    // The model uses alpha alone: transparent black and opaque black have the
+    // same OKLab channels. None remains a distinct endpoint at progress 0/1.
+    struct CssSegment {
+        from: Option<f32>,
+        to: Option<f32>,
+        reverse: Option<f32>,
+        factor: f32,
+        start: i64,
+        duration: f32,
+        easing: Easing,
+    }
+
+    impl CssSegment {
+        fn nanos(seconds: f32) -> i64 {
+            let magnitude = std::time::Duration::from_secs_f32(seconds.abs()).as_nanos();
+            let magnitude = i64::try_from(magnitude).unwrap();
+            if seconds < 0.0 {
+                magnitude.checked_neg().unwrap()
+            } else {
+                magnitude
+            }
+        }
+
+        fn deadline(&self) -> i64 {
+            self.start.checked_add(Self::nanos(self.duration)).unwrap()
+        }
+
+        fn sample(&self, now: i64) -> (Option<f32>, f32) {
+            if now < self.start {
+                return (self.from, 0.0);
+            }
+            if now >= self.deadline() {
+                return (self.to, 1.0);
+            }
+            let elapsed = std::time::Duration::from_nanos(now.abs_diff(self.start));
+            let fraction = elapsed.as_secs_f32() / self.duration;
+            let progress = if fraction == 0.0 || fraction >= 1.0 {
+                fraction.min(1.0)
+            } else {
+                self.easing.at(fraction)
+            };
+            let from = self.from.unwrap_or(0.0);
+            let alpha = match progress {
+                0.0 => self.from,
+                1.0 => self.to,
+                p => Some((from + (self.to.unwrap_or(0.0) - from) * p).max(0.0)),
+            };
+            (alpha, progress)
+        }
+    }
+
+    #[test]
+    fn same_clock_seeded_retargets_leave_only_future_runs() {
+        crate::testing::run_seeded(32, &[], |seed| {
+            let mut rng = crate::testing::Rng::new(seed);
+            let mut track = None;
+            let mut now = 1_000_000_000;
+            let mut segment: Option<CssSegment> = None;
+            let mut previous = None;
+            for step in 0..64 {
+                let mut timing = Timing {
+                    duration: 1.0,
+                    easing: Easing::Linear,
+                    delay: 0.0,
+                };
+                let target = match step {
+                    0 | 2 | 4 => None,
+                    1 | 3 => Some(1.0),
+                    _ => [None, Some(0.25), Some(1.0)][rng.index(3)],
+                };
+                if step == 4 {
+                    // A quarter-complete run reverses with half its return trip elapsed.
+                    now += 250_000_000;
+                    timing.delay = -0.5;
+                } else if step > 4 {
+                    now += rng.below(3) * 125_000_000;
+                    timing.duration = [0.0, 0.000_000_000_1, 0.25, 1.0][rng.index(4)];
+                    timing.delay = [-0.5, -0.125, 0.0, 0.25][rng.index(4)];
+                    if rng.chance(0.5) {
+                        timing.easing = Easing::CubicBezier(0.3, -0.5, 0.7, 1.5);
+                    }
+                }
+                let instant = i64::try_from(now).unwrap();
+                segment = segment.filter(|s| s.deadline() > instant);
+                let (current, progress) = segment.as_ref().map_or((previous, 1.0), |s| s.sample(instant));
+                if target != previous {
+                    let mut factor = 1.0;
+                    let mut reverse = current;
+                    if let Some(s) = &segment
+                        && target == s.reverse
+                    {
+                        factor = (s.factor * progress + (1.0 - s.factor)).abs().min(1.0);
+                        reverse = previous;
+                    }
+                    let delay = if timing.delay < 0.0 {
+                        timing.delay * factor
+                    } else {
+                        timing.delay
+                    };
+                    segment = (current != target && timing.duration + timing.delay > 0.0)
+                        .then(|| CssSegment {
+                            from: current,
+                            to: target,
+                            reverse,
+                            factor,
+                            start: instant + CssSegment::nanos(delay),
+                            duration: timing.duration * factor,
+                            easing: timing.easing,
+                        })
+                        .filter(|s| s.deadline() > instant);
+                    previous = target;
+                }
+                let alpha = segment.as_ref().map_or(target, |s| s.sample(instant).0);
+                let deadline = segment.as_ref().map(|s| u64::try_from(s.deadline()).unwrap());
+                let black = |a| Color { a, ..Color::BLACK };
+                let target = target.map(black);
+                let mut busy = Busy::default();
+                let value = transition(&mut track, target, Some(timing), now, &mut busy);
+                let saved = track.clone().unwrap();
+                assert_eq!(value, alpha.map(black), "seed {seed} step {step}");
+                assert_eq!(busy.until, deadline, "seed {seed} step {step}");
+                let mut repeated = Busy::default();
+                assert_eq!(value, transition(&mut track, target, Some(timing), now, &mut repeated));
+                assert_eq!(saved.run, track.as_ref().unwrap().run);
+                assert_eq!(saved.target, track.as_ref().unwrap().target);
+                assert_eq!(busy.until, repeated.until);
+            }
+        });
+    }
 
     #[test]
     fn a_caret_blink_ends_once_a_caret_has_blinked_long_enough() {
