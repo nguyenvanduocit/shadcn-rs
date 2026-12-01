@@ -1717,12 +1717,9 @@ impl Splitter {
     /// is named for its handle's `aria-controls`.
     #[must_use]
     pub fn panel(self, d: Div, index: usize) -> Div {
-        let d = match self.panel_node(index) {
-            Some(node) => d.node_ref(node),
-            None => d,
-        };
         // reka's panel style: no basis, so the shares alone size it.
-        d.flex_basis(Length::Px(0.0))
+        d.node_ref(move || self.panel_node(index))
+            .flex_basis(Length::Px(0.0))
             .flex_shrink(1.0)
             .flex_grow(move || {
                 if self.panels.with(|p| p.iter().filter(|e| e.is_some()).count()) == 1 {

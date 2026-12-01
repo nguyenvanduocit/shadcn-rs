@@ -957,7 +957,7 @@ impl super::Picture for Afresh {
 #[test]
 fn data_made_afresh_each_draw_passes_the_cold_check() {
     use crate::app::Scenario;
-    use crate::element::{IntoElement, div, drawing};
+    use crate::element::{IntoElement, div, drawing, text_bound};
     use crate::prelude::*;
     for what in [Afresh::Series, Afresh::Grid, Afresh::Bytes] {
         let tick = crate::reactive::Signal::new(0_u32);
@@ -965,7 +965,7 @@ fn data_made_afresh_each_draw_passes_the_cold_check() {
             move || {
                 div()
                     .size(pct(100.0))
-                    .child(format!("frame {}", tick.get()))
+                    .child(text_bound(move || format!("frame {}", tick.get())))
                     .child(drawing(move || super::Drawing::new(what)).width(40.0).height(40.0))
                     .into_element()
             },
@@ -976,7 +976,9 @@ fn data_made_afresh_each_draw_passes_the_cold_check() {
         .expect("a scenario");
         sc.check_cold(true);
         sc.settle().expect("settled");
+        assert!(sc.locate("frame 0").is_ok());
         sc.act("tick", move || tick.set(1));
         sc.frame("again").expect("the cold frame paints the same data");
+        assert!(sc.locate("frame 1").is_ok());
     }
 }

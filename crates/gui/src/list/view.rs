@@ -993,6 +993,41 @@ impl Selection {
     }
 }
 
+/// A test row that interrupts a check after its first write.
+#[cfg(all(test, debug_assertions))]
+#[derive(Default)]
+pub(crate) struct RowInterruption {
+    pub(crate) after: std::cell::Cell<Option<u64>>,
+    site: std::cell::Cell<Option<&'static std::panic::Location<'static>>>,
+}
+
+#[cfg(all(test, debug_assertions))]
+impl RowInterruption {
+    #[track_caller]
+    #[expect(clippy::panic, reason = "inject the row panic after a fork has written")]
+    pub(crate) fn text(self: &Rc<Self>, read: impl Fn() -> String + 'static) -> crate::Text {
+        let trip = Rc::clone(self);
+        let site = std::panic::Location::caller();
+        crate::text_bound(move || {
+            if let Some(at) = trip.after.get()
+                && crate::engine::forking()
+                && crate::engine::fork_work_done() > at
+            {
+                trip.after.set(None);
+                trip.site.set(Some(site));
+                panic!("a row of the check fails");
+            }
+            read()
+        })
+    }
+
+    pub(crate) fn expected(&self) -> Option<String> {
+        self.site
+            .get()
+            .map(|site| format!("gui: text_spans in `each` at {site}: a row of the check fails"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1630,20 +1665,12 @@ mod tests {
             assert_eq!(new.0.asked(), 0, "waiting: the old views hold the heights");
             // Armed with the fork's work so far: a row panics once the
             // check has written past it.
-            let trip: Rc<Cell<Option<u64>>> = Rc::new(Cell::new(None));
+            let trip = Rc::new(RowInterruption::default());
             let (st, armed) = (list, Rc::clone(&trip));
             let ui = move || {
                 let armed = Rc::clone(&armed);
                 let row = move |row: crate::list::ListRow| {
-                    let armed = Rc::clone(&armed);
-                    div().height(24.0).child(crate::text_bound(move || {
-                        if let Some(at) = armed.get()
-                            && crate::engine::forking()
-                            && crate::engine::fork_work_done() > at
-                        {
-                            armed.set(None);
-                            panic!("a row of the check fails");
-                        }
+                    div().height(24.0).child(armed.text(move || {
                         let shown = view.with(|v| v.row(usize::try_from(row.index()).unwrap_or(usize::MAX)));
                         format!("row {shown:?}")
                     }))
@@ -1658,14 +1685,14 @@ mod tests {
             s.settle().unwrap();
             let mut seen = Vec::new();
             if check {
-                trip.set(Some(crate::engine::fork_work_done()));
+                trip.after.set(Some(crate::engine::fork_work_done()));
                 let p = std::panic::catch_unwind(AssertUnwindSafe(|| s.check_now())).unwrap_err();
                 assert_eq!(
-                    p.downcast_ref::<String>().map(String::as_str),
-                    Some("a row of the check fails"),
+                    p.downcast_ref::<String>().expect("a string panic"),
+                    &trip.expected().expect("the row interrupted the check"),
                     "the row's panic, as a string, and no fault"
                 );
-                assert_eq!(trip.get(), None, "interrupted after the fork wrote");
+                assert_eq!(trip.after.get(), None, "interrupted after the fork wrote");
                 // Not poisoned: the next check runs whole, and agrees.
                 s.check_now();
             }

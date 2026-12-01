@@ -1252,17 +1252,21 @@ mod tests {
             let setup = move || {
                 let rows = Signal::new(1_u64);
                 move || {
-                    let mut root = div().size(100.0).on_click(move |_| {
-                        let start = Instant::now();
-                        while start.elapsed() < busy {
-                            std::hint::spin_loop();
-                        }
-                        rows.set(1 + crate::random::below(8));
-                    });
-                    for _ in 0..rows.get() {
-                        root = root.child(div().size(4.0));
-                    }
-                    root.into_element()
+                    div()
+                        .size(100.0)
+                        .on_click(move |_| {
+                            let start = Instant::now();
+                            while start.elapsed() < busy {
+                                std::hint::spin_loop();
+                            }
+                            rows.set(1 + crate::random::below(8));
+                        })
+                        .child(crate::component::each(
+                            move || (0..rows.get()).collect(),
+                            |index| *index,
+                            |_| div().size(4.0),
+                        ))
+                        .into_element()
                 }
             };
             let a = execute(&log, setup, RunOptions::default(), None, || {});

@@ -630,3 +630,143 @@ The R14 fork-panic test now checks both the D159 component/site prefix and the e
 The final `score.py --flows --measure` runs, plain and with `GUI_COLD_CHECK=1`, both exited zero. Each reported 0 legacy sites, 3,058 tests, 41/41 passing flows in each mode, 57 measurement cases, 0 regressions and 0 failed commands. All 96 comparable setup, unmount and binding counts stayed at or below the round 1 values. The scoreboard printed the pre-existing cached verdict of 85/100 (43 hours old). This round did not run a visual verdict.
 
 Round 2 is ready for the two verify-only reviews. The checkout is uncommitted. K8 closure still requires the separate SNAPSHOT-READ workspace sweep to report zero remaining stale reads under D158.
+
+## Round 3 (post-commit sweep)
+
+### D158 sweep fixes
+
+- In `chunk/tests.rs`, `data_made_afresh_each_draw_passes_the_cold_check` now binds the frame label to `tick`. It checks that the drawn label changes from `frame 0` to `frame 1` for fresh series, grid and byte data, alongside the original cold-paint assertion.
+- In `clip.rs`, each clipping card in `Sweep::run` binds its radius to the fixture’s signal. The presentation regression checks both live card radii after the input-triggered layout and continues comparing hits against the pixels from the previously presented rounded frame.
+
+- In `text/tests.rs`, `a_focused_field_re_keyed_as_its_value_is_set_shows_its_caret_and_keeps_its_scroll` now selects the field node with `dynamic_view` bound to the key. Both re-keys produce new node IDs, while the original caret and scroll assertions still hold for the same text field handle.
+
+All three named gui library tests passed plain and with `GUI_COLD_CHECK=1`, with the debug snapshot detector enabled.
+
+- Hit 4. In `compose_alloc.rs`, the right list binds its width to `wide`. The test observes its border box grow from 100 to 120 px and verifies that the presented text still shares the same allocation.
+- Hit 5. In the same fixture, the card binds its corner radius. Each of the four rounding frames checks the live radius (10 through 13 px) and the original limit of 16 copied property entries. The measured idle and warmed scroll frames each allocated zero bytes across zero allocations.
+- Hit 6. In `field/replay.rs`, generated rows use an `each` keyed by row index. A click changes the row count on the existing root. The four default seeds each replayed twice with clean outcomes and identical frame digests.
+
+All three `compose_alloc` tests and the generated field replay test passed plain and with `GUI_COLD_CHECK=1`. The 240 Hz case over 20,009 entries reproduced the pre-fix sweep executable's counts exactly. The measured pass allocated 723 times while filling the timeline, then allocated zero bytes and copied 162 entries. With cold verification active, the same intervals counted 1,119 and 324 allocations respectively, both before and after the port.
+
+- The date and range pickers share one trigger. It binds expansion, both availability levels and the accessible name drawn from the field’s localized options. Before the fix, the release regression clicked a closed trigger and AccessKit still reported `Some(false)`. The regression follows both picker types through opening, closing, becoming unavailable or disabled, and becoming usable again.
+- The drawer snapshot came from the overlay fixture. Its mount condition stays true across Open → Kept, so evaluating `presence().render(...)` once left the panel visible. The pre-fix release test observed the same visible node after Escape. The fixture now binds the retained panel’s visibility and inertness to Kept and uses the existing tracked `Drawer::presence` getter.
+- Splitter panels now bind their registered reference through the ordinary `node_ref` attribute. The handle resolves its controls relation after deferred registration. The splitter fixtures and the styled resizable panel use that relation directly. A GUI regression changes the ref on a retained node, faults its reader and then clears the ref. It checks the AccessKit targets and the target node’s identity at each step.
+- The scroll-area primitive owns the conditions for mounting the bar, thumb and corner. The styled wrapper and test fixtures supply the boxes. A regression exercises the public parts directly, changing the policy, the content height, the track thickness and the enabled axes. The original splitter and scroll-area implementations both failed their new scenarios under the D158 detector.
+
+| File and change | Regression exercised | Plain / cold |
+|---|---|---|
+| `gui/src/chunk/tests.rs`, bind the drawn frame label | `data_made_afresh_each_draw_passes_the_cold_check` | Pass / pass |
+| `gui/src/clip.rs`, bind the two clipping radii | `input_before_a_frame_is_presented_lands_by_the_frame_shown` | Pass / pass |
+| `gui/src/text/tests.rs`, remount the input when its key changes | `a_focused_field_re_keyed_as_its_value_is_set_shows_its_caret_and_keeps_its_scroll` | Pass / pass |
+| `gui/tests/compose_alloc.rs`, bind list width and card radius | `a_frame_composed_over_a_scene_at_rest_allocates_nothing`, `a_frames_property_trees_copy_what_changed_not_the_trees` and the 240 Hz allocation test | 3 / 3 passed |
+| `gui/src/field/replay.rs`, reconcile generated rows after a click | `generated_input_has_identical_outcomes_and_digests` | 4 seeds / 4 seeds passed |
+| `primitives/src/date_picker.rs`, bind both pickers’ trigger attributes | `picker_triggers_report_expansion_and_availability_after_mount` | Pass / pass |
+| `primitives/tests/overlays.rs`, bind the kept drawer’s visibility and inertness | `a_kept_drawer_hides_its_panel_on_close_and_shows_the_same_panel_on_reopen` | Pass / pass |
+| `gui/src/element.rs`, extend the fixed `node_ref` setter to accept a closure returning `Option<NodeRef>` via the normal attribute binding | `a_retained_nodes_ref_can_change_clear_and_recover_from_a_panicking_read`. The old setter rejected the closure. The test checks both AccessKit relations after a swap, a panic and a clear. | Pass / pass |
+| `primitives/src/splitter.rs`, `primitives/tests/structure.rs`, `shadcn/src/resizable.rs`, resolve the registered panel live and remove explicit reference overrides | `splitter_handle_controls_the_panel_after_its_deferred_registration` and the two resizable flows in `flow_data` | 3 / 3 passed |
+| `primitives/src/scroll_area.rs`, `primitives/tests/structure.rs`, `shadcn/src/scroll_area.rs`, give the primitive sole ownership of bar, thumb and corner visibility | `scroll_area_parts_follow_policy_overflow_and_track_thickness_without_caller_controls`, plus the existing hover, scroll, glimpse, resize and RTL scenarios | Behaviour passed both modes |
+
+`score.py --measure` completed 57 cases with zero regressions and zero failed commands. None of the 32 comparable binding counts rose.
+
+**Shared checkout check.** The final `tools/check.sh` exited 1. The locked all-target build, dependency bans and scoreboard ratchets passed. The formatting step flagged concurrent edits in `gui/src/access/tests.rs`, `gui/src/component/slice_tests.rs`, `gui/tests/repro_k8f.rs` and `primitives/src/menu.rs`. Clippy reported the unused prelude import in `gui/tests/repro_k8f.rs` and the unused `owner_disposed` function in `gui/src/reactive/mod.rs`. The intentional row-panic test lint from the first run was fixed. The final run reported no K8-owned formatting or clippy errors.
+
+**ANNOUNCE snapshot failures.** Across the three full primitive integration targets, each mode had 153 passes and 25 failures. Every failing snapshot differed only by the two appended announcement Log nodes. The breakdown in each mode was `dates` 26 passed / 6 snapshots, `overlays` 46 / 8, and `structure` 81 / 11. The six snapshots in the affected picker, drawer/swipe, splitter and scroll-area subsets were `date_picker_a11y`, `date_range_picker_a11y`, `drawer_a11y`, `toast_limit_a11y`, `splitter_a11y` and `scroll_area_a11y`. ANNOUNCE owns reconciliation. The tracked snapshots retain their original assertions and contents.
+
+### K8 sweep triage
+
+| Reproducer | Cause and disposition |
+|---|---|
+| `engine::verify::checks_at_generated_boundaries_change_no_live_step` (seed 1) and `list::view::tests::a_virtual_list_check_interrupted_after_its_first_write_leaves_the_engine_as_one_never_checked` | K8 D159 decorates the row binding’s panic. The tests in `gui/src/engine/verify.rs` and `gui/src/list/view.rs` now compare the complete diagnostic, including the actual file, line and column captured at the row binding, its component and the original message. Both failed before this assertion change and passed plain and cold after it. |
+| `field_determinism::randomized_collections_are_in_the_order_audit` | K8 added two maps. In `testing.rs`, per-parent child vectors follow model order. In `layout/referee/tests.rs`, keys select model range roots and traversal follows model children. The audit in `gui/tests/field_determinism.rs` now lists both reviewed uses. It failed on exactly those entries beforehand and passed plain and cold afterwards. |
+| GUI/Taffy oracle tests in `gui/tests/{block,flex_columns,flex_rows,flex_wrap,grid_rows}.rs` | Pre-existing layout failures. Seven individually selected tests failed. First repros were block seed 13 step 15, flex columns 31/4, absolute and baseline flex rows 1/10, wrapping flex 9/13, and absolute and baseline grid 5/16. Every corresponding Nov 30 11:06 executable passed. Those executables predate LAY-OVERFLOW and LAY-DIRTY. At the K8 boundary the directly tested layout engine has identical Git tree ID `2a2c45edbcf70c0a0bbe52b2632f77a3912e1a70` before and after, and the oracle source, fixtures and locked dependencies also match. This narrows the interval but does not identify the offending layout change. |
+| `cell_fields::no_field_holds_a_cell_a_check_could_write_live` | The initial sweep at `e6930963` reported only K8’s `Rows.next_row`. The current run also flagged ANNOUNCE’s `Withdrawal.queue` and `Pipeline.speech`. Its new private `Queue = Rc<RefCell<Speech>>` alias also made the audit match the final identifier of `wgpu::Queue` in `ChunkUpload.queue` and `GpuRenderer.queue`. These two GPU flags were absent from the original sweep. ANNOUNCE owns the alias collision. |
+
+The source audit reproduced `Rows.next_row` from K8 commit `e6930963`. The counter is copied with the fork’s row table. Passing the description and its counter separately to mount lets the cold lookup borrow the row keys while the counter advances. The following patch passed `git apply --check` against the shared checkout. SNAPSHOT-READ holds the file, so application and compilation await its handoff.
+
+```diff
+--- a/crates/gui/src/component/control.rs
++++ b/crates/gui/src/component/control.rs
+@@ -362,5 +362,5 @@
+         Box::new(Rows {
+             desc: self.clone(),
+-            next_row: Cell::new(0),
++            next_row: 0,
+             rows: Vec::new(),
+             read: None,
+@@ -410,5 +410,5 @@
+ struct Rows<T: 'static, K: 'static> {
+     /// Mount order within this control. The keyed diff keeps each placement through moves and revival.
+-    next_row: Cell<u64>,
++    next_row: u64,
+     desc: Desc<T, K>,
+     /// The rows, in the order the parent is given them.
+@@ -457,5 +457,5 @@
+         Self {
+             desc: self.desc.clone(),
+-            next_row: self.next_row.clone(),
++            next_row: self.next_row,
+             rows: self.rows.clone(),
+             read: self.read.clone(),
+@@ -482,13 +482,20 @@
+     /// a scope of its own under the node's. `None` when the view panicked
+     /// in a turn (held, [`Self::held`]).
+-    fn mount(&self, me: Id, scope: Scope, key: K, occ: u32, item: T, index: usize) -> Option<Kept<T, K>> {
++    fn mount(
++        desc: &Desc<T, K>,
++        next_row: &mut u64,
++        me: Id,
++        scope: Scope,
++        (key, occ): (K, u32),
++        item: T,
++        index: usize,
++    ) -> Option<Kept<T, K>> {
+         let namespace = with_tree(|tree| tree.get(me).map(|node| node.namespace))?;
+         // A structural placement can be reproduced in another window or thread.
+         // The generational instance and scope remain the identities for callbacks.
+-        let serial = self.next_row.get();
++        let serial = *next_row;
+         let ident = path_step(namespace, serial);
+-        self.next_row
+-            .set(serial.checked_add(1).unwrap_or_else(|| crate::engine::exhausted_ids()));
+-        let view = Rc::clone(&self.desc.view);
++        *next_row = serial.checked_add(1).unwrap_or_else(|| crate::engine::exhausted_ids());
++        let view = Rc::clone(&desc.view);
+         let place = Place {
+             key: key.clone(),
+@@ -496,5 +503,5 @@
+         };
+         let mut made = None;
+-        let inst = mount_row(me, scope, ident, self.desc.name, || {
++        let inst = mount_row(me, scope, ident, desc.name, || {
+             let item = Signal::new(item);
+             let place = Signal::new(place);
+@@ -949,5 +956,5 @@
+                 continue;
+             }
+-            match self.mount(me, scope, key.clone(), o, item, index) {
++            match Self::mount(&self.desc, &mut self.next_row, me, scope, (key.clone(), o), item, index) {
+                 Some(row) => rows.push(row),
+                 None => self.held.push((key.clone(), o)),
+@@ -983,5 +990,13 @@
+                 order.push(id);
+             } else if !self.held.iter().any(|(k, h)| k == key && *h == o)
+-                && let Some(row) = self.mount(me, scope, key.clone(), o, item, order.len())
++                && let Some(row) = Self::mount(
++                    &self.desc,
++                    &mut self.next_row,
++                    me,
++                    scope,
++                    (key.clone(), o),
++                    item,
++                    order.len(),
++                )
+             {
+                 order.push(row.inst);
+@@ -1779,5 +1794,5 @@
+     let mut state = Rows {
+         desc,
+-        next_row: Cell::new(u64::try_from(n).unwrap_or_default()),
++        next_row: u64::try_from(n).unwrap_or_default(),
+         rows,
+         read: None,
+```

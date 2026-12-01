@@ -1386,46 +1386,47 @@ fn drawer_page(props: Open, options: impl Fn() -> DrawerOptions + 'static) -> Dr
             .child(trigger.child(show(
                 move || d.presence() != Presence::Gone,
                 move || {
+                    let kept = move || d.presence() == Presence::Kept;
                     deferred(
                         Positioning::Fill,
                         d.viewport(div().size(pct(100.0)).pass_through()).child(
-                            d.presence().render(
-                                d.content(
-                                    div()
-                                        .named("drawer")
-                                        .position(Position::Absolute)
-                                        .left(0.0)
-                                        .right(0.0)
-                                        .bottom(0.0)
-                                        .height(200.0)
-                                        .translate_x(move || gui::style::Calc::px(d.offset().0))
-                                        .translate_y(move || gui::style::Calc::px(d.offset().1 + d.snap_offset())),
-                                )
-                                .child(part(move || d.register_title(), d.title(text("Move goal"))))
-                                .child(button("Submit", inner))
-                                .child(
-                                    div()
-                                        .named("control")
-                                        .width(80.0)
-                                        .height(20.0)
-                                        .margin_top(100.0)
-                                        .on_click(|_| {}),
-                                )
-                                // A control that cannot be used now (a blocked day,
-                                // an unavailable action): a swipe from it is the
-                                // drawer's.
-                                .child(
-                                    div()
-                                        .named("unavailable")
-                                        .position(Position::Absolute)
-                                        .left(200.0)
-                                        .top(40.0)
-                                        .width(80.0)
-                                        .height(20.0)
-                                        .role(gui::Role::Button)
-                                        .unavailable(true)
-                                        .on_click(|_| {}),
-                                ),
+                            d.content(
+                                div()
+                                    .named("drawer")
+                                    .position(Position::Absolute)
+                                    .left(0.0)
+                                    .right(0.0)
+                                    .bottom(0.0)
+                                    .height(200.0)
+                                    .translate_x(move || gui::style::Calc::px(d.offset().0))
+                                    .translate_y(move || gui::style::Calc::px(d.offset().1 + d.snap_offset())),
+                            )
+                            .invisible(kept)
+                            .inert(kept)
+                            .child(part(move || d.register_title(), d.title(text("Move goal"))))
+                            .child(button("Submit", inner))
+                            .child(
+                                div()
+                                    .named("control")
+                                    .width(80.0)
+                                    .height(20.0)
+                                    .margin_top(100.0)
+                                    .on_click(|_| {}),
+                            )
+                            // A control that cannot be used now (a blocked day,
+                            // an unavailable action): a swipe from it is the
+                            // drawer's.
+                            .child(
+                                div()
+                                    .named("unavailable")
+                                    .position(Position::Absolute)
+                                    .left(200.0)
+                                    .top(40.0)
+                                    .width(80.0)
+                                    .height(20.0)
+                                    .role(gui::Role::Button)
+                                    .unavailable(true)
+                                    .on_click(|_| {}),
                             ),
                         ),
                     )
@@ -1446,6 +1447,35 @@ fn drawer_page(props: Open, options: impl Fn() -> DrawerOptions + 'static) -> Dr
 
 fn reasons(p: &DrawerPage) -> Vec<(bool, ChangeReason)> {
     p.asked.borrow().clone()
+}
+
+#[test]
+fn a_kept_drawer_hides_its_panel_on_close_and_shows_the_same_panel_on_reopen() {
+    let mut p = drawer_page(
+        Open {
+            open: Bind::default_value(true),
+        },
+        || DrawerOptions {
+            keep_mounted: true,
+            ..DrawerOptions::default()
+        },
+    );
+    let panel = |s: &Scenario| {
+        let node = s
+            .last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some("drawer"))
+            .expect("mounted panel");
+        (node.id, node.look.invisible)
+    };
+    let (id, hidden) = panel(&p.s);
+    assert!(!hidden, "the open panel is visible");
+    plain(&mut p.s, NamedKey::Escape);
+    assert_eq!(panel(&p.s), (id, true), "closing hides the retained panel");
+    assert!(!focused(&mut p.s, p.inner));
+    click(&mut p.s, DRAWER_TRIGGER);
+    assert_eq!(panel(&p.s), (id, false), "reopening reveals the same panel");
 }
 
 #[test]

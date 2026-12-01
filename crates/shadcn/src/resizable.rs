@@ -102,7 +102,7 @@ impl<'s> ResizableCx<'s> {
     ) -> ResizablePart<'s> {
         let splitter = self.splitter;
         let constraints = Prop(constraints.into_value());
-        let node = splitter.register(
+        splitter.register(
             index,
             Panel {
                 constraints: gui::untracked(|| constraints.get()),
@@ -122,7 +122,7 @@ impl<'s> ResizableCx<'s> {
             .min_height(0.0)
             .flex(Flex::grow(1.0))
             .child(body);
-        ScopedPart::new(splitter.panel(panel, index).node_ref(node))
+        ScopedPart::new(splitter.panel(panel, index))
     }
 
     pub fn handle<G, D>(

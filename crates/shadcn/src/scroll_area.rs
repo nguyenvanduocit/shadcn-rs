@@ -3,7 +3,7 @@
 use crate::focus::StateLook;
 use crate::form::Prop;
 use crate::theme::{ColorRole, use_theme};
-use gui::component::{once, show};
+use gui::component::once;
 use gui::prelude::*;
 use gui::value::{Bindings, IntoValue};
 use gui::{Axis, Color, Div, Element, Properties, Style, div};
@@ -83,10 +83,7 @@ impl IntoElement for ScrollAreaRoot {
                 .child(viewport)
                 .child(scroll_bar(area, Axis::Vertical))
                 .child(scroll_bar(area, Axis::Horizontal))
-                .child(show(
-                    move || area.corner_size().is_some(),
-                    move || area.corner(div().named("scroll-area-corner")).into_element(),
-                ))
+                .child(area.corner(div().named("scroll-area-corner")))
         })
         .named("scroll-area")
         .into_element()
@@ -94,41 +91,28 @@ impl IntoElement for ScrollAreaRoot {
 }
 
 fn scroll_bar(area: ScrollArea, axis: Axis) -> impl IntoElement {
-    show(
-        move || area.shown(axis),
-        move || {
-            let theme = use_theme();
-            let bar = div()
-                .named("scroll-area-scrollbar")
-                .display(Display::Flex)
-                .padding(1.0)
-                .transition(Properties::COLOR)
-                .border_color(Color::TRANSPARENT);
-            let bar = match axis {
-                Axis::Vertical => bar.width(10.0).border_left(1.0),
-                Axis::Horizontal => bar.height(10.0).flex_direction(FlexDirection::Column).border_top(1.0),
-            };
-            area.scrollbar(
-                bar.child(show(
-                    move || area.has_thumb(axis),
-                    move || {
-                        area.thumb(
-                            div()
-                                .named("scroll-area-thumb")
-                                .position(Position::Relative)
-                                .flex_grow(1.0)
-                                .flex_basis(Length::Px(0.0))
-                                .background(move || theme.color(ColorRole::Border))
-                                .radius(9999.0),
-                            axis,
-                        )
-                        .into_element()
-                    },
-                )),
-                axis,
-            )
-        },
-    )
+    let theme = use_theme();
+    let bar = div()
+        .named("scroll-area-scrollbar")
+        .display(Display::Flex)
+        .padding(1.0)
+        .transition(Properties::COLOR)
+        .border_color(Color::TRANSPARENT);
+    let bar = match axis {
+        Axis::Vertical => bar.width(10.0).border_left(1.0),
+        Axis::Horizontal => bar.height(10.0).flex_direction(FlexDirection::Column).border_top(1.0),
+    };
+    let thumb = area.thumb(
+        div()
+            .named("scroll-area-thumb")
+            .position(Position::Relative)
+            .flex_grow(1.0)
+            .flex_basis(Length::Px(0.0))
+            .background(move || theme.color(ColorRole::Border))
+            .radius(9999.0),
+        axis,
+    );
+    area.scrollbar(bar.child(thumb), axis)
 }
 
 fn area(bars: Bars) -> ScrollAreaRoot {

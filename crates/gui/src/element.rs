@@ -2153,11 +2153,11 @@ impl<K> Node<K> {
         self.attr("dormant", dormant, |a, v| a.dormant = v)
     }
 
-    /// Name this node with `node`, for other nodes' relations to it.
+    /// Name this node for other nodes' relations to it. A binding can
+    /// change or clear the reference while the node stays mounted.
     #[must_use]
-    pub fn node_ref(mut self, node: crate::access::NodeRef) -> Self {
-        self.common.attrs.semantics.node = Some(node);
-        self
+    pub fn node_ref<M>(self, node: impl crate::value::IntoValue<Option<crate::access::NodeRef>, M>) -> Self {
+        self.attr("node_ref", node, |a, v| a.semantics.node = v)
     }
 
     /// Activate the current carrier of `control` when this label is clicked.
@@ -2563,4 +2563,64 @@ pub fn deferred_at<M>(positioning: impl crate::value::IntoValue<Positioning, M>,
 /// Anything that renders to an element; implement it for a component struct.
 pub trait View {
     fn render(&self) -> Element;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{NodeRef, Scenario, Signal};
+
+    #[test]
+    fn a_retained_nodes_ref_can_change_clear_and_recover_from_a_panicking_read() {
+        let first = NodeRef::new();
+        let second = NodeRef::new();
+        let step = Signal::new(0_u8);
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .child(div().role(Role::Button).aria_label("A").controls(first))
+                    .child(div().role(Role::Button).aria_label("B").controls(second))
+                    .child(
+                        div()
+                            .role(Role::Button)
+                            .aria_label("target")
+                            .node_ref(move || match step.get() {
+                                0 => Some(first),
+                                1 => Some(second),
+                                2 => panic!("ref read failed"),
+                                _ => None,
+                            }),
+                    )
+            },
+            100,
+            100,
+            1.0,
+        )
+        .expect("scenario");
+        let relations = |s: &mut Scenario| {
+            let tree = s.pipeline_mut().access_tree(1.0, "refs");
+            let node = |label: &str| {
+                tree.nodes
+                    .iter()
+                    .find(|(_, n)| n.label() == Some(label))
+                    .expect("button")
+            };
+            let id = node("target").0;
+            (id, node("A").1.controls().to_vec(), node("B").1.controls().to_vec())
+        };
+        s.settle().expect("settled");
+        let initial = relations(&mut s);
+        let id = initial.0;
+        assert_eq!(initial, (id, vec![id], vec![]));
+        s.act("move ref", || step.set(1));
+        s.settle().expect("settled");
+        assert_eq!(relations(&mut s), (id, vec![], vec![id]));
+        s.act("fault", || step.set(2));
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.settle()));
+        assert!(failed.is_err());
+        assert_eq!(relations(&mut s), (id, vec![], vec![id]), "last good ref");
+        s.act("clear ref", || step.set(3));
+        s.settle().expect("settled");
+        assert_eq!(relations(&mut s), (id, vec![], vec![]));
+    }
 }

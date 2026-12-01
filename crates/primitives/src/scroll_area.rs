@@ -50,7 +50,7 @@
 //! is what it waits for (research §4 item 13). reka's hover bar remounts
 //! its overflow check on each entry and so shows 10 ms after the pointer
 //! enters; here the overflow is known all along and it shows at once.
-//! A bar that hides plays the look's exit through [`Presence`].
+//! A bar that hides plays the look's exit through [`show`].
 //!
 //! **The thumb** is there only while 0 < viewport / content < 1
 //! (`ScrollAreaScrollbarVisible.vue:48-51`). Its length is the track's
@@ -109,6 +109,7 @@
 //! (`:61-69`), which only that mode reads, are not built (ADR-0025, group 8
 //! second review fixes, item 1).
 
+use gui::component::show;
 use gui::engine::WorldCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -121,7 +122,6 @@ use gui::{
 
 use crate::direction::ReadDirection;
 use crate::hover::Delay;
-use crate::presence::Presence;
 
 /// How far an arrow key scrolls, in pixels (Chrome's
 /// `ScrollableArea::PixelsPerLineStep`).
@@ -843,44 +843,40 @@ impl ScrollArea {
                     self.dispatch(axis, event);
                 }
             });
-        Presence::of(self.shown(axis), false).render(d)
+        show(move || self.shown(axis), move || d.clone()).into_element()
     }
 
     /// `d`, the look's thumb, in `axis`'s bar: its length and offset bound
     /// to the node, so a scroll moves it without a render; none while the
     /// content fits.
     #[must_use]
-    pub fn thumb(self, d: Div, axis: Axis) -> Option<Div> {
-        if !self.has_thumb(axis) {
-            return None;
-        }
+    pub fn thumb(self, d: Div, axis: Axis) -> Element {
         let at = move || self.thumb_at(axis).unwrap_or_default();
         let d = d.flex_shrink(0.0).aria_hidden(true);
-        Some(match axis {
+        let d = match axis {
             Axis::Vertical => d
                 .height(move || Length::Px(at().length))
                 .translate_y(move || Calc::px(at().offset)),
             Axis::Horizontal => d
                 .width(move || Length::Px(at().length))
                 .translate_x(move || Calc::px(if self.rtl() { -at().offset } else { at().offset })),
-        })
+        };
+        show(move || self.has_thumb(axis), move || d.clone()).into_element()
     }
 
     /// `d`, the look's corner, placed where the bars meet, sized to them;
     /// none unless both show.
     #[must_use]
-    pub fn corner(self, d: Div) -> Option<Div> {
-        self.corner_size()?;
+    pub fn corner(self, d: Div) -> Element {
         let d = d
             .position(Position::Absolute)
             .bottom(0.0)
             .width(move || self.corner_size().map_or(0.0, |size| size.0))
             .height(move || self.corner_size().map_or(0.0, |size| size.1))
-            .aria_hidden(true);
-        Some(
-            d.left(move || if self.rtl() { Length::Px(0.0) } else { Length::Auto })
-                .right(move || if self.rtl() { Length::Auto } else { Length::Px(0.0) }),
-        )
+            .aria_hidden(true)
+            .left(move || if self.rtl() { Length::Px(0.0) } else { Length::Auto })
+            .right(move || if self.rtl() { Length::Auto } else { Length::Px(0.0) });
+        show(move || self.corner_size().is_some(), move || d.clone()).into_element()
     }
 
     /// The scroll offset of `axis` the pointer `along` the bar (from its

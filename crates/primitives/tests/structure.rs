@@ -922,10 +922,7 @@ fn scroll_area_a_scroll_moves_the_thumb_with_no_render() {
             {
                 let bar = once::component(move || {
                     BODY_RUNS.with(|n| n.set(n.get() + 1));
-                    let thumb = show(
-                        move || area.has_thumb(Axis::Vertical),
-                        move || area.thumb(div().named("thumb").width(8.0), Axis::Vertical),
-                    );
+                    let thumb = area.thumb(div().named("thumb").width(8.0), Axis::Vertical);
                     area.scrollbar(
                         div()
                             .named("bar")
@@ -991,10 +988,7 @@ fn scroll_area_a_bar_follows_the_finger_that_took_it_and_no_other() {
             );
             h.set(Some(area));
             {
-                let thumb = show(
-                    move || area.has_thumb(Axis::Vertical),
-                    move || area.thumb(div().named("thumb").width(8.0), Axis::Vertical),
-                );
+                let thumb = area.thumb(div().named("thumb").width(8.0), Axis::Vertical);
                 let bar = area.scrollbar(
                     div()
                         .named("bar")
@@ -1061,10 +1055,7 @@ fn scroll_area_virtualizer_builds_the_rows_in_view_and_keeps_the_focused_ones() 
             let list = area.virtualizer(VirtualizerOptions::default());
             *h.borrow_mut() = Some((area, list));
             {
-                let thumb = show(
-                    move || area.has_thumb(Axis::Vertical),
-                    move || area.thumb(div().named("thumb").width(8.0), Axis::Vertical),
-                );
+                let thumb = area.thumb(div().named("thumb").width(8.0), Axis::Vertical);
                 let rows = area
                     .virtual_viewport(
                         || ROWS,
@@ -1208,7 +1199,7 @@ fn splitter_with(layout: Bind<Vec<f64>>, direction: Direction, held: &SplitHeld,
     let held = Rc::clone(held);
     once::component(move || {
         let sp = Splitter::new(once::use_model(layout), SplitterOptions::default, direction);
-        let node0 = sp.register(
+        sp.register(
             0,
             Constraints {
                 min: 20.0,
@@ -1217,8 +1208,8 @@ fn splitter_with(layout: Bind<Vec<f64>>, direction: Direction, held: &SplitHeld,
                 ..Constraints::default()
             },
         );
-        let node1 = sp.register(1, Constraints::default());
-        let node2 = sp.register(
+        sp.register(1, Constraints::default());
+        sp.register(
             2,
             Constraints {
                 min: 10.0,
@@ -1238,11 +1229,11 @@ fn splitter_with(layout: Bind<Vec<f64>>, direction: Direction, held: &SplitHeld,
                 sp.handle(div().named("handle").width(2.0).focusable(), i, availability, focus[i])
             };
             sp.group(div().named("group").display(Display::Flex).width(604.0).height(100.0))
-                .child(sp.panel(div().named("p0").flex(Flex::grow(1.0)), 0).node_ref(node0))
+                .child(sp.panel(div().named("p0").flex(Flex::grow(1.0)), 0))
                 .child(handle(0))
-                .child(sp.panel(div().named("p1").flex(Flex::grow(1.0)), 1).node_ref(node1))
+                .child(sp.panel(div().named("p1").flex(Flex::grow(1.0)), 1))
                 .child(handle(1))
-                .child(sp.panel(div().named("p2").flex(Flex::grow(1.0)), 2).node_ref(node2))
+                .child(sp.panel(div().named("p2").flex(Flex::grow(1.0)), 2))
                 .into_element()
         }
     })
@@ -1626,6 +1617,34 @@ fn splitter_controlled_by_a_value_only_asks() {
     plain(&mut s, NamedKey::ArrowRight);
     assert_eq!(*heard.borrow(), [vec![50.0, 20.0, 30.0]]);
     assert_eq!(sp.layout(), [40.0, 30.0, 30.0], "the caller's value is shown");
+}
+
+#[test]
+fn splitter_handle_controls_the_panel_after_its_deferred_registration() {
+    let mut s = scenario(|| {
+        let sp = Splitter::new(
+            once::use_model(Bind::default_value(vec![50.0, 50.0])),
+            SplitterOptions::default,
+            Direction::Ltr,
+        );
+        sp.register(0, Constraints::default());
+        sp.register(1, Constraints::default());
+        sp.group(div().display(Display::Flex).width(202.0).height(40.0))
+            .child(sp.panel(div().aria_label("Tools"), 0))
+            .child(sp.handle(
+                div().width(2.0).focusable(),
+                0,
+                Availability::Enabled,
+                FocusHandle::new(),
+            ))
+            .child(sp.panel(div(), 1))
+            .into_element()
+    });
+    assert!(
+        a11y(&mut s)
+            .lines()
+            .any(|line| line.contains("Splitter") && line.contains("controls=Tools"))
+    );
 }
 
 #[test]
@@ -2894,15 +2913,8 @@ fn area(
                     Axis::Vertical => d.width(10.0),
                     Axis::Horizontal => d.height(10.0),
                 };
-                let thumb = show(
-                    move || a.has_thumb(axis),
-                    move || a.thumb(div().named("thumb").flex_grow(1.0), axis),
-                )
-                .into_element();
-                show(
-                    move || a.shown(axis),
-                    move || a.scrollbar(d.clone().child(thumb.clone()), axis),
-                )
+                let thumb = a.thumb(div().named("thumb").flex_grow(1.0), axis);
+                a.scrollbar(d.child(thumb), axis)
             };
             let root = a
                 .root(
@@ -2918,10 +2930,7 @@ fn area(
                 );
             root.child(bar(Axis::Vertical, "vbar"))
                 .child(bar(Axis::Horizontal, "hbar"))
-                .child(show(
-                    move || a.corner_size().is_some(),
-                    move || a.corner(div().named("corner")),
-                ))
+                .child(a.corner(div().named("corner")))
                 .into_element()
         }
     })
@@ -3128,6 +3137,52 @@ fn scroll_area_thumb_sizes_drags_keeping_its_grab_and_the_track_jumps() {
     assert!(s.wheel(-100.0), "taken between the ends");
     s.settle().expect("settled");
     assert_eq!(a.handle().offset().1, 550.0);
+}
+
+#[test]
+fn scroll_area_parts_follow_policy_overflow_and_track_thickness_without_caller_controls() {
+    let options = area_options(Policy::Scroll, Bars::Both);
+    let thickness = Signal::new(8.0);
+    let height = Signal::new(40.0);
+    let mut s = scenario(move || {
+        let area = ScrollArea::new(move || options.get(), Direction::Ltr);
+        area.root(div().position(Position::Relative).size(100.0))
+            .child(
+                area.viewport(div().size(100.0))
+                    .child(div().width(200.0).height(move || height.get())),
+            )
+            .child(
+                area.scrollbar(
+                    div()
+                        .named("vertical")
+                        .width(move || thickness.get())
+                        .child(area.thumb(div().named("thumb"), Axis::Vertical)),
+                    Axis::Vertical,
+                ),
+            )
+            .child(area.scrollbar(div().named("horizontal").height(6.0), Axis::Horizontal))
+            .child(area.corner(div().named("corner")))
+            .into_element()
+    });
+    assert!(!has(&s, "vertical") && !has(&s, "corner"));
+    s.act("always show the bars", || options.update(|o| o.policy = Policy::Always));
+    s.settle().expect("settled");
+    assert!(has(&s, "vertical") && has(&s, "horizontal"));
+    assert!(!has(&s, "thumb"), "short content fits vertically");
+    let corner = bounds(&s, "corner").expect("corner between the bars");
+    assert_eq!((corner.width, corner.height), (8.0, 6.0));
+    s.act("grow the body and widen the vertical track", || {
+        height.set(300.0);
+        thickness.set(14.0);
+    });
+    s.settle().expect("settled");
+    assert!(has(&s, "thumb"), "the overflowing viewport has a thumb");
+    assert_eq!(bounds(&s, "corner").expect("resized corner").width, 14.0);
+    s.act("remove the vertical bar", || {
+        options.update(|o| o.bars = Bars::Horizontal)
+    });
+    s.settle().expect("settled");
+    assert!(has(&s, "horizontal") && !has(&s, "vertical") && !has(&s, "corner"));
 }
 
 #[test]
@@ -3515,26 +3570,19 @@ fn splitter_a_nested_group_a_cold_frame_alone_set_up_is_not_the_familys() -> Res
     // Construct the parent in a test scope so both the live view and the fork inherit
     // its provided family. A fork-only construction is deliberate fault injection.
     let scope = gui::Scope::new();
-    let (sp, nodes) = scope.run(|| {
+    let sp = scope.run(|| {
         let sp = Splitter::new(
             once::use_model(Bind::default_value(Vec::<f64>::new())),
             SplitterOptions::default,
             Direction::Ltr,
         );
-        (
-            sp,
-            [
-                sp.register(0, Constraints::default()),
-                sp.register(1, Constraints::default()),
-            ],
-        )
+        sp.register(0, Constraints::default());
+        sp.register(1, Constraints::default());
+        sp
     });
     let mut s = scenario(move || {
         once::component(move || {
-            let panel = |i| {
-                sp.panel(div().named("panel").flex(Flex::grow(1.0)), i)
-                    .node_ref(nodes[i])
-            };
+            let panel = |i| sp.panel(div().named("panel").flex(Flex::grow(1.0)), i);
             sp.group(div().named("group").display(Display::Flex).width(602.0).height(50.0))
                 .child(panel(0))
                 .child(sp.handle(

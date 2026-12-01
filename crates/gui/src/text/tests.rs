@@ -5405,7 +5405,7 @@ fn a_focused_field_re_keyed_as_its_value_is_set_shows_its_caret_and_keeps_its_sc
     // scrolled, then re-keyed alone, its scroll goes with it.
     use crate::app::Scenario;
     use crate::edit::TextField;
-    use crate::element::{IntoElement, div, key_of, text_input};
+    use crate::element::{IntoElement, div, text_input};
     use crate::reactive::Signal;
     use crate::styled::Styled;
     let field = TextField::new("short");
@@ -5416,14 +5416,10 @@ fn a_focused_field_re_keyed_as_its_value_is_set_shows_its_caret_and_keeps_its_sc
             div()
                 .padding_top(20.0)
                 .padding_left(20.0)
-                .child(
-                    text_input(&f)
-                        .key(key_of(&format!("k{}", key.get())))
-                        .width(120.0)
-                        .multiline()
-                        .height(48.0)
-                        .line_clamp(2),
-                )
+                .child(crate::component::dynamic_view(
+                    move || key.get(),
+                    move |_| text_input(&f).width(120.0).multiline().height(48.0).line_clamp(2),
+                ))
                 .into_element()
         },
         300,
@@ -5434,12 +5430,23 @@ fn a_focused_field_re_keyed_as_its_value_is_set_shows_its_caret_and_keeps_its_sc
     s.settle().unwrap();
     s.act("focus", || field.focus.focus());
     s.settle().unwrap();
+    let field_node = |s: &Scenario| {
+        s.last()
+            .nodes
+            .iter()
+            .find(|n| matches!(n.content, crate::layout::Content::Input { .. }))
+            .expect("the field")
+            .id
+    };
+    let first = field_node(&s);
     s.act("re-key and set", || {
         key.set(1);
         field.set_text(LONG);
     });
     s.settle().unwrap();
     s.settle().unwrap();
+    let second = field_node(&s);
+    assert_ne!(second, first, "setting the value also replaced the field node");
     let mut ts = TextSystem::new();
     let (area, caret, at, text) = field_caret(&s, &mut ts);
     assert_eq!(at, text.len());
@@ -5452,6 +5459,7 @@ fn a_focused_field_re_keyed_as_its_value_is_set_shows_its_caret_and_keeps_its_sc
     s.act("re-key", || key.set(2));
     s.settle().unwrap();
     s.settle().unwrap();
+    assert_ne!(field_node(&s), second, "the second re-key replaced the node again");
     assert_eq!(input_node(&s).5, scrolled, "re-keyed: its scroll kept");
 }
 

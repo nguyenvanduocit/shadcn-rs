@@ -75,16 +75,13 @@ impl Popup {
         self.open.set(open);
     }
 
-    fn trigger(self, d: Div, label: String, last: impl Fn() -> Option<FocusHandle> + 'static) -> Div {
-        let open = self.open.get();
-        let usable = self.availability.get();
-        usable
-            .apply(
-                d.role(Role::Button)
-                    .aria_label(label)
-                    .aria_expanded(open)
-                    .track_focus(self.trigger),
-            )
+    fn trigger(self, d: Div, field: DateField) -> Div {
+        d.role(Role::Button)
+            .aria_label(move || field.strings().show_picker)
+            .aria_expanded(move || self.open.get())
+            .disabled(move || self.availability.get() == Availability::Disabled)
+            .unavailable(move || self.availability.get() == Availability::Unavailable)
+            .track_focus(self.trigger)
             .on_click(move |_| self.set_open(!self.open.get_untracked()))
             .on_key_down(move |ev: &KeyEvent| {
                 let back = if self.direction.get() == Direction::Rtl {
@@ -93,7 +90,7 @@ impl Popup {
                     NamedKey::ArrowLeft
                 };
                 if ev.is(back) {
-                    return last().map(FocusHandle::focus).is_some();
+                    return field.edge(true).map(FocusHandle::focus).is_some();
                 }
                 false
             })
@@ -225,9 +222,7 @@ impl DatePicker {
     /// toggles it; ArrowLeft goes back to the field's last segment.
     #[must_use]
     pub fn trigger(self, d: Div) -> Div {
-        let field = self.field;
-        self.popup
-            .trigger(d, field.strings().show_picker, move || field.edge(true))
+        self.popup.trigger(d, self.field)
     }
 
     /// `d` as the popup's content: an engine layer that Escape, a press or
@@ -355,13 +350,76 @@ impl DateRangePicker {
     /// back to the end field's last segment.
     #[must_use]
     pub fn trigger(self, d: Div) -> Div {
-        let end = self.end;
-        self.popup.trigger(d, end.strings().show_picker, move || end.edge(true))
+        self.popup.trigger(d, self.end)
     }
 
     /// `d` as the popup's content (see [`DatePicker::content`]).
     #[must_use]
     pub fn content(self, d: Div) -> Div {
         self.popup.content(d)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gui::prelude::*;
+
+    #[test]
+    fn picker_triggers_report_expansion_and_availability_after_mount() {
+        for range in [false, true] {
+            let availability = Signal::new(Availability::Enabled);
+            let mut s = gui::Scenario::measuring(
+                move || {
+                    let options = move || DateFieldOptions {
+                        availability: availability.get(),
+                        ..DateFieldOptions::default()
+                    };
+                    let dir = ReadDirection::fixed(Direction::Ltr);
+                    let open = Signal::new(false);
+                    let button = gui::div().size(40.0);
+                    if range {
+                        DateRangePicker::new(Signal::new(DateRangeEntry::default()), options, open, || false, dir)
+                            .trigger(button)
+                    } else {
+                        let value = Signal::new(DateEntry::default());
+                        let field = DateField::new(value, options, dir);
+                        DatePicker::new(field, value, open, || false, dir).trigger(button)
+                    }
+                },
+                80,
+                80,
+                1.0,
+            )
+            .expect("scenario");
+            let state = |s: &mut gui::Scenario| {
+                s.settle().expect("settled");
+                let focus = s.read(gui::focus::focused);
+                let tree = gui::access::tree(s.last(), focus, 1.0, "picker", &mut gui::text::TextSystem::new());
+                let (id, button) = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.role() == accesskit::Role::Button)
+                    .expect("trigger");
+                (*id, button.is_expanded(), button.is_disabled())
+            };
+            let initial = state(&mut s);
+            let id = initial.0;
+            assert_eq!(initial, (id, Some(false), false));
+            s.click(20.0, 20.0);
+            assert_eq!(state(&mut s), (id, Some(true), false), "open trigger, range={range}");
+            s.click(20.0, 20.0);
+            assert_eq!(state(&mut s), (id, Some(false), false));
+            for level in [Availability::Unavailable, Availability::Disabled] {
+                s.act("change availability", || availability.set(level));
+                assert_eq!(state(&mut s), (id, Some(false), true));
+                s.click(20.0, 20.0);
+                assert_eq!(state(&mut s), (id, Some(false), true));
+            }
+            s.act("enable", || availability.set(Availability::Enabled));
+            s.settle().expect("settled");
+            s.click(20.0, 20.0);
+            assert_eq!(state(&mut s), (id, Some(true), false));
+        }
     }
 }

@@ -19,7 +19,6 @@ fn two_lists(wide: gui::Signal<bool>, field: gui::TextField) -> gui::Element {
             .position(Position::Absolute)
             .left(left)
             .top(0.0)
-            .width(if left > 0.0 && wide.get() { 120.0 } else { 100.0 })
             .height(100.0)
             .overflow_y(Overflow::Scroll)
             .child(div().height(400.0))
@@ -28,6 +27,7 @@ fn two_lists(wide: gui::Signal<bool>, field: gui::TextField) -> gui::Element {
         .size(pct(100.0))
         .child(
             list(0.0)
+                .width(100.0)
                 .child(
                     gui::element::text("")
                         .key(1)
@@ -35,7 +35,11 @@ fn two_lists(wide: gui::Signal<bool>, field: gui::TextField) -> gui::Element {
                 )
                 .child(gui::text_input(&field).width(80.0).height(24.0)),
         )
-        .child(list(200.0))
+        .child(
+            list(200.0)
+                .named("right list")
+                .width(move || if wide.get() { 120.0 } else { 100.0 }),
+        )
         .into_element()
 }
 
@@ -50,12 +54,23 @@ fn composed(pass: gui::testing::Pass) {
     let mut s = Scenario::measuring(move || two_lists(wide, field), 400, 100, 1.0).expect("a scenario");
     pass.scenario(&mut s);
     s.frame("first").expect("a frame");
+    let right_width = |s: &Scenario| {
+        s.last()
+            .nodes
+            .iter()
+            .find(|node| node.name == Some("right list"))
+            .expect("right list")
+            .bounds(gui::inspect::OUTSIDE)
+            .width
+    };
+    assert_eq!(right_width(&s), 100.0);
     // A main frame that makes the compositor's tables again (a list
     // widened) and changes no text keeps the record of the text shown:
     // nothing shaped or copied for it.
     let first = std::sync::Arc::clone(&s.compositor().presented().texts);
     s.act("widen the right list", || wide.set(true));
     s.frame("widened").expect("a frame");
+    assert_eq!(right_width(&s), 120.0);
     assert!(
         std::sync::Arc::ptr_eq(&first, &s.compositor().presented().texts),
         "a main frame changing no text"
@@ -95,9 +110,10 @@ fn composed(pass: gui::testing::Pass) {
 /// clip: property trees of more than 20,000 entries.
 fn many_clips(radius: gui::Signal<f32>, list: gui::ScrollHandle) -> gui::Element {
     let card = div()
+        .named("card")
         .width(60.0)
         .height(40.0)
-        .radius(Corners::all(radius.get()))
+        .radius(move || Corners::all(radius.get()))
         .overflow(Overflow::Hidden)
         .child(div().width(80.0).height(40.0));
     let fade = ScrollFade {
@@ -171,8 +187,16 @@ fn copied(pass: gui::testing::Pass) {
     for n in 0..4_u8 {
         let before = s.compositor().props_copied();
         later_by(0.3);
-        s.act("round", || radius.set(10.0 + f32::from(n)));
+        let rounded = 10.0 + f32::from(n);
+        s.act("round", || radius.set(rounded));
         s.frame("rounded").expect("a frame");
+        let card = s
+            .last()
+            .nodes
+            .iter()
+            .find(|node| node.name == Some("card"))
+            .expect("card");
+        assert_eq!(card.look.shape.radii(), Corners::all(rounded));
         let copied = s.compositor().props_copied().saturating_sub(before);
         pass.measured(|| assert!(copied <= 16, "frame {n}: {copied} entries copied of {clips}"));
     }

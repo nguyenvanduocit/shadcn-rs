@@ -1589,12 +1589,11 @@ mod tests {
             } = self;
             let group = std::rc::Rc::new(group);
             let tree = move || {
-                let r = radius.get();
                 let card = |inner: crate::element::Div| {
                     div()
                         .width(60.0)
                         .height(60.0)
-                        .radius(Corners::all(r))
+                        .radius(move || Corners::all(radius.get()))
                         .overflow(Overflow::Hidden)
                         .child(inner)
                 };
@@ -1643,6 +1642,11 @@ mod tests {
                 .rev()
                 .find(|&i| f.behaviour(i).is_some_and(|b| b.handlers.click.is_some()))
                 .expect("the field");
+            let current_radius = Corners::all(radius.get_untracked());
+            for card in f.ancestors(field).skip(1).take(2) {
+                let node = f.nodes.get(card).expect("a clipping card");
+                assert_eq!(node.look.shape.radii(), current_radius, "the card's live radius");
+            }
             let mut partly = 0_usize;
             let mut tried = 0_usize;
             for j in 0..grid.1 {

@@ -32,6 +32,8 @@ const REVIEWED: &[&str] = &[
     "layout/mod.rs",
     "layout/patch.rs",
     "layout/referee.rs",
+    // Stable model IDs select independent range roots. Child order comes from the model.
+    "layout/referee/tests.rs",
     "layout/state.rs",
     "layout/tests.rs",
     "list/virtual_list/windowed.rs",
@@ -41,6 +43,8 @@ const REVIEWED: &[&str] = &[
     "random.rs",
     "reactive/runtime.rs",
     "scene.rs",
+    // A parent-key lookup returns children in the order they were pushed from the model.
+    "testing.rs",
     "text/color_glyph.rs",
     "value/source.rs",
 ];

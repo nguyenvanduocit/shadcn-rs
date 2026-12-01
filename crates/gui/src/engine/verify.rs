@@ -597,7 +597,7 @@ fn differential(
     inputs: &[Input],
     probes: &[Probe],
     prefix: Option<&crate::compositor::input_log::InputLog>,
-) -> (Vec<String>, Vec<String>) {
+) -> (Vec<String>, Vec<String>, Option<String>) {
     use crate::app::Scenario;
     use crate::element::{IntoElement, div, text};
     use crate::list::{ListState, View, Views, virtual_each};
@@ -702,7 +702,7 @@ fn differential(
     // What a check does to the second window: `Some(true)` closes it,
     // `Some(false)` lets go of it.
     let window_probe: Rc<Cell<Option<bool>>> = Rc::new(Cell::new(None));
-    let trip: Rc<Cell<Option<u64>>> = Rc::new(Cell::new(None));
+    let trip = Rc::new(crate::list::view::RowInterruption::default());
     let stray = Rc::new(Cell::new(false));
     let teardown: Rc<Cell<Option<bool>>> = Rc::new(Cell::new(None));
     let (st, armed) = (list, Rc::clone(&trip));
@@ -790,15 +790,7 @@ fn differential(
             },
         );
         let row = move |row: crate::list::ListRow| {
-            let armed = Rc::clone(&armed);
-            div().height(24.0).child(crate::text_bound(move || {
-                if let Some(at) = armed.get()
-                    && super::forking()
-                    && super::fork_work_done() > at
-                {
-                    armed.set(None);
-                    panic!("a row of the check fails");
-                }
+            div().height(24.0).child(armed.text(move || {
                 let shown = view.with(|v| v.row(usize::try_from(row.index()).unwrap_or(usize::MAX)));
                 format!("row {shown:?}")
             }))
@@ -837,9 +829,9 @@ fn differential(
                 super::log_slices(None);
             }
             Probe::Interrupted => {
-                trip.set(Some(super::fork_work_done()));
+                trip.after.set(Some(super::fork_work_done()));
                 reports.push(format!("{:?}", s.check_report()));
-                trip.set(None);
+                trip.after.set(None);
             }
             Probe::Stray => {
                 stray.set(true);
@@ -1010,7 +1002,7 @@ fn differential(
     drop(second.borrow_mut().take());
     drop((old, waiting, s, app_root, second_mail));
     c.dispose();
-    (seen, reports)
+    (seen, reports, trip.expected())
 }
 
 /// V2: the same generated inputs in two engines on threads of their own,
@@ -1138,21 +1130,21 @@ fn checks_at_generated_boundaries_change_no_live_step() {
             })
             .collect();
         let control_prefix = prefix.clone();
-        let never = std::thread::spawn(move || differential(&i, &plain, control_prefix.as_ref()))
+        let (never, _, _) = std::thread::spawn(move || differential(&i, &plain, control_prefix.as_ref()))
             .join()
             .expect("the plain engine ran");
         let (i, p) = (inputs.clone(), probes.clone());
-        let checked = std::thread::spawn(move || differential(&i, &p, prefix.as_ref()))
+        let (checked, reports, row_fault) = std::thread::spawn(move || differential(&i, &p, prefix.as_ref()))
             .join()
             .expect("the checking engine ran");
-        for (step, (got, want)) in checked.0.iter().zip(&never.0).enumerate() {
+        for (step, (got, want)) in checked.iter().zip(&never).enumerate() {
             assert_eq!(got, want, "seed {seed}, step {step}: {inputs:?} {probes:?}");
         }
-        assert_eq!(checked.0.len(), never.0.len(), "seed {seed}");
+        assert_eq!(checked.len(), never.len(), "seed {seed}");
         let probed: Vec<&Probe> = probes.iter().filter(|p| !matches!(p, Probe::None)).collect();
-        assert_eq!(probed.len(), checked.1.len(), "seed {seed}: one report a check");
+        assert_eq!(probed.len(), reports.len(), "seed {seed}: one report a check");
         let (mut off, mut plain, mut stood) = (false, 0, 0);
-        for (probe, report) in probed.iter().zip(&checked.1) {
+        for (probe, report) in probed.iter().zip(&reports) {
             let r = report.as_str();
             let fits = if off {
                 r.starts_with("Skipped(")
@@ -1164,7 +1156,9 @@ fn checks_at_generated_boundaries_change_no_live_step() {
                         stood += usize::from(r == "Ok");
                         true
                     }
-                    Probe::Interrupted => r.contains("Panicked(\"a row of the check fails\")"),
+                    Probe::Interrupted => row_fault
+                        .as_ref()
+                        .is_some_and(|msg| r == format!("Mismatch(Panicked({msg:?}))")),
                     Probe::CancelAt(_) => r == "Cancelled",
                     Probe::Stray => r.starts_with("Mismatch(Layout("),
                     // Its closes and dispose are its own world's: it
@@ -1187,9 +1181,9 @@ fn checks_at_generated_boundaries_change_no_live_step() {
                     }
                 }
             };
-            assert!(fits, "seed {seed}: {probe:?} reported {r}: {:?}", checked.1);
+            assert!(fits, "seed {seed}: {probe:?} reported {r}: {reports:?}");
         }
-        assert!(stood * 2 >= plain, "seed {seed}: the coverage floor: {:?}", checked.1);
+        assert!(stood * 2 >= plain, "seed {seed}: the coverage floor: {reports:?}");
     };
     run_seeded(6, &[], |seed| check(seed, None));
     for (seed, path) in corpus.into_iter().enumerate() {
