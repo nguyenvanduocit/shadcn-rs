@@ -61,9 +61,9 @@ pub struct DebugTools {
 /// outside the window) and the frame it is worked out in.
 type HoverKey = (Option<(f32, f32)>, crate::compositor::Seen);
 
-/// One dispatch in the frame it was routed in ([`Pipeline::input_on`]):
+/// One dispatch in the frame it was routed in (`Pipeline::input_on`):
 /// dropped, as the dispatch returns or as a panic unwinds through it, it
-/// ends the routing ([`InputState::routed`]). Unwinding, the move or leave
+/// ends the routing (`InputState::routed`). Unwinding, the move or leave
 /// did not finish working hover out, so the frame on screen is put back
 /// as for any other input.
 struct Routing<'a> {
@@ -74,7 +74,7 @@ struct Routing<'a> {
 impl Drop for Routing<'_> {
     /// A move or a leave that unwinds may have changed hover part way (its
     /// hover handlers ran, a pointer handler panicked): hover and the key
-    /// it was last worked out by ([`Pipeline::checked`]) change together,
+    /// it was last worked out by (`Pipeline::checked`) change together,
     /// so the key is dropped with the frame put back, and the next check
     /// works hover out afresh in the frame on screen.
     fn drop(&mut self) {
@@ -88,7 +88,7 @@ impl Drop for Routing<'_> {
 
 /// Turns a component into frames and routes input back into it.
 pub struct Pipeline {
-    /// Its window's close as it ends ([`Closing`]): first, so before the
+    /// Its window's close as it ends (`Closing`): first, so before the
     /// rest of it drops.
     _closing: crate::engine::Ends<Closing>,
     /// The window's focus: made current as the window's code runs.
@@ -96,7 +96,7 @@ pub struct Pipeline {
     /// The app's instance tree (ADR-0013).
     root: Root,
     /// What layout and paint read outside any render: a change marks the
-    /// frame due ([`crate::component::take_due`]).
+    /// frame due (`crate::component::take_due`).
     trackers: Trackers,
     text: TextSystem,
     painter: Painter,
@@ -138,7 +138,7 @@ pub struct Pipeline {
     cold_check: bool,
     /// The scene the cold frame painted, what the live paint must equal.
     cold_scene: Option<crate::scene::Scene>,
-    /// How many checks in a row were skipped ([`SKIP_FLOOR`]).
+    /// How many checks in a row were skipped (`SKIP_FLOOR`).
     skips: u32,
     /// The layout tree kept across frames (ADR-0014).
     tree: LayoutTree,
@@ -148,7 +148,7 @@ pub struct Pipeline {
     /// The devtools' own, to measure updates without touching the window's.
     probe: access::Accessibility,
     /// What input that came before any frame was presented is hit-tested
-    /// against, made once per commit ([`Self::on_screen`]).
+    /// against, made once per commit (`Self::on_screen`).
     first: Option<(u64, Arc<Presented>)>,
     /// The key of the last time hover was actually worked out: where the
     /// pointer was and the frame it was worked out in (by a move routed,
@@ -156,14 +156,14 @@ pub struct Pipeline {
     /// function of the two; when either differs, it is worked out again.
     checked: Option<HoverKey>,
     /// The number of the last pull of the compositor's scroll taken in
-    /// ([`Self::take_pulled`]): what the next commit's bases hold (I4).
+    /// (`Self::take_pulled`): what the next commit's bases hold (I4).
     taken: u64,
     /// The deltas of the pulls handed on and not yet taken in, in the
     /// order handed on: the next turn takes them in first, as part of it
-    /// ([`Self::turn`]); its buffer kept.
+    /// (`Self::turn`); its buffer kept.
     took: Vec<crate::compositor::ScrollDelta>,
     /// Whether what the last turn took in moved anything
-    /// ([`Self::pulls_moved`]).
+    /// (`Self::pulls_moved`).
     pull_moved: bool,
 }
 
@@ -204,7 +204,7 @@ impl Trackers {
     }
 }
 
-/// The trackers' scope ([`Trackers`]).
+/// The trackers' scope (`Trackers`).
 struct TrackersScope(reactive::Scope);
 
 impl crate::engine::Ending for TrackersScope {
@@ -228,7 +228,7 @@ fn no_update() -> accesskit::TreeUpdate {
 
 /// The pipeline is its window's live owner (ADR-0034, S4 and S5): as it
 /// ends, its window closes, whoever still holds its `Rc`, in the world that
-/// made the pipeline ([`crate::engine::Ends`], ADR-0035). A live pipeline a
+/// made the pipeline (`crate::engine::Ends`, ADR-0035). A live pipeline a
 /// check drops closes live once the check has switched back; never by the
 /// explicit close, which acts on the running world (review r18, Codex 1).
 /// The close is its first field, so it ends before the rest. It never
@@ -323,7 +323,7 @@ impl Pipeline {
     /// `engine::turn`): the window current, one dispatch whose arbiter
     /// keeps the first panic of the user code it reaches, and what the
     /// compositor scrolled that was handed on before it taken in first, as
-    /// part of it ([`Self::take_pulled`]). Every entry from outside goes
+    /// part of it (`Self::take_pulled`). Every entry from outside goes
     /// through here: input, a frame, mail, timers, the devtools, an
     /// accessibility update, a caller's act. What `work` answered; `None`
     /// when it panicked inside another window's turn, whose arbiter has the
@@ -332,7 +332,7 @@ impl Pipeline {
         self.turn_with(|p, _| work(p))
     }
 
-    /// [`Self::turn`], its work handed the turn's leave
+    /// `Self::turn`, its work handed the turn's leave
     /// ([`crate::engine::Turn`]): for the engine steps that take one (a
     /// write of the window's own signals the platform told).
     ///
@@ -382,7 +382,7 @@ impl Pipeline {
         close_window(&self.focus, || root.close())
     }
 
-    /// Its window, whose turns its work runs in ([`Self::turn`]).
+    /// Its window, whose turns its work runs in (`Self::turn`).
     pub(crate) fn window(&self) -> Rc<crate::focus::FocusRoot> {
         Rc::clone(&self.focus)
     }
@@ -437,7 +437,7 @@ impl Pipeline {
     /// Hand on what the compositor scrolled that the render thread handed
     /// on with an input or a main frame (ADR-0033), for the turn that
     /// handles that input or builds that frame to take in first
-    /// ([`Self::turn`]): the pull and the work it rides with are one turn,
+    /// (`Self::turn`): the pull and the work it rides with are one turn,
     /// so the user code taking it in reaches (a layer asked whether a
     /// scroll dismisses it) is that turn's, and a panic there drops none of
     /// it. What was scrolled of a mount the container at its key is no
@@ -461,7 +461,7 @@ impl Pipeline {
         self.took.len() > before
     }
 
-    /// Take in the pulls handed on ([`Self::take_pulled`]), inside a turn:
+    /// Take in the pulls handed on (`Self::take_pulled`), inside a turn:
     /// each container's offset moves by them, added to where the UI holds
     /// it, once and in the order handed on.
     fn take_in_pulls(&mut self) {
@@ -493,7 +493,7 @@ impl Pipeline {
     }
 
     /// The wheel gesture the UI latched, by identity (the single-owner
-    /// rule's check, [`Self::hand_gesture`]).
+    /// rule's check, `Self::hand_gesture`).
     #[cfg(test)]
     pub(crate) fn holds_gesture(&self) -> Option<u64> {
         self.input_state.holds_gesture()
@@ -517,7 +517,7 @@ impl Pipeline {
     }
 
     /// Run `f` (typically signal writes) and name it as the cause of the next frame.
-    /// One turn ([`Self::turn`]).
+    /// One turn (`Self::turn`).
     pub fn act(&mut self, cause: impl Into<String>, f: impl FnOnce()) {
         self.causes.push(cause.into());
         self.turn(|_| f());
@@ -541,7 +541,7 @@ impl Pipeline {
         self.turn_with(|p, t| p.window_active_in(t, active));
     }
 
-    /// [`Self::set_window_active`], in the turn `t`.
+    /// `Self::set_window_active`, in the turn `t`.
     fn window_active_in(&mut self, t: &crate::engine::Turn, active: bool) {
         self.painter.set_window_active(active);
         crate::interact::set_window_active(t, active);
@@ -554,15 +554,17 @@ impl Pipeline {
     }
 
     /// The platform told this window can (or cannot) be seen: one turn of
-    /// it, as [`Self::told_size`].
+    /// it, as `Self::told_size`.
     pub(crate) fn told_visible(&mut self, visible: bool) {
         self.turn_with(|_, t| crate::environment::put_window_visible(t, visible));
     }
 
+    /// Toggle the debug overlay for this pipeline.
     pub fn toggle_overlay(&mut self) {
         self.overlay = !self.overlay;
     }
 
+    /// Cursor selected for the current pointer target.
     #[must_use]
     pub fn cursor(&self) -> Cursor {
         self.input_state.cursor(self.tree.frame())
@@ -571,7 +573,7 @@ impl Pipeline {
     /// What a screen reader must be told of the last frame, laid out at
     /// `scale`: what changed since the last update, or the whole tree after
     /// [`Self::access_reset`] (ADR-0021).
-    /// One turn ([`Self::turn`]): the bound text it reads is user code.
+    /// One turn (`Self::turn`): the bound text it reads is user code.
     pub fn access_update(&mut self, scale: f32, title: &str) -> accesskit::TreeUpdate {
         self.turn(|p| p.access_update_in(scale, title)).unwrap_or_else(|| {
             // It panicked inside another window's turn: what was sent is
@@ -654,7 +656,7 @@ impl Pipeline {
 
     /// Bring the devtools' probe tree (never the window's) up to the last
     /// frame, from nothing when `full`; what it cost.
-    /// One turn ([`Self::turn`]), as [`Self::access_update`] is; a probe that
+    /// One turn (`Self::turn`), as [`Self::access_update`] is; a probe that
     /// panicked inside another window's turn measures nothing.
     pub(crate) fn access_probe(&mut self, full: bool) -> (accesskit::TreeUpdate, access::AccessStats) {
         let probed = self.turn(|p| {
@@ -672,14 +674,14 @@ impl Pipeline {
     }
 
     /// The whole tree a screen reader would be given for the last frame.
-    /// One turn ([`Self::turn`]).
+    /// One turn (`Self::turn`).
     pub fn access_tree(&mut self, scale: f32, title: &str) -> accesskit::TreeUpdate {
         let tree = |p: &mut Self| access::tree(p.tree.frame(), crate::focus::focused(), scale, title, &mut p.text);
         self.turn(tree).unwrap_or_else(no_update)
     }
 
     /// Where an input method may type in the last frame, if anywhere. One
-    /// turn ([`Self::turn`]): the field it asks is laid out by user code.
+    /// turn (`Self::turn`): the field it asks is laid out by user code.
     pub fn ime_target(&mut self) -> Option<ImeTarget> {
         self.turn(|p| p.input_state.ime_target(p.tree.frame(), &mut p.text))
             .flatten()
@@ -693,7 +695,7 @@ impl Pipeline {
     /// saw.
     ///
     /// What the compositor scrolled that rides with `input` is taken in
-    /// before it, in its turn ([`Self::take_pulled`], ADR-0033), so its
+    /// before it, in its turn (`Self::take_pulled`, ADR-0033), so its
     /// handlers see every wheel the render thread took before it, and none
     /// after.
     ///
@@ -704,10 +706,10 @@ impl Pipeline {
     /// the frame on screen; what is not over anything (a key, a release
     /// that ends a press captured where it began) goes on.
     ///
-    /// One turn ([`Self::turn`]): a handler or an effect that panics stops
+    /// One turn (`Self::turn`): a handler or an effect that panics stops
     /// nothing else of it, and its panic goes on once the input is fully
     /// routed, the key hover was worked out by kept too (the routing it
-    /// wraps, [`Self::input_on`], is part of it).
+    /// wraps, `Self::input_on`, is part of it).
     pub fn input_shown(&mut self, input: Input, presented: &Shown) -> Outcome {
         self.turn(|p| p.dispatch_shown(input, presented)).unwrap_or_default()
     }
@@ -744,16 +746,16 @@ impl Pipeline {
     }
 
     /// Route `input` through `on`, what is on screen as
-    /// [`Self::on_screen`] gave it, for this dispatch alone
-    /// ([`InputState::route_in`]): hover and the cursor go on reading the
+    /// `Self::on_screen` gave it, for this dispatch alone
+    /// (`InputState::route_in`): hover and the cursor go on reading the
     /// frame they were last worked out in, unless `input` is a move or a
     /// leave, which works hover out in `on`. The frame on screen is put
     /// back however the dispatch ends, a handler's panic unwinding through
-    /// it included ([`Routing`]): what an app catches leaves hover and the
+    /// it included (`Routing`): what an app catches leaves hover and the
     /// cursor where they were.
     ///
     /// The routing primitive every path of input takes (the platform's, a
-    /// scenario's, the devtools'), so it is a turn ([`Self::turn`],
+    /// scenario's, the devtools'), so it is a turn (`Self::turn`,
     /// ADR-0015): no path reaches a handler outside one.
     pub(crate) fn input_on(&mut self, input: Input, on: Arc<Presented>) -> Outcome {
         self.turn(|p| {
@@ -797,7 +799,7 @@ impl Pipeline {
     }
 
     /// Hover follows the pointer and the frame on screen `shown` (the
-    /// presentation timeline as of now, [`Compose::shown_and_next`]): it is
+    /// presentation timeline as of now, `Compose::shown_and_next`): it is
     /// a function of the two, worked out again only when either differs
     /// from the last time it was (a pointer moved where no frame kept could
     /// route it, an input routed in an older frame, the frame before this
@@ -806,7 +808,7 @@ impl Pipeline {
     /// entered changes what is under the pointer, so it converges on what
     /// the screen shows rather than on what layout committed or a message
     /// said. Whether a frame must follow. One turn, as an input is
-    /// ([`Self::turn`]).
+    /// (`Self::turn`).
     pub fn converge(&mut self, shown: &Shown) -> bool {
         self.turn(|p| p.rehover_shown(shown)).unwrap_or_default()
     }
@@ -859,15 +861,15 @@ impl Pipeline {
                 Outcome::default()
             }
         };
-        if let Some(label) = out.label_click.take() {
+        while let Some(action) = out.label_click.take() {
             out.redraw |= self.refresh();
-            if let Some(control) = self.input_state.focus_label_control(self.tree.frame(), label) {
-                out.redraw |= self.refresh();
-                if let Some(cause) = self.input_state.finish_label_click(self.tree.frame(), control)
-                    && let Some(own) = out.handled_by.replace(cause)
-                {
-                    self.causes.push(own);
-                }
+            let step = self.input_state.advance_label(self.tree.frame(), action);
+            out.redraw |= step.redraw;
+            out.label_click = step.label_click;
+            if let Some(cause) = step.handled_by
+                && let Some(own) = out.handled_by.replace(cause)
+            {
+                self.causes.push(own);
             }
         }
         if let Some(cause) = &out.handled_by {
@@ -956,7 +958,7 @@ impl Pipeline {
         }
     }
 
-    /// [`Self::lay_out`], once.
+    /// `Self::lay_out`, once.
     fn lay_out_once(&mut self) -> Timings {
         let mut timings = Timings::default();
         let mut again = self.pass(&mut timings, 0);
@@ -1090,7 +1092,7 @@ impl Pipeline {
     /// displays it let go of, a frame that changes what one before changed
     /// (a hover) allocates nothing on this thread, report included.
     ///
-    /// One turn ([`Self::turn`]), as an input is: the user code a frame
+    /// One turn (`Self::turn`), as an input is: the user code a frame
     /// reaches (a render, a hook after layout, a measured box, a long press
     /// come due, a layer asked as focus leaves it, an effect) that panics
     /// stops nothing else of the frame, which is laid out, painted and
@@ -1319,7 +1321,7 @@ impl Pipeline {
 
     /// Panic unless `frame` equals the frame every instance rendered again
     /// gives (ADR-0013: incremental equals cold): the debug build's check,
-    /// failing on what [`Self::check_frame`] reports. A cold build that
+    /// failing on what `Self::check_frame` reports. A cold build that
     /// panicked raises its panic (as a string, ADR-0034 S3).
     #[cfg(debug_assertions)]
     #[expect(
@@ -1593,16 +1595,16 @@ impl Pipeline {
         got.got() || changed
     }
 
-    /// The last sender of the mailbox at `at` went ([`mailbox::let_go`]):
+    /// The last sender of the mailbox at `at` went (`mailbox::let_go`):
     /// one turn, as what it lets go of (its handler and what it captured)
     /// is user code's.
     fn mail_ended(&mut self, at: mailbox::Address) -> bool {
         self.turn(|_| mailbox::let_go(at)).unwrap_or_default()
     }
 
-    /// [`Self::mail`], waiting up to `wait` for the value (a replay's
+    /// `Self::mail`, waiting up to `wait` for the value (a replay's
     /// sender may not have sent it yet).
-    /// One turn ([`Self::turn`]): the handlers are user code (each runs in
+    /// One turn (`Self::turn`): the handlers are user code (each runs in
     /// the window its mailbox was made in).
     fn mail_waiting(&mut self, at: mailbox::Address, wait: Duration) -> (mailbox::Delivery, bool) {
         let got = self.turn(|_| mailbox::deliver_one(at, wait)).unwrap_or_default();
@@ -1612,7 +1614,7 @@ impl Pipeline {
     }
 
     /// Run due timers and say whether a frame is due. One turn
-    /// ([`Self::turn`]): each timer runs in the window that set it.
+    /// (`Self::turn`): each timer runs in the window that set it.
     fn idle(&mut self) -> Wake {
         let timers = self
             .turn(|p| {
@@ -1696,7 +1698,7 @@ fn take_built(frame: &Frame) -> bool {
 
 #[cfg(test)]
 crate::engine::engine_local! {
-    /// The handles [`after_layout`] looked up among those it ran (a cost
+    /// The handles `after_layout` looked up among those it ran (a cost
     /// test, Opus r11).
     [Fork] pub(crate) static HANDLE_COMPARES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -1736,6 +1738,7 @@ fn merge(scene: Option<Scene>, over: Option<&Scene>) -> Option<Scene> {
 /// How the app runs in its window.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunOptions {
+    /// Debug tools used while this window runs.
     pub debug: DebugTools,
     /// `prefers-reduced-motion: reduce`: transitions and animations take no
     /// time and loops stand still ([`Motion::set_reduced`]).
@@ -2156,6 +2159,7 @@ where
     })
 }
 
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn measure_live_frames(frames: usize) -> Option<crate::heap::ThreadHeap> {
     let mut handler = live(|| || crate::div().into_element(), RunOptions::default());
     window::measure_live_frames(handler.as_mut(), frames)
@@ -2193,7 +2197,9 @@ fn attach() -> Option<Attached> {
 /// Why a scenario step failed.
 #[derive(Debug)]
 pub enum ScenarioError {
+    /// An input or output operation failed during the scenario.
     Io(std::io::Error),
+    /// The scenario could not read or write PNG data.
     Png(String),
     /// The pixmap could not be made at this size.
     Size(u32, u32),
@@ -2372,7 +2378,7 @@ impl Scenario {
     }
 
     /// Mail is delivered only where a replayed log took it
-    /// ([`Self::mail_logged`]), from now on: a frame delivers none.
+    /// (`Self::mail_logged`), from now on: a frame delivers none.
     pub(crate) fn mail_as_logged(&mut self) {
         self.logged_mail = true;
     }
@@ -2417,7 +2423,7 @@ impl Scenario {
         self.pipeline.cold_scene = None;
     }
 
-    /// [`Self::check_now`], its closed report given back (ADR-0034, S10).
+    /// `Self::check_now`, its closed report given back (ADR-0034, S10).
     #[cfg(all(test, debug_assertions))]
     pub(crate) fn check_report(&mut self) -> crate::engine::CheckReport {
         let (size, scale) = (self.size, self.scale);
@@ -2426,7 +2432,7 @@ impl Scenario {
         report
     }
 
-    /// [`Self::check_report`] of a check `cancel` cancels, set from any
+    /// `Self::check_report` of a check `cancel` cancels, set from any
     /// thread (as input arriving does, ADR-0028).
     #[cfg(all(test, debug_assertions))]
     pub(crate) fn check_report_cancelled_by(
@@ -2699,7 +2705,7 @@ impl Scenario {
         crate::engine::turn(&window, |t| self.take_told(t, told)).unwrap_or(Ok(()))
     }
 
-    /// [`Self::told`], inside its turn `t`.
+    /// `Self::told`, inside its turn `t`.
     fn take_told(
         &mut self,
         t: &crate::engine::Turn,

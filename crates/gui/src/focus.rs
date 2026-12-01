@@ -226,7 +226,7 @@ mod cx {
         push(Entry::Thread)
     }
 
-    /// A window's code running ([`enter_window`], [`enter_thread`]): its
+    /// A window's code running (`enter_window`, `enter_thread`): its
     /// place on the stack. Dropped, on return or unwind, the stack is cut
     /// back to below it: it restores no window it saved, so none it named
     /// can come back once closed.
@@ -287,7 +287,7 @@ crate::engine::engine_local! {
 
 /// One window's focus: which of its nodes holds it and whether its ring
 /// shows (signals, which the reactive arena forks), and its salt, which
-/// names its focus to hand on and its focusable nodes ([`WINDOW_FOCUS`]).
+/// names its focus to hand on and its focusable nodes (`WINDOW_FOCUS`).
 /// Each window has its own, so laying one out or moving focus in it leaves
 /// another's as it was.
 pub struct FocusRoot {
@@ -527,6 +527,8 @@ struct WindowFocus {
     /// Written often (each `hand_on`), and small: a check's copy of it is
     /// a bit copy.
     hand_on: Option<HandOn>,
+    /// Focus can move and blur within a single callback, before another settle.
+    start: Option<NavigationStart>,
     /// Published whole by each layout ([`publish`]), and large: shared, so
     /// a check's copy of the entry shares the live set (ADR-0034, S7). A
     /// check's layout publishes a set of its own beside it, never copying
@@ -541,8 +543,13 @@ impl crate::engine::Parts for WindowFocus {
     /// The published set, let go of at once if live shares it (S9).
     /// Every field named (the drain lint).
     fn parts(self, out: &mut Vec<Box<dyn std::any::Any>>) {
-        let Self { hand_on, focusables } = self;
+        let Self {
+            hand_on,
+            start,
+            focusables,
+        } = self;
         crate::engine::whole(hand_on, out);
+        crate::engine::whole(start, out);
         crate::engine::Parts::parts(focusables, out);
     }
 }
@@ -552,6 +559,7 @@ impl crate::engine::ForkClone for WindowFocus {
     fn fork_clone(&self) -> Self {
         Self {
             hand_on: self.hand_on,
+            start: self.start,
             focusables: Rc::clone(&self.focusables),
         }
     }
@@ -881,6 +889,7 @@ impl Default for FocusHandle {
 }
 
 impl FocusHandle {
+    /// Allocate a distinct handle for a focusable element.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -903,6 +912,7 @@ impl FocusHandle {
         }
     }
 
+    /// Return the identity used to track this handle across frames.
     #[must_use]
     pub fn id(self) -> FocusId {
         self.id
@@ -995,6 +1005,13 @@ pub fn set_focus(id: Option<FocusId>, by_keyboard: bool) {
                 set_modality(Modality::Keyboard, c);
             }
             let visible = id.is_some() && MODALITY.with(|m| m.get_untracked()) == Modality::Keyboard;
+            if let Some(id) = id {
+                window_focus_mut(|w| {
+                    if let Some(&(_, node, ..)) = w.focusables.paths.iter().find(|p| p.0 == id) {
+                        w.start = Some(NavigationStart::Node(node));
+                    }
+                });
+            }
             root.focused.put(id, c);
             root.visible.put(visible, c);
         });
@@ -1008,7 +1025,9 @@ pub fn set_focus(id: Option<FocusId>, by_keyboard: bool) {
 /// a trap pulling focus back) shows its ring when it is `Keyboard`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Modality {
+    /// A key press established keyboard navigation.
     Keyboard,
+    /// Pointer input established the current modality. This is the initial state.
     #[default]
     Pointer,
 }
@@ -1019,6 +1038,8 @@ pub enum Modality {
 /// focus is before the next layout.
 #[derive(Clone, Default)]
 struct Focusables {
+    /// Physical nodes and parent indices at the last structural epoch.
+    tree: Vec<(NodeId, Option<usize>)>,
     hidden: Vec<FocusId>,
     /// Scope regions on the published paths. Before replacing those paths,
     /// remember which scope held the opener, even if input moved focus and
@@ -1033,6 +1054,58 @@ struct Focusables {
     chains: Vec<(NodeId, PathSeg)>,
     /// The frame they were taken from: its epoch and change count.
     of: Option<(u64, usize)>,
+}
+
+#[derive(Clone, Copy)]
+enum NavigationStart {
+    Node(NodeId),
+    Gap { parent: NodeId, previous: Option<NodeId> },
+}
+
+impl NavigationStart {
+    /// Collapse the range when its container or left neighbour disappears.
+    /// The previous frame still knows the order of a whole run removed at once.
+    fn relocated(self, old: &[(NodeId, Option<usize>)], frame: &Frame) -> Option<Self> {
+        let lost = match self {
+            Self::Node(id) if frame.index_of(id).is_some() => return Some(self),
+            Self::Node(id) => id,
+            Self::Gap { parent, previous } => {
+                if let Some(p) = frame.index_of(parent) {
+                    let Some(left) = previous else { return Some(self) };
+                    if frame.index_of(left).and_then(|i| frame.nodes.get(i)?.parent) == Some(p) {
+                        return Some(self);
+                    }
+                    left
+                } else {
+                    parent
+                }
+            }
+        };
+        let live: foldhash::HashMap<NodeId, usize> = frame.nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+        let mut child = old.iter().position(|n| n.0 == lost)?;
+        loop {
+            let parent = old.get(child)?.1?;
+            let id = old.get(parent)?.0;
+            if let Some(&p) = live.get(&id) {
+                let surviving = |&(node, owner): &(NodeId, Option<usize>)| {
+                    let &i = live.get(&node)?;
+                    (owner == Some(parent) && frame.nodes.get(i)?.parent == Some(p)).then_some(i)
+                };
+                let earlier = old.get(parent..child)?.iter().rev().find_map(surviving);
+                let previous = earlier.or_else(|| {
+                    let next = old.get(child.saturating_add(1)..)?.iter().find_map(surviving)?;
+                    frame
+                        .ancestors(next.checked_sub(1)?)
+                        .find(|&i| frame.nodes.get(i).is_some_and(|n| n.parent == Some(p)))
+                });
+                return Some(Self::Gap {
+                    parent: id,
+                    previous: previous.and_then(|i| frame.nodes.get(i).map(|n| n.id)),
+                });
+            }
+            child = parent;
+        }
+    }
 }
 
 impl Focusables {
@@ -1065,6 +1138,9 @@ pub(crate) fn publish(frame: &Frame) {
     let held = focused_now();
     window_focus_mut(|w| {
         let prior_scope = held.and_then(|id| w.focusables.scope_of(id).map(|p| (id, p)));
+        if w.focusables.of.is_none_or(|old| old.0 != key.0) {
+            w.start = w.start.and_then(|s| s.relocated(&w.focusables.tree, frame));
+        }
         // The set's one owner (live, always) refills its buffers; a set
         // shared with live (a check's copy of the entry) is replaced by
         // one of the check's own, never copied (S7).
@@ -1074,6 +1150,10 @@ pub(crate) fn publish(frame: &Frame) {
         let Some(f) = Rc::get_mut(&mut w.focusables) else {
             return;
         };
+        if f.of.is_none_or(|old| old.0 != key.0) {
+            f.tree.clear();
+            f.tree.extend(frame.nodes.iter().map(|n| (n.id, n.parent)));
+        }
         f.of = Some(key);
         f.prior_scope = prior_scope;
         f.scopes.clear();
@@ -1089,6 +1169,9 @@ pub(crate) fn publish(frame: &Frame) {
                 continue;
             };
             if frame.shown(i) {
+                if held == Some(id) {
+                    w.start = Some(NavigationStart::Node(node.id));
+                }
                 let start = f.chains.len();
                 f.chains
                     .extend(frame.above(i).filter_map(|k| frame.nodes.get(k).map(|n| (n.id, n.seg))));
@@ -1155,6 +1238,7 @@ pub struct FocusScope {
     /// otherwise a trapped scope stops there and one that is not lets
     /// focus go on past its owner.
     pub cycle: bool,
+    /// Where focus moves when the scope opens.
     pub auto_focus: AutoFocus,
     /// As it closes, focus goes back to what held it as it opened, unless
     /// something else has taken focus since.
@@ -1187,21 +1271,25 @@ impl FocusScope {
         }
     }
 
+    /// Choose whether focus may leave this scope while it is active.
     #[must_use]
     pub const fn trap(self, trapped: bool) -> Self {
         Self { trapped, ..self }
     }
 
+    /// Choose whether Tab and Shift+Tab wrap at the scope boundaries.
     #[must_use]
     pub const fn cycle(self, cycle: bool) -> Self {
         Self { cycle, ..self }
     }
 
+    /// Set the initial focus target for this scope.
     #[must_use]
     pub const fn auto_focus(self, auto_focus: AutoFocus) -> Self {
         Self { auto_focus, ..self }
     }
 
+    /// Choose whether closing the scope restores focus.
     #[must_use]
     pub const fn restore(self, restore: bool) -> Self {
         Self { restore, ..self }
@@ -1411,6 +1499,16 @@ fn attach_tab_child(links: &mut [TabLinks], parent: usize, child: usize, prepend
 }
 
 fn tab_order_in(frame: &Frame, stack: &Stack, live: std::ops::Range<usize>) -> Vec<usize> {
+    tab_order_from(frame, stack, live, None, None)
+}
+
+fn tab_order_from(
+    frame: &Frame,
+    stack: &Stack,
+    live: std::ops::Range<usize>,
+    marker: Option<usize>,
+    gap: Option<(usize, Option<usize>)>,
+) -> Vec<usize> {
     let mut targets = vec![None];
     let mut ranges = None;
     let mut forward = false;
@@ -1440,7 +1538,8 @@ fn tab_order_in(frame: &Frame, stack: &Stack, live: std::ops::Range<usize>) -> V
     }
 
     let page = frame.nodes.len();
-    let mut links = vec![TabLinks::default(); page.saturating_add(1)];
+    let missing = page.saturating_add(1);
+    let mut links = vec![TabLinks::default(); missing.saturating_add(usize::from(gap.is_some()))];
     for (i, node) in frame.nodes.iter().enumerate() {
         crate::interact::visited();
         // Untabbability follows the physical region and ends at layer boundaries.
@@ -1455,6 +1554,14 @@ fn tab_order_in(frame: &Frame, stack: &Stack, live: std::ops::Range<usize>) -> V
         } else if node.layer == 0 {
             attach_tab_child(&mut links, page, i, false);
         }
+        // Insert the lost child's position while linking physical children,
+        // so reversal and layer reparenting also apply to the gap.
+        if let Some((parent, previous)) = gap
+            && i == previous.unwrap_or(parent)
+        {
+            let reversed = frame.behaviour(parent).is_some_and(|b| b.tab_reversed);
+            attach_tab_child(&mut links, parent, missing, reversed);
+        }
     }
     // Roots follow the physical children of the resolved parent in opening
     // order. Reversing an ancestor therefore moves the entire child subtree.
@@ -1468,8 +1575,10 @@ fn tab_order_in(frame: &Frame, stack: &Stack, live: std::ops::Range<usize>) -> V
     while let Some(i) = at {
         crate::interact::visited();
         let Some(node) = links.get(i) else { break };
-        if live.contains(&i) && is_tab_stop(frame, i, || node.untabbable) {
+        if i == missing || live.contains(&i) && is_tab_stop(frame, i, || node.untabbable) {
             out.push(i);
+        } else if live.contains(&i) && Some(i) == marker {
+            out.push(missing);
         }
         if let Some(child) = node.first {
             pending.extend(node.sibling);
@@ -1821,12 +1930,47 @@ impl FocusManager {
     /// top scope's stops, at its ends cycling, stopping (trapped) or going
     /// on past its owner; with no scope, through the whole order, cycling.
     /// `None` leaves focus where it is.
-    pub(crate) fn tab(frame: &Frame, stack: &Stack, back: bool) -> Option<FocusId> {
-        let order = tab_order(frame, stack);
+    pub(crate) fn tab(&self, frame: &Frame, stack: &Stack, back: bool) -> Option<FocusId> {
         let current = focused_now().and_then(|id| node_of(frame, id));
+        let (marker, gap) = match (current, window_focus(|w| w.and_then(|w| w.start))) {
+            (Some(i), _) => (Some(i), None),
+            (_, Some(NavigationStart::Node(id))) => (frame.index_of(id), None),
+            (_, Some(NavigationStart::Gap { parent, previous })) => (
+                None,
+                frame
+                    .index_of(parent)
+                    .map(|p| (p, previous.and_then(|id| frame.index_of(id)))),
+            ),
+            _ => (None, None),
+        };
+        let missing = frame.nodes.len().saturating_add(1);
+        let order = if current.is_some() || (marker.is_none() && gap.is_none()) {
+            tab_order(frame, stack)
+        } else {
+            tab_order_from(frame, stack, stack.floor..frame.nodes.len(), marker, gap)
+        };
+        let current = if order.contains(&missing) {
+            Some(missing)
+        } else {
+            marker
+        };
         let top = stack.top_scope();
         let ring: Vec<usize> = match top {
-            Some(e) => order.iter().copied().filter(|&i| stack.in_scope(frame, e, i)).collect(),
+            Some(e) => order
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    stack.in_scope(
+                        frame,
+                        e,
+                        if i == missing {
+                            marker.or(gap.map(|(p, _)| p)).unwrap_or(i)
+                        } else {
+                            i
+                        },
+                    )
+                })
+                .collect(),
             None => order.clone(),
         };
         let step = |ring: &[usize], at: Option<usize>, wrap: bool| -> Option<usize> {

@@ -383,6 +383,7 @@ struct LabelCase {
     wrapper_handler: bool,
     disable_on_focus: bool,
     child: LabelChild,
+    observe_label: Option<bool>,
 }
 
 struct ClickScene {
@@ -402,15 +403,30 @@ impl ClickScene {
         let target = gui::NodeRef::new();
         let control_focus = gui::FocusHandle::new();
         let child_focus = gui::FocusHandle::new();
+        let label_focus = gui::FocusHandle::new();
         let scenario = Scenario::measuring(
             move || {
                 let root = div().on_click(move |_| calls.update(|v| v.push("row")));
                 root.child(gui::component::dynamic_view(
                     move || case.get(),
                     move |&c| {
-                        let mut label = div().role(Role::Label);
+                        let mut label = div().role(Role::Label).aria_label("Associated label");
                         if associated {
                             label = label.label_for(target);
+                        }
+                        if let Some(focusable) = c.observe_label {
+                            if focusable {
+                                label = label.track_focus(label_focus);
+                            }
+                            label = label.on_click(move |_| {
+                                calls.update(|v| {
+                                    v.push(if label_focus.is_focused() {
+                                        "focused label"
+                                    } else {
+                                        "blurred label"
+                                    });
+                                })
+                            });
                         }
                         let child = match c.child {
                             LabelChild::Text => div(),
@@ -466,6 +482,10 @@ impl ClickScene {
     }
 
     fn click(&mut self, case: LabelCase, text: &str) -> (Vec<&'static str>, bool, bool, bool) {
+        self.activate(case, Some(text))
+    }
+
+    fn activate(&mut self, case: LabelCase, pointer: Option<&str>) -> (Vec<&'static str>, bool, bool, bool) {
         self.scenario.act("edit", || {
             self.case.set(case);
             self.disabled.set(false);
@@ -473,8 +493,29 @@ impl ClickScene {
             gui::focus::set_focus(None, false);
         });
         self.scenario.settle().expect("edit settled");
-        let (x, y) = self.scenario.locate(text).expect("click target");
-        self.scenario.click(x, y);
+        if let Some(text) = pointer {
+            let (x, y) = self.scenario.locate(text).expect("click target");
+            self.scenario.click(x, y);
+        } else {
+            let tree = gui::access::tree(
+                self.scenario.last(),
+                None,
+                1.0,
+                "test",
+                &mut gui::text::TextSystem::new(),
+            );
+            let (target_node, _) = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.label() == Some("Associated label"))
+                .expect("label");
+            self.scenario.send(gui::window::Input::Act(accesskit::ActionRequest {
+                action: accesskit::Action::Click,
+                target_tree: accesskit::TreeId::ROOT,
+                target_node: *target_node,
+                data: None,
+            }));
+        }
         self.scenario.settle().expect("click settled");
         self.scenario.read(|| {
             (
@@ -497,6 +538,9 @@ fn check_label(case: LabelCase, live: &mut ClickScene) {
     };
     let direct = ClickScene::new(false).click(case, text);
     assert_eq!(live.click(case, "Choice"), direct, "{case:?}");
+    // AT requests the label itself, even if it contains another interactive child.
+    let direct = ClickScene::new(false).click(case, "Control");
+    assert_eq!(live.activate(case, None), direct, "AT {case:?}");
 }
 
 #[test]
@@ -548,6 +592,7 @@ fn generated_label_edits_match_a_fresh_direct_click() {
     gui::testing::run_seeded(4, &[], |seed| {
         let mut rng = gui::testing::Rng::new(seed);
         let mut live = ClickScene::new(true);
+        live.scenario.check_cold(true);
         for _ in 0..12 {
             let child = match rng.below(5) {
                 0 => LabelChild::Text,
@@ -571,15 +616,26 @@ fn generated_label_edits_match_a_fresh_direct_click() {
                     .expect("control roles"),
                 ),
             };
-            check_label(
-                LabelCase {
-                    inside_control: rng.below(2) == 1,
-                    wrapper_handler: rng.below(2) == 1,
-                    disable_on_focus: rng.below(2) == 1,
-                    child,
-                },
-                &mut live,
+            let case = LabelCase {
+                inside_control: rng.below(2) == 1,
+                wrapper_handler: rng.below(2) == 1,
+                disable_on_focus: rng.below(2) == 1,
+                child,
+                observe_label: None,
+            };
+            check_label(case, &mut live);
+            let focusable = rng.below(2) == 1;
+            let case = LabelCase {
+                child: LabelChild::Text,
+                observe_label: Some(focusable),
+                ..case
+            };
+            let pointer = ClickScene::new(true).click(case, "Choice");
+            assert_eq!(
+                pointer.0.first(),
+                Some(&if focusable { "focused label" } else { "blurred label" })
             );
+            assert_eq!(live.activate(case, None), pointer, "seed {seed} {case:?}");
         }
     });
 }

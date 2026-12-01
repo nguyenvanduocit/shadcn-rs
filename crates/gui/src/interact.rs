@@ -40,7 +40,7 @@ pub const LINE_SCROLL: f32 = 40.0;
 /// ([`crate::Div::interaction`]) and read in that node's bindings, or in its
 /// children's for what a container's state changes below it
 /// (`.background(move || if i.hovered() { a } else { b })`). The flags are
-/// the node's own ([`NodeFlags`]): the layout tree makes them once, when
+/// the node's own (`NodeFlags`): the layout tree makes them once, when
 /// the node is first built with a handle, keeps them while the node lives
 /// and binds the handle it was last given to them. A part a render makes
 /// again with a new handle each time (a table row, a checkbox's box) binds
@@ -1173,7 +1173,9 @@ fn each_change_sorted(was: &[usize], now: &[usize], mut f: impl FnMut(usize, boo
 /// window need not move as the composition grows (Parley's `PlainEditor`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImeTarget {
+    /// Focus identity of the text field receiving composition events.
     pub field: FocusId,
+    /// Composition or caret bounds in window coordinates for positioning the candidate window.
     pub area: Bounds,
 }
 
@@ -1205,6 +1207,14 @@ impl ClickNode {
     }
 }
 
+/// Next step of a label activation after the pipeline refreshes the frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LabelAction {
+    Pressed(ClickNode),
+    Clicked(ClickNode),
+    Focused(ClickNode, bool),
+}
+
 /// What an input did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
@@ -1213,7 +1223,7 @@ pub struct Outcome {
     /// A line for the debug log naming what handled it.
     pub handled_by: Option<String>,
     /// Original label whose default action follows this dispatch.
-    pub(crate) label_click: Option<ClickNode>,
+    pub(crate) label_click: Option<LabelAction>,
 }
 
 impl Outcome {
@@ -1605,10 +1615,24 @@ fn click_target(
     None
 }
 
+/// Whether this node has a click action of its own, including its label default.
+pub(crate) fn has_click_action(frame: &Frame, i: usize, b: &Behaviour, floor: usize) -> bool {
+    b.takes_clicks()
+        && (b.handlers.click.is_some()
+            || b.handlers
+                .label_for
+                .and_then(|name| frame.ref_index(name))
+                .is_some_and(|control| control != i && label_control_is_live(frame, control, floor)))
+}
+
+fn label_control_is_live(frame: &Frame, i: usize, floor: usize) -> bool {
+    i >= floor && frame.shown(i) && !disabled(frame, i)
+}
+
 /// The topmost node under `(x, y)` that takes the pointer in `frame`
 /// before any frame of it was presented: by the one hit rule
-/// ([`crate::clip::hit_in`]) on the frame as paint makes it, no layer
-/// drawn ([`painted`]); nothing below the top modal layer does (ADR-0024).
+/// (`crate::clip::hit_in`) on the frame as paint makes it, no layer
+/// drawn (`painted`); nothing below the top modal layer does (ADR-0024).
 #[must_use]
 pub fn hit(frame: &Frame, x: f32, y: f32) -> Option<usize> {
     let laid = painted(frame);
@@ -1616,7 +1640,7 @@ pub fn hit(frame: &Frame, x: f32, y: f32) -> Option<usize> {
 }
 
 /// The node of `frame` under `(x, y)` on screen while `presented` shows:
-/// the devtools' pick, by the rule a click lands by ([`crate::clip::hit_in`]
+/// the devtools' pick, by the rule a click lands by (`crate::clip::hit_in`
 /// on what was presented, its node found in `frame` by path and instance).
 /// Without a frame presented, the frame as paint makes it ([`hit`]).
 #[must_use]
@@ -1656,6 +1680,7 @@ impl InputState {
 }
 
 impl InputState {
+    /// Borrow the current input state used by the layout tree.
     #[must_use]
     pub fn state(&self) -> &UiState {
         &self.state
@@ -1848,6 +1873,7 @@ impl InputState {
         self.state.scale = scale;
     }
 
+    /// Record the modifiers held for subsequent input events.
     pub fn set_modifiers(&mut self, m: Modifiers) {
         self.modifiers = m;
     }
@@ -2002,7 +2028,7 @@ impl InputState {
     /// cursor of that node (or the nearest ancestor with one) shows
     /// wherever the pointer is, as a captured pointer keeps it: a splitter
     /// dragged past its handle keeps its resize cursor. Otherwise the one
-    /// the frame on screen shows under the pointer ([`Shown::cursor_at`]),
+    /// the frame on screen shows under the pointer (`Shown::cursor_at`),
     /// a value of that frame: a node removed since shows its cursor until
     /// a frame without it does.
     #[must_use]
@@ -2202,6 +2228,7 @@ impl InputState {
         out
     }
 
+    /// Clear the pointer position and deliver hover changes when the pointer leaves the window.
     pub fn pointer_left(&mut self, frame: &Frame) -> Outcome {
         self.pointer = None;
         track_pointer(None);
@@ -2353,6 +2380,14 @@ impl InputState {
         out
     }
 
+    fn apply_press_focus(&self, frame: &Frame, chain: &[usize]) {
+        if !chain.first().is_some_and(|&i| disabled(frame, i))
+            && let Ok(to) = self.focus_on_press(frame, chain)
+        {
+            focus::set_focus(to, false);
+        }
+    }
+
     /// The node focus goes to on a press of chain `chain` (innermost
     /// first): the nearest focusable or what the nearest node handing on a
     /// press focuses, or nothing; `Err` when focus stays (the top focus
@@ -2441,9 +2476,7 @@ impl InputState {
         // A press inside a disabled subtree moves no focus and places no
         // caret; its gestures pass the subtree by (`Reach::Gesture`).
         let disabled = h.is_some_and(|h| disabled(frame, h));
-        if !disabled && let Ok(to) = self.focus_on_press(frame, &chain) {
-            focus::set_focus(to, false);
-        }
+        self.apply_press_focus(frame, &chain);
         let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) else {
             return out;
         };
@@ -2598,14 +2631,17 @@ impl InputState {
                     && self.forwards_label(frame, i, b, down, h)
             })
         {
-            if let Some(cause) = self.click_at(frame, i, (x, y)) {
-                out = Outcome::by(cause);
-            }
-            if forward {
-                out.label_click = ClickNode::at(frame, i);
-            }
+            out = self.activate_click(frame, i, (x, y), forward);
         }
         out.merge(self.release_at(frame, h, x, y, pressed_at))
+    }
+
+    fn activate_click(&self, frame: &Frame, i: usize, point: (f32, f32), forward: bool) -> Outcome {
+        let mut out = self.click_at(frame, i, point).map_or_else(Outcome::redraw, Outcome::by);
+        if forward {
+            out.label_click = ClickNode::at(frame, i).map(LabelAction::Clicked);
+        }
+        out
     }
 
     fn click_at(&self, frame: &Frame, i: usize, point: (f32, f32)) -> Option<String> {
@@ -2620,12 +2656,41 @@ impl InputState {
         Some(format!("click ({x:.0},{y:.0}) -> {}", label(frame, i)))
     }
 
-    fn label_control_is_live(&self, frame: &Frame, i: usize) -> bool {
-        frame.shown(i) && !disabled(frame, i) && !self.layers.blocked(i)
+    pub(crate) fn advance_label(&mut self, frame: &Frame, next: LabelAction) -> Outcome {
+        match next {
+            LabelAction::Pressed(label) => {
+                self.take_in(frame);
+                if let Some(i) = label.find(frame)
+                    && let Some(b) = frame.behaviour(i)
+                    && frame.shown(i)
+                    && !self.layers.blocked(i)
+                    && self.forwards_label(frame, i, b, i, i)
+                {
+                    let shown = self.shown(frame);
+                    let bounds = shown.rect_on_screen(i, shown.bounds(i));
+                    return self.activate_click(
+                        frame,
+                        i,
+                        (bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0),
+                        true,
+                    );
+                }
+                Outcome::default()
+            }
+            LabelAction::Clicked(label) => Outcome {
+                label_click: self
+                    .focus_label_control(frame, label)
+                    .map(|(node, focused)| LabelAction::Focused(node, focused)),
+                ..Outcome::default()
+            },
+            LabelAction::Focused(control, focused) => self
+                .finish_label_click(frame, (control, focused))
+                .map_or_else(Outcome::default, Outcome::by),
+        }
     }
 
     fn label_origin(frame: &Frame, label: usize, control: Option<usize>, hit: usize) -> bool {
-        !control.is_some_and(|c| frame.is_below(hit, c))
+        !control.is_some_and(|c| frame.is_below(c, label) && frame.is_below(hit, c))
             && !frame
                 .ancestors(hit)
                 .take_while(|&k| k != label)
@@ -2635,7 +2700,7 @@ impl InputState {
     fn forwards_label(&self, frame: &Frame, i: usize, b: &Behaviour, down: usize, up: usize) -> bool {
         let control = b.handlers.label_for.and_then(|name| frame.ref_index(name));
         // Its own callback can create, enable or replace the carrier.
-        (b.handlers.click.is_some() || control.is_some_and(|c| self.label_control_is_live(frame, c)))
+        has_click_action(frame, i, b, self.layers.floor)
             && Self::label_origin(frame, i, control, down)
             && (down == up || Self::label_origin(frame, i, control, up))
     }
@@ -2648,8 +2713,8 @@ impl InputState {
         if !b.takes_clicks()
             || !frame.shown(i)
             || self.layers.blocked(i)
-            || frame.is_below(i, control)
-            || !self.label_control_is_live(frame, control)
+            || i == control
+            || !label_control_is_live(frame, control, self.layers.floor)
         {
             return None;
         }
@@ -2668,7 +2733,7 @@ impl InputState {
     ) -> Option<String> {
         self.take_in(frame);
         let i = control.find(frame)?;
-        if !self.label_control_is_live(frame, i) {
+        if !label_control_is_live(frame, i, self.layers.floor) {
             return None;
         }
         if let Some((target, _)) = click_target(frame, i, i, |label, b| self.forwards_label(frame, label, b, i, i)) {
@@ -3235,7 +3300,7 @@ impl InputState {
     }
 
     /// The window lost the keyboard focus: every pointer down lets go of
-    /// all it holds, once ([`Self::let_go`]), as Chrome cancels pointers
+    /// all it holds, once (`Self::let_go`), as Chrome cancels pointers
     /// (`pointercancel`, `lostpointercapture`) when its window loses focus
     /// or capture; nothing shows pressed, and a release after clicks
     /// nothing.
@@ -4082,7 +4147,17 @@ impl InputState {
             return Outcome::default();
         };
         let done = match (request.action, &request.data) {
-            (Action::Click, _) => self.press(frame, i, Modifiers::default()),
+            (Action::Click, _) if has_click_action(frame, i, b, self.layers.floor) => {
+                if b.handlers.label_for.is_some() {
+                    let chain: Vec<_> = frame.ancestors(i).collect();
+                    self.apply_press_focus(frame, &chain);
+                    return Outcome {
+                        label_click: ClickNode::at(frame, i).map(LabelAction::Pressed),
+                        ..Outcome::redraw()
+                    };
+                }
+                self.press(frame, i, Modifiers::default())
+            }
             (Action::Focus, _) => b.focus.is_some_and(|h| {
                 focus::set_focus(Some(h.id()), true);
                 self.state.focused = Some(h.id());
@@ -4303,7 +4378,7 @@ impl InputState {
     /// Move focus by Tab (Shift+Tab when `back`) through the focus scopes
     /// ([`FocusManager::tab`]).
     fn tab(&mut self, frame: &Frame, back: bool) -> Outcome {
-        let Some(id) = FocusManager::tab(frame, &self.layers, back) else {
+        let Some(id) = self.focus.tab(frame, &self.layers, back) else {
             return Outcome::default();
         };
         focus::set_focus(Some(id), true);

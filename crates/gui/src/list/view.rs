@@ -114,6 +114,7 @@ impl View {
         self.rows.len()
     }
 
+    /// Whether the view shows zero data rows.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
@@ -835,6 +836,7 @@ pub struct Selection {
 }
 
 impl Selection {
+    /// Create a selection with every row deselected.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -879,6 +881,7 @@ impl Selection {
         self.ranges.clear();
     }
 
+    /// Deselect every data row, including after a call to `select_all`.
     pub fn clear(&mut self) {
         self.except = false;
         self.ranges.clear();
@@ -902,6 +905,7 @@ impl Selection {
         }
     }
 
+    /// Invert the selection of one data row.
     pub fn toggle(&mut self, row: u64) {
         let range = row..row.saturating_add(1);
         if self.contains(row) {

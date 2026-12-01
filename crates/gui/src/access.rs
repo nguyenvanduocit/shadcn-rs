@@ -18,7 +18,7 @@
 //! character's length, position and width and where words start, and the
 //! field the selection over them, so a screen reader moves by character,
 //! word and line and follows the caret. `SetTextSelection` comes back as
-//! input ([`selection_in`]).
+//! input (`selection_in`).
 //!
 //! **Rows** (a node with a row index, as [`crate::list::virtual_each`] marks
 //! its rows) take the role their list's role implies and their place in the
@@ -68,8 +68,11 @@ pub use announcement::{Announcement, Live, SharedString, announce};
 /// Where the application declared a virtual row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowSource {
+    /// List that supplied the virtual row.
     pub list: &'static str,
+    /// Component associated with the row declaration.
     pub component: &'static str,
+    /// Caller location of the row declaration.
     pub site: &'static std::panic::Location<'static>,
 }
 
@@ -88,9 +91,13 @@ impl RowSource {
 /// A mounted virtual row whose semantic roots disagree with its list's model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowFault {
+    /// List that supplied the virtual row.
     pub list: &'static str,
+    /// Component associated with the row declaration.
     pub component: &'static str,
+    /// Caller location of the row declaration.
     pub site: &'static std::panic::Location<'static>,
+    /// Mismatch between the mounted row and its declared semantics.
     pub reason: &'static str,
 }
 
@@ -104,7 +111,7 @@ pub(crate) enum RowRole {
 #[derive(Clone, Copy)]
 pub(crate) struct Sight(());
 
-/// Accessibility's [`Sight`].
+/// Accessibility's `Sight`.
 const SIGHT: Sight = Sight(());
 
 /// The window, the root every layer hangs from.
@@ -127,6 +134,7 @@ impl Default for NodeRef {
 }
 
 impl NodeRef {
+    /// Create a fresh reference for relating accessibility nodes across frames.
     #[must_use]
     pub fn new() -> Self {
         Self(crate::engine::unique_id(&NEXT_REF))
@@ -237,6 +245,7 @@ pub struct AccessStats {
     /// Text runs built: only for a field whose text, box or look changed,
     /// never for its caret or selection alone.
     pub runs_built: usize,
+    /// Elapsed time spent building this accessibility update.
     pub took: Duration,
 }
 
@@ -410,6 +419,9 @@ pub struct Accessibility {
     /// Per frame node, as last read.
     slots: Vec<Option<Slot>>,
     focus_at: Vec<Option<FocusId>>,
+    /// Label defaults depend on the current carrier even when the label itself is unchanged.
+    labels: foldhash::HashMap<NodeRef, Vec<usize>>,
+    associations: foldhash::HashMap<usize, (Option<NodeRef>, Option<NodeRef>)>,
     /// Per frame node, its children in the frame, and the nodes without a parent.
     kids: Vec<Vec<u32>>,
     roots: Vec<u32>,
@@ -632,6 +644,8 @@ impl Accessibility {
         let count = frame.nodes.len();
         self.slots.clear();
         self.focus_at.clear();
+        self.labels.clear();
+        self.associations.clear();
         self.focus.clear();
         self.roots.clear();
         if self.kids.len() < count {
@@ -648,6 +662,7 @@ impl Accessibility {
                 Some(k) => k.push(at),
                 None => self.roots.push(at),
             }
+            self.index_label(frame, i);
             let r = self.read(frame, i, stamp);
             if let Some(slot) = r.slot {
                 seen = seen.saturating_add(1);
@@ -682,6 +697,35 @@ impl Accessibility {
         count
     }
 
+    fn index_label(&mut self, frame: &Frame, i: usize) -> (Option<NodeRef>, Option<NodeRef>) {
+        let before = self.associations.get(&i).copied().unwrap_or_default();
+        let after = frame
+            .behaviour(i)
+            .map(|b| (b.handlers.label_for, b.semantics.node))
+            .unwrap_or_default();
+        if before != after {
+            if before.0 != after.0 {
+                if let Some(name) = before.0
+                    && let Some(labels) = self.labels.get_mut(&name)
+                {
+                    labels.retain(|&label| label != i);
+                    if labels.is_empty() {
+                        self.labels.remove(&name);
+                    }
+                }
+                if let Some(name) = after.0 {
+                    self.labels.entry(name).or_default().push(i);
+                }
+            }
+            if after == (None, None) {
+                self.associations.remove(&i);
+            } else {
+                self.associations.insert(i, after);
+            }
+        }
+        (before.1, after.1)
+    }
+
     /// Read the nodes `log` names (and what depends on them) again; how
     /// many were read.
     fn patch(
@@ -697,6 +741,7 @@ impl Accessibility {
         self.seen.resize(count, 0);
         let mut todo: Vec<usize> = Vec::with_capacity(log.len());
         if !crossed.is_empty() {
+            todo.extend(self.labels.values().flatten().copied());
             let index = |r: u32| usize::try_from(r).unwrap_or(usize::MAX);
             let first = self.roots.partition_point(|&r| index(r) < crossed.start);
             todo.extend(
@@ -713,6 +758,12 @@ impl Accessibility {
                 continue;
             }
             todo.push(i);
+            let (old, new) = self.index_label(frame, i);
+            for name in old.into_iter().filter(|old| Some(*old) != new).chain(new) {
+                if let Some(labels) = self.labels.get(&name) {
+                    todo.extend(labels);
+                }
+            }
             // A tab without a label of its own is named by the text inside it.
             let mut up = frame.nodes.get(i).and_then(|n| n.parent);
             while let Some(p) = up {
@@ -835,7 +886,8 @@ impl Accessibility {
             (x, n.bounds(SIGHT).y - sc.offset.1)
         });
         let hidden = n.parent.is_none() && i < self.floor;
-        let Some(mut inputs) = inputs_of(frame, i, b, set, scrolls, unavailable, outer, space, hidden) else {
+        let Some(mut inputs) = inputs_of(frame, i, b, set, scrolls, unavailable, outer, space, hidden, self.floor)
+        else {
             return NONE;
         };
         let id = id_of(n.id);
@@ -972,6 +1024,7 @@ fn inputs_of<'f>(
     outer: (f32, f32),
     space: (f32, f32),
     hidden: bool,
+    floor: usize,
 ) -> Option<Inputs<'f>> {
     let n = frame.nodes.get(i)?;
     let s = &b.semantics;
@@ -1001,7 +1054,7 @@ fn inputs_of<'f>(
         selection: None,
         read_only: false,
         focusable: b.focus.is_some(),
-        clickable: b.handlers.click.is_some() && b.takes_clicks(),
+        clickable: crate::interact::has_click_action(frame, i, b, floor),
         scrolls_into_view: scrolls,
         // Disabled is inherited in the frame already; unavailable is read
         // down from the slot around it.

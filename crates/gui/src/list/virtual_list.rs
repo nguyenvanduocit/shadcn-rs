@@ -91,8 +91,11 @@ const PLACED: f32 = 0.01;
 /// rows are inserted or removed before it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Anchor {
+    /// Index of the row anchoring the viewport.
     pub row: u64,
+    /// Stable row identity used to follow the anchor across edits, when available.
     pub key: Option<ElementKey>,
+    /// Pixels from the row's top to the viewport's top, negative when the row starts below it.
     pub offset: f32,
 }
 
@@ -207,6 +210,7 @@ impl Heights {
         self.extents = ExtentTree::new(rows, self.extents.estimate());
     }
 
+    /// Borrow the row extents in the order of this height snapshot.
     #[must_use]
     pub fn extents(&self) -> &ExtentTree {
         &self.extents
@@ -232,9 +236,11 @@ fn resize(ext: &mut ExtentTree, rows: u64) {
 /// One row built, as last laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RowLayout {
+    /// Index of the laid-out row.
     pub row: u64,
     /// Its top from the viewport's top (negative above it).
     pub top: f32,
+    /// Height of the row in logical pixels.
     pub height: f32,
 }
 
@@ -244,6 +250,7 @@ pub struct RowLayout {
 pub struct ListLayout {
     /// The viewport's width and height.
     pub width: f32,
+    /// Height of the visible viewport in logical pixels.
     pub viewport: f32,
     /// How far the viewport's top lies below the first row's top, in pixels
     /// (`f64`: exact over any extent a list reaches).
@@ -1236,13 +1243,24 @@ impl ListState {
         let Ok(Some(s)) = LISTS.try_with(|l| l.with_mut(|l| l.remove(self.0))) else {
             return;
         };
-        s.version.dispose_quietly();
-        s.thumb.dispose_quietly();
-        s.thumb_shown.dispose_quietly();
-        s.height.dispose_quietly();
-        s.no_scrollbar.dispose_quietly();
-        s.active_from.dispose_quietly();
-        s.scroll.dispose();
+        // Mark readers dirty before unlinking the signals. A pending value
+        // comparison would lose its dependency if an outer batch is still open.
+        crate::reactive::batch(|| {
+            crate::reactive::trigger(|| {
+                s.version.with(|_| ());
+                s.thumb.with(|_| ());
+                s.thumb_shown.with(|_| ());
+                s.height.with(|_| ());
+                s.no_scrollbar.with(|_| ());
+            });
+            s.version.dispose_quietly();
+            s.thumb.dispose_quietly();
+            s.thumb_shown.dispose_quietly();
+            s.height.dispose_quietly();
+            s.no_scrollbar.dispose_quietly();
+            s.active_from.dispose_quietly();
+            s.scroll.dispose();
+        });
     }
 
     /// Whether its owner has not ended.
@@ -1328,6 +1346,7 @@ impl ListState {
         self.read(|s| s.extents.len()).unwrap_or(0)
     }
 
+    /// Whether the list contains zero rows.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -1411,7 +1430,7 @@ impl ListState {
     /// shared, not copied. The rows measured from now on are noted for this
     /// loan, so [`Self::reorder_with`] adds them to what comes back. A loan
     /// voids the one before: only the latest is taken back. The loan has a
-    /// holder of its own ([`Self::lend_heights_for`]).
+    /// holder of its own (`Self::lend_heights_for`).
     #[must_use]
     pub fn lend_heights(&self) -> Heights {
         self.lend_heights_for(crate::engine::unique_id(&HOLDERS))
@@ -1546,7 +1565,7 @@ impl ListState {
     /// One transaction, as an optimistic one commits (Kung and Robinson,
     /// 1981): every call of `to` runs first, reading only the loan's own
     /// notes (each taken only while the loan is still the list's), and one
-    /// write ([`Self::commit_reorder`], plain [`Self::reorder`]'s too) then
+    /// write (`Self::commit_reorder`, plain [`Self::reorder`]'s too) then
     /// validates everything the mapping could have changed — the loan, the
     /// shape, the rows measured, the anchor, the scroll asked for and the
     /// focused row — and puts the heights, the anchor and the focused row
