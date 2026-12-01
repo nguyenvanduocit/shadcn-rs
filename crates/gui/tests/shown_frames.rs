@@ -19,6 +19,51 @@ use gui::prelude::*;
 use gui::window::Input;
 use gui::{Signal, div};
 
+#[test]
+fn queued_plot_hover_reads_the_picture_that_was_presented() {
+    use gui::chunk::plot::{bars, plot, series};
+    let s = series();
+    s.push(1, 1.);
+    let width = Signal::new(30.);
+    let result = Signal::new(None);
+    let mut scene = Scenario::measuring(
+        move || {
+            let chart = || {
+                plot()
+                    .x(0, 2)
+                    .y(0., 1.)
+                    .mark(bars(s).width(move || width.get()).offset(0.))
+            };
+            div()
+                .child(chart().on_hover(move |h| result.set(h)).build().size(100.))
+                .child(chart().build().size(100.))
+                .into_element()
+        },
+        100,
+        200,
+        1.,
+    )
+    .unwrap();
+    scene.settle().unwrap();
+    let first = scene.presented();
+    assert_eq!(first.drawings.len(), 1);
+    scene.settle().unwrap();
+    assert!(Arc::ptr_eq(&first.drawings, &scene.presented().drawings));
+    for x in [65., 70.] {
+        let queued = scene.queue(Input::PointerMoved { x, y: 70. });
+        width.set(4.);
+        scene.frame("narrow").unwrap();
+        assert!(!Arc::ptr_eq(&first.drawings, &scene.presented().drawings));
+        scene.handle(queued);
+        assert_eq!(result.get().map(|h| h.at), Some((65., 0.)));
+        scene.frame("converge to narrow").unwrap();
+        assert_eq!(result.get(), None);
+        width.set(30.);
+        scene.frame("wide").unwrap();
+        scene.leave();
+    }
+}
+
 /// A frame drawn while the pointer was over the background enters; the
 /// pointer then moves, before that frame's vblank, to where the frame put
 /// a box. By the vblank, with no input more, the box is hovered.

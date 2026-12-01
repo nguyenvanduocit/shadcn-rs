@@ -65,7 +65,7 @@ pub struct Handlers {
     /// focus is ([`Div::on_window_key`]).
     pub(crate) window_key: Option<KeyHandler>,
     pub(crate) secondary_click: Option<Handler<ClickEvent>>,
-    pub(crate) hover: Option<Rc<dyn Fn(bool)>>,
+    pub(crate) hover: Option<Rc<dyn Fn(crate::events::HoverEvent)>>,
     /// Told each move of the pointer over the node, where it is.
     pub(crate) pointer: Option<Handler<crate::events::PointerEvent>>,
     /// Takes the wheel over it before any scroll container above it;
@@ -623,6 +623,17 @@ pub type Figures = Node<Vec<Figure>>;
 pub type Image = Node<ImageSource>;
 /// A [`crate::chunk::Picture`] laid into the node's box (see [`drawing`]).
 pub type Drawn = Node<DrawSpec>;
+
+impl Drawn {
+    pub(crate) fn with_plot_hover(mut self, f: impl Fn(Option<crate::chunk::plot::Hover>) + 'static) -> Self {
+        let update = self.owned(Site::Hover, move |hit: &Option<_>| f(*hit));
+        self.common.handlers.hover = Some(Rc::new(move |event| match event {
+            crate::events::HoverEvent::Plot(hit) => update(&hit),
+            crate::events::HoverEvent::Boundary(_) => {}
+        }));
+        self
+    }
+}
 
 /// What a [`drawing`] draws: made by a closure run where the node is laid
 /// out, under a tracker of its own.
@@ -1852,11 +1863,13 @@ impl<K> Node<K> {
     pub fn on_hover(mut self, f: impl Fn(bool) + 'static) -> Self {
         let f = self.owned(Site::Hover, move |on: &bool| f(*on));
         let before = self.common.handlers.hover.take();
-        self.common.handlers.hover = Some(Rc::new(move |on| {
+        self.common.handlers.hover = Some(Rc::new(move |event| {
             if let Some(b) = &before {
-                b(on);
+                b(event);
             }
-            f(&on);
+            if let crate::events::HoverEvent::Boundary(on) = event {
+                f(&on);
+            }
         }));
         self
     }

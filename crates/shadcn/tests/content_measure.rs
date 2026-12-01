@@ -106,6 +106,7 @@ fn resting_chart_pointer(resize: bool) -> Result<(), ScenarioError> {
             count.set(3);
         }
     });
+    scene.frame("present changed plot")?;
     scene.settle()?;
     let stationary = hovered(&scene);
     let mut fresh = Scenario::measuring(make, 460, 260, 1.0)?;
@@ -121,13 +122,11 @@ fn resting_chart_pointer(resize: bool) -> Result<(), ScenarioError> {
 }
 
 #[test]
-#[ignore = "issue 220: PLOT-HOVER re-hits a mounted plot under a resting pointer"]
 fn resting_pointer_tracks_chart_resize() -> Result<(), ScenarioError> {
     resting_chart_pointer(true)
 }
 
 #[test]
-#[ignore = "issue 220: PLOT-HOVER re-hits a mounted plot under a resting pointer"]
 fn resting_pointer_tracks_chart_append() -> Result<(), ScenarioError> {
     resting_chart_pointer(false)
 }

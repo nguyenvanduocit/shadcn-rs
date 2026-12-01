@@ -988,7 +988,18 @@ fn claiming(f: impl FnOnce()) -> bool {
 }
 
 /// A node's hover handler, told whether the pointer is over it.
-type HoverHandler = std::rc::Rc<dyn Fn(bool)>;
+type HoverHandler = std::rc::Rc<dyn Fn(crate::events::HoverEvent)>;
+
+struct HoveredDrawing {
+    #[cfg(test)]
+    queries: usize,
+    node: ClickNode,
+    owner: Option<crate::reactive::OwnerId>,
+    local: Option<crate::chunk::plot::Hover>,
+    event: crate::events::DrawingHoverEvent,
+    result: Option<crate::chunk::plot::Hover>,
+    handler: HoverHandler,
+}
 
 /// The focused target at keydown, retained across its handler and the
 /// pipeline's refresh before the default action.
@@ -1016,6 +1027,7 @@ pub struct InputState {
     pub(crate) state: UiState,
     /// Where the mouse is, while over the window.
     pointer: Option<(f32, f32)>,
+    drawing_hover: Option<HoveredDrawing>,
     /// The pointers down, each with all it holds.
     pointers: Vec<Pointer>,
     modifiers: Modifiers,
@@ -1077,7 +1089,7 @@ pub struct InputState {
     was: Vec<usize>,
     /// The hover handlers a change tells, gathered after the change is
     /// written ([`Self::commit_hover`]); kept so a move allocates nothing.
-    told: Vec<(HoverHandler, bool)>,
+    told: Vec<(HoverHandler, crate::events::HoverEvent)>,
     /// The layers of the frame input goes to (ADR-0024).
     layers: Stack,
     /// The open focus scopes.
@@ -2047,16 +2059,20 @@ impl InputState {
             p.dragged_label |= (x - p.start.0).hypot(y - p.start.1) > crate::gesture::SLOP;
         }
         let (h, ..) = self.locate(frame, x, y);
+        let drawing = h.and_then(|i| self.plot_hover(frame, i, (x, y)));
         self.chain_from(frame, h);
-        if self.chain_differs(frame, &self.hover_marks, &self.state.hovered) {
+        let boundary = self.chain_differs(frame, &self.hover_marks, &self.state.hovered);
+        if boundary || drawing.is_some() || self.drawing_hover.is_some() {
             let mut was = std::mem::take(&mut self.was);
             let hovered = &self.state.hovered;
             self.hover_marks.take(frame, &mut was, |i| {
                 frame.nodes.get(i).is_some_and(|n| hovered.contains(&n.id))
             });
-            self.commit_hover(frame, was);
+            self.commit_hover(frame, was, drawing);
+            if boundary || !self.told.is_empty() {
+                out = out.merge(Outcome::redraw());
+            }
             self.tell_hover();
-            out = out.merge(Outcome::redraw());
         } else {
             self.hover_marks.mark(frame, &self.chain);
         }
@@ -2071,11 +2087,7 @@ impl InputState {
             for i in frame.ancestors(h) {
                 if let Some(f) = frame.behaviour(i).and_then(|b| b.handlers.pointer.clone()) {
                     let ((x, y), bounds) = shown.event(i, (x, y));
-                    let drawing = frame.nodes.get(i).and_then(|node| match &node.content {
-                        Content::Drawn(picture) => Some((picture.clone(), laid_content_box(node), frame.scale)),
-                        _ => None,
-                    });
-                    f(&crate::events::PointerEvent { x, y, bounds, drawing });
+                    f(&crate::events::PointerEvent { x, y, bounds });
                 }
             }
         }
@@ -2095,6 +2107,54 @@ impl InputState {
             out = out.merge(Outcome::redraw());
         }
         out.merge(self.follow_drags(frame, moved.then_some(PointerId::Mouse)))
+    }
+
+    /// The hit has already won the shown frame's occlusion and clip tests.
+    fn plot_hover(&self, frame: &Frame, i: usize, pointer: (f32, f32)) -> Option<HoveredDrawing> {
+        let shown = self.shown(frame);
+        let (entry, scale) = shown.drawing(i)?;
+        let (picture, area) = (&entry.picture, entry.area);
+        let handler = frame.behaviour(i)?.handlers.hover.as_ref()?;
+        let node = ClickNode::at(frame, i)?;
+        let owner = owner_of(frame, i);
+        let at = shown.local(i, pointer)?;
+        let at = (at.0 + entry.origin.0, at.1 + entry.origin.1);
+        #[cfg(test)]
+        let mut queries = self.drawing_hover.as_ref().map_or(0, |d| d.queries);
+        let local = if let Some(last) = &self.drawing_hover
+            && last.node.id == node.id
+            && last.owner == owner
+            && last.event.picture.same_picture(picture)
+            && (last.event.at, last.event.area, last.event.scale) == (at, area, scale)
+        {
+            last.local
+        } else {
+            let (plot, radius) = crate::chunk::plot::PlotPicture::interactive(picture)?;
+            #[cfg(test)]
+            {
+                queries = queries.saturating_add(1);
+            }
+            plot.hit(at.0, at.1, area, scale, radius)
+        };
+        let result = local.and_then(|mut h| {
+            h.at = shown.local_to_screen(i, (h.at.0 - entry.origin.0, h.at.1 - entry.origin.1))?;
+            Some(h)
+        });
+        Some(HoveredDrawing {
+            node,
+            owner,
+            local,
+            result,
+            handler: handler.clone(),
+            #[cfg(test)]
+            queries,
+            event: crate::events::DrawingHoverEvent {
+                at,
+                area,
+                scale,
+                picture: picture.clone(),
+            },
+        })
     }
 
     /// Move each pointer's drag to where the pointer is in the dragged
@@ -2154,7 +2214,7 @@ impl InputState {
             frame.nodes.get(i).is_some_and(|n| hovered.contains(&n.id))
         });
         self.chain.clear();
-        self.commit_hover(frame, was);
+        self.commit_hover(frame, was, None);
         self.tell_hover();
         Outcome::redraw()
     }
@@ -2169,7 +2229,7 @@ impl InputState {
     /// written, and the next check (the key it is worked out by,
     /// `app::Pipeline::checked`, is written by its caller before this too)
     /// starts from it.
-    fn commit_hover(&mut self, frame: &Frame, was: Vec<usize>) {
+    fn commit_hover(&mut self, frame: &Frame, was: Vec<usize>, drawing: Option<HoveredDrawing>) {
         let mut told = std::mem::take(&mut self.told);
         told.clear();
         // A flag is a signal: writing it runs the effects reading it. In
@@ -2182,9 +2242,28 @@ impl InputState {
                     it.set_hovered(on && !b.disabled, c);
                 }
                 if let Some(f) = &b.handlers.hover {
-                    told.push((std::rc::Rc::clone(f), on));
+                    told.push((std::rc::Rc::clone(f), crate::events::HoverEvent::Boundary(on)));
                 }
             });
+            let same = self
+                .drawing_hover
+                .as_ref()
+                .zip(drawing.as_ref())
+                .is_some_and(|(a, b)| a.node.id == b.node.id && a.owner == b.owner);
+            let old = self.drawing_hover.as_ref().and_then(|d| d.result);
+            if !same
+                && old.is_some()
+                && let Some(d) = &self.drawing_hover
+                && d.node.find(frame).is_some_and(|i| owner_of(frame, i) == d.owner)
+            {
+                told.push((d.handler.clone(), crate::events::HoverEvent::Plot(None)));
+            }
+            if let Some(d) = &drawing
+                && d.result != if same { old } else { None }
+            {
+                told.push((d.handler.clone(), crate::events::HoverEvent::Plot(d.result)));
+            }
+            self.drawing_hover = drawing;
             Self::set_paths(frame, &self.chain, &mut self.state.hovered);
             self.hover_marks.mark(frame, &self.chain);
             self.was = was;
@@ -4456,6 +4535,27 @@ mod tests {
     use crate::inspect::OUTSIDE;
     use crate::layout::layout;
     use crate::styled::Styled;
+
+    #[test]
+    fn steady_plot_hover_skips_the_query_and_paint() -> Result<(), crate::ScenarioError> {
+        use crate::chunk::plot::{line, plot, series};
+        let s = series();
+        s.push(1, 1.);
+        let mut scene = crate::Scenario::measuring(
+            move || plot().mark(line(s)).on_hover(|_| {}).build().size(100.).into_element(),
+            100,
+            100,
+            1.,
+        )?;
+        scene.settle()?;
+        scene.hover(60., 55.);
+        scene.settle()?;
+        let count = |scene: &crate::Scenario| scene.pipeline().input_state().drawing_hover.as_ref().map(|d| d.queries);
+        assert_eq!(count(&scene), Some(1));
+        assert_eq!(scene.frame("steady plot")?.paint.recorded, 0);
+        assert_eq!(count(&scene), Some(1));
+        Ok(())
+    }
 
     fn key(c: &str, primary: bool) -> KeyEvent {
         KeyEvent {

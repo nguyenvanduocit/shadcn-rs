@@ -2417,6 +2417,7 @@ mod tests {
                 owner: None,
             },
             cursor: None,
+            drawing: false,
             below_modal: false,
         };
         let walks = std::cell::Cell::new(0);
@@ -2511,6 +2512,7 @@ mod tests {
                 owner: None,
             },
             cursor: None,
+            drawing: false,
             below_modal: false,
         };
         let view = super::HitView {

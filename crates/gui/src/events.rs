@@ -54,8 +54,21 @@ pub struct PointerEvent {
     pub x: f32,
     pub y: f32,
     pub bounds: Bounds,
-    /// The receiving node's picture and its content box in event coordinates.
-    pub(crate) drawing: Option<(crate::chunk::Drawing, Bounds, f32)>,
+}
+
+/// The mounted picture and the pointer in its content box's coordinate system.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DrawingHoverEvent {
+    pub(crate) at: (f32, f32),
+    pub(crate) area: Bounds,
+    pub(crate) scale: f32,
+    pub(crate) picture: crate::chunk::Drawing,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum HoverEvent {
+    Boundary(bool),
+    Plot(Option<crate::chunk::plot::Hover>),
 }
 
 /// The wheel (or a trackpad's scroll) over a node: where the pointer is

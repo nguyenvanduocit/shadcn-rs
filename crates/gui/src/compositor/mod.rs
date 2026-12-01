@@ -147,6 +147,8 @@ pub struct Hit {
     /// (a span's over its text: [`ShownSpan::cursor`]). A value the frame
     /// shows, as its pixels are: a cursor changed shows with its frame.
     pub cursor: Option<crate::style::Cursor>,
+    /// The target paints drawing content in this frame.
+    pub drawing: bool,
     /// It is below the top modal layer: a gesture latched to it before
     /// that layer opened is routed afresh (the UI's rule).
     pub below_modal: bool,
@@ -303,6 +305,7 @@ pub struct MovingNode {
 /// What the compositor moves by itself, as the painter left it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Compositing {
+    pub drawings: ShownDrawings,
     pub scrollers: Arc<[ScrollNode]>,
     pub hits: Arc<[Hit]>,
     pub moving: Arc<[MovingNode]>,
@@ -318,6 +321,7 @@ pub struct Compositing {
 impl Default for Compositing {
     fn default() -> Self {
         Self {
+            drawings: Arc::default(),
             scrollers: Arc::from(Vec::new()),
             hits: Arc::from(Vec::new()),
             moving: Arc::from(Vec::new()),
@@ -330,6 +334,18 @@ impl Default for Compositing {
 /// The texts of a hit table's boxes ([`Compositing::texts`]): each by the
 /// place of its box in the table, in that order.
 pub type ShownTexts = Arc<[(u32, Arc<ShownText>)]>;
+
+/// Interactive pictures by node, shared across commits until an entry changes.
+pub type ShownDrawings = Arc<std::collections::BTreeMap<NodeKey, ShownDrawing>>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShownDrawing {
+    pub(crate) picture: crate::chunk::Drawing,
+    /// The exact rectangle passed to paint, including its device-pixel phase.
+    pub(crate) area: Bounds,
+    /// The border-box origin in that coordinate system.
+    pub(crate) origin: (f32, f32),
+}
 
 /// The text a box showed, as its frame laid it out: what a point routed
 /// in that frame is hit against for a span or a text offset, so text is
@@ -460,6 +476,8 @@ impl TableIndex {
 crate::engine::engine_local! {
     /// Lookups the render thread made in its tables for a held gesture.
     [Fork] static TABLE_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Drawing-table searches made while comparing what frames show under the pointer.
+    [Fork] static DRAWING_SEARCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// The render thread's lookups in its tables so far (a cost test).
@@ -628,6 +646,7 @@ pub struct Commit {
     pub hits: Option<Arc<[Hit]>>,
     pub moving: Option<Arc<[MovingNode]>>,
     pub texts: Option<ShownTexts>,
+    pub drawings: Option<ShownDrawings>,
     /// The index of the scroll and hit tables, with either when it changed.
     pub(crate) index: Option<Arc<TableIndex>>,
     /// The faces, coordinates and settings the glyphs drawn need.
@@ -657,6 +676,7 @@ impl Commit {
         self.hits = None;
         self.moving = None;
         self.texts = None;
+        self.drawings = None;
         self.index = None;
         self.glyphs = GlyphUpdate::default();
         self.reach.clear();
@@ -698,6 +718,7 @@ impl Commit {
         self.hits = replaced(&before.hits, &nc.hits).then(|| Arc::clone(&nc.hits));
         self.moving = replaced(&before.moving, &nc.moving).then(|| Arc::clone(&nc.moving));
         self.texts = replaced(&before.texts, &nc.texts).then(|| Arc::clone(&nc.texts));
+        self.drawings = (!Arc::ptr_eq(&before.drawings, &nc.drawings)).then(|| Arc::clone(&nc.drawings));
         self.index = (self.scrollers.is_some() || self.hits.is_some()).then(|| Arc::clone(&nc.index));
     }
 
@@ -711,6 +732,7 @@ impl Commit {
             && self.hits.is_none()
             && self.moving.is_none()
             && self.texts.is_none()
+            && self.drawings.is_none()
             && self.glyphs.is_empty()
             && self.size == last.size
             && self.scale == last.scale
@@ -799,6 +821,7 @@ impl MainFrame {
 /// screen is hit-tested through it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Presented {
+    pub drawings: ShownDrawings,
     /// Frames the compositor drew, this one included.
     pub frame: u64,
     /// The last commit it showed.
@@ -870,6 +893,7 @@ impl Presented {
         self.hits = Arc::clone(&scene.compositing.hits);
         self.scrollers = Arc::clone(&scene.compositing.scrollers);
         self.texts = Arc::clone(&scene.compositing.texts);
+        self.drawings = Arc::clone(&scene.compositing.drawings);
         self.scale = scene.scale;
         self.viewport = scene.logical_size();
     }
@@ -897,6 +921,7 @@ impl Presented {
                     owner: None,
                 },
                 cursor: None,
+                drawing: false,
                 below_modal: false,
             })
             .into_iter()
@@ -1030,7 +1055,22 @@ impl Timeline {
 /// brings another span of one paragraph under the pointer changes them),
 /// whether a modal layer is above it, and the cursor the frame showed
 /// there (a cursor changed alone shows when its frame does).
-pub(crate) type Under = (HitTarget, Option<SpanId>, bool, Option<crate::style::Cursor>);
+pub(crate) type Under = (
+    HitTarget,
+    Option<SpanId>,
+    bool,
+    Option<crate::style::Cursor>,
+    Option<PlotUnder>,
+);
+
+/// The inputs to a shown drawing's hit and its mapping back to the screen.
+#[derive(PartialEq)]
+pub(crate) struct PlotUnder {
+    drawing: ShownDrawing,
+    corner: (f32, f32),
+    scale: f32,
+    matrix: Option<[f32; 6]>,
+}
 
 /// [`Under`] at `at` in `frame`.
 pub(crate) fn under(frame: &Presented, at: (f32, f32)) -> Option<Under> {
@@ -1038,10 +1078,32 @@ pub(crate) fn under(frame: &Presented, at: (f32, f32)) -> Option<Under> {
     let (place, h) = view.hit_place(at, |_| true)?;
     let span = frame.span_at(place, || view.local(h, at)).map(|s| (s.span, s.cursor));
     let cursor = span.and_then(|s| s.1).or(h.cursor);
-    Some((h.target, span.map(|s| s.0), h.below_modal, cursor))
+    let plot = frame.drawing_for_hit(h).map(|d| {
+        let off = frame.properties.transform(h.transform).offset;
+        PlotUnder {
+            drawing: d.clone(),
+            corner: (h.rect.x + off.0, h.rect.y + off.1),
+            scale: frame.scale,
+            matrix: frame
+                .properties
+                .matrices(h.transform, 0)
+                .map(|g| g.matrix())
+                .reduce(crate::gpu::path::then),
+        }
+    });
+    Some((h.target, span.map(|s| s.0), h.below_modal, cursor, plot))
 }
 
 impl Presented {
+    fn drawing_for_hit(&self, hit: &Hit) -> Option<&ShownDrawing> {
+        if !hit.drawing {
+            return None;
+        }
+        #[cfg(test)]
+        DRAWING_SEARCHES.with(|count| count.set(count.get().saturating_add(1)));
+        self.drawings.get(&hit.target.key)
+    }
+
     /// The span of the box at `place` in its hits whose text this frame
     /// showed under the point `local` gives (from the box's corner), if
     /// the box showed a paragraph's spans.
@@ -1706,6 +1768,9 @@ impl Compositor {
         }
         if let Some(t) = commit.texts.take() {
             scene.compositing.texts = t;
+        }
+        if let Some(d) = commit.drawings.take() {
+            scene.compositing.drawings = d;
         }
         if let Some(i) = commit.index.take() {
             scene.compositing.index = i;

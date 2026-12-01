@@ -2679,6 +2679,7 @@ mod tests {
             wheel: false,
             target,
             cursor: None,
+            drawing: false,
             below_modal: false,
         }]);
         let mut c = Commit::default();

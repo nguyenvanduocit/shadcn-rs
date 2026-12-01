@@ -1922,6 +1922,70 @@ fn another_span_of_one_paragraph_under_a_resting_pointer_wakes_the_ui() {
     assert_eq!(on_screen.sample(1_500).1, Some(2_000));
 }
 
+#[test]
+fn presenting_over_an_ordinary_node_skips_the_drawing_table() {
+    let timeline = OnScreen::new();
+    let mut released = std::collections::VecDeque::new();
+    let rect = Bounds {
+        x: 0.,
+        y: 0.,
+        width: 32.,
+        height: 32.,
+    };
+    timeline.point(Some((16., 16.)));
+    let frame = |number| Arc::new(Presented::boxed(number, number, Some((7, rect))));
+    timeline.presented(frame(1), &mut released);
+    let before = DRAWING_SEARCHES.with(Cell::get);
+    assert!(!timeline.presented(frame(2), &mut released));
+    eprintln!("Hit occupies {} bytes", size_of::<Hit>());
+    assert_eq!(DRAWING_SEARCHES.with(Cell::get) - before, 0);
+}
+
+#[test]
+fn presented_plot_picture_change_wakes_only_the_pointer_over_it() -> Result<(), crate::ScenarioError> {
+    use crate::chunk::plot::{bars, plot, series};
+    use crate::prelude::*;
+    let rows = series();
+    rows.push(1, 1.);
+    let mut scene = crate::Scenario::measuring(
+        move || {
+            crate::div()
+                .child(
+                    plot()
+                        .x(0, 4)
+                        .y(0., 1.)
+                        .mark(bars(rows))
+                        .on_hover(|_| {})
+                        .build()
+                        .size(100.),
+                )
+                .into_element()
+        },
+        150,
+        100,
+        1.,
+    )?;
+    scene.settle()?;
+    let a = scene.presented();
+    rows.push(3, 1.);
+    scene.settle()?;
+    let b = scene.presented();
+    for (point, wake, searches) in [
+        (Some((80., 60.)), true, 2),
+        (Some((125., 60.)), false, 0),
+        (None, false, 0),
+    ] {
+        let timeline = OnScreen::new();
+        let mut released = std::collections::VecDeque::new();
+        timeline.point(point);
+        timeline.presented(a.clone(), &mut released);
+        let before = DRAWING_SEARCHES.with(Cell::get);
+        assert_eq!(timeline.presented(b.clone(), &mut released), wake);
+        assert_eq!(DRAWING_SEARCHES.with(Cell::get) - before, searches);
+    }
+    Ok(())
+}
+
 /// Review r10, Codex 2: a frame that changes only the cursor its box
 /// shows under a resting pointer changes what the cursor is decided by
 /// there: the UI is woken, and its vblank is when to look again.

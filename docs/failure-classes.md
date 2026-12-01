@@ -135,3 +135,8 @@ Each class names the question to ask and where it bit us.
     replay beside a hung one reported `Hung { frame: 0 }` for a correct app, and 6 of 15 tests failed in parallel.
     FIELD-REPLAY r3 verify (Claude): a wall-clock budget of the log's last stamp + 5 s covered startup too, so at
     load 17–25 a correct 47 ms replay printed `hung at frame 0` and exited 1.*
+26. **A second path to one judgement.** A feature re-derives a result that a shared path owns
+    (hit, hover, focus, the shown frame) by remembered identity, and skips that path's rules
+    (occlusion, clip, modal, coordinate frame) and its state.
+    *PLOT-HOVER r1: a re-hit by id ignored an overlay, an ancestor clip and the compositor scroll,
+    and told a leave twice.*

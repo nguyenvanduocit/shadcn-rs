@@ -12,7 +12,7 @@
 //! A plot's view (`x`, `y`) is a value or a closure bound to signals; its
 //! y can follow the visible points ([`YAuto`], O(log n) through the
 //! series' min/max tree). Hovering a plot finds the point under the
-//! pointer on the CPU from the same tree, in the frame the pointer moved.
+//! pointer on the CPU from the same tree when the pointer or mounted plot changes.
 
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -766,7 +766,9 @@ impl Plot {
     }
 
     /// Told the point under the pointer (`None` when there is none or it
-    /// leaves), in the frame it moved. A bar is hit within its painted
+    /// leaves). A change to the presented picture or its box updates the hit
+    /// under a resting pointer. A view bound to it paints in the following frame.
+    /// A bar is hit within its painted
     /// shape; overlapping bars use paint order. Lines and areas nominate
     /// their nearest point by x, and dots nominate the nearest within
     /// [`Self::hover_radius`].
@@ -839,7 +841,7 @@ impl Plot {
     #[must_use]
     pub fn build(mut self) -> Drawn {
         let hover = self.hover.take();
-        let radius = self.hover_radius;
+        let hover_radius = hover.as_ref().map(|_| self.hover_radius.to_bits());
         let el = drawing(move || {
             let v = self.resolve();
             let view = MarkView {
@@ -850,28 +852,23 @@ impl Plot {
                 base: self.base,
             };
             let marks = self.marks.iter().filter_map(|m| m.resolve(view)).collect();
-            Drawing::new(PlotPicture { view, marks })
+            Drawing::new(PlotPicture {
+                view,
+                marks,
+                hover_radius,
+            })
         });
         let Some(hover) = hover else { return el };
-        let leave = Rc::clone(&hover);
-        el.on_pointer_move(move |e| {
-            let hit = e
-                .drawing
-                .as_ref()
-                .and_then(|(drawing, area, scale)| drawing.get::<PlotPicture>()?.hit(e.x, e.y, *area, *scale, radius));
-            hover(hit);
-        })
-        .on_hover(move |inside| {
-            if !inside {
-                leave(None);
-            }
-        })
+        el.with_plot_hover(move |hit| hover(hit))
     }
 }
 
 impl PlotPicture {
     /// The point under window pixel `(px, py)` of a plot in `b`.
-    fn hit(&self, px: f32, py: f32, b: Bounds, scale: f32, radius: f32) -> Option<Hover> {
+    pub(crate) fn hit(&self, px: f32, py: f32, b: Bounds, scale: f32, radius: f32) -> Option<Hover> {
+        if !b.contains(px, py) {
+            return None;
+        }
         let v = self.view;
         let span = i128::from(v.x1).saturating_sub(i128::from(v.x0)).max(1);
         let kx = f64::from(b.width.max(1e-3)) / super::kinds::i128_f64(span);
@@ -1019,9 +1016,18 @@ impl RuleParams {
 
 /// A plot as one frame drew it.
 #[derive(Debug, PartialEq)]
-struct PlotPicture {
+pub(crate) struct PlotPicture {
     view: MarkView,
     marks: Vec<PlotMark>,
+    // Preserve equality of the mounted picture even for a NaN radius.
+    hover_radius: Option<u32>,
+}
+
+impl PlotPicture {
+    pub(crate) fn interactive(drawing: &Drawing) -> Option<(&Self, f32)> {
+        let plot = drawing.get::<Self>()?;
+        Some((plot, f32::from_bits(plot.hover_radius?)))
+    }
 }
 
 impl Picture for PlotPicture {

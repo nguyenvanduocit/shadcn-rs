@@ -467,6 +467,23 @@ impl<'a> Shown<'a> {
         Some((fx - b.x, fy - b.y))
     }
 
+    pub(super) fn drawing(&self, i: usize) -> Option<(&crate::compositor::ShownDrawing, f32)> {
+        let shown = self.presented?;
+        let node = self.frame.nodes.get(i)?;
+        if !matches!(node.content, Content::Drawn(_)) {
+            return None;
+        }
+        let key = NodeKey::of(node.id);
+        Some((shown.drawings.get(&key)?, shown.scale))
+    }
+
+    pub(super) fn local_to_screen(&self, i: usize, point: (f32, f32)) -> Option<(f32, f32)> {
+        match self.place(i) {
+            Placing::Shown(a) if a.own => Some(a.screen(point)),
+            _ => None,
+        }
+    }
+
     /// The box an event names node `i` by: the box the frame showed it as
     /// (its size), where the frame laid out has the node (the origin its
     /// points are given from, [`Self::to_node`]), so a point and the box

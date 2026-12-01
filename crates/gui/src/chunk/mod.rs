@@ -284,6 +284,9 @@ pub trait Picture: std::fmt::Debug + PartialEq + Send + Sync + 'static {
 pub struct Drawing(Arc<dyn Erased>);
 
 impl Drawing {
+    pub(crate) fn same_picture(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
     #[must_use]
     pub fn new(d: impl Picture) -> Self {
         Self(Arc::new(d))

@@ -818,6 +818,17 @@ fn from_corner(node: &FrameNode, b: Bounds) -> Bounds {
     }
 }
 
+fn shown_drawing(node: &FrameNode) -> Option<crate::compositor::ShownDrawing> {
+    let Content::Drawn(d) = &node.content else { return None };
+    crate::chunk::plot::PlotPicture::interactive(d)?;
+    let b = node.bounds(SIGHT);
+    Some(crate::compositor::ShownDrawing {
+        picture: d.clone(),
+        area: node.content_box(SIGHT),
+        origin: (b.x, b.y),
+    })
+}
+
 /// The spans of node `i` that take the pointer, each box its text took
 /// with the span's index, from its corner.
 fn span_boxes<'a>(
@@ -1371,6 +1382,26 @@ impl Painter {
                     let (scrollers, hits, moving) = self.tables(frame);
                     self.keep_compositing(scrollers, hits, moving);
                     self.scene.compositing = self.compositing.clone();
+                } else {
+                    for &i in &self.work {
+                        let Some(node) = frame.nodes.get(i) else { continue };
+                        if !matches!(node.content, Content::Drawn(_)) {
+                            continue;
+                        }
+                        let key = NodeKey::of(node.id);
+                        let next = shown_drawing(node).filter(|_| frame.takes_pointer(i));
+                        if self.compositing.drawings.get(&key) != next.as_ref() {
+                            let table = Arc::make_mut(&mut self.compositing.drawings);
+                            if let Some(entry) = next {
+                                table.insert(key, entry);
+                            } else {
+                                table.remove(&key);
+                            }
+                        }
+                    }
+                    if !Arc::ptr_eq(&before.drawings, &self.compositing.drawings) {
+                        self.scene.compositing.drawings = self.compositing.drawings.clone();
+                    }
                 }
                 self.schedule_blink();
                 commit.tables(&self.scene, &before);
@@ -1639,6 +1670,7 @@ impl Painter {
         let mut scrollers: Vec<ScrollNode> = Vec::new();
         let mut hits: Vec<Hit> = Vec::new();
         let mut moving: Vec<MovingNode> = Vec::new();
+        let mut drawings = std::collections::BTreeMap::new();
         let was = std::mem::take(&mut self.scroll_instances);
         // The scroll container each node is in, itself when it is one.
         let mut scroller_of: Vec<Option<u32>> = Vec::with_capacity(frame.nodes.len());
@@ -1677,6 +1709,7 @@ impl Painter {
                         owner: None,
                     },
                     cursor: None,
+                    drawing: false,
                     below_modal: false,
                 });
             }
@@ -1733,6 +1766,9 @@ impl Painter {
             };
             scroller_of.push(within);
             let takes = frame.takes_pointer(i);
+            if takes && let Some(entry) = shown_drawing(node) {
+                drawings.insert(NodeKey::of(node.id), entry);
+            }
             self.hit_rect.push(takes.then(|| hit_box(node)));
             // The text its box shows input: the one the last tables had,
             // while it shows the same.
@@ -1763,6 +1799,7 @@ impl Painter {
                         owner: instance.or_else(|| frame.behaviour(i).and_then(|b| b.handlers.owner)),
                     },
                     cursor,
+                    drawing: matches!(node.content, Content::Drawn(_)),
                     below_modal: i < floor,
                 });
             }
@@ -1777,6 +1814,9 @@ impl Painter {
                     turns: m.curves.turns(),
                 });
             }
+        }
+        if *self.compositing.drawings != drawings {
+            self.compositing.drawings = Arc::new(drawings);
         }
         (scrollers, hits, moving)
     }
