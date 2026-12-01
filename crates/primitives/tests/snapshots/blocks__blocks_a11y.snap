@@ -16,3 +16,5 @@ Window "w"
         Label "Bold"
       Button disabled
         Label "Italic" disabled
+  Log
+  Log

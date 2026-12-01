@@ -337,6 +337,8 @@ pub(crate) const CLOSE_ROUNDS: usize = 64;
 /// rollback undoes (ADR-0028, rule 4).
 #[derive(Clone, Default)]
 struct WindowWork {
+    /// The pipeline owns speech. A turn resolves its queue through this window's entry.
+    speech: std::rc::Weak<std::cell::RefCell<crate::access::Speech>>,
     /// Where it is in its life ([`Life`]).
     life: Life,
     /// The effects made in it that no scope owns (made at a turn's top,
@@ -357,7 +359,13 @@ impl crate::engine::Parts for WindowWork {
     /// Each effect handle and each weak obligation on its own box (S9).
     /// Every field named (the drain lint).
     fn parts(self, out: &mut Vec<Box<dyn std::any::Any>>) {
-        let Self { life, effects, owned } = self;
+        let Self {
+            life,
+            effects,
+            owned,
+            speech,
+        } = self;
+        speech.parts(out);
         for e in effects {
             crate::engine::whole(e, out);
         }
@@ -403,6 +411,22 @@ pub(crate) fn registry_summary() -> String {
         work.into_iter().map(|(_, w)| w).collect::<Vec<_>>(),
         focus.into_iter().map(|(_, h)| h).collect::<Vec<_>>()
     )
+}
+
+/// Connect a live pipeline's queue to the window that owns it.
+pub(crate) fn attach_speech(speech: &Rc<std::cell::RefCell<crate::access::Speech>>) {
+    if !crate::engine::forking() {
+        window_work(window_id().get(), |w| w.speech = Rc::downgrade(speech));
+    }
+}
+
+/// Resolve the queue only in the live world.
+pub(crate) fn speech_queue() -> Option<Rc<std::cell::RefCell<crate::access::Speech>>> {
+    if crate::engine::forking() {
+        return None;
+    }
+    let salt = window_id().get();
+    WINDOW_WORK.with_borrow(|windows| windows.get(&salt)?.speech.upgrade())
 }
 
 /// Write window `salt`'s work, if it is open and the table not borrowed.
@@ -886,6 +910,7 @@ impl FocusHandle {
 
     /// Whether this handle holds focus (reactive).
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn is_focused(self) -> bool {
         focused() == Some(self.id)
     }
@@ -929,6 +954,7 @@ pub fn window_id() -> WindowId {
 
 /// The focused element, if any (reactive).
 #[must_use]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn focused() -> Option<FocusId> {
     current().focused.get()
 }
@@ -936,6 +962,7 @@ pub fn focused() -> Option<FocusId> {
 /// Whether the current focus shows its ring: the user was at the keyboard
 /// when it moved there (reactive).
 #[must_use]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn focus_visible() -> bool {
     current().visible.get()
 }

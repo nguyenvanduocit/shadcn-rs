@@ -29,3 +29,5 @@ Window "w"
             Label "10"
     Heading level=2
       Label "Event Date, February 2024"
+  Log
+  Log

@@ -5,3 +5,5 @@ expression: a11y(&s)
 Window "w"
   ComboBox "Fruit" value="Banana" expanded=false required
     Label "Banana"
+  Log
+  Log

@@ -19,3 +19,5 @@ Window "w"
       Label "Payment"
       Label "How to pay"
     Status "Step 2 of 3" live=Polite
+  Log live=Polite
+  Log live=Assertive

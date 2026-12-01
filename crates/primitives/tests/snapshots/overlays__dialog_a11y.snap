@@ -12,3 +12,5 @@ Window "w"
       Label "Make changes here."
       GenericContainer
         Label "Save"
+  Log live=Polite
+  Log live=Assertive

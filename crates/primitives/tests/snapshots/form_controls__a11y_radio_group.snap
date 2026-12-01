@@ -9,3 +9,5 @@ Window "w"
       Label "x"
     RadioButton False disabled
       Label "y" disabled
+  Log live=Polite
+  Log live=Assertive

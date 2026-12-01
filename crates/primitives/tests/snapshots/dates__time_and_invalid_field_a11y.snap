@@ -18,3 +18,5 @@ Window "w"
         Label "02"
       SpinButton "Year" value=2024 in 1..=9999 text="2024" invalid readonly
         Label "2024"
+  Log
+  Log

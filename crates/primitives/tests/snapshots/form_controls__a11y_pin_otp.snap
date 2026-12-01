@@ -11,3 +11,5 @@ Window "w"
     Label
       Label "Code sent"
     TextInput "" labelled_by=["Code sent"]
+  Log live=Polite
+  Log live=Assertive

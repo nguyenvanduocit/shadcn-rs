@@ -10,3 +10,5 @@ Window "w"
       Label "--"
     SpinButton "Seconds" value=none in 0..=59 text="Blank"
       Label "--"
+  Log
+  Log

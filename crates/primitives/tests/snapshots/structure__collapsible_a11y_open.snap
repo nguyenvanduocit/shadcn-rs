@@ -10,3 +10,5 @@ Window "w"
           Label "Toggle"
         GenericContainer
           Label "Body"
+  Log live=Polite
+  Log live=Assertive

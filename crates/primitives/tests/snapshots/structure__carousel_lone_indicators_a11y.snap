@@ -23,3 +23,5 @@ Window "w"
           Label "Dot 3"
         Button "Go to slide 4" controls=GenericContainer
           Label "Dot 4"
+  Log live=Polite
+  Log live=Assertive

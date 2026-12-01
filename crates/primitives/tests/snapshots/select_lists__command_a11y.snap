@@ -70,3 +70,5 @@ Window "w"
           ListBoxOption description="Numbers" 19/111 selected=false
             Label "number 1207"
       GenericContainer
+  Log
+  Log

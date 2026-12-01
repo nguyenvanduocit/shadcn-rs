@@ -11,3 +11,5 @@ Window "w"
       Label "Saved"
     Group
       Label "Failed"
+  Log live=Polite
+  Log live=Assertive

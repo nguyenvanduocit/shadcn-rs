@@ -18,3 +18,5 @@ Window "w"
       Label "AM"
     Button "Show date picker"
     GenericContainer
+  Log
+  Log

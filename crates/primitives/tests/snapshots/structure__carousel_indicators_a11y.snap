@@ -24,3 +24,5 @@ Window "w"
             Label "Dot 3"
           Tab "Slide 4" selected controls=TabPanel
             Label "Dot 4"
+  Log live=Polite
+  Log live=Assertive

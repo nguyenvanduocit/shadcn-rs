@@ -5,3 +5,5 @@ expression: dump(&whole)
 Window "w"
   GenericContainer
     Button "Edit"
+  Log
+  Log

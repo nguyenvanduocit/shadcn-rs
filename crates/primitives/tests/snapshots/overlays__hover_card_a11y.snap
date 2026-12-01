@@ -9,3 +9,5 @@ Window "w"
       GenericContainer
         Label "@user"
   GenericContainer
+  Log live=Polite
+  Log live=Assertive

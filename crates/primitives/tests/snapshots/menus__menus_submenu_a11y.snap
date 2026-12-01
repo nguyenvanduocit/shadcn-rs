@@ -19,3 +19,5 @@ Window "w"
       Label "Child"
     MenuItem
       Label "Kid"
+  Log
+  Log

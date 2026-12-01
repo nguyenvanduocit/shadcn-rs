@@ -11,3 +11,5 @@ Window "w"
           GenericContainer
             GenericContainer
               Label "Photo"
+  Log live=Polite
+  Log live=Assertive

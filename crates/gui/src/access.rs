@@ -61,6 +61,10 @@ use crate::layout::{Behaviour, Changed, Content, Frame, FrameNode, ReadAt, Since
 use crate::style::ResolvedText;
 use crate::text::{TextRun, TextSystem};
 
+mod announcement;
+pub(crate) use announcement::Speech;
+pub use announcement::{Announcement, Live, SharedString, announce};
+
 /// Where the application declared a virtual row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowSource {
@@ -396,6 +400,8 @@ struct Read {
 /// moved) is read whole, still sending only what differs.
 #[derive(Default)]
 pub struct Accessibility {
+    speech: announcement::Sent,
+    last_sent_focus: Option<NodeId>,
     kept: foldhash::HashMap<NodeId, Kept>,
     window: Option<WindowKept>,
     stamp: u64,
@@ -427,6 +433,8 @@ impl Accessibility {
     /// Forget what was sent: the next update is the whole tree (a screen
     /// reader connected again, or went away).
     pub fn reset(&mut self) {
+        self.speech = announcement::Sent::default();
+        self.last_sent_focus = None;
         self.kept.clear();
         self.window = None;
         self.read = ReadAt::default();
@@ -436,6 +444,41 @@ impl Accessibility {
     #[must_use]
     pub fn stats(&self) -> AccessStats {
         self.stats
+    }
+
+    pub(crate) fn admit_next_announcement(&mut self, speech: &mut Speech) {
+        if !crate::engine::forking() {
+            self.speech.admit_next(speech, self.window.is_none());
+        }
+    }
+
+    pub(crate) fn check_delivery_of(&mut self, live: &Self) {
+        self.speech.through = live.speech.through;
+    }
+
+    /// Update the adapter between frames without resolving any view inputs.
+    pub(crate) fn speech_delta(&mut self) -> Option<TreeUpdate> {
+        let focus = self.last_sent_focus?;
+        let started = Instant::now();
+        let mut nodes = Vec::new();
+        let speech_nodes = self.speech.update(false, &mut nodes);
+        self.stats = AccessStats {
+            nodes: self
+                .kept
+                .len()
+                .saturating_add(1)
+                .saturating_add(self.runs)
+                .saturating_add(speech_nodes),
+            sent: nodes.len(),
+            took: started.elapsed(),
+            ..AccessStats::default()
+        };
+        Some(TreeUpdate {
+            nodes,
+            tree: None,
+            tree_id: TreeId::ROOT,
+            focus,
+        })
     }
 
     /// The update that brings the tree last sent to `frame` (the whole
@@ -533,6 +576,7 @@ impl Accessibility {
                         .flatten()
                         .map(|s| s.id)
                 })
+                .chain(announcement::REGIONS)
                 .collect()
         } else {
             self.window.as_ref().map(|w| w.children.clone()).unwrap_or_default()
@@ -558,10 +602,17 @@ impl Accessibility {
             info
         });
         let focus = focused.and_then(|f| self.focus.get(&f).copied()).unwrap_or(WINDOW);
+        self.last_sent_focus = Some(focus);
+        let speech_nodes = self.speech.update(full, &mut nodes);
         self.stats = AccessStats {
             sent: nodes.len(),
             visited,
-            nodes: self.kept.len().saturating_add(1).saturating_add(self.runs),
+            nodes: self
+                .kept
+                .len()
+                .saturating_add(1)
+                .saturating_add(self.runs)
+                .saturating_add(speech_nodes),
             full,
             compared,
             runs_built,
@@ -875,6 +926,9 @@ impl Accessibility {
     /// Whether this holds the tree `other` holds (the debug check that an
     /// update read incrementally equals one read whole); what differs.
     pub(crate) fn differs_from(&self, other: &Self) -> Option<String> {
+        if self.speech != other.speech {
+            return Some("live announcement regions".to_owned());
+        }
         if self.window != other.window {
             return Some("the window node".to_owned());
         }

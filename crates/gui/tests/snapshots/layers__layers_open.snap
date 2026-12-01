@@ -14,3 +14,5 @@ Window "w"
           Label "Vega"
         ListBoxOption
           Label "Nova"
+  Log
+  Log

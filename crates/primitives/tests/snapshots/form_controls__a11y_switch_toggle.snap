@@ -8,3 +8,5 @@ Window "w"
     Switch "Wi-Fi" required True
     Button "Bold" True disabled
     Button "Italic" False
+  Log live=Polite
+  Log live=Assertive

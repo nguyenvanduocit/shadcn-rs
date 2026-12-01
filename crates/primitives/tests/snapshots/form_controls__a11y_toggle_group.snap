@@ -8,3 +8,5 @@ Window "w"
       Label "a"
     Button True
       Label "b"
+  Log live=Polite
+  Log live=Assertive

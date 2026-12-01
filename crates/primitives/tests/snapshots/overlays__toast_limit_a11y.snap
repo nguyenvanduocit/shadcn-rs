@@ -13,3 +13,5 @@ Window "w"
         Status "Notification. New." live=Polite
       Group
         Label "New"
+  Log live=Polite
+  Log live=Assertive

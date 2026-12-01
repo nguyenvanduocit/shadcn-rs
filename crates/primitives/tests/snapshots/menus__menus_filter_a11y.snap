@@ -19,3 +19,5 @@ Window "w"
       Label "Date"
     MenuItem
       Label "Elder"
+  Log
+  Log

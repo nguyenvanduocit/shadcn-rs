@@ -10,3 +10,5 @@ Window "w"
       Label "Y" disabled
     Button "Z"
       Label "Z"
+  Log
+  Log

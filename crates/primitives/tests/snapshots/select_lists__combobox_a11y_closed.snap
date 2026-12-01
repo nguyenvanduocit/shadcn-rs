@@ -8,3 +8,5 @@ Window "w"
       ComboBox "apple" expanded=false autocomplete=List
         TextRun "apple"
     GenericContainer
+  Log
+  Log

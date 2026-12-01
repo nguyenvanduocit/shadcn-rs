@@ -29,3 +29,5 @@ Window "w"
           Label "Next"
         Button "Last Page"
           Label "Last"
+  Log live=Polite
+  Log live=Assertive

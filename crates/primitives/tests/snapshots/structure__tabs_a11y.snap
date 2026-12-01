@@ -16,3 +16,5 @@ Window "w"
             Label "Three"
         TabPanel labelled-by=One
           Label "Panel one"
+  Log live=Polite
+  Log live=Assertive

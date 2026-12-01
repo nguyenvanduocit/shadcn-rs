@@ -11,3 +11,5 @@ Window "w"
       Heading "Move goal" level=2
       GenericContainer
         Label "Submit"
+  Log live=Polite
+  Log live=Assertive

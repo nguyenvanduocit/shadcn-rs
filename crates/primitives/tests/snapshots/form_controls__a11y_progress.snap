@@ -6,3 +6,5 @@ Window "w"
   GenericContainer
     ProgressIndicator "30%" value=30 in 0..=100
     ProgressIndicator value=none in 0..=100
+  Log live=Polite
+  Log live=Assertive

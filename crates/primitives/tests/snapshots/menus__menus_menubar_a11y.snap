@@ -19,3 +19,5 @@ Window "w"
       Label "File 0"
     MenuItem
       Label "File 1"
+  Log
+  Log

@@ -14,3 +14,5 @@ Window "w"
         Label "Continue"
       Button
         Label "Cancel"
+  Log live=Polite
+  Log live=Assertive

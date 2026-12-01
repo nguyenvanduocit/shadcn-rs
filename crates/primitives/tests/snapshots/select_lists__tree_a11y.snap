@@ -8,3 +8,5 @@ Window "w"
       Label "docs"
     TreeItem level=1 2/2 selected=false
       Label "readme"
+  Log
+  Log

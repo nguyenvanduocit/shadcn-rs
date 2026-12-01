@@ -17,3 +17,5 @@ Window "w"
         Label "Cherry"
       ListBoxOption selected=false
         Label "Grapes"
+  Log
+  Log

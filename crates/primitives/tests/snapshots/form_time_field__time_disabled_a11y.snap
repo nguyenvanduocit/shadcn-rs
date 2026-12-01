@@ -10,3 +10,5 @@ Window "w"
       Label "--" disabled
     SpinButton "Seconds" value=none in 0..=59 text="Blank" disabled
       Label "--" disabled
+  Log
+  Log

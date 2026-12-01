@@ -10,3 +10,5 @@ Window "w"
     CheckBox "a" True
     CheckBox "b" True
     CheckBox "c" False disabled focusable
+  Log live=Polite
+  Log live=Assertive

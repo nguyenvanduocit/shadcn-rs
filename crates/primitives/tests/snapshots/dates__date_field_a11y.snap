@@ -16,3 +16,5 @@ Window "w"
       Label "03"
     SpinButton "AM/PM" value=0 in 0..=1 text="AM"
       Label "AM"
+  Log
+  Log

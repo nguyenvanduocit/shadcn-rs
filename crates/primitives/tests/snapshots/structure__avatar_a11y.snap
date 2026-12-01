@@ -9,3 +9,5 @@ Window "w"
       GenericContainer
         GenericContainer
           Label "CN"
+  Log live=Polite
+  Log live=Assertive

@@ -15,3 +15,5 @@ Window "w"
           Label "Prev" disabled
         Button "Next slide" controls=GenericContainer
           Label "Next"
+  Log live=Polite
+  Log live=Assertive

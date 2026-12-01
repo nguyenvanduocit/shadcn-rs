@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use proc_macro2::{TokenStream, TokenTree};
+use syn::{Meta, Token, punctuated::Punctuated};
 
 /// The crates the lints read.
 pub const CRATES: &[&str] = &["gui", "primitives", "shadcn"];
@@ -55,11 +55,44 @@ pub fn parsed() -> Vec<(String, syn::File)> {
     all
 }
 
-/// Whether `attrs` hold a `#[cfg(..)]` naming `test`.
+/// Whether an item's cfg requires a test build.
 pub fn is_test(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(|a| {
-        a.path().is_ident("cfg")
-            && a.parse_args::<TokenStream>()
-                .is_ok_and(|t| t.into_iter().any(|t| matches!(t, TokenTree::Ident(i) if i == "test")))
-    })
+    attrs
+        .iter()
+        .any(|a| a.path().is_ident("cfg") && a.parse_args::<Meta>().is_ok_and(|m| requires_test(&m)))
+}
+
+fn requires_test(meta: &Meta) -> bool {
+    match meta {
+        Meta::Path(path) => path.is_ident("test"),
+        Meta::List(list) if list.path.is_ident("all") || list.path.is_ident("any") => {
+            let Ok(arms) = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated) else {
+                return false;
+            };
+            if list.path.is_ident("all") {
+                arms.iter().any(requires_test)
+            } else {
+                !arms.is_empty() && arms.iter().all(requires_test)
+            }
+        }
+        _ => false,
+    }
+}
+
+#[test]
+fn only_cfgs_that_require_test_are_excluded() {
+    for (predicate, expected) in [
+        ("test", true),
+        ("all(test, debug_assertions)", true),
+        ("not(test)", false),
+        ("any(test, feature = \"x\")", false),
+        ("any(all(test, unix), all(windows, test))", true),
+        ("all(debug_assertions, any(test, not(test)))", false),
+        ("all(unix, not(not(test)))", false),
+        ("test = \"x\"", false),
+    ] {
+        let item: syn::ItemStruct = syn::parse_str(&format!("#[cfg({predicate})] struct Subject;"))
+            .unwrap_or_else(|e| panic!("invalid test cfg {predicate}: {e}"));
+        assert_eq!(is_test(&item.attrs), expected, "{predicate}");
+    }
 }

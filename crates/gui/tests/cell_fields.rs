@@ -63,6 +63,9 @@ const FIELDS: &[(&str, &str, ForkPolicyReason, &str)] = &[
     ("gui:canvas/mod.rs", "PathBody.levels", ForkPolicyReason::Immutable, "the path simplified per level: a pure function of the path and the level, the last few kept"),
     ("gui:clip.rs", "HitIndex.placed", ForkPolicyReason::Immutable, "the spaces placed for the frames hit last: a pure function of the index and the frame's key"),
     // One thread's plumbing, or the pipeline's own: no check runs on it or reaches it.
+    ("gui:access/announcement.rs", "Withdrawal.queue", ForkPolicyReason::Plumbing, "weak live speech queue; Ends routes withdrawal to the creating world"),
+    ("gui:app.rs", "Pipeline.speech", ForkPolicyReason::Plumbing, "the pipeline's access delivery state; forked code cannot publish, consume its wake or clear the live queue"),
+    ("gui:focus.rs", "WindowWork.speech", ForkPolicyReason::Plumbing, "weak link to this window's pipeline-owned speech queue; attachment and lookup refuse forks"),
     ("gui:canvas/planner.rs", "Shared.queue", ForkPolicyReason::Plumbing, "the planner's worker pool: the UI thread hands work to its workers"),
     ("gui:chunk/readback.rs", "Flight.state", ForkPolicyReason::Plumbing, "a readback's map state, set by the GPU's map callback (the render thread's device)"),
     ("gui:chunk/series.rs", "Page.data", ForkPolicyReason::Plumbing, "a page the render thread reads to upload; private (ADR-0035, D5), read through `Page::with`, written only through `&mut SeriesState`, its signal's, which a check cannot write live"),

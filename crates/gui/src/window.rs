@@ -211,6 +211,11 @@ pub trait WindowHandler {
     /// What a screen reader must be told of the last frame, at `scale`:
     /// what changed since the last update, the whole tree after a reset.
     fn access_update(&mut self, scale: f32, title: &str) -> accesskit::TreeUpdate;
+
+    /// Another access delta is ready, independently of rendering.
+    fn next_access_delta(&mut self) -> Option<accesskit::TreeUpdate> {
+        None
+    }
     /// The screen reader connected again or went away: the next update is
     /// the whole tree.
     fn access_reset(&mut self);
@@ -621,6 +626,9 @@ pub(crate) fn ui_loop(
     };
     loop {
         let wake = handler.idle(link);
+        while access && let Some(update) = handler.next_access_delta() {
+            platform(ToPlatform::Access(Box::new(update)));
+        }
         // Hover converged on the frame on screen as the handler idled (a
         // timer at a frame's vblank, a frame entered): the cursor follows
         // it with no input, as Blink's fake mouse move updates hover and

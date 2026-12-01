@@ -119,3 +119,5 @@ Window "w"
       Heading level=2
         Label "Event Date, February 2024"
     GenericContainer "after"
+  Log
+  Log

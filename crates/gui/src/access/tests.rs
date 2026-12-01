@@ -191,6 +191,280 @@ fn an_update_holds_the_nodes_that_changed_and_parents_whose_children_did() {
 
 struct Quiet;
 
+#[derive(Default)]
+struct Spoken(Vec<String>);
+
+impl TreeChangeHandler for Spoken {
+    fn node_added(&mut self, node: &NodeRef<'_>) {
+        if node.live() != accesskit::Live::Off
+            && let Some(label) = node.label()
+        {
+            self.0.push(label);
+        }
+    }
+    fn node_updated(&mut self, _: &NodeRef<'_>, _: &NodeRef<'_>) {}
+    fn node_removed(&mut self, _: &NodeRef<'_>) {}
+    fn focus_moved(&mut self, _: Option<&NodeRef<'_>>, _: Option<&NodeRef<'_>>) {}
+}
+
+#[test]
+fn announcement_from_disposed_scope_is_inert() {
+    let mut p = crate::app::Pipeline::new(div, false);
+    let scope = crate::reactive::Scope::new();
+    let _h = p.read(|| {
+        scope.run(|| {
+            scope.dispose();
+            announce("late", Live::Polite)
+        })
+    });
+    assert!(
+        !p.access_tree(1.0, "")
+            .nodes
+            .iter()
+            .any(|(_, n)| n.label() == Some("late"))
+    );
+}
+
+#[test]
+fn announcement_callbacks_keep_burst_order_without_a_new_frame() {
+    let mut p = crate::app::Pipeline::new(div, false);
+    let mut tree = Tree::new(p.access_update(1.0, ""), true);
+    let messages: Vec<_> = (0..8).map(|i| format!("message {i}")).collect();
+    let _h = p.read(|| {
+        messages
+            .iter()
+            .map(|m| announce(m.as_str(), Live::Polite))
+            .collect::<Vec<_>>()
+    });
+    let mut spoken = Spoken::default();
+    for _ in &messages {
+        tree.update_and_process_changes(p.access_update(1.0, ""), &mut spoken);
+    }
+    assert_eq!(spoken.0, messages);
+}
+
+#[test]
+fn announcement_late_label_preserves_published_speech() {
+    let mut p = crate::app::Pipeline::new(div, false);
+    p.access_update(1.0, "");
+    let handle = p.read(|| announce("ready", Live::Assertive).label("First")).unwrap();
+    p.access_update(1.0, "");
+    let _handle = handle.label("Second");
+    assert!(p.access_update(1.0, "").nodes.is_empty());
+    assert!(
+        p.access_tree(1.0, "")
+            .nodes
+            .iter()
+            .any(|(_, n)| n.label() == Some("First ready"))
+    );
+}
+
+#[test]
+fn announcement_lifetime_and_window_isolation() {
+    let mut a = crate::app::Pipeline::new(div, false);
+    let mut b = crate::app::Pipeline::new(div, false);
+    let scope = crate::reactive::Scope::new();
+    let add = |p: &mut crate::app::Pipeline, message| {
+        p.read(|| scope.run(|| announce(message, Live::Polite).label("Status")))
+            .unwrap()
+    };
+    let first = add(&mut a, "first");
+    let _second = add(&mut b, "second");
+    let spoken = |p: &mut crate::app::Pipeline| {
+        p.access_tree(1.0, "")
+            .nodes
+            .into_iter()
+            .filter_map(|(id, n)| {
+                n.label()
+                    .filter(|s| s.starts_with("Status"))
+                    .map(|s| (id, s.to_owned()))
+            })
+            .collect::<Vec<_>>()
+    };
+    let first_id = spoken(&mut a);
+    assert_eq!(first_id.len(), 1);
+    assert_eq!(first_id[0].1, "Status first");
+    assert_eq!(spoken(&mut b), [(first_id[0].0, "Status second".to_owned())]);
+    let _withdrawn = add(&mut a, "withdrawn before publication");
+    scope.dispose();
+    let _late = first.label("Status late");
+    assert!(spoken(&mut a).is_empty() && spoken(&mut b).is_empty());
+}
+
+#[test]
+fn announcement_generator_replays_order_drop_and_timeout() {
+    for seed in crate::testing::seeds(5, &[]) {
+        let mut rng = crate::testing::Rng::new(seed);
+        // Exercise the same retained view edits as the access delta referee.
+        let rows = Signal::new(1_usize);
+        let mut s = Scenario::measuring(page(Signal::new(String::from("page")), rows), 200, 100, 1.0).unwrap();
+        let mut other = crate::app::Pipeline::new(div, false);
+        let mut other_tree = Tree::new(other.access_update(1.0, ""), true);
+        let mut tree = Tree::new(update(&mut s), true);
+        let mut handles = Vec::new();
+        let mut model = Vec::new();
+        let mut now = 0_u64;
+        for step in 0..40 {
+            let mut expected_speech = Vec::new();
+            match rng.below(7) {
+                0 if !handles.is_empty() => {
+                    let i = rng.index(handles.len());
+                    drop(handles.remove(i));
+                    model.remove(i);
+                }
+                1 => {
+                    now += 4;
+                    s.at(Duration::from_secs(now));
+                }
+                2 => {
+                    let scope = crate::reactive::Scope::new();
+                    let _late = s.read(|| {
+                        scope.run(|| {
+                            scope.dispose();
+                            announce("expired owner", Live::Polite)
+                        })
+                    });
+                }
+                3 => {
+                    let count = rng.index(6);
+                    s.act("edit retained rows", || rows.set(count));
+                }
+                4 => {
+                    let _h = other.read(|| announce("other window", Live::Assertive));
+                    let mut spoken = Spoken::default();
+                    other_tree.update_and_process_changes(other.access_update(1.0, ""), &mut spoken);
+                    assert_eq!(spoken.0, ["other window"]);
+                }
+                _ => {
+                    let lane = rng.index(2);
+                    for i in 0..=rng.index(4) {
+                        let message = format!("item {step}.{i}");
+                        let h = s
+                            .read(|| announce(message.as_str(), [Live::Polite, Live::Assertive][lane]).label("Status"));
+                        let labelled = format!("Status {message}");
+                        expected_speech.push(labelled.clone());
+                        handles.push(h);
+                        model.push((lane, labelled, now + 7));
+                    }
+                }
+            }
+            let mut spoken = Spoken::default();
+            tree.update_and_process_changes(update(&mut s), &mut spoken);
+            for _ in expected_speech.iter().skip(1) {
+                tree.update_and_process_changes(s.pipeline_mut().access_update(1.0, "page"), &mut spoken);
+            }
+            assert_eq!(spoken.0, expected_speech, "callbacks at seed {seed}, step {step}");
+            let nodes = held(&tree);
+            let roots = nodes[&WINDOW].children();
+            for (lane, live) in [accesskit::Live::Polite, accesskit::Live::Assertive]
+                .into_iter()
+                .enumerate()
+            {
+                let region = &nodes[&roots[roots.len() - 2 + lane]];
+                assert_eq!(region.live(), Some(live));
+                let actual: Vec<_> = region.children().iter().map(|id| nodes[id].label().unwrap()).collect();
+                let want: Vec<_> = model
+                    .iter()
+                    .filter(|(l, _, end)| *l == lane && *end > now)
+                    .map(|(_, m, _)| m.as_str())
+                    .collect();
+                assert_eq!(actual, want, "seed {seed}, step {step}");
+            }
+            assert!(update(&mut s).nodes.is_empty());
+        }
+    }
+}
+
+#[test]
+fn announcement_replay_preserves_ids_deltas_and_exact_deadlines() {
+    let replay = || {
+        let mut s = Scenario::measuring(div, 200, 100, 1.0).unwrap();
+        let mut tree = Tree::new(update(&mut s), true);
+        let mut ids = Vec::new();
+        let mut handles = Vec::new();
+        for ns in [0, 1] {
+            s.at(ns);
+            handles.push(s.pipeline_mut().read(|| announce("same", Live::Polite)).unwrap());
+            let delta = update(&mut s);
+            assert_eq!(delta.nodes.len(), 2, "one parent and one new child");
+            let id = delta.nodes.iter().find(|(_, n)| n.label() == Some("same")).unwrap().0;
+            assert!(!ids.contains(&id));
+            ids.push(id);
+            tree.update_and_process_changes(delta, &mut Quiet);
+        }
+        for (ns, remaining) in [(6_999_999_999_u64, 2), (7_000_000_000, 1), (7_000_000_001, 0)] {
+            s.at(ns);
+            let delta = update(&mut s);
+            assert_eq!(delta.nodes.len(), usize::from(remaining < 2));
+            tree.update_and_process_changes(delta, &mut Quiet);
+            let nodes = held(&tree);
+            assert_eq!(nodes.values().filter(|n| n.label() == Some("same")).count(), remaining);
+        }
+        ids
+    };
+    assert_eq!(replay(), replay());
+}
+
+#[test]
+fn announcement_text_conversion_can_dispose_or_unwind_before_publication() {
+    struct Dispose(crate::reactive::Scope);
+    impl From<Dispose> for SharedString {
+        fn from(value: Dispose) -> Self {
+            value.0.dispose();
+            "disposed".into()
+        }
+    }
+    struct Fail;
+    impl From<Fail> for SharedString {
+        fn from(_: Fail) -> Self {
+            panic!("user text conversion");
+        }
+    }
+    let mut p = crate::app::Pipeline::new(div, false);
+    let scope = crate::reactive::Scope::new();
+    let _late = p.read(|| scope.run(|| announce(Dispose(scope), Live::Polite)));
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| p.read(|| announce(Fail, Live::Polite))));
+    assert!(panic.is_err());
+    let _ok = p.read(|| announce("survives", Live::Polite));
+    let nodes = by_id(&p.access_tree(1.0, ""));
+    assert_eq!(nodes.values().filter(|n| n.label() == Some("survives")).count(), 1);
+    assert!(nodes.values().all(|n| n.label() != Some("disposed")));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn announcement_during_handler_and_fork_costs_no_view_nodes() {
+    use std::cell::RefCell;
+    let saved = Rc::new(RefCell::new(None));
+    let out = Rc::clone(&saved);
+    let mut s = Scenario::measuring(
+        move || {
+            let out = Rc::clone(&out);
+            div()
+                .on_click(move |_| {
+                    let before = crate::reactive::arena();
+                    out.replace(Some(announce("clicked", Live::Assertive)));
+                    assert_eq!(crate::reactive::arena(), before);
+                })
+                .child(text("Press"))
+        },
+        200,
+        100,
+        1.0,
+    )
+    .unwrap();
+    update(&mut s);
+    let count = s.last().nodes.len();
+    let chunks = s.footprint().chunks;
+    s.click(2.0, 2.0);
+    let _cold = crate::engine::in_cold_frame(|| s.pipeline_mut().read(|| announce("cold", Live::Polite)));
+    let delta = update(&mut s);
+    assert!(delta.nodes.iter().any(|(_, n)| n.label() == Some("clicked")));
+    assert!(full(&mut s).nodes.iter().all(|(_, n)| n.label() != Some("cold")));
+    assert_eq!(s.last().nodes.len(), count);
+    assert_eq!(s.footprint().chunks, chunks);
+}
+
 impl TreeChangeHandler for Quiet {
     fn node_added(&mut self, _: &NodeRef<'_>) {}
     fn node_updated(&mut self, _: &NodeRef<'_>, _: &NodeRef<'_>) {}

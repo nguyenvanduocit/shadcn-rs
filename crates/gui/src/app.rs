@@ -144,6 +144,7 @@ pub struct Pipeline {
     tree: LayoutTree,
     /// The tree a screen reader holds (ADR-0021).
     access: access::Accessibility,
+    speech: Rc<std::cell::RefCell<access::Speech>>,
     /// The devtools' own, to measure updates without touching the window's.
     probe: access::Accessibility,
     /// What input that came before any frame was presented is hit-tested
@@ -265,7 +266,11 @@ impl Pipeline {
             reactive::start_trace();
         }
         let focus = crate::focus::FocusRoot::new();
-        let root = match crate::engine::turn(&focus, make) {
+        let speech = Rc::default();
+        let root = match crate::engine::turn(&focus, |turn| {
+            crate::focus::attach_speech(&speech);
+            make(turn)
+        }) {
             Some(component) => Root::of_pipeline(component),
             None => Root::of_pipeline(|| Element::Empty),
         };
@@ -304,6 +309,7 @@ impl Pipeline {
             skips: 0,
             tree: LayoutTree::new(),
             access: access::Accessibility::default(),
+            speech,
             probe: access::Accessibility::default(),
             first: None,
             checked: None,
@@ -396,6 +402,7 @@ fn close_window(window: &Rc<crate::focus::FocusRoot>, close_root: impl FnOnce())
                 window.settle_close()
             });
             // Closed whatever happened above, inside this turn.
+            access::Speech::close();
             window.finish_close(matches!(settled, Some(Ok(()))));
             // A close that never settles is a fault of the close: handed
             // to this turn's arbiter, which answers it as the close's own.
@@ -576,6 +583,7 @@ impl Pipeline {
 
     /// [`Self::access_update`], inside its turn.
     fn access_update_in(&mut self, scale: f32, title: &str) -> accesskit::TreeUpdate {
+        self.access.admit_next_announcement(&mut self.speech.borrow_mut());
         let frame = self.tree.frame();
         let update = reactive::in_phase(reactive::Phase::Access, false, || {
             self.access
@@ -583,6 +591,7 @@ impl Pipeline {
         });
         if self.cold_check {
             let mut cold = access::Accessibility::default();
+            cold.check_delivery_of(&self.access);
             let _ = cold.update(frame, crate::focus::focused(), scale, title, &mut self.text);
             let d = self.access.differs_from(&cold);
             assert!(
@@ -598,6 +607,17 @@ impl Pipeline {
     /// The screen reader connected again or went away: the next update is the whole tree.
     pub fn access_reset(&mut self) {
         self.access.reset();
+    }
+
+    fn next_speech_delta(&mut self) -> Option<accesskit::TreeUpdate> {
+        if !self.speech.borrow().pending() {
+            return None;
+        }
+        self.turn(|p| {
+            p.access.admit_next_announcement(&mut p.speech.borrow_mut());
+            p.access.speech_delta()
+        })
+        .flatten()
     }
 
     /// The number of the last commit made ([`Presented::commit`] once shown).
@@ -1594,7 +1614,13 @@ impl Pipeline {
     /// Run due timers and say whether a frame is due. One turn
     /// ([`Self::turn`]): each timer runs in the window that set it.
     fn idle(&mut self) -> Wake {
-        let timers = self.turn(|_| clock::run_due_timers()).unwrap_or_default();
+        let timers = self
+            .turn(|p| {
+                let timers = clock::run_due_timers();
+                p.speech.borrow_mut().idle();
+                timers
+            })
+            .unwrap_or_default();
         let changed = crate::component::take_due();
         self.stale |= changed;
         // A motion the compositor runs alone ends: the UI lays out its end.
@@ -1963,6 +1989,10 @@ impl WindowHandler for Live {
 
     fn access_update(&mut self, scale: f32, title: &str) -> accesskit::TreeUpdate {
         self.pipeline.access_update(scale, title)
+    }
+
+    fn next_access_delta(&mut self) -> Option<accesskit::TreeUpdate> {
+        self.pipeline.next_speech_delta()
     }
 
     fn access_reset(&mut self) {
@@ -2530,6 +2560,9 @@ impl Scenario {
         if !self.logged_mail {
             self.pipeline.turn(|_| mailbox::deliver());
         }
+        if self.field.as_ref().is_some_and(|w| w.access) {
+            while self.pipeline.next_speech_delta().is_some() {}
+        }
         let begin = self.headless.begin(present_at);
         if self.field.is_some() {
             crate::field::begin_frame(None);
@@ -3060,6 +3093,28 @@ pub fn snapshot(view: impl IntoElement, path: &Path, width: u32, height: u32, sc
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn announcement_burst_drains_without_a_frame_and_withdrawal_leaves_idle() {
+        use crate::access::{Live, announce};
+
+        let mut p = super::Pipeline::new(crate::div, false);
+        p.access_update(1.0, "");
+        crate::clock::script_fresh(std::time::Duration::ZERO);
+        let handles = p
+            .read(|| (0..30).map(|_| announce("message", Live::Polite)).collect::<Vec<_>>())
+            .unwrap();
+        assert!(!p.idle().redraw);
+        assert!(p.idle().next_timer.is_some());
+        for _ in &handles {
+            assert!(p.next_speech_delta().is_some());
+            assert_eq!(p.access_stats().visited, 0);
+        }
+        assert!(p.next_speech_delta().is_none());
+        drop(handles);
+        assert!(p.next_speech_delta().is_some());
+        let quiet = p.idle();
+        assert!(!quiet.redraw && !quiet.animating && quiet.next_timer.is_none());
+    }
     use super::*;
     use crate::element::{div, text};
     use crate::geometry::Bounds;

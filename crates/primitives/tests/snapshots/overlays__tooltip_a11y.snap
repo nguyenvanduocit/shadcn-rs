@@ -13,3 +13,5 @@ Window "w"
         Label "Italic"
   Tooltip
     Label "Bold"
+  Log live=Polite
+  Log live=Assertive

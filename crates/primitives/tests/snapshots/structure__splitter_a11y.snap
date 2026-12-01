@@ -11,3 +11,5 @@ Window "w"
         GenericContainer
         Splitter "Resize panel 2" Vertical value=30 in 0..=70 disabled controls=GenericContainer
         GenericContainer
+  Log live=Polite
+  Log live=Assertive

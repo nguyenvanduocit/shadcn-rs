@@ -8,3 +8,5 @@ Window "w"
       GenericContainer
         Button collapsed
           Label "Toggle"
+  Log live=Polite
+  Log live=Assertive

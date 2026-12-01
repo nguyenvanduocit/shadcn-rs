@@ -6,3 +6,5 @@ Window "w"
   GenericContainer
     ComboBox "grape" expanded=false autocomplete=List
       TextRun "grape"
+  Log
+  Log
