@@ -19,6 +19,30 @@ use crate::testing::Rng;
 use crate::text::TextSystem;
 use crate::{Animation, Element};
 
+#[test]
+fn mounting_120_nested_boxes_fits_the_main_thread_stack() {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            let chain = (0..120).fold(div().width(8.0).height(8.0).into_element(), |child, _| {
+                div().padding(1.0).border(1.0).child(child).into_element()
+            });
+            let mut tree = LayoutTree::new();
+            let frame = tree.layout(
+                &chain,
+                800.0,
+                600.0,
+                &UiState::default(),
+                &mut Motion::default(),
+                &mut TextSystem::new(),
+            );
+            assert_eq!(frame.nodes.len(), 121);
+        })
+        .expect("spawn layout on the main-thread stack budget")
+        .join()
+        .expect("mount the full chain");
+}
+
 /// One declared node of the generator's tree.
 #[derive(Clone, Debug)]
 struct M {

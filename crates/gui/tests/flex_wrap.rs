@@ -467,7 +467,13 @@ fn space(r: &mut Rng) -> Size<AvailableSpace> {
     }
 }
 
-fn run(seed: u64, schedule: Schedule, steps: usize) -> Option<String> {
+#[test]
+fn oracle_regression_wrapping_edit() {
+    gui::layout::engine::set_memo_min(0);
+    assert_eq!(run(9, Schedule::default(), 3..14), None);
+}
+
+fn run(seed: u64, schedule: Schedule, steps: std::ops::Range<usize>) -> Option<String> {
     let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut desc = page(&mut r);
     let mut space = space(&mut r);
@@ -486,7 +492,12 @@ fn run(seed: u64, schedule: Schedule, steps: usize) -> Option<String> {
     }
     let (mut leaves, mut boxes) = (Vec::new(), Vec::new());
     paths(&desc, &mut Vec::new(), &mut leaves, &mut boxes);
-    for step in 0..steps {
+    for step in 0..steps.end {
+        if step == steps.start && step != 0 {
+            ours = build_ours(&desc);
+            ours.recount();
+            ours.compute_root(space, &mut (), schedule);
+        }
         let what = match r.below(8) {
             0 => {
                 space = self::space(&mut r);
@@ -521,6 +532,30 @@ fn run(seed: u64, schedule: Schedule, steps: usize) -> Option<String> {
             return Some(d);
         }
     }
+    // Exercise an intrinsic edit after the containing block has placed the
+    // same positioned leaf at two different widths. A replaced final answer
+    // can no longer be verified against every question the parent asked.
+    if steps.is_empty() && !leaves.is_empty() {
+        let path = &leaves[r.below(leaves.len())];
+        let leaf = desc_at(&mut desc, path);
+        leaf.style = Style {
+            position: Position::Absolute,
+            ..Style::default()
+        };
+        leaf.text = Some(words(&mut r));
+        change(&mut ours, path, &desc, true);
+        for width in [100.0, 48.0] {
+            space.width = AvailableSpace::Definite(width);
+            ours.compute_root(space, &mut (), schedule);
+            if let Some(d) = check(&ours, &desc, space, "positioned resize") {
+                return Some(d);
+            }
+        }
+        desc_at(&mut desc, path).text = Some(words(&mut r));
+        change(&mut ours, path, &desc, false);
+        ours.compute_root(space, &mut (), schedule);
+        return check(&ours, &desc, space, "positioned text edit");
+    }
     None
 }
 
@@ -540,11 +575,19 @@ const SCHEDULES: [Schedule; 3] = [
 ];
 
 #[test]
+fn positioned_text_after_two_containing_block_widths_matches_cold() {
+    gui::layout::engine::set_memo_min(0);
+    for seed in 0..120 {
+        assert_eq!(run(seed, Schedule::default(), 0..0), None);
+    }
+}
+
+#[test]
 fn wrapping_flex_lays_out_as_taffy_after_every_change() {
     gui::layout::engine::set_memo_min(0);
     let seeds = if cfg!(debug_assertions) { 120 } else { 500 };
     let failed: Vec<String> = (0..seeds)
-        .flat_map(|seed| SCHEDULES.iter().filter_map(move |&s| run(seed, s, 16)))
+        .flat_map(|seed| SCHEDULES.iter().filter_map(move |&s| run(seed, s, 0..16)))
         .collect();
     assert!(
         failed.is_empty(),

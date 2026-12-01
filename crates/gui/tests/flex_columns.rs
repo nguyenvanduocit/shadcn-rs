@@ -382,7 +382,13 @@ fn space(r: &mut Rng) -> Size<AvailableSpace> {
     }
 }
 
-fn run(seed: u64, schedule: Schedule) -> Option<String> {
+#[test]
+fn oracle_regression_column_descendant_style_edit() {
+    gui::layout::engine::set_memo_min(0);
+    assert_eq!(run(31, Schedule::default(), 3..5), None);
+}
+
+fn run(seed: u64, schedule: Schedule, steps: std::ops::Range<usize>) -> Option<String> {
     let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut desc = column(&mut r);
     let space = space(&mut r);
@@ -401,7 +407,12 @@ fn run(seed: u64, schedule: Schedule) -> Option<String> {
     }
     let mut paths = Vec::new();
     leaves(&desc, &mut Vec::new(), &mut paths);
-    for step in 0..40 {
+    for step in 0..steps.end {
+        if step == steps.start && step != 0 {
+            ours = build_ours(&desc);
+            ours.recount();
+            ours.compute_root(space, &mut (), schedule);
+        }
         let path = paths[r.below(paths.len())].clone();
         let style = r.below(4) == 0;
         {
@@ -437,7 +448,7 @@ fn flex_columns_lay_out_as_taffy_after_every_change() {
         },
     ];
     let failed: Vec<String> = (0..300_u64)
-        .flat_map(|seed| schedules.iter().filter_map(move |&s| run(seed, s)))
+        .flat_map(|seed| schedules.iter().filter_map(move |&s| run(seed, s, 0..40)))
         .collect();
     assert!(
         failed.is_empty(),

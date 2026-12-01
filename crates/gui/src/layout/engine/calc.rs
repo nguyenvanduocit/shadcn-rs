@@ -13,7 +13,9 @@ use std::sync::{OnceLock, RwLock};
 /// writes (`max-w-[calc(100%-2rem)]`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CalcSum {
+    /// Coefficient multiplied by the containing-block size.
     pub fraction: f32,
+    /// Absolute offset added after resolving the fractional term, in logical pixels.
     pub px: f32,
 }
 

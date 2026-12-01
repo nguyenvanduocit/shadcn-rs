@@ -168,7 +168,9 @@ fn mode_of(input: &LayoutInput) -> u8 {
 /// An answer the node gave, and what it was asked.
 #[derive(Clone, Debug)]
 pub struct Answer<T = LayoutOutput> {
+    /// Constraints under which the cached result was computed.
     pub input: LayoutInput,
+    /// Result reusable for the corresponding layout input.
     pub output: T,
     /// It was laid out in its parent's block formatting context.
     pub in_flow: bool,
@@ -292,7 +294,10 @@ pub enum Bound {
     /// one probe per height. `ratio`: a CSS container with an aspect ratio
     /// is in the CSS chain directly above it, which turns a height into
     /// one more width (CSS Sizing 4).
-    RegionRoot { ratio: bool },
+    RegionRoot {
+        /// Whether a CSS aspect ratio above the region permits an extra width derived from height.
+        ratio: bool,
+    },
     /// A node below the root of a bridge region whose root was asked
     /// `region` questions ([`Passes::region`]): one measure per question
     /// and its own width alone, never fewer than the strict two, and one
@@ -712,6 +717,7 @@ impl NodeCache {
         }
     }
 
+    /// Whether both the layout and size caches are empty.
     pub fn is_empty(&self) -> bool {
         self.layout.is_none() && self.sizes.is_empty()
     }
@@ -753,6 +759,7 @@ impl NodeCache {
         self.passes.answered(input, height);
     }
 
+    /// Discard saved layouts, measurements and pass counts and advance the cache generation.
     pub fn clear(&mut self) {
         self.passes = Passes::default();
         self.measures = [None, None];

@@ -617,7 +617,13 @@ fn space(r: &mut Rng) -> Size<AvailableSpace> {
     }
 }
 
-fn run(seed: u64, schedule: Schedule, steps: usize) -> Option<String> {
+#[test]
+fn oracle_regression_block_text_edit() {
+    gui::layout::engine::set_memo_min(0);
+    assert_eq!(run(13, Schedule::default(), 10..16), None);
+}
+
+fn run(seed: u64, schedule: Schedule, steps: std::ops::Range<usize>) -> Option<String> {
     let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut desc = page(&mut r);
     let mut space = space(&mut r);
@@ -634,7 +640,12 @@ fn run(seed: u64, schedule: Schedule, steps: usize) -> Option<String> {
     }
     let (mut leaves, mut boxes) = (Vec::new(), Vec::new());
     paths(&desc, &mut Vec::new(), &mut leaves, &mut boxes);
-    for step in 0..steps {
+    for step in 0..steps.end {
+        if step == steps.start && step != 0 {
+            ours = build_ours(&desc);
+            ours.recount();
+            ours.compute_root(space, &mut (), schedule);
+        }
         let what = match r.below(8) {
             0 => {
                 space = self::space(&mut r);
@@ -692,7 +703,7 @@ fn block_flow_lays_out_as_taffy_after_every_change() {
     gui::layout::engine::set_memo_min(0);
     let seeds = if cfg!(debug_assertions) { 120 } else { 500 };
     let failed: Vec<String> = (0..seeds)
-        .flat_map(|seed| SCHEDULES.iter().filter_map(move |&s| run(seed, s, 16)))
+        .flat_map(|seed| SCHEDULES.iter().filter_map(move |&s| run(seed, s, 0..16)))
         .collect();
     assert!(
         failed.is_empty(),

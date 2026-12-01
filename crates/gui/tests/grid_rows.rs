@@ -606,7 +606,19 @@ fn space(r: &mut Rng) -> Size<AvailableSpace> {
     }
 }
 
-fn run(seed: u64, schedule: Schedule, steps: usize, wild: u8) -> Option<String> {
+#[test]
+fn oracle_regression_absolute_grid_edit() {
+    gui::layout::engine::set_memo_min(0);
+    assert_eq!(run(5, Schedule::default(), 1..17, 1), None);
+}
+
+#[test]
+fn oracle_regression_baseline_grid_edit() {
+    gui::layout::engine::set_memo_min(0);
+    assert_eq!(run(5, Schedule::default(), 1..17, 2), None);
+}
+
+fn run(seed: u64, schedule: Schedule, steps: std::ops::Range<usize>, wild: u8) -> Option<String> {
     let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, wild);
     let mut desc = table(&mut r);
     let mut space = space(&mut r);
@@ -625,7 +637,12 @@ fn run(seed: u64, schedule: Schedule, steps: usize, wild: u8) -> Option<String> 
     }
     let (mut leaves, mut boxes) = (Vec::new(), Vec::new());
     paths(&desc, &mut Vec::new(), &mut leaves, &mut boxes);
-    for step in 0..steps {
+    for step in 0..steps.end {
+        if step == steps.start && step != 0 {
+            ours = build_ours(&desc);
+            ours.recount();
+            ours.compute_root(space, &mut (), schedule);
+        }
         let what = match r.below(8) {
             // Another space: answers kept for one input meet another.
             0 => {
@@ -698,7 +715,7 @@ const SCHEDULES: [Schedule; 3] = [
 /// wild cells ([`Rng::wild`]); the runs that differ, reported.
 fn all(seeds: u64, steps: usize, wild: u8) {
     let failed: Vec<String> = (0..seeds)
-        .flat_map(|seed| SCHEDULES.iter().filter_map(move |&s| run(seed, s, steps, wild)))
+        .flat_map(|seed| SCHEDULES.iter().filter_map(move |&s| run(seed, s, 0..steps, wild)))
         .collect();
     assert!(
         failed.is_empty(),

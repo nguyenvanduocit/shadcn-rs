@@ -40,6 +40,7 @@ const ENTRIES: usize = 4;
 /// Keep the answers of columns of at least `items` items (tests set it to 0,
 /// so every column they lay out goes through what is kept).
 #[doc(hidden)]
+#[cfg(any(test, feature = "testing"))]
 pub fn set_memo_min(items: usize) {
     MEMO_MIN.store(items, std::sync::atomic::Ordering::Relaxed);
 }

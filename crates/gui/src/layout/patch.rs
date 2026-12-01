@@ -32,6 +32,23 @@ struct Homes<'a> {
 }
 
 impl Homes<'_> {
+    /// Move directly between the two heap-backed lists. Keep the temporary
+    /// Node out of the frame that recursively patches the matched child.
+    fn reuse(&mut self, index: usize) -> bool {
+        if let Some(n) = self.old.get_mut(index).and_then(Option::take) {
+            self.out.push(n);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn park_last(&mut self) {
+        if let Some(n) = self.out.pop() {
+            self.off.push(n);
+        }
+    }
+
     /// The lists, taken: nothing is left to put back.
     fn finish(&mut self) -> (Vec<Option<Node>>, Vec<Node>, Vec<Node>) {
         (
@@ -50,6 +67,12 @@ impl Drop for Homes<'_> {
             self.home.append(&mut self.off);
         }
     }
+}
+
+// A hidden layer stays in a temporary home while patch can re-enter the
+// tree. Only its pointer should live across that recursive call.
+fn take_for_layer_patch(layer: &mut HeldLayer) -> Option<Box<Node>> {
+    layer.node.take().map(Box::new)
 }
 
 impl LayoutTree {
@@ -344,12 +367,8 @@ impl LayoutTree {
             Some(kids) => self.patch_children(pass, node, kids, &path, &mine, layer, force || mine_changed, quiet),
             None => {
                 let gone = !node.children.is_empty() || !node.offstage.is_empty();
-                for c in std::mem::take(&mut node.children) {
-                    self.release(c);
-                }
-                for c in std::mem::take(&mut node.offstage) {
-                    self.release(c);
-                }
+                self.release_all(std::mem::take(&mut node.children));
+                self.release_all(std::mem::take(&mut node.offstage));
                 // No kids, so no layer: each it held goes.
                 self.match_layers(u, &[], None);
                 (gone, engine::Change::None)
@@ -553,7 +572,7 @@ impl LayoutTree {
             let Some(layer) = self.extra_mut(declarer).and_then(|e| e.layers.get_mut(k)) else {
                 continue;
             };
-            let Some(mut n) = layer.node.take() else {
+            let Some(mut n) = take_for_layer_patch(layer) else {
                 if !detached && layer.unbuilt.as_ref().is_none_or(|was| !was.ptr_eq(&d.child)) {
                     layer.unbuilt = Some(d.child.clone());
                     self.nominate_unbuilt_exits(&d.child);
@@ -584,18 +603,22 @@ impl LayoutTree {
             );
             let ran = crate::engine::attempt(|| self.patch(pass, &mut n, &d.child, &inherit, layer, false, true));
             let changed = !matches!(ran, Ok(Some(engine::Change::None)));
-            match self.extra_mut(declarer).and_then(|e| e.layers.get_mut(k)) {
-                Some(l) => {
-                    l.node = Some(n);
-                    if changed {
-                        l.memo = None;
-                    }
-                }
-                None => self.release(n),
-            }
+            self.finish_layer_patch(declarer, k, n, changed);
             if let Err(failed) = ran {
                 failed.go_on();
             }
+        }
+    }
+
+    fn finish_layer_patch(&mut self, declarer: u32, k: usize, node: Box<Node>, changed: bool) {
+        match self.extra_mut(declarer).and_then(|e| e.layers.get_mut(k)) {
+            Some(layer) => {
+                layer.node = Some(*node);
+                if changed {
+                    layer.memo = None;
+                }
+            }
+            None => self.release(*node),
         }
     }
 
@@ -1738,24 +1761,15 @@ impl LayoutTree {
                             .is_some_and(|e| self.corresponds(e, child))
                     })
             };
-            let found = at.and_then(|at| Some((at, homes.old.get_mut(at)?.take()?)));
             // Into its home first, patched there.
-            let was_shown = match found {
-                Some((at, n)) => {
-                    if last_taken.is_some_and(|l| at < l) {
-                        structure = true;
-                    }
-                    last_taken = Some(at);
-                    homes.out.push(n);
-                    Some(at < shown_before)
-                }
-                None => match self.build(child, path.child(seg), inherit, layer, parent) {
-                    Some(n) => {
-                        homes.out.push(n);
-                        None
-                    }
-                    None => continue,
-                },
+            let was_shown = if let Some(at) = at.filter(|&at| homes.reuse(at)) {
+                structure |= last_taken.is_some_and(|l| at < l);
+                last_taken = Some(at);
+                Some(at < shown_before)
+            } else if self.build_into(&mut homes.out, child, path.child(seg), inherit, layer, parent) {
+                None
+            } else {
+                continue;
             };
             let Some(n) = homes.out.last_mut() else { continue };
             match self.patch(pass, n, child, inherit, layer, force || was_shown.is_none(), hid) {
@@ -1765,18 +1779,13 @@ impl LayoutTree {
                 }
                 None => {
                     structure |= was_shown == Some(true);
-                    if let Some(n) = homes.out.pop() {
-                        homes.off.push(n);
-                    }
+                    homes.park_last();
                 }
             }
         }
         let (old, out, off) = homes.finish();
         drop(homes);
-        for n in old.into_iter().flatten() {
-            structure = true;
-            self.release(n);
-        }
+        structure |= self.release_all(old.into_iter().flatten());
         structure |= out.len() != shown_before;
         node.children = out;
         node.offstage = off;
@@ -1785,6 +1794,32 @@ impl LayoutTree {
             self.structure = true;
         }
         (structure, reach)
+    }
+
+    fn build_into(
+        &mut self,
+        out: &mut Vec<Node>,
+        el: &Element,
+        path: NodePath,
+        inherit: &Inherit,
+        layer: usize,
+        parent: u32,
+    ) -> bool {
+        if let Some(n) = self.build(el, path, inherit, layer, parent) {
+            out.push(n);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn release_all(&mut self, nodes: impl IntoIterator<Item = Node>) -> bool {
+        let mut released = false;
+        for n in nodes {
+            self.release(n);
+            released = true;
+        }
+        released
     }
 
     /// Its style phase: its style with each bound write over it, run after

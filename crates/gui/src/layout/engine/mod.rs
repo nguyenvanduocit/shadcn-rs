@@ -44,11 +44,13 @@ pub mod typed;
 
 pub use cache::{Bound, Passes, ROOT_WIDTHS, STRICT_MEASURES};
 pub use leaf::{Measured, compute as compute_leaf};
+#[cfg(any(test, feature = "testing"))]
 pub use stack::set_memo_min;
 pub use typed::{
-    Align, Anchor, Child, Edge, Item, Lay, LineKind, MAX_WEIGHT, Offset, Place, Slot, SlotMut, Typed, check_passes,
-    check_passes_split, weight,
+    Align, Anchor, Child, Edge, Item, Lay, LineKind, MAX_WEIGHT, Offset, Place, Slot, SlotMut, Typed, weight,
 };
+#[cfg(any(test, feature = "testing"))]
+pub use typed::{check_passes, check_passes_split};
 
 use taffy::{
     AvailableSpace, BlockContainerStyle, BlockItemStyle, CacheTree, CheapCloneStr, CoreStyle, Display,
@@ -67,7 +69,9 @@ const FOREIGN: u64 = 1 << 48;
 
 /// What Taffy reads a node's style through.
 pub trait NodeStyle: Sized + PartialEq + 'static {
+    /// Identifier type shared by the node's CSS grid names.
     type Ident: CheapCloneStr + Send + Sync;
+    /// Borrowed style exposing the layout properties of this node to Taffy.
     type Ref<'a>: CoreStyle<CustomIdent = Self::Ident>
         + BlockContainerStyle
         + BlockItemStyle
@@ -79,6 +83,7 @@ pub trait NodeStyle: Sized + PartialEq + 'static {
     where
         Self: 'a;
 
+    /// Borrow this node's current layout properties.
     fn view(&self) -> Self::Ref<'_>;
     /// Which algorithm lays its children out.
     fn display(&self) -> Display;
@@ -250,6 +255,7 @@ impl MeasureReads {
 
 /// What measures a leaf: text, an image, an input.
 pub trait Measure: Send {
+    /// Per-worker context used to measure this leaf.
     type Cx: Worker;
     /// Its content size, given the content size known and the space its
     /// content box has, and its baselines from the top of its content box.
@@ -285,7 +291,7 @@ pub trait Measure: Send {
     }
 
     /// [`Measure::measure`] for a leaf with children, laid in its content
-    /// as atomic inlines ([`inline`]): `boxes` are their margin boxes, one
+    /// as atomic inlines (`inline`): `boxes` are their margin boxes, one
     /// to a child, in order, at the size they take in this space. A leaf
     /// that lays none out ignores them.
     fn measure_inline(
@@ -315,8 +321,11 @@ pub trait Measure: Send {
 /// line's baseline.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct InlineBox {
+    /// Inline margin-box width in logical pixels.
     pub width: f32,
+    /// Inline margin-box height in logical pixels.
     pub height: f32,
+    /// Baseline below the margin-box top, or `None` to align its bottom edge.
     pub baseline: Option<f32>,
 }
 
@@ -413,12 +422,16 @@ pub struct Stats {
     pub scanned: u64,
     /// Containers whose child contributions changed.
     pub overflow_walk: u64,
+    /// Total child layout queries, including cache hits.
     pub calls: u64,
+    /// Queries that had to run a layout algorithm.
     pub misses: u64,
+    /// Calls to leaf content measurement.
     pub measures: u64,
     /// Runs of a container's algorithm for a final layout: each placed the
     /// container's children ([`cache::NodeCache::unplace`]).
     pub placements: u64,
+    /// Layout jobs dispatched to pool workers.
     pub jobs: u64,
     /// What the pool threads' measuring contexts did ([`Worker::take_work`]).
     pub work: u64,
@@ -527,6 +540,7 @@ impl Stats {
 /// How far a change inside a node reaches ([`Node::settle`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum Change {
+    /// Cached layout of this node and its descendants remains valid.
     #[default]
     None,
     /// Something inside must lay out again, at a boundary below: the
@@ -592,8 +606,11 @@ impl ChildSummary {
 /// One retained layout node.
 #[derive(Debug)]
 pub struct Node<S: NodeStyle, L> {
+    /// Layout properties supplied to the node's algorithm.
     pub style: S,
+    /// Intrinsic content measurer for a leaf, if present.
     pub leaf: Option<L>,
+    /// Children participating in layout, in declared order.
     pub children: Vec<Node<S, L>>,
     /// Its retained children that take no space (`display: none`), in
     /// declared order (ADR-0026, "As built (K4e)"): no algorithm reads
@@ -913,6 +930,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         self.overflow_union.record(index, frame, rect)
     }
 
+    /// Create a retained node with this style and optional leaf measurer, initially without children.
     pub fn new(style: S, leaf: Option<L>) -> Self {
         Self {
             style,
@@ -1183,7 +1201,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     }
 
     /// Whether its width reads the height it is given, as last settled
-    /// ([`Node::heights_read`]): its cache answers a width probe at any
+    /// (`Node::heights_read`): its cache answers a width probe at any
     /// height from one entry when it does not.
     #[must_use]
     pub fn width_reads_height(&self) -> bool {
@@ -1367,6 +1385,10 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             self.invalidate();
             self.verify = false;
             self.check.clear();
+            // With no complete set of answers to verify, the containing
+            // block owes this box a placement even if its flow parent
+            // verifies unchanged. Keep that obligation across Change::Outer.
+            self.reposition |= self.out_of_flow();
             return Change::Outer;
         }
         if children == Change::Inner {

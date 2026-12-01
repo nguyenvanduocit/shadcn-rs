@@ -29,7 +29,9 @@ use super::sizing::{ratio_of, transfer};
 /// the top of its content box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Measured {
+    /// Measured content-box dimensions in logical pixels.
     pub size: Size<f32>,
+    /// Distances from the content-box top to the measured baselines.
     pub baselines: Baselines,
 }
 

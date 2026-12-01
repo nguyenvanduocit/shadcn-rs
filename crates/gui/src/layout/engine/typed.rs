@@ -21,7 +21,7 @@
 //!   `AtMost` row are measured once (width alone in a row, both sizes in a
 //!   column); a child stretched across a line whose height is its content's
 //!   is measured once more for that height when its layout reads it. The
-//!   per-node counters ([`super::cache::Passes`]) and [`check_passes`] hold
+//!   per-node counters ([`super::cache::Passes`]) and the test helper `check_passes` hold
 //!   the algorithm to it.
 //! - **Slots stay within their [min, max]** in every branch: the content
 //!   of a `hug`, `fit` or `fill` is clamped before anything is summed,
@@ -46,6 +46,7 @@ use taffy::{
     RunMode, Size, SizingMode,
 };
 
+#[cfg(any(test, feature = "testing"))]
 use super::cache::{Bound, Passes};
 use super::{Measure, Node, NodeStyle, View};
 use crate::convert::usize_to_f32;
@@ -68,11 +69,14 @@ pub enum Kind {
 /// the direction the node's style inherits, as for CSS rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Typed {
+    /// Algorithm used to size and place the children.
     pub kind: Kind,
+    /// Whether a linear container places children from the opposite main-axis edge.
     pub reverse: bool,
 }
 
 impl Typed {
+    /// Create a horizontal container with forward placement.
     #[must_use]
     pub const fn row() -> Self {
         Self {
@@ -81,6 +85,7 @@ impl Typed {
         }
     }
 
+    /// Create a vertical container with forward placement.
     #[must_use]
     pub const fn column() -> Self {
         Self {
@@ -89,6 +94,7 @@ impl Typed {
         }
     }
 
+    /// Create a container whose children occupy the same box.
     #[must_use]
     pub const fn stack() -> Self {
         Self {
@@ -107,8 +113,11 @@ impl Typed {
 /// A child's alignment across a line, or on one axis of a stack.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Align {
+    /// Align the child's starting edge with the available space's starting edge.
     Start,
+    /// Center the child in the available space.
     Center,
+    /// Align the child's ending edge with the available space's ending edge.
     End,
     /// Across a line: the line's cross size, when the child sets none of
     /// its own on that axis. In a stack, `Start` (stretching is `matching`).
@@ -120,18 +129,23 @@ pub enum Align {
 /// container's padding box on that axis (a slider thumb at 30 %).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Offset {
+    /// Absolute part of the offset in logical pixels.
     pub px: f32,
+    /// Offset proportional to the containing axis length.
     pub fraction: f32,
 }
 
 impl Offset {
+    /// Offset with no absolute or proportional displacement.
     pub const ZERO: Self = Self { px: 0.0, fraction: 0.0 };
 
+    /// Offset independent of the containing box size.
     #[must_use]
     pub const fn px(px: f32) -> Self {
         Self { px, fraction: 0.0 }
     }
 
+    /// Offset proportional to the containing box size, with no absolute displacement.
     #[must_use]
     pub const fn fraction(fraction: f32) -> Self {
         Self { px: 0.0, fraction }
@@ -161,7 +175,9 @@ pub enum Edge {
 /// the whole box). Edges are physical: `Start` is the left and the top.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Anchor {
+    /// Placement against the left and right padding edges.
     pub x: Edge,
+    /// Placement against the top and bottom padding edges.
     pub y: Edge,
 }
 
@@ -176,7 +192,9 @@ impl Anchor {
 /// Where a sizing child of a stack sits in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Place {
+    /// Horizontal alignment within the stack.
     pub x: Align,
+    /// Vertical alignment within the stack.
     pub y: Align,
 }
 
@@ -207,9 +225,11 @@ pub enum Slot {
 /// only by its parent's [`Lay`] (ADR-0027: item parameters out of `Style`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Item {
+    /// How the parent allocates space for this child.
     pub slot: Slot,
     /// Bounds of the slot's main-axis size.
     pub min: Option<f32>,
+    /// Upper bound for the slot's main-axis size, when set.
     pub max: Option<f32>,
     /// Its own cross alignment; else its container's `align-items`.
     pub align: Option<Align>,
@@ -222,6 +242,7 @@ impl Default for Item {
 }
 
 impl Item {
+    /// Use the given slot with no explicit bounds or cross-axis alignment override.
     #[must_use]
     pub const fn of(slot: Slot) -> Self {
         Self {
@@ -278,6 +299,7 @@ mod sealed {
 
 /// A row or a column: the containers with slots along a main axis.
 pub trait LineKind: sealed::Line {
+    /// Typed algorithm selected by this container marker.
     const TYPED: super::typed::Typed;
 }
 
@@ -342,6 +364,7 @@ impl SlotMut<'_> {
 }
 
 impl<C, T> Lay<C, T> {
+    /// Start an empty slot list for this container kind.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -353,11 +376,13 @@ impl<C, T> Lay<C, T> {
         self.entries
     }
 
+    /// Number of slots added, including spacers.
     #[must_use]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    /// Whether the container has received any slots.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
@@ -379,6 +404,7 @@ impl<C, T> Lay<C, T> {
 /// What a [`Lay`] of `T` takes as a child: a `T` (a layout [`Node`]), or
 /// anything that is an element where `T` is gui's element entry.
 pub trait Child<T> {
+    /// Consume the supplied child and return the representation the container stores.
     fn into_child(self) -> T;
 }
 
@@ -495,6 +521,7 @@ impl<S: NodeStyle + Default, L: Measure> Node<S, L> {
 /// questions, and for a node below a root the root's. Counted in debug
 /// builds only ([`Node::passes`]); in release this finds nothing.
 #[must_use]
+#[cfg(any(test, feature = "testing"))]
 pub fn check_passes<S: NodeStyle, L>(root: &Node<S, L>) -> Vec<String> {
     let mut faults = Vec::new();
     let mut path = Vec::new();
@@ -509,6 +536,7 @@ pub fn check_passes<S: NodeStyle, L>(root: &Node<S, L>) -> Vec<String> {
 /// `the_bridge_region_scales_by_a_constant_factor`) judges, not the
 /// per-node constants of D084-D087 and D095.
 #[must_use]
+#[cfg(any(test, feature = "testing"))]
 pub fn check_passes_split<S: NodeStyle, L>(root: &Node<S, L>) -> (Vec<String>, Vec<String>) {
     let mut faults = Vec::new();
     let mut path = Vec::new();
@@ -524,6 +552,7 @@ pub fn check_passes_split<S: NodeStyle, L>(root: &Node<S, L>) -> (Vec<String>, V
 /// the root of the bridge region it is in, if any, as its counters;
 /// `ratio`: whether a CSS container with an aspect ratio is in the CSS
 /// chain directly above it (from its parent up to the nearest typed node).
+#[cfg(any(test, feature = "testing"))]
 fn walk<S: NodeStyle, L>(
     node: &Node<S, L>,
     parent: Option<bool>,
