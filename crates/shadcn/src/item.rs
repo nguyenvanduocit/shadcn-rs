@@ -26,7 +26,7 @@ pub enum ItemSize {
 pub enum ItemMediaVariant {
     #[default]
     Default,
-    /// A bordered muted tile holding an icon.
+    /// An icon with a default size of 16 pixels.
     Icon,
     /// A rounded square cropping an image.
     Image,
@@ -63,9 +63,11 @@ fn item_node(variant: ItemVariant, size: ItemSize) -> Div {
             }
         })
     });
+    // `cn-item-size-default`: `gap-3.5 px-4 py-3.5`; `cn-item-size-sm`:
+    // `gap-2.5 px-3 py-2.5` (style-vega.css:679-685).
     match size {
-        ItemSize::Default => d.padding(16.0).gap(16.0),
-        ItemSize::Sm => d.padding_y(12.0).padding_x(16.0).gap(10.0),
+        ItemSize::Default => d.padding_y(14.0).padding_x(16.0).gap(14.0),
+        ItemSize::Sm => d.padding_y(10.0).padding_x(12.0).gap(10.0),
     }
 }
 
@@ -88,10 +90,9 @@ fn item_link_node(variant: ItemVariant, size: ItemSize) -> Div {
         })
 }
 
-/// The icon, avatar or image at the start of an item.
+/// The icon, avatar or image at the start of an item of `size`.
 #[must_use]
-fn item_media(variant: ItemMediaVariant) -> Div {
-    let t = use_theme();
+fn item_media(variant: ItemMediaVariant, size: ItemSize) -> Div {
     let d = div()
         .named("item-media")
         .display(Display::Flex)
@@ -101,13 +102,18 @@ fn item_media(variant: ItemMediaVariant) -> Div {
         .gap(8.0);
     match variant {
         ItemMediaVariant::Default => d,
-        ItemMediaVariant::Icon => d
-            .size(32.0)
-            .border(1.0)
-            .border_color(t.bind_ink(Tone::role(ColorRole::Border)))
+        // `cn-item-media-variant-icon`: `[&_svg:not([class*=size-])]:size-4`, no box
+        // (style-vega.css:699-701).
+        ItemMediaVariant::Icon => d.icon_size(16.0),
+        // `cn-item-media-variant-image`: `size-10 overflow-hidden rounded-sm
+        // group-data-[size=sm]/item:size-8` (style-vega.css:703-705).
+        ItemMediaVariant::Image => d
+            .size(match size {
+                ItemSize::Default => 40.0,
+                ItemSize::Sm => 32.0,
+            })
             .radius(6.0)
-            .background(t.bind_ink(Tone::role(ColorRole::Muted))),
-        ItemMediaVariant::Image => d.size(40.0).radius(6.0).overflow(Overflow::Hidden),
+            .overflow(Overflow::Hidden),
     }
 }
 
@@ -117,8 +123,8 @@ fn item_media(variant: ItemMediaVariant) -> Div {
 /// taller title-and-description column. The item cannot see what its
 /// children hold, so its caller picks this over [`item_media`].
 #[must_use]
-fn item_media_described(variant: ItemMediaVariant) -> Div {
-    item_media(variant)
+fn item_media_described(variant: ItemMediaVariant, size: ItemSize) -> Div {
+    item_media(variant, size)
         .align_self(Align::Start)
         .position(Position::Relative)
         .top(2.0)
@@ -201,25 +207,27 @@ fn item_footer() -> Div {
         .gap(8.0)
 }
 
-/// A list of items.
+/// A list of items, `gap-4` apart (`cn-item-group`, style-vega.css:731-733).
 #[must_use]
 fn item_group_node() -> Div {
     div()
         .named("item-group")
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
+        .gap(16.0)
 }
 
-/// The rule between items in a group.
+/// The rule between items in a group: `my-2` (`cn-item-separator`,
+/// style-vega.css:735-737).
 #[must_use]
 fn item_separator() -> Div {
-    separator(Orientation::Horizontal).named("item-separator").margin_y(0.0)
+    separator(Orientation::Horizontal).named("item-separator").margin_y(8.0)
 }
 
 use crate::base_parts::{Content, Parts, build};
 
 /// The scope for the item builder.
-pub struct ItemScope;
+pub struct ItemScope(ItemSize);
 
 /// The scope for the item content builder.
 pub struct ItemContentScope;
@@ -238,7 +246,7 @@ pub fn item(
     size: ItemSize,
     parts: impl for<'s> FnOnce(Parts<'s, ItemScope>) -> Parts<'s, ItemScope>,
 ) -> Div {
-    build(item_node(variant, size), ItemScope, parts)
+    build(item_node(variant, size), ItemScope(size), parts)
 }
 
 #[must_use]
@@ -247,7 +255,7 @@ pub fn item_link(
     size: ItemSize,
     parts: impl for<'s> FnOnce(Parts<'s, ItemScope>) -> Parts<'s, ItemScope>,
 ) -> Div {
-    build(item_link_node(variant, size), ItemScope, parts)
+    build(item_link_node(variant, size), ItemScope(size), parts)
 }
 
 #[must_use]
@@ -261,7 +269,7 @@ impl Parts<'_, ItemScope> {
         variant: ItemMediaVariant,
         parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>,
     ) -> Self {
-        let node = item_media(variant);
+        let node = item_media(variant, self.kind.0);
         self.child(build(node, Content, parts))
     }
     pub fn media_described(
@@ -269,7 +277,7 @@ impl Parts<'_, ItemScope> {
         variant: ItemMediaVariant,
         parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>,
     ) -> Self {
-        let node = item_media_described(variant);
+        let node = item_media_described(variant, self.kind.0);
         self.child(build(node, Content, parts))
     }
     pub fn content(

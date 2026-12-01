@@ -61,19 +61,19 @@ pub fn badge(variant: BadgeVariant) -> Div {
         match variant {
             BadgeVariant::Default => Some(t.color(ColorRole::Primary)),
             BadgeVariant::Secondary => Some(t.color(ColorRole::Secondary)),
-            BadgeVariant::Destructive => Some(if t.scheme() == crate::Scheme::Dark {
-                t.color(ColorRole::Destructive).opacity(0.6)
-            } else {
+            // `cn-badge-variant-destructive`: `bg-destructive/10 text-destructive
+            // dark:bg-destructive/20` (style-vega.css:107-109).
+            BadgeVariant::Destructive => Some(
                 t.color(ColorRole::Destructive)
-            }),
+                    .opacity(if t.scheme() == crate::Scheme::Dark { 0.2 } else { 0.1 }),
+            ),
             BadgeVariant::Outline => None,
         }
     })
     .text_color(move || match (variant, boxed()) {
         (BadgeVariant::Default, true) => t.color(ColorRole::PrimaryForeground),
         (BadgeVariant::Secondary, true) => t.color(ColorRole::SecondaryForeground),
-        (BadgeVariant::Destructive, true) => Color::WHITE,
-        (BadgeVariant::Destructive, false) => t.color(ColorRole::Destructive),
+        (BadgeVariant::Destructive, _) => t.color(ColorRole::Destructive),
         (BadgeVariant::Default, false) => t.color(ColorRole::Primary),
         (BadgeVariant::Secondary, false) | (BadgeVariant::Outline, _) => t.color(ColorRole::Foreground),
     })

@@ -14,7 +14,7 @@ pub enum AlertVariant {
 }
 
 /// The alert box. With an `icon` it has the icon column on the left
-/// (`has-[>svg]:grid-cols-[calc(var(--spacing)*4)_1fr] has-[>svg]:gap-x-3`);
+/// (`has-[>svg]:grid-cols-[auto_1fr] has-[>svg]:gap-x-2.5`, style-vega.css:46);
 /// add [`alert_title`] and [`alert_description`] with `.child`.
 #[must_use]
 fn alert_node(variant: AlertVariant, icon_name: Option<Icon>) -> Div {
@@ -40,7 +40,7 @@ fn alert_node(variant: AlertVariant, icon_name: Option<Icon>) -> Div {
         .line_height(20.0)
         .display(Display::Grid)
         .grid_columns(vec![Track::Px(icon_column), Track::Fr(1.0)])
-        .when(icon_name.is_some(), |d| d.column_gap(12.0))
+        .when(icon_name.is_some(), |d| d.column_gap(10.0))
         .row_gap(2.0)
         .align_items(Align::Start)
         .background(t.bind_ink(Tone::role(ColorRole::Card)));
@@ -48,10 +48,14 @@ fn alert_node(variant: AlertVariant, icon_name: Option<Icon>) -> Div {
         AlertVariant::Default => d.text_color(t.bind_ink(Tone::role(ColorRole::CardForeground))),
         AlertVariant::Destructive => d.text_color(t.bind_ink(Tone::role(ColorRole::Destructive))),
     };
-    // `[&>svg]:size-4 [&>svg]:translate-y-0.5 [&>svg]:text-current`: the icon
-    // takes the alert's colour; its 2px nudge down is a top margin, which
-    // moves it the same without growing the 20px first row.
-    d.when_some(icon_name, |d, i| d.child(icon(i).named("alert-icon").margin_top(2.0)))
+    // `*:[svg]:row-span-2 *:[svg]:translate-y-0.5 *:[svg]:text-current`
+    // (style-vega.css:46): the icon takes the alert's colour and spans two rows,
+    // so a title alone still gets the second row's `gap-0.5`; its 2px nudge
+    // down is a top margin, which moves it the same without growing the 20px
+    // first row.
+    d.when_some(icon_name, |d, i| {
+        d.child(icon(i).named("alert-icon").grid_row_span(2).margin_top(2.0))
+    })
 }
 
 #[must_use]
@@ -59,20 +63,20 @@ fn alert_title(title: impl Into<String>) -> Text {
     let theme = use_theme();
     let design = crate::use_design();
     let role = move || theme.text(design.alert().title);
+    // `cn-alert-title`: `font-medium` only, no `tracking-tight`, `line-clamp-1` or
+    // `min-h-4` (style-vega.css:57-59).
     text(title)
         .named("alert-title")
         .grid_column_start(2)
-        .line_clamp(1)
-        .min_height(16.0)
         .font_weight(move || role().weight)
         .text_size(move || role().size)
         .line_height(move || role().line_height)
-        .tracking(-0.025)
 }
 
 /// The description under the title; pass the alert's `variant`, whose colour
 /// it takes (`*:data-[slot=alert-description]:text-destructive/90`). A
-/// paragraph in it is `leading_relaxed` (`[&_p]:leading-relaxed`).
+/// paragraph before more content has `mb-4` (`[&_p:not(:last-child)]:mb-4`,
+/// style-vega.css:62).
 #[must_use]
 fn alert_description(variant: AlertVariant) -> Div {
     let t = use_theme();
