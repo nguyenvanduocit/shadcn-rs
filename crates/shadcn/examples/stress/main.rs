@@ -177,6 +177,8 @@ fn run_scene(scene: &scenes::Scene, o: &Options) -> Verdict {
     // the latest frames).
     let mut sections: Vec<String> = Vec::new();
     let mut open: Option<(String, u64)> = None;
+    #[cfg(feature = "dhat-heap")]
+    let profiled_action = std::env::var("STRESS_DHAT_ACTION").ok();
     for line in scene.script {
         let before = s.log().last().map_or(0, |r| r.number);
         if let Some(name) = line.strip_prefix("section ") {
@@ -190,6 +192,8 @@ fn run_scene(scene: &scenes::Scene, o: &Options) -> Verdict {
             }
             continue;
         }
+        #[cfg(feature = "dhat-heap")]
+        let _action_profile = (profiled_action.as_deref() == Some(*line)).then(dhat::Profiler::new_heap);
         match command(&mut s, line) {
             Ok(_) => {
                 if let Some(r) = s.log().last()
@@ -469,6 +473,17 @@ fn run(args: &[String]) -> Result<bool, String> {
     } else {
         names.iter().map(|n| scene(n)).collect::<Result<_, _>>()?
     };
+    #[cfg(feature = "dhat-heap")]
+    if let Ok(action) = std::env::var("STRESS_DHAT_ACTION")
+        && !chosen.iter().any(|scene| {
+            scene
+                .script
+                .iter()
+                .any(|line| !line.starts_with("section ") && *line == action)
+        })
+    {
+        eprintln!("stress: STRESS_DHAT_ACTION {action:?} matches no script action in the selected scenes");
+    }
     let mut fails = Vec::new();
     if with_threads {
         println!("threads: the UI busy, the render thread scrolls and spins at 120 Hz; input to present");
@@ -620,7 +635,9 @@ fn inspect(args: &[String]) -> Result<bool, String> {
 
 fn main() {
     #[cfg(feature = "dhat-heap")]
-    let profiler = dhat::Profiler::new_heap();
+    let profiler = std::env::var_os("STRESS_DHAT_ACTION")
+        .is_none()
+        .then(dhat::Profiler::new_heap);
     let args: Vec<String> = std::env::args().skip(1).collect();
     install(Theme::default(), VEGA);
     let result = match args.split_first() {

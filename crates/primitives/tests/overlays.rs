@@ -248,9 +248,20 @@ fn part(register: impl Fn() + 'static, e: impl IntoElement) -> Element {
 }
 
 fn a11y(s: &mut Scenario) -> String {
-    let mut ts = gui::text::TextSystem::new();
-    let focus = s.read(gui::focus::focused);
-    dump(&gui::access::tree(s.last(), focus, 1.0, "w", &mut ts))
+    dump(&window_tree(s))
+}
+
+fn window_tree(s: &mut Scenario) -> TreeUpdate {
+    let frame = s.last().clone();
+    s.read(|| {
+        gui::access::tree(
+            &frame,
+            gui::focus::focused(),
+            1.0,
+            "w",
+            &mut gui::text::TextSystem::new(),
+        )
+    })
 }
 
 /// A dismissal's reason, by name.
@@ -2715,25 +2726,140 @@ fn a_toast_is_announced_by_its_label_and_text_and_again_when_updated() {
     p.s.settle().expect("settled");
     let tree = a11y(&mut p.s);
     assert!(
-        tree.contains("Status \"Notification. Moved. 3 files. Undo the move.\" live=Assertive"),
+        tree.contains("Log live=Assertive\n    Group \"Notification. Moved. 3 files. Undo the move.\"")
+            && !tree.contains("Status "),
         "the label, then the chunks, the action by its alt text, the Close left out:\n{tree}"
     );
-    let announcer = |s: &Scenario| {
-        let mut ts = gui::text::TextSystem::new();
-        let update = gui::access::tree(s.last(), None, 1.0, "w", &mut ts);
-        update
+    let announcer = |s: &mut Scenario| {
+        let update = window_tree(s);
+        let log = update
             .nodes
             .iter()
-            .find(|(_, n)| n.live().is_some() && n.role() == accesskit::Role::Status)
-            .map(|(id, _)| *id)
-            .expect("the live node")
+            .find(|(_, n)| n.role() == accesskit::Role::Log && n.live() == Some(accesskit::Live::Assertive))
+            .expect("assertive region");
+        assert_eq!(log.1.children().len(), 1, "one spoken message");
+        log.1.children()[0]
     };
-    let first = announcer(&p.s);
-    p.s.act("update", || {
-        t.show(ToastId(1), "Moved", says("Moved", Sensitivity::Foreground, None))
-    });
-    p.s.settle().expect("settled");
-    assert_ne!(announcer(&p.s), first, "an update makes a new live node: read again");
+    let mut previous = announcer(&mut p.s);
+    for edit in ["change text", "repeat identical text"] {
+        p.s.act(edit, || {
+            t.show(ToastId(1), "Moved", says("Moved", Sensitivity::Foreground, None))
+        });
+        p.s.settle().expect("settled");
+        let next = announcer(&mut p.s);
+        assert_ne!(next, previous, "{edit} publishes a fresh message");
+        previous = next;
+    }
+}
+
+#[test]
+fn toast_generator_delivers_only_visible_updates_in_call_order() {
+    use gui::compositor::{Headless, MainFrame};
+    let mut target = Headless::new(
+        gui::gpu::GpuRenderer::headless().expect("GPU"),
+        gui::text::Glyphs::for_os(),
+        false,
+    );
+    for seed in gui::testing::seeds(5, &[]) {
+        let mut rng = gui::testing::Rng::new(seed);
+        let limit = 1 + rng.index(4);
+        let got = Rc::new(Cell::new(None));
+        let mounted = Rc::clone(&got);
+        let mut window = gui::app::Pipeline::new(
+            move || {
+                let toaster = Toaster::new(ToasterOptions {
+                    duration: None,
+                    limit: Some(limit),
+                    ..Default::default()
+                });
+                mounted.set(Some(toaster));
+                toaster.region(div(), "Notifications")
+            },
+            false,
+        );
+        window.draw_with(
+            &mut target,
+            MainFrame::at(0_u64),
+            (64, 64),
+            1.0,
+            &mut Default::default(),
+        );
+        let toaster = got.get().expect("mounted");
+        window.access_update(1.0, "w");
+        let mut shown = Vec::new();
+        let mut queued = Vec::new();
+        let mut serial = 0;
+        for step in 0..32 {
+            let first_unread = serial;
+            for _ in 0..=rng.index(4) {
+                let id = ToastId(rng.below(6));
+                queued.retain(|(_, key, _)| *key != id);
+                if rng.below(4) == 0 {
+                    window.act("dismiss", || toaster.dismiss(id));
+                    shown.retain(|key| *key != id);
+                } else {
+                    serial += 1;
+                    let label = format!("message {serial}");
+                    if !shown.contains(&id) {
+                        shown.insert(0, id);
+                    }
+                    let lane = if rng.below(2) == 0 {
+                        Sensitivity::Foreground
+                    } else {
+                        Sensitivity::Background
+                    };
+                    window.act("show or update", || {
+                        toaster.show(
+                            id,
+                            (),
+                            ShowOptions {
+                                sensitivity: lane,
+                                announcement: Announcement::new().text(&label),
+                                ..Default::default()
+                            },
+                        )
+                    });
+                    if shown.iter().take(limit).any(|key| *key == id) {
+                        queued.push((serial, id, format!("Notification. {label}.")));
+                    }
+                    queued.retain(|(_, key, _)| shown.iter().take(limit).any(|visible| visible == key));
+                }
+            }
+            let want: Vec<_> = queued
+                .iter()
+                .filter(|(n, _, _)| *n > first_unread)
+                .map(|(_, _, text)| text.as_str())
+                .collect();
+            let mut heard = Vec::new();
+            for _ in 0..=want.len() {
+                let delta = window.access_update(1.0, "w");
+                assert!(
+                    delta
+                        .nodes
+                        .iter()
+                        .all(|(_, n)| n.live().is_none() || n.role() == accesskit::Role::Log)
+                );
+                for (_, node) in delta.nodes {
+                    if node.role() == accesskit::Role::Group
+                        && let Some(label) = node.label()
+                    {
+                        heard.push(label.to_owned());
+                    }
+                }
+            }
+            assert_eq!(heard, want, "adapter additions, seed {seed} step {step}");
+            let tree = window.access_tree(1.0, "w");
+            let mut actual: Vec<_> = tree
+                .nodes
+                .iter()
+                .filter_map(|(_, node)| node.label().filter(|s| s.starts_with("Notification.")))
+                .collect();
+            let mut active: Vec<_> = queued.iter().map(|(_, _, text)| text.as_str()).collect();
+            actual.sort_unstable();
+            active.sort_unstable();
+            assert_eq!(actual, active, "withdrawals, seed {seed} step {step}");
+        }
+    }
 }
 
 #[test]
@@ -2795,7 +2921,7 @@ fn an_anchored_toast_shows_above_its_anchor_and_pauses_as_the_region_does() {
         "above its anchor (reka's default side): {toast:?} over {a:?}"
     );
     assert!(
-        a11y(&mut s).contains("Status \"Notification. Copied.\""),
+        a11y(&mut s).contains("Group \"Notification. Copied.\""),
         "read as the region's are"
     );
     hover(&mut s, (toast.x + 10.0, toast.y + 10.0));

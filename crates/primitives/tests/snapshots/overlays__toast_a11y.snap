@@ -1,15 +1,14 @@
 ---
 source: crates/primitives/tests/overlays.rs
-expression: a11y(&s)
+expression: a11y(&mut s)
 ---
 Window "w"
   Region "Notifications"
-    GenericContainer
-      Status "Notification. Failed." live=Assertive
-      Status "Notification. Saved." live=Polite
     Group
       Label "Saved"
     Group
       Label "Failed"
   Log live=Polite
+    Group "Notification. Saved."
   Log live=Assertive
+    Group "Notification. Failed."

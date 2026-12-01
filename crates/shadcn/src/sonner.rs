@@ -24,6 +24,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gui::events::{Key, Modifiers};
+use gui::layout::engine::{Anchor, Edge, Offset};
 use gui::prelude::*;
 use gui::style::Calc;
 use gui::{Animation, Div, Easing, Element, Icon, Positioning, Properties, deferred, div, icon};
@@ -412,7 +413,7 @@ fn stack(store: Store) -> Element {
                 }
             };
             // The stack places its item after the toast has styled its own surface.
-            toast_box(store, row, depth).into_element().restyle(move |style| {
+            let surface = toast_box(store, row, depth).into_element().restyle(move |style| {
                 let depth = depth();
                 let style = style
                     .position(if depth > 0.0 {
@@ -431,31 +432,42 @@ fn stack(store: Store) -> Element {
                     Some(class) => class(style),
                     None => style,
                 }
-            })
+            });
+            // In a gathered row each track occupies zero horizontal advance.
+            // Its full-width box still measures a custom in-flow surface, and
+            // stretch gives an absolute surface the height of the tallest one.
+            div()
+                .width(WIDTH)
+                .flex_shrink(0.0)
+                .margin_right(-WIDTH)
+                .align_content(Justify::End)
+                .child(surface)
         },
     );
-    // The gathered stack shares a grid cell. Hover restores vertical flow.
     let stack = store
         .toasts
         .region(
             div().named("toaster").position(Position::Relative).width(WIDTH),
             "Notifications alt+T",
         )
-        .display(move || if expanded() { Display::Flex } else { Display::Grid })
-        .flex_direction(FlexDirection::Column)
-        .align_items(move || if expanded() { Align::Stretch } else { Align::End })
-        .gap(move || if expanded() { GAP } else { 0.0 })
-        .child(rows);
-    let corner = div()
-        .named("toaster-viewport")
-        .size(pct(100.0))
-        .pass_through()
         .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
-        .justify_content(Justify::End)
-        .align_items(Align::End)
-        .padding(OFFSET)
-        .child(stack);
+        .flex_direction(move || {
+            if expanded() {
+                FlexDirection::Column
+            } else {
+                FlexDirection::Row
+            }
+        })
+        .align_items(Align::Stretch)
+        .row_gap(GAP)
+        .child(rows);
+    let end = Edge::End(Offset::px(OFFSET));
+    let corner = gui::stack(|slots| {
+        slots.overlay(Anchor { x: end, y: end }, stack);
+    })
+    .named("toaster-viewport")
+    .size(pct(100.0))
+    .pass_through();
     deferred(Positioning::Fill, corner).into_element()
 }
 
@@ -644,8 +656,6 @@ fn toast_box(store: Store, row: ToastItem, depth: impl Fn() -> f32 + Copy + 'sta
                 .fade(0.0)
                 .iterations(0.5),
         )
-        .grid_row_start(1)
-        .grid_column_start(1)
         .top(0.0)
         .bottom(0.0)
         .left(0.0)
@@ -658,4 +668,112 @@ fn toast_box(store: Store, row: ToastItem, depth: impl Fn() -> f32 + Copy + 'sta
         .text_size(13.0)
         .line_height(13.0 * 1.5)
         .child(pieces)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hover_spreads_the_same_toasts_and_keeps_focus_on_the_action() -> Result<(), gui::ScenarioError> {
+        let mut scene = gui::Scenario::measuring(toaster, 640, 480, 1.0)?;
+        scene.settle()?;
+        scene.act("notify", || {
+            toast(Toast::new(ToastKind::Loading, "First"));
+            toast(Toast::new(ToastKind::Loading, "Second").action("Stop", |()| {}));
+        });
+        scene.settle()?;
+        let bounds = |s: &gui::Scenario| {
+            s.last()
+                .nodes
+                .iter()
+                .find(|n| n.name == Some("toaster"))
+                .expect("region")
+                .bounds(gui::inspect::OUTSIDE)
+        };
+        let gathered = bounds(&scene);
+        assert_eq!(
+            (gathered.x + gathered.width, gathered.y + gathered.height),
+            (640.0 - OFFSET, 480.0 - OFFSET)
+        );
+        for _ in 0..5 {
+            scene.press(gui::NamedKey::Tab, Modifiers::default());
+            scene.settle()?;
+            let focus = scene.read(gui::focus::focused);
+            let tree = gui::access::tree(scene.last(), focus, 1.0, "w", &mut gui::text::TextSystem::new());
+            if tree
+                .nodes
+                .iter()
+                .any(|(id, n)| *id == tree.focus && n.label() == Some("Stop"))
+            {
+                break;
+            }
+        }
+        let focus = scene.read(gui::focus::focused);
+        let tree = gui::access::tree(scene.last(), focus, 1.0, "w", &mut gui::text::TextSystem::new());
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(id, n)| *id == tree.focus && n.label() == Some("Stop"))
+        );
+        let before = gui::component::stats();
+        let rows = gui::component::structure_stats();
+        for expand in [true, false] {
+            if expand {
+                scene.hover(gathered.x + gathered.width / 2.0, gathered.y + gathered.height / 2.0);
+            } else {
+                scene.leave();
+            }
+            scene.settle()?;
+            let current = bounds(&scene);
+            if expand {
+                assert!(current.height >= gathered.height + GAP);
+            } else {
+                assert_eq!(current, gathered);
+            }
+            let after = gui::component::stats();
+            let kept = gui::component::structure_stats();
+            assert_eq!((after.setups, after.unmounts), (before.setups, before.unmounts));
+            assert_eq!((kept.mounts, kept.unmounts), (rows.mounts, rows.unmounts));
+            assert_eq!(scene.read(gui::focus::focused), focus);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn gathered_custom_toasts_in_flow_share_one_cell() -> Result<(), gui::ScenarioError> {
+        let mut scene = gui::Scenario::measuring(toaster, 640, 480, 1.0)?;
+        scene.settle()?;
+        scene.act("two custom toasts", || {
+            for (title, height) in [("First", 80.0), ("Second", 60.0)] {
+                toast(Toast::new(ToastKind::Default, title).class(move |s| {
+                    s.position(Position::Relative)
+                        .height(height)
+                        .translate_y(Calc::px(0.0))
+                        .scale(1.0)
+                }));
+            }
+        });
+        scene.settle()?;
+        let stack = scene
+            .last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some("toaster"))
+            .expect("stack");
+        let cell = stack.bounds(gui::inspect::OUTSIDE);
+        assert_eq!(cell.height, 80.0);
+        let surfaces: Vec<_> = scene
+            .last()
+            .nodes
+            .iter()
+            .filter(|n| n.name == Some("toast"))
+            .map(|n| n.bounds(gui::inspect::OUTSIDE))
+            .collect();
+        assert_eq!(surfaces.len(), 2);
+        for surface in surfaces {
+            assert_eq!((surface.x, surface.bottom()), (cell.x, cell.bottom()));
+        }
+        Ok(())
+    }
 }

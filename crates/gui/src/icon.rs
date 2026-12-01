@@ -281,6 +281,17 @@ mod tests {
     static BROKEN: SvgIcon = SvgIcon::new("test/broken", "<svg");
 
     #[test]
+    fn toast_icon_drawing_survives_owner_disposal() {
+        let first = crate::reactive::Scope::new();
+        let drawing = first.run(|| Icon::Info.drawing().expect("built-in Info"));
+        first.dispose();
+        let second = crate::reactive::Scope::new();
+        let reused = second.run(|| Icon::Info.drawing().expect("built-in Info"));
+        assert!(std::ptr::eq(drawing, reused));
+        second.dispose();
+    }
+
+    #[test]
     fn a_supplied_icon_reads_once_and_is_itself() {
         assert!(TICK.draws());
         let first = Icon::Svg(&TICK).drawing().map(std::ptr::from_ref);

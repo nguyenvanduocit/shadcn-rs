@@ -44,30 +44,29 @@
 //!   element its positioner is declared in, on the top side by default
 //!   ([`POSITIONER`]); it pauses, is a branch and is read as the region's
 //!   toasts are.
-//! - **What is read.** The region is a `region` named by its label (reka:
-//!   "Notifications (F8)"). Each toast is announced by a live node of its
-//!   own, off screen: the toaster's label ("Notification", never blank),
-//!   then the toast's [`Announcement`], its chunks read as sentences so a
-//!   reader pauses between them; a Close is not in it, and an action is
-//!   read by its alternative text ([`Spoken`], which it cannot be made
-//!   without). Politely, or (a foreground toast, reka's default) at once;
-//!   again on each update. reka shows the live text two frames (or 1000 ms)
-//!   after the live node, for NVDA to notice it; AccessKit raises the live
-//!   event itself as the node comes with its name, so it is read in the
-//!   frame the toast shows (recorded in ADR-0025).
+//! - **What is read.** The region has an accessible name such as
+//!   "Notifications (F8)". Each toast within the limit enters its window's
+//!   speech queue (D160). Speech starts with the toaster's nonblank label
+//!   ("Notification" by default), then reads the [`Announcement`] chunks
+//!   as sentences. It skips Close and uses the action's [`Spoken`]
+//!   alternative text. Foreground toasts are assertive and background
+//!   toasts are polite. The toaster's scope holds one announcement handle
+//!   per announced toast. An update replaces the handle and queues fresh
+//!   speech. Dismissing the toast or moving it past the limit drops its
+//!   handle and withdraws any pending speech.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
+use gui::access::{self, Live};
 use gui::clock::{self, TimerId};
-use gui::element::Live;
 use gui::events::{Key, KeyEvent, Modifiers};
 use gui::{
     Callback, Deferred, Dismiss, DismissPolicy, Div, DragEvent, DragPhase, FocusHandle, Interaction, Layer, NamedKey,
-    PointerKind, Role, Scope, Sender, Side, Signal, deferred, div,
+    PointerKind, Role, Scope, Sender, Side, Signal, deferred,
 };
 
 use crate::popper::Popper;
-use crate::visually_hidden::{Hidden, visually_hidden};
 
 /// reka's `ToastProvider` `duration`.
 pub const DURATION: Duration = Duration::from_millis(5000);
@@ -147,7 +146,7 @@ impl Spoken {
 /// not its Close (reka's `getAnnounceTextContent` over the toast).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Announcement {
-    chunks: Vec<String>,
+    text: String,
 }
 
 impl Announcement {
@@ -160,8 +159,16 @@ impl Announcement {
     #[must_use]
     pub fn text(mut self, text: impl Into<String>) -> Self {
         let text = text.into();
-        if !text.trim().is_empty() {
-            self.chunks.push(text);
+        if text.trim().is_empty() {
+            return self;
+        }
+        if self.text.is_empty() {
+            self.text = text;
+        } else {
+            self.text.truncate(self.text.trim_end().len());
+            end_sentence(&mut self.text);
+            self.text.push(' ');
+            self.text.push_str(text.trim());
         }
         self
     }
@@ -178,18 +185,23 @@ impl Announcement {
     /// string).
     #[must_use]
     pub fn read(&self, label: &Spoken) -> String {
-        let mut out = String::new();
-        for chunk in std::iter::once(label.as_str()).chain(self.chunks.iter().map(String::as_str)) {
-            let chunk = chunk.trim();
-            if !out.is_empty() {
-                out.push(' ');
-            }
-            out.push_str(chunk);
-            if !chunk.ends_with(['.', '!', '?', ':', ';', '\u{2026}']) {
-                out.push('.');
-            }
+        let label = label.as_str().trim();
+        let text = self.text.trim();
+        let mut out = String::with_capacity(label.len().saturating_add(text.len()).saturating_add(3));
+        out.push_str(label);
+        end_sentence(&mut out);
+        if !text.is_empty() {
+            out.push(' ');
+            out.push_str(text);
+            end_sentence(&mut out);
         }
         out
+    }
+}
+
+fn end_sentence(text: &mut String) {
+    if !text.ends_with(['.', '!', '?', ':', ';', '…']) {
+        text.push('.');
     }
 }
 
@@ -339,11 +351,17 @@ struct Swiping {
     offset: Option<(f32, f32)>,
 }
 
+enum Speech {
+    Show(ToastId, String, Live),
+    Withdraw(ToastId),
+}
+
 /// The toasts of one toaster: made once in its setup (`Copy`). Engine
 /// handles alone: a logged collection keeps it behind an
 /// `engine::AppHandle`, which it never changes through.
 pub struct Toaster<T: 'static> {
     shown: Signal<Vec<Shown<T>>>,
+    speech: gui::Port<Speech>,
     paused: Signal<Paused>,
     /// What every countdown's timer belongs to.
     owner: Scope,
@@ -381,10 +399,25 @@ impl<T: Clone + 'static> Toaster<T> {
     #[must_use]
     #[track_caller]
     pub fn new(options: ToasterOptions) -> Self {
+        let owner = Scope::new();
+        // Promise completions may arrive from another window. The port runs
+        // in this toaster's window and drops its handles when its owner ends.
+        let speech = owner.run(|| {
+            let mut pending = HashMap::new();
+            gui::port(move |message| match message {
+                Speech::Show(id, text, live) => {
+                    pending.insert(id, owner.run(|| access::announce(text, live)));
+                }
+                Speech::Withdraw(id) => {
+                    pending.remove(&id);
+                }
+            })
+        });
         let t = Self {
             shown: Signal::new(Vec::new()),
+            speech,
             paused: Signal::labeled("toasts paused", Paused::default()),
-            owner: Scope::new(),
+            owner,
             region: Interaction::new(),
             region_focus: FocusHandle::new(),
             options: Signal::new(options),
@@ -482,9 +515,29 @@ impl<T: Clone + 'static> Toaster<T> {
         }
         .filter(|d| !d.is_zero());
         let paused = self.paused.get_untracked().any();
-        let updates = self
-            .shown
-            .with_untracked(|all| all.iter().find(|s| s.id == id).map_or(0, |s| s.updates.wrapping_add(1)));
+        let existing = self.shown.with_untracked(|all| all.iter().position(|s| s.id == id));
+        let (message, evicted) = self.options.with_untracked(|opts| {
+            let limit = opts.limit.unwrap_or(usize::MAX);
+            let message = (existing.unwrap_or(0) < limit).then(|| options.announcement.read(&opts.label));
+            let evicted = if existing.is_none() {
+                limit
+                    .checked_sub(1)
+                    .and_then(|i| self.shown.with_untracked(|all| all.get(i).map(|s| s.id)))
+            } else {
+                None
+            };
+            (message, evicted)
+        });
+        let live = match options.sensitivity {
+            Sensitivity::Foreground => Live::Assertive,
+            Sensitivity::Background => Live::Polite,
+        };
+        if let Some(evicted) = evicted {
+            self.speech.post(Speech::Withdraw(evicted));
+        }
+        if let Some(message) = message {
+            self.speech.post(Speech::Show(id, message, live));
+        }
         let mut fresh = Shown {
             id,
             content,
@@ -492,7 +545,7 @@ impl<T: Clone + 'static> Toaster<T> {
             status: options.status,
             anchor: options.anchor,
             announcement: options.announcement,
-            updates,
+            updates: 0,
             left,
             running: None,
         };
@@ -501,6 +554,7 @@ impl<T: Clone + 'static> Toaster<T> {
         }
         self.shown.update(|all| match all.iter_mut().find(|s| s.id == id) {
             Some(s) => {
+                fresh.updates = s.updates.wrapping_add(1);
                 stop(s.running.take());
                 *s = fresh;
             }
@@ -565,6 +619,7 @@ impl<T: Clone + 'static> Toaster<T> {
         if !self.shown.is_alive() {
             return;
         }
+        self.speech.post(Speech::Withdraw(id));
         let mut gone = None;
         self.shown.update(|all| {
             all.retain_mut(|s| {
@@ -629,7 +684,7 @@ impl<T: Clone + 'static> Toaster<T> {
     /// focuses it from anywhere; pausing every countdown while hovered,
     /// focused within or pressed; a branch of every layer; Tab visiting its
     /// children last first. Give it its toasts oldest first (the newest
-    /// painted on top). It holds their announcements, off screen. Its
+    /// painted on top). Its
     /// node's [`Interaction`] is the toaster's.
     #[must_use]
     pub fn region(self, d: Div, label: &str) -> Div {
@@ -647,54 +702,21 @@ impl<T: Clone + 'static> Toaster<T> {
                 self.region_focus.focus();
                 true
             })
-            .child(self.announcer(None))
     }
 
     /// `d`, holding the toasts shown beside `anchor` (oldest first), as
     /// their positioner (reka's `ToastPositioner`): on a layer of its own
     /// beside the element it is declared in, as `popper` places it
     /// ([`POSITIONER`] by default), pausing the countdowns as the region
-    /// does, a branch of every layer, Tab visiting the newest first, and
-    /// holding their announcements.
+    /// does, a branch of every layer, Tab visiting the newest first.
     #[must_use]
     pub fn positioner(self, anchor: ToastAnchor, popper: &Popper, d: Div) -> Deferred {
         deferred(
             popper.positioning(),
             d.interaction(anchor.0)
                 .tab_children_reversed(true)
-                .layer(Layer::new().branch().dismiss(DismissPolicy::NONE))
-                .child(self.announcer(Some(anchor))),
+                .layer(Layer::new().branch().dismiss(DismissPolicy::NONE)),
         )
-    }
-
-    /// The live nodes that read the toasts at `anchor`, off screen: one per
-    /// toast within the limit (one past it is not read), made again as it
-    /// is updated, so it is read again.
-    fn announcer(self, anchor: Option<ToastAnchor>) -> Div {
-        let nodes = gui::component::each(
-            move || {
-                let (label, limit) = self.options.with(|o| (o.label.clone(), o.limit));
-                self.shown.with(|all| {
-                    all.iter()
-                        .take(limit.unwrap_or(usize::MAX))
-                        .filter(|s| s.anchor == anchor)
-                        .map(|s| (s.id, s.updates, s.sensitivity, s.announcement.read(&label)))
-                        .collect()
-                })
-            },
-            |item| (item.0, item.1),
-            |row| {
-                let (_, _, sensitivity, label) = row.item_untracked();
-                div()
-                    .role(Role::Status)
-                    .aria_live(match sensitivity {
-                        Sensitivity::Foreground => Live::Assertive,
-                        Sensitivity::Background => Live::Polite,
-                    })
-                    .aria_label(label)
-            },
-        );
-        visually_hidden(div().named("toast-announcer"), Hidden::Visually).child(nodes)
     }
 
     /// The region's focus: what the hotkey, and a close from the keyboard,

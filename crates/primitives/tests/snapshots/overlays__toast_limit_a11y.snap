@@ -1,6 +1,6 @@
 ---
 source: crates/primitives/tests/overlays.rs
-expression: a11y(&p.s)
+expression: a11y(&mut p.s)
 ---
 Window "w"
   GenericContainer
@@ -9,9 +9,8 @@ Window "w"
         Label "Settings"
   GenericContainer
     Region "Notifications (F8)"
-      GenericContainer
-        Status "Notification. New." live=Polite
       Group
         Label "New"
   Log live=Polite
+    Group "Notification. New."
   Log live=Assertive

@@ -165,8 +165,12 @@ impl fmt::Display for LayoutDiff {
         if shifted > 0 {
             write!(f, " (largest shift {:.0}px)", self.largest_shift())?;
         }
+        let mut id = String::new();
         for c in self.changes.iter() {
-            write!(f, "\n  {} {:<14} {:<28} ", sign(&c.change), c.id.to_string(), c.what)?;
+            use fmt::Write;
+            id.clear();
+            write!(id, "{}", c.id)?;
+            write!(f, "\n  {} {id:<14} {:<28} ", sign(&c.change), c.what)?;
             match &c.change {
                 Change::Added { after } => write!(f, "{after}")?,
                 Change::Removed { before } => write!(f, "was {before}")?,
@@ -996,8 +1000,16 @@ pub fn bytes(n: u64) -> String {
     format!("{:.1} GB", v / 1024.0)
 }
 
-fn join(items: &[impl fmt::Display]) -> String {
-    items.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+fn join(items: &[impl fmt::Display]) -> impl fmt::Display {
+    fmt::from_fn(move |f| {
+        for (i, item) in items.iter().enumerate() {
+            if i != 0 {
+                f.write_str(", ")?;
+            }
+            fmt::Display::fmt(item, f)?;
+        }
+        Ok(())
+    })
 }
 
 /// `d` in milliseconds, two decimals.
@@ -1013,6 +1025,27 @@ mod tests {
     use crate::layout::{LayoutTree, UiState};
     use crate::styled::Styled;
     use crate::text::TextSystem;
+
+    #[test]
+    fn trace_labels_are_formatted_only_when_displayed() {
+        let calls = std::cell::Cell::new(0);
+        let signal = crate::reactive::SignalRef { id: 23, label: None };
+        let named = crate::reactive::SignalRef {
+            id: 7,
+            label: Some("toast"),
+        };
+        let calls = &calls;
+        let items = [named, signal].map(|item| {
+            fmt::from_fn(move |f| {
+                calls.set(calls.get() + 1);
+                fmt::Display::fmt(&item, f)
+            })
+        });
+        let joined = join(&items);
+        assert_eq!(calls.get(), 0);
+        assert_eq!(joined.to_string(), "toast, signal#23");
+        assert_eq!(calls.get(), 2);
+    }
 
     fn card(key: u64, label: &str) -> Element {
         div().key(key).height(40.0).child(text(label)).into_element()

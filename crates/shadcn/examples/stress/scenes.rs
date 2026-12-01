@@ -220,11 +220,10 @@ pub const ALL: &[Scene] = &[
         size: (960, 640),
         script: &["click \"Burst 30\"", "hover \"Toast 30\"", "leave", "wait 6000", "rest"],
         cycle: &["click \"Burst 30\"", "wait 8000", "rest"],
-        // D156: provisional ceiling on 2,638 allocations for Burst 30.
-        // TOAST-ALLOC owns the regression and the ratchet back to 2,150.
+        // D156 counts UI allocations in the burst. The off-screen speech rows exceed this ceiling.
         budget: Budget {
             steady: 75,
-            action: 2_678,
+            action: 2_150,
         },
     },
     Scene {
