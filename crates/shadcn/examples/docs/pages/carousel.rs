@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use gui::prelude::*;
 use gui::{Div, Element, ScenarioError, Signal, div, text};
-use shadcn::{CarouselProps, Orientation, carousel, carousel_snaps, theme};
+use shadcn::{CarouselProps, Orientation, carousel, carousel_snaps};
 
 use crate::{Render, Shot, demo, page};
 
@@ -54,121 +54,118 @@ fn big(n: usize) -> Div {
 pub fn render() -> Render {
     // The API demo shows the snap, so it keeps it.
     let api = Signal::labeled("carousel index", 0_usize);
-    Box::new(move || {
-        let t = theme();
-        let demos: [Element; 6] = [
-            demo(
-                "CarouselDemo.vue",
-                numbered(Default::default(), CarouselProps::default(), 320.0, |d| d, |d| d, big),
-            )
-            .into_element(),
-            demo(
-                "CarouselApi.vue",
-                div()
-                    .child(numbered(
-                        gui::Bind::model(api),
-                        CarouselProps::default(),
-                        320.0,
-                        |d| d,
-                        |d| d,
-                        big,
-                    ))
-                    .child(
-                        div()
-                            .padding_y(8.0)
-                            .text_align(TextAlign::Center)
-                            .text_size(14.0)
-                            .line_height(20.0)
-                            .text_color(t.muted_foreground)
-                            .child(gui::text_bound(move || {
-                                format!(
-                                    "Slide {} of {}",
-                                    api.get().saturating_add(1),
-                                    carousel_snaps(SLIDES, 1.0)
-                                )
-                            })),
-                    ),
-            )
-            .into_element(),
-            demo(
-                "CarouselPlugin.vue",
-                // `stopOnMouseEnter`, and the demo's own `@mouseleave` plays it again.
-                numbered(
-                    Default::default(),
-                    CarouselProps {
-                        autoplay: Some(Duration::from_secs(2)),
-                        stop_on_mouse_enter: true,
-                        ..Default::default()
-                    },
+    let demos: [Element; 6] = [
+        demo(
+            "CarouselDemo.vue",
+            numbered(Default::default(), CarouselProps::default(), 320.0, |d| d, |d| d, big),
+        )
+        .into_element(),
+        demo(
+            "CarouselApi.vue",
+            div()
+                .child(numbered(
+                    gui::Bind::model(api),
+                    CarouselProps::default(),
                     320.0,
                     |d| d,
                     |d| d,
                     big,
+                ))
+                .child(
+                    div()
+                        .padding_y(8.0)
+                        .text_align(TextAlign::Center)
+                        .text_size(14.0)
+                        .line_height(20.0)
+                        .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
+                        .child(gui::text_bound(move || {
+                            format!(
+                                "Slide {} of {}",
+                                api.get().saturating_add(1),
+                                carousel_snaps(SLIDES, 1.0)
+                            )
+                        })),
                 ),
-            )
-            .into_element(),
-            demo(
-                "CarouselSize.vue",
-                numbered(
-                    Default::default(),
-                    CarouselProps {
-                        basis: 1.0 / 3.0,
-                        ..Default::default()
-                    },
-                    320.0,
-                    |d| d,
-                    |d| d,
-                    |n| slide(n, true, |t: gui::Text| t.text_size(30.0).line_height(36.0)),
-                ),
-            )
-            .into_element(),
-            demo(
-                "CarouselSpacing.vue",
-                numbered(
-                    Default::default(),
-                    CarouselProps {
-                        basis: 1.0 / 3.0,
-                        ..Default::default()
-                    },
-                    384.0,
-                    |d| d.margin_left(-4.0),
-                    |d| d.padding_left(4.0),
-                    |n| slide(n, true, |t: gui::Text| t.text_size(24.0).line_height(32.0)),
-                ),
-            )
-            .into_element(),
-            demo(
-                "CarouselOrientation.vue",
-                numbered(
-                    Default::default(),
-                    CarouselProps {
-                        orientation: Orientation::Vertical,
-                        basis: 0.5,
-                        ..Default::default()
-                    },
-                    320.0,
-                    |d| d.margin_top(-4.0).height(200.0),
-                    |d| d.padding(4.0),
-                    |n| slide(n, false, |t: gui::Text| t.text_size(30.0).line_height(36.0)),
-                ),
-            )
-            .into_element(),
-        ];
-        page(
-            "Carousel",
-            div()
-                .flex(Flex::grow(1.0))
-                .min_height(0.0)
-                .overflow_y(Overflow::Scroll)
-                .overflow_x(Overflow::Hidden)
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(96.0)
-                .padding_x(48.0)
-                .padding_y(48.0)
-                .children(demos),
         )
-    })
+        .into_element(),
+        demo(
+            "CarouselPlugin.vue",
+            // `stopOnMouseEnter`, and the demo's own `@mouseleave` plays it again.
+            numbered(
+                Default::default(),
+                CarouselProps {
+                    autoplay: Some(Duration::from_secs(2)),
+                    stop_on_mouse_enter: true,
+                    ..Default::default()
+                },
+                320.0,
+                |d| d,
+                |d| d,
+                big,
+            ),
+        )
+        .into_element(),
+        demo(
+            "CarouselSize.vue",
+            numbered(
+                Default::default(),
+                CarouselProps {
+                    basis: 1.0 / 3.0,
+                    ..Default::default()
+                },
+                320.0,
+                |d| d,
+                |d| d,
+                |n| slide(n, true, |t: gui::Text| t.text_size(30.0).line_height(36.0)),
+            ),
+        )
+        .into_element(),
+        demo(
+            "CarouselSpacing.vue",
+            numbered(
+                Default::default(),
+                CarouselProps {
+                    basis: 1.0 / 3.0,
+                    ..Default::default()
+                },
+                384.0,
+                |d| d.margin_left(-4.0),
+                |d| d.padding_left(4.0),
+                |n| slide(n, true, |t: gui::Text| t.text_size(24.0).line_height(32.0)),
+            ),
+        )
+        .into_element(),
+        demo(
+            "CarouselOrientation.vue",
+            numbered(
+                Default::default(),
+                CarouselProps {
+                    orientation: Orientation::Vertical,
+                    basis: 0.5,
+                    ..Default::default()
+                },
+                320.0,
+                |d| d.margin_top(-4.0).height(200.0),
+                |d| d.padding(4.0),
+                |n| slide(n, false, |t: gui::Text| t.text_size(30.0).line_height(36.0)),
+            ),
+        )
+        .into_element(),
+    ];
+    page(
+        "Carousel",
+        div()
+            .flex(Flex::grow(1.0))
+            .min_height(0.0)
+            .overflow_y(Overflow::Scroll)
+            .overflow_x(Overflow::Hidden)
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(96.0)
+            .padding_x(48.0)
+            .padding_y(48.0)
+            .children(demos),
+    )
 }
 
 /// The centre of the `nth` node named `name` in the last frame.

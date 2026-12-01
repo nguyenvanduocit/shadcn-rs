@@ -8,7 +8,7 @@ use shadcn::{
     trace_title,
 };
 
-use super::thread::{Script, after, assistant_turn, output, replay, said, stream, thread, user_turn, wait};
+use super::thread::{Script, after, assistant_turn, output, replay, stream, thread, user_turn, wait};
 use crate::{Render, Shot, demo, page};
 
 fn line(status: Option<TraceStatus>, glyph: impl IntoElement, title: &str) -> Div {
@@ -87,7 +87,7 @@ const STEPS: [(&str, &str); 3] = [
 ];
 
 /// How far the subagent has come.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Agent {
     /// Called, nothing back yet.
     Started,
@@ -234,17 +234,26 @@ impl Research {
     }
 
     fn view(&self) -> Div {
-        let answer = self.answer.get();
-        let agent = self.agent.get();
+        let answer = self.answer;
+        let agent = self.agent;
         let me = self.clone();
+        let rows = self.clone();
         thread()
             .child(user_turn(QUESTION))
-            .when(agent.is_some() || !answer.is_empty(), |t| {
-                t.child(assistant_turn([
-                    agent.map_or(Element::Empty, |a| self.row(a).into_element()),
-                    said(&answer),
-                ]))
-            })
+            .child(gui::component::show(
+                move || agent.get().is_some() || !answer.with(String::is_empty),
+                move || {
+                    let rows = rows.clone();
+                    assistant_turn([
+                        gui::component::dynamic_view(
+                            move || agent.get(),
+                            move |current| current.map_or(Element::Empty, |a| rows.row(a).into_element()),
+                        )
+                        .into_element(),
+                        super::thread::said_bound(move || answer.get()),
+                    ])
+                },
+            ))
             .child(replay(&self.script, move || me.replay()))
     }
 }
@@ -253,18 +262,16 @@ pub fn render() -> Render {
     let research = Research::new();
     let details_open = Signal::labeled("details open", true);
     let running_open = Signal::labeled("running open", true);
-    Box::new(move || {
-        page(
-            "Subagent",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(40.0)
-                .child(demo("SubagentDemo.vue", research.view()))
-                .child(demo("SubagentDetailsDemo.vue", details(&details_open)))
-                .child(demo("SubagentRunningDemo.vue", running(&running_open))),
-        )
-    })
+    page(
+        "Subagent",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(40.0)
+            .child(demo("SubagentDemo.vue", research.view()))
+            .child(demo("SubagentDetailsDemo.vue", details(&details_open)))
+            .child(demo("SubagentRunningDemo.vue", running(&running_open))),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

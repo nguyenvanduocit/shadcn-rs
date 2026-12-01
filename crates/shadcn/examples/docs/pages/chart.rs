@@ -2,10 +2,10 @@ use gui::prelude::*;
 use gui::{Icon, ScenarioError, div, icon, text};
 use shadcn::{
     ChartCrosshair, ChartIndicator, ChartMark, ChartPie, ChartRow, ChartSeries, ChartXy, chart_container,
-    chart_legend_content, chart_pie, chart_summary, chart_xy, theme,
+    chart_legend_content, chart_pie, chart_summary, chart_xy,
 };
 
-use shadcn::theme::ColorRole::{Chart1, Chart2};
+use shadcn::theme::ColorRole::{Chart1, Chart2, Chart3, Chart4, Chart5};
 
 use crate::{Render, Shot, demo, page, section};
 
@@ -55,8 +55,36 @@ fn themed_chart(chart: ChartXy, roles: &'static [shadcn::theme::ColorRole]) -> g
     })
 }
 
+/// The pie and legend take concrete colours, so update their artwork when a series colour changes.
+fn themed_artwork<const N: usize>(
+    labels: [&'static str; N],
+    roles: [shadcn::theme::ColorRole; N],
+    draw: impl Fn(&[ChartSeries]) -> gui::Div + 'static,
+) -> gui::Element {
+    let theme = shadcn::use_theme();
+    gui::component::dynamic_view(
+        move || {
+            roles.map(|role| {
+                let c = theme.color(role);
+                [c.r, c.g, c.b, c.a].map(f32::to_bits)
+            })
+        },
+        move |colors| {
+            let config: Vec<_> = labels
+                .iter()
+                .zip(colors)
+                .map(|(label, channels)| {
+                    let [r, g, b, a] = channels.map(f32::from_bits);
+                    series(label, gui::Color { r, g, b, a })
+                })
+                .collect();
+            draw(&config)
+        },
+    )
+    .into_element()
+}
+
 fn chart_card(title: &str, description: &str, chart: impl IntoElement, footer: &str) -> gui::Div {
-    let t = theme();
     shadcn::card(|card| {
         card.header(|header| header.title(title).description(description))
             .content(|content| content.child(chart))
@@ -76,7 +104,7 @@ fn chart_card(title: &str, description: &str, chart: impl IntoElement, footer: &
                     .child(
                         text(footer)
                             .line_height(LineHeight::Relative(1.0))
-                            .text_color(t.muted_foreground),
+                            .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
                     )
             })
     })
@@ -91,115 +119,123 @@ pub fn render() -> Render {
         label: "Visitors".to_owned(),
         values: vec![275.0, 200.0, 187.0, 173.0, 90.0],
     };
-    Box::new(move || {
-        let t = theme();
-        let [c1, c2, c3, c4, c5] = t.chart;
-        let desktop_mobile = [series("Desktop", c1), series("Mobile", c2)];
-        let mobile_desktop = [series("Mobile", c2), series("Desktop", c1)];
-        let desktop = [series("Desktop", c1)];
-        let browsers = [
-            series("Chrome", c1),
-            series("Safari", c2),
-            series("Firefox", c3),
-            series("Edge", c4),
-            series("Other", c5),
-        ];
-        let xy = |mark, config: &[ChartSeries], rows: &[ChartRow], indicator, hide_label| ChartXy {
-            mark,
-            config: config.to_vec(),
-            rows: rows.to_vec(),
+    let t = shadcn::use_theme();
+    let [c1, c2, c3, c4, c5] = t.colors().chart;
+    let desktop_mobile = [series("Desktop", c1), series("Mobile", c2)];
+    let mobile_desktop = [series("Mobile", c2), series("Desktop", c1)];
+    let desktop = [series("Desktop", c1)];
+    let browsers = [
+        series("Chrome", c1),
+        series("Safari", c2),
+        series("Firefox", c3),
+        series("Edge", c4),
+        series("Other", c5),
+    ];
+    let xy = |mark, config: &[ChartSeries], rows: &[ChartRow], indicator, hide_label| ChartXy {
+        mark,
+        config: config.to_vec(),
+        rows: rows.to_vec(),
 
-            axes: true,
-            y_ticks: Some(3.0),
-            crosshair: Some(ChartCrosshair { indicator, hide_label }),
-        };
-        let area_chart = xy(ChartMark::Area, &mobile_desktop, &stacked, ChartIndicator::Dot, false);
-        let bar_chart = xy(
-            ChartMark::Bar {
-                group_padding: 0.0,
-                bar_padding: 0.15,
-            },
-            &desktop_mobile,
-            &grouped,
-            ChartIndicator::Dot,
-            false,
-        );
-        let line_chart = xy(ChartMark::Line, &desktop, &grouped, ChartIndicator::Line, true);
-        let pie = ChartPie {
-            config: &browsers,
-            row: &visitors,
-            size: 200.0,
-            arc_width: Some(30.0),
-        };
-        page(
-            "Chart",
-            div()
-                .flex(Flex::grow(1.0))
-                .min_height(0.0)
-                .overflow_y(Overflow::Scroll)
-                .overflow_x(Overflow::Hidden)
-                .child(
-                    div()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .gap(32.0)
-                        .padding_right(12.0)
-                        .child(
-                            div()
-                                .display(Display::Grid)
-                                .grid_columns(Tracks::repeat(2, Track::Fr(1.0)))
-                                .gap(16.0)
-                                .child(chart_card(
-                                    "Area Chart - Stacked",
-                                    "Showing total visitors for the last 6 months",
-                                    chart_container(|lay| {
-                                        lay.hug(themed_chart(area_chart, &[Chart2, Chart1]));
-                                    }),
-                                    "January - June 2024",
-                                ))
-                                .child(chart_card(
-                                    "Bar Chart - Multiple",
-                                    "January - June 2024",
-                                    chart_container(|lay| {
-                                        lay.hug(themed_chart(bar_chart, &[Chart1, Chart2]));
-                                        lay.hug(chart_legend_content(&desktop_mobile));
-                                    }),
-                                    "Showing total visitors for the last 6 months",
-                                ))
-                                .child(chart_card(
-                                    "Line Chart",
-                                    "January - June 2024",
-                                    chart_container(|lay| {
-                                        lay.hug(themed_chart(line_chart, &[Chart1]));
-                                    }),
-                                    "Showing total visitors for the last 6 months",
-                                ))
-                                .child(chart_card(
-                                    "Pie Chart - Donut",
-                                    "January - June 2024",
-                                    chart_container(|lay| {
-                                        lay.hug(chart_pie(&pie));
-                                        lay.hug(chart_legend_content(&browsers));
-                                        lay.hug(
-                                            text(chart_summary(&browsers, std::slice::from_ref(&visitors)))
-                                                .padding_top(12.0)
-                                                .text_color(t.muted_foreground),
-                                        );
-                                    })
-                                    .align_items(Align::Center),
-                                    "Showing total visitors for the last 6 months",
-                                )),
-                        )
-                        .child(section("shadcn-vue demos", demos())),
-                ),
-        )
-    })
+        axes: true,
+        y_ticks: Some(3.0),
+        crosshair: Some(ChartCrosshair { indicator, hide_label }),
+    };
+    let area_chart = xy(ChartMark::Area, &mobile_desktop, &stacked, ChartIndicator::Dot, false);
+    let bar_chart = xy(
+        ChartMark::Bar {
+            group_padding: 0.0,
+            bar_padding: 0.15,
+        },
+        &desktop_mobile,
+        &grouped,
+        ChartIndicator::Dot,
+        false,
+    );
+    let line_chart = xy(ChartMark::Line, &desktop, &grouped, ChartIndicator::Line, true);
+    let browser_labels = ["Chrome", "Safari", "Firefox", "Edge", "Other"];
+    let browser_roles = [Chart1, Chart2, Chart3, Chart4, Chart5];
+    let pie_row = visitors.clone();
+    page(
+        "Chart",
+        div()
+            .flex(Flex::grow(1.0))
+            .min_height(0.0)
+            .overflow_y(Overflow::Scroll)
+            .overflow_x(Overflow::Hidden)
+            .child(
+                div()
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .gap(32.0)
+                    .padding_right(12.0)
+                    .child(
+                        div()
+                            .display(Display::Grid)
+                            .grid_columns(Tracks::repeat(2, Track::Fr(1.0)))
+                            .gap(16.0)
+                            .child(chart_card(
+                                "Area Chart - Stacked",
+                                "Showing total visitors for the last 6 months",
+                                chart_container(|lay| {
+                                    lay.hug(themed_chart(area_chart, &[Chart2, Chart1]));
+                                }),
+                                "January - June 2024",
+                            ))
+                            .child(chart_card(
+                                "Bar Chart - Multiple",
+                                "January - June 2024",
+                                chart_container(|lay| {
+                                    lay.hug(themed_chart(bar_chart, &[Chart1, Chart2]));
+                                    lay.hug(themed_artwork(
+                                        ["Desktop", "Mobile"],
+                                        [Chart1, Chart2],
+                                        chart_legend_content,
+                                    ));
+                                }),
+                                "Showing total visitors for the last 6 months",
+                            ))
+                            .child(chart_card(
+                                "Line Chart",
+                                "January - June 2024",
+                                chart_container(|lay| {
+                                    lay.hug(themed_chart(line_chart, &[Chart1]));
+                                }),
+                                "Showing total visitors for the last 6 months",
+                            ))
+                            .child(chart_card(
+                                "Pie Chart - Donut",
+                                "January - June 2024",
+                                chart_container(|lay| {
+                                    lay.hug(themed_artwork(browser_labels, browser_roles, move |config| {
+                                        chart_pie(&ChartPie {
+                                            config,
+                                            row: &pie_row,
+                                            size: 200.0,
+                                            arc_width: Some(30.0),
+                                        })
+                                    }));
+                                    lay.hug(themed_artwork(browser_labels, browser_roles, chart_legend_content));
+                                    lay.hug(
+                                        text(chart_summary(&browsers, std::slice::from_ref(&visitors)))
+                                            .padding_top(12.0)
+                                            .text_color(crate::palette_color(
+                                                shadcn::theme::ColorRole::MutedForeground,
+                                            )),
+                                    );
+                                })
+                                .align_items(Align::Center),
+                                "Showing total visitors for the last 6 months",
+                            )),
+                    )
+                    .child(section("shadcn-vue demos", demos())),
+            ),
+    )
 }
 
 /// shadcn-vue's chart demos, one for one, for the verdict.
 fn demos() -> gui::Div {
-    let t = theme();
-    let [c1, c2, ..] = t.chart;
+    let t = shadcn::use_theme();
+    let [c1, c2, ..] = t.colors().chart;
     let months = rows(true);
     let themed = [series("Desktop", c1), series("Mobile", c2)];
     let fixed = [
@@ -269,7 +305,7 @@ fn demos() -> gui::Div {
                             .child(
                                 text("Showing total visitors for the last 6 months")
                                     .line_height(LineHeight::Relative(1.0))
-                                    .text_color(t.muted_foreground),
+                                    .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
                             )
                     })
             }),

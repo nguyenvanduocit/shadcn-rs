@@ -15,129 +15,127 @@ pub fn render() -> Render {
     let activity_bar = Signal::labeled("activity bar", false);
     let panel = Signal::labeled("panel", false);
     let position = Signal::labeled("position", String::from("bottom"));
-    Box::new(move || {
-        let t = shadcn::use_theme();
-        let item = |name: &'static str| {
-            dropdown_menu_item(name, MenuItem::default())
-                .on_select(move |_| last.set(name.to_owned()))
-                .child(name)
-        };
-        let with_shortcut = |name: &'static str, keys: &str| item(name).child(dropdown_menu_shortcut(keys));
-        let with_icon = |glyph: Icon, name: &'static str| {
-            dropdown_menu_item(name, MenuItem::default())
-                .on_select(move |_| last.set(name.to_owned()))
-                .child(icon(glyph).text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground)))
-                .child(name)
-        };
-        let open = |name: &str| button(ButtonVariant::Outline, ButtonSize::Default).child(name.to_owned());
+    let t = shadcn::use_theme();
+    let item = |name: &'static str| {
+        dropdown_menu_item(name, MenuItem::default())
+            .on_select(move |_| last.set(name.to_owned()))
+            .child(name)
+    };
+    let with_shortcut = |name: &'static str, keys: &str| item(name).child(dropdown_menu_shortcut(keys));
+    let with_icon = |glyph: Icon, name: &'static str| {
+        dropdown_menu_item(name, MenuItem::default())
+            .on_select(move |_| last.set(name.to_owned()))
+            .child(icon(glyph).text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground)))
+            .child(name)
+    };
+    let open = |name: &str| button(ButtonVariant::Outline, ButtonSize::Default).child(name.to_owned());
 
-        let account_menu = dropdown_menu().child(dropdown_menu_trigger(open("Open"))).child(
-            dropdown_menu_content()
-                .align(SideAlign::Start)
-                .width(224.0)
-                .child(dropdown_menu_label("My Account", false))
-                .child(
-                    dropdown_menu_group()
-                        .child(with_shortcut("Profile", "⇧⌘P"))
-                        .child(with_shortcut("Billing", "⌘B"))
-                        .child(with_shortcut("Settings", "⌘S"))
-                        .child(with_shortcut("Keyboard shortcuts", "⌘K")),
-                )
-                .child(dropdown_menu_separator())
-                .child(
-                    dropdown_menu_group()
-                        .child(item("Team"))
-                        .child(
-                            dropdown_menu_sub()
-                                .child(dropdown_menu_sub_trigger("Invite users", MenuItem::default()))
-                                .child(
-                                    dropdown_menu_sub_content()
-                                        .child(item("Email"))
-                                        .child(item("Message"))
-                                        .child(dropdown_menu_separator())
-                                        .child(item("More...")),
-                                ),
-                        )
-                        .child(with_shortcut("New Team", "⌘+T")),
-                )
-                .child(dropdown_menu_separator())
-                .child(item("GitHub"))
-                .child(item("Support"))
-                .child(dropdown_menu_item("API", MenuItem::DISABLED).child("API"))
-                .child(dropdown_menu_separator())
-                .child(with_shortcut("Log out", "⇧⌘Q")),
-        );
+    let account_menu = dropdown_menu().child(dropdown_menu_trigger(open("Open"))).child(
+        dropdown_menu_content()
+            .align(SideAlign::Start)
+            .width(224.0)
+            .child(dropdown_menu_label("My Account", false))
+            .child(
+                dropdown_menu_group()
+                    .child(with_shortcut("Profile", "⇧⌘P"))
+                    .child(with_shortcut("Billing", "⌘B"))
+                    .child(with_shortcut("Settings", "⌘S"))
+                    .child(with_shortcut("Keyboard shortcuts", "⌘K")),
+            )
+            .child(dropdown_menu_separator())
+            .child(
+                dropdown_menu_group()
+                    .child(item("Team"))
+                    .child(
+                        dropdown_menu_sub()
+                            .child(dropdown_menu_sub_trigger("Invite users", MenuItem::default()))
+                            .child(
+                                dropdown_menu_sub_content()
+                                    .child(item("Email"))
+                                    .child(item("Message"))
+                                    .child(dropdown_menu_separator())
+                                    .child(item("More...")),
+                            ),
+                    )
+                    .child(with_shortcut("New Team", "⌘+T")),
+            )
+            .child(dropdown_menu_separator())
+            .child(item("GitHub"))
+            .child(item("Support"))
+            .child(dropdown_menu_item("API", MenuItem::DISABLED).child("API"))
+            .child(dropdown_menu_separator())
+            .child(with_shortcut("Log out", "⇧⌘Q")),
+    );
 
-        let checkbox_menu = dropdown_menu().child(dropdown_menu_trigger(open("Checkboxes"))).child(
-            dropdown_menu_content()
-                .align(SideAlign::Start)
-                .width(224.0)
-                .child(
-                    dropdown_menu_group()
-                        .child(dropdown_menu_label("Account", false))
-                        .child(with_icon(Icon::User, "Profile"))
-                        .child(with_icon(Icon::CreditCard, "Billing"))
-                        .child(with_icon(Icon::Settings, "Settings")),
-                )
-                .child(dropdown_menu_separator())
-                .child(
-                    dropdown_menu_group()
-                        .child(dropdown_menu_label("Appearance", false))
-                        .child(dropdown_menu_checkbox_item("Status Bar", false).model(status_bar))
-                        .child(dropdown_menu_checkbox_item("Activity Bar", true).model(activity_bar))
-                        .child(dropdown_menu_checkbox_item("Panel", false).model(panel)),
-                )
-                .child(dropdown_menu_separator())
-                .child(dropdown_menu_group().child(with_icon(Icon::LogOut, "Sign Out"))),
-        );
+    let checkbox_menu = dropdown_menu().child(dropdown_menu_trigger(open("Checkboxes"))).child(
+        dropdown_menu_content()
+            .align(SideAlign::Start)
+            .width(224.0)
+            .child(
+                dropdown_menu_group()
+                    .child(dropdown_menu_label("Account", false))
+                    .child(with_icon(Icon::User, "Profile"))
+                    .child(with_icon(Icon::CreditCard, "Billing"))
+                    .child(with_icon(Icon::Settings, "Settings")),
+            )
+            .child(dropdown_menu_separator())
+            .child(
+                dropdown_menu_group()
+                    .child(dropdown_menu_label("Appearance", false))
+                    .child(dropdown_menu_checkbox_item("Status Bar", false).model(status_bar))
+                    .child(dropdown_menu_checkbox_item("Activity Bar", true).model(activity_bar))
+                    .child(dropdown_menu_checkbox_item("Panel", false).model(panel)),
+            )
+            .child(dropdown_menu_separator())
+            .child(dropdown_menu_group().child(with_icon(Icon::LogOut, "Sign Out"))),
+    );
 
-        let radio_menu = dropdown_menu().child(dropdown_menu_trigger(open("Radio Group"))).child(
-            dropdown_menu_content()
-                .align(SideAlign::Start)
-                .width(224.0)
-                .child(dropdown_menu_label("Panel Position", true))
-                .child(
-                    dropdown_menu_group().child(
-                        dropdown_menu_radio_group()
-                            .model(position)
-                            .child(dropdown_menu_radio_item("Top", "top", false))
-                            .child(dropdown_menu_radio_item("Bottom", "bottom", false))
-                            .child(dropdown_menu_radio_item("Right", "right", true)),
-                    ),
+    let radio_menu = dropdown_menu().child(dropdown_menu_trigger(open("Radio Group"))).child(
+        dropdown_menu_content()
+            .align(SideAlign::Start)
+            .width(224.0)
+            .child(dropdown_menu_label("Panel Position", true))
+            .child(
+                dropdown_menu_group().child(
+                    dropdown_menu_radio_group()
+                        .model(position)
+                        .child(dropdown_menu_radio_item("Top", "top", false))
+                        .child(dropdown_menu_radio_item("Bottom", "bottom", false))
+                        .child(dropdown_menu_radio_item("Right", "right", true)),
                 ),
-        );
+            ),
+    );
 
-        page(
-            "Dropdown Menu",
-            gui::column(|lay| {
-                lay.hug(demo("DropdownMenuDemo.vue", account_menu));
-                lay.hug(section(
-                    "Checkboxes, radio group",
-                    div()
-                        .display(Display::Flex)
-                        .flex_wrap(true)
-                        .align_items(Align::Start)
-                        .gap(16.0)
-                        .child(checkbox_menu)
-                        .child(radio_menu),
-                ));
-                lay.hug(
-                    text_bound(move || {
-                        format!(
-                            "Last action: {}. Position: {}. Panel: {}.",
-                            last.get(),
-                            position.get(),
-                            panel.get()
-                        )
-                    })
-                    .text_size(14.0)
-                    .line_height(20.0)
-                    .text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground)),
-                );
-            })
-            .gap(24.0),
-        )
-    })
+    page(
+        "Dropdown Menu",
+        gui::column(|lay| {
+            lay.hug(demo("DropdownMenuDemo.vue", account_menu));
+            lay.hug(section(
+                "Checkboxes, radio group",
+                div()
+                    .display(Display::Flex)
+                    .flex_wrap(true)
+                    .align_items(Align::Start)
+                    .gap(16.0)
+                    .child(checkbox_menu)
+                    .child(radio_menu),
+            ));
+            lay.hug(
+                text_bound(move || {
+                    format!(
+                        "Last action: {}. Position: {}. Panel: {}.",
+                        last.get(),
+                        position.get(),
+                        panel.get()
+                    )
+                })
+                .text_size(14.0)
+                .line_height(20.0)
+                .text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground)),
+            );
+        })
+        .gap(24.0),
+    )
 }
 
 fn key(s: &mut Shot, k: NamedKey) {

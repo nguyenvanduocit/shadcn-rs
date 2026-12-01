@@ -11,56 +11,54 @@ pub fn render() -> Render {
         ("Height", TextField::new("25px")),
         ("Max. height", TextField::new("none")),
     ];
-    Box::new(move || {
-        let t = shadcn::use_theme();
-        let trigger = button(ButtonVariant::Outline, ButtonSize::Default).child("Open popover");
-        page(
-            "Popover",
-            demo(
-                "PopoverDemo.vue",
-                popover(trigger, |panel| {
-                    panel.width(320.0).child(
-                        gui::column(|body| {
-                            body.hug(
-                                gui::column(|header| {
-                                    header.hug(
-                                        text("Dimensions")
-                                            .font_weight(500)
-                                            .line_height(LineHeight::Relative(1.0)),
+    let t = shadcn::use_theme();
+    let trigger = button(ButtonVariant::Outline, ButtonSize::Default).child("Open popover");
+    page(
+        "Popover",
+        demo(
+            "PopoverDemo.vue",
+            popover(trigger, |panel| {
+                panel.width(320.0).child(
+                    gui::column(|body| {
+                        body.hug(
+                            gui::column(|header| {
+                                header.hug(
+                                    text("Dimensions")
+                                        .font_weight(500)
+                                        .line_height(LineHeight::Relative(1.0)),
+                                );
+                                header.hug(
+                                    text("Set the dimensions for the layer.")
+                                        .text_size(14.0)
+                                        .line_height(20.0)
+                                        .text_color(t.bind_ink(shadcn::theme::Tone::role(
+                                            shadcn::theme::ColorRole::MutedForeground,
+                                        ))),
+                                );
+                            })
+                            .gap(8.0),
+                        );
+                        body.hug(
+                            gui::column(|form| {
+                                for (name, field) in fields {
+                                    form.hug(
+                                        gui::row(|row| {
+                                            row.fill(1.0, label(name));
+                                            row.fill(2.0, input().field(field).height(32.0));
+                                        })
+                                        .gap(16.0)
+                                        .align_items(Align::Center),
                                     );
-                                    header.hug(
-                                        text("Set the dimensions for the layer.")
-                                            .text_size(14.0)
-                                            .line_height(20.0)
-                                            .text_color(t.bind_ink(shadcn::theme::Tone::role(
-                                                shadcn::theme::ColorRole::MutedForeground,
-                                            ))),
-                                    );
-                                })
-                                .gap(8.0),
-                            );
-                            body.hug(
-                                gui::column(|form| {
-                                    for (name, field) in fields {
-                                        form.hug(
-                                            gui::row(|row| {
-                                                row.fill(1.0, label(name));
-                                                row.fill(2.0, input().field(field).height(32.0));
-                                            })
-                                            .gap(16.0)
-                                            .align_items(Align::Center),
-                                        );
-                                    }
-                                })
-                                .gap(8.0),
-                            );
-                        })
-                        .gap(16.0),
-                    )
-                }),
-            ),
-        )
-    })
+                                }
+                            })
+                            .gap(8.0),
+                        );
+                    })
+                    .gap(16.0),
+                )
+            }),
+        ),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

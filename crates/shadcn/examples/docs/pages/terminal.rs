@@ -5,7 +5,7 @@ use gui::prelude::*;
 use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon};
 use shadcn::{TraceStatus, trace, trace_collapsible, trace_icon, trace_line, trace_title};
 
-use super::thread::{Follow, Script, assistant_turn, chunks, frames, output, replay, said, thread, user_turn};
+use super::thread::{Follow, Script, assistant_turn, chunks, frames, output, replay, thread, user_turn};
 use crate::{Render, Shot, demo, page};
 
 const QUESTION: &str = "Run the checks, then build the app.";
@@ -179,20 +179,33 @@ fn command_row(turn: Signal<Turn>, index: usize, command: &'static str, script: 
 }
 
 fn terminal_demo(turn: &Signal<Turn>, folds: &[Follow], script: &Script) -> Div {
-    let now = turn.get();
-    let rows = (!now.commands.is_empty()).then(|| {
-        trace().children(
-            now.commands
-                .iter()
-                .zip(folds)
-                .enumerate()
-                .map(|(i, (c, fold))| command_row(*turn, i, c.command, script.clone(), fold)),
-        )
-    });
+    let value = *turn;
+    let row_folds = folds.to_vec();
+    let running = script.clone();
+    let rows = gui::component::show(
+        move || value.with(|t| !t.commands.is_empty()),
+        move || {
+            let row_folds = row_folds.clone();
+            let running = running.clone();
+            trace().child(gui::component::each(
+                move || value.with(|t| t.commands.iter().enumerate().map(|(i, c)| (i, c.command)).collect()),
+                |(i, _)| *i,
+                move |row| {
+                    let (i, command) = row.item();
+                    row_folds
+                        .get(i)
+                        .map(|fold| command_row(value, i, command, running.clone(), fold))
+                },
+            ))
+        },
+    );
     let (turn, folds, play) = (*turn, folds.to_vec(), script.clone());
     thread()
         .child(user_turn(QUESTION))
-        .child(assistant_turn([rows.into_element(), said(&now.text)]))
+        .child(assistant_turn([
+            rows.into_element(),
+            super::thread::said_bound(move || turn.with(|t| t.text.clone())),
+        ]))
         .child(replay(script, move || {
             for f in &folds {
                 f.reset(f.open.get());
@@ -234,17 +247,15 @@ pub fn render() -> Render {
     let folds = [Follow::new(false), Follow::new(false), Follow::new(true)];
     let script = Script::new("terminal replay");
     let lint = Signal::labeled("lint open", true);
-    Box::new(move || {
-        page(
-            "Terminal",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo("TerminalDemo.vue", terminal_demo(&turn, &folds, &script)))
-                .child(demo("TerminalErrorDemo.vue", error_demo(&lint))),
-        )
-    })
+    page(
+        "Terminal",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(32.0)
+            .child(demo("TerminalDemo.vue", terminal_demo(&turn, &folds, &script)))
+            .child(demo("TerminalErrorDemo.vue", error_demo(&lint))),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

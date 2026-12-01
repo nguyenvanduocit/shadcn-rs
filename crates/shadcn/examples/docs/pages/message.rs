@@ -2,7 +2,7 @@ use gui::prelude::*;
 use gui::{Div, Icon, ScenarioError, Signal, div, icon, text};
 use shadcn::{
     BubbleAlign, BubbleProps, BubbleReactionsSide, BubbleVariant, Button, ButtonSize, ButtonVariant, MarkerVariant,
-    MessageProps, avatar, bubble, bubble_group, button, marker, message, message_group, theme, tooltip,
+    MessageProps, avatar, bubble, bubble_group, button, marker, message, message_group, tooltip,
 };
 
 use super::markdown::markdown;
@@ -94,7 +94,11 @@ fn actions() -> Div {
                     .footer(|footer| {
                         footer
                             .gap(8.0)
-                            .child(text("Failed to send").font_weight(400).text_color(theme().destructive))
+                            .child(
+                                text("Failed to send")
+                                    .font_weight(400)
+                                    .text_color(crate::palette_color(shadcn::theme::ColorRole::Destructive)),
+                            )
                             .child(ghost_icon(ButtonSize::IconSm, Icon::RefreshCcw))
                     })
             })
@@ -240,56 +244,55 @@ impl Pattern {
 }
 
 pub fn render() -> Render {
-    Box::new(move || {
-        let delivered = mine(true);
-        let main = demo(
-            "MessageDemo.vue",
-            column(24.0)
-                .child(turn(
-                    End,
-                    false,
-                    "ME",
-                    said(mine(false), BubbleVariant::Default, "Deploying to prod real quick."),
-                ))
-                .child(turn(
-                    Start,
-                    false,
-                    "R",
-                    said(theirs(), BubbleVariant::Muted, "It's 4:55 PM. On a Friday."),
-                ))
-                .child(message(delivered, |root| {
-                    root.avatar(|a| a.child(face("ME"))).content(|content| {
-                        content
-                            .child(said(delivered, BubbleVariant::Default, "It's a one-line change."))
-                            .footer(|footer| footer.child("Delivered"))
-                    })
-                }))
-                .child(turn(
-                    Start,
-                    false,
-                    "R",
-                    bubble_group()
-                        .child(said(
-                            theirs(),
-                            BubbleVariant::Muted,
-                            "It's always a one-line change 😭.",
-                        ))
-                        .child(
-                            said(theirs(), BubbleVariant::Muted, "Alright, let me take a look.").reactions(
-                                BubbleReactionsSide::Bottom,
-                                End,
-                                ["👍"],
-                            ),
-                        ),
-                ))
-                .child(marker(MarkerVariant::Default, gui::Element::Empty, |content| {
+    let delivered = mine(true);
+    let main = demo(
+        "MessageDemo.vue",
+        column(24.0)
+            .child(turn(
+                End,
+                false,
+                "ME",
+                said(mine(false), BubbleVariant::Default, "Deploying to prod real quick."),
+            ))
+            .child(turn(
+                Start,
+                false,
+                "R",
+                said(theirs(), BubbleVariant::Muted, "It's 4:55 PM. On a Friday."),
+            ))
+            .child(message(delivered, |root| {
+                root.avatar(|a| a.child(face("ME"))).content(|content| {
                     content
-                        .display(Display::Flex)
-                        .child(text("Oliver").font_weight(500))
-                        .child(text("\u{a0}is typing..."))
-                })),
-        );
-        let avatars = demo(
+                        .child(said(delivered, BubbleVariant::Default, "It's a one-line change."))
+                        .footer(|footer| footer.child("Delivered"))
+                })
+            }))
+            .child(turn(
+                Start,
+                false,
+                "R",
+                bubble_group()
+                    .child(said(
+                        theirs(),
+                        BubbleVariant::Muted,
+                        "It's always a one-line change 😭.",
+                    ))
+                    .child(
+                        said(theirs(), BubbleVariant::Muted, "Alright, let me take a look.").reactions(
+                            BubbleReactionsSide::Bottom,
+                            End,
+                            ["👍"],
+                        ),
+                    ),
+            ))
+            .child(marker(MarkerVariant::Default, gui::Element::Empty, |content| {
+                content
+                    .display(Display::Flex)
+                    .child(text("Oliver").font_weight(500))
+                    .child(text("\u{a0}is typing..."))
+            })),
+    );
+    let avatars = demo(
             "MessageAvatarDemo.vue",
             column(24.0)
                 .child(turn(
@@ -312,51 +315,50 @@ pub fn render() -> Render {
                         )),
                 )),
         );
-        let read = mine(true);
-        let captions = demo(
-            "MessageHeaderAndFooterDemo.vue",
-            column(32.0)
-                .child(message(theirs(), |root| {
-                    root.content(|content| {
-                        content.header(|header| header.child("Olivia")).child(said(
-                            theirs(),
-                            BubbleVariant::Muted,
-                            "I already checked the logs.",
+    let read = mine(true);
+    let captions = demo(
+        "MessageHeaderAndFooterDemo.vue",
+        column(32.0)
+            .child(message(theirs(), |root| {
+                root.content(|content| {
+                    content.header(|header| header.child("Olivia")).child(said(
+                        theirs(),
+                        BubbleVariant::Muted,
+                        "I already checked the logs.",
+                    ))
+                })
+            }))
+            .child(message(read, |root| {
+                root.content(|content| {
+                    content
+                        .child(said(
+                            read,
+                            BubbleVariant::Default,
+                            "Send the report to the team. Ping @shadcn if you need help.",
                         ))
-                    })
-                }))
-                .child(message(read, |root| {
-                    root.content(|content| {
-                        content
-                            .child(said(
-                                read,
-                                BubbleVariant::Default,
-                                "Send the report to the team. Ping @shadcn if you need help.",
-                            ))
-                            .footer(|footer| {
-                                footer
-                                    .child(text("Read\u{a0}"))
-                                    .child(text("Yesterday").font_weight(400))
-                            })
-                    })
-                })),
-        );
-        page(
-            "Message",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .child(main)
-                .child(avatars)
-                .child(captions)
-                .child(demo("MessageActionsDemo.vue", actions()))
-                .child(demo("MessageGroupDemo.vue", grouped()))
-                .child(demo(
-                    "MessagePatternDemo.vue",
-                    gui::component::once::component(|| Pattern::new().view()),
-                )),
-        )
-    })
+                        .footer(|footer| {
+                            footer
+                                .child(text("Read\u{a0}"))
+                                .child(text("Yesterday").font_weight(400))
+                        })
+                })
+            })),
+    );
+    page(
+        "Message",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .child(main)
+            .child(avatars)
+            .child(captions)
+            .child(demo("MessageActionsDemo.vue", actions()))
+            .child(demo("MessageGroupDemo.vue", grouped()))
+            .child(demo(
+                "MessagePatternDemo.vue",
+                gui::component::once::component(|| Pattern::new().view()),
+            )),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

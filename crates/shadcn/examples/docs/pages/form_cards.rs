@@ -13,7 +13,7 @@ use shadcn::{
     field, field_checkbox_group, field_choices, field_content, field_description, field_error, field_group,
     field_label, field_label_card, field_legend, field_separator, field_set, field_title, form_control, form_reset,
     form_submit, input, input_group, input_group_addon, input_group_button, input_group_input, input_group_text,
-    input_group_textarea, radio_group, select, switch, textarea, theme,
+    input_group_textarea, radio_group, select, switch, textarea,
 };
 
 const V: FieldOrientation = FieldOrientation::Vertical;
@@ -109,7 +109,6 @@ pub fn submitted(values: &Json, pre: Pre) {
     let mut json = String::new();
     values.write(0, &mut json);
     let toast = Toast::new(ToastKind::Default, "You submitted the following values:").description_view(move || {
-        let t = theme();
         let block = div()
             .margin_top(8.0)
             .radius(8.0)
@@ -117,8 +116,8 @@ pub fn submitted(values: &Json, pre: Pre) {
             .font_family(FontFamily::GEIST_MONO);
         match pre {
             Pre::Code => block
-                .background(t.code)
-                .text_color(t.code_foreground)
+                .background(crate::palette_color(shadcn::theme::ColorRole::Code))
+                .text_color(crate::palette_color(shadcn::theme::ColorRole::CodeForeground))
                 .width(320.0)
                 .overflow_x(Overflow::Scroll)
                 .overflow_y(Overflow::Hidden),
@@ -128,7 +127,7 @@ pub fn submitted(values: &Json, pre: Pre) {
                 .width(320.0),
             Pre::Neutral900 => block
                 .background(Color::hex(0x0017_1717))
-                .text_color(t.code_foreground)
+                .text_color(crate::palette_color(shadcn::theme::ColorRole::CodeForeground))
                 .width(pct(100.0)),
         }
         .child(text(json.clone()).nowrap(true))
@@ -162,7 +161,6 @@ fn shell(
     content: impl IntoElement,
     footer: impl IntoElement,
 ) -> Div {
-    let t = theme();
     shadcn::card(|card| {
         card.width(pct(100.0))
             .max_width(width)
@@ -170,7 +168,9 @@ fn shell(
                 c.header(|header| {
                     header
                         .when(divided, |h| {
-                            h.border_bottom(1.0).border_color(t.border).padding_bottom(24.0)
+                            h.border_bottom(1.0)
+                                .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
+                                .padding_bottom(24.0)
                         })
                         .title(title.to_owned())
                         .description(description.to_owned())
@@ -179,7 +179,11 @@ fn shell(
             .content(|section| section.child(content))
             .footer(|section| {
                 section
-                    .when(divided, |f| f.border_top(1.0).border_color(t.border).padding_top(24.0))
+                    .when(divided, |f| {
+                        f.border_top(1.0)
+                            .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
+                            .padding_top(24.0)
+                    })
                     .child(footer)
             })
     })
@@ -819,35 +823,41 @@ impl ArrayCard {
 
     pub fn view(&self) -> Div {
         let library = self.library;
-        let emails = self.emails.get();
-        let count = emails.len();
-        let rows = emails.iter().copied().enumerate().map(|(i, f)| {
-            let invalid = move || f.invalid();
-            let list = self.emails;
-            let remove = input_group_addon(InputGroupAlign::InlineEnd).button(
-                input_group_button(ButtonVariant::Ghost, InputGroupButtonSize::IconXs)
-                    .child(icon(Icon::X))
-                    .on_click(move |_| {
-                        list.update(|all| {
-                            if i < all.len() {
-                                all.remove(i);
-                            }
-                        });
-                    }),
-            );
-            let group = input_group(
-                input_group_input(&f.control())
-                    .placeholder("name@example.com")
-                    .invalid(invalid),
-            );
-            let group = if count > 1 { group.addon(remove) } else { group };
-            field(H, invalid).child(field_content().child(group).child(field_error(move || f.errors())))
-        });
+        let list = self.emails;
+        let rows = gui::component::each(
+            move || list.with(|all| all.iter().map(|f| f.control().edit).collect()),
+            |key| *key,
+            move |row| {
+                let key = row.key();
+                let f = list.with_untracked(|all| all.iter().copied().find(|f| f.control().edit == key))?;
+                let invalid = move || f.invalid();
+                let remove = input_group_addon(InputGroupAlign::InlineEnd)
+                    .display(move || {
+                        if list.with(Vec::len) > 1 {
+                            Display::Flex
+                        } else {
+                            Display::None
+                        }
+                    })
+                    .button(
+                        input_group_button(ButtonVariant::Ghost, InputGroupButtonSize::IconXs)
+                            .child(icon(Icon::X))
+                            .on_click(move |_| list.update(|all| all.retain(|f| f.control().edit != key))),
+                    );
+                let group = input_group(
+                    input_group_input(&f.control())
+                        .placeholder("name@example.com")
+                        .invalid(invalid),
+                );
+                let group = group.addon(remove);
+                Some(field(H, invalid).child(field_content().child(group).child(field_error(move || f.errors()))))
+            },
+        );
         let add = {
             let list = self.emails;
             button(ButtonVariant::Outline, ButtonSize::Sm)
                 .child("Add Email Address")
-                .disabled(count >= 5)
+                .disabled(move || list.with(Vec::len) >= 5)
                 .on_click(move |_| {
                     list.update(|all| {
                         if all.len() < 5 {
@@ -867,7 +877,7 @@ impl ArrayCard {
                 .child(field_description(
                     "Add up to 5 email addresses where we can contact you.",
                 ))
-                .child(field_group().gap(16.0).children(rows).child(add)),
+                .child(field_group().gap(16.0).child(rows).child(add)),
             reset_then(
                 "Save",
                 move || reset.replace(Self::initial(library)),

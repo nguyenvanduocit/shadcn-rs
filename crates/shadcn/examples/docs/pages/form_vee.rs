@@ -6,7 +6,7 @@ use gui::prelude::*;
 use gui::{Color, Div, Icon, InputType, ScenarioError, TextField, div, icon, text};
 use shadcn::{
     ButtonSize, ButtonVariant, FieldOrientation, FormField, InputGroupAlign, button, field, field_error, field_group,
-    field_label, form_reset, form_submit, input_group, input_group_addon, input_group_input, progress, theme, toaster,
+    field_label, form_reset, form_submit, input_group, input_group_addon, input_group_input, progress, toaster,
 };
 
 use super::form_cards::{self, Cards, Files, Json, Library, Pre, failing, submitted};
@@ -86,15 +86,17 @@ impl PasswordCard {
     }
 
     fn view(&self) -> Div {
-        let t = theme();
+        let t = shadcn::use_theme();
         let f = self.password;
         let invalid = move || f.invalid();
-        let value = f.control().text();
-        let met = REQUIREMENTS.iter().filter(|(_, _, test)| test(&value)).count();
-        let all_met = met == REQUIREMENTS.len();
-        let percent = 100.0 * f32::from(u8::try_from(met).unwrap_or(u8::MAX)) / 5.0;
+        let met = gui::Computed::new(move || {
+            f.control()
+                .with_value(|v| REQUIREMENTS.iter().filter(|(_, _, test)| test(v)).count())
+        });
+        let all_met = move || met.get() == REQUIREMENTS.len();
+        let percent = move || 100.0 * f32::from(u8::try_from(met.get()).unwrap_or(u8::MAX)) / 5.0;
         let rows = REQUIREMENTS.iter().map(|(label, _, test)| {
-            let ok = test(&value);
+            let ok = move || f.control().with_value(test);
             div()
                 .display(Display::Flex)
                 .align_items(Align::Center)
@@ -104,9 +106,15 @@ impl PasswordCard {
                 .child(
                     icon(Icon::Check)
                         .size(16.0)
-                        .text_color(if ok { green_500() } else { t.muted_foreground }),
+                        .text_color(move || if ok() { green_500() } else { t.colors().muted_foreground }),
                 )
-                .child(text((*label).to_owned()).text_color(if ok { t.foreground } else { t.muted_foreground }))
+                .child(text((*label).to_owned()).text_color(move || {
+                    if ok() {
+                        t.colors().foreground
+                    } else {
+                        t.colors().muted_foreground
+                    }
+                }))
         });
         let group = input_group(
             input_group_input(&f.control())
@@ -115,10 +123,12 @@ impl PasswordCard {
                 .invalid(invalid),
         )
         .addon(
-            input_group_addon(InputGroupAlign::InlineEnd).child(icon(Icon::Check).text_color(if all_met {
-                green_500()
-            } else {
-                t.muted_foreground
+            input_group_addon(InputGroupAlign::InlineEnd).child(icon(Icon::Check).text_color(move || {
+                if all_met() {
+                    green_500()
+                } else {
+                    t.colors().muted_foreground
+                }
             })),
         );
         let (submit, reset) = (f, f);
@@ -128,7 +138,7 @@ impl PasswordCard {
                 .header(|header| {
                     header
                         .border_bottom(1.0)
-                        .border_color(t.border)
+                        .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
                         .padding_bottom(24.0)
                         .title("Create Password")
                         .description("Choose a strong password to secure your account.")
@@ -144,7 +154,7 @@ impl PasswordCard {
                                         .display(Display::Flex)
                                         .flex_direction(FlexDirection::Column)
                                         .gap(8.0)
-                                        .child(progress(percent).background(strength_color(met)))
+                                        .child(progress(percent).background(move || strength_color(met.get())))
                                         .child(
                                             div()
                                                 .display(Display::Flex)
@@ -158,26 +168,33 @@ impl PasswordCard {
                     )
                 })
                 .footer(|footer| {
-                    footer.border_top(1.0).border_color(t.border).padding_top(24.0).child(
-                        field(FieldOrientation::Vertical, false)
-                            .child(
-                                button(ButtonVariant::Default, ButtonSize::Default)
-                                    .child("Create Password")
-                                    .on_click(move |_| {
-                                        if form_submit(&[&submit]) {
-                                            submitted(
-                                                &Json::Object(vec![("password", Json::Str(submit.control().text()))]),
-                                                Pre::Code,
-                                            );
-                                        }
-                                    }),
-                            )
-                            .child(
-                                button(ButtonVariant::Outline, ButtonSize::Default)
-                                    .child("Reset")
-                                    .on_click(move |_| form_reset(&[&reset])),
-                            ),
-                    )
+                    footer
+                        .border_top(1.0)
+                        .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
+                        .padding_top(24.0)
+                        .child(
+                            field(FieldOrientation::Vertical, false)
+                                .child(
+                                    button(ButtonVariant::Default, ButtonSize::Default)
+                                        .child("Create Password")
+                                        .on_click(move |_| {
+                                            if form_submit(&[&submit]) {
+                                                submitted(
+                                                    &Json::Object(vec![(
+                                                        "password",
+                                                        Json::Str(submit.control().text()),
+                                                    )]),
+                                                    Pre::Code,
+                                                );
+                                            }
+                                        }),
+                                )
+                                .child(
+                                    button(ButtonVariant::Outline, ButtonSize::Default)
+                                        .child("Reset")
+                                        .on_click(move |_| form_reset(&[&reset])),
+                                ),
+                        )
                 })
         })
     }
@@ -186,15 +203,13 @@ impl PasswordCard {
 pub fn render() -> Render {
     let cards = Cards::new(Library::Vee);
     let password = PasswordCard::new();
-    Box::new(move || {
-        page(
-            "Form (vee-validate)",
-            cards
-                .view(&FILES)
-                .child(demo("VeeValidatePasswordDemo.vue", password.view()))
-                .child(toaster()),
-        )
-    })
+    page(
+        "Form (vee-validate)",
+        cards
+            .view(&FILES)
+            .child(demo("VeeValidatePasswordDemo.vue", password.view()))
+            .child(toaster()),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

@@ -13,107 +13,105 @@ pub fn render() -> Render {
     let bookmarks = Signal::labeled("bookmarks bar", false);
     let full_urls = Signal::labeled("full urls", true);
     let profile = Signal::labeled("profile", String::from("benoit"));
-    Box::new(move || {
-        let t = shadcn::use_theme();
-        let act = |name: &'static str| move |_| last.set(name.to_owned());
-        let item = |name: &'static str, opts: MenuItem| menubar_item(name, opts).on_select(act(name)).child(name);
-        let short = |name: &'static str, opts: MenuItem, keys: &str| item(name, opts).child(menubar_shortcut(keys));
-        let plain = MenuItem::default();
+    let t = shadcn::use_theme();
+    let act = |name: &'static str| move |_| last.set(name.to_owned());
+    let item = |name: &'static str, opts: MenuItem| menubar_item(name, opts).on_select(act(name)).child(name);
+    let short = |name: &'static str, opts: MenuItem, keys: &str| item(name, opts).child(menubar_shortcut(keys));
+    let plain = MenuItem::default();
 
-        let file_menu = menubar_content()
-            .child(short("New Tab", plain, "⌘T"))
-            .child(short("New Window", plain, "⌘N"))
-            .child(item("New Incognito Window", MenuItem::DISABLED))
-            .child(menubar_separator())
-            .child(
-                menubar_sub().child(menubar_sub_trigger("Share", plain)).child(
-                    menubar_sub_content()
-                        .child(item("Email link", plain))
-                        .child(item("Messages", plain))
-                        .child(item("Notes", plain)),
-                ),
-            )
-            .child(menubar_separator())
-            .child(short("Print...", plain, "⌘P"));
-
-        let edit_menu = menubar_content()
-            .child(short("Undo", plain, "⌘Z"))
-            .child(short("Redo", plain, "⇧⌘Z"))
-            .child(menubar_separator())
-            .child(
-                menubar_sub().child(menubar_sub_trigger("Find", plain)).child(
-                    menubar_sub_content()
-                        .child(item("Search the web", plain))
-                        .child(menubar_separator())
-                        .child(item("Find...", plain))
-                        .child(item("Find Next", plain))
-                        .child(item("Find Previous", plain)),
-                ),
-            )
-            .child(menubar_separator())
-            .child(item("Cut", plain))
-            .child(item("Copy", plain))
-            .child(item("Paste", plain));
-
-        let view_menu = menubar_content()
-            .child(menubar_checkbox_item("Always Show Bookmarks Bar", false).model(bookmarks))
-            .child(menubar_checkbox_item("Always Show Full URLs", false).model(full_urls))
-            .child(menubar_separator())
-            .child(short("Reload", MenuItem::INSET, "⌘R"))
-            .child(short(
-                "Force Reload",
-                MenuItem {
-                    inset: true,
-                    ..MenuItem::DISABLED
-                },
-                "⇧⌘R",
-            ))
-            .child(menubar_separator())
-            .child(item("Toggle Fullscreen", MenuItem::INSET))
-            .child(menubar_separator())
-            .child(item("Hide Sidebar", MenuItem::INSET));
-
-        let profiles_menu = menubar_content()
-            .child(
-                menubar_radio_group()
-                    .model(profile)
-                    .child(menubar_radio_item("Andy", "andy", false))
-                    .child(menubar_radio_item("Benoit", "benoit", false))
-                    .child(menubar_radio_item("Luis", "Luis", false)),
-            )
-            .child(menubar_separator())
-            .child(item("Edit...", MenuItem::INSET))
-            .child(menubar_separator())
-            .child(item("Add Profile...", MenuItem::INSET));
-
-        page(
-            "Menubar",
-            gui::column(|lay| {
-                lay.hug(demo(
-                    "MenubarDemo.vue",
-                    menubar()
-                        .child(menubar_menu().child(menubar_trigger("File")).child(file_menu))
-                        .child(menubar_menu().child(menubar_trigger("Edit")).child(edit_menu))
-                        .child(menubar_menu().child(menubar_trigger("View")).child(view_menu))
-                        .child(menubar_menu().child(menubar_trigger("Profiles")).child(profiles_menu)),
-                ));
-                lay.hug(
-                    text_bound(move || {
-                        format!(
-                            "Last action: {}. Bookmarks bar: {}. Profile: {}.",
-                            last.get(),
-                            bookmarks.get(),
-                            profile.get()
-                        )
-                    })
-                    .text_size(14.0)
-                    .line_height(20.0)
-                    .text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground)),
-                );
-            })
-            .gap(24.0),
+    let file_menu = menubar_content()
+        .child(short("New Tab", plain, "⌘T"))
+        .child(short("New Window", plain, "⌘N"))
+        .child(item("New Incognito Window", MenuItem::DISABLED))
+        .child(menubar_separator())
+        .child(
+            menubar_sub().child(menubar_sub_trigger("Share", plain)).child(
+                menubar_sub_content()
+                    .child(item("Email link", plain))
+                    .child(item("Messages", plain))
+                    .child(item("Notes", plain)),
+            ),
         )
-    })
+        .child(menubar_separator())
+        .child(short("Print...", plain, "⌘P"));
+
+    let edit_menu = menubar_content()
+        .child(short("Undo", plain, "⌘Z"))
+        .child(short("Redo", plain, "⇧⌘Z"))
+        .child(menubar_separator())
+        .child(
+            menubar_sub().child(menubar_sub_trigger("Find", plain)).child(
+                menubar_sub_content()
+                    .child(item("Search the web", plain))
+                    .child(menubar_separator())
+                    .child(item("Find...", plain))
+                    .child(item("Find Next", plain))
+                    .child(item("Find Previous", plain)),
+            ),
+        )
+        .child(menubar_separator())
+        .child(item("Cut", plain))
+        .child(item("Copy", plain))
+        .child(item("Paste", plain));
+
+    let view_menu = menubar_content()
+        .child(menubar_checkbox_item("Always Show Bookmarks Bar", false).model(bookmarks))
+        .child(menubar_checkbox_item("Always Show Full URLs", false).model(full_urls))
+        .child(menubar_separator())
+        .child(short("Reload", MenuItem::INSET, "⌘R"))
+        .child(short(
+            "Force Reload",
+            MenuItem {
+                inset: true,
+                ..MenuItem::DISABLED
+            },
+            "⇧⌘R",
+        ))
+        .child(menubar_separator())
+        .child(item("Toggle Fullscreen", MenuItem::INSET))
+        .child(menubar_separator())
+        .child(item("Hide Sidebar", MenuItem::INSET));
+
+    let profiles_menu = menubar_content()
+        .child(
+            menubar_radio_group()
+                .model(profile)
+                .child(menubar_radio_item("Andy", "andy", false))
+                .child(menubar_radio_item("Benoit", "benoit", false))
+                .child(menubar_radio_item("Luis", "Luis", false)),
+        )
+        .child(menubar_separator())
+        .child(item("Edit...", MenuItem::INSET))
+        .child(menubar_separator())
+        .child(item("Add Profile...", MenuItem::INSET));
+
+    page(
+        "Menubar",
+        gui::column(|lay| {
+            lay.hug(demo(
+                "MenubarDemo.vue",
+                menubar()
+                    .child(menubar_menu().child(menubar_trigger("File")).child(file_menu))
+                    .child(menubar_menu().child(menubar_trigger("Edit")).child(edit_menu))
+                    .child(menubar_menu().child(menubar_trigger("View")).child(view_menu))
+                    .child(menubar_menu().child(menubar_trigger("Profiles")).child(profiles_menu)),
+            ));
+            lay.hug(
+                text_bound(move || {
+                    format!(
+                        "Last action: {}. Bookmarks bar: {}. Profile: {}.",
+                        last.get(),
+                        bookmarks.get(),
+                        profile.get()
+                    )
+                })
+                .text_size(14.0)
+                .line_height(20.0)
+                .text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground)),
+            );
+        })
+        .gap(24.0),
+    )
 }
 
 fn key(s: &mut Shot, k: NamedKey) {

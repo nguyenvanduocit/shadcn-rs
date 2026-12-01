@@ -7,7 +7,7 @@ use gui::{Div, Element, Icon, Signal, Span, div, icon, span, text};
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use shadcn::{
     ButtonSize, ButtonVariant, CodeBlockContentProps, CodeBlockLineVariant, CodeBlockProps, MessageProps, button,
-    code_block, code_block_copy_button, highlighted_lines, message, theme,
+    code_block, code_block_copy_button, highlighted_lines, message,
 };
 
 use super::super::thread::{Script, frames, replay, user_turn};
@@ -128,15 +128,22 @@ impl Streaming {
     }
 
     pub fn view(&self) -> Div {
-        let length = self.length.get();
+        let length = self.length;
         let mut offset = 0_usize;
         let mut blocks = Vec::new();
         for block in &BLOCKS {
             let start = offset;
             offset = offset.saturating_add(block.code.len());
-            if length > start {
-                blocks.push(streamed(block, length.saturating_sub(start), self.length, offset));
-            }
+            let end = offset;
+            blocks.push(gui::component::show(
+                move || length.get() > start,
+                move || {
+                    gui::component::dynamic_view(
+                        move || length.get().min(end).saturating_sub(start),
+                        move |&written| streamed(block, written, length, end),
+                    )
+                },
+            ));
         }
         let me = self.clone();
         div()
@@ -149,7 +156,7 @@ impl Streaming {
             .child(
                 button(ButtonVariant::Outline, ButtonSize::Sm)
                     .align_self(Align::Start)
-                    .disabled(length < total())
+                    .disabled(move || length.get() < total())
                     .child(icon(Icon::RotateCcw))
                     .child("Replay")
                     .on_click(move |_| me.replay()),
@@ -283,13 +290,24 @@ impl MarkdownChat {
             .text_size(14.0)
             .line_height(20.0)
             .child(user_turn(QUESTION))
-            .child(self.answer.get().map(|answer| {
-                let p = MessageProps::default();
-                message(p, |root| {
-                    root.content(|content| content.child(typeset(&answer, self.answer)))
-                })
-            }))
-            .child(replay(&self.script, move || me.replay()).map(|b| b.named("markdown-replay")))
+            .child({
+                let answer = self.answer;
+                gui::component::show(
+                    move || answer.with(Option::is_some),
+                    move || {
+                        let p = MessageProps::default();
+                        message(p, |root| {
+                            root.content(|content| {
+                                content.child(gui::component::dynamic_view(
+                                    move || answer.get().unwrap_or_default(),
+                                    move |source| typeset(source, answer),
+                                ))
+                            })
+                        })
+                    },
+                )
+            })
+            .child(replay(&self.script, move || me.replay()).named("markdown-replay"))
     }
 }
 
@@ -341,7 +359,7 @@ fn typeset(source: &str, answer: Signal<Option<String>>) -> Div {
         .min_width(0.0)
         .text_size(SIZE)
         .line_height(SIZE * LEADING)
-        .text_color(theme().foreground)
+        .text_color(crate::palette_color(shadcn::theme::ColorRole::Foreground))
         .children(
             blocks
                 .into_iter()
@@ -357,7 +375,7 @@ fn inline_code(code: &str) -> Span {
         .font_family(FontFamily::GEIST_MONO)
         .text_size(em)
         .line_height(em * LEADING)
-        .background(theme().muted)
+        .background(crate::palette_color(shadcn::theme::ColorRole::Muted))
         .radius(6.0)
         .padding_x(4.0)
         .padding_y(2.0)

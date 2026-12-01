@@ -14,42 +14,40 @@ const SIDES: [(&str, Side); 4] = [
 ];
 
 pub fn render() -> Render {
-    Box::new(move || {
-        let hover_button = |label: &str| button(ButtonVariant::Outline, ButtonSize::Default).child(label.to_owned());
-        page(
-            "Tooltip",
-            column(|lay| {
-                lay.hug(demo(
-                    "TooltipDemo.vue",
-                    tooltip(hover_button("Hover"), text("Add to library")),
-                ));
-                lay.hug(section(
-                    "Sides",
-                    row(|buttons| {
-                        for (name, side) in SIDES {
-                            buttons.hug(
-                                tooltip(hover_button(name), text("Add to library"))
-                                    .side(side)
-                                    .align(SideAlign::Center),
-                            );
-                        }
-                    })
-                    .gap(8.0)
-                    .padding_left(112.0),
-                ));
-                lay.hug(section(
-                    "700ms delay",
-                    row(|buttons| {
+    let hover_button = |label: &str| button(ButtonVariant::Outline, ButtonSize::Default).child(label.to_owned());
+    page(
+        "Tooltip",
+        column(|lay| {
+            lay.hug(demo(
+                "TooltipDemo.vue",
+                tooltip(hover_button("Hover"), text("Add to library")),
+            ));
+            lay.hug(section(
+                "Sides",
+                row(|buttons| {
+                    for (name, side) in SIDES {
                         buttons.hug(
-                            tooltip(hover_button("Wait for it"), text("Took its time"))
-                                .delay_duration(Duration::from_millis(700)),
+                            tooltip(hover_button(name), text("Add to library"))
+                                .side(side)
+                                .align(SideAlign::Center),
                         );
-                    }),
-                ));
-            })
-            .gap(40.0),
-        )
-    })
+                    }
+                })
+                .gap(8.0)
+                .padding_left(112.0),
+            ));
+            lay.hug(section(
+                "700ms delay",
+                row(|buttons| {
+                    buttons.hug(
+                        tooltip(hover_button("Wait for it"), text("Took its time"))
+                            .delay_duration(Duration::from_millis(700)),
+                    );
+                }),
+            ));
+        })
+        .gap(40.0),
+    )
 }
 
 /// Let a delay pass, running the timers it started.

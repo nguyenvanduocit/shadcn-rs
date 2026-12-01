@@ -140,7 +140,7 @@ pub fn scenario(page: &Page, dir: &Path) -> Result<Shot, gui::ScenarioError> {
     const PROBE: u32 = 2400;
     // The page starts with its own timers only, not a page's judged before it.
     gui::clock::cancel_all();
-    let mut s = Shot::new((page.render)(), dir, WIDTH, PROBE, 2.0)?;
+    let mut s = Shot::new(page.scenario_root(), dir, WIDTH, PROBE, 2.0)?;
     s.rest(REST)?;
     let bottom = s
         .last()
@@ -154,7 +154,7 @@ pub fn scenario(page: &Page, dir: &Path) -> Result<Shot, gui::ScenarioError> {
         return Ok(s);
     }
     gui::clock::cancel_all();
-    let mut s = Shot::new((page.render)(), dir, WIDTH, height, 2.0)?;
+    let mut s = Shot::new(page.scenario_root(), dir, WIDTH, height, 2.0)?;
     s.rest(REST)?;
     Ok(s)
 }

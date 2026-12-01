@@ -7,7 +7,7 @@ use gui::{Div, Element, Text, Track, div, span, text};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use shadcn::{
     CodeBlockContentProps, CodeBlockProps, code_block, highlighted_lines, table, table_body, table_head, table_header,
-    table_row, theme,
+    table_row,
 };
 
 /// A page's title: `scroll-m-20 text-3xl font-semibold tracking-tight`.
@@ -39,11 +39,10 @@ pub fn h3(title: &str) -> Text {
 
 /// The sentence under a title: `text-muted-foreground text-[1.05rem] text-balance`.
 pub fn lead(s: &str) -> Text {
-    let t = theme();
     inline(s)
         .text_size(16.8)
         .line_height(27.0)
-        .text_color(t.muted_foreground)
+        .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
         .line_height(LineHeight::Relative(1.625))
 }
 
@@ -67,12 +66,11 @@ pub fn inline(s: &str) -> Text {
 
 /// Inline code: `bg-muted relative rounded-md px-[0.3rem] py-[0.2rem] font-mono text-[0.8rem]`.
 fn code_span(s: &str) -> gui::Span {
-    let t = theme();
     span(s.to_owned())
         .font_family(FontFamily::GEIST_MONO)
         .text_size(12.8)
         .line_height(20.0)
-        .background(t.muted)
+        .background(crate::palette_color(shadcn::theme::ColorRole::Muted))
         .radius(8.0)
         .padding_x(4.8)
 }
@@ -202,7 +200,6 @@ fn blocks(md: &str) -> Vec<Block> {
 /// any `##`, its first paragraph read as the lead; a part is its heading (if
 /// any) and its body.
 pub fn markdown(md: &str) -> Vec<(Option<String>, Element)> {
-    let t = theme();
     let mut parts: Vec<(Option<String>, Vec<Element>)> = vec![(None, Vec::new())];
     for block in blocks(md) {
         let el = match block {
@@ -222,7 +219,7 @@ pub fn markdown(md: &str) -> Vec<(Option<String>, Element)> {
                 runs_text(&runs)
                     .text_size(16.8)
                     .line_height(27.0)
-                    .text_color(t.muted_foreground)
+                    .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
                     .line_height(LineHeight::Relative(1.625))
                     .into_element()
             }
@@ -231,7 +228,7 @@ pub fn markdown(md: &str) -> Vec<(Option<String>, Element)> {
                 .display(Display::Flex)
                 .gap(8.0)
                 .padding_left((f32::from(u16::try_from(depth).unwrap_or(1)) * 5.0 - 5.0) * 4.0)
-                .child(text("•").text_color(t.muted_foreground))
+                .child(text("•").text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)))
                 .child(
                     runs_text(&runs)
                         .line_height(LineHeight::Relative(1.625))
@@ -268,11 +265,10 @@ fn markdown_table(rows: Vec<Vec<Vec<Run>>>) -> Div {
     let tracks: Vec<Track> = (0..width).map(|_| Track::Fr(1.0)).collect();
     let mut rows = rows.into_iter();
     let head = rows.next().unwrap_or_default();
-    let t = theme();
     div()
         .radius(10.0)
         .border(1.0)
-        .border_color(t.border)
+        .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
         .overflow(Overflow::Hidden)
         .child(
             table()

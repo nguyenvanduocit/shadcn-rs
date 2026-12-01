@@ -1,6 +1,6 @@
 use gui::prelude::*;
 use gui::{Modifiers, NamedKey, ScenarioError, Signal, div, text};
-use shadcn::{NativeSelectEntry, native_select, native_select_opt_group, native_select_option as option, theme};
+use shadcn::{NativeSelectEntry, native_select, native_select_opt_group, native_select_option as option};
 
 use crate::{Render, Shot, demo, page};
 
@@ -67,42 +67,35 @@ fn roles() -> Vec<NativeSelectEntry> {
 pub fn render() -> Render {
     let status = Signal::labeled("native select status", String::new());
     let department = Signal::labeled("native select department", String::new());
-    Box::new(move || {
-        let t = theme();
-        page(
-            "Native Select",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(24.0)
-                .child(demo("NativeSelectDemo.vue", native_select(statuses()).model(status)))
-                .child(demo(
-                    "NativeSelectGroupsDemo.vue",
-                    native_select(departments()).model(department),
-                ))
-                .child(demo(
-                    "NativeSelectDisabledDemo.vue",
-                    native_select(priorities()).disabled(true),
-                ))
-                .child(demo(
-                    "NativeSelectInvalidDemo.vue",
-                    native_select(roles()).invalid(true),
-                ))
-                // shadcn-vue has not written this one yet: its demo is the
-                // line below, in the page's text.
-                .child(demo("NativeSelectInputGroupDemo.vue", text("not yet ready")))
-                .child(
-                    text(format!(
-                        "Status: {:?}. Department: {:?}.",
-                        status.get(),
-                        department.get()
-                    ))
+    page(
+        "Native Select",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(24.0)
+            .child(demo("NativeSelectDemo.vue", native_select(statuses()).model(status)))
+            .child(demo(
+                "NativeSelectGroupsDemo.vue",
+                native_select(departments()).model(department),
+            ))
+            .child(demo(
+                "NativeSelectDisabledDemo.vue",
+                native_select(priorities()).disabled(true),
+            ))
+            .child(demo(
+                "NativeSelectInvalidDemo.vue",
+                native_select(roles()).invalid(true),
+            ))
+            // shadcn-vue has not written this one yet: its demo is the
+            // line below, in the page's text.
+            .child(demo("NativeSelectInputGroupDemo.vue", text("not yet ready")))
+            .child(
+                gui::text_bound(move || format!("Status: {:?}. Department: {:?}.", status.get(), department.get()))
                     .text_size(14.0)
                     .line_height(20.0)
-                    .text_color(t.muted_foreground),
-                ),
-        )
-    })
+                    .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
+            ),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
@@ -112,6 +105,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.press(NamedKey::ArrowDown, Modifiers::default());
     s.press(NamedKey::ArrowDown, Modifiers::default());
     s.frame("arrow down twice")?;
+    s.locate(r#"Status: "in-progress". Department: ""."#)?;
     s.press(NamedKey::Tab, Modifiers::default());
     s.press(NamedKey::ArrowDown, Modifiers::default());
     s.frame("tab, focus ring, next department")?;

@@ -82,7 +82,7 @@ fn row() -> Button {
 }
 
 fn node(tree: &Tree, n: &Node) -> Element {
-    let t = theme();
+    let t = shadcn::use_theme();
     match n {
         Node::Folder { name, path, children } => {
             let Some(open) = tree.open.get(path) else {
@@ -120,21 +120,25 @@ fn node(tree: &Tree, n: &Node) -> Element {
             button
                 .background(move || {
                     let current = selected.get() == path;
-                    if current && !(t.dark && i.hovered()) {
-                        Some(t.accent)
+                    if current && !(t.colors().dark && i.hovered()) {
+                        Some(t.colors().accent)
                     } else if current {
-                        Some(t.accent.opacity(0.5))
+                        Some(t.colors().accent.opacity(0.5))
                     } else if i.hovered() {
-                        Some(if t.dark { t.muted.opacity(0.5) } else { t.muted })
+                        Some(if t.colors().dark {
+                            t.colors().muted.opacity(0.5)
+                        } else {
+                            t.colors().muted
+                        })
                     } else {
                         None
                     }
                 })
                 .text_color(move || {
                     if selected.get() == path {
-                        Some(t.accent_foreground)
+                        Some(t.colors().accent_foreground)
                     } else {
-                        i.hovered().then_some(t.foreground)
+                        i.hovered().then_some(t.colors().foreground)
                     }
                 })
                 .on_click(move |_| selected.set(path))
@@ -156,23 +160,21 @@ pub fn render() -> Render {
             .collect(),
         selected: Signal::labeled("selected file", "components/ui/Button.vue"),
     };
-    Box::new(move || {
-        page(
-            "File tree",
-            demo(
-                "FileTreeDemo.vue",
-                div()
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .width(pct(100.0))
-                    .max_width(320.0)
-                    .padding_y(24.0)
-                    .text_size(14.0)
-                    .line_height(20.0)
-                    .children(FILES.iter().map(|n| node(&tree, n))),
-            ),
-        )
-    })
+    page(
+        "File tree",
+        demo(
+            "FileTreeDemo.vue",
+            div()
+                .display(Display::Flex)
+                .flex_direction(FlexDirection::Column)
+                .width(pct(100.0))
+                .max_width(320.0)
+                .padding_y(24.0)
+                .text_size(14.0)
+                .line_height(20.0)
+                .children(FILES.iter().map(|n| node(&tree, n))),
+        ),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

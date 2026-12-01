@@ -368,103 +368,103 @@ pub fn render() -> Render {
     let pnpm = Signal::labeled("pnpm open", false);
     let lone = Signal::labeled("lone open", false);
     let folds = Folds::new();
-    Box::new(move || {
-        let toggle = pnpm;
-        let opened = demo(
-            "TraceOpenDemo.vue",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .width(pct(100.0))
-                .max_width(384.0)
-                .align_items(Align::Start)
-                .gap(16.0)
-                .child(ran(&node, "Ran node --version", "$ node --version\nv24.18.0"))
-                .child(ran(&pnpm, "Ran pnpm --version", "$ pnpm --version\n10.33.4"))
-                .child(
-                    button(ButtonVariant::Outline, ButtonSize::Sm)
-                        .child(if pnpm.get() {
+    let toggle = pnpm;
+    let opened = demo(
+        "TraceOpenDemo.vue",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .width(pct(100.0))
+            .max_width(384.0)
+            .align_items(Align::Start)
+            .gap(16.0)
+            .child(ran(&node, "Ran node --version", "$ node --version\nv24.18.0"))
+            .child(ran(&pnpm, "Ran pnpm --version", "$ pnpm --version\n10.33.4"))
+            .child(
+                button(ButtonVariant::Outline, ButtonSize::Sm)
+                    .child(gui::text_bound(move || {
+                        if pnpm.get() {
                             "Hide the pnpm output"
                         } else {
                             "Show the pnpm output"
-                        })
-                        .on_click(move |_| toggle.update(|o| *o = !*o)),
-                ),
-        );
-        let collapsible = demo(
-            "TraceCollapsibleDemo.vue",
-            div().width(pct(100.0)).max_width(384.0).child(ran(
-                &lone,
-                "Ran node --version",
-                "$ node --version\nv24.18.0",
-            )),
-        );
-        let status = demo(
-            "TraceStatusDemo.vue",
-            trace()
-                .max_width(384.0)
-                .child(step(None, icon(Icon::CircleCheck), "Ran pnpm install"))
-                .child(step(
-                    Some(TraceStatus::Error),
-                    icon(Icon::CircleAlert),
-                    "Failed to run pnpm lint",
-                ))
-                .child(step(Some(TraceStatus::Running), spinner(), "Running pnpm build"))
-                .child(step(Some(TraceStatus::Pending), icon(Icon::Circle), "Run pnpm test")),
-        );
-        let described = demo(
-            "TraceDescriptionDemo.vue",
-            trace()
-                .max_width(384.0)
-                .child(
-                    step(
-                        None,
-                        icon(Icon::FilePen),
-                        "Edited components/settings/NotificationPreferencesForm.vue",
-                    )
-                    .child(trace_description("+48 \u{2212}12").font_family(FontFamily::GEIST_MONO)),
+                        }
+                        .to_owned()
+                    }))
+                    .on_click(move |_| toggle.update(|o| *o = !*o)),
+            ),
+    );
+    let collapsible = demo(
+        "TraceCollapsibleDemo.vue",
+        div()
+            .width(pct(100.0))
+            .max_width(384.0)
+            .child(ran(&lone, "Ran node --version", "$ node --version\nv24.18.0")),
+    );
+    let status = demo(
+        "TraceStatusDemo.vue",
+        trace()
+            .max_width(384.0)
+            .child(step(None, icon(Icon::CircleCheck), "Ran pnpm install"))
+            .child(step(
+                Some(TraceStatus::Error),
+                icon(Icon::CircleAlert),
+                "Failed to run pnpm lint",
+            ))
+            .child(step(Some(TraceStatus::Running), spinner(), "Running pnpm build"))
+            .child(step(Some(TraceStatus::Pending), icon(Icon::Circle), "Run pnpm test")),
+    );
+    let described = demo(
+        "TraceDescriptionDemo.vue",
+        trace()
+            .max_width(384.0)
+            .child(
+                step(
+                    None,
+                    icon(Icon::FilePen),
+                    "Edited components/settings/NotificationPreferencesForm.vue",
                 )
-                .child(step(None, icon(Icon::Terminal), "Ran pnpm test").child(trace_description("14s")))
-                .child(step(None, icon(Icon::Search), "Searched for useChat").child(trace_description("8 results"))),
-        );
-        let single = demo(
-            "TraceStaticDemo.vue",
-            trace()
-                .max_width(384.0)
-                .child(step(None, icon(Icon::GitBranch), "Created branch fix/frozen-lockfile")),
-        );
-        let group = demo(
-            "TraceGroupDemo.vue",
-            trace()
-                .max_width(384.0)
-                .child(step(None, icon(Icon::Search), "Searched for minimumReleaseAge"))
-                .child(step(None, icon(Icon::FileText), "Read pnpm-workspace.yaml"))
-                .child(step(None, icon(Icon::Terminal), "Ran pnpm install")),
-        );
-        page(
-            "Trace",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(opened)
-                .child(collapsible)
-                .child(status)
-                .child(described)
-                .child(single)
-                .child(group)
-                .child(demo("TraceCommitDemo.vue", commit(&commit_open)))
-                .child(demo("TraceDemo.vue", conversation.render()))
-                .child(demo("TraceDialogDemo.vue", searched()))
-                .child(demo("TraceSheetDemo.vue", explored()))
-                .child(demo("TraceSourcesDemo.vue", sources(&sources_open)))
-                .child(demo("TraceThinkingDemo.vue", thinking.render()))
-                .child(demo("TraceToolCallsDemo.vue", tool_calls.render()))
-                .child(demo("TraceLinkDemo.vue", links()))
-                .child(demo("TraceStepsDemo.vue", folds.steps()))
-                .child(demo("TraceTurnDemo.vue", folds.turn())),
-        )
-    })
+                .child(trace_description("+48 \u{2212}12").font_family(FontFamily::GEIST_MONO)),
+            )
+            .child(step(None, icon(Icon::Terminal), "Ran pnpm test").child(trace_description("14s")))
+            .child(step(None, icon(Icon::Search), "Searched for useChat").child(trace_description("8 results"))),
+    );
+    let single = demo(
+        "TraceStaticDemo.vue",
+        trace()
+            .max_width(384.0)
+            .child(step(None, icon(Icon::GitBranch), "Created branch fix/frozen-lockfile")),
+    );
+    let group = demo(
+        "TraceGroupDemo.vue",
+        trace()
+            .max_width(384.0)
+            .child(step(None, icon(Icon::Search), "Searched for minimumReleaseAge"))
+            .child(step(None, icon(Icon::FileText), "Read pnpm-workspace.yaml"))
+            .child(step(None, icon(Icon::Terminal), "Ran pnpm install")),
+    );
+    page(
+        "Trace",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(32.0)
+            .child(opened)
+            .child(collapsible)
+            .child(status)
+            .child(described)
+            .child(single)
+            .child(group)
+            .child(demo("TraceCommitDemo.vue", commit(&commit_open)))
+            .child(demo("TraceDemo.vue", conversation.render()))
+            .child(demo("TraceDialogDemo.vue", searched()))
+            .child(demo("TraceSheetDemo.vue", explored()))
+            .child(demo("TraceSourcesDemo.vue", sources(&sources_open)))
+            .child(demo("TraceThinkingDemo.vue", thinking.render()))
+            .child(demo("TraceToolCallsDemo.vue", tool_calls.render()))
+            .child(demo("TraceLinkDemo.vue", links()))
+            .child(demo("TraceStepsDemo.vue", folds.steps()))
+            .child(demo("TraceTurnDemo.vue", folds.turn())),
+    )
 }
 
 /// Let `ms` pass, running the timers a stream schedules as they fall due.

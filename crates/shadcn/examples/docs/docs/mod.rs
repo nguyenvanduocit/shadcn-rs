@@ -31,13 +31,12 @@ use shadcn::{
     ButtonSize, ButtonVariant, CommandItem, CommandSection, Orientation, SidebarCx, SidebarMenuButtonProps,
     SidebarMenuButtonSize, SidebarPart, SidebarProps, breadcrumb, breadcrumb_link, breadcrumb_page, button, command,
     command_input, command_list, dialog, kbd, kbd_group, separator, sidebar_group, sidebar_group_content,
-    sidebar_header, sidebar_menu, sidebar_provider, theme,
+    sidebar_header, sidebar_menu, sidebar_provider,
 };
 
 use self::catalog::{Catalog, Route};
 use self::fidelity::Verdicts;
-use crate::{Host, Render};
-use shadcn::focus::StateLook;
+use crate::Host;
 
 pub use self::export::export;
 
@@ -173,12 +172,11 @@ impl Docs {
         let current = self.nav.route;
         let reload = self.reload;
         let search = self.search.clone();
-        let t = theme();
         div()
             .named("docs")
             .size(pct(100.0))
-            .background(t.background)
-            .text_color(t.foreground)
+            .background(crate::palette_color(shadcn::theme::ColorRole::Background))
+            .text_color(crate::palette_color(shadcn::theme::ColorRole::Foreground))
             .on_key_down(move |e| {
                 let hit = is_search_key(e);
                 if hit {
@@ -440,7 +438,7 @@ impl Docs {
                 .iter()
                 .find(|(t, _)| *t == item.value)
                 .map_or(Icon::FileText, |&(_, g)| g);
-            row.child(icon(glyph).text_color(theme().muted_foreground))
+            row.child(icon(glyph).text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)))
                 .child(text(item.value.clone()))
         };
         dialog("Search documentation", |p| {
@@ -484,7 +482,7 @@ pub fn run(debug: gui::DebugTools, setup: impl FnOnce() + Send + 'static) -> ! {
 
 /// The docs as a page's render function, opened at the introduction: what
 /// `--inspect docs` drives headless.
-pub fn app() -> Render {
+pub fn app() -> Box<dyn Fn() -> Element> {
     gui::provide(Host::Docs);
     let docs = Docs::new(Route::Introduction);
     Box::new(move || docs.render())
@@ -645,14 +643,28 @@ fn sweep(s: &mut Scenario, nav: &Nav, catalog: &Catalog) -> Result<(), ScenarioE
     Ok(())
 }
 
+/// Inspect one standalone page under the same ownership rules as a mounted page.
+fn documented_files(page: &crate::Page) -> Vec<&'static str> {
+    let scope = gui::Scope::new();
+    let files = scope.run(|| {
+        gui::provide(Host::Docs);
+        lift::lift((page.render)())
+            .demos
+            .into_iter()
+            .map(|(file, _)| file)
+            .collect()
+    });
+    scope.dispose();
+    files
+}
+
 /// Print, over every page, how many demos' code the Code tab finds: as the
 /// `demo("<File>.vue", …)` call, through a list mapped through `demo`, or not.
 fn coverage() {
     let catalog = Catalog::load();
     let (mut exact, mut listed, mut missing) = (0_u32, 0_u32, Vec::new());
     for entry in &catalog.entries {
-        let lifted = lift::lift((entry.page.render)()());
-        for (file, _) in lifted.demos {
+        for file in documented_files(entry.page) {
             match source::demo_code(&entry.source, file) {
                 Some(c) if c.exact => exact = exact.saturating_add(1),
                 Some(_) => listed = listed.saturating_add(1),
@@ -674,17 +686,14 @@ fn coverage() {
 /// and its demos' once, unmounted (and its state dropped) when the reader
 /// leaves the page. Only it renders when what it shows changes.
 fn page_view(catalog: Rc<Catalog>, nav: Nav, verdicts: Signal<Rc<Verdicts>>, i: usize) -> Element {
-    gui::component(i, move |_| {
-        let render = catalog.entries.get(i).map(|e| (e.page.render)());
-        move || {
-            let Some(render) = render.as_ref() else {
-                return gui::Element::Empty;
-            };
-            let lifted = lift::lift(render());
-            let mut parts = component::parts(&catalog, i, lifted, verdicts);
-            parts.push(PageSection::new("pager", None, pager(&catalog, &nav, Route::Page(i))));
-            body(&nav, parts).into_element()
-        }
+    gui::component::once::component(move || {
+        let Some(entry) = catalog.entries.get(i) else {
+            return Element::Empty;
+        };
+        let lifted = lift::lift((entry.page.render)());
+        let mut parts = component::parts(entry, lifted, verdicts);
+        parts.push(PageSection::new("pager", None, pager(&catalog, &nav, Route::Page(i))));
+        body(&nav, parts).into_element()
     })
     .key(gui::ElementKey::try_from(i).unwrap_or(0))
     .into_element()
@@ -714,13 +723,14 @@ fn pager(catalog: &Catalog, nav: &Nav, route: Route) -> Div {
 
 /// The page's column and its "On this page" list.
 fn body(nav: &Nav, parts: Vec<PageSection>) -> Div {
-    let t = theme();
+    let t = shadcn::use_theme();
     let listed: Vec<(ElementKey, String)> = parts
         .iter()
         .filter_map(|p| p.toc.clone().map(|label| (p.key, label)))
         .collect();
     let keys: Vec<ElementKey> = listed.iter().map(|(k, _)| *k).collect();
-    let reading = nav.reading(&keys);
+    let reader = nav.clone();
+    let reading = gui::Computed::new(move || reader.reading(&keys));
     let column = div()
         .named("docs-main")
         .flex(Flex::grow(1.0))
@@ -766,24 +776,29 @@ fn body(nav: &Nav, parts: Vec<PageSection>) -> Div {
             .child(text("On this page").font_weight(500).margin_bottom(4.0))
             .children(listed.into_iter().map(|(key, label)| {
                 let nav = nav.clone();
-                let on = reading == Some(key);
+                let on = move || reading.get() == Some(key);
                 text(label)
-                    .text_color(if on { t.foreground } else { t.muted_foreground })
-                    .when(on, |l| l.font_weight(500))
+                    .font_weight(move || if on() { 500 } else { 400 })
                     .cursor(Cursor::Pointer)
                     .focusable()
                     .with_interaction(|mut d, i| {
                         let (ring, shape) = (d.style_mut().ring, d.style_mut().shape);
-                        let shown = Ring::new(2.0, t.ring);
-                        d.text_color_while(move || i.hovered(), t.foreground)
-                            .ring(move || if i.focus_visible() { Some(shown) } else { ring })
-                            .shape(move || {
-                                if i.focus_visible() {
-                                    Shape::Rounded(Corners::all(6.0))
-                                } else {
-                                    shape
-                                }
-                            })
+                        let shown = move || Ring::new(2.0, t.colors().ring);
+                        d.text_color(move || {
+                            if i.hovered() || on() {
+                                t.colors().foreground
+                            } else {
+                                t.colors().muted_foreground
+                            }
+                        })
+                        .ring(move || if i.focus_visible() { Some(shown()) } else { ring })
+                        .shape(move || {
+                            if i.focus_visible() {
+                                Shape::Rounded(Corners::all(6.0))
+                            } else {
+                                shape
+                            }
+                        })
                     })
                     .on_click(move |_| nav.reveal(key))
             }))
@@ -801,31 +816,84 @@ mod gallery_tests {
     use super::*;
 
     #[test]
-    fn previews_follow_the_page_without_running_its_render() -> Result<(), gui::ScenarioError> {
+    fn wrap_toggle_retains_keyboard_focus() -> Result<(), Box<dyn std::error::Error>> {
+        let page = crate::pages::ALL
+            .iter()
+            .find(|p| p.name == "code-block")
+            .expect("code-block page");
+        let scene = Scenario::measuring(page.scenario_root(), 960, 640, 1.0)?;
+        let mut session = gui::devtools::Session::new(scene)?;
+        let mut output = Vec::new();
+        assert!(session.run_script(
+            ["focus #wrap-lines", "press space", "press space", "focus"].map(str::to_owned),
+            &mut output
+        )?);
+        let report = String::from_utf8(output)?;
+        assert!(!report.contains("nothing has focus"), "{report}");
+        Ok(())
+    }
+
+    #[test]
+    fn strong_password_updates_accessible_progress() -> Result<(), Box<dyn std::error::Error>> {
+        let page = crate::pages::ALL
+            .iter()
+            .find(|p| p.name == "form_vee")
+            .expect("Vee form");
+        let scene = Scenario::measuring(page.scenario_root(), 960, 640, 1.0)?;
+        let mut session = gui::devtools::Session::new(scene)?;
+        let mut output = Vec::new();
+        assert!(session.run_script(
+            [r#"setvalue "Enter your password" "Abcdefgh1!""#, "a11y #progress"].map(str::to_owned),
+            &mut output
+        )?);
+        assert!(String::from_utf8(output)?.contains(r#"ProgressIndicator value="100%""#));
+        Ok(())
+    }
+
+    #[test]
+    fn every_documented_demo_is_lifted_at_setup() {
+        for entry in &Catalog::load().entries {
+            let lifted = documented_files(entry.page);
+            let files: std::collections::BTreeSet<_> = lifted.iter().copied().collect();
+            assert_eq!(files.len(), lifted.len(), "{} repeats a demo file", entry.page.name);
+            for file in source::demo_files(&entry.source) {
+                assert!(files.contains(file), "{} did not lift {file}", entry.page.name);
+            }
+        }
+    }
+
+    #[test]
+    fn mounted_page_binds_preview_playground_and_verdict_once() -> Result<(), gui::ScenarioError> {
         static PAGE: crate::Page = crate::Page {
             name: "two-demos",
             render: || {
-                let owner = gui::component::Owner::current();
+                let calls = gui::use_context::<Rc<std::cell::Cell<u32>>>().expect("page counter");
+                calls.set(calls.get() + 1);
                 let value = gui::use_context::<Signal<String>>().expect("test page value");
-                Box::new(move || {
-                    assert_eq!(gui::component::Owner::current(), owner, "a preview ran the page render");
-                    div()
-                        .child(crate::demo("First.vue", text(value.get())))
-                        .child(crate::demo("Second.vue", text("second preview")))
-                        .when(value.with(|s| s.starts_with("changed")), |p| {
-                            p.child(crate::demo("Third.vue", text("new demo")))
-                                .child(text("updated playground"))
-                        })
-                        .into_element()
-                })
+                let changed = move || value.with(|s| s.starts_with("changed"));
+                div()
+                    .child(crate::demo("First.vue", gui::text_bound(move || value.get())))
+                    .child(crate::demo(
+                        "Second.vue",
+                        div()
+                            .child("second preview")
+                            .child(gui::component::show(changed, || text("new content"))),
+                    ))
+                    .child(gui::component::show(changed, || text("updated playground")))
+                    .into_element()
             },
             script: |_| Ok(()),
         };
+        let themes = shadcn::use_theme();
+        let calls = Rc::new(std::cell::Cell::new(0_u32));
+        let runs = Rc::clone(&calls);
         let value = Signal::new("first preview".to_owned());
         let verdicts = Signal::new(Rc::new(Verdicts::default()));
         let mut scene = gui::Scenario::measuring(
             move || {
+                let runs = Rc::clone(&runs);
                 gui::component::once::component(move || {
+                    gui::provide(runs.clone());
                     gui::provide(value);
                     let entry = catalog::Entry {
                         page: &PAGE,
@@ -852,13 +920,36 @@ mod gallery_tests {
             1.0,
         )?;
         scene.settle()?;
+        let initial_text =
+            |value: &str| {
+                scene.last().nodes.iter().any(
+                    |n| matches!(&n.content, gui::layout::Content::Text { content, .. } if content.as_ref() == value),
+                )
+            };
+        assert!(initial_text("first preview"));
+        assert!(!initial_text("new content"));
+        assert!(!initial_text("updated playground"));
+        assert!(!initial_text("Light PASS 99"));
         scene.act("edit the first demo", || value.set("changed preview".into()));
         scene.settle()?;
+        let border = |scene: &Scenario| {
+            scene
+                .last()
+                .nodes
+                .iter()
+                .find(|n| n.name == Some("docs-preview"))
+                .and_then(|n| n.look.border_color)
+        };
+        let before = border(&scene);
+        scene.act("toggle theme", || themes.update(|t| t.scheme = t.scheme.toggled()));
+        scene.settle()?;
+        assert_ne!(border(&scene), before);
+        assert_eq!(border(&scene), Some(themes.colors().border));
         scene.act("reload verdicts", || {
             verdicts.set(Rc::new(Verdicts {
                 light: Some(vec![crate::verdict::Judged {
                     page: "two-demos".into(),
-                    demo: "Third.vue".into(),
+                    demo: "First.vue".into(),
                     score: 99.0,
                     grade: crate::verdict::Grade::Pass,
                 }]),
@@ -866,10 +957,11 @@ mod gallery_tests {
             }))
         });
         scene.settle()?;
+        assert_eq!(calls.get(), 1);
         for expected in [
             "changed preview",
             "second preview",
-            "new demo",
+            "new content",
             "updated playground",
             "Light PASS 99",
         ] {

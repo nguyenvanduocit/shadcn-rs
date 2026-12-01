@@ -54,7 +54,7 @@ pub fn render() -> Render {
         },
     )
     .width(pct(100.0));
-    Box::new(move || page("Accordion", demo("AccordionDemo.vue", sections.clone())))
+    page("Accordion", demo("AccordionDemo.vue", sections))
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

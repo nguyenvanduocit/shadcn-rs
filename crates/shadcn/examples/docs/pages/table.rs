@@ -379,58 +379,56 @@ fn payments_view(dt: DataTable) -> Div {
 
 pub fn render() -> Render {
     let payments = DataTable::new();
-    Box::new(move || {
-        // `TableHead class="w-[100px]"`; HTML's auto table layout shares the
-        // rest by each column's widest cell ("Pending", "Bank Transfer",
-        // "$2,500.00" plus padding), which gui's grid cannot measure.
-        let cols = [Track::Px(100.0), Track::Fr(70.0), Track::Fr(108.0), Track::Fr(86.0)];
-        let header = || {
-            table_header([table_row(&cols, false)
-                .child(table_head("Invoice"))
-                .child(table_head("Status"))
-                .child(table_head("Method"))
-                .child(table_head("Amount").text_align(TextAlign::Right))])
-        };
-        let invoices = |selected: Option<&str>| {
-            table()
-                .child(header())
-                .child(table_body(INVOICES.map(|(invoice, status, method, amount)| {
-                    table_row(&cols, selected == Some(invoice))
-                        .child(table_cell(invoice).font_weight(500))
-                        .child(table_cell(status))
-                        .child(table_cell(method))
-                        .child(table_cell(amount).text_align(TextAlign::Right))
-                })))
-                .child(table_footer([table_row(&cols, false)
-                    .child(table_cell("Total").grid_column_span(3))
-                    .child(table_cell("$2,500.00").text_align(TextAlign::Right))]))
-                .child(table_caption("A list of your recent invoices."))
-        };
-        let empty = table()
+    // `TableHead class="w-[100px]"`; HTML's auto table layout shares the
+    // rest by each column's widest cell ("Pending", "Bank Transfer",
+    // "$2,500.00" plus padding), which gui's grid cannot measure.
+    let cols = [Track::Px(100.0), Track::Fr(70.0), Track::Fr(108.0), Track::Fr(86.0)];
+    let header = || {
+        table_header([table_row(&cols, false)
+            .child(table_head("Invoice"))
+            .child(table_head("Status"))
+            .child(table_head("Method"))
+            .child(table_head("Amount").text_align(TextAlign::Right))])
+    };
+    let invoices = |selected: Option<&str>| {
+        table()
             .child(header())
-            .child(table_body([table_empty(&cols, "No results.")]));
-        page(
-            "Table",
-            gui::div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo("DataTableDemo.vue", data_table(&payments)))
-                .child(demo("TableDemo.vue", invoices(None)))
-                .child(
-                    gui::div()
-                        .display(Display::Flex)
-                        .align_items(Align::Start)
-                        .gap(32.0)
-                        .child(
-                            gui::div()
-                                .flex(Flex::grow(1.0))
-                                .child(section("INV003 selected", invoices(Some("INV003")))),
-                        )
-                        .child(gui::div().flex(Flex::grow(1.0)).child(section("Empty", empty))),
-                ),
-        )
-    })
+            .child(table_body(INVOICES.map(|(invoice, status, method, amount)| {
+                table_row(&cols, selected == Some(invoice))
+                    .child(table_cell(invoice).font_weight(500))
+                    .child(table_cell(status))
+                    .child(table_cell(method))
+                    .child(table_cell(amount).text_align(TextAlign::Right))
+            })))
+            .child(table_footer([table_row(&cols, false)
+                .child(table_cell("Total").grid_column_span(3))
+                .child(table_cell("$2,500.00").text_align(TextAlign::Right))]))
+            .child(table_caption("A list of your recent invoices."))
+    };
+    let empty = table()
+        .child(header())
+        .child(table_body([table_empty(&cols, "No results.")]));
+    page(
+        "Table",
+        gui::div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(32.0)
+            .child(demo("DataTableDemo.vue", data_table(&payments)))
+            .child(demo("TableDemo.vue", invoices(None)))
+            .child(
+                gui::div()
+                    .display(Display::Flex)
+                    .align_items(Align::Start)
+                    .gap(32.0)
+                    .child(
+                        gui::div()
+                            .flex(Flex::grow(1.0))
+                            .child(section("INV003 selected", invoices(Some("INV003")))),
+                    )
+                    .child(gui::div().flex(Flex::grow(1.0)).child(section("Empty", empty))),
+            ),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

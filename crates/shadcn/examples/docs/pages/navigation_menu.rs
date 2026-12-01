@@ -49,169 +49,167 @@ fn stack<'s>(
 
 pub fn render() -> Render {
     let visited = Signal::labeled("visited", String::from("nowhere yet"));
-    Box::new(move || {
-        let t = use_theme();
-        let go = move |to: &'static str| move |()| visited.set(to.to_owned());
-        // `NavigationMenuItem.vue`, the demo's list item.
-        let list_item = move |title: &'static str, body: &'static str| {
-            navigation_menu_link(false, go(title))
-                .child(
-                    text(title)
-                        .text_size(14.0)
-                        .line_height(20.0)
-                        .line_height(LineHeight::Relative(1.0))
-                        .font_weight(500),
-                )
-                .child(
-                    text(body)
-                        .text_color(move || t.color(ColorRole::MutedForeground))
-                        .line_clamp(2)
-                        .text_size(14.0)
-                        .line_height(20.0)
-                        .line_height(LineHeight::Relative(1.375)),
-                )
-        };
-        let titled = move |title: &'static str, body: &'static str| {
-            navigation_menu_link(false, go(title))
-                .child(text(title).font_weight(500))
-                .child(text(body).text_color(move || t.color(ColorRole::MutedForeground)))
-        };
-        let plain = move |label: &'static str| navigation_menu_link(false, go(label)).child(label);
-        let with_icon = move |glyph: Icon, label: &'static str| {
-            navigation_menu_link(false, go(label))
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Row)
-                .align_items(Align::Center)
-                .gap(8.0)
-                .child(icon(glyph).text_color(move || t.color(ColorRole::MutedForeground)))
-                .child(label)
-        };
-
-        // `bg-linear-to-b from-muted/50 to-muted`: gui paints no gradients, so the end colour fills it.
-        let hero = navigation_menu_link(false, go("shadcn/ui"))
-            .grid_row_span(3)
-            .height(pct(100.0))
-            .width(pct(100.0))
-            .justify_content(Justify::End)
-            .radius(8.0)
-            .map_root(|d| {
-                d.with_interaction(|d, i| {
-                    // Over the link's rest: its hover and focus fill stay over it.
-                    d.background(move || {
-                        t.color(if i.hovered() || i.focused() {
-                            ColorRole::Accent
-                        } else {
-                            ColorRole::Muted
-                        })
-                    })
-                })
-            })
-            .padding(24.0)
+    let t = use_theme();
+    let go = move |to: &'static str| move |()| visited.set(to.to_owned());
+    // `NavigationMenuItem.vue`, the demo's list item.
+    let list_item = move |title: &'static str, body: &'static str| {
+        navigation_menu_link(false, go(title))
             .child(
-                text("shadcn/ui")
-                    .margin_top(16.0)
-                    .margin_bottom(8.0)
-                    .text_size(18.0)
-                    .line_height(28.0)
+                text(title)
+                    .text_size(14.0)
+                    .line_height(20.0)
+                    .line_height(LineHeight::Relative(1.0))
                     .font_weight(500),
             )
             .child(
-                text("Beautifully designed components built with Tailwind CSS.")
+                text(body)
                     .text_color(move || t.color(ColorRole::MutedForeground))
+                    .line_clamp(2)
                     .text_size(14.0)
                     .line_height(20.0)
-                    .line_height(LineHeight::Relative(1.25)),
-            );
-        let home = navigation_menu_content().body(move |panel| {
-            panel.group(
-                div().display(Display::Grid).gap(8.0).width(400.0),
-                [
-                    panel.link(hero.clone()),
-                    panel.link(list_item(
-                        "Introduction",
-                        "Re-usable components built using Radix UI and Tailwind CSS.",
-                    )),
-                    panel.link(list_item(
-                        "Installation",
-                        "How to install dependencies and structure your app.",
-                    )),
-                    panel.link(list_item("Typography", "Styles for headings, paragraphs, lists...etc")),
-                ],
+                    .line_height(LineHeight::Relative(1.375)),
             )
-        });
-        let components = navigation_menu_content().body(move |panel| {
-            panel.group(
-                div()
-                    .display(Display::Grid)
-                    .width(500.0)
-                    .gap(8.0)
-                    .grid_columns(Tracks::repeat(2, Track::Fr(1.0))),
-                COMPONENTS.map(|(title, body)| panel.link(list_item(title, body))),
-            )
-        });
-        let list = navigation_menu_content().body(move |panel| {
-            stack(
-                panel,
-                300.0,
-                [
-                    panel.link(titled("Components", "Browse all components in the library.")),
-                    panel.link(titled("Documentation", "Learn how to use the library.")),
-                    panel.link(titled("Blog", "Read our latest blog posts.")),
-                ],
-            )
-        });
-        let simple = navigation_menu_content().body(move |panel| {
-            stack(
-                panel,
-                200.0,
-                [
-                    panel.link(plain("Components")),
-                    panel.link(plain("Documentation")),
-                    panel.link(plain("Blocks")),
-                ],
-            )
-        });
-        let icons = navigation_menu_content().body(move |panel| {
-            stack(
-                panel,
-                200.0,
-                [
-                    panel.link(with_icon(Icon::CircleHelp, "Backlog")),
-                    panel.link(with_icon(Icon::Circle, "To Do")),
-                    panel.link(with_icon(Icon::CircleCheck, "Done")),
-                ],
-            )
-        });
-        let docs = navigation_menu_link_as(navigation_menu_trigger_style(false), false, go("Docs"));
+    };
+    let titled = move |title: &'static str, body: &'static str| {
+        navigation_menu_link(false, go(title))
+            .child(text(title).font_weight(500))
+            .child(text(body).text_color(move || t.color(ColorRole::MutedForeground)))
+    };
+    let plain = move |label: &'static str| navigation_menu_link(false, go(label)).child(label);
+    let with_icon = move |glyph: Icon, label: &'static str| {
+        navigation_menu_link(false, go(label))
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Row)
+            .align_items(Align::Center)
+            .gap(8.0)
+            .child(icon(glyph).text_color(move || t.color(ColorRole::MutedForeground)))
+            .child(label)
+    };
 
-        let entry = |value: &str, label: &str, content| {
-            navigation_menu_item(value)
-                .child(navigation_menu_trigger(label))
-                .child(content)
-        };
-        let menu = navigation_menu().viewport(false).child(
-            navigation_menu_list()
-                .child(entry("home", "Home", home))
-                .child(entry("components", "Components", components))
-                .child(navigation_menu_item("docs").child(docs.child("Docs")))
-                .child(entry("list", "List", list))
-                .child(entry("simple", "Simple", simple))
-                .child(entry("icon", "With Icon", icons)),
-        );
-        page(
-            "Navigation Menu",
-            gui::column(|lay| {
-                lay.hug(demo("NavigationMenuDemo.vue", menu));
-                lay.hug(
-                    text_bound(move || format!("Visited: {}.", visited.get()))
-                        .text_size(14.0)
-                        .line_height(20.0)
-                        .text_color(move || t.color(ColorRole::MutedForeground)),
-                );
+    // `bg-linear-to-b from-muted/50 to-muted`: gui paints no gradients, so the end colour fills it.
+    let hero = navigation_menu_link(false, go("shadcn/ui"))
+        .grid_row_span(3)
+        .height(pct(100.0))
+        .width(pct(100.0))
+        .justify_content(Justify::End)
+        .radius(8.0)
+        .map_root(|d| {
+            d.with_interaction(|d, i| {
+                // Over the link's rest: its hover and focus fill stay over it.
+                d.background(move || {
+                    t.color(if i.hovered() || i.focused() {
+                        ColorRole::Accent
+                    } else {
+                        ColorRole::Muted
+                    })
+                })
             })
-            .gap(24.0),
+        })
+        .padding(24.0)
+        .child(
+            text("shadcn/ui")
+                .margin_top(16.0)
+                .margin_bottom(8.0)
+                .text_size(18.0)
+                .line_height(28.0)
+                .font_weight(500),
         )
-    })
+        .child(
+            text("Beautifully designed components built with Tailwind CSS.")
+                .text_color(move || t.color(ColorRole::MutedForeground))
+                .text_size(14.0)
+                .line_height(20.0)
+                .line_height(LineHeight::Relative(1.25)),
+        );
+    let home = navigation_menu_content().body(move |panel| {
+        panel.group(
+            div().display(Display::Grid).gap(8.0).width(400.0),
+            [
+                panel.link(hero.clone()),
+                panel.link(list_item(
+                    "Introduction",
+                    "Re-usable components built using Radix UI and Tailwind CSS.",
+                )),
+                panel.link(list_item(
+                    "Installation",
+                    "How to install dependencies and structure your app.",
+                )),
+                panel.link(list_item("Typography", "Styles for headings, paragraphs, lists...etc")),
+            ],
+        )
+    });
+    let components = navigation_menu_content().body(move |panel| {
+        panel.group(
+            div()
+                .display(Display::Grid)
+                .width(500.0)
+                .gap(8.0)
+                .grid_columns(Tracks::repeat(2, Track::Fr(1.0))),
+            COMPONENTS.map(|(title, body)| panel.link(list_item(title, body))),
+        )
+    });
+    let list = navigation_menu_content().body(move |panel| {
+        stack(
+            panel,
+            300.0,
+            [
+                panel.link(titled("Components", "Browse all components in the library.")),
+                panel.link(titled("Documentation", "Learn how to use the library.")),
+                panel.link(titled("Blog", "Read our latest blog posts.")),
+            ],
+        )
+    });
+    let simple = navigation_menu_content().body(move |panel| {
+        stack(
+            panel,
+            200.0,
+            [
+                panel.link(plain("Components")),
+                panel.link(plain("Documentation")),
+                panel.link(plain("Blocks")),
+            ],
+        )
+    });
+    let icons = navigation_menu_content().body(move |panel| {
+        stack(
+            panel,
+            200.0,
+            [
+                panel.link(with_icon(Icon::CircleHelp, "Backlog")),
+                panel.link(with_icon(Icon::Circle, "To Do")),
+                panel.link(with_icon(Icon::CircleCheck, "Done")),
+            ],
+        )
+    });
+    let docs = navigation_menu_link_as(navigation_menu_trigger_style(false), false, go("Docs"));
+
+    let entry = |value: &str, label: &str, content| {
+        navigation_menu_item(value)
+            .child(navigation_menu_trigger(label))
+            .child(content)
+    };
+    let menu = navigation_menu().viewport(false).child(
+        navigation_menu_list()
+            .child(entry("home", "Home", home))
+            .child(entry("components", "Components", components))
+            .child(navigation_menu_item("docs").child(docs.child("Docs")))
+            .child(entry("list", "List", list))
+            .child(entry("simple", "Simple", simple))
+            .child(entry("icon", "With Icon", icons)),
+    );
+    page(
+        "Navigation Menu",
+        gui::column(|lay| {
+            lay.hug(demo("NavigationMenuDemo.vue", menu));
+            lay.hug(
+                text_bound(move || format!("Visited: {}.", visited.get()))
+                    .text_size(14.0)
+                    .line_height(20.0)
+                    .text_color(move || t.color(ColorRole::MutedForeground)),
+            );
+        })
+        .gap(24.0),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

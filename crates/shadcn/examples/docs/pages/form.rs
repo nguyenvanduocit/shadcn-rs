@@ -107,160 +107,158 @@ pub fn render() -> Render {
             (*v <= 5000.0, "Max 5000 euros to send payment"),
         ])
     });
-    Box::new(move || {
-        let form_demo = {
-            let (u, e, b) = (demo_user, demo_email, demo_bio);
-            div()
-                .width(pct(100.0))
-                .max_width(384.0)
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(24.0)
-                .child(text_item(
-                    "Username",
-                    &demo_user,
-                    "shadcn",
-                    "This is your public display name.",
-                    false,
-                ))
-                .child(text_item(
-                    "Email",
-                    &demo_email,
-                    "your@email.com",
-                    "We'll never share your email with anyone else.",
-                    false,
-                ))
-                .child(text_item(
-                    "Bio",
-                    &demo_bio,
-                    "Tell us a little bit about yourself",
-                    "You can @mention other users and organizations.",
-                    true,
-                ))
-                .child(
-                    submit_button(move || {
-                        form_submit(&[&u, &e, &b]);
-                    })
-                    .width(pct(100.0)),
-                )
-        };
-        let input_form = {
-            let u = input_user;
-            div()
-                .width(Length::Fraction(2.0 / 3.0))
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(24.0)
-                .child(text_item(
-                    "Username",
-                    &input_user,
-                    "shadcn",
-                    "This is your public display name.",
-                    false,
-                ))
-                .child(submit_button(move || {
-                    form_submit(&[&u]);
-                }))
-        };
-        let animate_form = {
-            let (u, e) = (animate_user, animate_email);
-            div()
-                .width(Length::Fraction(2.0 / 3.0))
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(24.0)
-                .child(text_item(
-                    "Username",
-                    &animate_user,
-                    "shadcn",
-                    "This is your public display name.",
-                    false,
-                ))
-                .child(text_item(
-                    "Email",
-                    &animate_email,
-                    "your@email.com",
-                    "We'll never share your email with anyone else.",
-                    false,
-                ))
-                .child(submit_button(move || {
-                    form_submit(&[&u, &e]);
-                }))
-        };
-        let native_select_form = {
-            let invalid = move || country.invalid();
-            let c = country;
-            div().width(pct(100.0)).max_width(384.0).child(
-                field_group()
-                    .child(
-                        field(FieldOrientation::Vertical, invalid)
-                            .child(field_label("Country"))
-                            .child(native_select(countries.clone()).model(country_select).invalid(invalid))
-                            .child(field_description("Select a country"))
-                            .child(field_error(move || country.errors())),
-                    )
-                    .child(
-                        field(FieldOrientation::Vertical, false).child(
-                            submit_button(move || {
-                                if form_submit(&[&c]) {
-                                    let value = c.control().control().get();
-                                    submitted(&Json::Object(vec![("country", Json::Str(value))]), Pre::Neutral900);
-                                }
-                            })
-                            .width(pct(100.0)),
-                        ),
-                    ),
+    let form_demo = {
+        let (u, e, b) = (demo_user, demo_email, demo_bio);
+        div()
+            .width(pct(100.0))
+            .max_width(384.0)
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(24.0)
+            .child(text_item(
+                "Username",
+                &demo_user,
+                "shadcn",
+                "This is your public display name.",
+                false,
+            ))
+            .child(text_item(
+                "Email",
+                &demo_email,
+                "your@email.com",
+                "We'll never share your email with anyone else.",
+                false,
+            ))
+            .child(text_item(
+                "Bio",
+                &demo_bio,
+                "Tell us a little bit about yourself",
+                "You can @mention other users and organizations.",
+                true,
+            ))
+            .child(
+                submit_button(move || {
+                    form_submit(&[&u, &e, &b]);
+                })
+                .width(pct(100.0)),
             )
-        };
-        let number_form = {
-            let invalid = move || payment.invalid();
-            let p = payment;
-            div()
-                .width(Length::Fraction(2.0 / 3.0))
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(24.0)
+    };
+    let input_form = {
+        let u = input_user;
+        div()
+            .width(Length::Fraction(2.0 / 3.0))
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(24.0)
+            .child(text_item(
+                "Username",
+                &input_user,
+                "shadcn",
+                "This is your public display name.",
+                false,
+            ))
+            .child(submit_button(move || {
+                form_submit(&[&u]);
+            }))
+    };
+    let animate_form = {
+        let (u, e) = (animate_user, animate_email);
+        div()
+            .width(Length::Fraction(2.0 / 3.0))
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(24.0)
+            .child(text_item(
+                "Username",
+                &animate_user,
+                "shadcn",
+                "This is your public display name.",
+                false,
+            ))
+            .child(text_item(
+                "Email",
+                &animate_email,
+                "your@email.com",
+                "We'll never share your email with anyone else.",
+                false,
+            ))
+            .child(submit_button(move || {
+                form_submit(&[&u, &e]);
+            }))
+    };
+    let native_select_form = {
+        let invalid = move || country.invalid();
+        let c = country;
+        div().width(pct(100.0)).max_width(384.0).child(
+            field_group()
                 .child(
                     field(FieldOrientation::Vertical, invalid)
-                        .width(300.0)
-                        .child(
-                            number_field("Payment", |parts| {
-                                parts.input();
-                                parts.decrement();
-                                parts.increment();
-                            })
-                            .model(payment_value)
-                            .min(0.0)
-                            .format(NumberFormat::currency("EUR", true))
-                            .label_style(|label| label.line_height(gui::LineHeight::Relative(1.375)))
-                            .gap(12.0),
-                        )
-                        .child(field_description("Enter value between 10 and 5000."))
-                        .child(field_error(move || payment.errors())),
+                        .child(field_label("Country"))
+                        .child(native_select(countries).model(country_select).invalid(invalid))
+                        .child(field_description("Select a country"))
+                        .child(field_error(move || country.errors())),
                 )
-                .child(submit_button(move || {
-                    if form_submit(&[&p]) {
-                        submitted(
-                            &Json::Object(vec![("payment", Json::Num(p.control().get()))]),
-                            Pre::Neutral950,
-                        );
-                    }
-                }))
-        };
-        page(
-            "Form",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo("FormDemo.vue", form_demo))
-                .child(demo("InputForm.vue", input_form))
-                .child(demo("InputFormAutoAnimate.vue", animate_form))
-                .child(demo("NativeSelectFormDemo.vue", native_select_form))
-                .child(demo("NumberFieldFormDemo.vue", number_form))
-                .child(toaster()),
+                .child(
+                    field(FieldOrientation::Vertical, false).child(
+                        submit_button(move || {
+                            if form_submit(&[&c]) {
+                                let value = c.control().control().get();
+                                submitted(&Json::Object(vec![("country", Json::Str(value))]), Pre::Neutral900);
+                            }
+                        })
+                        .width(pct(100.0)),
+                    ),
+                ),
         )
-    })
+    };
+    let number_form = {
+        let invalid = move || payment.invalid();
+        let p = payment;
+        div()
+            .width(Length::Fraction(2.0 / 3.0))
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(24.0)
+            .child(
+                field(FieldOrientation::Vertical, invalid)
+                    .width(300.0)
+                    .child(
+                        number_field("Payment", |parts| {
+                            parts.input();
+                            parts.decrement();
+                            parts.increment();
+                        })
+                        .model(payment_value)
+                        .min(0.0)
+                        .format(NumberFormat::currency("EUR", true))
+                        .label_style(|label| label.line_height(gui::LineHeight::Relative(1.375)))
+                        .gap(12.0),
+                    )
+                    .child(field_description("Enter value between 10 and 5000."))
+                    .child(field_error(move || payment.errors())),
+            )
+            .child(submit_button(move || {
+                if form_submit(&[&p]) {
+                    submitted(
+                        &Json::Object(vec![("payment", Json::Num(p.control().get()))]),
+                        Pre::Neutral950,
+                    );
+                }
+            }))
+    };
+    page(
+        "Form",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(32.0)
+            .child(demo("FormDemo.vue", form_demo))
+            .child(demo("InputForm.vue", input_form))
+            .child(demo("InputFormAutoAnimate.vue", animate_form))
+            .child(demo("NativeSelectFormDemo.vue", native_select_form))
+            .child(demo("NumberFieldFormDemo.vue", number_form))
+            .child(toaster()),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

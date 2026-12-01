@@ -12,13 +12,13 @@ use shadcn::{
     MarkerVariant, MenuItem, MessageProps, MessageScrollerDirection, MessageScrollerProps, TraceStatus, bubble, button,
     dropdown_menu, dropdown_menu_content, dropdown_menu_item, dropdown_menu_separator, dropdown_menu_trigger,
     hover_card, input_group, input_group_addon, input_group_button, input_group_textarea, marker, message,
-    message_scroller, message_scroller_provider, progress, spinner, theme, tooltip, trace, trace_action,
-    trace_collapsible, trace_end_icon, trace_icon, trace_line, trace_title,
+    message_scroller, message_scroller_provider, progress, spinner, tooltip, trace, trace_action, trace_collapsible,
+    trace_end_icon, trace_icon, trace_line, trace_title,
 };
 
 use super::markdown::markdown;
 use super::thread::{
-    Follow, Script, after, assistant_turn, click_named, output, replay, said, stream, thread, user_turn, wait,
+    Follow, Script, after, assistant_turn, click_named, output, replay, stream, thread, user_turn, wait,
 };
 use crate::{Render, Shot, demo, page};
 
@@ -81,54 +81,73 @@ impl Checkpoints {
     }
 
     fn view(&self) -> Div {
-        let count = self.count.get();
-        let last = count.saturating_sub(1);
+        let count = self.count;
+        let shown = self.shown;
+        let activity = self.script.clone();
         let rows = CHECKPOINTED
             .iter()
-            .take(count)
             .enumerate()
-            .flat_map(|(i, (user, words, checkpoint))| {
-                let words: String = if i == last {
-                    words.chars().take(self.shown.get()).collect()
-                } else {
-                    (*words).to_owned()
-                };
-                let turn = if *user {
-                    user_turn(&words)
-                } else {
-                    let p = MessageProps::default();
-                    message(p, |root| root.content(|content| content.child(said(&words))))
-                };
+            .flat_map(|(i, &(user, words, checkpoint))| {
                 let me = self.clone();
-                let mark = checkpoint.map(|label| {
-                    marker(MarkerVariant::Separator, Element::Empty, |content| {
-                        content
-                            .display(Display::Flex)
-                            .align_items(Align::Center)
-                            .gap(8.0)
-                            .child(label)
-                            .when(i < last, |c| {
-                                c.child(
-                                    button(ButtonVariant::Outline, ButtonSize::Xs)
-                                        .child("Restore")
-                                        .on_click(move |_| me.restore(i)),
-                                )
+                let turn = gui::component::show(
+                    move || i < count.get(),
+                    move || {
+                        let shown_words = move || {
+                            if i == count.get().saturating_sub(1) {
+                                words.chars().take(shown.get()).collect()
+                            } else {
+                                words.to_owned()
+                            }
+                        };
+                        if user {
+                            super::thread::user_turn_text(gui::text_bound(shown_words))
+                        } else {
+                            message(MessageProps::default(), |root| {
+                                root.content(|c| c.child(super::thread::said_bound(shown_words)))
                             })
-                    })
+                        }
+                    },
+                );
+                let mark = checkpoint.map(|label| {
+                    gui::component::show(
+                        move || i < count.get(),
+                        move || {
+                            let me = me.clone();
+                            marker(MarkerVariant::Separator, Element::Empty, |content| {
+                                content
+                                    .display(Display::Flex)
+                                    .align_items(Align::Center)
+                                    .gap(8.0)
+                                    .child(label)
+                                    .child(gui::component::show(
+                                        move || i < count.get().saturating_sub(1),
+                                        move || {
+                                            let me = me.clone();
+                                            button(ButtonVariant::Outline, ButtonSize::Xs)
+                                                .child("Restore")
+                                                .on_click(move |_| me.restore(i))
+                                        },
+                                    ))
+                            })
+                        },
+                    )
                 });
-                [Some(turn), mark].into_iter().flatten()
+                [Some(turn.into_element()), mark.map(|m| m.into_element())]
+                    .into_iter()
+                    .flatten()
             });
-        let next = CHECKPOINTED.get(count).is_some_and(|(user, ..)| *user);
         let me = self.clone();
-        thread().children(rows).when(!self.script.busy() && next, |t| {
-            t.child(
+        thread().children(rows).child(gui::component::show(
+            move || !activity.busy() && CHECKPOINTED.get(count.get()).is_some_and(|(user, ..)| *user),
+            move || {
+                let me = me.clone();
                 button(ButtonVariant::Outline, ButtonSize::Sm)
                     .margin_top(Length::Auto)
                     .align_self(Align::Start)
                     .child("Continue")
-                    .on_click(move |_| me.send()),
-            )
-        })
+                    .on_click(move |_| me.send())
+            },
+        ))
     }
 }
 
@@ -198,7 +217,7 @@ impl Sources {
             }
             unique
         };
-        let used = (cited.get() > 0).then(|| {
+        let used = {
             let head = trace_line(None)
                 .child(trace_icon(icon(Icon::Globe)))
                 .child(gui::component::dynamic_view(
@@ -227,16 +246,22 @@ impl Sources {
                         .content(|c| c.child(trace().child(links))),
                 )
                 .into_element()
-        });
+        };
+        let replied = self.replied;
+        let answer = self.answer;
         let me = self.clone();
         thread()
             .child(user_turn(SOURCES_QUESTION))
-            .when(self.replied.get(), |t| {
-                t.child(assistant_turn([
-                    said(&self.answer.get()),
-                    used.unwrap_or(Element::Empty),
-                ]))
-            })
+            .child(gui::component::show(
+                move || replied.get(),
+                move || {
+                    let used = used.clone();
+                    assistant_turn([
+                        super::thread::said_bound(move || answer.get()),
+                        gui::component::show(move || cited.get() > 0, move || used.clone()).into_element(),
+                    ])
+                },
+            ))
             .child(replay(&self.script, move || me.replay()))
     }
 }
@@ -344,14 +369,22 @@ impl Suggestions {
             .padding_y(24.0)
             .text_size(14.0)
             .line_height(20.0)
-            .when_some(self.turn.get(), |d, (prompt, reply)| {
-                d.child(
-                    div()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .gap(16.0)
-                        .child(user_turn(&prompt))
-                        .child(message(p, |root| root.content(|content| content.child(text(reply))))),
+            .child({
+                let turn = self.turn;
+                gui::component::dynamic_view(
+                    move || turn.get(),
+                    move |entry| {
+                        entry.as_ref().map(|(prompt, reply)| {
+                            div()
+                                .display(Display::Flex)
+                                .flex_direction(FlexDirection::Column)
+                                .gap(16.0)
+                                .child(user_turn(prompt))
+                                .child(message(p, |root| {
+                                    root.content(|content| content.child(text(reply.clone())))
+                                }))
+                        })
+                    },
                 )
             })
             .child(
@@ -415,7 +448,6 @@ const CHUNKED: Source = Source {
 /// as an atomic inline (`gui::Text::child`), on its baseline, opening a
 /// hover card with the source's title and summary.
 fn citation(source: &Source) -> Element {
-    let t = theme();
     hover_card(
         button(ButtonVariant::Secondary, ButtonSize::Xs).child(source.host),
         |panel| {
@@ -425,12 +457,15 @@ fn citation(source: &Source) -> Element {
                 .flex_direction(FlexDirection::Column)
                 .gap(4.0)
                 .child(text(source.title).font_weight(500))
-                .child(text(source.description).text_color(t.muted_foreground))
+                .child(
+                    text(source.description)
+                        .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
+                )
                 .child(
                     text(source.host)
                         .text_size(12.0)
                         .line_height(16.0)
-                        .text_color(t.muted_foreground),
+                        .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
                 )
         },
     )
@@ -491,7 +526,6 @@ fn context() -> Div {
     const ROWS: [(&str, u32); 3] = [("Input", 8420), ("Output", 1260), ("Reasoning", 980)];
     let used: u32 = ROWS.iter().map(|(_, v)| v).sum();
     let percent = (used.saturating_mul(100).saturating_add(LIMIT / 2)) / LIMIT;
-    let t = theme();
     div()
         .display(Display::Flex)
         .justify_content(Justify::Center)
@@ -516,7 +550,7 @@ fn context() -> Div {
                                 .child(text("Context").font_weight(500))
                                 .child(
                                     text(format!("{} / {}", tokens(used), tokens(LIMIT)))
-                                        .text_color(t.muted_foreground),
+                                        .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
                                 ),
                         )
                         .child(progress(f32::from(u16::try_from(percent).unwrap_or(100))))
@@ -532,7 +566,9 @@ fn context() -> Div {
                                         .display(Display::Flex)
                                         .justify_content(Justify::Between)
                                         .gap(12.0)
-                                        .child(text(*label).text_color(t.muted_foreground))
+                                        .child(text(*label).text_color(crate::palette_color(
+                                            shadcn::theme::ColorRole::MutedForeground,
+                                        )))
                                         .child(text(tokens(*value)))
                                 })),
                         )
@@ -549,21 +585,19 @@ pub fn render() -> Render {
     let checkpoints = Checkpoints::new();
     let sources = Sources::new();
     let suggestions = Suggestions::new();
-    Box::new(move || {
-        page(
-            "Chat",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(40.0)
-                .child(demo("ChatDemo.vue", agent.view()))
-                .child(demo("CheckpointDemo.vue", checkpoints.view()))
-                .child(demo("SourcesDemo.vue", sources.view()))
-                .child(demo("SuggestionDemo.vue", suggestions.view()))
-                .child(demo("InlineCitationDemo.vue", citations()))
-                .child(demo("ContextDemo.vue", context())),
-        )
-    })
+    page(
+        "Chat",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(40.0)
+            .child(demo("ChatDemo.vue", agent.view()))
+            .child(demo("CheckpointDemo.vue", checkpoints.view()))
+            .child(demo("SourcesDemo.vue", sources.view()))
+            .child(demo("SuggestionDemo.vue", suggestions.view()))
+            .child(demo("InlineCitationDemo.vue", citations()))
+            .child(demo("ContextDemo.vue", context())),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
@@ -981,9 +1015,8 @@ impl Agent {
     }
 
     fn view(&self) -> Div {
-        let t = theme();
         let turns = self.turns;
-        let busy = self.status.get() != Status::Ready;
+        let busy = self.status;
         let draft = self.draft;
         let status = self.status;
         let (reset, send) = (self.clone(), self.clone());
@@ -1096,18 +1129,25 @@ impl Agent {
                                         text("Ask the agent to change your code.")
                                             .text_size(14.0)
                                             .line_height(20.0)
-                                            .text_color(t.muted_foreground),
+                                            .text_color(crate::palette_color(
+                                                shadcn::theme::ColorRole::MutedForeground,
+                                            )),
                                     ),
                             )
                             .child(tooltip(
                                 button(ButtonVariant::Outline, ButtonSize::Icon)
-                                    .disabled(busy)
+                                    .disabled(move || busy.get() != Status::Ready)
                                     .child(icon(Icon::RotateCw))
                                     .on_click(move |_| reset.reset()),
                                 text("Reset"),
                             )),
                     )
-                    .child(div().min_height(0.0).flex(Flex::grow(1.0)).child(body))
+                    .child(
+                        div()
+                            .min_height(0.0)
+                            .flex(Flex::grow(1.0))
+                            .child(body.into_element().restyle(|style| style.height(pct(100.0)))),
+                    )
                     .child(
                         div()
                             .padding(32.0)

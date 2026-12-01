@@ -259,6 +259,18 @@ pub struct DemoCode {
     pub exact: bool,
 }
 
+/// Demo filenames for which the Code tab can locate a source call.
+#[cfg(test)]
+pub(super) fn demo_files(src: &str) -> BTreeSet<&str> {
+    let tokens = lex(src);
+    tokens
+        .iter()
+        .filter(|t| t.kind == Kind::Str && t.text.ends_with(".vue"))
+        .map(|t| t.text)
+        .filter(|file| exact_call(&tokens, file).is_some() || enclosing_call(&tokens, file).is_some())
+        .collect()
+}
+
 /// The code that renders `file`'s demo in `src`: the `demo(…)` call, then
 /// what it reads from the page (the `let`s before it, the page's own
 /// functions it calls), in source order. `None` when the source never names it.
@@ -322,8 +334,11 @@ fn enclosing_call(tokens: &[Token<'_>], file: &str) -> Option<(usize, usize)> {
             Kind::Open if depth > 0 => depth = depth.saturating_sub(1),
             Kind::Open => {
                 let close = closing(tokens, open)?;
-                let calls_demo = (open..close)
-                    .any(|i| is(tokens, i, Kind::Ident, "demo") && is(tokens, i.saturating_add(1), Kind::Open, "("));
+                let calls_demo = (open..close).any(|i| {
+                    is(tokens, i, Kind::Ident, "demo")
+                        && is(tokens, i.saturating_add(1), Kind::Open, "(")
+                        && tokens.get(i.saturating_add(2)).is_some_and(|t| t.kind == Kind::Ident)
+                });
                 if calls_demo {
                     let name = open
                         .checked_sub(1)

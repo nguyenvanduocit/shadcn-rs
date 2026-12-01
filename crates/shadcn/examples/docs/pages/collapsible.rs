@@ -1,15 +1,14 @@
 use gui::prelude::*;
 use gui::{Icon, Modifiers, NamedKey, ScenarioError, div, icon, text};
-use shadcn::{ButtonSize, ButtonVariant, CollapsibleOptions, button, collapsible, theme};
+use shadcn::{ButtonSize, ButtonVariant, CollapsibleOptions, button, collapsible};
 
 use crate::{Render, Shot, demo, page};
 
 fn repository(name: &str) -> gui::Div {
-    let t = theme();
     div()
         .radius(8.0)
         .border(1.0)
-        .border_color(t.border)
+        .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
         .padding_x(16.0)
         .padding_y(8.0)
         .font_family(FontFamily::GEIST_MONO)
@@ -19,47 +18,45 @@ fn repository(name: &str) -> gui::Div {
 }
 
 pub fn render() -> Render {
-    Box::new(move || {
-        page(
-            "Collapsible",
-            demo(
-                "CollapsibleDemo.vue",
-                collapsible(gui::Bind::default_value(false), CollapsibleOptions::default(), |cx| {
-                    let button = button(ButtonVariant::Ghost, ButtonSize::Icon)
-                        .size(32.0)
-                        .child(icon(Icon::ChevronsUpDown));
-                    let heading = cx.trigger_in(button, |trigger| {
-                        div()
-                            .display(Display::Flex)
-                            .align_items(Align::Center)
-                            .justify_content(Justify::Between)
-                            .gap(16.0)
-                            .padding_x(16.0)
-                            .child(
-                                text("@peduarte starred 3 repositories")
-                                    .text_size(14.0)
-                                    .line_height(20.0)
-                                    .font_weight(600),
-                            )
-                            .child(trigger)
-                    });
-                    cx.column([
-                        heading,
-                        cx.child(repository("@radix-ui/primitives")),
-                        cx.content(
-                            gui::column(|rows| {
-                                rows.hug(repository("@radix-ui/colors"));
-                                rows.hug(repository("@stitches/react"));
-                            })
-                            .gap(8.0),
-                        ),
-                    ])
-                    .width(350.0)
-                    .gap(8.0)
-                }),
-            ),
-        )
-    })
+    page(
+        "Collapsible",
+        demo(
+            "CollapsibleDemo.vue",
+            collapsible(gui::Bind::default_value(false), CollapsibleOptions::default(), |cx| {
+                let button = button(ButtonVariant::Ghost, ButtonSize::Icon)
+                    .size(32.0)
+                    .child(icon(Icon::ChevronsUpDown));
+                let heading = cx.trigger_in(button, |trigger| {
+                    div()
+                        .display(Display::Flex)
+                        .align_items(Align::Center)
+                        .justify_content(Justify::Between)
+                        .gap(16.0)
+                        .padding_x(16.0)
+                        .child(
+                            text("@peduarte starred 3 repositories")
+                                .text_size(14.0)
+                                .line_height(20.0)
+                                .font_weight(600),
+                        )
+                        .child(trigger)
+                });
+                cx.column([
+                    heading,
+                    cx.child(repository("@radix-ui/primitives")),
+                    cx.content(
+                        gui::column(|rows| {
+                            rows.hug(repository("@radix-ui/colors"));
+                            rows.hug(repository("@stitches/react"));
+                        })
+                        .gap(8.0),
+                    ),
+                ])
+                .width(350.0)
+                .gap(8.0)
+            }),
+        ),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

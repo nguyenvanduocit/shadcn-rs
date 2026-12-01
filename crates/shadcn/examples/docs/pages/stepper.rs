@@ -76,21 +76,21 @@ fn round_trigger(item: StepperItem) -> gui::Div {
         if item.state() != StepState::Active {
             return Default::default();
         }
-        let t = theme();
+        let t = shadcn::use_theme();
         [
             Shadow {
                 x: 0.0,
                 y: 0.0,
                 blur: 0.0,
                 spread: 4.0,
-                color: t.ring,
+                color: t.colors().ring,
             },
             Shadow {
                 x: 0.0,
                 y: 0.0,
                 blur: 0.0,
                 spread: 2.0,
-                color: t.background,
+                color: t.colors().background,
             },
         ]
         .into()
@@ -200,81 +200,79 @@ fn vertical() -> gui::ComponentElement {
 pub fn render() -> Render {
     let horizontal = Signal::labeled("stepper step", 1_usize);
     let indicator = Signal::labeled("stepper step", 1_usize);
-    Box::new(move || {
-        let steps = stepper(horizontal, StepperOptions::default(), |cx| {
-            cx.group(STEPS.map(|step| horizontal_item(&cx, step, STEPS.len(), StepOptions::default())))
-                .width(pct(100.0))
-                .align_items(Align::Start)
-        });
-        let indicators = stepper(indicator, StepperOptions::default(), |cx| {
-            cx.group(DEMO_STEPS.map(|(step, title, description)| {
-                let row = |d: gui::Div| {
-                    d.position(Position::Relative)
-                        .width(pct(100.0))
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .align_items(Align::Center)
-                        .justify_content(Justify::Center)
-                        .gap(8.0)
-                };
-                cx.item(step, StepOptions::default(), row, |parts| {
-                    let item = parts.item();
-                    let mark = match step {
-                        1 => icon(Icon::BookUser).into_element(),
-                        2 => icon(Icon::Truck).into_element(),
-                        3 => icon(Icon::CreditCard).into_element(),
-                        _ => text(step.to_string()).into_element(),
-                    };
-                    let control = div()
-                        .named("stepper-trigger")
-                        .padding(4.0)
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .align_items(Align::Center)
-                        .text_align(TextAlign::Center)
-                        .gap(4.0)
-                        .radius(8.0)
-                        .child(
-                            stepper_indicator(item)
-                                .background(move || match item.state() {
-                                    StepState::Inactive => theme().muted,
-                                    StepState::Active => theme().primary,
-                                    StepState::Completed => theme().accent,
-                                })
-                                .child(mark),
-                        );
-                    parts.trigger(control);
-                    if step != DEMO_STEPS.len() {
-                        parts.child(line(item));
-                    }
-                    parts.child(
-                        gui::column(|c| {
-                            c.hug(stepper_title(item, title));
-                            c.hug(stepper_description(item, description));
-                        })
-                        .align_items(Align::Center),
-                    );
-                })
-            }))
-            .width(640.0)
+    let steps = stepper(horizontal, StepperOptions::default(), |cx| {
+        cx.group(STEPS.map(|step| horizontal_item(&cx, step, STEPS.len(), StepOptions::default())))
+            .width(pct(100.0))
             .align_items(Align::Start)
-        });
-        page(
-            "Stepper",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(40.0)
-                .child(
-                    text(format!("Steps: {} and {}", horizontal.get(), indicator.get()))
-                        .text_size(14.0)
-                        .line_height(20.0),
-                )
-                .child(demo("StepperHorizental.vue", steps))
-                .child(demo("StepperDemo.vue", indicators))
-                .child(demo("StepperVertical.vue", vertical())),
-        )
-    })
+    });
+    let indicators = stepper(indicator, StepperOptions::default(), |cx| {
+        cx.group(DEMO_STEPS.map(|(step, title, description)| {
+            let row = |d: gui::Div| {
+                d.position(Position::Relative)
+                    .width(pct(100.0))
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .align_items(Align::Center)
+                    .justify_content(Justify::Center)
+                    .gap(8.0)
+            };
+            cx.item(step, StepOptions::default(), row, |parts| {
+                let item = parts.item();
+                let mark = match step {
+                    1 => icon(Icon::BookUser).into_element(),
+                    2 => icon(Icon::Truck).into_element(),
+                    3 => icon(Icon::CreditCard).into_element(),
+                    _ => text(step.to_string()).into_element(),
+                };
+                let control = div()
+                    .named("stepper-trigger")
+                    .padding(4.0)
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .align_items(Align::Center)
+                    .text_align(TextAlign::Center)
+                    .gap(4.0)
+                    .radius(8.0)
+                    .child(
+                        stepper_indicator(item)
+                            .background(move || match item.state() {
+                                StepState::Inactive => theme().muted,
+                                StepState::Active => theme().primary,
+                                StepState::Completed => theme().accent,
+                            })
+                            .child(mark),
+                    );
+                parts.trigger(control);
+                if step != DEMO_STEPS.len() {
+                    parts.child(line(item));
+                }
+                parts.child(
+                    gui::column(|c| {
+                        c.hug(stepper_title(item, title));
+                        c.hug(stepper_description(item, description));
+                    })
+                    .align_items(Align::Center),
+                );
+            })
+        }))
+        .width(640.0)
+        .align_items(Align::Start)
+    });
+    page(
+        "Stepper",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(40.0)
+            .child(
+                gui::text_bound(move || format!("Steps: {} and {}", horizontal.get(), indicator.get()))
+                    .text_size(14.0)
+                    .line_height(20.0),
+            )
+            .child(demo("StepperHorizental.vue", steps))
+            .child(demo("StepperDemo.vue", indicators))
+            .child(demo("StepperVertical.vue", vertical())),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

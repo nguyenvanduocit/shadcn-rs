@@ -58,7 +58,7 @@ impl Verdicts {
     }
 }
 
-fn grade_look(grade: Grade) -> (BadgeVariant, Icon) {
+pub(super) fn grade_look(grade: Grade) -> (BadgeVariant, Icon) {
     match grade {
         Grade::Pass => (BadgeVariant::Secondary, Icon::CircleCheck),
         Grade::Better => (BadgeVariant::Secondary, Icon::Star),

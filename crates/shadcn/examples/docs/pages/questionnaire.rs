@@ -4,7 +4,7 @@ use shadcn::{
     ButtonSize, ButtonVariant, DialogProps, QuestionParts, Questionnaire, QuestionnaireAnswer, QuestionnaireItem,
     QuestionnaireItemView, QuestionnaireNode, QuestionnaireParts, QuestionnaireProgressState, QuestionnaireRoot,
     QuestionnaireShortcuts, QuestionnaireStatus, Toast, ToastKind, button, dialog, native_select, native_select_option,
-    questionnaire, theme, toaster,
+    questionnaire, toaster,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -384,8 +384,7 @@ fn controlled() -> QuestionnaireRoot {
 }
 
 fn controlled_demo(root: QuestionnaireRoot, current: Signal<String>) -> Div {
-    let t = theme();
-    let label = match current.get().as_str() {
+    let label = move || match current.get().as_str() {
         "scope" => "Change scope",
         "checks" => "Verification",
         "output" => "Final output",
@@ -399,13 +398,13 @@ fn controlled_demo(root: QuestionnaireRoot, current: Signal<String>) -> Div {
         .width(pct(100.0))
         .max_width(448.0)
         .child(
-            text(format!("Current checkpoint: {label}"))
+            gui::text_bound(move || format!("Current checkpoint: {}", label()))
                 .position(Position::Absolute)
                 .right(0.0)
                 .top(0.0)
                 .text_size(14.0)
                 .line_height(20.0)
-                .text_color(t.muted_foreground),
+                .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
         )
         .child(root.compose(|root, form| {
             root.margin_top(Length::Auto)
@@ -682,7 +681,7 @@ fn progress() -> QuestionnaireRoot {
 
 fn progress_demo(root: QuestionnaireRoot) -> QuestionnaireRoot {
     let progress = |p: QuestionnaireProgressState| {
-        let t = theme();
+        let t = shadcn::use_theme();
         let bar = div()
             .margin_bottom(8.0)
             .display(Display::Flex)
@@ -692,7 +691,13 @@ fn progress_demo(root: QuestionnaireRoot) -> QuestionnaireRoot {
                     .height(6.0)
                     .flex(Flex::grow(1.0))
                     .radius(9999.0)
-                    .background(if step <= p.current { t.primary } else { t.muted })
+                    .background(move || {
+                        if step <= p.current {
+                            t.colors().primary
+                        } else {
+                            t.colors().muted
+                        }
+                    })
             }));
         div()
             .child(bar)
@@ -1044,46 +1049,44 @@ pub fn render() -> Render {
     let mode_focus = FocusHandle::new();
     let validation_error = Signal::labeled("validation error", None);
     let current = Signal::labeled("controlled item", "scope".to_owned());
-    Box::new(move || {
-        page(
-            "Questionnaire",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo("QuestionnaireDemo.vue", questionnaire_demo(the_demo(&saved))))
-                .child(text(saved.get()).text_size(14.0).line_height(20.0))
-                .child(demo("QuestionnaireAnimatedDemo.vue", animated_demo(animated())))
-                .child(demo("QuestionnaireCardDemo.vue", card_demo(card_questionnaire())))
-                .child(demo(
-                    "QuestionnaireConditionalDemo.vue",
-                    conditional_demo(conditional()),
-                ))
-                .child(demo(
-                    "QuestionnaireControlledDemo.vue",
-                    controlled_demo(controlled().item(Model::bind(current)), current),
-                ))
-                .child(demo("QuestionnaireDialogDemo.vue", dialog_demo(open, dialog_step)))
-                .child(demo("QuestionnaireFreeformDemo.vue", freeform_demo(freeform())))
-                .child(demo("QuestionnaireMultipleDemo.vue", multiple_demo(multiple())))
-                .child(demo(
-                    "QuestionnaireNavigationStateDemo.vue",
-                    navigation_state_demo(navigation_state()),
-                ))
-                .child(demo("QuestionnaireProgressDemo.vue", progress_demo(progress())))
-                .child(demo("QuestionnaireResumeDemo.vue", resume_demo(resume())))
-                .child(demo(
-                    "QuestionnaireShortcutsDemo.vue",
-                    shortcuts_demo(shortcuts(), &mode, mode_focus),
-                ))
-                .child(demo("QuestionnaireSkipDemo.vue", skip_demo(skip())))
-                .child(demo(
-                    "QuestionnaireValidationDemo.vue",
-                    validation_demo(validation(&validation_error), &validation_error),
-                ))
-                .child(toaster()),
-        )
-    })
+    page(
+        "Questionnaire",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(32.0)
+            .child(demo("QuestionnaireDemo.vue", questionnaire_demo(the_demo(&saved))))
+            .child(gui::text_bound(move || saved.get()).text_size(14.0).line_height(20.0))
+            .child(demo("QuestionnaireAnimatedDemo.vue", animated_demo(animated())))
+            .child(demo("QuestionnaireCardDemo.vue", card_demo(card_questionnaire())))
+            .child(demo(
+                "QuestionnaireConditionalDemo.vue",
+                conditional_demo(conditional()),
+            ))
+            .child(demo(
+                "QuestionnaireControlledDemo.vue",
+                controlled_demo(controlled().item(Model::bind(current)), current),
+            ))
+            .child(demo("QuestionnaireDialogDemo.vue", dialog_demo(open, dialog_step)))
+            .child(demo("QuestionnaireFreeformDemo.vue", freeform_demo(freeform())))
+            .child(demo("QuestionnaireMultipleDemo.vue", multiple_demo(multiple())))
+            .child(demo(
+                "QuestionnaireNavigationStateDemo.vue",
+                navigation_state_demo(navigation_state()),
+            ))
+            .child(demo("QuestionnaireProgressDemo.vue", progress_demo(progress())))
+            .child(demo("QuestionnaireResumeDemo.vue", resume_demo(resume())))
+            .child(demo(
+                "QuestionnaireShortcutsDemo.vue",
+                shortcuts_demo(shortcuts(), &mode, mode_focus),
+            ))
+            .child(demo("QuestionnaireSkipDemo.vue", skip_demo(skip())))
+            .child(demo(
+                "QuestionnaireValidationDemo.vue",
+                validation_demo(validation(&validation_error), &validation_error),
+            ))
+            .child(toaster()),
+    )
 }
 
 /// The centre of the `nth` node whose text is `label`, in the last frame.

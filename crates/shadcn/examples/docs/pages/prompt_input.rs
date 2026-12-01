@@ -7,7 +7,7 @@ use shadcn::{
     AttachmentProps, AttachmentSize, ButtonVariant, InputGroupAlign, InputGroupButtonSize, attachment, dropdown_menu,
     dropdown_menu_content, dropdown_menu_group, dropdown_menu_label, dropdown_menu_radio_group,
     dropdown_menu_radio_item, dropdown_menu_separator, dropdown_menu_trigger, input_group, input_group_addon,
-    input_group_button, input_group_textarea, theme,
+    input_group_button, input_group_textarea,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -109,7 +109,7 @@ impl Composer {
         dropdown_menu()
             .child(dropdown_menu_trigger(
                 input_group_button(ButtonVariant::Outline, InputGroupButtonSize::Sm)
-                    .child(text("Effort").text_color(theme().muted_foreground))
+                    .child(text("Effort").text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)))
                     .child(name)
                     .child(icon(Icon::ChevronDown)),
             ))
@@ -208,17 +208,15 @@ impl Composer {
 pub fn render() -> Render {
     let prompt = Composer::new();
     let selector = Composer::new();
-    Box::new(move || {
-        page(
-            "Prompt input",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(40.0)
-                .child(demo("PromptInputDemo.vue", prompt.view(true)))
-                .child(demo("ModelSelectorDemo.vue", selector.view(false))),
-        )
-    })
+    page(
+        "Prompt input",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(40.0)
+            .child(demo("PromptInputDemo.vue", prompt.view(true)))
+            .child(demo("ModelSelectorDemo.vue", selector.view(false))),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

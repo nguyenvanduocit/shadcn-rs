@@ -570,7 +570,7 @@ fn compare(benches: &[Bench], before: &[Was], path: &std::path::Path, full: bool
 }
 
 fn page(p: &'static Page, options: &Options) -> Result<Bench, ScenarioError> {
-    let mut s = Scenario::measuring((p.render)(), 960, 640, 2.0)?;
+    let mut s = Scenario::measuring(p.scenario_root(), 960, 640, 2.0)?;
     (p.script)(&mut s)?;
     let script = s.take_reports();
 

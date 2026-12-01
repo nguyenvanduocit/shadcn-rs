@@ -1,6 +1,6 @@
 use gui::prelude::*;
 use gui::{Color, Modifiers, NamedKey, ScenarioError, Signal, div, text};
-use shadcn::{label, radio_group, theme};
+use shadcn::{label, radio_group};
 
 use crate::{Render, Shot, demo, page, section};
 
@@ -32,99 +32,101 @@ const PLANS: [(&str, &str, &str); 2] = [
 pub fn render() -> Render {
     let density = Signal::labeled("density", Some("comfortable".to_owned()));
     let plan = Signal::labeled("plan", Some("starter".to_owned()));
-    Box::new(move || {
-        let t = theme();
-        // Tailwind's green-600 (green-900 in dark) and green-50 (green-950).
-        let green = if t.dark {
+    let t = shadcn::use_theme();
+    // Tailwind's green-600 (green-900 in dark) and green-50 (green-950).
+    let green = move || {
+        if t.colors().dark {
             Color::oklch(0.393, 0.095, 152.535)
         } else {
             Color::oklch(0.627, 0.194, 149.214)
-        };
-        let green_bg = if t.dark {
+        }
+    };
+    let green_bg = move || {
+        if t.colors().dark {
             Color::oklch(0.266, 0.065, 152.934)
         } else {
             Color::oklch(0.982, 0.018, 155.826)
-        };
-        let row = |name: &'static str| {
-            move |control: gui::Div, pair: shadcn::ControlLabel| {
-                gui::row(|lay| {
-                    lay.hug(control);
-                    lay.hug(pair.label(label(name)));
-                })
-                .align_items(Align::Center)
-                .gap(8.0)
-            }
-        };
-        page(
-            "Radio Group",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo(
-                    "RadioGroupDemo.vue",
-                    radio_group()
-                        .model(density)
-                        .item("default", row("Default"))
-                        .item("comfortable", row("Comfortable"))
-                        .item("compact", row("Compact")),
-                ))
-                .child(section(
-                    "Plans",
-                    PLANS.into_iter().fold(
-                        radio_group().model(plan).max_width(384.0),
-                        |group, (id, name, description)| {
-                            group.item(id, move |control, pair| {
-                                let on = move || plan.get().as_deref() == Some(id);
-                                pair.label(
-                                    div()
-                                        .named("plan")
-                                        .display(Display::Flex)
-                                        .align_items(Align::Start)
-                                        .gap(12.0)
-                                        .radius(10.0)
-                                        .border(1.0)
-                                        .border_color(move || if on() { green } else { t.border })
-                                        .with_interaction(|d, i| {
-                                            d.background(move || {
-                                                if on() {
-                                                    Some(green_bg)
-                                                } else {
-                                                    i.hovered().then(|| t.accent.opacity(0.5))
-                                                }
-                                            })
+        }
+    };
+    let row = |name: &'static str| {
+        move |control: gui::Div, pair: shadcn::ControlLabel| {
+            gui::row(|lay| {
+                lay.hug(control);
+                lay.hug(pair.label(label(name)));
+            })
+            .align_items(Align::Center)
+            .gap(8.0)
+        }
+    };
+    page(
+        "Radio Group",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(32.0)
+            .child(demo(
+                "RadioGroupDemo.vue",
+                radio_group()
+                    .model(density)
+                    .item("default", row("Default"))
+                    .item("comfortable", row("Comfortable"))
+                    .item("compact", row("Compact")),
+            ))
+            .child(section(
+                "Plans",
+                PLANS.into_iter().fold(
+                    radio_group().model(plan).max_width(384.0),
+                    |group, (id, name, description)| {
+                        group.item(id, move |control, pair| {
+                            let on = move || plan.get().as_deref() == Some(id);
+                            pair.label(
+                                div()
+                                    .named("plan")
+                                    .display(Display::Flex)
+                                    .align_items(Align::Start)
+                                    .gap(12.0)
+                                    .radius(10.0)
+                                    .border(1.0)
+                                    .border_color(move || if on() { green() } else { t.colors().border })
+                                    .with_interaction(|d, i| {
+                                        d.background(move || {
+                                            if on() {
+                                                Some(green_bg())
+                                            } else {
+                                                i.hovered().then(|| t.colors().accent.opacity(0.5))
+                                            }
                                         })
-                                        .padding(16.0)
-                                        .text_size(14.0)
-                                        .line_height(20.0)
-                                        .child(control.shadow(Shadows::new()))
-                                        .child(
-                                            div()
-                                                .display(Display::Grid)
-                                                .gap(4.0)
-                                                .font_weight(400)
-                                                .child(text(name).font_weight(500))
-                                                .child(
-                                                    text(description)
-                                                        .line_height(LineHeight::Relative(1.375))
-                                                        .text_color(t.muted_foreground),
+                                    })
+                                    .padding(16.0)
+                                    .text_size(14.0)
+                                    .line_height(20.0)
+                                    .child(control.shadow(Shadows::new()))
+                                    .child(
+                                        div()
+                                            .display(Display::Grid)
+                                            .gap(4.0)
+                                            .font_weight(400)
+                                            .child(text(name).font_weight(500))
+                                            .child(
+                                                text(description).line_height(LineHeight::Relative(1.375)).text_color(
+                                                    crate::palette_color(shadcn::theme::ColorRole::MutedForeground),
                                                 ),
-                                        ),
-                                )
-                            })
-                        },
-                    ),
-                ))
-                .child(section(
-                    "Disabled",
-                    radio_group()
-                        .default_value("on")
-                        .disabled(true)
-                        .item("on", row("On"))
-                        .item("off", row("Off")),
-                )),
-        )
-    })
+                                            ),
+                                    ),
+                            )
+                        })
+                    },
+                ),
+            ))
+            .child(section(
+                "Disabled",
+                radio_group()
+                    .default_value("on")
+                    .disabled(true)
+                    .item("on", row("On"))
+                    .item("off", row("Off")),
+            )),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

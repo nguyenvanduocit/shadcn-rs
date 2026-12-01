@@ -9,7 +9,7 @@ use shadcn::{
     trace_collapsible, trace_end_icon, trace_icon, trace_line, trace_title,
 };
 
-use super::thread::{Follow, Script, Step, after, assistant_turn, output, said, stream, thread, user_turn, wait};
+use super::thread::{Follow, Script, Step, after, assistant_turn, output, stream, thread, user_turn, wait};
 use crate::{Render, Shot, demo, page};
 
 fn line(status: Option<TraceStatus>, glyph: Icon, title: &str) -> Div {
@@ -102,53 +102,62 @@ impl Commands {
     }
 
     fn view(&self) -> Div {
-        let streaming = self.script.busy();
-        let finished = self.finished.get();
+        let started = self.started;
+        let finished = self.finished;
+        let replied = self.replied;
+        let answer = self.answer;
         let rows = COMMANDS
             .iter()
             .zip(&self.open)
-            .take(self.started.get())
             .enumerate()
-            .map(|(i, ((command, result), open))| {
-                if i < finished {
-                    let (failed, verb, out) = match result {
-                        Ok(out) => (false, "Ran", *out),
-                        Err(e) => (true, "Failed to run", *e),
-                    };
-                    ran(open, failed, &format!("{verb} {command}"), out)
-                } else if streaming {
-                    line(
-                        Some(TraceStatus::Running),
-                        Icon::Terminal,
-                        &format!("Running {command}"),
-                    )
-                    .into_element()
-                } else {
-                    line(
-                        Some(TraceStatus::Error),
-                        Icon::Terminal,
-                        &format!("Failed to run {command}"),
-                    )
-                    .into_element()
-                }
-            })
-            .collect::<Vec<_>>();
-        let body = (!rows.is_empty()).then(|| trace().children(rows).into_element());
+            .map(|(i, ((command, result), &open))| {
+                let activity = self.script.clone();
+                gui::component::show(
+                    move || i < started.get(),
+                    move || {
+                        let activity = activity.clone();
+                        gui::component::dynamic_view(
+                            move || (i < finished.get(), activity.busy()),
+                            move |&(ended, streaming)| {
+                                if ended {
+                                    let (failed, verb, out) = match result {
+                                        Ok(out) => (false, "Ran", *out),
+                                        Err(e) => (true, "Failed to run", *e),
+                                    };
+                                    ran(&open, failed, &format!("{verb} {command}"), out)
+                                } else {
+                                    let (status, verb) = if streaming {
+                                        (TraceStatus::Running, "Running")
+                                    } else {
+                                        (TraceStatus::Error, "Failed to run")
+                                    };
+                                    line(Some(status), Icon::Terminal, &format!("{verb} {command}")).into_element()
+                                }
+                            },
+                        )
+                    },
+                )
+            });
+        let body = trace().children(rows).into_element();
         let me = self.clone();
         thread()
             .child(user_turn(TOOL_QUESTION))
-            .when(self.replied.get(), |t| {
-                t.child(assistant_turn([
-                    body.unwrap_or(Element::Empty),
-                    said(&self.answer.get()),
-                ]))
-            })
+            .child(gui::component::show(
+                move || replied.get(),
+                move || {
+                    let body = body.clone();
+                    assistant_turn([
+                        gui::component::show(move || started.get() > 0, move || body.clone()).into_element(),
+                        super::thread::said_bound(move || answer.get()),
+                    ])
+                },
+            ))
             .child(super::thread::replay(&self.script, move || me.replay()))
     }
 }
 
 /// Where a command waiting for approval has come to.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Approval {
     Requested,
     /// Answered, the agent not yet going on.
@@ -284,35 +293,55 @@ impl Cleanup {
                     .content(|c| c.child(gui::text_bound(move || thought.get()))),
             )
             .into_element();
-        let tool: Element = match self.approval.get() {
-            None => Element::Empty,
-            Some(Approval::Requested) => self.request(COMMAND).into_element(),
-            Some(a) => {
-                let denied = matches!(a, Approval::Denied | Approval::Responded(false));
-                let (verb, status) = match a {
-                    _ if denied => ("Denied", None),
-                    Approval::Ran => ("Ran", None),
-                    _ => ("Running", Some(TraceStatus::Running)),
-                };
-                trace()
-                    .child(line(status, Icon::Terminal, &format!("{verb} {COMMAND}")))
-                    .into_element()
-            }
-        };
-        let asked = self.asked.get();
+        let request = self.clone();
+        let approval = self.approval;
+        let tool = gui::component::dynamic_view(
+            move || approval.get(),
+            move |&a| match a {
+                None => Element::Empty,
+                Some(Approval::Requested) => request.request(COMMAND).into_element(),
+                Some(a) => {
+                    let denied = matches!(a, Approval::Denied | Approval::Responded(false));
+                    let (verb, status) = match a {
+                        _ if denied => ("Denied", None),
+                        Approval::Ran => ("Ran", None),
+                        _ => ("Running", Some(TraceStatus::Running)),
+                    };
+                    trace()
+                        .child(line(status, Icon::Terminal, &format!("{verb} {COMMAND}")))
+                        .into_element()
+                }
+            },
+        )
+        .into_element();
+        let asked = self.asked;
         let me = self.clone();
-        let action = (!self.script.busy()).then(|| {
-            button(ButtonVariant::Outline, ButtonSize::Sm)
-                .margin_top(Length::Auto)
-                .align_self(Align::Start)
-                .child(if asked { "Reset" } else { "Send message" })
-                .on_click(move |_| if asked { me.reset() } else { me.send() })
-        });
+        let activity = self.script.clone();
+        let action = button(ButtonVariant::Outline, ButtonSize::Sm)
+            .margin_top(Length::Auto)
+            .align_self(Align::Start)
+            .display(move || if activity.busy() { Display::None } else { Display::Flex })
+            .child(gui::text_bound(move || {
+                if asked.get() { "Reset" } else { "Send message" }.to_owned()
+            }))
+            .on_click(move |_| if asked.get() { me.reset() } else { me.send() });
+        let replied = self.replied;
+        let answer = self.reply;
         thread()
-            .when(asked, |t| t.child(user_turn(CLEANUP_QUESTION)))
-            .when(self.replied.get(), |t| {
-                t.child(assistant_turn([reasoning, tool, said(&self.reply.get())]))
-            })
+            .child(gui::component::show(
+                move || asked.get(),
+                || user_turn(CLEANUP_QUESTION),
+            ))
+            .child(gui::component::show(
+                move || replied.get(),
+                move || {
+                    assistant_turn([
+                        reasoning.clone(),
+                        tool.clone(),
+                        super::thread::said_bound(move || answer.get()),
+                    ])
+                },
+            ))
             .child(action)
     }
 }
@@ -398,32 +427,44 @@ impl FileRead {
     }
 
     fn view(&self) -> Div {
-        let streaming = self.script.busy();
-        let tool = if self.read.get() {
-            self.file()
-        } else if streaming {
-            trace().child(line(Some(TraceStatus::Running), Icon::FileText, "Reading package.json"))
-        } else {
-            trace().child(line(
-                Some(TraceStatus::Error),
-                Icon::FileText,
-                "Failed to read package.json",
-            ))
-        };
-        let asked = self.asked.get();
+        let activity = self.script.clone();
+        let read = self.read;
+        let file = self.clone();
+        let tool = gui::component::dynamic_view(
+            move || (read.get(), activity.busy()),
+            move |&(done, busy)| {
+                if done {
+                    file.file()
+                } else {
+                    let (status, title) = if busy {
+                        (TraceStatus::Running, "Reading package.json")
+                    } else {
+                        (TraceStatus::Error, "Failed to read package.json")
+                    };
+                    trace().child(line(Some(status), Icon::FileText, title))
+                }
+            },
+        )
+        .into_element();
+        let asked = self.asked;
         let me = self.clone();
-        let action = (!streaming).then(|| {
-            button(ButtonVariant::Outline, ButtonSize::Sm)
-                .margin_top(Length::Auto)
-                .align_self(Align::Start)
-                .child(if asked { "Reset" } else { "Send message" })
-                .on_click(move |_| if asked { me.reset() } else { me.send() })
-        });
+        let activity = self.script.clone();
+        let action = button(ButtonVariant::Outline, ButtonSize::Sm)
+            .margin_top(Length::Auto)
+            .align_self(Align::Start)
+            .display(move || if activity.busy() { Display::None } else { Display::Flex })
+            .child(gui::text_bound(move || {
+                if asked.get() { "Reset" } else { "Send message" }.to_owned()
+            }))
+            .on_click(move |_| if asked.get() { me.reset() } else { me.send() });
+        let replied = self.replied;
+        let answer = self.answer;
         thread()
-            .when(asked, |t| t.child(user_turn(SHEET_QUESTION)))
-            .when(self.replied.get(), |t| {
-                t.child(assistant_turn([tool.into_element(), said(&self.answer.get())]))
-            })
+            .child(gui::component::show(move || asked.get(), || user_turn(SHEET_QUESTION)))
+            .child(gui::component::show(
+                move || replied.get(),
+                move || assistant_turn([tool.clone(), super::thread::said_bound(move || answer.get())]),
+            ))
             .child(action)
     }
 }
@@ -437,20 +478,18 @@ pub fn render() -> Render {
     let approval = Cleanup::new("tool approval busy");
     let confirmation = Cleanup::new("confirmation busy");
     let file = FileRead::new();
-    Box::new(move || {
-        page(
-            "Tool",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(40.0)
-                .child(demo("ToolDemo.vue", commands.view()))
-                .child(demo("ToolStatesDemo.vue", states(&open_states)))
-                .child(demo("ToolApprovalDemo.vue", approval.view()))
-                .child(demo("ConfirmationDemo.vue", confirmation.view()))
-                .child(demo("ToolSheetDemo.vue", file.view())),
-        )
-    })
+    page(
+        "Tool",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(40.0)
+            .child(demo("ToolDemo.vue", commands.view()))
+            .child(demo("ToolStatesDemo.vue", states(&open_states)))
+            .child(demo("ToolApprovalDemo.vue", approval.view()))
+            .child(demo("ConfirmationDemo.vue", confirmation.view()))
+            .child(demo("ToolSheetDemo.vue", file.view())),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

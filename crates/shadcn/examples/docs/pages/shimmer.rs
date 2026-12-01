@@ -8,137 +8,137 @@ const LABEL: &str = "Generating response\u{2026}";
 
 pub fn render() -> Render {
     let replayed = Signal::labeled("replayed", 0_u64);
-    Box::new(move || {
-        page(
-            "Shimmer",
-            gui::column(|lay| {
-                lay.hug(demo(
-                    "ShimmerDemo.vue",
+    page(
+        "Shimmer",
+        gui::column(|lay| {
+            lay.hug(demo(
+                "ShimmerDemo.vue",
+                div()
+                    .display(Display::Flex)
+                    .align_items(Align::Center)
+                    .justify_content(Justify::Center)
+                    .height(pct(100.0))
+                    .width(pct(100.0))
+                    .child(
+                        text(LABEL)
+                            .text_size(14.0)
+                            .line_height(20.0)
+                            .text_color(
+                                use_theme()
+                                    .bind_ink(shadcn::theme::Tone::role(shadcn::theme::ColorRole::MutedForeground)),
+                            )
+                            .shimmer(Shimmer::default()),
+                    ),
+            ));
+            lay.hug(demo(
+                "ShimmerAngleDemo.vue",
+                pair(
+                    (Shimmer::default(), "shimmer"),
+                    (Shimmer::default().angle(45.0), "shimmer-angle-45"),
+                ),
+            ));
+            lay.hug(demo(
+                "ShimmerColorDemo.vue",
+                muted(
                     div()
                         .display(Display::Flex)
+                        .flex_direction(FlexDirection::Column)
                         .align_items(Align::Center)
-                        .justify_content(Justify::Center)
-                        .height(pct(100.0))
-                        .width(pct(100.0))
-                        .child(
-                            text(LABEL)
-                                .text_size(14.0)
-                                .line_height(20.0)
-                                .text_color(
-                                    use_theme()
-                                        .bind_ink(shadcn::theme::Tone::role(shadcn::theme::ColorRole::MutedForeground)),
-                                )
-                                .shimmer(Shimmer::default()),
+                        .gap(8.0),
+                )
+                .child(text(LABEL).shimmer(Shimmer::default().color(blue_500().opacity(0.6))))
+                .child(text(LABEL).shimmer(Shimmer::default().color(Color::hex(0x0037_8add)))),
+            ));
+            lay.hug(demo(
+                "ShimmerDisablingDemo.vue",
+                // `md:shimmer-none`: the verdict's 1280px viewport is past `md`.
+                muted(
+                    div()
+                        .display(Display::Flex)
+                        .flex_direction(FlexDirection::Column)
+                        .align_items(Align::Center)
+                        .gap(12.0),
+                )
+                .child(text(LABEL))
+                .child(caption("shimmer md:shimmer-none")),
+            ));
+            lay.hug(demo(
+                "ShimmerDurationDemo.vue",
+                pair(
+                    (Shimmer::default(), "shimmer"),
+                    (Shimmer::default().duration_ms(1000.0), "shimmer-duration-1000"),
+                ),
+            ));
+            lay.hug(demo(
+                "ShimmerPlayOnceDemo.vue",
+                gui::column(|lay| {
+                    lay.hug(
+                        // Vue's `:key="key"`: a new node, a new sweep.
+                        gui::component::dynamic_view(
+                            move || replayed.get(),
+                            |_| {
+                                text(LABEL)
+                                    .text_size(14.0)
+                                    .line_height(20.0)
+                                    .text_color(
+                                        use_theme().bind_ink(shadcn::theme::Tone::role(
+                                            shadcn::theme::ColorRole::MutedForeground,
+                                        )),
+                                    )
+                                    .shimmer(Shimmer::default().duration_ms(1100.0).once())
+                            },
                         ),
-                ));
-                lay.hug(demo(
-                    "ShimmerAngleDemo.vue",
-                    pair(
-                        (Shimmer::default(), "shimmer"),
-                        (Shimmer::default().angle(45.0), "shimmer-angle-45"),
-                    ),
-                ));
-                lay.hug(demo(
-                    "ShimmerColorDemo.vue",
-                    muted(
-                        div()
-                            .display(Display::Flex)
-                            .flex_direction(FlexDirection::Column)
-                            .align_items(Align::Center)
-                            .gap(8.0),
-                    )
-                    .child(text(LABEL).shimmer(Shimmer::default().color(blue_500().opacity(0.6))))
-                    .child(text(LABEL).shimmer(Shimmer::default().color(Color::hex(0x0037_8add)))),
-                ));
-                lay.hug(demo(
-                    "ShimmerDisablingDemo.vue",
-                    // `md:shimmer-none`: the verdict's 1280px viewport is past `md`.
-                    muted(
-                        div()
-                            .display(Display::Flex)
-                            .flex_direction(FlexDirection::Column)
-                            .align_items(Align::Center)
-                            .gap(12.0),
-                    )
-                    .child(text(LABEL))
-                    .child(caption("shimmer md:shimmer-none")),
-                ));
-                lay.hug(demo(
-                    "ShimmerDurationDemo.vue",
-                    pair(
-                        (Shimmer::default(), "shimmer"),
-                        (Shimmer::default().duration_ms(1000.0), "shimmer-duration-1000"),
-                    ),
-                ));
-                lay.hug(demo(
-                    "ShimmerPlayOnceDemo.vue",
+                    );
+                    lay.hug(
+                        button(ButtonVariant::Outline, ButtonSize::Sm)
+                            .on_click(move |_| replayed.update(|k| *k = k.wrapping_add(1)))
+                            .child("Replay"),
+                    );
+                })
+                .align_items(Align::Center)
+                .gap(16.0),
+            ));
+            lay.hug(demo(
+                "ShimmerRTLDemo.vue",
+                muted(
+                    div()
+                        .margin_x(Length::Auto)
+                        .display(Display::Grid)
+                        .width(pct(100.0))
+                        .max_width(512.0)
+                        .gap(24.0)
+                        .text_align(TextAlign::Center)
+                        .grid_columns(Tracks::repeat(2, Track::Fr(1.0))),
+                )
+                .child(
+                    gui::column(|lay| {
+                        lay.hug(text(LABEL).direction(Direction::Ltr).shimmer(Shimmer::default()));
+                        lay.hug(caption("dir=\"ltr\""));
+                    })
+                    .gap(12.0),
+                )
+                .child(
                     gui::column(|lay| {
                         lay.hug(
-                            // Vue's `:key="key"`: a new node, a new sweep.
-                            gui::component::dynamic_view(
-                                move || replayed.get(),
-                                |_| {
-                                    text(LABEL)
-                                        .text_size(14.0)
-                                        .line_height(20.0)
-                                        .text_color(use_theme().bind_ink(shadcn::theme::Tone::role(
-                                            shadcn::theme::ColorRole::MutedForeground,
-                                        )))
-                                        .shimmer(Shimmer::default().duration_ms(1100.0).once())
-                                },
-                            ),
+                            text("جارٍ إنشاء الرد\u{2026}")
+                                .direction(Direction::Rtl)
+                                .shimmer(Shimmer::default().reverse()),
                         );
-                        lay.hug(
-                            button(ButtonVariant::Outline, ButtonSize::Sm)
-                                .on_click(move |_| replayed.update(|k| *k = k.wrapping_add(1)))
-                                .child("Replay"),
-                        );
+                        lay.hug(caption("dir=\"rtl\""));
                     })
-                    .align_items(Align::Center)
-                    .gap(16.0),
-                ));
-                lay.hug(demo(
-                    "ShimmerRTLDemo.vue",
-                    muted(
-                        div()
-                            .margin_x(Length::Auto)
-                            .display(Display::Grid)
-                            .width(pct(100.0))
-                            .max_width(512.0)
-                            .gap(24.0)
-                            .text_align(TextAlign::Center)
-                            .grid_columns(Tracks::repeat(2, Track::Fr(1.0))),
-                    )
-                    .child(
-                        gui::column(|lay| {
-                            lay.hug(text(LABEL).direction(Direction::Ltr).shimmer(Shimmer::default()));
-                            lay.hug(caption("dir=\"ltr\""));
-                        })
-                        .gap(12.0),
-                    )
-                    .child(
-                        gui::column(|lay| {
-                            lay.hug(
-                                text("جارٍ إنشاء الرد\u{2026}")
-                                    .direction(Direction::Rtl)
-                                    .shimmer(Shimmer::default().reverse()),
-                            );
-                            lay.hug(caption("dir=\"rtl\""));
-                        })
-                        .gap(12.0),
-                    ),
-                ));
-                lay.hug(demo(
-                    "ShimmerSpreadDemo.vue",
-                    pair(
-                        (Shimmer::default().spread(16.0), "shimmer-spread-4"),
-                        (Shimmer::default().spread(96.0), "shimmer-spread-24"),
-                    ),
-                ));
-            })
-            .gap(32.0),
-        )
-    })
+                    .gap(12.0),
+                ),
+            ));
+            lay.hug(demo(
+                "ShimmerSpreadDemo.vue",
+                pair(
+                    (Shimmer::default().spread(16.0), "shimmer-spread-4"),
+                    (Shimmer::default().spread(96.0), "shimmer-spread-24"),
+                ),
+            ));
+        })
+        .gap(32.0),
+    )
 }
 
 /// Tailwind's `blue-500`.

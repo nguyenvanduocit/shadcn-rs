@@ -9,7 +9,7 @@ use shadcn::{
     trace_line, trace_title,
 };
 
-use super::thread::{Follow, Script, Step, after, assistant_turn, replay, said, stream, thread, user_turn, wait};
+use super::thread::{Follow, Script, Step, after, assistant_turn, replay, stream, thread, user_turn, wait};
 use crate::{Render, Shot, demo, page};
 
 const QUESTION: &str = "Why is the checkout deploy so slow?";
@@ -358,7 +358,7 @@ impl ChainOfThought {
                     },
                 )
             });
-        let body = (started.get() > 0).then(|| {
+        let body = {
             trace()
                 .child(
                     trace_collapsible()
@@ -367,13 +367,21 @@ impl ChainOfThought {
                         .content(|c| c.child(trace().children(rows))),
                 )
                 .into_element()
-        });
+        };
+        let replied = self.replied;
         let me = self.clone();
         thread()
             .child(user_turn(QUESTION))
-            .when(self.replied.get(), |t| {
-                t.child(assistant_turn([body.unwrap_or(Element::Empty), said(&answer.get())]))
-            })
+            .child(gui::component::show(
+                move || replied.get(),
+                move || {
+                    let body = body.clone();
+                    assistant_turn([
+                        gui::component::show(move || started.get() > 0, move || body.clone()).into_element(),
+                        super::thread::said_bound(move || answer.get()),
+                    ])
+                },
+            ))
             .child(replay(&self.script, move || me.replay()))
     }
 }
@@ -381,18 +389,16 @@ impl ChainOfThought {
 pub fn render() -> Render {
     let reasoning = Reasoning::new();
     let chain = ChainOfThought::new();
-    Box::new(move || {
-        page(
-            "Reasoning",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(40.0)
-                .child(demo("ReasoningDemo.vue", reasoning.view()))
-                .child(demo("ReasoningDurationDemo.vue", duration()))
-                .child(demo("ChainOfThoughtDemo.vue", chain.view())),
-        )
-    })
+    page(
+        "Reasoning",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(40.0)
+            .child(demo("ReasoningDemo.vue", reasoning.view()))
+            .child(demo("ReasoningDurationDemo.vue", duration()))
+            .child(demo("ChainOfThoughtDemo.vue", chain.view())),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

@@ -49,6 +49,16 @@ fn provider<M, E: IntoElement>(
     message_scroller_provider(props, body).key(key).into_element()
 }
 
+/// A reset replaces only the provider whose scroll position belongs to the old conversation.
+fn resetting_provider<M, E: IntoElement>(
+    props: impl gui::value::IntoValue<MessageScrollerProps, M>,
+    key: Signal<u32>,
+    body: impl FnOnce(&MessageScroller) -> E + Clone + 'static,
+) -> Element {
+    let provider = message_scroller_provider(props, body).into_element();
+    gui::component::dynamic_view(move || key.get(), move |_| provider.clone()).into_element()
+}
+
 /// Bump a demo's reset key.
 fn bump(key: Signal<u32>) {
     key.update(|k| *k = k.wrapping_add(1));
@@ -60,7 +70,7 @@ fn bump(key: Signal<u32>) {
 fn header<'s>(part: CardHeader<'s>, title: &str, description: &str, tight: bool) -> CardHeader<'s> {
     part.when(tight, |h| h.gap(4.0))
         .border_bottom(1.0)
-        .border_color(theme().border)
+        .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
         .padding_bottom(24.0)
         .title(title)
         .description(description)
@@ -98,7 +108,9 @@ fn centred(card: Div) -> Div {
 
 /// `CardFooter class="border-t"`.
 fn footer_ruled(part: CardFooter<'_>) -> CardFooter<'_> {
-    part.border_top(1.0).border_color(theme().border).padding_top(24.0)
+    part.border_top(1.0)
+        .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
+        .padding_top(24.0)
 }
 
 /// The note under a demo: `px-0.5 text-center text-xs text-muted-foreground`.
@@ -108,7 +120,7 @@ fn caption(words: &str) -> Text {
         .text_align(TextAlign::Center)
         .text_size(12.0)
         .line_height(16.0)
-        .text_color(theme().muted_foreground)
+        .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
 }
 
 /// An outline icon button resetting the demo, with a "Reset" tooltip.
@@ -163,7 +175,7 @@ fn turns<M>(state: &MessageScroller, messages: impl gui::value::IntoValue<Vec<De
 }
 
 /// The send button of a footer: `size="icon" class="ml-auto"`.
-fn send_button(disabled: bool, on: impl Fn() + 'static) -> Button {
+fn send_button<M>(disabled: impl gui::value::IntoValue<bool, M>, on: impl Fn() + 'static) -> Button {
     button(ButtonVariant::Default, ButtonSize::Icon)
         .margin_left(Length::Auto)
         .disabled(disabled)
@@ -317,7 +329,12 @@ fn send_streams_into_the_mounted_scroller_bubble() -> Result<(), ScenarioError> 
             reset_when_empty: true,
         },
     };
-    let mut scene = Shot::measuring(move || demo("Stream.vue", chat.view()), 800, 650, 1.0)?;
+    let mut scene = Shot::measuring(
+        move || div().named("Stream.vue").child(chat.view()).into_element(),
+        800,
+        650,
+        1.0,
+    )?;
     click_named(&mut scene, "Stream.vue", "input-group-button")?;
     wait(&mut scene, 20);
     scene.settle()?;
@@ -377,7 +394,7 @@ impl Context {
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
             .gap(16.0)
-            .child(provider(props, self.key.get(), move |state| {
+            .child(resetting_provider(props, self.key, move |state| {
                 let amount = div()
                     .display(Display::Flex)
                     .width(112.0)
@@ -387,7 +404,7 @@ impl Context {
                         gui::text_bound(move || format!("{:.0}px", peek()))
                             .text_size(12.0)
                             .line_height(16.0)
-                            .text_color(theme().muted_foreground),
+                            .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
                     )
                     .child(
                         slider(Orientation::Horizontal)
@@ -470,27 +487,29 @@ impl Anchoring {
     }
 
     fn view(&self) -> Div {
-        let messages = self.messages.get();
-        let role = self.role.get();
-        let (reset, send) = (self.clone(), self.clone());
-        let body = if messages.is_empty() {
-            empty_thread(
-                "No anchored messages yet",
-                "Send the first message to see the selected role anchor.",
-            )
-            .into_element()
-        } else {
-            // Mounted with the first message, as Vue's `v-else` provider.
-            let source = self.messages;
-            provider(MessageScrollerProps::default(), self.key.get(), move |state| {
+        let source = self.messages;
+        let role = self.role;
+        let key = self.key;
+        let (reset, send, next) = (self.clone(), self.clone(), self.clone());
+        let body = gui::component::show(
+            move || source.with(Vec::is_empty),
+            || {
+                empty_thread(
+                    "No anchored messages yet",
+                    "Send the first message to see the selected role anchor.",
+                )
+            },
+        )
+        .or_else(move || {
+            resetting_provider(MessageScrollerProps::default(), key, move |state| {
                 thread(
                     state,
                     source,
-                    move |m: &DemoMessage| (m.id.as_str(), m.role == role),
+                    move |m: &DemoMessage| (m.id.as_str(), m.role == role.get()),
                     turn_row,
                 )
             })
-        };
+        });
         div()
             .position(Position::Relative)
             .display(Display::Flex)
@@ -507,7 +526,7 @@ impl Anchoring {
                     .action(|action| {
                         action.child(
                             button(ButtonVariant::Outline, ButtonSize::Icon)
-                                .disabled(messages.is_empty())
+                                .disabled(move || source.with(Vec::is_empty))
                                 .child(icon(Icon::RotateCw))
                                 .on_click(move |_| reset.reset()),
                         )
@@ -523,7 +542,7 @@ impl Anchoring {
                                     .child(self.toggle("user", "User", Role::User))
                                     .child(self.toggle("assistant", "Assistant", Role::Assistant)),
                             )
-                            .child(send_button(self.next().is_none(), move || send.send()))
+                            .child(send_button(move || next.next().is_none(), move || send.send()))
                     })
                 },
             )))
@@ -557,20 +576,20 @@ struct Animation {
 
 impl Animation {
     fn view(&self) -> Div {
-        let messages = self.chat.messages.get();
-        let busy = self.chat.streaming.get();
+        let messages = self.chat.messages;
+        let busy = self.chat.streaming;
         let (chat, fresh) = (self.chat.clone(), self.key);
         let send = self.chat.clone();
-        let body = if messages.is_empty() {
-            empty_thread("No Messages Yet", "Click the button below to send the first message.").into_element()
-        } else {
-            {
-                let messages = self.chat.messages;
-                provider(MessageScrollerProps::default(), self.key.get(), move |state| {
-                    turns(state, messages)
-                })
-            }
-        };
+        let next = self.chat.clone();
+        let body = gui::component::show(
+            move || messages.with(Vec::is_empty),
+            || empty_thread("No Messages Yet", "Click the button below to send the first message."),
+        )
+        .or_else(move || {
+            resetting_provider(MessageScrollerProps::default(), fresh, move |state| {
+                turns(state, messages)
+            })
+        });
         div()
             .position(Position::Relative)
             .display(Display::Flex)
@@ -587,7 +606,7 @@ impl Animation {
                     .action(|action| {
                         action.display(Display::Flex).align_items(Align::Center).gap(8.0).child(
                             button(ButtonVariant::Outline, ButtonSize::Icon)
-                                .disabled(messages.is_empty() || busy)
+                                .disabled(move || messages.with(Vec::is_empty) || busy.get())
                                 .child(icon(Icon::RotateCw))
                                 .on_click(move |_| {
                                     chat.reset();
@@ -612,9 +631,10 @@ impl Animation {
                                     .finish(),
                                 ]
                             }))
-                            .child(send_button(self.chat.next_message().is_none() || busy, move || {
-                                send.send()
-                            }))
+                            .child(send_button(
+                                move || next.next_message().is_none() || busy.get(),
+                                move || send.send(),
+                            ))
                     })
                 },
             )))
@@ -738,9 +758,8 @@ impl History {
     }
 
     fn view(&self) -> Div {
-        let t = theme();
-        let messages = self.messages.get();
-        let can_load = messages.len() < HISTORY.len();
+        let messages = self.messages;
+        let can_load = move || messages.with(Vec::len) < HISTORY.len();
         let (reset, load) = (self.clone(), self.clone());
         let data = self.messages;
         let rows = move || data.with(|v| v.iter().cloned().map(Some).chain([None]).collect::<Vec<_>>());
@@ -752,13 +771,16 @@ impl History {
             .child(centred(shell(
                 |part| {
                     header(part, "Load History", "Prepended messages keep your place.", true).action(|action| {
-                        action.child(reset_button(messages.len() <= INITIAL_VISIBLE_COUNT, move || {
-                            reset.messages.set(recent(&reset.all));
-                            bump(reset.key);
-                        }))
+                        action.child(reset_button(
+                            move || messages.with(Vec::len) <= INITIAL_VISIBLE_COUNT,
+                            move || {
+                                reset.messages.set(recent(&reset.all));
+                                bump(reset.key);
+                            },
+                        ))
                     })
                 },
-                provider(MessageScrollerProps::default(), self.key.get(), move |state| {
+                resetting_provider(MessageScrollerProps::default(), self.key, move |state| {
                     thread(
                         state,
                         rows,
@@ -781,15 +803,17 @@ impl History {
                             .child(
                                 button(ButtonVariant::Secondary, ButtonSize::Default)
                                     .width(pct(100.0))
-                                    .disabled(!can_load)
-                                    .child(if can_load { "Load History" } else { "History Loaded" })
+                                    .disabled(move || !can_load())
+                                    .child(gui::text_bound(move || {
+                                        if can_load() { "Load History" } else { "History Loaded" }.to_owned()
+                                    }))
                                     .on_click(move |_| load.load()),
                             )
                             .child(
                                 text("Restore earlier messages while keeping your place.")
                                     .text_size(12.0)
                                     .line_height(16.0)
-                                    .text_color(t.muted_foreground),
+                                    .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
                             )
                     })
                 },
@@ -906,7 +930,6 @@ fn scroll_status(s: MessageScrollerScrollable) -> &'static str {
 }
 
 fn scrollable(messages: Vec<DemoMessage>) -> Div {
-    let t = theme();
     let props = MessageScrollerProps {
         default_scroll_position: MessageScrollerDefaultScrollPosition::Start,
         ..MessageScrollerProps::default()
@@ -932,7 +955,7 @@ fn scrollable(messages: Vec<DemoMessage>) -> Div {
                         .text_align(TextAlign::Center)
                         .text_size(14.0)
                         .line_height(20.0)
-                        .text_color(t.muted_foreground)
+                        .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
                         .child(gui::text_bound(move || scroll_status(scroller.scrollable()).to_owned()))
                 })
             },
@@ -959,7 +982,7 @@ impl Visibility {
     /// `TranscriptOutline`: a bar per user turn, the current one dark; hovered,
     /// a card listing them to jump to.
     fn outline(&self, scroller: &MessageScroller) -> gui::Element {
-        let t = theme();
+        let t = shadcn::use_theme();
         let visibility = scroller.clone();
         let current = gui::Computed::new(move || visibility.visibility().current_anchor);
         let bars = div()
@@ -973,9 +996,9 @@ impl Visibility {
             .children(user_turns(VISIBILITY).map(|(index, _, _)| {
                 div().height(2.0).width(16.0).radius(9999.0).background(move || {
                     if current.get() == Some(index) {
-                        t.foreground
+                        t.colors().foreground
                     } else {
-                        t.muted_foreground.opacity(0.4)
+                        t.colors().muted_foreground.opacity(0.4)
                     }
                 })
             }));
@@ -1162,8 +1185,6 @@ struct GroupChat {
 
 impl GroupChat {
     fn view(&self) -> Div {
-        let t = theme();
-        let step = self.turn.get();
         let turn = self.turn;
         let items = move || {
             let step = turn.get();
@@ -1188,13 +1209,16 @@ impl GroupChat {
                         true,
                     )
                     .action(|action| {
-                        action.child(reset_button(step == 0, move || {
-                            reset.turn.set(0);
-                            bump(reset.key);
-                        }))
+                        action.child(reset_button(
+                            move || turn.get() == 0,
+                            move || {
+                                reset.turn.set(0);
+                                bump(reset.key);
+                            },
+                        ))
                     })
                 },
-                provider(MessageScrollerProps::default(), self.key.get(), move |state| {
+                resetting_provider(MessageScrollerProps::default(), self.key, move |state| {
                     thread(state, items, group_meta, |_, i| group_row(i.get_untracked()))
                 }),
                 |card| {
@@ -1207,23 +1231,29 @@ impl GroupChat {
                             .child(
                                 button(ButtonVariant::Secondary, ButtonSize::Default)
                                     .width(pct(100.0))
-                                    .disabled(step >= 2)
-                                    .child(if step == 0 {
-                                        "Add Rocky"
-                                    } else {
-                                        "Send Message as Rocky"
-                                    })
+                                    .disabled(move || turn.get() >= 2)
+                                    .child(gui::text_bound(move || {
+                                        if turn.get() == 0 {
+                                            "Add Rocky"
+                                        } else {
+                                            "Send Message as Rocky"
+                                        }
+                                        .to_owned()
+                                    }))
                                     .on_click(move |_| advance.turn.update(|t| *t = t.saturating_add(1).min(2))),
                             )
                             .child(
-                                text(if step == 0 {
-                                    "This will create a marker and make it the anchor"
-                                } else {
-                                    "Now send Rocky's reply into the conversation"
+                                gui::text_bound(move || {
+                                    if turn.get() == 0 {
+                                        "This will create a marker and make it the anchor"
+                                    } else {
+                                        "Now send Rocky's reply into the conversation"
+                                    }
+                                    .to_owned()
                                 })
                                 .text_size(12.0)
                                 .line_height(16.0)
-                                .text_color(t.muted_foreground),
+                                .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
                             )
                     })
                 },
@@ -1293,39 +1323,34 @@ pub fn render() -> Render {
         turn: Signal::labeled("rocky turn", 0_u8),
         key: Signal::new(0),
     };
-    Box::new(move || {
-        page(
-            "Message scroller",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(40.0)
-                .child(demo("MessageScrollerDemo.vue", basic.view()))
-                .child(demo("MessageScrollerStreamingDemo.vue", streaming.view()))
-                .child(demo("MessageScrollerPreviousContextDemo.vue", context.view()))
-                .child(demo("MessageScrollerAnchoringDemo.vue", anchoring.view()))
-                .child(demo("MessageScrollerAnimationDemo.vue", animation.view()))
-                .child(demo(
-                    "MessageScrollerCommandsDemo.vue",
-                    commands.view(command_messages.clone()),
-                ))
-                .child(demo("MessageScrollerLoadHistoryDemo.vue", history.view()))
-                .child(demo(
-                    "MessageScrollerOpeningPositionDemo.vue",
-                    opening(position, opening_messages.clone()),
-                ))
-                .child(demo(
-                    "MessageScrollerScrollableDemo.vue",
-                    scrollable(scrollable_messages.clone()),
-                ))
-                .child(demo(
-                    "MessageScrollerVisibilityDemo.vue",
-                    visibility.view(visible_messages.clone()),
-                ))
-                .child(demo("MessageScrollerGroupChatDemo.vue", group.view()))
-                .child(toaster()),
-        )
-    })
+    page(
+        "Message scroller",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(40.0)
+            .child(demo("MessageScrollerDemo.vue", basic.view()))
+            .child(demo("MessageScrollerStreamingDemo.vue", streaming.view()))
+            .child(demo("MessageScrollerPreviousContextDemo.vue", context.view()))
+            .child(demo("MessageScrollerAnchoringDemo.vue", anchoring.view()))
+            .child(demo("MessageScrollerAnimationDemo.vue", animation.view()))
+            .child(demo("MessageScrollerCommandsDemo.vue", commands.view(command_messages)))
+            .child(demo("MessageScrollerLoadHistoryDemo.vue", history.view()))
+            .child(demo(
+                "MessageScrollerOpeningPositionDemo.vue",
+                opening(position, opening_messages),
+            ))
+            .child(demo(
+                "MessageScrollerScrollableDemo.vue",
+                scrollable(scrollable_messages),
+            ))
+            .child(demo(
+                "MessageScrollerVisibilityDemo.vue",
+                visibility.view(visible_messages),
+            ))
+            .child(demo("MessageScrollerGroupChatDemo.vue", group.view()))
+            .child(toaster()),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

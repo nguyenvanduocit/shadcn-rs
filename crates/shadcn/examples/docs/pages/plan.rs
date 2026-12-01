@@ -5,7 +5,7 @@ use gui::prelude::*;
 use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon, text};
 use shadcn::{TraceStatus, spinner, trace, trace_collapsible, trace_description, trace_icon, trace_line, trace_title};
 
-use super::thread::{Follow, Script, after, assistant_turn, replay, said, stream, thread, user_turn, wait};
+use super::thread::{Follow, Script, after, assistant_turn, replay, stream, thread, user_turn, wait};
 use crate::{Render, Shot, demo, page};
 
 /// How far a step of a plan or a to-do has come.
@@ -99,7 +99,7 @@ impl Plan {
 
     fn view(&self) -> Div {
         let done = self.done;
-        let body = done.get().map(|_| {
+        let body = {
             let script = self.script.clone();
             let head = gui::component::dynamic_view(
                 move || (done.get().unwrap_or_default(), script.busy()),
@@ -126,16 +126,22 @@ impl Plan {
             trace()
                 .child(fold(&self.open, head, |c| c.child(trace().children(rows))))
                 .into_element()
-        });
+        };
+        let replied = self.replied;
+        let answer = self.answer;
         let me = self.clone();
         thread()
             .child(user_turn(PLAN_QUESTION))
-            .when(self.replied.get(), |t| {
-                t.child(assistant_turn([
-                    body.unwrap_or(Element::Empty),
-                    said(&self.answer.get()),
-                ]))
-            })
+            .child(gui::component::show(
+                move || replied.get(),
+                move || {
+                    let body = body.clone();
+                    assistant_turn([
+                        gui::component::show(move || done.get().is_some(), move || body.clone()).into_element(),
+                        super::thread::said_bound(move || answer.get()),
+                    ])
+                },
+            ))
             .child(replay(&self.script, move || me.replay()))
     }
 }
@@ -214,9 +220,9 @@ impl Queue {
     }
 
     fn view(&self) -> Div {
-        let answer = self.answer.get();
+        let answer = self.answer;
         let done = self.done;
-        let body = done.get().map(|_| {
+        let body = {
             let sections = [(false, Icon::ListTodo), (true, Icon::ListChecks)]
                 .into_iter()
                 .zip(self.open)
@@ -268,14 +274,18 @@ impl Queue {
                     )
                 });
             trace().children(sections).into_element()
-        });
-        let replied = body.is_some() || !answer.is_empty();
+        };
+        let replied = move || done.get().is_some() || !answer.with(String::is_empty);
         let me = self.clone();
         thread()
             .child(user_turn(QUEUE_QUESTION))
-            .when(replied, |t| {
-                t.child(assistant_turn([body.unwrap_or(Element::Empty), said(&answer)]))
-            })
+            .child(gui::component::show(replied, move || {
+                let body = body.clone();
+                assistant_turn([
+                    gui::component::show(move || done.get().is_some(), move || body.clone()).into_element(),
+                    super::thread::said_bound(move || answer.get()),
+                ])
+            }))
             .child(replay(&self.script, move || me.replay()))
     }
 }
@@ -414,13 +424,12 @@ impl Tasks {
     }
 
     fn view(&self) -> Div {
-        let answer = self.answer.get();
+        let answer = self.answer;
         let rows: Vec<_> = TASKS
             .iter()
             .zip(self.done)
             .zip(&self.open)
-            .filter_map(|((task, done), open)| {
-                done.get()?;
+            .map(|((task, done), open)| {
                 let script = self.script.clone();
                 let status = move || {
                     if done.get().is_some_and(|n| n >= task.steps.len()) {
@@ -470,23 +479,28 @@ impl Tasks {
                         },
                     )
                 });
-                Some(
-                    trace_collapsible()
-                        .model(Model::bind(open.open))
-                        .trigger(move || failed() == Some(TraceStatus::Error), head)
-                        .content(|c| c.child(trace().children(steps)))
-                        .into_element(),
-                )
+                let row = trace_collapsible()
+                    .model(Model::bind(open.open))
+                    .trigger(move || failed() == Some(TraceStatus::Error), head)
+                    .content(|c| c.child(trace().children(steps)))
+                    .into_element();
+                gui::component::show(move || done.get().is_some(), move || row.clone())
             })
             .collect();
-        let replied = !rows.is_empty() || !answer.is_empty();
-        let body = (!rows.is_empty()).then(|| trace().children(rows).into_element());
+        let done = self.done;
+        let visible = move || done.iter().any(|d| d.get().is_some());
+        let replied = move || visible() || !answer.with(String::is_empty);
+        let body = trace().children(rows).into_element();
         let me = self.clone();
         thread()
             .child(user_turn(TASK_QUESTION))
-            .when(replied, |t| {
-                t.child(assistant_turn([body.unwrap_or(Element::Empty), said(&answer)]))
-            })
+            .child(gui::component::show(replied, move || {
+                let body = body.clone();
+                assistant_turn([
+                    gui::component::show(visible, move || body.clone()).into_element(),
+                    super::thread::said_bound(move || answer.get()),
+                ])
+            }))
             .child(replay(&self.script, move || me.replay()))
     }
 }
@@ -497,20 +511,18 @@ pub fn render() -> Render {
     let queue = Queue::new();
     let described = Described::new();
     let tasks = Tasks::new();
-    Box::new(move || {
-        page(
-            "Plan",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(40.0)
-                .child(demo("PlanDemo.vue", plan.view()))
-                .child(demo("PlanDescriptionDemo.vue", plan_description(&described_plan)))
-                .child(demo("QueueDemo.vue", queue.view()))
-                .child(demo("QueueDescriptionsDemo.vue", described.view()))
-                .child(demo("TaskDemo.vue", tasks.view())),
-        )
-    })
+    page(
+        "Plan",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(40.0)
+            .child(demo("PlanDemo.vue", plan.view()))
+            .child(demo("PlanDescriptionDemo.vue", plan_description(&described_plan)))
+            .child(demo("QueueDemo.vue", queue.view()))
+            .child(demo("QueueDescriptionsDemo.vue", described.view()))
+            .child(demo("TaskDemo.vue", tasks.view())),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

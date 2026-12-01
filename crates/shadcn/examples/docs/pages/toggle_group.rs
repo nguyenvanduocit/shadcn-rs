@@ -31,56 +31,54 @@ fn icons<M: ToggleGroupModel>(group: ToggleGroupRoot<M>) -> ToggleGroupRoot<M> {
 }
 
 pub fn render() -> Render {
-    Box::new(move || {
-        page(
-            "Toggle Group",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(20.0)
-                .child(demo(
-                    "ToggleGroupDemo.vue",
-                    icons(toggle_group_multiple().variant(ToggleVariant::Outline)),
-                ))
-                .child(demo("ToggleGroupSingleDemo.vue", icons(toggle_group())))
-                .child(demo("ToggleGroupDefaultDemo.vue", icons(toggle_group_multiple())))
-                .child(demo(
-                    "ToggleGroupDisabledDemo.vue",
-                    icons(toggle_group_multiple().disabled(true)),
-                ))
-                .child(demo(
-                    "ToggleGroupLargeDemo.vue",
-                    icons(toggle_group_multiple().size(ToggleSize::Lg)),
-                ))
-                .child(demo(
-                    "ToggleGroupSmallDemo.vue",
-                    icons(toggle_group().size(ToggleSize::Sm)),
-                ))
-                .child(section(
-                    "Text items, joined and spaced",
-                    div()
-                        .display(Display::Flex)
-                        .align_items(Align::Start)
-                        .gap(16.0)
-                        .child(
-                            toggle_group()
-                                .variant(ToggleVariant::Outline)
-                                .default_value(Some("all".to_owned()))
-                                .child(toggle_group_item("all").class(|d| d.width(80.0)).child("All"))
-                                .child(toggle_group_item("missed").class(|d| d.width(80.0)).child("Missed")),
-                        )
-                        .child(
-                            toggle_group()
-                                .variant(ToggleVariant::Outline)
-                                .size(ToggleSize::Sm)
-                                .spacing(2.0)
-                                .default_value(Some("last-24-hours".to_owned()))
-                                .child(toggle_group_item("last-24-hours").child("Last 24 hours"))
-                                .child(toggle_group_item("last-7-days").child("Last 7 days")),
-                        ),
-                )),
-        )
-    })
+    page(
+        "Toggle Group",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(20.0)
+            .child(demo(
+                "ToggleGroupDemo.vue",
+                icons(toggle_group_multiple().variant(ToggleVariant::Outline)),
+            ))
+            .child(demo("ToggleGroupSingleDemo.vue", icons(toggle_group())))
+            .child(demo("ToggleGroupDefaultDemo.vue", icons(toggle_group_multiple())))
+            .child(demo(
+                "ToggleGroupDisabledDemo.vue",
+                icons(toggle_group_multiple().disabled(true)),
+            ))
+            .child(demo(
+                "ToggleGroupLargeDemo.vue",
+                icons(toggle_group_multiple().size(ToggleSize::Lg)),
+            ))
+            .child(demo(
+                "ToggleGroupSmallDemo.vue",
+                icons(toggle_group().size(ToggleSize::Sm)),
+            ))
+            .child(section(
+                "Text items, joined and spaced",
+                div()
+                    .display(Display::Flex)
+                    .align_items(Align::Start)
+                    .gap(16.0)
+                    .child(
+                        toggle_group()
+                            .variant(ToggleVariant::Outline)
+                            .default_value(Some("all".to_owned()))
+                            .child(toggle_group_item("all").class(|d| d.width(80.0)).child("All"))
+                            .child(toggle_group_item("missed").class(|d| d.width(80.0)).child("Missed")),
+                    )
+                    .child(
+                        toggle_group()
+                            .variant(ToggleVariant::Outline)
+                            .size(ToggleSize::Sm)
+                            .spacing(2.0)
+                            .default_value(Some("last-24-hours".to_owned()))
+                            .child(toggle_group_item("last-24-hours").child("Last 24 hours"))
+                            .child(toggle_group_item("last-7-days").child("Last 7 days")),
+                    ),
+            )),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

@@ -122,22 +122,22 @@ fn text_input(name: &str, f: &Text, kind: InputType) -> gui::Element {
 pub fn render() -> Render {
     let stepper = Signal::labeled("stepper step", 1_usize);
     let fields = Fields::new();
-    Box::new(move || {
-        let step = stepper.get();
-        let last = STEPS.len();
-        let header = stepper_root(stepper, StepperOptions::default(), move |cx| {
-            cx.group(STEPS.map(|entry| {
-                horizontal_item(&cx, entry, last, move || {
-                    let current = stepper.get();
-                    StepOptions {
-                        disabled: entry.0 > current && !fields.valid(current),
-                        ..Default::default()
-                    }
-                })
-            }))
-            .width(pct(100.0))
-        });
-        let body = match step {
+    let last = STEPS.len();
+    let header = stepper_root(stepper, StepperOptions::default(), move |cx| {
+        cx.group(STEPS.map(|entry| {
+            horizontal_item(&cx, entry, last, move || {
+                let current = stepper.get();
+                StepOptions {
+                    disabled: entry.0 > current && !fields.valid(current),
+                    ..Default::default()
+                }
+            })
+        }))
+        .width(pct(100.0))
+    });
+    let body = gui::component::dynamic_view(
+        move || stepper.get(),
+        move |&step| match step {
             1 => field_group()
                 .margin_top(16.0)
                 .child(text_input("Full Name", &fields.full_name, InputType::Text))
@@ -172,62 +172,60 @@ pub fn render() -> Render {
                         .child(field_error(move || drink.errors())),
                 )
             }
-        };
-        // Each step's fields are their own: keyed, a step's inputs never take over the last one's.
-        let body = body.key(gui::ElementKey::try_from(step).unwrap_or(0));
-        let back = button(ButtonVariant::Outline, ButtonSize::Sm)
-            .child("Back")
-            .disabled(step <= 1)
-            .on_click(move |_| stepper.update(|s| *s = s.saturating_sub(1).max(1)));
-        // Next moves on when the step passes, else submits to show why not;
-        // Submit on the last step sends the whole form.
-        let forward = {
-            let label = if step == last { "Submit" } else { "Next" };
-            button(ButtonVariant::Default, ButtonSize::Sm)
-                .child(label)
-                .on_click(move |_| {
-                    let step = stepper.get_untracked();
-                    let passes = form_submit(&fields.of(step));
-                    if step == last && passes {
-                        submitted(&fields.json(), Pre::Neutral950);
-                    } else if passes {
-                        stepper.set(step.saturating_add(1));
-                    }
-                })
-        };
-        page(
-            "Form (stepper)",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo(
-                    "StepperForm.vue",
-                    div()
-                        .width(pct(100.0))
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .child(header)
-                        .child(body)
-                        .child(
-                            div()
-                                .display(Display::Flex)
-                                .align_items(Align::Center)
-                                .justify_content(Justify::Between)
-                                .margin_top(16.0)
-                                .child(back)
-                                .child(
-                                    div()
-                                        .display(Display::Flex)
-                                        .align_items(Align::Center)
-                                        .gap(12.0)
-                                        .child(forward),
-                                ),
-                        ),
-                ))
-                .child(toaster()),
-        )
-    })
+        },
+    );
+    let back = button(ButtonVariant::Outline, ButtonSize::Sm)
+        .child("Back")
+        .disabled(move || stepper.get() <= 1)
+        .on_click(move |_| stepper.update(|s| *s = s.saturating_sub(1).max(1)));
+    // Next moves on when the step passes, else submits to show why not;
+    // Submit on the last step sends the whole form.
+    let forward = {
+        let label = gui::text_bound(move || if stepper.get() == last { "Submit" } else { "Next" }.to_owned());
+        button(ButtonVariant::Default, ButtonSize::Sm)
+            .child(label)
+            .on_click(move |_| {
+                let step = stepper.get_untracked();
+                let passes = form_submit(&fields.of(step));
+                if step == last && passes {
+                    submitted(&fields.json(), Pre::Neutral950);
+                } else if passes {
+                    stepper.set(step.saturating_add(1));
+                }
+            })
+    };
+    page(
+        "Form (stepper)",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(32.0)
+            .child(demo(
+                "StepperForm.vue",
+                div()
+                    .width(pct(100.0))
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .child(header)
+                    .child(body)
+                    .child(
+                        div()
+                            .display(Display::Flex)
+                            .align_items(Align::Center)
+                            .justify_content(Justify::Between)
+                            .margin_top(16.0)
+                            .child(back)
+                            .child(
+                                div()
+                                    .display(Display::Flex)
+                                    .align_items(Align::Center)
+                                    .gap(12.0)
+                                    .child(forward),
+                            ),
+                    ),
+            ))
+            .child(toaster()),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

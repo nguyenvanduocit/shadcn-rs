@@ -1,8 +1,8 @@
 use gui::prelude::*;
 use gui::{ScenarioError, Signal, div, text};
-use shadcn::{PanelConstraints, ResizableOptions, resizable_panel_group, theme};
+use shadcn::{PanelConstraints, ResizableOptions, resizable_panel_group};
 
-use crate::{Render, Shot, page, section};
+use crate::{Render, Shot, page, section_heading};
 
 fn label(s: &str) -> gui::Div {
     div()
@@ -19,81 +19,88 @@ pub fn render() -> Render {
     let outer = Signal::labeled("resizable sizes", vec![50.0_f64, 50.0]);
     let grip = Signal::labeled("resizable sizes", vec![25.0_f64, 75.0]);
     let grip_v = Signal::labeled("resizable sizes", vec![25.0_f64, 75.0]);
-    Box::new(move || {
-        let t = theme();
-        let horizontal = ResizableOptions::default();
-        let down = ResizableOptions {
-            orientation: Axis::Vertical,
-            ..horizontal
-        };
-        let frame = move |root: gui::Div| root.radius(10.0).border(1.0).border_color(t.border);
-        let demo = resizable_panel_group(outer, horizontal, move |cx| {
-            let nested = resizable_panel_group(gui::Bind::default_value(vec![25.0, 75.0]), down, |inner| {
-                inner.group(
-                    |d| d,
-                    [
-                        inner.panel(0, PanelConstraints::default(), label("Two")),
-                        inner.handle(0, false, false),
-                        inner.panel(1, PanelConstraints::default(), label("Three")),
-                    ],
-                )
-            });
-            cx.group(
-                |d| frame(d).max_width(448.0).min_width(450.0),
+    let horizontal = ResizableOptions::default();
+    let down = ResizableOptions {
+        orientation: Axis::Vertical,
+        ..horizontal
+    };
+    let frame = move |root: gui::Div| {
+        root.radius(10.0)
+            .border(1.0)
+            .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
+    };
+    let demo = resizable_panel_group(outer, horizontal, move |cx| {
+        let nested = resizable_panel_group(gui::Bind::default_value(vec![25.0, 75.0]), down, |inner| {
+            inner.group(
+                |d| d,
                 [
-                    cx.panel(0, PanelConstraints::default(), label("One").height(200.0)),
-                    cx.handle(0, false, false),
-                    cx.panel(1, PanelConstraints::default(), nested),
+                    inner.panel(0, PanelConstraints::default(), label("Two")),
+                    inner.handle(0, false, false),
+                    inner.panel(1, PanelConstraints::default(), label("Three")),
                 ],
             )
         });
-        let handle = resizable_panel_group(grip, horizontal, move |cx| {
-            cx.group(
-                |d| frame(d).min_height(200.0).max_width(448.0).min_width(450.0),
-                [
-                    cx.panel(0, PanelConstraints::default(), label("Sidebar")),
-                    cx.handle(0, true, false),
-                    cx.panel(1, PanelConstraints::default(), label("Content")),
-                ],
-            )
-        });
-        let vertical = resizable_panel_group(grip_v, down, move |cx| {
-            cx.group(
-                |d| frame(d).height(200.0).width(400.0),
-                [
-                    cx.panel(0, PanelConstraints::default(), label("Header")),
-                    cx.handle(0, true, false),
-                    cx.panel(1, PanelConstraints::default(), label("Content")),
-                ],
-            )
-        });
-        let sizes = |s: &Signal<Vec<f64>>| {
-            s.get()
-                .iter()
-                .map(|v| format!("{v:.0}"))
-                .collect::<Vec<_>>()
-                .join(" / ")
-        };
-        page(
-            "Resizable",
-            div()
-                .display(Display::Flex)
-                .align_items(Align::Start)
-                .gap(32.0)
-                .child(
-                    div()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .gap(24.0)
-                        .child(section(
-                            &format!("Demo ({})", sizes(&outer)),
-                            crate::demo("ResizableDemo.vue", demo),
-                        ))
-                        .child(section(&format!("Handle ({})", sizes(&grip)), handle)),
-                )
-                .child(section(&format!("Vertical ({})", sizes(&grip_v)), vertical)),
+        cx.group(
+            |d| frame(d).max_width(448.0).min_width(450.0),
+            [
+                cx.panel(0, PanelConstraints::default(), label("One").height(200.0)),
+                cx.handle(0, false, false),
+                cx.panel(1, PanelConstraints::default(), nested),
+            ],
         )
-    })
+    });
+    let handle = resizable_panel_group(grip, horizontal, move |cx| {
+        cx.group(
+            |d| frame(d).min_height(200.0).max_width(448.0).min_width(450.0),
+            [
+                cx.panel(0, PanelConstraints::default(), label("Sidebar")),
+                cx.handle(0, true, false),
+                cx.panel(1, PanelConstraints::default(), label("Content")),
+            ],
+        )
+    });
+    let vertical = resizable_panel_group(grip_v, down, move |cx| {
+        cx.group(
+            |d| frame(d).height(200.0).width(400.0),
+            [
+                cx.panel(0, PanelConstraints::default(), label("Header")),
+                cx.handle(0, true, false),
+                cx.panel(1, PanelConstraints::default(), label("Content")),
+            ],
+        )
+    });
+    let sizes = |s: &Signal<Vec<f64>>| {
+        s.get()
+            .iter()
+            .map(|v| format!("{v:.0}"))
+            .collect::<Vec<_>>()
+            .join(" / ")
+    };
+    page(
+        "Resizable",
+        div()
+            .display(Display::Flex)
+            .align_items(Align::Start)
+            .gap(32.0)
+            .child(
+                div()
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .gap(24.0)
+                    .child(section_heading(
+                        gui::text_bound(move || format!("Demo ({})", sizes(&outer))),
+                        crate::demo("ResizableDemo.vue", demo),
+                    ))
+                    .child(section_heading(
+                        gui::text_bound(move || format!("Handle ({})", sizes(&grip))),
+                        handle,
+                    )),
+            )
+            .child(section_heading(
+                gui::text_bound(move || format!("Vertical ({})", sizes(&grip_v))),
+                vertical,
+            )),
+    )
 }
 
 /// The centre of the `nth` handle in the last frame.

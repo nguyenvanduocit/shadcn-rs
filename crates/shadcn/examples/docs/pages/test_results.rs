@@ -5,7 +5,7 @@ use gui::prelude::*;
 use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon};
 use shadcn::{TraceStatus, trace, trace_collapsible, trace_icon, trace_line, trace_title};
 
-use super::thread::{Script, assistant_turn, chunks, frames, output, replay, said, thread, user_turn};
+use super::thread::{Script, assistant_turn, chunks, frames, output, replay, thread, user_turn};
 use crate::{Render, Shot, demo, page};
 
 const QUESTION: &str = "Run the checkout tests.";
@@ -276,19 +276,28 @@ impl Turn {
 }
 
 fn test_results_demo(turn: &Signal<Turn>, folds: &Folds, script: &Script) -> Div {
-    let now = turn.get();
-    let busy = script.busy();
-    let step = if now.ran {
-        results(CHECKOUT, folds)
-    } else {
-        let status = if busy { TraceStatus::Running } else { TraceStatus::Error };
-        let verb = if busy { "Running" } else { "Failed to run" };
-        line(Some(status), Icon::FlaskConical, format!("{verb} {COMMAND}")).into_element()
-    };
+    let value = *turn;
+    let activity = script.clone();
+    let result_folds = folds.clone();
+    let step = gui::component::dynamic_view(
+        move || (value.with(|t| t.ran), activity.busy()),
+        move |&(ran, busy)| {
+            if ran {
+                results(CHECKOUT, &result_folds)
+            } else {
+                let status = if busy { TraceStatus::Running } else { TraceStatus::Error };
+                let verb = if busy { "Running" } else { "Failed to run" };
+                line(Some(status), Icon::FlaskConical, format!("{verb} {COMMAND}")).into_element()
+            }
+        },
+    );
     let (turn, folds, play) = (*turn, folds.clone(), script.clone());
     thread()
         .child(user_turn(QUESTION))
-        .child(assistant_turn([trace().child(step).into_element(), said(&now.text)]))
+        .child(assistant_turn([
+            trace().child(step).into_element(),
+            super::thread::said_bound(move || turn.with(|t| t.text.clone())),
+        ]))
         .child(replay(script, move || {
             let (turn, folds) = (turn, folds.clone());
             play.play(frames(Turn::replay(), move |step: &Turn| {
@@ -308,23 +317,21 @@ pub fn render() -> Render {
     let script = Script::new("tests replay");
     let suites = Folds::new(SUITES);
     suites.set_default(SUITES, false);
-    Box::new(move || {
-        page(
-            "Test results",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo(
-                    "TestResultsDemo.vue",
-                    test_results_demo(&turn, &checkout, &script),
-                ))
-                .child(demo(
-                    "TestResultsSuitesDemo.vue",
-                    trace().max_width(384.0).child(results(SUITES, &suites)),
-                )),
-        )
-    })
+    page(
+        "Test results",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(32.0)
+            .child(demo(
+                "TestResultsDemo.vue",
+                test_results_demo(&turn, &checkout, &script),
+            ))
+            .child(demo(
+                "TestResultsSuitesDemo.vue",
+                trace().max_width(384.0).child(results(SUITES, &suites)),
+            )),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

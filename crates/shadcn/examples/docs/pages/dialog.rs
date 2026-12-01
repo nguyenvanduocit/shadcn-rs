@@ -36,92 +36,90 @@ pub fn render() -> Render {
     };
     let username = FormField::new(TextField::new(""), checks, |v: &String| username_errors(v));
     let docs = TextField::new("https://www.shadcn-vue.com/docs/installation");
-    Box::new(move || {
-        let labelled = |name: &str, f: &TextField| {
-            div()
-                .display(Display::Grid)
-                .gap(12.0)
-                .child(label(name))
-                .child(input().field(*f))
-        };
-        page(
-            "Dialog",
-            gui::column(|column| {
-                column.hug(demo(
-                    "DialogDemo.vue",
-                    dialog("Edit profile", |p| {
-                        p.description("Make changes to your profile here. Click save when you're done.")
-                            .max_width(425.0)
-                            .child(
+    let labelled = |name: &str, f: &TextField| {
+        div()
+            .display(Display::Grid)
+            .gap(12.0)
+            .child(label(name))
+            .child(input().field(*f))
+    };
+    page(
+        "Dialog",
+        gui::column(|column| {
+            column.hug(demo(
+                "DialogDemo.vue",
+                dialog("Edit profile", |p| {
+                    p.description("Make changes to your profile here. Click save when you're done.")
+                        .max_width(425.0)
+                        .child(
+                            div()
+                                .display(Display::Grid)
+                                .gap(16.0)
+                                .child(labelled("Name", &name))
+                                .child(labelled("Username", &username_field)),
+                        )
+                        .footer(|f| {
+                            f.close(button(ButtonVariant::Outline, ButtonSize::Default).child("Cancel"))
+                                .child(button(ButtonVariant::Default, ButtonSize::Default).child("Save changes"))
+                        })
+                })
+                .display(Display::Flex)
+                .trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Open Dialog")),
+            ));
+            column.hug(demo(
+                "DialogCloseButton.vue",
+                dialog("Share link", |p| {
+                    p.description("Anyone who has this link will be able to view this.")
+                        .max_width(448.0)
+                        .child(
+                            div().display(Display::Flex).align_items(Align::Center).gap(8.0).child(
                                 div()
                                     .display(Display::Grid)
-                                    .gap(16.0)
-                                    .child(labelled("Name", &name))
-                                    .child(labelled("Username", &username_field)),
-                            )
-                            .footer(|f| {
-                                f.close(button(ButtonVariant::Outline, ButtonSize::Default).child("Cancel"))
-                                    .child(button(ButtonVariant::Default, ButtonSize::Default).child("Save changes"))
-                            })
-                    })
-                    .display(Display::Flex)
-                    .trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Open Dialog")),
-                ));
-                column.hug(demo(
-                    "DialogCloseButton.vue",
-                    dialog("Share link", |p| {
-                        p.description("Anyone who has this link will be able to view this.")
-                            .max_width(448.0)
-                            .child(
-                                div().display(Display::Flex).align_items(Align::Center).gap(8.0).child(
-                                    div()
-                                        .display(Display::Grid)
-                                        .flex(Flex::grow(1.0))
-                                        .gap(8.0)
-                                        .child(input().field(link).read_only(true)),
-                                ),
-                            )
-                            .footer(|f| {
-                                f.justify_content(Justify::Start)
-                                    .close(button(ButtonVariant::Secondary, ButtonSize::Default).child("Close"))
-                            })
-                    })
-                    .display(Display::Flex)
-                    .trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Share")),
-                ));
-                column.hug(demo("DialogForm.vue", dialog_form(&username)));
-                column.hug(demo(
-                    "DialogResponsive.vue",
-                    // `useMediaQuery('(min-width: 640px)')` holds at the gallery's width: the dialog, not the drawer.
-                    dialog("Share Link", |p| {
-                        p.description("Anyone who has this link will be able to view this.")
-                            .max_width(448.0)
-                            .child(
-                                div().display(Display::Flex).align_items(Align::Center).gap(8.0).child(
-                                    div()
-                                        .display(Display::Grid)
-                                        .flex(Flex::grow(1.0))
-                                        .gap(8.0)
-                                        .child(input().field(docs).read_only(true)),
-                                ),
-                            )
-                            .footer(|f| {
-                                f.padding_top(16.0)
-                                    .close(button(ButtonVariant::Outline, ButtonSize::Default).child("Close"))
-                            })
-                    })
-                    .display(Display::Flex)
-                    .trigger(
-                        button(ButtonVariant::Outline, ButtonSize::Default)
-                            .named("responsive-trigger")
-                            .child("Open Dialog"),
-                    ),
-                ));
-                column.hug(toaster());
-            })
-            .gap(32.0),
-        )
-    })
+                                    .flex(Flex::grow(1.0))
+                                    .gap(8.0)
+                                    .child(input().field(link).read_only(true)),
+                            ),
+                        )
+                        .footer(|f| {
+                            f.justify_content(Justify::Start)
+                                .close(button(ButtonVariant::Secondary, ButtonSize::Default).child("Close"))
+                        })
+                })
+                .display(Display::Flex)
+                .trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Share")),
+            ));
+            column.hug(demo("DialogForm.vue", dialog_form(&username)));
+            column.hug(demo(
+                "DialogResponsive.vue",
+                // `useMediaQuery('(min-width: 640px)')` holds at the gallery's width: the dialog, not the drawer.
+                dialog("Share Link", |p| {
+                    p.description("Anyone who has this link will be able to view this.")
+                        .max_width(448.0)
+                        .child(
+                            div().display(Display::Flex).align_items(Align::Center).gap(8.0).child(
+                                div()
+                                    .display(Display::Grid)
+                                    .flex(Flex::grow(1.0))
+                                    .gap(8.0)
+                                    .child(input().field(docs).read_only(true)),
+                            ),
+                        )
+                        .footer(|f| {
+                            f.padding_top(16.0)
+                                .close(button(ButtonVariant::Outline, ButtonSize::Default).child("Close"))
+                        })
+                })
+                .display(Display::Flex)
+                .trigger(
+                    button(ButtonVariant::Outline, ButtonSize::Default)
+                        .named("responsive-trigger")
+                        .child("Open Dialog"),
+                ),
+            ));
+            column.hug(toaster());
+        })
+        .gap(32.0),
+    )
 }
 
 /// `DialogForm.vue`: a dialog whose username field is checked as typed, and

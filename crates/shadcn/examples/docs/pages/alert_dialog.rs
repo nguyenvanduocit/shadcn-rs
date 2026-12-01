@@ -6,29 +6,27 @@ use crate::{MOTION_MS, Render, Shot, demo, motion_frames, page};
 
 pub fn render() -> Render {
     let confirmed = Signal::labeled("confirmed", 0_u32);
-    Box::new(move || {
-        const DESCRIPTION: &str = "This action cannot be undone. This will permanently delete your account and remove your data from our servers.";
-        let dialog = alert_dialog("Are you absolutely sure?", |panel| {
-            panel.description(DESCRIPTION).footer(|f| {
-                f.cancel("Cancel")
-                    .action("Continue", move |()| confirmed.update(|n| *n = n.saturating_add(1)))
-            })
+    const DESCRIPTION: &str = "This action cannot be undone. This will permanently delete your account and remove your data from our servers.";
+    let dialog = alert_dialog("Are you absolutely sure?", |panel| {
+        panel.description(DESCRIPTION).footer(|f| {
+            f.cancel("Cancel")
+                .action("Continue", move |()| confirmed.update(|n| *n = n.saturating_add(1)))
         })
-        .trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Show Dialog"));
-        page(
-            "Alert Dialog",
-            gui::column(|column| {
-                column.hug(demo("AlertDialogDemo.vue", dialog));
-                column.hug(
-                    text_bound(move || format!("Continued {} times", confirmed.get()))
-                        .text_size(14.0)
-                        .line_height(20.0),
-                );
-            })
-            .align_items(Align::Start)
-            .gap(16.0),
-        )
     })
+    .trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Show Dialog"));
+    page(
+        "Alert Dialog",
+        gui::column(|column| {
+            column.hug(demo("AlertDialogDemo.vue", dialog));
+            column.hug(
+                text_bound(move || format!("Continued {} times", confirmed.get()))
+                    .text_size(14.0)
+                    .line_height(20.0),
+            );
+        })
+        .align_items(Align::Start)
+        .gap(16.0),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

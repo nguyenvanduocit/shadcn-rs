@@ -56,7 +56,7 @@ use std::path::PathBuf;
 use gui::prelude::*;
 use gui::{Element, ImageSource, Scenario, ScenarioError, div, text, use_context};
 use shadcn::theme::ThemeSpec;
-use shadcn::{Design, Scheme, VEGA, install, theme};
+use shadcn::{Design, Scheme, VEGA, install};
 
 /// The heap counted, for `--bench` and the frame HUD.
 #[cfg(not(feature = "dhat-heap"))]
@@ -69,18 +69,32 @@ static HEAP: gui::heap::Counting = gui::heap::COUNTING;
 #[global_allocator]
 static HEAP: dhat::Alloc = dhat::Alloc;
 
-/// A page's render function: its state is in the signals it made.
-pub type Render = Box<dyn Fn() -> Element>;
+/// A page description built once in the page instance's setup.
+pub type Render = Element;
+/// Resolve a gallery colour on the mounted node when its theme changes.
+fn palette_color(role: shadcn::theme::ColorRole) -> impl Fn() -> gui::Color + Copy {
+    let theme = shadcn::use_theme();
+    move || theme.color(role)
+}
+
 /// A scripted run of one page.
 pub type Shot = Scenario;
 
 /// One gallery page.
 pub struct Page {
     pub name: &'static str,
-    /// Build the page's state and return its render function.
+    /// Build the page's state and return its bound description.
     pub render: fn() -> Render,
     /// Drive the page and take frames.
     pub script: fn(&mut Shot) -> Result<(), ScenarioError>,
+}
+
+impl Page {
+    /// Root factory for a standalone gallery page.
+    fn scenario_root(&self) -> impl Fn() -> Element + use<> {
+        let body = self.render;
+        move || gui::component::once::component(body).into_element()
+    }
 }
 
 /// Where a page renders: on the gallery's own canvas (shots, verdicts), or in
@@ -106,11 +120,10 @@ pub fn page(title: &str, content: impl IntoElement) -> Element {
     if host() == Host::Docs {
         return content.into_element();
     }
-    let t = theme();
     div()
         .size(pct(100.0))
-        .background(t.background)
-        .text_color(t.foreground)
+        .background(crate::palette_color(shadcn::theme::ColorRole::Background))
+        .text_color(crate::palette_color(shadcn::theme::ColorRole::Foreground))
         .padding(32.0)
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
@@ -128,18 +141,21 @@ pub fn page(title: &str, content: impl IntoElement) -> Element {
 
 /// A labelled row of examples.
 pub fn section(title: &str, content: impl IntoElement) -> Element {
-    let t = theme();
+    section_heading(text(title), content)
+}
+
+fn section_heading(title: gui::Text, content: impl IntoElement) -> Element {
     div()
         .named(SECTION)
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .gap(12.0)
         .child(
-            text(title)
+            title
                 .text_size(14.0)
                 .line_height(20.0)
                 .font_weight(500)
-                .text_color(t.muted_foreground),
+                .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
         )
         .child(content)
         .into_element()
@@ -197,9 +213,9 @@ pub fn motion_frames(
     act(s)?;
     // The frame the motion starts on, as a browser starts it on the next one.
     s.settle()?;
-    let start = gui::clock::frame_time();
+    let start = gui::clock::frame_nanos();
     for &t in ms {
-        s.at(start + f32::from(t) / 1000.0);
+        s.at(start.saturating_add(u64::from(t).saturating_mul(1_000_000)));
         s.frame(&format!("{name} {t}ms"))?;
     }
     s.still_motion();
@@ -212,7 +228,7 @@ pub const MOTION_MS: [u16; 4] = [0, 75, 150, 300];
 
 fn shots(dir: PathBuf, only: &[String]) -> Result<(), ScenarioError> {
     for p in selected(only) {
-        let mut s = Scenario::new((p.render)(), &dir.join(p.name), 960, 640, 2.0)?;
+        let mut s = Scenario::new(p.scenario_root(), &dir.join(p.name), 960, 640, 2.0)?;
         (p.script)(&mut s)?;
         println!("{}: {}", p.name, dir.join(p.name).display());
     }
@@ -438,14 +454,14 @@ fn inspect(args: &[String]) -> Result<bool, String> {
     let scale = flag("scale")
         .map_or(Ok(2.0), str::parse::<f32>)
         .map_err(|_| "--scale is a number")?;
-    let render = if whole {
+    let render: Box<dyn Fn() -> Element> = if whole {
         docs::app()
     } else {
         let page = pages::ALL
             .iter()
             .find(|p| p.name == target)
             .ok_or_else(|| format!("no page {target:?}"))?;
-        (page.render)()
+        Box::new(page.scenario_root())
     };
     let scenario = Scenario::measuring(render, w, h, scale).map_err(|e| e.to_string())?;
     let mut session = gui::devtools::Session::new(scenario).map_err(|e| e.to_string())?;

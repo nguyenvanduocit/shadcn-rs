@@ -26,54 +26,52 @@ fn field(name: &str) -> NumberFieldRoot {
 
 pub fn render() -> Render {
     let plain = NumberFormat::default();
-    Box::new(move || {
-        let age = || field("Age").default_value(18.0);
-        page(
-            "Number Field",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo("NumberFieldDemo.vue", age().min(0.0)))
-                .child(demo("NumberFieldDisabledDemo.vue", age().disabled(true)))
-                .child(demo(
-                    "NumberFieldCurrencyDemo.vue",
-                    field("Balance")
-                        .default_value(1500.0)
-                        .format(NumberFormat::currency("EUR", true)),
-                ))
-                .child(demo(
-                    "NumberFieldDecimalDemo.vue",
-                    field("Number").default_value(5.0).format(NumberFormat {
-                        sign: SignDisplay::ExceptZero,
-                        min_fraction: 1,
-                        ..plain.clone()
-                    }),
-                ))
-                .child(demo(
-                    "NumberFieldPercentageDemo.vue",
-                    field("Percent")
-                        .default_value(0.05)
-                        .step(0.01)
-                        .format(NumberFormat::percent()),
-                ))
-                .child(section(
-                    "Bounded decimals, grouped thousands",
-                    div()
-                        .display(Display::Flex)
-                        .gap(24.0)
-                        .child(
-                            field("Ratio")
-                                .default_value(0.5)
-                                .min(0.0)
-                                .max(1.0)
-                                .step(0.1)
-                                .width(160.0),
-                        )
-                        .child(field("Amount").default_value(1234.0).width(160.0)),
-                )),
-        )
-    })
+    let age = || field("Age").default_value(18.0);
+    page(
+        "Number Field",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(32.0)
+            .child(demo("NumberFieldDemo.vue", age().min(0.0)))
+            .child(demo("NumberFieldDisabledDemo.vue", age().disabled(true)))
+            .child(demo(
+                "NumberFieldCurrencyDemo.vue",
+                field("Balance")
+                    .default_value(1500.0)
+                    .format(NumberFormat::currency("EUR", true)),
+            ))
+            .child(demo(
+                "NumberFieldDecimalDemo.vue",
+                field("Number").default_value(5.0).format(NumberFormat {
+                    sign: SignDisplay::ExceptZero,
+                    min_fraction: 1,
+                    ..plain
+                }),
+            ))
+            .child(demo(
+                "NumberFieldPercentageDemo.vue",
+                field("Percent")
+                    .default_value(0.05)
+                    .step(0.01)
+                    .format(NumberFormat::percent()),
+            ))
+            .child(section(
+                "Bounded decimals, grouped thousands",
+                div()
+                    .display(Display::Flex)
+                    .gap(24.0)
+                    .child(
+                        field("Ratio")
+                            .default_value(0.5)
+                            .min(0.0)
+                            .max(1.0)
+                            .step(0.1)
+                            .width(160.0),
+                    )
+                    .child(field("Amount").default_value(1234.0).width(160.0)),
+            )),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

@@ -17,67 +17,65 @@ pub fn render() -> Render {
     let username = TextField::new("@peduarte");
     let current = TextField::new("");
     let new = TextField::new("");
-    Box::new(move || {
-        page(
-            "Tabs",
-            demo(
-                "TabsDemo.vue",
-                div()
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .width(pct(100.0))
-                    .max_width(384.0)
-                    .gap(24.0)
-                    .child(tabs(Bind::default_value("account".to_owned()), move |cx| {
-                        vec![
-                            cx.list(|l| vec![l.trigger("account", "Account"), l.trigger("password", "Password")]),
-                            cx.content("account")
-                                .child(shadcn::card(|card| {
-                                    card.header(|header| {
-                                        header.title("Account").description(
-                                            "Make changes to your account here. Click save when you're done.",
-                                        )
-                                    })
-                                    .content(|content| {
-                                        content
-                                            .display(Display::Grid)
-                                            .gap(24.0)
-                                            .child(field("Name", &name))
-                                            .child(field("Username", &username))
-                                    })
-                                    .footer(|footer| {
-                                        footer.child(
-                                            button(ButtonVariant::Default, ButtonSize::Default).child("Save changes"),
-                                        )
-                                    })
-                                }))
-                                .finish(),
-                            cx.content("password")
-                                .child(shadcn::card(|card| {
-                                    card.header(|header| {
-                                        header.title("Password").description(
-                                            "Change your password here. After saving, you'll be logged out.",
-                                        )
-                                    })
-                                    .content(|content| {
-                                        content
-                                            .display(Display::Grid)
-                                            .gap(24.0)
-                                            .child(field("Current password", &current))
-                                            .child(field("New password", &new))
-                                    })
-                                    .footer(|footer| {
-                                        footer.child(
-                                            button(ButtonVariant::Default, ButtonSize::Default).child("Save password"),
-                                        )
-                                    })
-                                }))
-                                .finish(),
-                        ]
-                    })),
-            ),
-        )
-    })
+    page(
+        "Tabs",
+        demo(
+            "TabsDemo.vue",
+            div()
+                .display(Display::Flex)
+                .flex_direction(FlexDirection::Column)
+                .width(pct(100.0))
+                .max_width(384.0)
+                .gap(24.0)
+                .child(tabs(Bind::default_value("account".to_owned()), move |cx| {
+                    vec![
+                        cx.list(|l| vec![l.trigger("account", "Account"), l.trigger("password", "Password")]),
+                        cx.content("account")
+                            .child(shadcn::card(|card| {
+                                card.header(|header| {
+                                    header
+                                        .title("Account")
+                                        .description("Make changes to your account here. Click save when you're done.")
+                                })
+                                .content(|content| {
+                                    content
+                                        .display(Display::Grid)
+                                        .gap(24.0)
+                                        .child(field("Name", &name))
+                                        .child(field("Username", &username))
+                                })
+                                .footer(|footer| {
+                                    footer.child(
+                                        button(ButtonVariant::Default, ButtonSize::Default).child("Save changes"),
+                                    )
+                                })
+                            }))
+                            .finish(),
+                        cx.content("password")
+                            .child(shadcn::card(|card| {
+                                card.header(|header| {
+                                    header
+                                        .title("Password")
+                                        .description("Change your password here. After saving, you'll be logged out.")
+                                })
+                                .content(|content| {
+                                    content
+                                        .display(Display::Grid)
+                                        .gap(24.0)
+                                        .child(field("Current password", &current))
+                                        .child(field("New password", &new))
+                                })
+                                .footer(|footer| {
+                                    footer.child(
+                                        button(ButtonVariant::Default, ButtonSize::Default).child("Save password"),
+                                    )
+                                })
+                            }))
+                            .finish(),
+                    ]
+                })),
+        ),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

@@ -1,6 +1,6 @@
 use gui::prelude::*;
-use gui::{Modifiers, NamedKey, ScenarioError, Signal, div, text};
-use shadcn::{PinInputRoot, PinKind, input_otp_group, label, pin_input, pin_input_separator, pin_input_slot, theme};
+use gui::{Modifiers, NamedKey, ScenarioError, Signal, div};
+use shadcn::{PinInputRoot, PinKind, input_otp_group, label, pin_input, pin_input_separator, pin_input_slot};
 
 use crate::{Render, Shot, demo, page};
 
@@ -10,59 +10,55 @@ fn group(range: std::ops::Range<usize>) -> shadcn::CodeGroup<primitives::pin_inp
 
 pub fn render() -> Render {
     let simple = Signal::labeled("pin", Vec::<Option<String>>::new());
-    Box::new(move || {
-        let t = theme();
-        let labelled = |name: &str, body: PinInputRoot| {
-            div()
-                .display(Display::Grid)
-                .gap(8.0)
-                .child(label(name.to_owned()))
-                .child(body)
-        };
-        let code: String = simple.with(|v| v.iter().flatten().map(String::as_str).collect());
-        page(
-            "Pin Input",
-            div()
-                .display(Display::Flex)
-                .flex_wrap(true)
-                .gap(24.0)
-                .child(demo(
-                    "PinInputDemo.vue",
-                    pin_input()
-                        .model(simple)
-                        .child(group(0..3))
-                        .child(pin_input_separator())
-                        .child(group(3..6)),
-                ))
-                .child(labelled(
-                    "Digits Only",
-                    pin_input().kind(PinKind::Number).child(group(0..6)),
-                ))
-                .child(labelled(
-                    "With Separator",
-                    pin_input()
-                        .child(group(0..2))
-                        .child(pin_input_separator())
-                        .child(group(2..4))
-                        .child(pin_input_separator())
-                        .child(group(4..6)),
-                ))
-                .child(labelled(
-                    "With Spacing",
-                    pin_input().child(
-                        input_otp_group((0..4).map(|i| pin_input_slot(i).invalid(true).radius(8.0).border(1.0)))
-                            .gap(8.0),
-                    ),
-                ))
-                .child(
-                    text(format!("Simple: \"{code}\""))
-                        .width(pct(100.0))
-                        .text_size(14.0)
-                        .line_height(20.0)
-                        .text_color(t.muted_foreground),
+    let labelled = |name: &str, body: PinInputRoot| {
+        div()
+            .display(Display::Grid)
+            .gap(8.0)
+            .child(label(name.to_owned()))
+            .child(body)
+    };
+    let code = move || simple.with(|v| v.iter().flatten().map(String::as_str).collect::<String>());
+    page(
+        "Pin Input",
+        div()
+            .display(Display::Flex)
+            .flex_wrap(true)
+            .gap(24.0)
+            .child(demo(
+                "PinInputDemo.vue",
+                pin_input()
+                    .model(simple)
+                    .child(group(0..3))
+                    .child(pin_input_separator())
+                    .child(group(3..6)),
+            ))
+            .child(labelled(
+                "Digits Only",
+                pin_input().kind(PinKind::Number).child(group(0..6)),
+            ))
+            .child(labelled(
+                "With Separator",
+                pin_input()
+                    .child(group(0..2))
+                    .child(pin_input_separator())
+                    .child(group(2..4))
+                    .child(pin_input_separator())
+                    .child(group(4..6)),
+            ))
+            .child(labelled(
+                "With Spacing",
+                pin_input().child(
+                    input_otp_group((0..4).map(|i| pin_input_slot(i).invalid(true).radius(8.0).border(1.0))).gap(8.0),
                 ),
-        )
-    })
+            ))
+            .child(
+                gui::text_bound(move || format!("Simple: \"{}\"", code()))
+                    .width(pct(100.0))
+                    .text_size(14.0)
+                    .line_height(20.0)
+                    .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
+            ),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

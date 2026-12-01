@@ -1,6 +1,6 @@
 use gui::prelude::*;
-use gui::{Bind, Modifiers, NamedKey, ScenarioError, Signal, div, text};
-use shadcn::{ContentCx, SelectContent, SelectCx, SelectModel, SelectSize, select, theme};
+use gui::{Bind, Modifiers, NamedKey, ScenarioError, Signal, div};
+use shadcn::{ContentCx, SelectContent, SelectCx, SelectModel, SelectSize, select};
 
 use crate::{MOTION_MS, Render, Shot, demo, motion_frames, page, section};
 
@@ -105,61 +105,60 @@ fn zones(cx: SelectCx<'_, Option<String>>) -> SelectContent<'_, Option<String>> 
 pub fn render() -> Render {
     let fruit = Signal::labeled("fruit", None::<String>);
     let small = Signal::labeled("timezone", Some("est".to_owned()));
-    Box::new(move || {
-        let t = theme();
-        page(
-            "Select",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(24.0)
-                .child(demo(
-                    "SelectDemo.vue",
-                    select(fruit, |cx| vec![cx.value("Select a fruit"), fruits(cx).finish()]).width(180.0),
-                ))
-                .child(demo(
-                    "SelectMultipleDemo.vue",
-                    select(Bind::<Vec<String>>::default(), |cx| {
-                        vec![cx.value("Select a fruit"), fruits(cx).finish()]
-                    })
-                    .width(180.0),
-                ))
-                .child(demo(
-                    "SelectScrollable.vue",
-                    select(Bind::<Option<String>>::default(), |cx| {
-                        vec![
-                            cx.value("Select a timezone"),
-                            cx.content(|c| {
-                                ZONES
-                                    .map(|(region, zones)| zone_group(c, region, zones))
-                                    .into_iter()
-                                    .collect()
-                            })
-                            .finish(),
-                        ]
-                    })
-                    .width(280.0),
-                ))
-                .child(section(
-                    "Small, groups, separator, disabled item",
-                    div().display(Display::Flex).child(
-                        select(small, move |cx| vec![cx.value("Select a timezone"), zones(cx).finish()])
-                            .size(SelectSize::Sm)
-                            .width(280.0),
-                    ),
-                ))
-                .child(
-                    text(format!(
+    page(
+        "Select",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(24.0)
+            .child(demo(
+                "SelectDemo.vue",
+                select(fruit, |cx| vec![cx.value("Select a fruit"), fruits(cx).finish()]).width(180.0),
+            ))
+            .child(demo(
+                "SelectMultipleDemo.vue",
+                select(Bind::<Vec<String>>::default(), |cx| {
+                    vec![cx.value("Select a fruit"), fruits(cx).finish()]
+                })
+                .width(180.0),
+            ))
+            .child(demo(
+                "SelectScrollable.vue",
+                select(Bind::<Option<String>>::default(), |cx| {
+                    vec![
+                        cx.value("Select a timezone"),
+                        cx.content(|c| {
+                            ZONES
+                                .map(|(region, zones)| zone_group(c, region, zones))
+                                .into_iter()
+                                .collect()
+                        })
+                        .finish(),
+                    ]
+                })
+                .width(280.0),
+            ))
+            .child(section(
+                "Small, groups, separator, disabled item",
+                div().display(Display::Flex).child(
+                    select(small, move |cx| vec![cx.value("Select a timezone"), zones(cx).finish()])
+                        .size(SelectSize::Sm)
+                        .width(280.0),
+                ),
+            ))
+            .child(
+                gui::text_bound(move || {
+                    format!(
                         "Fruit: {}. Timezone: {}.",
                         fruit.get().unwrap_or_default(),
                         small.get().unwrap_or_default()
-                    ))
-                    .text_size(14.0)
-                    .line_height(20.0)
-                    .text_color(t.muted_foreground),
-                ),
-        )
-    })
+                    )
+                })
+                .text_size(14.0)
+                .line_height(20.0)
+                .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
+            ),
+    )
 }
 
 fn key(s: &mut Shot, k: NamedKey) {
@@ -182,6 +181,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("arrow down")?;
     key(s, NamedKey::Enter);
     s.frame("enter picks blueberry")?;
+    s.locate("Fruit: blueberry. Timezone: est.")?;
     s.click_text("Blueberry")?;
     s.settle()?;
     s.frame("reopen highlights the chosen")?;

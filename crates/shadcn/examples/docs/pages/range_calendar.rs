@@ -1,7 +1,7 @@
 use gui::layout::Content;
 use gui::prelude::*;
 use gui::{ScenarioError, Signal, div, text_bound};
-use shadcn::{CalendarDate, DateRange, range_calendar, theme};
+use shadcn::{CalendarDate, DateRange, range_calendar};
 
 use crate::{Render, Shot, demo, page, section};
 
@@ -22,53 +22,50 @@ fn describe(value: DateRange) -> String {
 
 pub fn render() -> Render {
     let value = Signal::labeled("range calendar value", DateRange::between(today(), today().add_days(7)));
-    Box::new(move || {
-        let t = theme();
-        page(
-            "Range Calendar",
-            section(
-                "Two months, days outside them disabled",
-                div()
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .align_items(Align::Start)
-                    .gap(8.0)
-                    .child(demo(
-                        "CalendarRangeDemo.vue",
-                        range_calendar()
-                            .model(value)
-                            .today(today())
-                            .number_of_months(2)
-                            .disable_days_outside_current_view(true)
-                            .radius(8.0)
-                            .border(1.0)
-                            .border_color(t.border)
-                            .shadow([
-                                Shadow {
-                                    x: 0.0,
-                                    y: 1.0,
-                                    blur: 3.0,
-                                    spread: 0.0,
-                                    color: gui::Color::BLACK.opacity(0.1),
-                                },
-                                Shadow {
-                                    x: 0.0,
-                                    y: 1.0,
-                                    blur: 2.0,
-                                    spread: -1.0,
-                                    color: gui::Color::BLACK.opacity(0.1),
-                                },
-                            ]),
-                    ))
-                    .child(
-                        text_bound(move || describe(value.get()))
-                            .text_size(14.0)
-                            .line_height(20.0)
-                            .text_color(t.muted_foreground),
-                    ),
-            ),
-        )
-    })
+    page(
+        "Range Calendar",
+        section(
+            "Two months, days outside them disabled",
+            div()
+                .display(Display::Flex)
+                .flex_direction(FlexDirection::Column)
+                .align_items(Align::Start)
+                .gap(8.0)
+                .child(demo(
+                    "CalendarRangeDemo.vue",
+                    range_calendar()
+                        .model(value)
+                        .today(today())
+                        .number_of_months(2)
+                        .disable_days_outside_current_view(true)
+                        .radius(8.0)
+                        .border(1.0)
+                        .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
+                        .shadow([
+                            Shadow {
+                                x: 0.0,
+                                y: 1.0,
+                                blur: 3.0,
+                                spread: 0.0,
+                                color: gui::Color::BLACK.opacity(0.1),
+                            },
+                            Shadow {
+                                x: 0.0,
+                                y: 1.0,
+                                blur: 2.0,
+                                spread: -1.0,
+                                color: gui::Color::BLACK.opacity(0.1),
+                            },
+                        ]),
+                ))
+                .child(
+                    text_bound(move || describe(value.get()))
+                        .text_size(14.0)
+                        .line_height(20.0)
+                        .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
+                ),
+        ),
+    )
 }
 
 /// The centre of the `n`th (from 0) node showing exactly `label`.

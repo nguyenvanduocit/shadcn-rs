@@ -2,7 +2,7 @@ use gui::prelude::*;
 use gui::{Icon, KeyEvent, Modifiers, NamedKey, ScenarioError, Signal, div, icon};
 use shadcn::{
     ButtonSize, ButtonVariant, CommandItem, CommandSection, TagsInputRoot, button, command, command_list, popover,
-    tags_input, tags_input_input, theme,
+    tags_input, tags_input_input,
 };
 
 use crate::{Render, Shot, demo, page, section};
@@ -39,69 +39,67 @@ pub fn render() -> Render {
     let options = std::sync::Arc::new(vec![CommandSection::Items(
         FRAMEWORKS.iter().map(|l| CommandItem::new(*l)).collect(),
     )]);
-    Box::new(move || {
-        let t = theme();
-        let list = command_list(std::sync::Arc::clone(&options), move |item, row| {
-            let label = item.value.clone();
-            let on = frameworks.with(|f| f.contains(&label));
-            row.child(label).child(on.then(|| {
-                div()
-                    .margin_left(Length::Auto)
-                    .display(Display::Flex)
-                    .inline(true)
-                    .align_items(Align::Center)
-                    .justify_content(Justify::Center)
-                    .child(icon(Icon::Check).text_color(t.muted_foreground))
-            }))
-        })
-        .on_select(move |item: CommandItem| {
-            let label = item.value;
-            frameworks.update(|tags| {
-                if tags.contains(&label) {
-                    tags.retain(|t| *t != label);
-                } else {
-                    tags.push(label.clone());
-                }
-            });
-        })
-        .max_h_px(300.0);
-        // `@keydown.down="open = true"`; the other keys go on to the listbox.
-        let filter = tags_input_input()
-            .placeholder("Frameworks...")
-            .on_key_down(move |ev: KeyEvent| {
-                let opens = !open.get_untracked() && ev.is(NamedKey::ArrowDown);
-                if opens {
-                    open.set(true);
-                }
-                opens
-            });
-        let trigger = button(ButtonVariant::Ghost, ButtonSize::IconSm)
-            .align_self(Align::Start)
-            .margin_left(Length::Auto)
-            .child(icon(Icon::ChevronDown).size(14.0));
-        let picker = popover(trigger, |panel| panel.open_auto_focus(false).padding(4.0).child(list))
-            .open(open)
-            .width(300.0)
-            .wrap_trigger(move |trigger| {
-                tags_input(filter.clone())
-                    .model(frameworks)
-                    .text(search)
-                    .add_on_enter(false)
-                    .width(pct(100.0))
-                    .suffix(trigger)
-            });
-        let with_listbox = command().search(search).child(picker);
-        page(
-            "Tags Input",
+    let list = command_list(std::sync::Arc::clone(&options), move |item, row| {
+        let label = item.value.clone();
+        let selected = label.clone();
+        let on = move || frameworks.with(|f| f.contains(&selected));
+        row.child(label).child(gui::component::show(on, move || {
             div()
+                .margin_left(Length::Auto)
                 .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo("TagsInputDemo.vue", tags(fruits, "Fruits...", false)))
-                .child(demo("TagsInputWithListbox.vue", with_listbox))
-                .child(section("Invalid", tags(invalid, "Labels...", true))),
-        )
+                .inline(true)
+                .align_items(Align::Center)
+                .justify_content(Justify::Center)
+                .child(icon(Icon::Check).text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)))
+        }))
     })
+    .on_select(move |item: CommandItem| {
+        let label = item.value;
+        frameworks.update(|tags| {
+            if tags.contains(&label) {
+                tags.retain(|t| *t != label);
+            } else {
+                tags.push(label.clone());
+            }
+        });
+    })
+    .max_h_px(300.0);
+    // `@keydown.down="open = true"`; the other keys go on to the listbox.
+    let filter = tags_input_input()
+        .placeholder("Frameworks...")
+        .on_key_down(move |ev: KeyEvent| {
+            let opens = !open.get_untracked() && ev.is(NamedKey::ArrowDown);
+            if opens {
+                open.set(true);
+            }
+            opens
+        });
+    let trigger = button(ButtonVariant::Ghost, ButtonSize::IconSm)
+        .align_self(Align::Start)
+        .margin_left(Length::Auto)
+        .child(icon(Icon::ChevronDown).size(14.0));
+    let picker = popover(trigger, |panel| panel.open_auto_focus(false).padding(4.0).child(list))
+        .open(open)
+        .width(300.0)
+        .wrap_trigger(move |trigger| {
+            tags_input(filter.clone())
+                .model(frameworks)
+                .text(search)
+                .add_on_enter(false)
+                .width(pct(100.0))
+                .suffix(trigger)
+        });
+    let with_listbox = command().search(search).child(picker);
+    page(
+        "Tags Input",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(32.0)
+            .child(demo("TagsInputDemo.vue", tags(fruits, "Fruits...", false)))
+            .child(demo("TagsInputWithListbox.vue", with_listbox))
+            .child(section("Invalid", tags(invalid, "Labels...", true))),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

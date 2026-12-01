@@ -32,7 +32,7 @@ enum Part {
     Source { title: &'static str },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Msg {
     id: String,
     user: bool,
@@ -83,6 +83,21 @@ impl Chat {
             run: Rc::new(Cell::new(0)),
             open: Signal::labeled("chat rows open", HashMap::new()),
         }
+    }
+
+    /// Keep each message mounted by its conversation id as the stream appends messages.
+    fn rows(&self, render: impl Fn(&Msg) -> Div + Clone + 'static) -> Element {
+        let messages = self.messages;
+        let busy = self.busy;
+        gui::component::each(
+            move || messages.get(),
+            |m| m.id.clone(),
+            move |row| {
+                let render = render.clone();
+                gui::component::dynamic_view(move || (row.item(), busy.get()), move |(m, _)| render(m))
+            },
+        )
+        .into_element()
     }
 
     /// Whether row `key` is open: `default` until it is opened or closed.
@@ -308,6 +323,7 @@ const TRACE_SOURCES: [&str; 2] = ["pnpm install | pnpm.io", "Continuous Integrat
 const TRACE_ANSWER: &str = "The last commit bumped a version in package.json without updating pnpm-lock.yaml, so the frozen install fails. Run pnpm install locally and commit the lockfile.";
 
 /// `TraceDemo.vue`: the finished conversation, replayed on demand.
+#[derive(Clone)]
 pub struct TraceDemo(Chat);
 
 impl TraceDemo {
@@ -459,33 +475,44 @@ impl TraceDemo {
 
     pub fn render(&self) -> Div {
         let chat = self.0.clone();
-        let busy = chat.busy.get();
+        let busy = chat.busy;
         let replay = chat.clone();
+        let view = TraceDemo(chat.clone());
         thread()
-            .children(
-                chat.messages
-                    .get()
-                    .iter()
-                    .map(|m| if m.user { user_message(m) } else { self.assistant(m) }),
+            .child(chat.rows(move |m| if m.user { user_message(m) } else { view.assistant(m) }))
+            .child(
+                thread_button("Replay", move || Self::replay(&replay))
+                    .display(move || if busy.get() { Display::None } else { Display::Flex }),
             )
-            .when(!busy, |d| {
-                d.child(thread_button("Replay", move || Self::replay(&replay)))
-            })
     }
 }
 
 /// A conversation that starts empty: one question, sent by its button, and
 /// a Reset button once the answer is in.
-fn send_or_reset(chat: &Chat, question: &'static str, send: fn(&Chat, &'static str)) -> Option<Button> {
-    if chat.busy.get() {
-        return None;
-    }
+fn send_or_reset(chat: &Chat, question: &'static str, send: fn(&Chat, &'static str)) -> Element {
     let c = chat.clone();
-    Some(if chat.messages.get().is_empty() {
-        thread_button("Send message", move || send(&c, question))
-    } else {
-        thread_button("Reset", move || c.reset())
-    })
+    let busy = c.busy;
+    let messages = c.messages;
+    button(ButtonVariant::Outline, ButtonSize::Sm)
+        .margin_top(Length::Auto)
+        .align_self(Align::Start)
+        .display(move || if busy.get() { Display::None } else { Display::Flex })
+        .child(gui::text_bound(move || {
+            if messages.with(Vec::is_empty) {
+                "Send message"
+            } else {
+                "Reset"
+            }
+            .to_owned()
+        }))
+        .on_click(move |_| {
+            if messages.with(Vec::is_empty) {
+                send(&c, question);
+            } else {
+                c.reset();
+            }
+        })
+        .into_element()
 }
 
 /// The assistant's parts grouped as Vue's `groupParts` does: consecutive
@@ -568,21 +595,24 @@ impl ThinkingDemo {
     pub fn render(&self) -> Div {
         let chat = self.0.clone();
         thread()
-            .children(chat.messages.get().iter().map(|m| {
-                if m.user {
-                    return user_message(m);
-                }
-                let live = chat.live(m);
-                assistant_message(grouped(m, |key, part| match part {
-                    Part::Reasoning {
-                        text: so_far,
-                        streaming,
-                    } => {
-                        let line = thinking_line(live && *streaming, Icon::Brain, Some(Icon::Brain), "Thought");
-                        Some(reasoning_row(&chat, key, so_far, line))
+            .child(chat.rows({
+                let chat = chat.clone();
+                move |m| {
+                    if m.user {
+                        return user_message(m);
                     }
-                    _ => None,
-                }))
+                    let live = chat.live(m);
+                    assistant_message(grouped(m, |key, part| match part {
+                        Part::Reasoning {
+                            text: so_far,
+                            streaming,
+                        } => {
+                            let line = thinking_line(live && *streaming, Icon::Brain, Some(Icon::Brain), "Thought");
+                            Some(reasoning_row(&chat, key, so_far, line))
+                        }
+                        _ => None,
+                    }))
+                }
             }))
             .child(send_or_reset(&chat, THINK_QUESTION, Self::send))
     }
@@ -640,26 +670,29 @@ impl ToolCallsDemo {
     pub fn render(&self) -> Div {
         let chat = self.0.clone();
         thread()
-            .children(chat.messages.get().iter().map(|m| {
-                if m.user {
-                    return user_message(m);
-                }
-                let live = chat.live(m);
-                assistant_message(grouped(m, |key, part| match part {
-                    Part::Tool {
-                        command,
-                        call: Call::Running,
-                    } => Some(pending_tool(live, Some(Icon::Terminal), command)),
-                    Part::Tool { command, call } => {
-                        let look = ToolLook {
-                            default_open: false,
-                            glyph: Some(Icon::Terminal),
-                            error: CodeBlockVariant::Default,
-                        };
-                        Some(tool_row(&chat, key, look, command, *call))
+            .child(chat.rows({
+                let chat = chat.clone();
+                move |m| {
+                    if m.user {
+                        return user_message(m);
                     }
-                    _ => None,
-                }))
+                    let live = chat.live(m);
+                    assistant_message(grouped(m, |key, part| match part {
+                        Part::Tool {
+                            command,
+                            call: Call::Running,
+                        } => Some(pending_tool(live, Some(Icon::Terminal), command)),
+                        Part::Tool { command, call } => {
+                            let look = ToolLook {
+                                default_open: false,
+                                glyph: Some(Icon::Terminal),
+                                error: CodeBlockVariant::Default,
+                            };
+                            Some(tool_row(&chat, key, look, command, *call))
+                        }
+                        _ => None,
+                    }))
+                }
             }))
             .child(send_or_reset(&chat, TOOLS_QUESTION, Self::send))
     }

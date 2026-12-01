@@ -17,43 +17,41 @@ fn spot(s: &Shot, name: &str, nth: usize) -> Result<(f32, f32), ScenarioError> {
 }
 
 pub fn render() -> Render {
-    Box::new(move || {
-        page(
-            "Toggle",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(24.0)
-                .child(demo(
-                    "ToggleDemo.vue",
-                    toggle(ToggleVariant::Default, ToggleSize::Default).child(icon(Icon::Bold)),
-                ))
-                .child(demo(
-                    "ToggleOutlineDemo.vue",
-                    toggle(ToggleVariant::Outline, ToggleSize::Default).child(icon(Icon::Bold)),
-                ))
-                .child(demo(
-                    "ToggleDisabledDemo.vue",
-                    toggle(ToggleVariant::Default, ToggleSize::Default)
-                        .disabled(true)
-                        .child(icon(Icon::Underline)),
-                ))
-                .child(demo(
-                    "ToggleSmallDemo.vue",
-                    toggle(ToggleVariant::Default, ToggleSize::Sm).child(icon(Icon::Italic)),
-                ))
-                .child(demo(
-                    "ToggleLargeDemo.vue",
-                    toggle(ToggleVariant::Default, ToggleSize::Lg).child(icon(Icon::Italic)),
-                ))
-                .child(demo(
-                    "ToggleTextDemo.vue",
-                    toggle(ToggleVariant::Default, ToggleSize::Default)
-                        .child(icon(Icon::Italic))
-                        .child("Italic"),
-                )),
-        )
-    })
+    page(
+        "Toggle",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(24.0)
+            .child(demo(
+                "ToggleDemo.vue",
+                toggle(ToggleVariant::Default, ToggleSize::Default).child(icon(Icon::Bold)),
+            ))
+            .child(demo(
+                "ToggleOutlineDemo.vue",
+                toggle(ToggleVariant::Outline, ToggleSize::Default).child(icon(Icon::Bold)),
+            ))
+            .child(demo(
+                "ToggleDisabledDemo.vue",
+                toggle(ToggleVariant::Default, ToggleSize::Default)
+                    .disabled(true)
+                    .child(icon(Icon::Underline)),
+            ))
+            .child(demo(
+                "ToggleSmallDemo.vue",
+                toggle(ToggleVariant::Default, ToggleSize::Sm).child(icon(Icon::Italic)),
+            ))
+            .child(demo(
+                "ToggleLargeDemo.vue",
+                toggle(ToggleVariant::Default, ToggleSize::Lg).child(icon(Icon::Italic)),
+            ))
+            .child(demo(
+                "ToggleTextDemo.vue",
+                toggle(ToggleVariant::Default, ToggleSize::Default)
+                    .child(icon(Icon::Italic))
+                    .child("Italic"),
+            )),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

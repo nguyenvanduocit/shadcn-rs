@@ -187,6 +187,10 @@ pub fn thread() -> Div {
 
 /// The reader's turn: a muted bubble on the right.
 pub fn user_turn(words: &str) -> Div {
+    user_turn_text(text(words))
+}
+
+pub fn user_turn_text(words: gui::Text) -> Div {
     let p = MessageProps {
         align: BubbleAlign::End,
         ..MessageProps::default()
@@ -195,7 +199,7 @@ pub fn user_turn(words: &str) -> Div {
         variant: BubbleVariant::Muted,
         align: BubbleAlign::End,
     };
-    message(p, |root| root.content(|content| content.child(bubble(b, text(words)))))
+    message(p, |root| root.content(|content| content.child(bubble(b, words))))
 }
 
 /// The agent's turn: `<MessageContent class="gap-4">` around `body`.
@@ -204,13 +208,10 @@ pub fn assistant_turn(body: impl IntoIterator<Item = Element>) -> Div {
     message(p, |root| root.content(|content| content.gap(16.0).children(body)))
 }
 
-/// The agent's prose: a paragraph, nothing while it is empty.
-pub fn said(words: &str) -> Element {
-    if words.is_empty() {
-        Element::Empty
-    } else {
-        text(words).into_element()
-    }
+/// A streaming answer occupies a row when its first text arrives.
+pub fn said_bound(read: impl Fn() -> String + Clone + 'static) -> Element {
+    let visible = read.clone();
+    gui::component::show(move || !visible().is_empty(), move || gui::text_bound(read.clone())).into_element()
 }
 
 /// A command's output: `<CodeBlock size="sm"><CodeBlockContent wrap class="max-h-64">`.
@@ -230,14 +231,14 @@ pub fn output(code: &str) -> Div {
 
 /// The outline button under the thread (`mt-auto self-start`), hidden while
 /// the script writes.
-pub fn replay(script: &Script, f: impl Fn() + 'static) -> Option<shadcn::Button> {
-    (!script.busy()).then(|| {
-        button(ButtonVariant::Outline, ButtonSize::Sm)
-            .margin_top(Length::Auto)
-            .align_self(Align::Start)
-            .child("Replay")
-            .on_click(move |_| f())
-    })
+pub fn replay(script: &Script, f: impl Fn() + 'static) -> shadcn::Button {
+    let script = script.clone();
+    button(ButtonVariant::Outline, ButtonSize::Sm)
+        .display(move || if script.busy() { Display::None } else { Display::Flex })
+        .margin_top(Length::Auto)
+        .align_self(Align::Start)
+        .child("Replay")
+        .on_click(move |_| f())
 }
 
 /// Let `ms` pass, running timers as they come due, as a window would.

@@ -4,13 +4,12 @@
 
 use gui::prelude::*;
 use gui::{Div, Element, Icon, ScenarioError, Signal, TextField, div, icon, text};
-use shadcn::focus::StateLook;
 use shadcn::{
     ButtonSize, ButtonVariant, Orientation, SidebarCollapsible, SidebarCx, SidebarMenuButtonProps,
     SidebarMenuButtonSize, SidebarMenuButtonVariant, SidebarMenuSubButtonSize, SidebarPart, SidebarProps, SidebarSide,
     SidebarVariant, avatar, breadcrumb, breadcrumb_link, breadcrumb_page, button, separator, sidebar_footer,
     sidebar_group, sidebar_group_content, sidebar_header, sidebar_input, sidebar_menu, sidebar_menu_skeleton,
-    sidebar_menu_sub_button, sidebar_menu_sub_item, sidebar_provider, sidebar_separator, theme,
+    sidebar_menu_sub_button, sidebar_menu_sub_item, sidebar_provider, sidebar_separator,
 };
 
 use crate::{Render, Shot, page};
@@ -33,10 +32,6 @@ const PROJECTS: [(&str, Icon); 3] = [
     ("Sales & Marketing", Icon::PieChart),
     ("Travel", Icon::Map),
 ];
-
-/// Whether sidebar-07 is open: the script presses ⌘B through it.
-#[derive(Clone, Copy)]
-struct SidebarOpen(Signal<bool>);
 
 /// The page's state.
 #[derive(Clone)]
@@ -61,38 +56,33 @@ pub fn render() -> Render {
         active: Signal::labeled("active", "History"),
         search: TextField::new(""),
     };
-    // The script reaches the sidebar through this to press ⌘B.
-    gui::provide(SidebarOpen(demo.open));
-    Box::new(move || {
-        let t = theme();
-        let frame = |w: Div| {
-            w.height(pct(100.0))
-                .border(1.0)
-                .border_color(t.border)
-                .radius(10.0)
-                .overflow(Overflow::Hidden)
-        };
-        page(
-            "Sidebar",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(16.0)
-                .flex(Flex::grow(1.0))
-                .min_height(0.0)
-                .child(controls(&demo))
-                .child(
-                    div()
-                        .display(Display::Flex)
-                        .gap(16.0)
-                        .height(472.0)
-                        .flex_shrink(0.0)
-                        .child(frame(div().flex(Flex::grow(1.0)).min_width(0.0)).child(sidebar_07(&demo)))
-                        .child(frame(div().width(258.0).flex_shrink(0.0)).child(parts(&demo))),
-                )
-                .child(crate::demo("SidebarDemo.vue", sidebar_demo())),
-        )
-    })
+    let frame = |w: Div| {
+        w.height(pct(100.0))
+            .border(1.0)
+            .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
+            .radius(10.0)
+            .overflow(Overflow::Hidden)
+    };
+    page(
+        "Sidebar",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(16.0)
+            .flex(Flex::grow(1.0))
+            .min_height(0.0)
+            .child(controls(&demo))
+            .child(
+                div()
+                    .display(Display::Flex)
+                    .gap(16.0)
+                    .height(472.0)
+                    .flex_shrink(0.0)
+                    .child(frame(div().flex(Flex::grow(1.0)).min_width(0.0)).child(sidebar_07(&demo)))
+                    .child(frame(div().width(258.0).flex_shrink(0.0)).child(parts(&demo))),
+            )
+            .child(crate::demo("SidebarDemo.vue", sidebar_demo())),
+    )
 }
 
 /// `SidebarDemo.vue`: one group of five links, and a trigger in the inset's
@@ -151,24 +141,29 @@ fn sidebar_demo() -> Element {
 /// Buttons choosing the variant, collapse mode and side.
 fn controls(demo: &Demo) -> Div {
     fn choice<T: Copy + PartialEq + 'static>(signal: &Signal<T>, options: &[(&'static str, T)]) -> Div {
-        let current = signal.get();
         div()
             .display(Display::Flex)
             .gap(4.0)
             .children(options.iter().map(|&(label, value)| {
                 let signal = *signal;
-                let variant = if value == current {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::Ghost
+                let variant = move || {
+                    if value == signal.get() {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Ghost
+                    }
                 };
                 button(variant, ButtonSize::Sm)
                     .child(label)
                     .on_click(move |_| signal.set(value))
             }))
     }
-    let t = theme();
-    let caption = |s: &'static str| text(s).text_size(14.0).line_height(20.0).text_color(t.muted_foreground);
+    let caption = |s: &'static str| {
+        text(s)
+            .text_size(14.0)
+            .line_height(20.0)
+            .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
+    };
     div()
         .display(Display::Flex)
         .align_items(Align::Center)
@@ -282,10 +277,9 @@ fn identity(cx: SidebarCx<'_>, tile: impl IntoElement, name: &str, detail: &str)
 }
 
 fn team_switcher(cx: SidebarCx<'_>) -> Div {
-    let t = theme();
     let logo = tile(icon(Icon::GalleryVerticalEnd))
-        .background(t.sidebar_primary)
-        .text_color(t.sidebar_primary_foreground);
+        .background(crate::palette_color(shadcn::theme::ColorRole::SidebarPrimary))
+        .text_color(crate::palette_color(shadcn::theme::ColorRole::SidebarPrimaryForeground));
     identity(cx, logo, "Acme Inc", "Enterprise")
 }
 
@@ -350,7 +344,7 @@ fn nav_main(cx: SidebarCx<'_>, demo: &Demo) -> Div {
 }
 
 fn nav_projects(cx: SidebarCx<'_>, demo: &Demo) -> Div {
-    let t = theme();
+    let t = shadcn::use_theme();
     let (open, collapsible) = (demo.open, demo.collapsible);
     let items = PROJECTS.iter().map(|&(name, glyph)| {
         let active = demo.active;
@@ -375,11 +369,13 @@ fn nav_projects(cx: SidebarCx<'_>, demo: &Demo) -> Div {
             .when(true, |b| {
                 // Over the button's rest: its hover and press text stay over it.
                 let i = b.node_interaction();
-                let b = b.text_color(t.sidebar_foreground.opacity(0.7));
-                match i {
-                    Some(i) => b.text_color_while(move || i.hovered() || i.pressed(), t.sidebar_accent_foreground),
-                    None => b,
-                }
+                b.text_color(move || {
+                    if i.is_some_and(|i| i.hovered() || i.pressed()) {
+                        t.colors().sidebar_accent_foreground
+                    } else {
+                        t.colors().sidebar_foreground.opacity(0.7)
+                    }
+                })
             })
             .child(icon(Icon::Ellipsis))
             .child(
@@ -404,8 +400,8 @@ fn nav_projects(cx: SidebarCx<'_>, demo: &Demo) -> Div {
 
 fn inset<'s>(cx: SidebarCx<'s>, demo: &Demo) -> SidebarPart<'s> {
     let (open, collapsible) = (demo.open, demo.collapsible);
-    let t = theme();
-    let placeholder = || div().background(t.muted.opacity(0.5)).radius(14.0);
+    let t = shadcn::use_theme();
+    let placeholder = || div().background(move || t.colors().muted.opacity(0.5)).radius(14.0);
     let crumbs = breadcrumb(move |cx| {
         cx.list()
             .child(cx.item().child(breadcrumb_link("Building Your Application")))
@@ -605,9 +601,14 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     let (x, y) = centre(s, Some("Models"), "sidebar-menu-button")?;
     s.hover(x, y);
     s.frame("collapsed tooltip")?;
-    // Scenario presses only named keys, so ⌘B runs the provider's action directly.
-    let open = gui::use_context::<SidebarOpen>().ok_or_else(|| ScenarioError::Unhandled("no sidebar state".into()))?;
-    s.act("⌘B", || open.0.update(|o| *o = !*o));
+    s.shortcut(
+        'b',
+        gui::Modifiers {
+            command: cfg!(target_os = "macos"),
+            control: !cfg!(target_os = "macos"),
+            ..Default::default()
+        },
+    );
     s.frame("expanded by shortcut")?;
     // The rail's right half lies under the inset, which is drawn after it.
     let (x, y) = centre(s, None, "sidebar-rail")?;

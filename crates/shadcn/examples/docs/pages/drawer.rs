@@ -40,87 +40,85 @@ fn scrolling(direction: DrawerDirection, half_height: bool) -> shadcn::ModalRoot
 
 pub fn render() -> Render {
     let goal = Signal::labeled("goal", 350_i32);
-    Box::new(move || {
-        let t = use_theme();
-        let step = |delta: i32, glyph: Icon| {
-            button(ButtonVariant::Outline, ButtonSize::Icon)
-                .height(32.0)
-                .width(32.0)
-                .flex_shrink(0.0)
-                .radius(9999.0)
-                .disabled(move || {
-                    if delta < 0 {
-                        goal.get() <= 200
-                    } else {
-                        goal.get() >= 400
-                    }
-                })
-                .on_click(move |_| goal.update(|g| *g = g.saturating_add(delta)))
-                .child(icon(glyph))
-        };
-        let goal_demo = drawer(DrawerDirection::Down, "Move Goal", |p| {
-            p.inner(div().margin_x(Length::Auto).width(pct(100.0)).max_width(384.0))
-                .description("Set your daily activity goal.")
-                .child(
-                    div()
-                        .padding(16.0)
-                        .padding_bottom(0.0)
-                        .child(
-                            div()
-                                .display(Display::Flex)
-                                .align_items(Align::Center)
-                                .justify_content(Justify::Center)
-                                .gap(8.0)
-                                .child(step(-10, Icon::Minus))
-                                .child(
-                                    div()
-                                        .flex(Flex::grow(1.0))
-                                        .text_align(TextAlign::Center)
-                                        .child(
-                                            gui::text_bound(move || goal.get().to_string())
-                                                .text_size(72.0)
-                                                .line_height(72.0)
-                                                .font_weight(700)
-                                                .tracking(-0.025),
-                                        )
-                                        .child(text("CALORIES/DAY").text_size(11.2).line_height(16.0).text_color(
-                                            t.bind_ink(shadcn::theme::Tone::role(
-                                                shadcn::theme::ColorRole::MutedForeground,
-                                            )),
-                                        )),
-                                )
-                                .child(step(10, Icon::Plus)),
-                        )
-                        .child(div().margin_top(12.0).height(120.0)),
-                )
-                .footer(|f| {
-                    f.child(button(ButtonVariant::Default, ButtonSize::Default).child("Submit"))
-                        .close(button(ButtonVariant::Outline, ButtonSize::Default).child("Cancel"))
-                })
-        })
-        .trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Open Drawer"));
-        let sides_demo = div()
-            .display(Display::Flex)
-            .flex_wrap(true)
-            .gap(8.0)
-            .children(SIDES.iter().map(|(name, dir)| {
-                let vertical = matches!(dir, DrawerDirection::Up | DrawerDirection::Down);
-                scrolling(*dir, vertical).trigger(button(ButtonVariant::Outline, ButtonSize::Default).child(*name))
-            }));
-        page(
-            "Drawer",
-            gui::column(|column| {
-                column.hug(demo("DrawerDemo.vue", goal_demo));
-                column.hug(demo("DrawerSides.vue", sides_demo));
-                column.hug(demo(
-                    "DrawerScrollableContent.vue",
-                    scrolling(DrawerDirection::Right, false)
-                        .trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Scrollable Content")),
-                ));
+    let t = use_theme();
+    let step = |delta: i32, glyph: Icon| {
+        button(ButtonVariant::Outline, ButtonSize::Icon)
+            .height(32.0)
+            .width(32.0)
+            .flex_shrink(0.0)
+            .radius(9999.0)
+            .disabled(move || {
+                if delta < 0 {
+                    goal.get() <= 200
+                } else {
+                    goal.get() >= 400
+                }
             })
-            .gap(32.0),
-        )
+            .on_click(move |_| goal.update(|g| *g = g.saturating_add(delta)))
+            .child(icon(glyph))
+    };
+    let goal_demo = drawer(DrawerDirection::Down, "Move Goal", |p| {
+        p.inner(div().margin_x(Length::Auto).width(pct(100.0)).max_width(384.0))
+            .description("Set your daily activity goal.")
+            .child(
+                div()
+                    .padding(16.0)
+                    .padding_bottom(0.0)
+                    .child(
+                        div()
+                            .display(Display::Flex)
+                            .align_items(Align::Center)
+                            .justify_content(Justify::Center)
+                            .gap(8.0)
+                            .child(step(-10, Icon::Minus))
+                            .child(
+                                div()
+                                    .flex(Flex::grow(1.0))
+                                    .text_align(TextAlign::Center)
+                                    .child(
+                                        gui::text_bound(move || goal.get().to_string())
+                                            .text_size(72.0)
+                                            .line_height(72.0)
+                                            .font_weight(700)
+                                            .tracking(-0.025),
+                                    )
+                                    .child(text("CALORIES/DAY").text_size(11.2).line_height(16.0).text_color(
+                                        t.bind_ink(shadcn::theme::Tone::role(
+                                            shadcn::theme::ColorRole::MutedForeground,
+                                        )),
+                                    )),
+                            )
+                            .child(step(10, Icon::Plus)),
+                    )
+                    .child(div().margin_top(12.0).height(120.0)),
+            )
+            .footer(|f| {
+                f.child(button(ButtonVariant::Default, ButtonSize::Default).child("Submit"))
+                    .close(button(ButtonVariant::Outline, ButtonSize::Default).child("Cancel"))
+            })
     })
+    .trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Open Drawer"));
+    let sides_demo = div()
+        .display(Display::Flex)
+        .flex_wrap(true)
+        .gap(8.0)
+        .children(SIDES.iter().map(|(name, dir)| {
+            let vertical = matches!(dir, DrawerDirection::Up | DrawerDirection::Down);
+            scrolling(*dir, vertical).trigger(button(ButtonVariant::Outline, ButtonSize::Default).child(*name))
+        }));
+    page(
+        "Drawer",
+        gui::column(|column| {
+            column.hug(demo("DrawerDemo.vue", goal_demo));
+            column.hug(demo("DrawerSides.vue", sides_demo));
+            column.hug(demo(
+                "DrawerScrollableContent.vue",
+                scrolling(DrawerDirection::Right, false)
+                    .trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Scrollable Content")),
+            ));
+        })
+        .gap(32.0),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

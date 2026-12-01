@@ -9,12 +9,12 @@ use gui::prelude::*;
 use gui::{Bind, Div, Element, Icon, Signal, div, icon, text};
 use shadcn::{
     BadgeVariant, CodeBlockContentProps, CodeBlockProps, badge, code_block, code_block_copy_button, highlighted_lines,
-    tabs, theme,
+    tabs,
 };
 
 use super::Part;
-use super::catalog::{Catalog, Entry};
-use super::fidelity::{Verdicts, grade_badge};
+use super::catalog::Entry;
+use super::fidelity::Verdicts;
 use super::lift::Lifted;
 use super::prose::{h1, h2, h3, inline, lead};
 use super::source;
@@ -81,7 +81,6 @@ pub fn demo_title(page_title: &str, file: &str) -> String {
 }
 
 fn header(entry: &Entry) -> Div {
-    let t = theme();
     let doc = parse_doc(&entry.doc);
     let tags = div()
         .display(Display::Flex)
@@ -111,14 +110,13 @@ fn header(entry: &Entry) -> Div {
                 .text_size(14.0)
                 .line_height(20.0)
                 .line_height(LineHeight::Relative(1.625))
-                .text_color(t.muted_foreground)
+                .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
         }))
 }
 
 /// The demo's preview: `flex min-h-[350px] items-center justify-center p-10`
 /// in a bordered box, at the height a demo of a few controls reads well at.
 fn preview(demo: Element) -> Div {
-    let t = theme();
     div()
         .named("docs-preview")
         .width(pct(100.0))
@@ -128,13 +126,12 @@ fn preview(demo: Element) -> Div {
         .justify_content(Justify::Center)
         .radius(10.0)
         .border(1.0)
-        .border_color(t.border)
+        .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
         .padding(24.0)
         .child(demo)
 }
 
 fn code_view(entry: &Entry, file: &str) -> Div {
-    let t = theme();
     let Some(found) = source::demo_code(&entry.source, file) else {
         return div().child(
             inline(&format!(
@@ -143,7 +140,7 @@ fn code_view(entry: &Entry, file: &str) -> Div {
             ))
             .text_size(14.0)
             .line_height(20.0)
-            .text_color(t.muted_foreground),
+            .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
         );
     };
     let p = CodeBlockProps::default();
@@ -170,41 +167,50 @@ fn code_view(entry: &Entry, file: &str) -> Div {
                 ))
                 .text_size(14.0)
                 .line_height(20.0)
-                .text_color(t.muted_foreground),
+                .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
             )
         })
         .child(block)
 }
 
 /// A demo's block: its heading, file and verdict, then Preview | Code.
-fn demo_block(
-    entry: &Entry,
-    file: &'static str,
-    demo: Element,
-    code: impl Clone + FnOnce() -> Div + 'static,
-    verdicts: Signal<Rc<Verdicts>>,
-) -> Div {
-    let t = theme();
+fn demo_block(entry: &Entry, file: &'static str, demo: Element, verdicts: Signal<Rc<Verdicts>>) -> Div {
     let page = entry.page.name;
-    let grades = gui::component::dynamic_view(
-        move || {
-            verdicts.with(|v| {
-                let (light, dark) = v.of(page, file);
-                [light, dark].map(|j| j.map(|j| (j.grade, j.score.to_bits())))
-            })
-        },
-        move |_| {
-            verdicts.with_untracked(|v| {
-                let (light, dark) = v.of(page, file);
-                div()
-                    .margin_left(Length::Auto)
-                    .display(Display::Flex)
-                    .gap(6.0)
-                    .when_some(light, |d, j| d.child(grade_badge(Some("Light"), j)))
-                    .when_some(dark, |d, j| d.child(grade_badge(Some("Dark"), j)))
-            })
-        },
-    );
+    let grades = div()
+        .margin_left(Length::Auto)
+        .display(Display::Flex)
+        .gap(6.0)
+        .children(["Light", "Dark"].map(|mode| {
+            use crate::verdict::Grade;
+            let current = move || {
+                verdicts.with(|v| {
+                    let (light, dark) = v.of(page, file);
+                    (if mode == "Light" { light } else { dark }).map(|j| (j.grade, j.score))
+                })
+            };
+            gui::component::each(
+                move || {
+                    current()
+                        .into_iter()
+                        .map(|(grade, score)| (grade, score.to_bits()))
+                        .collect()
+                },
+                |(grade, _)| match grade {
+                    Grade::Pass => 0,
+                    Grade::Warn => 1,
+                    Grade::Fail => 2,
+                    Grade::Better => 3,
+                },
+                move |row| {
+                    let (grade, _) = row.item();
+                    let (variant, glyph) = super::fidelity::grade_look(grade);
+                    badge(variant).child(icon(glyph)).child(gui::text_bound(move || {
+                        let (grade, bits) = row.item();
+                        format!("{mode} {grade} {:.0}", f64::from_bits(bits))
+                    }))
+                },
+            )
+        }));
     let heading = div()
         .display(Display::Flex)
         .align_items(Align::Center)
@@ -215,31 +221,23 @@ fn demo_block(
                 .font_family(FontFamily::GEIST_MONO)
                 .text_size(12.0)
                 .line_height(16.0)
-                .text_color(t.muted_foreground),
+                .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
         )
         .child(grades);
-    // The page supplies a new description when it renders. Keep the tabs
-    // mounted and deliver that description to the preview through its slot.
-    let shown = gui::component(gui::Slot(demo), move |outer| {
-        let slot = outer.props();
-        let code = code();
-        let shown = tabs(Bind::default_value("preview".to_owned()), move |cx| {
-            let demo = gui::component((), move |_| move || slot.with(|s| s.0.clone())).named("docs-demo");
-            vec![
-                cx.list(|l| {
-                    vec![
-                        l.trigger_with("preview", "Preview", icon(Icon::Eye)).child("Preview"),
-                        l.trigger_with("code", "Code", icon(Icon::Code2)).child("Code"),
-                    ]
-                }),
-                cx.content("preview").child(preview(demo.into_element())).finish(),
-                cx.content("code").child(code.clone()).finish(),
-            ]
-        })
-        .gap(12.0)
-        .into_element();
-        move || shown.clone()
-    });
+    let code = code_view(entry, file);
+    let shown = tabs(Bind::default_value("preview".to_owned()), move |cx| {
+        vec![
+            cx.list(|l| {
+                vec![
+                    l.trigger_with("preview", "Preview", icon(Icon::Eye)).child("Preview"),
+                    l.trigger_with("code", "Code", icon(Icon::Code2)).child("Code"),
+                ]
+            }),
+            cx.content("preview").child(preview(demo.clone())).finish(),
+            cx.content("code").child(code.clone()).finish(),
+        ]
+    })
+    .gap(12.0);
     div()
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
@@ -249,24 +247,13 @@ fn demo_block(
 }
 
 /// The page of `entry`, from its lifted gallery page.
-pub fn parts(catalog: &Rc<Catalog>, index: usize, lifted: Lifted, verdicts: Signal<Rc<Verdicts>>) -> Vec<Part> {
-    let Some(entry) = catalog.entries.get(index) else {
-        return Vec::new();
-    };
-    let t = theme();
+pub fn parts(entry: &Entry, lifted: Lifted, verdicts: Signal<Rc<Verdicts>>) -> Vec<Part> {
     let mut parts = vec![Part::new("top", None, header(entry))];
     for (file, demo) in lifted.demos {
-        let catalog = Rc::clone(catalog);
-        let code = move || {
-            catalog
-                .entries
-                .get(index)
-                .map_or_else(div, |entry| code_view(entry, file))
-        };
         parts.push(Part::keyed(
             gui::key_of(file),
             Some(demo_title(&entry.title, file)),
-            demo_block(entry, file, demo, code, verdicts),
+            demo_block(entry, file, demo, verdicts),
         ));
     }
     if let Some(rest) = lifted.rest {
@@ -282,7 +269,7 @@ pub fn parts(catalog: &Rc<Catalog>, index: usize, lifted: Lifted, verdicts: Sign
                     text("The gallery page's own examples, beyond shadcn-vue's demos.")
                         .text_size(14.0)
                         .line_height(20.0)
-                        .text_color(t.muted_foreground),
+                        .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
                 )
                 // The gallery lays its page out at its own widths: wider than
                 // the column, it scrolls sideways rather than run under "On this page".

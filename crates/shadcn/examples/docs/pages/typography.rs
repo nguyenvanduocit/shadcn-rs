@@ -3,7 +3,6 @@
 
 use gui::prelude::*;
 use gui::{Div, ScenarioError, Signal, Text, Track, div, span, text};
-use shadcn::theme;
 
 use crate::{Render, Shot, demo, page};
 
@@ -35,7 +34,7 @@ fn h1(title: &str) -> Text {
 fn h2(title: &str) -> Div {
     div()
         .border_bottom(1.0)
-        .border_color(theme().border)
+        .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
         .padding_bottom(8.0)
         .child(
             text(title)
@@ -65,7 +64,7 @@ fn blockquote() -> Div {
     div()
         .margin_top(24.0)
         .border_left(2.0)
-        .border_color(theme().border)
+        .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
         .padding_left(24.0)
         .child(text(QUOTE).italic(true))
 }
@@ -96,16 +95,17 @@ fn list() -> Div {
 /// one gives each column a share of the width in proportion to its
 /// max-content width, measured there as 352 and 415 of 767.
 fn table() -> Div {
-    let t = theme();
     let cells = TREASURY.iter().enumerate().flat_map(|(row, cells)| {
         cells.map(|cell| {
             div()
                 .border_right(1.0)
                 .border_bottom(1.0)
-                .border_color(t.border)
+                .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
                 .padding_x(16.0)
                 .padding_y(8.0)
-                .when(row > 0 && row % 2 == 0, |d| d.background(t.muted))
+                .when(row > 0 && row % 2 == 0, |d| {
+                    d.background(crate::palette_color(shadcn::theme::ColorRole::Muted))
+                })
                 .child(text(cell).when(row == 0, |e| e.font_weight(700)))
         })
     });
@@ -116,32 +116,30 @@ fn table() -> Div {
             .width(pct(100.0))
             .border_top(1.0)
             .border_left(1.0)
-            .border_color(t.border)
+            .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
             .children(cells),
     )
 }
 
 pub fn render() -> Render {
     let followed = Signal::labeled("plan link followed", 0_u32);
-    Box::new(move || {
-        let t = theme();
-        let follow = followed;
-        let plan = text("The king thought long and hard, and finally came up with ")
-            .line_height(28.0)
-            .margin_top(24.0)
-            .span(
-                span("a brilliant plan")
-                    .text_color(t.primary)
-                    .font_weight(500)
-                    .underline(true)
-                    .underline_offset(4.0)
-                    .cursor(Cursor::Pointer)
-                    .on_click(move |_| follow.update(|n| *n = n.saturating_add(1))),
-            )
-            .span(": he would tax the jokes in the kingdom.");
-        let story = div()
+    let follow = followed;
+    let plan = text("The king thought long and hard, and finally came up with ")
+        .line_height(28.0)
+        .margin_top(24.0)
+        .span(
+            span("a brilliant plan")
+                .text_color(crate::palette_color(shadcn::theme::ColorRole::Primary))
+                .font_weight(500)
+                .underline(true)
+                .underline_offset(4.0)
+                .cursor(Cursor::Pointer)
+                .on_click(move |_| follow.update(|n| *n = n.saturating_add(1))),
+        )
+        .span(": he would tax the jokes in the kingdom.");
+    let story = div()
             .child(h1("Taxing Laughter: The Joke Tax Chronicles"))
-            .child(text(LEAD).text_color(t.muted_foreground).text_size(20.0).line_height(28.0).line_height(28.0).margin_top(24.0))
+            .child(text(LEAD).text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)).text_size(20.0).line_height(28.0).line_height(28.0).margin_top(24.0))
             .child(h2("The King's Plan").margin_top(40.0))
             .child(plan)
             .child(blockquote())
@@ -157,7 +155,7 @@ pub fn render() -> Render {
             .child(table())
             .child(p("The king, seeing how much happier his subjects were, realized the error of his ways and repealed the joke tax. Jokester was declared a hero, and the kingdom lived happily ever after."))
             .child(p("The moral of the story is: never underestimate the power of a good laugh and always be careful of bad ideas."));
-        page(
+    page(
             "Typography",
             div()
                 .display(Display::Flex).flex_direction(FlexDirection::Column)
@@ -185,7 +183,7 @@ pub fn render() -> Render {
                     div()
                         .position(Position::Relative)
                         .radius(4.0)
-                        .background(t.muted)
+                        .background(crate::palette_color(shadcn::theme::ColorRole::Muted))
                         .padding_x(4.8)
                         .padding_y(3.2)
                         .font_family(FontFamily::GEIST_MONO)
@@ -197,7 +195,7 @@ pub fn render() -> Render {
                     "TypographyLead.vue",
                     text("A modal dialog that interrupts the user with important content and expects a response.")
                         .text_size(20.0).line_height(28.0)
-                        .text_color(t.muted_foreground),
+                        .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
                 ))
                 .child(demo(
                     "TypographyLarge.vue",
@@ -209,11 +207,10 @@ pub fn render() -> Render {
                 ))
                 .child(demo(
                     "TypographyMuted.vue",
-                    text("Enter your email address.").text_size(14.0).line_height(20.0).text_color(t.muted_foreground),
+                    text("Enter your email address.").text_size(14.0).line_height(20.0).text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
                 ))
                 .child(demo("TypographyTable.vue", table())),
         )
-    })
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

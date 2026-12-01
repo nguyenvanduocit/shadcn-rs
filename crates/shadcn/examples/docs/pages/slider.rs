@@ -1,6 +1,6 @@
 use gui::prelude::*;
-use gui::{Modifiers, NamedKey, ScenarioError, Signal, div, text};
-use shadcn::{Orientation, label, slider, theme};
+use gui::{Modifiers, NamedKey, ScenarioError, Signal, div};
+use shadcn::{Orientation, label, slider};
 
 use crate::{Render, Shot, demo, page, section};
 
@@ -20,79 +20,77 @@ fn spot(s: &Shot, name: &str, nth: usize) -> Result<(f32, f32, f32), ScenarioErr
 
 pub fn render() -> Render {
     let temperature = Signal::labeled("temperature", vec![0.3_f64, 0.7]);
-    Box::new(move || {
-        let t = theme();
-        let shown = temperature
+    let shown = move || {
+        temperature
             .get()
             .iter()
             .map(f64::to_string)
             .collect::<Vec<_>>()
-            .join(", ");
-        page(
-            "Slider",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo(
-                    "SliderDemo.vue",
-                    div().width(pct(100.0)).child(
-                        slider(Orientation::Horizontal)
-                            .default_value(vec![50.0])
-                            .width(Length::Fraction(0.6)),
-                    ),
-                ))
-                .child(section(
-                    "Range, steps of ten, vertical, labelled, disabled",
-                    div()
-                        .display(Display::Flex)
-                        .gap(48.0)
-                        .child(
-                            div()
-                                .display(Display::Flex)
-                                .flex_direction(FlexDirection::Column)
-                                .width(384.0)
-                                .gap(24.0)
-                                .child(slider(Orientation::Horizontal).default_value(vec![25.0, 50.0]))
-                                .child(
-                                    slider(Orientation::Horizontal)
-                                        .default_value(vec![10.0, 20.0])
-                                        .step(10.0),
-                                )
-                                .child(
-                                    div()
-                                        .display(Display::Grid)
-                                        .width(pct(100.0))
-                                        .gap(12.0)
-                                        .child(
-                                            div()
-                                                .display(Display::Flex)
-                                                .align_items(Align::Center)
-                                                .justify_content(Justify::Between)
-                                                .gap(8.0)
-                                                .child(label("Temperature"))
-                                                .child(
-                                                    text(shown)
-                                                        .text_size(14.0)
-                                                        .line_height(20.0)
-                                                        .text_color(t.muted_foreground),
+            .join(", ")
+    };
+    page(
+        "Slider",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(32.0)
+            .child(demo(
+                "SliderDemo.vue",
+                div().width(pct(100.0)).child(
+                    slider(Orientation::Horizontal)
+                        .default_value(vec![50.0])
+                        .width(Length::Fraction(0.6)),
+                ),
+            ))
+            .child(section(
+                "Range, steps of ten, vertical, labelled, disabled",
+                div()
+                    .display(Display::Flex)
+                    .gap(48.0)
+                    .child(
+                        div()
+                            .display(Display::Flex)
+                            .flex_direction(FlexDirection::Column)
+                            .width(384.0)
+                            .gap(24.0)
+                            .child(slider(Orientation::Horizontal).default_value(vec![25.0, 50.0]))
+                            .child(
+                                slider(Orientation::Horizontal)
+                                    .default_value(vec![10.0, 20.0])
+                                    .step(10.0),
+                            )
+                            .child(
+                                div()
+                                    .display(Display::Grid)
+                                    .width(pct(100.0))
+                                    .gap(12.0)
+                                    .child(
+                                        div()
+                                            .display(Display::Flex)
+                                            .align_items(Align::Center)
+                                            .justify_content(Justify::Between)
+                                            .gap(8.0)
+                                            .child(label("Temperature"))
+                                            .child(
+                                                gui::text_bound(shown).text_size(14.0).line_height(20.0).text_color(
+                                                    crate::palette_color(shadcn::theme::ColorRole::MutedForeground),
                                                 ),
-                                        )
-                                        .child(slider(Orientation::Horizontal).model(temperature).max(1.0).step(0.1)),
-                                )
-                                .child(slider(Orientation::Horizontal).default_value(vec![40.0]).disabled(true)),
-                        )
-                        .child(
-                            div()
-                                .display(Display::Flex)
-                                .align_items(Align::Center)
-                                .gap(24.0)
-                                .child(slider(Orientation::Vertical).default_value(vec![50.0]))
-                                .child(slider(Orientation::Vertical).default_value(vec![25.0])),
-                        ),
-                )),
-        )
-    })
+                                            ),
+                                    )
+                                    .child(slider(Orientation::Horizontal).model(temperature).max(1.0).step(0.1)),
+                            )
+                            .child(slider(Orientation::Horizontal).default_value(vec![40.0]).disabled(true)),
+                    )
+                    .child(
+                        div()
+                            .display(Display::Flex)
+                            .align_items(Align::Center)
+                            .gap(24.0)
+                            .child(slider(Orientation::Vertical).default_value(vec![50.0]))
+                            .child(slider(Orientation::Vertical).default_value(vec![25.0])),
+                    ),
+            )),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

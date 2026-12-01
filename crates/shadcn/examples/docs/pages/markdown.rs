@@ -6,7 +6,7 @@
 use gui::prelude::*;
 use gui::{Div, Element, Span, Text, div, span, text};
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
-use shadcn::{CodeBlockContentProps, CodeBlockProps, code_block, code_block_copy_button, highlighted_lines, theme};
+use shadcn::{CodeBlockContentProps, CodeBlockProps, code_block, code_block_copy_button, highlighted_lines};
 
 /// typeset's `--typeset-leading`.
 const LEADING: f32 = 1.75;
@@ -120,7 +120,7 @@ pub fn markdown(source: &str, size: f32) -> Div {
     )
     .text_size(size)
     .line_height(size * LEADING)
-    .text_color(theme().foreground)
+    .text_color(crate::palette_color(shadcn::theme::ColorRole::Foreground))
 }
 
 /// Put a finished block in the list item it belongs to, or at the top level.
@@ -164,7 +164,7 @@ fn code_span(code: &str, size: f32) -> Span {
         .font_family(FontFamily::GEIST_MONO)
         .text_size(em)
         .line_height(em * LEADING)
-        .background(theme().muted)
+        .background(crate::palette_color(shadcn::theme::ColorRole::Muted))
         .radius(6.0)
         .padding_x(4.0)
         .padding_y(2.0)
@@ -193,7 +193,6 @@ fn item(children: Vec<Element>, size: f32) -> Element {
 /// typeset's list: `padding-inline-start: 1.5em`, each item `0.5em` apart with
 /// its marker (muted) outside it and `0.4em` of room.
 fn list(ordered: Option<u64>, items: Vec<Element>, size: f32) -> Div {
-    let t = theme();
     let (indent, room, half) = (1.5 * size, 0.4 * size, 0.5 * size);
     div()
         .display(Display::Flex)
@@ -218,7 +217,7 @@ fn list(ordered: Option<u64>, items: Vec<Element>, size: f32) -> Div {
                         .display(Display::Flex)
                         .justify_content(Justify::End)
                         .padding_right(room)
-                        .text_color(t.muted_foreground)
+                        .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
                         .child(text(marker)),
                 )
                 .child(el)

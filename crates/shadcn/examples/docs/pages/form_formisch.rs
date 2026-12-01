@@ -21,7 +21,7 @@ const FILES: Files = Files {
 
 pub fn render() -> Render {
     let cards = Cards::new(Library::Formisch);
-    Box::new(move || page("Form (Formisch)", cards.view(&FILES).child(toaster())))
+    page("Form (Formisch)", cards.view(&FILES).child(toaster()))
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

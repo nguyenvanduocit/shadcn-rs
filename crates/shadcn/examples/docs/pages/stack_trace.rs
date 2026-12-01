@@ -5,7 +5,7 @@ use gui::prelude::*;
 use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon, text};
 use shadcn::{TraceStatus, trace, trace_collapsible, trace_icon, trace_line, trace_title};
 
-use super::thread::{Script, assistant_turn, chunks, frames, output, replay, said, thread, user_turn};
+use super::thread::{Script, assistant_turn, chunks, frames, output, replay, thread, user_turn};
 use crate::{Render, Shot, demo, page};
 
 const QUESTION: &str = "Reset the database and seed it.";
@@ -240,23 +240,33 @@ fn failed(open: &Signal<bool>, frames: &Signal<bool>, stack: &Stack, glyph: Icon
 }
 
 fn stack_trace_demo(turn: &Signal<Turn>, folds: &Folds, script: &Script) -> Div {
-    let now = turn.get();
-    let busy = script.busy();
-    let seed_stack = parse(SEED_STACK, |l| l.contains("node_modules") || l.contains("node:"));
-    let part = |step: Option<Step>, command: &str| match step {
-        None => None,
-        Some(Step::Called) => Some(called(command, busy).into_element()),
-        Some(Step::Ran) => Some(ran(&folds.reset, command, RESET_OUTPUT)),
-        Some(Step::Failed) => Some(failed(&folds.seed, &folds.frames, &seed_stack, Icon::Terminal)),
+    let value = *turn;
+    let activity = script.clone();
+    let row_folds = folds.clone();
+    let seed_stack = std::rc::Rc::new(parse(SEED_STACK, |l| l.contains("node_modules") || l.contains("node:")));
+    let part = |reset: bool, command: &'static str| {
+        let folds = row_folds.clone();
+        let seed_stack = seed_stack.clone();
+        let activity = activity.clone();
+        gui::component::dynamic_view(
+            move || value.with(|t| (if reset { t.reset } else { t.seed }, activity.busy())),
+            move |&(step, busy)| match step {
+                None => None,
+                Some(Step::Called) => Some(called(command, busy).into_element()),
+                Some(Step::Ran) => Some(ran(&folds.reset, command, RESET_OUTPUT)),
+                Some(Step::Failed) => Some(failed(&folds.seed, &folds.frames, &seed_stack, Icon::Terminal)),
+            },
+        )
     };
-    let steps = now
-        .reset
-        .is_some()
-        .then(|| trace().child(part(now.reset, RESET)).child(part(now.seed, SEED)));
+    let rows = trace().child(part(true, RESET)).child(part(false, SEED));
+    let steps = gui::component::show(move || value.with(|t| t.reset.is_some()), move || rows.clone());
     let (turn, folds, play) = (*turn, folds.clone(), script.clone());
     thread()
         .child(user_turn(QUESTION))
-        .child(assistant_turn([steps.into_element(), said(&now.text)]))
+        .child(assistant_turn([
+            steps.into_element(),
+            super::thread::said_bound(move || turn.with(|t| t.text.clone())),
+        ]))
         .child(replay(script, move || {
             let (turn, folds) = (turn, folds.clone());
             play.play(frames(Turn::replay(), move |step: &Turn| {
@@ -280,23 +290,21 @@ pub fn render() -> Render {
     let script = Script::new("stack replay");
     let invoice_open = Signal::labeled("invoice open", true);
     let invoice_frames = Signal::labeled("invoice frames open", false);
-    Box::new(move || {
-        let invoice = parse(INVOICE_STACK, |l| l.contains("node_modules"));
-        page(
-            "Stack trace",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .gap(32.0)
-                .child(demo("StackTraceDemo.vue", stack_trace_demo(&turn, &folds, &script)))
-                .child(demo(
-                    "StackTraceFramesDemo.vue",
-                    trace()
-                        .max_width(384.0)
-                        .child(failed(&invoice_open, &invoice_frames, &invoice, Icon::CircleX)),
-                )),
-        )
-    })
+    let invoice = parse(INVOICE_STACK, |l| l.contains("node_modules"));
+    page(
+        "Stack trace",
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .gap(32.0)
+            .child(demo("StackTraceDemo.vue", stack_trace_demo(&turn, &folds, &script)))
+            .child(demo(
+                "StackTraceFramesDemo.vue",
+                trace()
+                    .max_width(384.0)
+                    .child(failed(&invoice_open, &invoice_frames, &invoice, Icon::CircleX)),
+            )),
+    )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
