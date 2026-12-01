@@ -347,4 +347,21 @@ Machine rebooted ~08:28; /tmp/m10 wiped. Restored from transcripts (Write/Edit/R
 - PORT-content r1 started (Codex engineer). It folds in issues 29, 116 and 175.
 - PLOT-MARKS started (engine lane, issue 214). A mounted plot's bar width and offset will be tracked in place, which unblocks issue 116 for PORT-content. Issue 151 is resolved by POPFIX.
 - PLOT-MARKS done (c2449457, r2). A mounted plot's mark colour and bar width and offset are tracked in place. Paint and hover share one geometry. A pixel referee is independent of the hit code. Issues 214 and 216 are resolved. PORT-content applies the chart caller change.
+- PORT-content done (8a85f69b, r2). Content legacy is 0. Issues 29, 116, 175 and 217 are resolved. The resting-pointer tooltip (220) went to PLOT-HOVER, which is running (engine lane). AttachmentDemo at 99.9 against a 100 floor is issue 219 (S9E). S9D's Vega hunks (alert, badge, item, spinner) are still uncommitted.
+- D146 (EM): K8 splits.
+  - K8-PORT (port lane, cap 2, running): command, select and listbox, the docs app, the portable tests, and `docs/m10/k8-delete-list.md`.
+  - K8 (engine lane) starts after K8-PORT and PLOT-HOVER, with issues 45, 40, 102, 137, 155, 163, 207, 218, 71 and 103.
+  - Issues 105, 37, 118 and 177 go to RELEASE. Issues 33, 35, 126, 127 and 204 go to BACKLOG.
+- 2026-12-01: the PLOT-HOVER and K8-PORT engineer sessions had closed. Both were relaunched.
+  - K8-PORT has reached slice 0. It stopped on an engine gap: `Bind::value` takes a plain value, while ADR-0026 says value-or-closure.
+  - That gap is now the engine task BIND-VALUE (issue 221), which is running.
+  - The `cell_fields` audit fails at HEAD on SessionState, Origins and Diagnostics.log (issue 222). The architect is triaging it.
+- D147: the cell_fields rows are Plumbing (K8-PORT), and a `published()` gate goes in (FIELD-GATE, running).
+- D148 (architect) ruled on three questions:
+  - a write's base is the current value;
+  - the gallery page runs once, and its demo set is fixed (GALLERY, after K8-PORT);
+  - the carousel lint hit is a false positive.
+- BIND-VALUE done (262e139f, r2). A callback bind follows the getter in place, and a getter is read-only (in release too).
+- K8-PORT r2 is running: it ports 5 tests that had been wrongly put on the delete list.
+- PLOT-HOVER r1 failed with 5 IMPORTANT findings from one root cause: a second resting-pointer path that bypasses the window hit test. It is now in an architect design step.
 - The road to RELEASE after PORT-content: K8 (tests 112, gui-internal 18, slice 13 and docs-app 5, plus 18 K8 issues), then a full Vega run (R5 floor 96; the 85 on record is stale), API, and RELEASE (R7: the open issues on the path).

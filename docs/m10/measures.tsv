@@ -15966,3 +15966,1545 @@ date	commit	case	key	value	note
 2026-12-01 01:11	c2449457	content/stream	setups	0	
 2026-12-01 01:11	c2449457	content/stream	unmounts	0	
 2026-12-01 01:11	c2449457	content/stream	bindings	1	
+2026-12-01 10:19	8a85f69b	slice/options mount n=1000	alloc	120590	
+2026-12-01 10:19	8a85f69b	slice/options mount n=1000	bytes	7.41709e+07	
+2026-12-01 10:19	8a85f69b	slice/options mount n=1000	frame_alloc	120416	
+2026-12-01 10:19	8a85f69b	slice/options mount n=1000	bindings	6002	
+2026-12-01 10:19	8a85f69b	slice/options mount n=1000	instr	5.28912e+08	
+2026-12-01 10:19	8a85f69b	slice/options mount n=1000	setups	0	
+2026-12-01 10:19	8a85f69b	slice/options mount n=1000	unmounts	0	
+2026-12-01 10:19	8a85f69b	slice/options mount n=10000	alloc	1.1922e+06	
+2026-12-01 10:19	8a85f69b	slice/options mount n=10000	bytes	7.33149e+08	
+2026-12-01 10:19	8a85f69b	slice/options mount n=10000	frame_alloc	1.19203e+06	
+2026-12-01 10:19	8a85f69b	slice/options mount n=10000	bindings	60002	
+2026-12-01 10:19	8a85f69b	slice/options mount n=10000	instr	5.23216e+09	
+2026-12-01 10:19	8a85f69b	slice/options mount n=10000	setups	0	
+2026-12-01 10:19	8a85f69b	slice/options mount n=10000	unmounts	0	
+2026-12-01 10:19	8a85f69b	slice/select close n=10	alloc	366	
+2026-12-01 10:19	8a85f69b	slice/select close n=10	bytes	156951	
+2026-12-01 10:19	8a85f69b	slice/select close n=10	frame_alloc	209	
+2026-12-01 10:19	8a85f69b	slice/select close n=10	bindings	23	
+2026-12-01 10:19	8a85f69b	slice/select close n=10	instr	2.3693e+06	
+2026-12-01 10:19	8a85f69b	slice/select close n=10	setups	0	
+2026-12-01 10:19	8a85f69b	slice/select close n=10	unmounts	0	
+2026-12-01 10:19	8a85f69b	slice/select open n=1000	alloc	31783	
+2026-12-01 10:19	8a85f69b	slice/select open n=1000	bytes	2.53254e+07	
+2026-12-01 10:19	8a85f69b	slice/select open n=1000	frame_alloc	29943	
+2026-12-01 10:19	8a85f69b	slice/select open n=1000	bindings	2003	
+2026-12-01 10:19	8a85f69b	slice/select open n=1000	instr	2.09459e+08	
+2026-12-01 10:19	8a85f69b	slice/select open n=1000	setups	0	
+2026-12-01 10:19	8a85f69b	slice/select open n=1000	unmounts	0	
+2026-12-01 10:19	8a85f69b	slice/select close n=1000	alloc	14600	
+2026-12-01 10:19	8a85f69b	slice/select close n=1000	bytes	1.52059e+07	
+2026-12-01 10:19	8a85f69b	slice/select close n=1000	frame_alloc	14426	
+2026-12-01 10:19	8a85f69b	slice/select close n=1000	bindings	2003	
+2026-12-01 10:19	8a85f69b	slice/select close n=1000	instr	1.56998e+08	
+2026-12-01 10:19	8a85f69b	slice/select close n=1000	setups	0	
+2026-12-01 10:19	8a85f69b	slice/select close n=1000	unmounts	1	
+2026-12-01 10:19	8a85f69b	slice/tab change not kept n=5	alloc	367	
+2026-12-01 10:19	8a85f69b	slice/tab change not kept n=5	bytes	136680	
+2026-12-01 10:19	8a85f69b	slice/tab change not kept n=5	frame_alloc	173	
+2026-12-01 10:19	8a85f69b	slice/tab change not kept n=5	bindings	12	
+2026-12-01 10:19	8a85f69b	slice/tab change not kept n=5	instr	1.9171e+06	
+2026-12-01 10:19	8a85f69b	slice/tab change not kept n=5	setups	0	
+2026-12-01 10:19	8a85f69b	slice/tab change not kept n=5	unmounts	1	
+2026-12-01 10:19	8a85f69b	slice/tab change kept n=500	alloc	1295	
+2026-12-01 10:19	8a85f69b	slice/tab change kept n=500	bytes	829956	
+2026-12-01 10:19	8a85f69b	slice/tab change kept n=500	frame_alloc	1086	
+2026-12-01 10:19	8a85f69b	slice/tab change kept n=500	bindings	16	
+2026-12-01 10:19	8a85f69b	slice/tab change kept n=500	instr	2.03714e+07	
+2026-12-01 10:19	8a85f69b	slice/tab change kept n=500	setups	0	
+2026-12-01 10:19	8a85f69b	slice/tab change kept n=500	unmounts	0	
+2026-12-01 10:19	8a85f69b	slice/tab change not kept n=500	alloc	1402	
+2026-12-01 10:19	8a85f69b	slice/tab change not kept n=500	bytes	2.55982e+06	
+2026-12-01 10:19	8a85f69b	slice/tab change not kept n=500	frame_alloc	1185	
+2026-12-01 10:19	8a85f69b	slice/tab change not kept n=500	bindings	12	
+2026-12-01 10:19	8a85f69b	slice/tab change not kept n=500	instr	2.65877e+07	
+2026-12-01 10:19	8a85f69b	slice/tab change not kept n=500	setups	0	
+2026-12-01 10:19	8a85f69b	slice/tab change not kept n=500	unmounts	1	
+2026-12-01 10:19	8a85f69b	layout/hoisted shrink n=100	layout_calls	4	
+2026-12-01 10:19	8a85f69b	layout/hoisted shrink n=100	layout_misses	2	
+2026-12-01 10:19	8a85f69b	layout/hoisted shrink n=100	overflow_walk	2	
+2026-12-01 10:19	8a85f69b	layout/hoisted shrink n=100	layout_scan	8	
+2026-12-01 10:19	8a85f69b	layout/hoisted shrink n=100	alloc	7	
+2026-12-01 10:19	8a85f69b	layout/hoisted shrink n=1000	layout_calls	4	
+2026-12-01 10:19	8a85f69b	layout/hoisted shrink n=1000	layout_misses	2	
+2026-12-01 10:19	8a85f69b	layout/hoisted shrink n=1000	overflow_walk	2	
+2026-12-01 10:19	8a85f69b	layout/hoisted shrink n=1000	layout_scan	8	
+2026-12-01 10:19	8a85f69b	layout/hoisted shrink n=1000	alloc	7	
+2026-12-01 10:19	8a85f69b	layout/hoisted shrink n=10000	layout_calls	4	
+2026-12-01 10:19	8a85f69b	layout/hoisted shrink n=10000	layout_misses	2	
+2026-12-01 10:19	8a85f69b	layout/hoisted shrink n=10000	overflow_walk	2	
+2026-12-01 10:19	8a85f69b	layout/hoisted shrink n=10000	layout_scan	8	
+2026-12-01 10:19	8a85f69b	layout/hoisted shrink n=10000	alloc	7	
+2026-12-01 10:19	8a85f69b	layout/adorned same-width n=100	layout_calls	2	
+2026-12-01 10:19	8a85f69b	layout/adorned same-width n=100	layout_misses	1	
+2026-12-01 10:19	8a85f69b	layout/adorned same-width n=100	overflow_walk	0	
+2026-12-01 10:19	8a85f69b	layout/adorned same-width n=100	layout_scan	8	
+2026-12-01 10:19	8a85f69b	layout/adorned same-width n=100	alloc	4	
+2026-12-01 10:19	8a85f69b	layout/adorned same-width n=1000	layout_calls	2	
+2026-12-01 10:19	8a85f69b	layout/adorned same-width n=1000	layout_misses	1	
+2026-12-01 10:19	8a85f69b	layout/adorned same-width n=1000	overflow_walk	0	
+2026-12-01 10:19	8a85f69b	layout/adorned same-width n=1000	layout_scan	8	
+2026-12-01 10:19	8a85f69b	layout/adorned same-width n=1000	alloc	4	
+2026-12-01 10:19	8a85f69b	layout/adorned same-width n=10000	layout_calls	2	
+2026-12-01 10:19	8a85f69b	layout/adorned same-width n=10000	layout_misses	1	
+2026-12-01 10:19	8a85f69b	layout/adorned same-width n=10000	overflow_walk	0	
+2026-12-01 10:19	8a85f69b	layout/adorned same-width n=10000	layout_scan	8	
+2026-12-01 10:19	8a85f69b	layout/adorned same-width n=10000	alloc	4	
+2026-12-01 10:19	8a85f69b	layout/adorned in-box n=100	layout_calls	2	
+2026-12-01 10:19	8a85f69b	layout/adorned in-box n=100	layout_misses	1	
+2026-12-01 10:19	8a85f69b	layout/adorned in-box n=100	overflow_walk	0	
+2026-12-01 10:19	8a85f69b	layout/adorned in-box n=100	layout_scan	8	
+2026-12-01 10:19	8a85f69b	layout/adorned in-box n=100	alloc	4	
+2026-12-01 10:19	8a85f69b	layout/adorned in-box n=1000	layout_calls	2	
+2026-12-01 10:19	8a85f69b	layout/adorned in-box n=1000	layout_misses	1	
+2026-12-01 10:19	8a85f69b	layout/adorned in-box n=1000	overflow_walk	0	
+2026-12-01 10:19	8a85f69b	layout/adorned in-box n=1000	layout_scan	8	
+2026-12-01 10:19	8a85f69b	layout/adorned in-box n=1000	alloc	4	
+2026-12-01 10:19	8a85f69b	layout/adorned in-box n=10000	layout_calls	2	
+2026-12-01 10:19	8a85f69b	layout/adorned in-box n=10000	layout_misses	1	
+2026-12-01 10:19	8a85f69b	layout/adorned in-box n=10000	overflow_walk	0	
+2026-12-01 10:19	8a85f69b	layout/adorned in-box n=10000	layout_scan	8	
+2026-12-01 10:19	8a85f69b	layout/adorned in-box n=10000	alloc	4	
+2026-12-01 10:19	8a85f69b	layout/initial containing block rename n=100	layout_calls	1	
+2026-12-01 10:19	8a85f69b	layout/initial containing block rename n=100	layout_misses	1	
+2026-12-01 10:19	8a85f69b	layout/initial containing block rename n=100	overflow_walk	0	
+2026-12-01 10:19	8a85f69b	layout/initial containing block rename n=100	layout_scan	4	
+2026-12-01 10:19	8a85f69b	layout/initial containing block rename n=100	alloc	2	
+2026-12-01 10:19	8a85f69b	layout/initial containing block rename n=1000	layout_calls	1	
+2026-12-01 10:19	8a85f69b	layout/initial containing block rename n=1000	layout_misses	1	
+2026-12-01 10:19	8a85f69b	layout/initial containing block rename n=1000	overflow_walk	0	
+2026-12-01 10:19	8a85f69b	layout/initial containing block rename n=1000	layout_scan	4	
+2026-12-01 10:19	8a85f69b	layout/initial containing block rename n=1000	alloc	2	
+2026-12-01 10:19	8a85f69b	layout/initial containing block rename n=10000	layout_calls	1	
+2026-12-01 10:19	8a85f69b	layout/initial containing block rename n=10000	layout_misses	1	
+2026-12-01 10:19	8a85f69b	layout/initial containing block rename n=10000	overflow_walk	0	
+2026-12-01 10:19	8a85f69b	layout/initial containing block rename n=10000	layout_scan	4	
+2026-12-01 10:19	8a85f69b	layout/initial containing block rename n=10000	alloc	2	
+2026-12-01 10:19	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_calls	2	
+2026-12-01 10:19	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_misses	1	
+2026-12-01 10:19	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	overflow_walk	1	
+2026-12-01 10:19	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_scan	4	
+2026-12-01 10:19	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_calls	2	
+2026-12-01 10:19	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_misses	1	
+2026-12-01 10:19	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	overflow_walk	1	
+2026-12-01 10:19	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_scan	4	
+2026-12-01 10:19	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_calls	2	
+2026-12-01 10:19	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_misses	1	
+2026-12-01 10:19	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	overflow_walk	1	
+2026-12-01 10:19	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_scan	4	
+2026-12-01 10:19	8a85f69b	layout/in-box rename n=100	layout_calls	4	
+2026-12-01 10:19	8a85f69b	layout/in-box rename n=100	layout_misses	2	
+2026-12-01 10:19	8a85f69b	layout/in-box rename n=100	overflow_walk	0	
+2026-12-01 10:19	8a85f69b	layout/in-box rename n=100	layout_scan	4	
+2026-12-01 10:19	8a85f69b	layout/in-box rename n=100	alloc	5	
+2026-12-01 10:19	8a85f69b	layout/in-box rename n=1000	layout_calls	4	
+2026-12-01 10:19	8a85f69b	layout/in-box rename n=1000	layout_misses	2	
+2026-12-01 10:19	8a85f69b	layout/in-box rename n=1000	overflow_walk	0	
+2026-12-01 10:19	8a85f69b	layout/in-box rename n=1000	layout_scan	4	
+2026-12-01 10:19	8a85f69b	layout/in-box rename n=1000	alloc	5	
+2026-12-01 10:19	8a85f69b	layout/in-box rename n=10000	layout_calls	4	
+2026-12-01 10:19	8a85f69b	layout/in-box rename n=10000	layout_misses	2	
+2026-12-01 10:19	8a85f69b	layout/in-box rename n=10000	overflow_walk	0	
+2026-12-01 10:19	8a85f69b	layout/in-box rename n=10000	layout_scan	4	
+2026-12-01 10:19	8a85f69b	layout/in-box rename n=10000	alloc	5	
+2026-12-01 10:19	8a85f69b	layout/escaping shrink n=100	layout_calls	4	
+2026-12-01 10:19	8a85f69b	layout/escaping shrink n=100	layout_misses	2	
+2026-12-01 10:19	8a85f69b	layout/escaping shrink n=100	overflow_walk	1	
+2026-12-01 10:19	8a85f69b	layout/escaping shrink n=100	layout_scan	4	
+2026-12-01 10:19	8a85f69b	layout/escaping shrink n=100	alloc	3	
+2026-12-01 10:19	8a85f69b	layout/escaping shrink n=1000	layout_calls	4	
+2026-12-01 10:19	8a85f69b	layout/escaping shrink n=1000	layout_misses	2	
+2026-12-01 10:19	8a85f69b	layout/escaping shrink n=1000	overflow_walk	1	
+2026-12-01 10:19	8a85f69b	layout/escaping shrink n=1000	layout_scan	4	
+2026-12-01 10:19	8a85f69b	layout/escaping shrink n=1000	alloc	3	
+2026-12-01 10:19	8a85f69b	layout/escaping shrink n=10000	layout_calls	4	
+2026-12-01 10:19	8a85f69b	layout/escaping shrink n=10000	layout_misses	2	
+2026-12-01 10:19	8a85f69b	layout/escaping shrink n=10000	overflow_walk	1	
+2026-12-01 10:19	8a85f69b	layout/escaping shrink n=10000	layout_scan	4	
+2026-12-01 10:19	8a85f69b	layout/escaping shrink n=10000	alloc	3	
+2026-12-01 10:19	8a85f69b	layout/same-width rename n=100	layout_calls	2	
+2026-12-01 10:19	8a85f69b	layout/same-width rename n=100	layout_misses	1	
+2026-12-01 10:19	8a85f69b	layout/same-width rename n=100	overflow_walk	0	
+2026-12-01 10:19	8a85f69b	layout/same-width rename n=100	layout_scan	4	
+2026-12-01 10:19	8a85f69b	layout/same-width rename n=100	alloc	2	
+2026-12-01 10:19	8a85f69b	layout/same-width rename n=1000	layout_calls	2	
+2026-12-01 10:19	8a85f69b	layout/same-width rename n=1000	layout_misses	1	
+2026-12-01 10:19	8a85f69b	layout/same-width rename n=1000	overflow_walk	0	
+2026-12-01 10:19	8a85f69b	layout/same-width rename n=1000	layout_scan	4	
+2026-12-01 10:19	8a85f69b	layout/same-width rename n=1000	alloc	2	
+2026-12-01 10:19	8a85f69b	layout/same-width rename n=10000	layout_calls	2	
+2026-12-01 10:19	8a85f69b	layout/same-width rename n=10000	layout_misses	1	
+2026-12-01 10:19	8a85f69b	layout/same-width rename n=10000	overflow_walk	0	
+2026-12-01 10:19	8a85f69b	layout/same-width rename n=10000	layout_scan	4	
+2026-12-01 10:19	8a85f69b	layout/same-width rename n=10000	alloc	2	
+2026-12-01 10:19	8a85f69b	base/scheme-switch	setups	0	
+2026-12-01 10:19	8a85f69b	base/scheme-switch	unmounts	0	
+2026-12-01 10:19	8a85f69b	base/scheme-switch	bindings	9	
+2026-12-01 10:19	8a85f69b	relocate/four-flips	setups	0	
+2026-12-01 10:19	8a85f69b	relocate/four-flips	unmounts	0	
+2026-12-01 10:19	8a85f69b	relocate/four-flips	bindings	4	
+2026-12-01 10:19	8a85f69b	relocate/sibling-writes	lift_writes	2	
+2026-12-01 10:19	8a85f69b	relocate/sibling-writes	dock_writes	2	
+2026-12-01 10:19	8a85f69b	overlay/dialog-open	setups	0	
+2026-12-01 10:19	8a85f69b	overlay/dialog-open	unmounts	0	
+2026-12-01 10:19	8a85f69b	overlay/dialog-open	bindings	13	
+2026-12-01 10:19	8a85f69b	overlay/dialog-open	renders	1	
+2026-12-01 10:19	8a85f69b	overlay/dialog-close	setups	0	
+2026-12-01 10:19	8a85f69b	overlay/dialog-close	unmounts	1	
+2026-12-01 10:19	8a85f69b	overlay/dialog-close	bindings	0	
+2026-12-01 10:19	8a85f69b	overlay/dialog-close	renders	0	
+2026-12-01 10:19	8a85f69b	overlay/tooltip-open	setups	0	
+2026-12-01 10:19	8a85f69b	overlay/tooltip-open	unmounts	0	
+2026-12-01 10:19	8a85f69b	overlay/tooltip-open	bindings	4	
+2026-12-01 10:19	8a85f69b	overlay/tooltip-open	renders	2	
+2026-12-01 10:19	8a85f69b	overlay/tooltip-close	setups	0	
+2026-12-01 10:19	8a85f69b	overlay/tooltip-close	unmounts	3	
+2026-12-01 10:19	8a85f69b	overlay/tooltip-close	bindings	1	
+2026-12-01 10:19	8a85f69b	overlay/tooltip-close	renders	0	
+2026-12-01 10:19	8a85f69b	overlay/toast-open	setups	0	
+2026-12-01 10:19	8a85f69b	overlay/toast-open	unmounts	0	
+2026-12-01 10:19	8a85f69b	overlay/toast-open	bindings	13	
+2026-12-01 10:19	8a85f69b	overlay/toast-open	renders	4	
+2026-12-01 10:19	8a85f69b	overlay/toast-close	setups	0	
+2026-12-01 10:19	8a85f69b	overlay/toast-close	unmounts	7	
+2026-12-01 10:19	8a85f69b	overlay/toast-close	bindings	0	
+2026-12-01 10:19	8a85f69b	overlay/toast-close	renders	0	
+2026-12-01 10:19	8a85f69b	layer_policy/four-flips	setups	0	
+2026-12-01 10:19	8a85f69b	layer_policy/four-flips	unmounts	0	
+2026-12-01 10:19	8a85f69b	layer_policy/four-flips	bindings	4	
+2026-12-01 10:19	8a85f69b	menu/open	setups	0	
+2026-12-01 10:19	8a85f69b	menu/open	unmounts	0	
+2026-12-01 10:19	8a85f69b	menu/open	bindings	22	
+2026-12-01 10:19	8a85f69b	menu/highlight	setups	0	
+2026-12-01 10:19	8a85f69b	menu/highlight	unmounts	0	
+2026-12-01 10:19	8a85f69b	menu/highlight	bindings	4	
+2026-12-01 10:19	8a85f69b	menu/submenu	setups	0	
+2026-12-01 10:19	8a85f69b	menu/submenu	unmounts	0	
+2026-12-01 10:19	8a85f69b	menu/submenu	bindings	22	
+2026-12-01 10:19	8a85f69b	data/accordion	setups	0	
+2026-12-01 10:19	8a85f69b	data/accordion	unmounts	0	
+2026-12-01 10:19	8a85f69b	data/accordion	bindings	3	
+2026-12-01 10:19	8a85f69b	data/accordion	key_reads	0	
+2026-12-01 10:19	8a85f69b	data/scroll	setups	0	
+2026-12-01 10:19	8a85f69b	data/scroll	unmounts	0	
+2026-12-01 10:19	8a85f69b	data/scroll	bindings	3	
+2026-12-01 10:19	8a85f69b	data/scroll	key_reads	38	
+2026-12-01 10:19	8a85f69b	data/type	setups	0	
+2026-12-01 10:19	8a85f69b	data/type	unmounts	0	
+2026-12-01 10:19	8a85f69b	data/type	bindings	0	
+2026-12-01 10:19	8a85f69b	data/type	key_reads	0	
+2026-12-01 10:19	8a85f69b	data/sort	setups	0	
+2026-12-01 10:19	8a85f69b	data/sort	unmounts	39	
+2026-12-01 10:19	8a85f69b	data/sort	bindings	152	
+2026-12-01 10:19	8a85f69b	data/sort	key_reads	1066	
+2026-12-01 10:19	8a85f69b	form/combobox-highlight	setups	0	
+2026-12-01 10:19	8a85f69b	form/combobox-highlight	unmounts	0	
+2026-12-01 10:19	8a85f69b	form/combobox-highlight	bindings	5	
+2026-12-01 10:19	8a85f69b	form/type	setups	0	
+2026-12-01 10:19	8a85f69b	form/type	unmounts	0	
+2026-12-01 10:19	8a85f69b	form/type	bindings	0	
+2026-12-01 10:19	8a85f69b	form/toggle	setups	0	
+2026-12-01 10:19	8a85f69b	form/toggle	unmounts	0	
+2026-12-01 10:19	8a85f69b	form/toggle	bindings	4	
+2026-12-01 10:19	8a85f69b	text_input_mode/lock-0	setups	0	
+2026-12-01 10:19	8a85f69b	text_input_mode/lock-0	unmounts	0	
+2026-12-01 10:19	8a85f69b	text_input_mode/lock-0	bindings	1	
+2026-12-01 10:19	8a85f69b	text_input_mode/lock-1000	setups	0	
+2026-12-01 10:19	8a85f69b	text_input_mode/lock-1000	unmounts	0	
+2026-12-01 10:19	8a85f69b	text_input_mode/lock-1000	bindings	1	
+2026-12-01 10:19	8a85f69b	restyle/toggle	setups	0	
+2026-12-01 10:19	8a85f69b	restyle/toggle	unmounts	0	
+2026-12-01 10:19	8a85f69b	restyle/toggle	bindings	1	
+2026-12-01 10:19	8a85f69b	content/point	setups	0	
+2026-12-01 10:19	8a85f69b	content/point	unmounts	0	
+2026-12-01 10:19	8a85f69b	content/point	bindings	1	
+2026-12-01 10:19	8a85f69b	content/stream	setups	0	
+2026-12-01 10:19	8a85f69b	content/stream	unmounts	0	
+2026-12-01 10:19	8a85f69b	content/stream	bindings	1	
+2026-12-01 10:20	8a85f69b	slice/options mount n=1000	alloc	120590	
+2026-12-01 10:20	8a85f69b	slice/options mount n=1000	bytes	7.41709e+07	
+2026-12-01 10:20	8a85f69b	slice/options mount n=1000	frame_alloc	120416	
+2026-12-01 10:20	8a85f69b	slice/options mount n=1000	bindings	6002	
+2026-12-01 10:20	8a85f69b	slice/options mount n=1000	instr	5.46948e+08	
+2026-12-01 10:20	8a85f69b	slice/options mount n=1000	setups	0	
+2026-12-01 10:20	8a85f69b	slice/options mount n=1000	unmounts	0	
+2026-12-01 10:20	8a85f69b	slice/options mount n=10000	alloc	1.1922e+06	
+2026-12-01 10:20	8a85f69b	slice/options mount n=10000	bytes	7.33149e+08	
+2026-12-01 10:20	8a85f69b	slice/options mount n=10000	frame_alloc	1.19203e+06	
+2026-12-01 10:20	8a85f69b	slice/options mount n=10000	bindings	60002	
+2026-12-01 10:20	8a85f69b	slice/options mount n=10000	instr	5.27504e+09	
+2026-12-01 10:20	8a85f69b	slice/options mount n=10000	setups	0	
+2026-12-01 10:20	8a85f69b	slice/options mount n=10000	unmounts	0	
+2026-12-01 10:20	8a85f69b	slice/select close n=10	alloc	366	
+2026-12-01 10:20	8a85f69b	slice/select close n=10	bytes	156951	
+2026-12-01 10:20	8a85f69b	slice/select close n=10	frame_alloc	209	
+2026-12-01 10:20	8a85f69b	slice/select close n=10	bindings	23	
+2026-12-01 10:20	8a85f69b	slice/select close n=10	instr	2.34237e+06	
+2026-12-01 10:20	8a85f69b	slice/select close n=10	setups	0	
+2026-12-01 10:20	8a85f69b	slice/select close n=10	unmounts	0	
+2026-12-01 10:20	8a85f69b	slice/select open n=1000	alloc	31782	
+2026-12-01 10:20	8a85f69b	slice/select open n=1000	bytes	2.53253e+07	
+2026-12-01 10:20	8a85f69b	slice/select open n=1000	frame_alloc	29943	
+2026-12-01 10:20	8a85f69b	slice/select open n=1000	bindings	2003	
+2026-12-01 10:20	8a85f69b	slice/select open n=1000	instr	2.11979e+08	
+2026-12-01 10:20	8a85f69b	slice/select open n=1000	setups	0	
+2026-12-01 10:20	8a85f69b	slice/select open n=1000	unmounts	0	
+2026-12-01 10:20	8a85f69b	slice/select close n=1000	alloc	14598	
+2026-12-01 10:20	8a85f69b	slice/select close n=1000	bytes	1.52058e+07	
+2026-12-01 10:20	8a85f69b	slice/select close n=1000	frame_alloc	14426	
+2026-12-01 10:20	8a85f69b	slice/select close n=1000	bindings	2003	
+2026-12-01 10:20	8a85f69b	slice/select close n=1000	instr	1.59177e+08	
+2026-12-01 10:20	8a85f69b	slice/select close n=1000	setups	0	
+2026-12-01 10:20	8a85f69b	slice/select close n=1000	unmounts	1	
+2026-12-01 10:20	8a85f69b	slice/tab change not kept n=5	alloc	363	
+2026-12-01 10:20	8a85f69b	slice/tab change not kept n=5	bytes	136680	
+2026-12-01 10:20	8a85f69b	slice/tab change not kept n=5	frame_alloc	173	
+2026-12-01 10:20	8a85f69b	slice/tab change not kept n=5	bindings	12	
+2026-12-01 10:20	8a85f69b	slice/tab change not kept n=5	instr	1.72582e+06	
+2026-12-01 10:20	8a85f69b	slice/tab change not kept n=5	setups	0	
+2026-12-01 10:20	8a85f69b	slice/tab change not kept n=5	unmounts	1	
+2026-12-01 10:20	8a85f69b	slice/tab change kept n=500	alloc	1300	
+2026-12-01 10:20	8a85f69b	slice/tab change kept n=500	bytes	830060	
+2026-12-01 10:20	8a85f69b	slice/tab change kept n=500	frame_alloc	1086	
+2026-12-01 10:20	8a85f69b	slice/tab change kept n=500	bindings	16	
+2026-12-01 10:20	8a85f69b	slice/tab change kept n=500	instr	2.05826e+07	
+2026-12-01 10:20	8a85f69b	slice/tab change kept n=500	setups	0	
+2026-12-01 10:20	8a85f69b	slice/tab change kept n=500	unmounts	0	
+2026-12-01 10:20	8a85f69b	slice/tab change not kept n=500	alloc	1407	
+2026-12-01 10:20	8a85f69b	slice/tab change not kept n=500	bytes	2.56013e+06	
+2026-12-01 10:20	8a85f69b	slice/tab change not kept n=500	frame_alloc	1185	
+2026-12-01 10:20	8a85f69b	slice/tab change not kept n=500	bindings	12	
+2026-12-01 10:20	8a85f69b	slice/tab change not kept n=500	instr	2.67415e+07	
+2026-12-01 10:20	8a85f69b	slice/tab change not kept n=500	setups	0	
+2026-12-01 10:20	8a85f69b	slice/tab change not kept n=500	unmounts	1	
+2026-12-01 10:20	8a85f69b	layout/hoisted shrink n=100	layout_calls	4	
+2026-12-01 10:20	8a85f69b	layout/hoisted shrink n=100	layout_misses	2	
+2026-12-01 10:20	8a85f69b	layout/hoisted shrink n=100	overflow_walk	2	
+2026-12-01 10:20	8a85f69b	layout/hoisted shrink n=100	layout_scan	8	
+2026-12-01 10:20	8a85f69b	layout/hoisted shrink n=100	alloc	7	
+2026-12-01 10:20	8a85f69b	layout/hoisted shrink n=1000	layout_calls	4	
+2026-12-01 10:20	8a85f69b	layout/hoisted shrink n=1000	layout_misses	2	
+2026-12-01 10:20	8a85f69b	layout/hoisted shrink n=1000	overflow_walk	2	
+2026-12-01 10:20	8a85f69b	layout/hoisted shrink n=1000	layout_scan	8	
+2026-12-01 10:20	8a85f69b	layout/hoisted shrink n=1000	alloc	7	
+2026-12-01 10:20	8a85f69b	layout/hoisted shrink n=10000	layout_calls	4	
+2026-12-01 10:20	8a85f69b	layout/hoisted shrink n=10000	layout_misses	2	
+2026-12-01 10:20	8a85f69b	layout/hoisted shrink n=10000	overflow_walk	2	
+2026-12-01 10:20	8a85f69b	layout/hoisted shrink n=10000	layout_scan	8	
+2026-12-01 10:20	8a85f69b	layout/hoisted shrink n=10000	alloc	7	
+2026-12-01 10:20	8a85f69b	layout/adorned same-width n=100	layout_calls	2	
+2026-12-01 10:20	8a85f69b	layout/adorned same-width n=100	layout_misses	1	
+2026-12-01 10:20	8a85f69b	layout/adorned same-width n=100	overflow_walk	0	
+2026-12-01 10:20	8a85f69b	layout/adorned same-width n=100	layout_scan	8	
+2026-12-01 10:20	8a85f69b	layout/adorned same-width n=100	alloc	4	
+2026-12-01 10:20	8a85f69b	layout/adorned same-width n=1000	layout_calls	2	
+2026-12-01 10:20	8a85f69b	layout/adorned same-width n=1000	layout_misses	1	
+2026-12-01 10:20	8a85f69b	layout/adorned same-width n=1000	overflow_walk	0	
+2026-12-01 10:20	8a85f69b	layout/adorned same-width n=1000	layout_scan	8	
+2026-12-01 10:20	8a85f69b	layout/adorned same-width n=1000	alloc	4	
+2026-12-01 10:20	8a85f69b	layout/adorned same-width n=10000	layout_calls	2	
+2026-12-01 10:20	8a85f69b	layout/adorned same-width n=10000	layout_misses	1	
+2026-12-01 10:20	8a85f69b	layout/adorned same-width n=10000	overflow_walk	0	
+2026-12-01 10:20	8a85f69b	layout/adorned same-width n=10000	layout_scan	8	
+2026-12-01 10:20	8a85f69b	layout/adorned same-width n=10000	alloc	4	
+2026-12-01 10:20	8a85f69b	layout/adorned in-box n=100	layout_calls	2	
+2026-12-01 10:20	8a85f69b	layout/adorned in-box n=100	layout_misses	1	
+2026-12-01 10:20	8a85f69b	layout/adorned in-box n=100	overflow_walk	0	
+2026-12-01 10:20	8a85f69b	layout/adorned in-box n=100	layout_scan	8	
+2026-12-01 10:20	8a85f69b	layout/adorned in-box n=100	alloc	4	
+2026-12-01 10:20	8a85f69b	layout/adorned in-box n=1000	layout_calls	2	
+2026-12-01 10:20	8a85f69b	layout/adorned in-box n=1000	layout_misses	1	
+2026-12-01 10:20	8a85f69b	layout/adorned in-box n=1000	overflow_walk	0	
+2026-12-01 10:20	8a85f69b	layout/adorned in-box n=1000	layout_scan	8	
+2026-12-01 10:20	8a85f69b	layout/adorned in-box n=1000	alloc	4	
+2026-12-01 10:20	8a85f69b	layout/adorned in-box n=10000	layout_calls	2	
+2026-12-01 10:20	8a85f69b	layout/adorned in-box n=10000	layout_misses	1	
+2026-12-01 10:20	8a85f69b	layout/adorned in-box n=10000	overflow_walk	0	
+2026-12-01 10:20	8a85f69b	layout/adorned in-box n=10000	layout_scan	8	
+2026-12-01 10:20	8a85f69b	layout/adorned in-box n=10000	alloc	4	
+2026-12-01 10:20	8a85f69b	layout/initial containing block rename n=100	layout_calls	1	
+2026-12-01 10:20	8a85f69b	layout/initial containing block rename n=100	layout_misses	1	
+2026-12-01 10:20	8a85f69b	layout/initial containing block rename n=100	overflow_walk	0	
+2026-12-01 10:20	8a85f69b	layout/initial containing block rename n=100	layout_scan	4	
+2026-12-01 10:20	8a85f69b	layout/initial containing block rename n=100	alloc	2	
+2026-12-01 10:20	8a85f69b	layout/initial containing block rename n=1000	layout_calls	1	
+2026-12-01 10:20	8a85f69b	layout/initial containing block rename n=1000	layout_misses	1	
+2026-12-01 10:20	8a85f69b	layout/initial containing block rename n=1000	overflow_walk	0	
+2026-12-01 10:20	8a85f69b	layout/initial containing block rename n=1000	layout_scan	4	
+2026-12-01 10:20	8a85f69b	layout/initial containing block rename n=1000	alloc	2	
+2026-12-01 10:20	8a85f69b	layout/initial containing block rename n=10000	layout_calls	1	
+2026-12-01 10:20	8a85f69b	layout/initial containing block rename n=10000	layout_misses	1	
+2026-12-01 10:20	8a85f69b	layout/initial containing block rename n=10000	overflow_walk	0	
+2026-12-01 10:20	8a85f69b	layout/initial containing block rename n=10000	layout_scan	4	
+2026-12-01 10:20	8a85f69b	layout/initial containing block rename n=10000	alloc	2	
+2026-12-01 10:20	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_calls	2	
+2026-12-01 10:20	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_misses	1	
+2026-12-01 10:20	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	overflow_walk	1	
+2026-12-01 10:20	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_scan	4	
+2026-12-01 10:20	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_calls	2	
+2026-12-01 10:20	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_misses	1	
+2026-12-01 10:20	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	overflow_walk	1	
+2026-12-01 10:20	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_scan	4	
+2026-12-01 10:20	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_calls	2	
+2026-12-01 10:20	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_misses	1	
+2026-12-01 10:20	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	overflow_walk	1	
+2026-12-01 10:20	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_scan	4	
+2026-12-01 10:20	8a85f69b	layout/in-box rename n=100	layout_calls	4	
+2026-12-01 10:20	8a85f69b	layout/in-box rename n=100	layout_misses	2	
+2026-12-01 10:20	8a85f69b	layout/in-box rename n=100	overflow_walk	0	
+2026-12-01 10:20	8a85f69b	layout/in-box rename n=100	layout_scan	4	
+2026-12-01 10:20	8a85f69b	layout/in-box rename n=100	alloc	5	
+2026-12-01 10:20	8a85f69b	layout/in-box rename n=1000	layout_calls	4	
+2026-12-01 10:20	8a85f69b	layout/in-box rename n=1000	layout_misses	2	
+2026-12-01 10:20	8a85f69b	layout/in-box rename n=1000	overflow_walk	0	
+2026-12-01 10:20	8a85f69b	layout/in-box rename n=1000	layout_scan	4	
+2026-12-01 10:20	8a85f69b	layout/in-box rename n=1000	alloc	5	
+2026-12-01 10:20	8a85f69b	layout/in-box rename n=10000	layout_calls	4	
+2026-12-01 10:20	8a85f69b	layout/in-box rename n=10000	layout_misses	2	
+2026-12-01 10:20	8a85f69b	layout/in-box rename n=10000	overflow_walk	0	
+2026-12-01 10:20	8a85f69b	layout/in-box rename n=10000	layout_scan	4	
+2026-12-01 10:20	8a85f69b	layout/in-box rename n=10000	alloc	5	
+2026-12-01 10:20	8a85f69b	layout/escaping shrink n=100	layout_calls	4	
+2026-12-01 10:20	8a85f69b	layout/escaping shrink n=100	layout_misses	2	
+2026-12-01 10:20	8a85f69b	layout/escaping shrink n=100	overflow_walk	1	
+2026-12-01 10:20	8a85f69b	layout/escaping shrink n=100	layout_scan	4	
+2026-12-01 10:20	8a85f69b	layout/escaping shrink n=100	alloc	3	
+2026-12-01 10:20	8a85f69b	layout/escaping shrink n=1000	layout_calls	4	
+2026-12-01 10:20	8a85f69b	layout/escaping shrink n=1000	layout_misses	2	
+2026-12-01 10:20	8a85f69b	layout/escaping shrink n=1000	overflow_walk	1	
+2026-12-01 10:20	8a85f69b	layout/escaping shrink n=1000	layout_scan	4	
+2026-12-01 10:20	8a85f69b	layout/escaping shrink n=1000	alloc	3	
+2026-12-01 10:20	8a85f69b	layout/escaping shrink n=10000	layout_calls	4	
+2026-12-01 10:20	8a85f69b	layout/escaping shrink n=10000	layout_misses	2	
+2026-12-01 10:20	8a85f69b	layout/escaping shrink n=10000	overflow_walk	1	
+2026-12-01 10:20	8a85f69b	layout/escaping shrink n=10000	layout_scan	4	
+2026-12-01 10:20	8a85f69b	layout/escaping shrink n=10000	alloc	3	
+2026-12-01 10:20	8a85f69b	layout/same-width rename n=100	layout_calls	2	
+2026-12-01 10:20	8a85f69b	layout/same-width rename n=100	layout_misses	1	
+2026-12-01 10:20	8a85f69b	layout/same-width rename n=100	overflow_walk	0	
+2026-12-01 10:20	8a85f69b	layout/same-width rename n=100	layout_scan	4	
+2026-12-01 10:20	8a85f69b	layout/same-width rename n=100	alloc	2	
+2026-12-01 10:20	8a85f69b	layout/same-width rename n=1000	layout_calls	2	
+2026-12-01 10:20	8a85f69b	layout/same-width rename n=1000	layout_misses	1	
+2026-12-01 10:20	8a85f69b	layout/same-width rename n=1000	overflow_walk	0	
+2026-12-01 10:20	8a85f69b	layout/same-width rename n=1000	layout_scan	4	
+2026-12-01 10:20	8a85f69b	layout/same-width rename n=1000	alloc	2	
+2026-12-01 10:20	8a85f69b	layout/same-width rename n=10000	layout_calls	2	
+2026-12-01 10:20	8a85f69b	layout/same-width rename n=10000	layout_misses	1	
+2026-12-01 10:20	8a85f69b	layout/same-width rename n=10000	overflow_walk	0	
+2026-12-01 10:20	8a85f69b	layout/same-width rename n=10000	layout_scan	4	
+2026-12-01 10:20	8a85f69b	layout/same-width rename n=10000	alloc	2	
+2026-12-01 10:20	8a85f69b	base/scheme-switch	setups	0	
+2026-12-01 10:20	8a85f69b	base/scheme-switch	unmounts	0	
+2026-12-01 10:20	8a85f69b	base/scheme-switch	bindings	9	
+2026-12-01 10:20	8a85f69b	relocate/four-flips	setups	0	
+2026-12-01 10:20	8a85f69b	relocate/four-flips	unmounts	0	
+2026-12-01 10:20	8a85f69b	relocate/four-flips	bindings	4	
+2026-12-01 10:20	8a85f69b	relocate/sibling-writes	lift_writes	2	
+2026-12-01 10:20	8a85f69b	relocate/sibling-writes	dock_writes	2	
+2026-12-01 10:20	8a85f69b	overlay/dialog-open	setups	0	
+2026-12-01 10:20	8a85f69b	overlay/dialog-open	unmounts	0	
+2026-12-01 10:20	8a85f69b	overlay/dialog-open	bindings	13	
+2026-12-01 10:20	8a85f69b	overlay/dialog-open	renders	1	
+2026-12-01 10:20	8a85f69b	overlay/dialog-close	setups	0	
+2026-12-01 10:20	8a85f69b	overlay/dialog-close	unmounts	1	
+2026-12-01 10:20	8a85f69b	overlay/dialog-close	bindings	0	
+2026-12-01 10:20	8a85f69b	overlay/dialog-close	renders	0	
+2026-12-01 10:20	8a85f69b	overlay/tooltip-open	setups	0	
+2026-12-01 10:20	8a85f69b	overlay/tooltip-open	unmounts	0	
+2026-12-01 10:20	8a85f69b	overlay/tooltip-open	bindings	4	
+2026-12-01 10:20	8a85f69b	overlay/tooltip-open	renders	2	
+2026-12-01 10:20	8a85f69b	overlay/tooltip-close	setups	0	
+2026-12-01 10:20	8a85f69b	overlay/tooltip-close	unmounts	3	
+2026-12-01 10:20	8a85f69b	overlay/tooltip-close	bindings	1	
+2026-12-01 10:20	8a85f69b	overlay/tooltip-close	renders	0	
+2026-12-01 10:20	8a85f69b	overlay/toast-open	setups	0	
+2026-12-01 10:20	8a85f69b	overlay/toast-open	unmounts	0	
+2026-12-01 10:20	8a85f69b	overlay/toast-open	bindings	13	
+2026-12-01 10:20	8a85f69b	overlay/toast-open	renders	4	
+2026-12-01 10:20	8a85f69b	overlay/toast-close	setups	0	
+2026-12-01 10:20	8a85f69b	overlay/toast-close	unmounts	7	
+2026-12-01 10:20	8a85f69b	overlay/toast-close	bindings	0	
+2026-12-01 10:20	8a85f69b	overlay/toast-close	renders	0	
+2026-12-01 10:20	8a85f69b	layer_policy/four-flips	setups	0	
+2026-12-01 10:20	8a85f69b	layer_policy/four-flips	unmounts	0	
+2026-12-01 10:20	8a85f69b	layer_policy/four-flips	bindings	4	
+2026-12-01 10:20	8a85f69b	menu/open	setups	0	
+2026-12-01 10:20	8a85f69b	menu/open	unmounts	0	
+2026-12-01 10:20	8a85f69b	menu/open	bindings	22	
+2026-12-01 10:20	8a85f69b	menu/highlight	setups	0	
+2026-12-01 10:20	8a85f69b	menu/highlight	unmounts	0	
+2026-12-01 10:20	8a85f69b	menu/highlight	bindings	4	
+2026-12-01 10:20	8a85f69b	menu/submenu	setups	0	
+2026-12-01 10:20	8a85f69b	menu/submenu	unmounts	0	
+2026-12-01 10:20	8a85f69b	menu/submenu	bindings	22	
+2026-12-01 10:20	8a85f69b	data/accordion	setups	0	
+2026-12-01 10:20	8a85f69b	data/accordion	unmounts	0	
+2026-12-01 10:20	8a85f69b	data/accordion	bindings	3	
+2026-12-01 10:20	8a85f69b	data/accordion	key_reads	0	
+2026-12-01 10:20	8a85f69b	data/scroll	setups	0	
+2026-12-01 10:20	8a85f69b	data/scroll	unmounts	0	
+2026-12-01 10:20	8a85f69b	data/scroll	bindings	3	
+2026-12-01 10:20	8a85f69b	data/scroll	key_reads	38	
+2026-12-01 10:20	8a85f69b	data/type	setups	0	
+2026-12-01 10:20	8a85f69b	data/type	unmounts	0	
+2026-12-01 10:20	8a85f69b	data/type	bindings	0	
+2026-12-01 10:20	8a85f69b	data/type	key_reads	0	
+2026-12-01 10:20	8a85f69b	data/sort	setups	0	
+2026-12-01 10:20	8a85f69b	data/sort	unmounts	39	
+2026-12-01 10:20	8a85f69b	data/sort	bindings	152	
+2026-12-01 10:20	8a85f69b	data/sort	key_reads	1066	
+2026-12-01 10:20	8a85f69b	form/combobox-highlight	setups	0	
+2026-12-01 10:20	8a85f69b	form/combobox-highlight	unmounts	0	
+2026-12-01 10:20	8a85f69b	form/combobox-highlight	bindings	5	
+2026-12-01 10:20	8a85f69b	form/type	setups	0	
+2026-12-01 10:20	8a85f69b	form/type	unmounts	0	
+2026-12-01 10:20	8a85f69b	form/type	bindings	0	
+2026-12-01 10:20	8a85f69b	form/toggle	setups	0	
+2026-12-01 10:20	8a85f69b	form/toggle	unmounts	0	
+2026-12-01 10:20	8a85f69b	form/toggle	bindings	4	
+2026-12-01 10:20	8a85f69b	text_input_mode/lock-0	setups	0	
+2026-12-01 10:20	8a85f69b	text_input_mode/lock-0	unmounts	0	
+2026-12-01 10:20	8a85f69b	text_input_mode/lock-0	bindings	1	
+2026-12-01 10:20	8a85f69b	text_input_mode/lock-1000	setups	0	
+2026-12-01 10:20	8a85f69b	text_input_mode/lock-1000	unmounts	0	
+2026-12-01 10:20	8a85f69b	text_input_mode/lock-1000	bindings	1	
+2026-12-01 10:20	8a85f69b	restyle/toggle	setups	0	
+2026-12-01 10:20	8a85f69b	restyle/toggle	unmounts	0	
+2026-12-01 10:20	8a85f69b	restyle/toggle	bindings	1	
+2026-12-01 10:20	8a85f69b	content/point	setups	0	
+2026-12-01 10:20	8a85f69b	content/point	unmounts	0	
+2026-12-01 10:20	8a85f69b	content/point	bindings	1	
+2026-12-01 10:20	8a85f69b	content/stream	setups	0	
+2026-12-01 10:20	8a85f69b	content/stream	unmounts	0	
+2026-12-01 10:20	8a85f69b	content/stream	bindings	1	
+2026-12-01 10:32	8a85f69b	slice/options mount n=1000	alloc	120590	
+2026-12-01 10:32	8a85f69b	slice/options mount n=1000	bytes	7.41709e+07	
+2026-12-01 10:32	8a85f69b	slice/options mount n=1000	frame_alloc	120416	
+2026-12-01 10:32	8a85f69b	slice/options mount n=1000	bindings	6002	
+2026-12-01 10:32	8a85f69b	slice/options mount n=1000	instr	5.52703e+08	
+2026-12-01 10:32	8a85f69b	slice/options mount n=1000	setups	0	
+2026-12-01 10:32	8a85f69b	slice/options mount n=1000	unmounts	0	
+2026-12-01 10:32	8a85f69b	slice/options mount n=10000	alloc	1.1922e+06	
+2026-12-01 10:32	8a85f69b	slice/options mount n=10000	bytes	7.33149e+08	
+2026-12-01 10:32	8a85f69b	slice/options mount n=10000	frame_alloc	1.19203e+06	
+2026-12-01 10:32	8a85f69b	slice/options mount n=10000	bindings	60002	
+2026-12-01 10:32	8a85f69b	slice/options mount n=10000	instr	5.1254e+09	
+2026-12-01 10:32	8a85f69b	slice/options mount n=10000	setups	0	
+2026-12-01 10:32	8a85f69b	slice/options mount n=10000	unmounts	0	
+2026-12-01 10:32	8a85f69b	slice/select close n=10	alloc	366	
+2026-12-01 10:32	8a85f69b	slice/select close n=10	bytes	156951	
+2026-12-01 10:32	8a85f69b	slice/select close n=10	frame_alloc	209	
+2026-12-01 10:32	8a85f69b	slice/select close n=10	bindings	23	
+2026-12-01 10:32	8a85f69b	slice/select close n=10	instr	2.38723e+06	
+2026-12-01 10:32	8a85f69b	slice/select close n=10	setups	0	
+2026-12-01 10:32	8a85f69b	slice/select close n=10	unmounts	0	
+2026-12-01 10:32	8a85f69b	slice/select open n=1000	alloc	31782	
+2026-12-01 10:32	8a85f69b	slice/select open n=1000	bytes	2.53253e+07	
+2026-12-01 10:32	8a85f69b	slice/select open n=1000	frame_alloc	29943	
+2026-12-01 10:32	8a85f69b	slice/select open n=1000	bindings	2003	
+2026-12-01 10:32	8a85f69b	slice/select open n=1000	instr	2.12502e+08	
+2026-12-01 10:32	8a85f69b	slice/select open n=1000	setups	0	
+2026-12-01 10:32	8a85f69b	slice/select open n=1000	unmounts	0	
+2026-12-01 10:32	8a85f69b	slice/select close n=1000	alloc	14599	
+2026-12-01 10:32	8a85f69b	slice/select close n=1000	bytes	1.52058e+07	
+2026-12-01 10:32	8a85f69b	slice/select close n=1000	frame_alloc	14426	
+2026-12-01 10:32	8a85f69b	slice/select close n=1000	bindings	2003	
+2026-12-01 10:32	8a85f69b	slice/select close n=1000	instr	1.5945e+08	
+2026-12-01 10:32	8a85f69b	slice/select close n=1000	setups	0	
+2026-12-01 10:32	8a85f69b	slice/select close n=1000	unmounts	1	
+2026-12-01 10:32	8a85f69b	slice/tab change not kept n=5	alloc	363	
+2026-12-01 10:32	8a85f69b	slice/tab change not kept n=5	bytes	136431	
+2026-12-01 10:32	8a85f69b	slice/tab change not kept n=5	frame_alloc	173	
+2026-12-01 10:32	8a85f69b	slice/tab change not kept n=5	bindings	12	
+2026-12-01 10:32	8a85f69b	slice/tab change not kept n=5	instr	1.72817e+06	
+2026-12-01 10:32	8a85f69b	slice/tab change not kept n=5	setups	0	
+2026-12-01 10:32	8a85f69b	slice/tab change not kept n=5	unmounts	1	
+2026-12-01 10:32	8a85f69b	slice/tab change kept n=500	alloc	1305	
+2026-12-01 10:32	8a85f69b	slice/tab change kept n=500	bytes	830845	
+2026-12-01 10:32	8a85f69b	slice/tab change kept n=500	frame_alloc	1086	
+2026-12-01 10:32	8a85f69b	slice/tab change kept n=500	bindings	16	
+2026-12-01 10:32	8a85f69b	slice/tab change kept n=500	instr	2.06262e+07	
+2026-12-01 10:32	8a85f69b	slice/tab change kept n=500	setups	0	
+2026-12-01 10:32	8a85f69b	slice/tab change kept n=500	unmounts	0	
+2026-12-01 10:32	8a85f69b	slice/tab change not kept n=500	alloc	1397	
+2026-12-01 10:32	8a85f69b	slice/tab change not kept n=500	bytes	2.55972e+06	
+2026-12-01 10:32	8a85f69b	slice/tab change not kept n=500	frame_alloc	1185	
+2026-12-01 10:32	8a85f69b	slice/tab change not kept n=500	bindings	12	
+2026-12-01 10:32	8a85f69b	slice/tab change not kept n=500	instr	2.65743e+07	
+2026-12-01 10:32	8a85f69b	slice/tab change not kept n=500	setups	0	
+2026-12-01 10:32	8a85f69b	slice/tab change not kept n=500	unmounts	1	
+2026-12-01 10:32	8a85f69b	layout/hoisted shrink n=100	layout_calls	4	
+2026-12-01 10:32	8a85f69b	layout/hoisted shrink n=100	layout_misses	2	
+2026-12-01 10:32	8a85f69b	layout/hoisted shrink n=100	overflow_walk	2	
+2026-12-01 10:32	8a85f69b	layout/hoisted shrink n=100	layout_scan	8	
+2026-12-01 10:32	8a85f69b	layout/hoisted shrink n=100	alloc	7	
+2026-12-01 10:32	8a85f69b	layout/hoisted shrink n=1000	layout_calls	4	
+2026-12-01 10:32	8a85f69b	layout/hoisted shrink n=1000	layout_misses	2	
+2026-12-01 10:32	8a85f69b	layout/hoisted shrink n=1000	overflow_walk	2	
+2026-12-01 10:32	8a85f69b	layout/hoisted shrink n=1000	layout_scan	8	
+2026-12-01 10:32	8a85f69b	layout/hoisted shrink n=1000	alloc	7	
+2026-12-01 10:32	8a85f69b	layout/hoisted shrink n=10000	layout_calls	4	
+2026-12-01 10:32	8a85f69b	layout/hoisted shrink n=10000	layout_misses	2	
+2026-12-01 10:32	8a85f69b	layout/hoisted shrink n=10000	overflow_walk	2	
+2026-12-01 10:32	8a85f69b	layout/hoisted shrink n=10000	layout_scan	8	
+2026-12-01 10:32	8a85f69b	layout/hoisted shrink n=10000	alloc	7	
+2026-12-01 10:32	8a85f69b	layout/adorned same-width n=100	layout_calls	2	
+2026-12-01 10:32	8a85f69b	layout/adorned same-width n=100	layout_misses	1	
+2026-12-01 10:32	8a85f69b	layout/adorned same-width n=100	overflow_walk	0	
+2026-12-01 10:32	8a85f69b	layout/adorned same-width n=100	layout_scan	8	
+2026-12-01 10:32	8a85f69b	layout/adorned same-width n=100	alloc	4	
+2026-12-01 10:32	8a85f69b	layout/adorned same-width n=1000	layout_calls	2	
+2026-12-01 10:32	8a85f69b	layout/adorned same-width n=1000	layout_misses	1	
+2026-12-01 10:32	8a85f69b	layout/adorned same-width n=1000	overflow_walk	0	
+2026-12-01 10:32	8a85f69b	layout/adorned same-width n=1000	layout_scan	8	
+2026-12-01 10:32	8a85f69b	layout/adorned same-width n=1000	alloc	4	
+2026-12-01 10:32	8a85f69b	layout/adorned same-width n=10000	layout_calls	2	
+2026-12-01 10:32	8a85f69b	layout/adorned same-width n=10000	layout_misses	1	
+2026-12-01 10:32	8a85f69b	layout/adorned same-width n=10000	overflow_walk	0	
+2026-12-01 10:32	8a85f69b	layout/adorned same-width n=10000	layout_scan	8	
+2026-12-01 10:32	8a85f69b	layout/adorned same-width n=10000	alloc	4	
+2026-12-01 10:32	8a85f69b	layout/adorned in-box n=100	layout_calls	2	
+2026-12-01 10:32	8a85f69b	layout/adorned in-box n=100	layout_misses	1	
+2026-12-01 10:32	8a85f69b	layout/adorned in-box n=100	overflow_walk	0	
+2026-12-01 10:32	8a85f69b	layout/adorned in-box n=100	layout_scan	8	
+2026-12-01 10:32	8a85f69b	layout/adorned in-box n=100	alloc	4	
+2026-12-01 10:32	8a85f69b	layout/adorned in-box n=1000	layout_calls	2	
+2026-12-01 10:32	8a85f69b	layout/adorned in-box n=1000	layout_misses	1	
+2026-12-01 10:32	8a85f69b	layout/adorned in-box n=1000	overflow_walk	0	
+2026-12-01 10:32	8a85f69b	layout/adorned in-box n=1000	layout_scan	8	
+2026-12-01 10:32	8a85f69b	layout/adorned in-box n=1000	alloc	4	
+2026-12-01 10:32	8a85f69b	layout/adorned in-box n=10000	layout_calls	2	
+2026-12-01 10:32	8a85f69b	layout/adorned in-box n=10000	layout_misses	1	
+2026-12-01 10:32	8a85f69b	layout/adorned in-box n=10000	overflow_walk	0	
+2026-12-01 10:32	8a85f69b	layout/adorned in-box n=10000	layout_scan	8	
+2026-12-01 10:32	8a85f69b	layout/adorned in-box n=10000	alloc	4	
+2026-12-01 10:32	8a85f69b	layout/initial containing block rename n=100	layout_calls	1	
+2026-12-01 10:32	8a85f69b	layout/initial containing block rename n=100	layout_misses	1	
+2026-12-01 10:32	8a85f69b	layout/initial containing block rename n=100	overflow_walk	0	
+2026-12-01 10:32	8a85f69b	layout/initial containing block rename n=100	layout_scan	4	
+2026-12-01 10:32	8a85f69b	layout/initial containing block rename n=100	alloc	2	
+2026-12-01 10:32	8a85f69b	layout/initial containing block rename n=1000	layout_calls	1	
+2026-12-01 10:32	8a85f69b	layout/initial containing block rename n=1000	layout_misses	1	
+2026-12-01 10:32	8a85f69b	layout/initial containing block rename n=1000	overflow_walk	0	
+2026-12-01 10:32	8a85f69b	layout/initial containing block rename n=1000	layout_scan	4	
+2026-12-01 10:32	8a85f69b	layout/initial containing block rename n=1000	alloc	2	
+2026-12-01 10:32	8a85f69b	layout/initial containing block rename n=10000	layout_calls	1	
+2026-12-01 10:32	8a85f69b	layout/initial containing block rename n=10000	layout_misses	1	
+2026-12-01 10:32	8a85f69b	layout/initial containing block rename n=10000	overflow_walk	0	
+2026-12-01 10:32	8a85f69b	layout/initial containing block rename n=10000	layout_scan	4	
+2026-12-01 10:32	8a85f69b	layout/initial containing block rename n=10000	alloc	2	
+2026-12-01 10:32	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_calls	2	
+2026-12-01 10:32	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_misses	1	
+2026-12-01 10:32	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	overflow_walk	1	
+2026-12-01 10:32	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_scan	4	
+2026-12-01 10:32	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_calls	2	
+2026-12-01 10:32	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_misses	1	
+2026-12-01 10:32	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	overflow_walk	1	
+2026-12-01 10:32	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_scan	4	
+2026-12-01 10:32	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_calls	2	
+2026-12-01 10:32	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_misses	1	
+2026-12-01 10:32	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	overflow_walk	1	
+2026-12-01 10:32	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_scan	4	
+2026-12-01 10:32	8a85f69b	layout/in-box rename n=100	layout_calls	4	
+2026-12-01 10:32	8a85f69b	layout/in-box rename n=100	layout_misses	2	
+2026-12-01 10:32	8a85f69b	layout/in-box rename n=100	overflow_walk	0	
+2026-12-01 10:32	8a85f69b	layout/in-box rename n=100	layout_scan	4	
+2026-12-01 10:32	8a85f69b	layout/in-box rename n=100	alloc	5	
+2026-12-01 10:32	8a85f69b	layout/in-box rename n=1000	layout_calls	4	
+2026-12-01 10:32	8a85f69b	layout/in-box rename n=1000	layout_misses	2	
+2026-12-01 10:32	8a85f69b	layout/in-box rename n=1000	overflow_walk	0	
+2026-12-01 10:32	8a85f69b	layout/in-box rename n=1000	layout_scan	4	
+2026-12-01 10:32	8a85f69b	layout/in-box rename n=1000	alloc	5	
+2026-12-01 10:32	8a85f69b	layout/in-box rename n=10000	layout_calls	4	
+2026-12-01 10:32	8a85f69b	layout/in-box rename n=10000	layout_misses	2	
+2026-12-01 10:32	8a85f69b	layout/in-box rename n=10000	overflow_walk	0	
+2026-12-01 10:32	8a85f69b	layout/in-box rename n=10000	layout_scan	4	
+2026-12-01 10:32	8a85f69b	layout/in-box rename n=10000	alloc	5	
+2026-12-01 10:32	8a85f69b	layout/escaping shrink n=100	layout_calls	4	
+2026-12-01 10:32	8a85f69b	layout/escaping shrink n=100	layout_misses	2	
+2026-12-01 10:32	8a85f69b	layout/escaping shrink n=100	overflow_walk	1	
+2026-12-01 10:32	8a85f69b	layout/escaping shrink n=100	layout_scan	4	
+2026-12-01 10:32	8a85f69b	layout/escaping shrink n=100	alloc	3	
+2026-12-01 10:32	8a85f69b	layout/escaping shrink n=1000	layout_calls	4	
+2026-12-01 10:32	8a85f69b	layout/escaping shrink n=1000	layout_misses	2	
+2026-12-01 10:32	8a85f69b	layout/escaping shrink n=1000	overflow_walk	1	
+2026-12-01 10:32	8a85f69b	layout/escaping shrink n=1000	layout_scan	4	
+2026-12-01 10:32	8a85f69b	layout/escaping shrink n=1000	alloc	3	
+2026-12-01 10:32	8a85f69b	layout/escaping shrink n=10000	layout_calls	4	
+2026-12-01 10:32	8a85f69b	layout/escaping shrink n=10000	layout_misses	2	
+2026-12-01 10:32	8a85f69b	layout/escaping shrink n=10000	overflow_walk	1	
+2026-12-01 10:32	8a85f69b	layout/escaping shrink n=10000	layout_scan	4	
+2026-12-01 10:32	8a85f69b	layout/escaping shrink n=10000	alloc	3	
+2026-12-01 10:32	8a85f69b	layout/same-width rename n=100	layout_calls	2	
+2026-12-01 10:32	8a85f69b	layout/same-width rename n=100	layout_misses	1	
+2026-12-01 10:32	8a85f69b	layout/same-width rename n=100	overflow_walk	0	
+2026-12-01 10:32	8a85f69b	layout/same-width rename n=100	layout_scan	4	
+2026-12-01 10:32	8a85f69b	layout/same-width rename n=100	alloc	2	
+2026-12-01 10:32	8a85f69b	layout/same-width rename n=1000	layout_calls	2	
+2026-12-01 10:32	8a85f69b	layout/same-width rename n=1000	layout_misses	1	
+2026-12-01 10:32	8a85f69b	layout/same-width rename n=1000	overflow_walk	0	
+2026-12-01 10:32	8a85f69b	layout/same-width rename n=1000	layout_scan	4	
+2026-12-01 10:32	8a85f69b	layout/same-width rename n=1000	alloc	2	
+2026-12-01 10:32	8a85f69b	layout/same-width rename n=10000	layout_calls	2	
+2026-12-01 10:32	8a85f69b	layout/same-width rename n=10000	layout_misses	1	
+2026-12-01 10:32	8a85f69b	layout/same-width rename n=10000	overflow_walk	0	
+2026-12-01 10:32	8a85f69b	layout/same-width rename n=10000	layout_scan	4	
+2026-12-01 10:32	8a85f69b	layout/same-width rename n=10000	alloc	2	
+2026-12-01 10:32	8a85f69b	base/scheme-switch	setups	0	
+2026-12-01 10:32	8a85f69b	base/scheme-switch	unmounts	0	
+2026-12-01 10:32	8a85f69b	base/scheme-switch	bindings	9	
+2026-12-01 10:32	8a85f69b	relocate/four-flips	setups	0	
+2026-12-01 10:32	8a85f69b	relocate/four-flips	unmounts	0	
+2026-12-01 10:32	8a85f69b	relocate/four-flips	bindings	4	
+2026-12-01 10:32	8a85f69b	relocate/sibling-writes	lift_writes	2	
+2026-12-01 10:32	8a85f69b	relocate/sibling-writes	dock_writes	2	
+2026-12-01 10:32	8a85f69b	overlay/dialog-open	setups	0	
+2026-12-01 10:32	8a85f69b	overlay/dialog-open	unmounts	0	
+2026-12-01 10:32	8a85f69b	overlay/dialog-open	bindings	13	
+2026-12-01 10:32	8a85f69b	overlay/dialog-open	renders	1	
+2026-12-01 10:32	8a85f69b	overlay/dialog-close	setups	0	
+2026-12-01 10:32	8a85f69b	overlay/dialog-close	unmounts	1	
+2026-12-01 10:32	8a85f69b	overlay/dialog-close	bindings	0	
+2026-12-01 10:32	8a85f69b	overlay/dialog-close	renders	0	
+2026-12-01 10:32	8a85f69b	overlay/tooltip-open	setups	0	
+2026-12-01 10:32	8a85f69b	overlay/tooltip-open	unmounts	0	
+2026-12-01 10:32	8a85f69b	overlay/tooltip-open	bindings	4	
+2026-12-01 10:32	8a85f69b	overlay/tooltip-open	renders	2	
+2026-12-01 10:32	8a85f69b	overlay/tooltip-close	setups	0	
+2026-12-01 10:32	8a85f69b	overlay/tooltip-close	unmounts	3	
+2026-12-01 10:32	8a85f69b	overlay/tooltip-close	bindings	1	
+2026-12-01 10:32	8a85f69b	overlay/tooltip-close	renders	0	
+2026-12-01 10:32	8a85f69b	overlay/toast-open	setups	0	
+2026-12-01 10:32	8a85f69b	overlay/toast-open	unmounts	0	
+2026-12-01 10:32	8a85f69b	overlay/toast-open	bindings	13	
+2026-12-01 10:32	8a85f69b	overlay/toast-open	renders	4	
+2026-12-01 10:32	8a85f69b	overlay/toast-close	setups	0	
+2026-12-01 10:32	8a85f69b	overlay/toast-close	unmounts	7	
+2026-12-01 10:32	8a85f69b	overlay/toast-close	bindings	0	
+2026-12-01 10:32	8a85f69b	overlay/toast-close	renders	0	
+2026-12-01 10:32	8a85f69b	layer_policy/four-flips	setups	0	
+2026-12-01 10:32	8a85f69b	layer_policy/four-flips	unmounts	0	
+2026-12-01 10:32	8a85f69b	layer_policy/four-flips	bindings	4	
+2026-12-01 10:32	8a85f69b	menu/open	setups	0	
+2026-12-01 10:32	8a85f69b	menu/open	unmounts	0	
+2026-12-01 10:32	8a85f69b	menu/open	bindings	22	
+2026-12-01 10:32	8a85f69b	menu/highlight	setups	0	
+2026-12-01 10:32	8a85f69b	menu/highlight	unmounts	0	
+2026-12-01 10:32	8a85f69b	menu/highlight	bindings	4	
+2026-12-01 10:32	8a85f69b	menu/submenu	setups	0	
+2026-12-01 10:32	8a85f69b	menu/submenu	unmounts	0	
+2026-12-01 10:32	8a85f69b	menu/submenu	bindings	22	
+2026-12-01 10:32	8a85f69b	data/accordion	setups	0	
+2026-12-01 10:32	8a85f69b	data/accordion	unmounts	0	
+2026-12-01 10:32	8a85f69b	data/accordion	bindings	3	
+2026-12-01 10:32	8a85f69b	data/accordion	key_reads	0	
+2026-12-01 10:32	8a85f69b	data/scroll	setups	0	
+2026-12-01 10:32	8a85f69b	data/scroll	unmounts	0	
+2026-12-01 10:32	8a85f69b	data/scroll	bindings	3	
+2026-12-01 10:32	8a85f69b	data/scroll	key_reads	38	
+2026-12-01 10:32	8a85f69b	data/type	setups	0	
+2026-12-01 10:32	8a85f69b	data/type	unmounts	0	
+2026-12-01 10:32	8a85f69b	data/type	bindings	0	
+2026-12-01 10:32	8a85f69b	data/type	key_reads	0	
+2026-12-01 10:32	8a85f69b	data/sort	setups	0	
+2026-12-01 10:32	8a85f69b	data/sort	unmounts	39	
+2026-12-01 10:32	8a85f69b	data/sort	bindings	152	
+2026-12-01 10:32	8a85f69b	data/sort	key_reads	1066	
+2026-12-01 10:32	8a85f69b	form/combobox-highlight	setups	0	
+2026-12-01 10:32	8a85f69b	form/combobox-highlight	unmounts	0	
+2026-12-01 10:32	8a85f69b	form/combobox-highlight	bindings	5	
+2026-12-01 10:32	8a85f69b	form/type	setups	0	
+2026-12-01 10:32	8a85f69b	form/type	unmounts	0	
+2026-12-01 10:32	8a85f69b	form/type	bindings	0	
+2026-12-01 10:32	8a85f69b	form/toggle	setups	0	
+2026-12-01 10:32	8a85f69b	form/toggle	unmounts	0	
+2026-12-01 10:32	8a85f69b	form/toggle	bindings	4	
+2026-12-01 10:32	8a85f69b	text_input_mode/lock-0	setups	0	
+2026-12-01 10:32	8a85f69b	text_input_mode/lock-0	unmounts	0	
+2026-12-01 10:32	8a85f69b	text_input_mode/lock-0	bindings	1	
+2026-12-01 10:32	8a85f69b	text_input_mode/lock-1000	setups	0	
+2026-12-01 10:32	8a85f69b	text_input_mode/lock-1000	unmounts	0	
+2026-12-01 10:32	8a85f69b	text_input_mode/lock-1000	bindings	1	
+2026-12-01 10:32	8a85f69b	restyle/toggle	setups	0	
+2026-12-01 10:32	8a85f69b	restyle/toggle	unmounts	0	
+2026-12-01 10:32	8a85f69b	restyle/toggle	bindings	1	
+2026-12-01 10:32	8a85f69b	content/point	setups	0	
+2026-12-01 10:32	8a85f69b	content/point	unmounts	0	
+2026-12-01 10:32	8a85f69b	content/point	bindings	1	
+2026-12-01 10:32	8a85f69b	content/stream	setups	0	
+2026-12-01 10:32	8a85f69b	content/stream	unmounts	0	
+2026-12-01 10:32	8a85f69b	content/stream	bindings	1	
+2026-12-01 10:33	8a85f69b	slice/options mount n=1000	alloc	120590	
+2026-12-01 10:33	8a85f69b	slice/options mount n=1000	bytes	7.41709e+07	
+2026-12-01 10:33	8a85f69b	slice/options mount n=1000	frame_alloc	120416	
+2026-12-01 10:33	8a85f69b	slice/options mount n=1000	bindings	6002	
+2026-12-01 10:33	8a85f69b	slice/options mount n=1000	instr	5.55171e+08	
+2026-12-01 10:33	8a85f69b	slice/options mount n=1000	setups	0	
+2026-12-01 10:33	8a85f69b	slice/options mount n=1000	unmounts	0	
+2026-12-01 10:33	8a85f69b	slice/options mount n=10000	alloc	1.1922e+06	
+2026-12-01 10:33	8a85f69b	slice/options mount n=10000	bytes	7.33149e+08	
+2026-12-01 10:33	8a85f69b	slice/options mount n=10000	frame_alloc	1.19203e+06	
+2026-12-01 10:33	8a85f69b	slice/options mount n=10000	bindings	60002	
+2026-12-01 10:33	8a85f69b	slice/options mount n=10000	instr	5.30895e+09	
+2026-12-01 10:33	8a85f69b	slice/options mount n=10000	setups	0	
+2026-12-01 10:33	8a85f69b	slice/options mount n=10000	unmounts	0	
+2026-12-01 10:33	8a85f69b	slice/select close n=10	alloc	366	
+2026-12-01 10:33	8a85f69b	slice/select close n=10	bytes	156951	
+2026-12-01 10:33	8a85f69b	slice/select close n=10	frame_alloc	209	
+2026-12-01 10:33	8a85f69b	slice/select close n=10	bindings	23	
+2026-12-01 10:33	8a85f69b	slice/select close n=10	instr	2.36432e+06	
+2026-12-01 10:33	8a85f69b	slice/select close n=10	setups	0	
+2026-12-01 10:33	8a85f69b	slice/select close n=10	unmounts	0	
+2026-12-01 10:33	8a85f69b	slice/select open n=1000	alloc	31782	
+2026-12-01 10:33	8a85f69b	slice/select open n=1000	bytes	2.53247e+07	
+2026-12-01 10:33	8a85f69b	slice/select open n=1000	frame_alloc	29943	
+2026-12-01 10:33	8a85f69b	slice/select open n=1000	bindings	2003	
+2026-12-01 10:33	8a85f69b	slice/select open n=1000	instr	2.1054e+08	
+2026-12-01 10:33	8a85f69b	slice/select open n=1000	setups	0	
+2026-12-01 10:33	8a85f69b	slice/select open n=1000	unmounts	0	
+2026-12-01 10:33	8a85f69b	slice/select close n=1000	alloc	14598	
+2026-12-01 10:33	8a85f69b	slice/select close n=1000	bytes	1.52058e+07	
+2026-12-01 10:33	8a85f69b	slice/select close n=1000	frame_alloc	14426	
+2026-12-01 10:33	8a85f69b	slice/select close n=1000	bindings	2003	
+2026-12-01 10:33	8a85f69b	slice/select close n=1000	instr	1.58289e+08	
+2026-12-01 10:33	8a85f69b	slice/select close n=1000	setups	0	
+2026-12-01 10:33	8a85f69b	slice/select close n=1000	unmounts	1	
+2026-12-01 10:33	8a85f69b	slice/tab change not kept n=5	alloc	367	
+2026-12-01 10:33	8a85f69b	slice/tab change not kept n=5	bytes	136680	
+2026-12-01 10:33	8a85f69b	slice/tab change not kept n=5	frame_alloc	173	
+2026-12-01 10:33	8a85f69b	slice/tab change not kept n=5	bindings	12	
+2026-12-01 10:33	8a85f69b	slice/tab change not kept n=5	instr	1.89182e+06	
+2026-12-01 10:33	8a85f69b	slice/tab change not kept n=5	setups	0	
+2026-12-01 10:33	8a85f69b	slice/tab change not kept n=5	unmounts	1	
+2026-12-01 10:33	8a85f69b	slice/tab change kept n=500	alloc	1305	
+2026-12-01 10:33	8a85f69b	slice/tab change kept n=500	bytes	830365	
+2026-12-01 10:33	8a85f69b	slice/tab change kept n=500	frame_alloc	1086	
+2026-12-01 10:33	8a85f69b	slice/tab change kept n=500	bindings	16	
+2026-12-01 10:33	8a85f69b	slice/tab change kept n=500	instr	2.05853e+07	
+2026-12-01 10:33	8a85f69b	slice/tab change kept n=500	setups	0	
+2026-12-01 10:33	8a85f69b	slice/tab change kept n=500	unmounts	0	
+2026-12-01 10:33	8a85f69b	slice/tab change not kept n=500	alloc	1407	
+2026-12-01 10:33	8a85f69b	slice/tab change not kept n=500	bytes	2.56013e+06	
+2026-12-01 10:33	8a85f69b	slice/tab change not kept n=500	frame_alloc	1185	
+2026-12-01 10:33	8a85f69b	slice/tab change not kept n=500	bindings	12	
+2026-12-01 10:33	8a85f69b	slice/tab change not kept n=500	instr	2.67113e+07	
+2026-12-01 10:33	8a85f69b	slice/tab change not kept n=500	setups	0	
+2026-12-01 10:33	8a85f69b	slice/tab change not kept n=500	unmounts	1	
+2026-12-01 10:33	8a85f69b	layout/hoisted shrink n=100	layout_calls	4	
+2026-12-01 10:33	8a85f69b	layout/hoisted shrink n=100	layout_misses	2	
+2026-12-01 10:33	8a85f69b	layout/hoisted shrink n=100	overflow_walk	2	
+2026-12-01 10:33	8a85f69b	layout/hoisted shrink n=100	layout_scan	8	
+2026-12-01 10:33	8a85f69b	layout/hoisted shrink n=100	alloc	7	
+2026-12-01 10:33	8a85f69b	layout/hoisted shrink n=1000	layout_calls	4	
+2026-12-01 10:33	8a85f69b	layout/hoisted shrink n=1000	layout_misses	2	
+2026-12-01 10:33	8a85f69b	layout/hoisted shrink n=1000	overflow_walk	2	
+2026-12-01 10:33	8a85f69b	layout/hoisted shrink n=1000	layout_scan	8	
+2026-12-01 10:33	8a85f69b	layout/hoisted shrink n=1000	alloc	7	
+2026-12-01 10:33	8a85f69b	layout/hoisted shrink n=10000	layout_calls	4	
+2026-12-01 10:33	8a85f69b	layout/hoisted shrink n=10000	layout_misses	2	
+2026-12-01 10:33	8a85f69b	layout/hoisted shrink n=10000	overflow_walk	2	
+2026-12-01 10:33	8a85f69b	layout/hoisted shrink n=10000	layout_scan	8	
+2026-12-01 10:33	8a85f69b	layout/hoisted shrink n=10000	alloc	7	
+2026-12-01 10:33	8a85f69b	layout/adorned same-width n=100	layout_calls	2	
+2026-12-01 10:33	8a85f69b	layout/adorned same-width n=100	layout_misses	1	
+2026-12-01 10:33	8a85f69b	layout/adorned same-width n=100	overflow_walk	0	
+2026-12-01 10:33	8a85f69b	layout/adorned same-width n=100	layout_scan	8	
+2026-12-01 10:33	8a85f69b	layout/adorned same-width n=100	alloc	4	
+2026-12-01 10:33	8a85f69b	layout/adorned same-width n=1000	layout_calls	2	
+2026-12-01 10:33	8a85f69b	layout/adorned same-width n=1000	layout_misses	1	
+2026-12-01 10:33	8a85f69b	layout/adorned same-width n=1000	overflow_walk	0	
+2026-12-01 10:33	8a85f69b	layout/adorned same-width n=1000	layout_scan	8	
+2026-12-01 10:33	8a85f69b	layout/adorned same-width n=1000	alloc	4	
+2026-12-01 10:33	8a85f69b	layout/adorned same-width n=10000	layout_calls	2	
+2026-12-01 10:33	8a85f69b	layout/adorned same-width n=10000	layout_misses	1	
+2026-12-01 10:33	8a85f69b	layout/adorned same-width n=10000	overflow_walk	0	
+2026-12-01 10:33	8a85f69b	layout/adorned same-width n=10000	layout_scan	8	
+2026-12-01 10:33	8a85f69b	layout/adorned same-width n=10000	alloc	4	
+2026-12-01 10:33	8a85f69b	layout/adorned in-box n=100	layout_calls	2	
+2026-12-01 10:33	8a85f69b	layout/adorned in-box n=100	layout_misses	1	
+2026-12-01 10:33	8a85f69b	layout/adorned in-box n=100	overflow_walk	0	
+2026-12-01 10:33	8a85f69b	layout/adorned in-box n=100	layout_scan	8	
+2026-12-01 10:33	8a85f69b	layout/adorned in-box n=100	alloc	4	
+2026-12-01 10:33	8a85f69b	layout/adorned in-box n=1000	layout_calls	2	
+2026-12-01 10:33	8a85f69b	layout/adorned in-box n=1000	layout_misses	1	
+2026-12-01 10:33	8a85f69b	layout/adorned in-box n=1000	overflow_walk	0	
+2026-12-01 10:33	8a85f69b	layout/adorned in-box n=1000	layout_scan	8	
+2026-12-01 10:33	8a85f69b	layout/adorned in-box n=1000	alloc	4	
+2026-12-01 10:33	8a85f69b	layout/adorned in-box n=10000	layout_calls	2	
+2026-12-01 10:33	8a85f69b	layout/adorned in-box n=10000	layout_misses	1	
+2026-12-01 10:33	8a85f69b	layout/adorned in-box n=10000	overflow_walk	0	
+2026-12-01 10:33	8a85f69b	layout/adorned in-box n=10000	layout_scan	8	
+2026-12-01 10:33	8a85f69b	layout/adorned in-box n=10000	alloc	4	
+2026-12-01 10:33	8a85f69b	layout/initial containing block rename n=100	layout_calls	1	
+2026-12-01 10:33	8a85f69b	layout/initial containing block rename n=100	layout_misses	1	
+2026-12-01 10:33	8a85f69b	layout/initial containing block rename n=100	overflow_walk	0	
+2026-12-01 10:33	8a85f69b	layout/initial containing block rename n=100	layout_scan	4	
+2026-12-01 10:33	8a85f69b	layout/initial containing block rename n=100	alloc	2	
+2026-12-01 10:33	8a85f69b	layout/initial containing block rename n=1000	layout_calls	1	
+2026-12-01 10:33	8a85f69b	layout/initial containing block rename n=1000	layout_misses	1	
+2026-12-01 10:33	8a85f69b	layout/initial containing block rename n=1000	overflow_walk	0	
+2026-12-01 10:33	8a85f69b	layout/initial containing block rename n=1000	layout_scan	4	
+2026-12-01 10:33	8a85f69b	layout/initial containing block rename n=1000	alloc	2	
+2026-12-01 10:33	8a85f69b	layout/initial containing block rename n=10000	layout_calls	1	
+2026-12-01 10:33	8a85f69b	layout/initial containing block rename n=10000	layout_misses	1	
+2026-12-01 10:33	8a85f69b	layout/initial containing block rename n=10000	overflow_walk	0	
+2026-12-01 10:33	8a85f69b	layout/initial containing block rename n=10000	layout_scan	4	
+2026-12-01 10:33	8a85f69b	layout/initial containing block rename n=10000	alloc	2	
+2026-12-01 10:33	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_calls	2	
+2026-12-01 10:33	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_misses	1	
+2026-12-01 10:33	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	overflow_walk	1	
+2026-12-01 10:33	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_scan	4	
+2026-12-01 10:33	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_calls	2	
+2026-12-01 10:33	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_misses	1	
+2026-12-01 10:33	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	overflow_walk	1	
+2026-12-01 10:33	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_scan	4	
+2026-12-01 10:33	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_calls	2	
+2026-12-01 10:33	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_misses	1	
+2026-12-01 10:33	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	overflow_walk	1	
+2026-12-01 10:33	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_scan	4	
+2026-12-01 10:33	8a85f69b	layout/in-box rename n=100	layout_calls	4	
+2026-12-01 10:33	8a85f69b	layout/in-box rename n=100	layout_misses	2	
+2026-12-01 10:33	8a85f69b	layout/in-box rename n=100	overflow_walk	0	
+2026-12-01 10:33	8a85f69b	layout/in-box rename n=100	layout_scan	4	
+2026-12-01 10:33	8a85f69b	layout/in-box rename n=100	alloc	5	
+2026-12-01 10:33	8a85f69b	layout/in-box rename n=1000	layout_calls	4	
+2026-12-01 10:33	8a85f69b	layout/in-box rename n=1000	layout_misses	2	
+2026-12-01 10:33	8a85f69b	layout/in-box rename n=1000	overflow_walk	0	
+2026-12-01 10:33	8a85f69b	layout/in-box rename n=1000	layout_scan	4	
+2026-12-01 10:33	8a85f69b	layout/in-box rename n=1000	alloc	5	
+2026-12-01 10:33	8a85f69b	layout/in-box rename n=10000	layout_calls	4	
+2026-12-01 10:33	8a85f69b	layout/in-box rename n=10000	layout_misses	2	
+2026-12-01 10:33	8a85f69b	layout/in-box rename n=10000	overflow_walk	0	
+2026-12-01 10:33	8a85f69b	layout/in-box rename n=10000	layout_scan	4	
+2026-12-01 10:33	8a85f69b	layout/in-box rename n=10000	alloc	5	
+2026-12-01 10:33	8a85f69b	layout/escaping shrink n=100	layout_calls	4	
+2026-12-01 10:33	8a85f69b	layout/escaping shrink n=100	layout_misses	2	
+2026-12-01 10:33	8a85f69b	layout/escaping shrink n=100	overflow_walk	1	
+2026-12-01 10:33	8a85f69b	layout/escaping shrink n=100	layout_scan	4	
+2026-12-01 10:33	8a85f69b	layout/escaping shrink n=100	alloc	3	
+2026-12-01 10:33	8a85f69b	layout/escaping shrink n=1000	layout_calls	4	
+2026-12-01 10:33	8a85f69b	layout/escaping shrink n=1000	layout_misses	2	
+2026-12-01 10:33	8a85f69b	layout/escaping shrink n=1000	overflow_walk	1	
+2026-12-01 10:33	8a85f69b	layout/escaping shrink n=1000	layout_scan	4	
+2026-12-01 10:33	8a85f69b	layout/escaping shrink n=1000	alloc	3	
+2026-12-01 10:33	8a85f69b	layout/escaping shrink n=10000	layout_calls	4	
+2026-12-01 10:33	8a85f69b	layout/escaping shrink n=10000	layout_misses	2	
+2026-12-01 10:33	8a85f69b	layout/escaping shrink n=10000	overflow_walk	1	
+2026-12-01 10:33	8a85f69b	layout/escaping shrink n=10000	layout_scan	4	
+2026-12-01 10:33	8a85f69b	layout/escaping shrink n=10000	alloc	3	
+2026-12-01 10:33	8a85f69b	layout/same-width rename n=100	layout_calls	2	
+2026-12-01 10:33	8a85f69b	layout/same-width rename n=100	layout_misses	1	
+2026-12-01 10:33	8a85f69b	layout/same-width rename n=100	overflow_walk	0	
+2026-12-01 10:33	8a85f69b	layout/same-width rename n=100	layout_scan	4	
+2026-12-01 10:33	8a85f69b	layout/same-width rename n=100	alloc	2	
+2026-12-01 10:33	8a85f69b	layout/same-width rename n=1000	layout_calls	2	
+2026-12-01 10:33	8a85f69b	layout/same-width rename n=1000	layout_misses	1	
+2026-12-01 10:33	8a85f69b	layout/same-width rename n=1000	overflow_walk	0	
+2026-12-01 10:33	8a85f69b	layout/same-width rename n=1000	layout_scan	4	
+2026-12-01 10:33	8a85f69b	layout/same-width rename n=1000	alloc	2	
+2026-12-01 10:33	8a85f69b	layout/same-width rename n=10000	layout_calls	2	
+2026-12-01 10:33	8a85f69b	layout/same-width rename n=10000	layout_misses	1	
+2026-12-01 10:33	8a85f69b	layout/same-width rename n=10000	overflow_walk	0	
+2026-12-01 10:33	8a85f69b	layout/same-width rename n=10000	layout_scan	4	
+2026-12-01 10:33	8a85f69b	layout/same-width rename n=10000	alloc	2	
+2026-12-01 10:33	8a85f69b	base/scheme-switch	setups	0	
+2026-12-01 10:33	8a85f69b	base/scheme-switch	unmounts	0	
+2026-12-01 10:33	8a85f69b	base/scheme-switch	bindings	9	
+2026-12-01 10:33	8a85f69b	relocate/four-flips	setups	0	
+2026-12-01 10:33	8a85f69b	relocate/four-flips	unmounts	0	
+2026-12-01 10:33	8a85f69b	relocate/four-flips	bindings	4	
+2026-12-01 10:33	8a85f69b	relocate/sibling-writes	lift_writes	2	
+2026-12-01 10:33	8a85f69b	relocate/sibling-writes	dock_writes	2	
+2026-12-01 10:33	8a85f69b	overlay/dialog-open	setups	0	
+2026-12-01 10:33	8a85f69b	overlay/dialog-open	unmounts	0	
+2026-12-01 10:33	8a85f69b	overlay/dialog-open	bindings	13	
+2026-12-01 10:33	8a85f69b	overlay/dialog-open	renders	1	
+2026-12-01 10:33	8a85f69b	overlay/dialog-close	setups	0	
+2026-12-01 10:33	8a85f69b	overlay/dialog-close	unmounts	1	
+2026-12-01 10:33	8a85f69b	overlay/dialog-close	bindings	0	
+2026-12-01 10:33	8a85f69b	overlay/dialog-close	renders	0	
+2026-12-01 10:33	8a85f69b	overlay/tooltip-open	setups	0	
+2026-12-01 10:33	8a85f69b	overlay/tooltip-open	unmounts	0	
+2026-12-01 10:33	8a85f69b	overlay/tooltip-open	bindings	4	
+2026-12-01 10:33	8a85f69b	overlay/tooltip-open	renders	2	
+2026-12-01 10:33	8a85f69b	overlay/tooltip-close	setups	0	
+2026-12-01 10:33	8a85f69b	overlay/tooltip-close	unmounts	3	
+2026-12-01 10:33	8a85f69b	overlay/tooltip-close	bindings	1	
+2026-12-01 10:33	8a85f69b	overlay/tooltip-close	renders	0	
+2026-12-01 10:33	8a85f69b	overlay/toast-open	setups	0	
+2026-12-01 10:33	8a85f69b	overlay/toast-open	unmounts	0	
+2026-12-01 10:33	8a85f69b	overlay/toast-open	bindings	13	
+2026-12-01 10:33	8a85f69b	overlay/toast-open	renders	4	
+2026-12-01 10:33	8a85f69b	overlay/toast-close	setups	0	
+2026-12-01 10:33	8a85f69b	overlay/toast-close	unmounts	7	
+2026-12-01 10:33	8a85f69b	overlay/toast-close	bindings	0	
+2026-12-01 10:33	8a85f69b	overlay/toast-close	renders	0	
+2026-12-01 10:33	8a85f69b	layer_policy/four-flips	setups	0	
+2026-12-01 10:33	8a85f69b	layer_policy/four-flips	unmounts	0	
+2026-12-01 10:33	8a85f69b	layer_policy/four-flips	bindings	4	
+2026-12-01 10:33	8a85f69b	menu/open	setups	0	
+2026-12-01 10:33	8a85f69b	menu/open	unmounts	0	
+2026-12-01 10:33	8a85f69b	menu/open	bindings	22	
+2026-12-01 10:33	8a85f69b	menu/highlight	setups	0	
+2026-12-01 10:33	8a85f69b	menu/highlight	unmounts	0	
+2026-12-01 10:33	8a85f69b	menu/highlight	bindings	4	
+2026-12-01 10:33	8a85f69b	menu/submenu	setups	0	
+2026-12-01 10:33	8a85f69b	menu/submenu	unmounts	0	
+2026-12-01 10:33	8a85f69b	menu/submenu	bindings	22	
+2026-12-01 10:33	8a85f69b	data/accordion	setups	0	
+2026-12-01 10:33	8a85f69b	data/accordion	unmounts	0	
+2026-12-01 10:33	8a85f69b	data/accordion	bindings	3	
+2026-12-01 10:33	8a85f69b	data/accordion	key_reads	0	
+2026-12-01 10:33	8a85f69b	data/scroll	setups	0	
+2026-12-01 10:33	8a85f69b	data/scroll	unmounts	0	
+2026-12-01 10:33	8a85f69b	data/scroll	bindings	3	
+2026-12-01 10:33	8a85f69b	data/scroll	key_reads	38	
+2026-12-01 10:33	8a85f69b	data/type	setups	0	
+2026-12-01 10:33	8a85f69b	data/type	unmounts	0	
+2026-12-01 10:33	8a85f69b	data/type	bindings	0	
+2026-12-01 10:33	8a85f69b	data/type	key_reads	0	
+2026-12-01 10:33	8a85f69b	data/sort	setups	0	
+2026-12-01 10:33	8a85f69b	data/sort	unmounts	39	
+2026-12-01 10:33	8a85f69b	data/sort	bindings	152	
+2026-12-01 10:33	8a85f69b	data/sort	key_reads	1066	
+2026-12-01 10:33	8a85f69b	form/combobox-highlight	setups	0	
+2026-12-01 10:33	8a85f69b	form/combobox-highlight	unmounts	0	
+2026-12-01 10:33	8a85f69b	form/combobox-highlight	bindings	5	
+2026-12-01 10:33	8a85f69b	form/type	setups	0	
+2026-12-01 10:33	8a85f69b	form/type	unmounts	0	
+2026-12-01 10:33	8a85f69b	form/type	bindings	0	
+2026-12-01 10:33	8a85f69b	form/toggle	setups	0	
+2026-12-01 10:33	8a85f69b	form/toggle	unmounts	0	
+2026-12-01 10:33	8a85f69b	form/toggle	bindings	4	
+2026-12-01 10:33	8a85f69b	text_input_mode/lock-0	setups	0	
+2026-12-01 10:33	8a85f69b	text_input_mode/lock-0	unmounts	0	
+2026-12-01 10:33	8a85f69b	text_input_mode/lock-0	bindings	1	
+2026-12-01 10:33	8a85f69b	text_input_mode/lock-1000	setups	0	
+2026-12-01 10:33	8a85f69b	text_input_mode/lock-1000	unmounts	0	
+2026-12-01 10:33	8a85f69b	text_input_mode/lock-1000	bindings	1	
+2026-12-01 10:33	8a85f69b	restyle/toggle	setups	0	
+2026-12-01 10:33	8a85f69b	restyle/toggle	unmounts	0	
+2026-12-01 10:33	8a85f69b	restyle/toggle	bindings	1	
+2026-12-01 10:33	8a85f69b	content/point	setups	0	
+2026-12-01 10:33	8a85f69b	content/point	unmounts	0	
+2026-12-01 10:33	8a85f69b	content/point	bindings	1	
+2026-12-01 10:33	8a85f69b	content/stream	setups	0	
+2026-12-01 10:33	8a85f69b	content/stream	unmounts	0	
+2026-12-01 10:33	8a85f69b	content/stream	bindings	1	
+2026-12-01 10:48	8a85f69b	slice/options mount n=1000	alloc	120590	
+2026-12-01 10:48	8a85f69b	slice/options mount n=1000	bytes	7.43e+07	
+2026-12-01 10:48	8a85f69b	slice/options mount n=1000	frame_alloc	120416	
+2026-12-01 10:48	8a85f69b	slice/options mount n=1000	bindings	6002	
+2026-12-01 10:48	8a85f69b	slice/options mount n=1000	instr	5.18648e+08	
+2026-12-01 10:48	8a85f69b	slice/options mount n=1000	setups	0	
+2026-12-01 10:48	8a85f69b	slice/options mount n=1000	unmounts	0	
+2026-12-01 10:48	8a85f69b	slice/options mount n=10000	alloc	1.1922e+06	
+2026-12-01 10:48	8a85f69b	slice/options mount n=10000	bytes	7.34067e+08	
+2026-12-01 10:48	8a85f69b	slice/options mount n=10000	frame_alloc	1.19203e+06	
+2026-12-01 10:48	8a85f69b	slice/options mount n=10000	bindings	60002	
+2026-12-01 10:48	8a85f69b	slice/options mount n=10000	instr	5.24111e+09	
+2026-12-01 10:48	8a85f69b	slice/options mount n=10000	setups	0	
+2026-12-01 10:48	8a85f69b	slice/options mount n=10000	unmounts	0	
+2026-12-01 10:48	8a85f69b	slice/select close n=10	alloc	366	
+2026-12-01 10:48	8a85f69b	slice/select close n=10	bytes	156951	
+2026-12-01 10:48	8a85f69b	slice/select close n=10	frame_alloc	209	
+2026-12-01 10:48	8a85f69b	slice/select close n=10	bindings	23	
+2026-12-01 10:48	8a85f69b	slice/select close n=10	instr	2.32643e+06	
+2026-12-01 10:48	8a85f69b	slice/select close n=10	setups	0	
+2026-12-01 10:48	8a85f69b	slice/select close n=10	unmounts	0	
+2026-12-01 10:48	8a85f69b	slice/select open n=1000	alloc	31783	
+2026-12-01 10:48	8a85f69b	slice/select open n=1000	bytes	2.53254e+07	
+2026-12-01 10:48	8a85f69b	slice/select open n=1000	frame_alloc	29943	
+2026-12-01 10:48	8a85f69b	slice/select open n=1000	bindings	2003	
+2026-12-01 10:48	8a85f69b	slice/select open n=1000	instr	2.09175e+08	
+2026-12-01 10:48	8a85f69b	slice/select open n=1000	setups	0	
+2026-12-01 10:48	8a85f69b	slice/select open n=1000	unmounts	0	
+2026-12-01 10:48	8a85f69b	slice/select close n=1000	alloc	14600	
+2026-12-01 10:48	8a85f69b	slice/select close n=1000	bytes	1.52059e+07	
+2026-12-01 10:48	8a85f69b	slice/select close n=1000	frame_alloc	14426	
+2026-12-01 10:48	8a85f69b	slice/select close n=1000	bindings	2003	
+2026-12-01 10:48	8a85f69b	slice/select close n=1000	instr	1.55082e+08	
+2026-12-01 10:48	8a85f69b	slice/select close n=1000	setups	0	
+2026-12-01 10:48	8a85f69b	slice/select close n=1000	unmounts	1	
+2026-12-01 10:48	8a85f69b	slice/tab change not kept n=5	alloc	364	
+2026-12-01 10:48	8a85f69b	slice/tab change not kept n=5	bytes	136680	
+2026-12-01 10:48	8a85f69b	slice/tab change not kept n=5	frame_alloc	173	
+2026-12-01 10:48	8a85f69b	slice/tab change not kept n=5	bindings	12	
+2026-12-01 10:48	8a85f69b	slice/tab change not kept n=5	instr	1.67758e+06	
+2026-12-01 10:48	8a85f69b	slice/tab change not kept n=5	setups	0	
+2026-12-01 10:48	8a85f69b	slice/tab change not kept n=5	unmounts	1	
+2026-12-01 10:48	8a85f69b	slice/tab change kept n=500	alloc	1305	
+2026-12-01 10:48	8a85f69b	slice/tab change kept n=500	bytes	830365	
+2026-12-01 10:48	8a85f69b	slice/tab change kept n=500	frame_alloc	1086	
+2026-12-01 10:48	8a85f69b	slice/tab change kept n=500	bindings	16	
+2026-12-01 10:48	8a85f69b	slice/tab change kept n=500	instr	2.05578e+07	
+2026-12-01 10:48	8a85f69b	slice/tab change kept n=500	setups	0	
+2026-12-01 10:48	8a85f69b	slice/tab change kept n=500	unmounts	0	
+2026-12-01 10:48	8a85f69b	slice/tab change not kept n=500	alloc	1407	
+2026-12-01 10:48	8a85f69b	slice/tab change not kept n=500	bytes	2.56013e+06	
+2026-12-01 10:48	8a85f69b	slice/tab change not kept n=500	frame_alloc	1185	
+2026-12-01 10:48	8a85f69b	slice/tab change not kept n=500	bindings	12	
+2026-12-01 10:48	8a85f69b	slice/tab change not kept n=500	instr	2.66894e+07	
+2026-12-01 10:48	8a85f69b	slice/tab change not kept n=500	setups	0	
+2026-12-01 10:48	8a85f69b	slice/tab change not kept n=500	unmounts	1	
+2026-12-01 10:48	8a85f69b	layout/hoisted shrink n=100	layout_calls	4	
+2026-12-01 10:48	8a85f69b	layout/hoisted shrink n=100	layout_misses	2	
+2026-12-01 10:48	8a85f69b	layout/hoisted shrink n=100	overflow_walk	2	
+2026-12-01 10:48	8a85f69b	layout/hoisted shrink n=100	layout_scan	8	
+2026-12-01 10:48	8a85f69b	layout/hoisted shrink n=100	alloc	7	
+2026-12-01 10:48	8a85f69b	layout/hoisted shrink n=1000	layout_calls	4	
+2026-12-01 10:48	8a85f69b	layout/hoisted shrink n=1000	layout_misses	2	
+2026-12-01 10:48	8a85f69b	layout/hoisted shrink n=1000	overflow_walk	2	
+2026-12-01 10:48	8a85f69b	layout/hoisted shrink n=1000	layout_scan	8	
+2026-12-01 10:48	8a85f69b	layout/hoisted shrink n=1000	alloc	7	
+2026-12-01 10:48	8a85f69b	layout/hoisted shrink n=10000	layout_calls	4	
+2026-12-01 10:48	8a85f69b	layout/hoisted shrink n=10000	layout_misses	2	
+2026-12-01 10:48	8a85f69b	layout/hoisted shrink n=10000	overflow_walk	2	
+2026-12-01 10:48	8a85f69b	layout/hoisted shrink n=10000	layout_scan	8	
+2026-12-01 10:48	8a85f69b	layout/hoisted shrink n=10000	alloc	7	
+2026-12-01 10:48	8a85f69b	layout/adorned same-width n=100	layout_calls	2	
+2026-12-01 10:48	8a85f69b	layout/adorned same-width n=100	layout_misses	1	
+2026-12-01 10:48	8a85f69b	layout/adorned same-width n=100	overflow_walk	0	
+2026-12-01 10:48	8a85f69b	layout/adorned same-width n=100	layout_scan	8	
+2026-12-01 10:48	8a85f69b	layout/adorned same-width n=100	alloc	4	
+2026-12-01 10:48	8a85f69b	layout/adorned same-width n=1000	layout_calls	2	
+2026-12-01 10:48	8a85f69b	layout/adorned same-width n=1000	layout_misses	1	
+2026-12-01 10:48	8a85f69b	layout/adorned same-width n=1000	overflow_walk	0	
+2026-12-01 10:48	8a85f69b	layout/adorned same-width n=1000	layout_scan	8	
+2026-12-01 10:48	8a85f69b	layout/adorned same-width n=1000	alloc	4	
+2026-12-01 10:48	8a85f69b	layout/adorned same-width n=10000	layout_calls	2	
+2026-12-01 10:48	8a85f69b	layout/adorned same-width n=10000	layout_misses	1	
+2026-12-01 10:48	8a85f69b	layout/adorned same-width n=10000	overflow_walk	0	
+2026-12-01 10:48	8a85f69b	layout/adorned same-width n=10000	layout_scan	8	
+2026-12-01 10:48	8a85f69b	layout/adorned same-width n=10000	alloc	4	
+2026-12-01 10:48	8a85f69b	layout/adorned in-box n=100	layout_calls	2	
+2026-12-01 10:48	8a85f69b	layout/adorned in-box n=100	layout_misses	1	
+2026-12-01 10:48	8a85f69b	layout/adorned in-box n=100	overflow_walk	0	
+2026-12-01 10:48	8a85f69b	layout/adorned in-box n=100	layout_scan	8	
+2026-12-01 10:48	8a85f69b	layout/adorned in-box n=100	alloc	4	
+2026-12-01 10:48	8a85f69b	layout/adorned in-box n=1000	layout_calls	2	
+2026-12-01 10:48	8a85f69b	layout/adorned in-box n=1000	layout_misses	1	
+2026-12-01 10:48	8a85f69b	layout/adorned in-box n=1000	overflow_walk	0	
+2026-12-01 10:48	8a85f69b	layout/adorned in-box n=1000	layout_scan	8	
+2026-12-01 10:48	8a85f69b	layout/adorned in-box n=1000	alloc	4	
+2026-12-01 10:48	8a85f69b	layout/adorned in-box n=10000	layout_calls	2	
+2026-12-01 10:48	8a85f69b	layout/adorned in-box n=10000	layout_misses	1	
+2026-12-01 10:48	8a85f69b	layout/adorned in-box n=10000	overflow_walk	0	
+2026-12-01 10:48	8a85f69b	layout/adorned in-box n=10000	layout_scan	8	
+2026-12-01 10:48	8a85f69b	layout/adorned in-box n=10000	alloc	4	
+2026-12-01 10:48	8a85f69b	layout/initial containing block rename n=100	layout_calls	1	
+2026-12-01 10:48	8a85f69b	layout/initial containing block rename n=100	layout_misses	1	
+2026-12-01 10:48	8a85f69b	layout/initial containing block rename n=100	overflow_walk	0	
+2026-12-01 10:48	8a85f69b	layout/initial containing block rename n=100	layout_scan	4	
+2026-12-01 10:48	8a85f69b	layout/initial containing block rename n=100	alloc	2	
+2026-12-01 10:48	8a85f69b	layout/initial containing block rename n=1000	layout_calls	1	
+2026-12-01 10:48	8a85f69b	layout/initial containing block rename n=1000	layout_misses	1	
+2026-12-01 10:48	8a85f69b	layout/initial containing block rename n=1000	overflow_walk	0	
+2026-12-01 10:48	8a85f69b	layout/initial containing block rename n=1000	layout_scan	4	
+2026-12-01 10:48	8a85f69b	layout/initial containing block rename n=1000	alloc	2	
+2026-12-01 10:48	8a85f69b	layout/initial containing block rename n=10000	layout_calls	1	
+2026-12-01 10:48	8a85f69b	layout/initial containing block rename n=10000	layout_misses	1	
+2026-12-01 10:48	8a85f69b	layout/initial containing block rename n=10000	overflow_walk	0	
+2026-12-01 10:48	8a85f69b	layout/initial containing block rename n=10000	layout_scan	4	
+2026-12-01 10:48	8a85f69b	layout/initial containing block rename n=10000	alloc	2	
+2026-12-01 10:48	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_calls	2	
+2026-12-01 10:48	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_misses	1	
+2026-12-01 10:48	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	overflow_walk	1	
+2026-12-01 10:48	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_scan	4	
+2026-12-01 10:48	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_calls	2	
+2026-12-01 10:48	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_misses	1	
+2026-12-01 10:48	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	overflow_walk	1	
+2026-12-01 10:48	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_scan	4	
+2026-12-01 10:48	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_calls	2	
+2026-12-01 10:48	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_misses	1	
+2026-12-01 10:48	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	overflow_walk	1	
+2026-12-01 10:48	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_scan	4	
+2026-12-01 10:48	8a85f69b	layout/in-box rename n=100	layout_calls	4	
+2026-12-01 10:48	8a85f69b	layout/in-box rename n=100	layout_misses	2	
+2026-12-01 10:48	8a85f69b	layout/in-box rename n=100	overflow_walk	0	
+2026-12-01 10:48	8a85f69b	layout/in-box rename n=100	layout_scan	4	
+2026-12-01 10:48	8a85f69b	layout/in-box rename n=100	alloc	5	
+2026-12-01 10:48	8a85f69b	layout/in-box rename n=1000	layout_calls	4	
+2026-12-01 10:48	8a85f69b	layout/in-box rename n=1000	layout_misses	2	
+2026-12-01 10:48	8a85f69b	layout/in-box rename n=1000	overflow_walk	0	
+2026-12-01 10:48	8a85f69b	layout/in-box rename n=1000	layout_scan	4	
+2026-12-01 10:48	8a85f69b	layout/in-box rename n=1000	alloc	5	
+2026-12-01 10:48	8a85f69b	layout/in-box rename n=10000	layout_calls	4	
+2026-12-01 10:48	8a85f69b	layout/in-box rename n=10000	layout_misses	2	
+2026-12-01 10:48	8a85f69b	layout/in-box rename n=10000	overflow_walk	0	
+2026-12-01 10:48	8a85f69b	layout/in-box rename n=10000	layout_scan	4	
+2026-12-01 10:48	8a85f69b	layout/in-box rename n=10000	alloc	5	
+2026-12-01 10:48	8a85f69b	layout/escaping shrink n=100	layout_calls	4	
+2026-12-01 10:48	8a85f69b	layout/escaping shrink n=100	layout_misses	2	
+2026-12-01 10:48	8a85f69b	layout/escaping shrink n=100	overflow_walk	1	
+2026-12-01 10:48	8a85f69b	layout/escaping shrink n=100	layout_scan	4	
+2026-12-01 10:48	8a85f69b	layout/escaping shrink n=100	alloc	3	
+2026-12-01 10:48	8a85f69b	layout/escaping shrink n=1000	layout_calls	4	
+2026-12-01 10:48	8a85f69b	layout/escaping shrink n=1000	layout_misses	2	
+2026-12-01 10:48	8a85f69b	layout/escaping shrink n=1000	overflow_walk	1	
+2026-12-01 10:48	8a85f69b	layout/escaping shrink n=1000	layout_scan	4	
+2026-12-01 10:48	8a85f69b	layout/escaping shrink n=1000	alloc	3	
+2026-12-01 10:48	8a85f69b	layout/escaping shrink n=10000	layout_calls	4	
+2026-12-01 10:48	8a85f69b	layout/escaping shrink n=10000	layout_misses	2	
+2026-12-01 10:48	8a85f69b	layout/escaping shrink n=10000	overflow_walk	1	
+2026-12-01 10:48	8a85f69b	layout/escaping shrink n=10000	layout_scan	4	
+2026-12-01 10:48	8a85f69b	layout/escaping shrink n=10000	alloc	3	
+2026-12-01 10:48	8a85f69b	layout/same-width rename n=100	layout_calls	2	
+2026-12-01 10:48	8a85f69b	layout/same-width rename n=100	layout_misses	1	
+2026-12-01 10:48	8a85f69b	layout/same-width rename n=100	overflow_walk	0	
+2026-12-01 10:48	8a85f69b	layout/same-width rename n=100	layout_scan	4	
+2026-12-01 10:48	8a85f69b	layout/same-width rename n=100	alloc	2	
+2026-12-01 10:48	8a85f69b	layout/same-width rename n=1000	layout_calls	2	
+2026-12-01 10:48	8a85f69b	layout/same-width rename n=1000	layout_misses	1	
+2026-12-01 10:48	8a85f69b	layout/same-width rename n=1000	overflow_walk	0	
+2026-12-01 10:48	8a85f69b	layout/same-width rename n=1000	layout_scan	4	
+2026-12-01 10:48	8a85f69b	layout/same-width rename n=1000	alloc	2	
+2026-12-01 10:48	8a85f69b	layout/same-width rename n=10000	layout_calls	2	
+2026-12-01 10:48	8a85f69b	layout/same-width rename n=10000	layout_misses	1	
+2026-12-01 10:48	8a85f69b	layout/same-width rename n=10000	overflow_walk	0	
+2026-12-01 10:48	8a85f69b	layout/same-width rename n=10000	layout_scan	4	
+2026-12-01 10:48	8a85f69b	layout/same-width rename n=10000	alloc	2	
+2026-12-01 10:48	8a85f69b	base/scheme-switch	setups	0	
+2026-12-01 10:48	8a85f69b	base/scheme-switch	unmounts	0	
+2026-12-01 10:48	8a85f69b	base/scheme-switch	bindings	9	
+2026-12-01 10:48	8a85f69b	relocate/four-flips	setups	0	
+2026-12-01 10:48	8a85f69b	relocate/four-flips	unmounts	0	
+2026-12-01 10:48	8a85f69b	relocate/four-flips	bindings	4	
+2026-12-01 10:48	8a85f69b	relocate/sibling-writes	lift_writes	2	
+2026-12-01 10:48	8a85f69b	relocate/sibling-writes	dock_writes	2	
+2026-12-01 10:48	8a85f69b	overlay/dialog-open	setups	0	
+2026-12-01 10:48	8a85f69b	overlay/dialog-open	unmounts	0	
+2026-12-01 10:48	8a85f69b	overlay/dialog-open	bindings	13	
+2026-12-01 10:48	8a85f69b	overlay/dialog-open	renders	1	
+2026-12-01 10:48	8a85f69b	overlay/dialog-close	setups	0	
+2026-12-01 10:48	8a85f69b	overlay/dialog-close	unmounts	1	
+2026-12-01 10:48	8a85f69b	overlay/dialog-close	bindings	0	
+2026-12-01 10:48	8a85f69b	overlay/dialog-close	renders	0	
+2026-12-01 10:48	8a85f69b	overlay/tooltip-open	setups	0	
+2026-12-01 10:48	8a85f69b	overlay/tooltip-open	unmounts	0	
+2026-12-01 10:48	8a85f69b	overlay/tooltip-open	bindings	4	
+2026-12-01 10:48	8a85f69b	overlay/tooltip-open	renders	2	
+2026-12-01 10:48	8a85f69b	overlay/tooltip-close	setups	0	
+2026-12-01 10:48	8a85f69b	overlay/tooltip-close	unmounts	3	
+2026-12-01 10:48	8a85f69b	overlay/tooltip-close	bindings	1	
+2026-12-01 10:48	8a85f69b	overlay/tooltip-close	renders	0	
+2026-12-01 10:48	8a85f69b	overlay/toast-open	setups	0	
+2026-12-01 10:48	8a85f69b	overlay/toast-open	unmounts	0	
+2026-12-01 10:48	8a85f69b	overlay/toast-open	bindings	13	
+2026-12-01 10:48	8a85f69b	overlay/toast-open	renders	4	
+2026-12-01 10:48	8a85f69b	overlay/toast-close	setups	0	
+2026-12-01 10:48	8a85f69b	overlay/toast-close	unmounts	7	
+2026-12-01 10:48	8a85f69b	overlay/toast-close	bindings	0	
+2026-12-01 10:48	8a85f69b	overlay/toast-close	renders	0	
+2026-12-01 10:48	8a85f69b	layer_policy/four-flips	setups	0	
+2026-12-01 10:48	8a85f69b	layer_policy/four-flips	unmounts	0	
+2026-12-01 10:48	8a85f69b	layer_policy/four-flips	bindings	4	
+2026-12-01 10:48	8a85f69b	menu/open	setups	0	
+2026-12-01 10:48	8a85f69b	menu/open	unmounts	0	
+2026-12-01 10:48	8a85f69b	menu/open	bindings	22	
+2026-12-01 10:48	8a85f69b	menu/highlight	setups	0	
+2026-12-01 10:48	8a85f69b	menu/highlight	unmounts	0	
+2026-12-01 10:48	8a85f69b	menu/highlight	bindings	4	
+2026-12-01 10:48	8a85f69b	menu/submenu	setups	0	
+2026-12-01 10:48	8a85f69b	menu/submenu	unmounts	0	
+2026-12-01 10:48	8a85f69b	menu/submenu	bindings	22	
+2026-12-01 10:48	8a85f69b	data/accordion	setups	0	
+2026-12-01 10:48	8a85f69b	data/accordion	unmounts	0	
+2026-12-01 10:48	8a85f69b	data/accordion	bindings	3	
+2026-12-01 10:48	8a85f69b	data/accordion	key_reads	0	
+2026-12-01 10:48	8a85f69b	data/scroll	setups	0	
+2026-12-01 10:48	8a85f69b	data/scroll	unmounts	0	
+2026-12-01 10:48	8a85f69b	data/scroll	bindings	3	
+2026-12-01 10:48	8a85f69b	data/scroll	key_reads	38	
+2026-12-01 10:48	8a85f69b	data/type	setups	0	
+2026-12-01 10:48	8a85f69b	data/type	unmounts	0	
+2026-12-01 10:48	8a85f69b	data/type	bindings	0	
+2026-12-01 10:48	8a85f69b	data/type	key_reads	0	
+2026-12-01 10:48	8a85f69b	data/sort	setups	0	
+2026-12-01 10:48	8a85f69b	data/sort	unmounts	39	
+2026-12-01 10:48	8a85f69b	data/sort	bindings	152	
+2026-12-01 10:48	8a85f69b	data/sort	key_reads	1066	
+2026-12-01 10:48	8a85f69b	form/combobox-highlight	setups	0	
+2026-12-01 10:48	8a85f69b	form/combobox-highlight	unmounts	0	
+2026-12-01 10:48	8a85f69b	form/combobox-highlight	bindings	5	
+2026-12-01 10:48	8a85f69b	form/type	setups	0	
+2026-12-01 10:48	8a85f69b	form/type	unmounts	0	
+2026-12-01 10:48	8a85f69b	form/type	bindings	0	
+2026-12-01 10:48	8a85f69b	form/toggle	setups	0	
+2026-12-01 10:48	8a85f69b	form/toggle	unmounts	0	
+2026-12-01 10:48	8a85f69b	form/toggle	bindings	4	
+2026-12-01 10:48	8a85f69b	text_input_mode/lock-0	setups	0	
+2026-12-01 10:48	8a85f69b	text_input_mode/lock-0	unmounts	0	
+2026-12-01 10:48	8a85f69b	text_input_mode/lock-0	bindings	1	
+2026-12-01 10:48	8a85f69b	text_input_mode/lock-1000	setups	0	
+2026-12-01 10:48	8a85f69b	text_input_mode/lock-1000	unmounts	0	
+2026-12-01 10:48	8a85f69b	text_input_mode/lock-1000	bindings	1	
+2026-12-01 10:48	8a85f69b	restyle/toggle	setups	0	
+2026-12-01 10:48	8a85f69b	restyle/toggle	unmounts	0	
+2026-12-01 10:48	8a85f69b	restyle/toggle	bindings	1	
+2026-12-01 10:48	8a85f69b	content/point	setups	0	
+2026-12-01 10:48	8a85f69b	content/point	unmounts	0	
+2026-12-01 10:48	8a85f69b	content/point	bindings	1	
+2026-12-01 10:48	8a85f69b	content/stream	setups	0	
+2026-12-01 10:48	8a85f69b	content/stream	unmounts	0	
+2026-12-01 10:48	8a85f69b	content/stream	bindings	1	
+2026-12-01 11:23	8a85f69b	slice/options mount n=1000	alloc	120590	
+2026-12-01 11:23	8a85f69b	slice/options mount n=1000	bytes	7.43e+07	
+2026-12-01 11:23	8a85f69b	slice/options mount n=1000	frame_alloc	120416	
+2026-12-01 11:23	8a85f69b	slice/options mount n=1000	bindings	6002	
+2026-12-01 11:23	8a85f69b	slice/options mount n=1000	instr	5.46199e+08	
+2026-12-01 11:23	8a85f69b	slice/options mount n=1000	setups	0	
+2026-12-01 11:23	8a85f69b	slice/options mount n=1000	unmounts	0	
+2026-12-01 11:23	8a85f69b	slice/options mount n=10000	alloc	1.1922e+06	
+2026-12-01 11:23	8a85f69b	slice/options mount n=10000	bytes	7.34067e+08	
+2026-12-01 11:23	8a85f69b	slice/options mount n=10000	frame_alloc	1.19203e+06	
+2026-12-01 11:23	8a85f69b	slice/options mount n=10000	bindings	60002	
+2026-12-01 11:23	8a85f69b	slice/options mount n=10000	instr	5.37959e+09	
+2026-12-01 11:23	8a85f69b	slice/options mount n=10000	setups	0	
+2026-12-01 11:23	8a85f69b	slice/options mount n=10000	unmounts	0	
+2026-12-01 11:23	8a85f69b	slice/select close n=10	alloc	366	
+2026-12-01 11:23	8a85f69b	slice/select close n=10	bytes	156951	
+2026-12-01 11:23	8a85f69b	slice/select close n=10	frame_alloc	209	
+2026-12-01 11:23	8a85f69b	slice/select close n=10	bindings	23	
+2026-12-01 11:23	8a85f69b	slice/select close n=10	instr	2.36217e+06	
+2026-12-01 11:23	8a85f69b	slice/select close n=10	setups	0	
+2026-12-01 11:23	8a85f69b	slice/select close n=10	unmounts	0	
+2026-12-01 11:23	8a85f69b	slice/select open n=1000	alloc	31782	
+2026-12-01 11:23	8a85f69b	slice/select open n=1000	bytes	2.53254e+07	
+2026-12-01 11:23	8a85f69b	slice/select open n=1000	frame_alloc	29943	
+2026-12-01 11:23	8a85f69b	slice/select open n=1000	bindings	2003	
+2026-12-01 11:23	8a85f69b	slice/select open n=1000	instr	2.09978e+08	
+2026-12-01 11:23	8a85f69b	slice/select open n=1000	setups	0	
+2026-12-01 11:23	8a85f69b	slice/select open n=1000	unmounts	0	
+2026-12-01 11:23	8a85f69b	slice/select close n=1000	alloc	14600	
+2026-12-01 11:23	8a85f69b	slice/select close n=1000	bytes	1.52059e+07	
+2026-12-01 11:23	8a85f69b	slice/select close n=1000	frame_alloc	14426	
+2026-12-01 11:23	8a85f69b	slice/select close n=1000	bindings	2003	
+2026-12-01 11:23	8a85f69b	slice/select close n=1000	instr	1.57046e+08	
+2026-12-01 11:23	8a85f69b	slice/select close n=1000	setups	0	
+2026-12-01 11:23	8a85f69b	slice/select close n=1000	unmounts	1	
+2026-12-01 11:23	8a85f69b	slice/tab change not kept n=5	alloc	368	
+2026-12-01 11:23	8a85f69b	slice/tab change not kept n=5	bytes	137216	
+2026-12-01 11:23	8a85f69b	slice/tab change not kept n=5	frame_alloc	173	
+2026-12-01 11:23	8a85f69b	slice/tab change not kept n=5	bindings	12	
+2026-12-01 11:23	8a85f69b	slice/tab change not kept n=5	instr	1.86467e+06	
+2026-12-01 11:23	8a85f69b	slice/tab change not kept n=5	setups	0	
+2026-12-01 11:23	8a85f69b	slice/tab change not kept n=5	unmounts	1	
+2026-12-01 11:23	8a85f69b	slice/tab change kept n=500	alloc	1305	
+2026-12-01 11:23	8a85f69b	slice/tab change kept n=500	bytes	830845	
+2026-12-01 11:23	8a85f69b	slice/tab change kept n=500	frame_alloc	1086	
+2026-12-01 11:23	8a85f69b	slice/tab change kept n=500	bindings	16	
+2026-12-01 11:23	8a85f69b	slice/tab change kept n=500	instr	2.05937e+07	
+2026-12-01 11:23	8a85f69b	slice/tab change kept n=500	setups	0	
+2026-12-01 11:23	8a85f69b	slice/tab change kept n=500	unmounts	0	
+2026-12-01 11:23	8a85f69b	slice/tab change not kept n=500	alloc	1407	
+2026-12-01 11:23	8a85f69b	slice/tab change not kept n=500	bytes	2.56061e+06	
+2026-12-01 11:23	8a85f69b	slice/tab change not kept n=500	frame_alloc	1185	
+2026-12-01 11:23	8a85f69b	slice/tab change not kept n=500	bindings	12	
+2026-12-01 11:23	8a85f69b	slice/tab change not kept n=500	instr	2.67456e+07	
+2026-12-01 11:23	8a85f69b	slice/tab change not kept n=500	setups	0	
+2026-12-01 11:23	8a85f69b	slice/tab change not kept n=500	unmounts	1	
+2026-12-01 11:23	8a85f69b	layout/hoisted shrink n=100	layout_calls	4	
+2026-12-01 11:23	8a85f69b	layout/hoisted shrink n=100	layout_misses	2	
+2026-12-01 11:23	8a85f69b	layout/hoisted shrink n=100	overflow_walk	2	
+2026-12-01 11:23	8a85f69b	layout/hoisted shrink n=100	layout_scan	8	
+2026-12-01 11:23	8a85f69b	layout/hoisted shrink n=100	alloc	7	
+2026-12-01 11:23	8a85f69b	layout/hoisted shrink n=1000	layout_calls	4	
+2026-12-01 11:23	8a85f69b	layout/hoisted shrink n=1000	layout_misses	2	
+2026-12-01 11:23	8a85f69b	layout/hoisted shrink n=1000	overflow_walk	2	
+2026-12-01 11:23	8a85f69b	layout/hoisted shrink n=1000	layout_scan	8	
+2026-12-01 11:23	8a85f69b	layout/hoisted shrink n=1000	alloc	7	
+2026-12-01 11:23	8a85f69b	layout/hoisted shrink n=10000	layout_calls	4	
+2026-12-01 11:23	8a85f69b	layout/hoisted shrink n=10000	layout_misses	2	
+2026-12-01 11:23	8a85f69b	layout/hoisted shrink n=10000	overflow_walk	2	
+2026-12-01 11:23	8a85f69b	layout/hoisted shrink n=10000	layout_scan	8	
+2026-12-01 11:23	8a85f69b	layout/hoisted shrink n=10000	alloc	7	
+2026-12-01 11:23	8a85f69b	layout/adorned same-width n=100	layout_calls	2	
+2026-12-01 11:23	8a85f69b	layout/adorned same-width n=100	layout_misses	1	
+2026-12-01 11:23	8a85f69b	layout/adorned same-width n=100	overflow_walk	0	
+2026-12-01 11:23	8a85f69b	layout/adorned same-width n=100	layout_scan	8	
+2026-12-01 11:23	8a85f69b	layout/adorned same-width n=100	alloc	4	
+2026-12-01 11:23	8a85f69b	layout/adorned same-width n=1000	layout_calls	2	
+2026-12-01 11:23	8a85f69b	layout/adorned same-width n=1000	layout_misses	1	
+2026-12-01 11:23	8a85f69b	layout/adorned same-width n=1000	overflow_walk	0	
+2026-12-01 11:23	8a85f69b	layout/adorned same-width n=1000	layout_scan	8	
+2026-12-01 11:23	8a85f69b	layout/adorned same-width n=1000	alloc	4	
+2026-12-01 11:23	8a85f69b	layout/adorned same-width n=10000	layout_calls	2	
+2026-12-01 11:23	8a85f69b	layout/adorned same-width n=10000	layout_misses	1	
+2026-12-01 11:23	8a85f69b	layout/adorned same-width n=10000	overflow_walk	0	
+2026-12-01 11:23	8a85f69b	layout/adorned same-width n=10000	layout_scan	8	
+2026-12-01 11:23	8a85f69b	layout/adorned same-width n=10000	alloc	4	
+2026-12-01 11:23	8a85f69b	layout/adorned in-box n=100	layout_calls	2	
+2026-12-01 11:23	8a85f69b	layout/adorned in-box n=100	layout_misses	1	
+2026-12-01 11:23	8a85f69b	layout/adorned in-box n=100	overflow_walk	0	
+2026-12-01 11:23	8a85f69b	layout/adorned in-box n=100	layout_scan	8	
+2026-12-01 11:23	8a85f69b	layout/adorned in-box n=100	alloc	4	
+2026-12-01 11:23	8a85f69b	layout/adorned in-box n=1000	layout_calls	2	
+2026-12-01 11:23	8a85f69b	layout/adorned in-box n=1000	layout_misses	1	
+2026-12-01 11:23	8a85f69b	layout/adorned in-box n=1000	overflow_walk	0	
+2026-12-01 11:23	8a85f69b	layout/adorned in-box n=1000	layout_scan	8	
+2026-12-01 11:23	8a85f69b	layout/adorned in-box n=1000	alloc	4	
+2026-12-01 11:23	8a85f69b	layout/adorned in-box n=10000	layout_calls	2	
+2026-12-01 11:23	8a85f69b	layout/adorned in-box n=10000	layout_misses	1	
+2026-12-01 11:23	8a85f69b	layout/adorned in-box n=10000	overflow_walk	0	
+2026-12-01 11:23	8a85f69b	layout/adorned in-box n=10000	layout_scan	8	
+2026-12-01 11:23	8a85f69b	layout/adorned in-box n=10000	alloc	4	
+2026-12-01 11:23	8a85f69b	layout/initial containing block rename n=100	layout_calls	1	
+2026-12-01 11:23	8a85f69b	layout/initial containing block rename n=100	layout_misses	1	
+2026-12-01 11:23	8a85f69b	layout/initial containing block rename n=100	overflow_walk	0	
+2026-12-01 11:23	8a85f69b	layout/initial containing block rename n=100	layout_scan	4	
+2026-12-01 11:23	8a85f69b	layout/initial containing block rename n=100	alloc	2	
+2026-12-01 11:23	8a85f69b	layout/initial containing block rename n=1000	layout_calls	1	
+2026-12-01 11:23	8a85f69b	layout/initial containing block rename n=1000	layout_misses	1	
+2026-12-01 11:23	8a85f69b	layout/initial containing block rename n=1000	overflow_walk	0	
+2026-12-01 11:23	8a85f69b	layout/initial containing block rename n=1000	layout_scan	4	
+2026-12-01 11:23	8a85f69b	layout/initial containing block rename n=1000	alloc	2	
+2026-12-01 11:23	8a85f69b	layout/initial containing block rename n=10000	layout_calls	1	
+2026-12-01 11:23	8a85f69b	layout/initial containing block rename n=10000	layout_misses	1	
+2026-12-01 11:23	8a85f69b	layout/initial containing block rename n=10000	overflow_walk	0	
+2026-12-01 11:23	8a85f69b	layout/initial containing block rename n=10000	layout_scan	4	
+2026-12-01 11:23	8a85f69b	layout/initial containing block rename n=10000	alloc	2	
+2026-12-01 11:23	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_calls	2	
+2026-12-01 11:23	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_misses	1	
+2026-12-01 11:23	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	overflow_walk	1	
+2026-12-01 11:23	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=100	layout_scan	4	
+2026-12-01 11:23	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_calls	2	
+2026-12-01 11:23	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_misses	1	
+2026-12-01 11:23	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	overflow_walk	1	
+2026-12-01 11:23	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=1000	layout_scan	4	
+2026-12-01 11:23	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_calls	2	
+2026-12-01 11:23	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_misses	1	
+2026-12-01 11:23	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	overflow_walk	1	
+2026-12-01 11:23	8a85f69b	layout/positioned leaf shrink among unrelated siblings n=10000	layout_scan	4	
+2026-12-01 11:23	8a85f69b	layout/in-box rename n=100	layout_calls	4	
+2026-12-01 11:23	8a85f69b	layout/in-box rename n=100	layout_misses	2	
+2026-12-01 11:23	8a85f69b	layout/in-box rename n=100	overflow_walk	0	
+2026-12-01 11:23	8a85f69b	layout/in-box rename n=100	layout_scan	4	
+2026-12-01 11:23	8a85f69b	layout/in-box rename n=100	alloc	5	
+2026-12-01 11:23	8a85f69b	layout/in-box rename n=1000	layout_calls	4	
+2026-12-01 11:23	8a85f69b	layout/in-box rename n=1000	layout_misses	2	
+2026-12-01 11:23	8a85f69b	layout/in-box rename n=1000	overflow_walk	0	
+2026-12-01 11:23	8a85f69b	layout/in-box rename n=1000	layout_scan	4	
+2026-12-01 11:23	8a85f69b	layout/in-box rename n=1000	alloc	5	
+2026-12-01 11:23	8a85f69b	layout/in-box rename n=10000	layout_calls	4	
+2026-12-01 11:23	8a85f69b	layout/in-box rename n=10000	layout_misses	2	
+2026-12-01 11:23	8a85f69b	layout/in-box rename n=10000	overflow_walk	0	
+2026-12-01 11:23	8a85f69b	layout/in-box rename n=10000	layout_scan	4	
+2026-12-01 11:23	8a85f69b	layout/in-box rename n=10000	alloc	5	
+2026-12-01 11:23	8a85f69b	layout/escaping shrink n=100	layout_calls	4	
+2026-12-01 11:23	8a85f69b	layout/escaping shrink n=100	layout_misses	2	
+2026-12-01 11:23	8a85f69b	layout/escaping shrink n=100	overflow_walk	1	
+2026-12-01 11:23	8a85f69b	layout/escaping shrink n=100	layout_scan	4	
+2026-12-01 11:23	8a85f69b	layout/escaping shrink n=100	alloc	3	
+2026-12-01 11:23	8a85f69b	layout/escaping shrink n=1000	layout_calls	4	
+2026-12-01 11:23	8a85f69b	layout/escaping shrink n=1000	layout_misses	2	
+2026-12-01 11:23	8a85f69b	layout/escaping shrink n=1000	overflow_walk	1	
+2026-12-01 11:23	8a85f69b	layout/escaping shrink n=1000	layout_scan	4	
+2026-12-01 11:23	8a85f69b	layout/escaping shrink n=1000	alloc	3	
+2026-12-01 11:23	8a85f69b	layout/escaping shrink n=10000	layout_calls	4	
+2026-12-01 11:23	8a85f69b	layout/escaping shrink n=10000	layout_misses	2	
+2026-12-01 11:23	8a85f69b	layout/escaping shrink n=10000	overflow_walk	1	
+2026-12-01 11:23	8a85f69b	layout/escaping shrink n=10000	layout_scan	4	
+2026-12-01 11:23	8a85f69b	layout/escaping shrink n=10000	alloc	3	
+2026-12-01 11:23	8a85f69b	layout/same-width rename n=100	layout_calls	2	
+2026-12-01 11:23	8a85f69b	layout/same-width rename n=100	layout_misses	1	
+2026-12-01 11:23	8a85f69b	layout/same-width rename n=100	overflow_walk	0	
+2026-12-01 11:23	8a85f69b	layout/same-width rename n=100	layout_scan	4	
+2026-12-01 11:23	8a85f69b	layout/same-width rename n=100	alloc	2	
+2026-12-01 11:23	8a85f69b	layout/same-width rename n=1000	layout_calls	2	
+2026-12-01 11:23	8a85f69b	layout/same-width rename n=1000	layout_misses	1	
+2026-12-01 11:23	8a85f69b	layout/same-width rename n=1000	overflow_walk	0	
+2026-12-01 11:23	8a85f69b	layout/same-width rename n=1000	layout_scan	4	
+2026-12-01 11:23	8a85f69b	layout/same-width rename n=1000	alloc	2	
+2026-12-01 11:23	8a85f69b	layout/same-width rename n=10000	layout_calls	2	
+2026-12-01 11:23	8a85f69b	layout/same-width rename n=10000	layout_misses	1	
+2026-12-01 11:23	8a85f69b	layout/same-width rename n=10000	overflow_walk	0	
+2026-12-01 11:23	8a85f69b	layout/same-width rename n=10000	layout_scan	4	
+2026-12-01 11:23	8a85f69b	layout/same-width rename n=10000	alloc	2	
+2026-12-01 11:23	8a85f69b	base/scheme-switch	setups	0	
+2026-12-01 11:23	8a85f69b	base/scheme-switch	unmounts	0	
+2026-12-01 11:23	8a85f69b	base/scheme-switch	bindings	9	
+2026-12-01 11:23	8a85f69b	relocate/four-flips	setups	0	
+2026-12-01 11:23	8a85f69b	relocate/four-flips	unmounts	0	
+2026-12-01 11:23	8a85f69b	relocate/four-flips	bindings	4	
+2026-12-01 11:23	8a85f69b	relocate/sibling-writes	lift_writes	2	
+2026-12-01 11:23	8a85f69b	relocate/sibling-writes	dock_writes	2	
+2026-12-01 11:23	8a85f69b	overlay/dialog-open	setups	0	
+2026-12-01 11:23	8a85f69b	overlay/dialog-open	unmounts	0	
+2026-12-01 11:23	8a85f69b	overlay/dialog-open	bindings	13	
+2026-12-01 11:23	8a85f69b	overlay/dialog-open	renders	1	
+2026-12-01 11:23	8a85f69b	overlay/dialog-close	setups	0	
+2026-12-01 11:23	8a85f69b	overlay/dialog-close	unmounts	1	
+2026-12-01 11:23	8a85f69b	overlay/dialog-close	bindings	0	
+2026-12-01 11:23	8a85f69b	overlay/dialog-close	renders	0	
+2026-12-01 11:23	8a85f69b	overlay/tooltip-open	setups	0	
+2026-12-01 11:23	8a85f69b	overlay/tooltip-open	unmounts	0	
+2026-12-01 11:23	8a85f69b	overlay/tooltip-open	bindings	4	
+2026-12-01 11:23	8a85f69b	overlay/tooltip-open	renders	2	
+2026-12-01 11:23	8a85f69b	overlay/tooltip-close	setups	0	
+2026-12-01 11:23	8a85f69b	overlay/tooltip-close	unmounts	3	
+2026-12-01 11:23	8a85f69b	overlay/tooltip-close	bindings	1	
+2026-12-01 11:23	8a85f69b	overlay/tooltip-close	renders	0	
+2026-12-01 11:23	8a85f69b	overlay/toast-open	setups	0	
+2026-12-01 11:23	8a85f69b	overlay/toast-open	unmounts	0	
+2026-12-01 11:23	8a85f69b	overlay/toast-open	bindings	13	
+2026-12-01 11:23	8a85f69b	overlay/toast-open	renders	4	
+2026-12-01 11:23	8a85f69b	overlay/toast-close	setups	0	
+2026-12-01 11:23	8a85f69b	overlay/toast-close	unmounts	7	
+2026-12-01 11:23	8a85f69b	overlay/toast-close	bindings	0	
+2026-12-01 11:23	8a85f69b	overlay/toast-close	renders	0	
+2026-12-01 11:23	8a85f69b	layer_policy/four-flips	setups	0	
+2026-12-01 11:23	8a85f69b	layer_policy/four-flips	unmounts	0	
+2026-12-01 11:23	8a85f69b	layer_policy/four-flips	bindings	4	
+2026-12-01 11:23	8a85f69b	menu/open	setups	0	
+2026-12-01 11:23	8a85f69b	menu/open	unmounts	0	
+2026-12-01 11:23	8a85f69b	menu/open	bindings	22	
+2026-12-01 11:23	8a85f69b	menu/highlight	setups	0	
+2026-12-01 11:23	8a85f69b	menu/highlight	unmounts	0	
+2026-12-01 11:23	8a85f69b	menu/highlight	bindings	4	
+2026-12-01 11:23	8a85f69b	menu/submenu	setups	0	
+2026-12-01 11:23	8a85f69b	menu/submenu	unmounts	0	
+2026-12-01 11:23	8a85f69b	menu/submenu	bindings	22	
+2026-12-01 11:23	8a85f69b	data/accordion	setups	0	
+2026-12-01 11:23	8a85f69b	data/accordion	unmounts	0	
+2026-12-01 11:23	8a85f69b	data/accordion	bindings	3	
+2026-12-01 11:23	8a85f69b	data/accordion	key_reads	0	
+2026-12-01 11:23	8a85f69b	data/scroll	setups	0	
+2026-12-01 11:23	8a85f69b	data/scroll	unmounts	0	
+2026-12-01 11:23	8a85f69b	data/scroll	bindings	3	
+2026-12-01 11:23	8a85f69b	data/scroll	key_reads	38	
+2026-12-01 11:23	8a85f69b	data/type	setups	0	
+2026-12-01 11:23	8a85f69b	data/type	unmounts	0	
+2026-12-01 11:23	8a85f69b	data/type	bindings	0	
+2026-12-01 11:23	8a85f69b	data/type	key_reads	0	
+2026-12-01 11:23	8a85f69b	data/sort	setups	0	
+2026-12-01 11:23	8a85f69b	data/sort	unmounts	39	
+2026-12-01 11:23	8a85f69b	data/sort	bindings	152	
+2026-12-01 11:23	8a85f69b	data/sort	key_reads	1066	
+2026-12-01 11:23	8a85f69b	form/combobox-highlight	setups	0	
+2026-12-01 11:23	8a85f69b	form/combobox-highlight	unmounts	0	
+2026-12-01 11:23	8a85f69b	form/combobox-highlight	bindings	5	
+2026-12-01 11:23	8a85f69b	form/type	setups	0	
+2026-12-01 11:23	8a85f69b	form/type	unmounts	0	
+2026-12-01 11:23	8a85f69b	form/type	bindings	0	
+2026-12-01 11:23	8a85f69b	form/toggle	setups	0	
+2026-12-01 11:23	8a85f69b	form/toggle	unmounts	0	
+2026-12-01 11:23	8a85f69b	form/toggle	bindings	4	
+2026-12-01 11:23	8a85f69b	text_input_mode/lock-0	setups	0	
+2026-12-01 11:23	8a85f69b	text_input_mode/lock-0	unmounts	0	
+2026-12-01 11:23	8a85f69b	text_input_mode/lock-0	bindings	1	
+2026-12-01 11:23	8a85f69b	text_input_mode/lock-1000	setups	0	
+2026-12-01 11:23	8a85f69b	text_input_mode/lock-1000	unmounts	0	
+2026-12-01 11:23	8a85f69b	text_input_mode/lock-1000	bindings	1	
+2026-12-01 11:23	8a85f69b	restyle/toggle	setups	0	
+2026-12-01 11:23	8a85f69b	restyle/toggle	unmounts	0	
+2026-12-01 11:23	8a85f69b	restyle/toggle	bindings	1	
+2026-12-01 11:23	8a85f69b	content/point	setups	0	
+2026-12-01 11:23	8a85f69b	content/point	unmounts	0	
+2026-12-01 11:23	8a85f69b	content/point	bindings	1	
+2026-12-01 11:23	8a85f69b	content/stream	setups	0	
+2026-12-01 11:23	8a85f69b	content/stream	unmounts	0	
+2026-12-01 11:23	8a85f69b	content/stream	bindings	1	

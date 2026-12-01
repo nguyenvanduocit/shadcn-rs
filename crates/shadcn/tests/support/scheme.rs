@@ -51,11 +51,10 @@ fn scheme_frame(
     let mut s = Scenario::measuring(
         move || {
             let keep = keep.clone();
-            gui::component((), move |_| {
+            gui::component::once::component(move || {
                 let (t, _) = install(Theme::default().scheme(scheme), shadcn::design::VEGA);
                 keep.set(Some(t));
-                let root = fixture();
-                move || root.clone()
+                fixture()
             })
             .into_element()
         },

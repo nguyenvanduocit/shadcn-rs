@@ -811,7 +811,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use gui::{Scenario, Signal, component, on_unmounted, text};
+    use gui::{Scenario, Signal, on_unmounted, text};
 
     gui::engine_local! {
         /// The probes set up and unmounted so far.
@@ -820,10 +820,10 @@ mod tests {
 
     /// A component counting its setups and unmounts.
     fn probe() -> Element {
-        component((), |_| {
+        once::component(|| {
             PROBES.set((PROBES.get().0.saturating_add(1), PROBES.get().1));
             on_unmounted(|| PROBES.set((PROBES.get().0, PROBES.get().1.saturating_add(1))));
-            || text("probe").into_element()
+            text("probe")
         })
         .into_element()
     }

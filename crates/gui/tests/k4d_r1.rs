@@ -366,13 +366,13 @@ fn a_leaving_rows_component_does_not_render() {
                     leaving(div())
                         .width(100.0)
                         .height(20.0)
-                        .child(gui::component((), move |_: gui::Ctx<()>| {
-                            let r = Rc::clone(&r);
+                        .child(gui::component::dynamic_view(
                             move || {
                                 bump(&r);
-                                text(format!("v{}", value.get())).into_element()
-                            }
-                        }))
+                                value.get()
+                            },
+                            |v| text(format!("v{v}")),
+                        ))
                 },
             ))
             .into_element()

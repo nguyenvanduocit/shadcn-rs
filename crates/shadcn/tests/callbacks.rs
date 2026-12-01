@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use gui::events::{Modifiers, NamedKey};
 use gui::prelude::*;
-use gui::{Element, KeyEvent, Scenario, Signal, component, div};
+use gui::{Element, KeyEvent, Scenario, Signal, div};
 use shadcn::{checkbox, switch, tags_input, tags_input_input};
 
 fn scenario(f: impl Fn() -> Element + 'static) -> Scenario {
@@ -28,32 +28,24 @@ fn a_tags_inputs_key_handler_runs_as_the_caller_and_outlives_the_input_that_call
     let l = Rc::clone(&log);
     let mut s = scenario(move || {
         let l = Rc::clone(&l);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let shown = Signal::new(true);
-            move || {
+            let keys = move |ev: KeyEvent| {
+                if !ev.is(NamedKey::ArrowDown) {
+                    return false;
+                }
                 let l = Rc::clone(&l);
-                // Given in the caller's render; the input's own component
-                // attaches it to its field.
-                let keys = move |ev: KeyEvent| {
-                    if !ev.is(NamedKey::ArrowDown) {
-                        return false;
-                    }
-                    let l = Rc::clone(&l);
-                    gui::clock::after(Duration::from_millis(100), move || {
-                        l.borrow_mut().push("parent timer".to_owned());
-                    });
-                    shown.set(false);
-                    true
-                };
-                div()
-                    .width(400.0)
-                    .child(if shown.get() {
-                        tags_input(tags_input_input().placeholder("Type").on_key_down(keys)).into_element()
-                    } else {
-                        div().into_element()
-                    })
-                    .into_element()
-            }
+                gui::clock::after(Duration::from_millis(100), move || {
+                    l.borrow_mut().push("parent timer".to_owned());
+                });
+                shown.set(false);
+                true
+            };
+            let field = tags_input(tags_input_input().placeholder("Type").on_key_down(keys)).into_element();
+            div()
+                .width(400.0)
+                .child(gui::component::show(move || shown.get(), move || field.clone()))
+                .into_element()
         })
         .into_element()
     });
@@ -75,16 +67,14 @@ fn a_callback_the_caller_holds_passes_through_facade_setters() {
     let l = Rc::clone(&log);
     let mut s = scenario(move || {
         let l = Rc::clone(&l);
-        component((), move |_| {
+        gui::component::once::component(move || {
             let l = Rc::clone(&l);
             let told: gui::Callback<bool> =
                 gui::Callback::new(move |on: bool| l.borrow_mut().push(format!("told {on}")));
-            move || {
-                div()
-                    .child(div().width(40.0).height(40.0).child(checkbox().on_change(told.clone())))
-                    .child(switch().on_change(told.clone()))
-                    .into_element()
-            }
+            div()
+                .child(div().width(40.0).height(40.0).child(checkbox().on_change(told.clone())))
+                .child(switch().on_change(told))
+                .into_element()
         })
         .into_element()
     });
@@ -144,14 +134,12 @@ fn a_tree_switched_under_an_open_tooltip_leaves_the_provider_nothing_of_it() {
             .width(400.0)
             .height(300.0)
             .child(
-                component(page.get(), move |_| {
-                    move || {
-                        tooltip(
-                            button(ButtonVariant::Outline, ButtonSize::Default).child(label),
-                            gui::text("Tip"),
-                        )
-                        .into_element()
-                    }
+                gui::component::once::component(move || {
+                    tooltip(
+                        button(ButtonVariant::Outline, ButtonSize::Default).child(label),
+                        gui::text("Tip"),
+                    )
+                    .into_element()
                 })
                 .key(u64::from(page.get_untracked())),
             )

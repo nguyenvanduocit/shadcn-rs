@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gui::component::{dynamic_view, show};
 use gui::prelude::*;
 use gui::{Color, Computed, Effect, Scenario, Signal, component, div, text, text_bound};
 
@@ -19,15 +20,23 @@ fn texts(s: &Scenario) -> Vec<String> {
 }
 
 #[test]
-fn a_frame_with_nothing_changed_renders_nothing() {
+fn a_steady_frame_does_not_read_a_clean_control_source() {
     let n = Signal::new(0_i32);
+    let reads = Rc::new(Cell::new(0_u32));
+    let counted = Rc::clone(&reads);
     let mut s = Scenario::measuring(
         move || {
-            div()
-                .child(component((), move |_| {
-                    move || text(format!("n {}", n.get())).into_element()
-                }))
-                .into_element()
+            let counted = Rc::clone(&counted);
+            dynamic_view(
+                move || {
+                    if !gui::engine::forking() {
+                        counted.set(counted.get() + 1);
+                    }
+                    n.get()
+                },
+                |v| text(format!("n {v}")),
+            )
+            .into_element()
         },
         200,
         100,
@@ -35,11 +44,12 @@ fn a_frame_with_nothing_changed_renders_nothing() {
     )
     .expect("a scenario");
     s.frame("first").expect("a frame");
-    let again = s.frame("again").expect("a frame");
-    assert!(again.rendered.is_empty(), "{:?}", again.rendered);
+    let before = reads.get();
+    s.frame("again").expect("a frame");
+    assert_eq!(reads.get(), before);
     s.act("write", || n.set(1));
-    let written = s.frame("written").expect("a frame");
-    assert_eq!(written.rendered.len(), 1, "{:?}", written.rendered);
+    s.frame("written").expect("a frame");
+    assert_eq!(reads.get(), before + 1);
     assert_eq!(texts(&s), ["n 1"]);
 }
 
@@ -50,15 +60,13 @@ fn a_binding_changes_the_frame_without_rendering() {
     let mut s = Scenario::measuring(
         move || {
             div()
-                .child(component((), move |_| {
-                    move || {
-                        div()
-                            .named("box")
-                            .width(move || if wide.get() { 160.0 } else { 40.0 })
-                            .background(Color::BLACK)
-                            .child(text_bound(move || label.get()))
-                            .into_element()
-                    }
+                .child(gui::component::once::component(move || {
+                    div()
+                        .named("box")
+                        .width(move || if wide.get() { 160.0 } else { 40.0 })
+                        .background(Color::BLACK)
+                        .child(text_bound(move || label.get()))
+                        .into_element()
                 }))
                 .into_element()
         },
@@ -91,17 +99,9 @@ fn a_slot_hidden_and_shown_again_mounts_its_components_again() {
     let mut s = Scenario::measuring(
         move || {
             // The page builds the slot once; the part shows it or not.
-            let slot = div().child(component((), |_| || text("inner").into_element()));
+            let slot = div().child(gui::component::once::component(|| text("inner")));
             div()
-                .child(component(gui::Slot(slot), move |cx| {
-                    move || {
-                        if shown.get() {
-                            cx.props().with(|s| s.0.clone()).into_element()
-                        } else {
-                            gui::Element::Empty
-                        }
-                    }
-                }))
+                .child(gui::component::show(move || shown.get(), move || slot.clone()))
                 .into_element()
         },
         200,
@@ -171,17 +171,15 @@ fn content_moved_onto_a_layer_and_back_keeps_its_instances() {
     );
 }
 
-#[derive(Clone, PartialEq)]
-struct Count {
-    n: gui::Bind<i32>,
-}
-
 /// A component holding a `v-model`: it bumps its value on each `bump`.
 fn counter(n: gui::Bind<i32>, bump: Signal<u32>) -> gui::Element {
-    component(Count { n }, move |cx| {
-        let n = gui::use_model(cx.props(), |p: &Count| &p.n);
+    gui::component::once::component(move || {
+        let n = gui::component::once::use_model(n);
         let _bumps = gui::watch(move || bump.get(), move |_, _| n.update(|v| *v = v.saturating_add(1)));
-        move || text(format!("n {}", n.get())).into_element()
+        text_bound(move || {
+            n.get()
+                .map_or_else(|| "disposed counter".to_owned(), |v| format!("n {v}"))
+        })
     })
     .into_element()
 }
@@ -197,7 +195,7 @@ fn a_model_is_kept_by_the_component_or_bound_to_the_caller() {
                 .child(counter(gui::Bind::default_value(1), bump))
                 .child(counter(gui::Bind::model(bound), bump))
                 .child(counter(
-                    gui::Bind::value(bound.get().saturating_mul(2)).on_change(move |v| heard.set(v)),
+                    gui::Bind::value(move || bound.get().saturating_mul(2)).on_change(move |v| heard.set(v)),
                     bump,
                 ))
                 .into_element()
@@ -211,10 +209,10 @@ fn a_model_is_kept_by_the_component_or_bound_to_the_caller() {
     assert_eq!(texts(&s), ["n 1", "n 10", "n 20"]);
     s.act("bump", || bump.set(1));
     s.frame("bumped").expect("a frame");
-    // Kept: its own value moves. Bound: the caller's moves. Shown as a
-    // value: only `on_change` hears it, and it shows what the caller keeps.
+    // The bound counter advances to 11. The callback proposes the caller's
+    // current value (22) plus one, and the caller keeps 22.
     assert_eq!(bound.get_untracked(), 11);
-    assert_eq!(heard.get_untracked(), 21);
+    assert_eq!(heard.get_untracked(), 23);
     assert_eq!(texts(&s), ["n 2", "n 11", "n 22"]);
 }
 
@@ -279,8 +277,8 @@ fn a_parent_restyle_wins_over_a_property_the_root_bound() {
         move || {
             div()
                 .child(
-                    component((), move |_| {
-                        move || div().named("own").width(move || w.get()).height(10.0).into_element()
+                    gui::component::once::component(move || {
+                        div().named("own").width(move || w.get()).height(10.0).into_element()
                     })
                     .into_element()
                     .restyle(|st| st.width(120.0)),
@@ -312,11 +310,9 @@ fn a_new_parent_restyle_reaches_a_clean_root_with_bindings() {
             let wide = wide.get();
             div()
                 .child(
-                    component((), move |_| {
-                        move || div().named("own").height(move || h.get()).into_element()
-                    })
-                    .into_element()
-                    .restyle(move |st| st.width(if wide { 200.0 } else { 50.0 })),
+                    gui::component::once::component(move || div().named("own").height(move || h.get()).into_element())
+                        .into_element()
+                        .restyle(move |st| st.width(if wide { 200.0 } else { 50.0 })),
                 )
                 .into_element()
         },
@@ -370,24 +366,21 @@ fn a_node_restyled_through_style_mut_resolves_its_new_base() {
     );
 }
 
-/// A render that writes live state fails at once, in any debug build and
-/// whether or not the cold check is on: the write itself is the bug (a
-/// render is pure, as in Compose), named with where the signal was made.
+/// A control source must be pure on its first read.
 #[cfg(debug_assertions)]
 #[test]
-#[should_panic(expected = "a render wrote live state")]
 fn a_render_that_writes_live_state_fails() {
-    let n = Signal::new(0_i32);
     let seen = Signal::new(0_u32);
     let mut s = Scenario::measuring(
         move || {
             div()
-                .child(component((), move |_| {
+                .child(show(
                     move || {
-                        seen.set(seen.get_untracked().wrapping_add(1));
-                        text(format!("n {}", n.get())).into_element()
-                    }
-                }))
+                        seen.set(1);
+                        true
+                    },
+                    || text("mounted"),
+                ))
                 .into_element()
         },
         200,
@@ -395,13 +388,16 @@ fn a_render_that_writes_live_state_fails() {
         1.0,
     )
     .expect("a scenario");
-    s.settle().expect("a frame");
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.settle())).expect_err("refused");
+    let reason = message(&*failed);
+    assert!(
+        reason.contains("a render wrote live state") && reason.contains("show"),
+        "{reason}"
+    );
+    assert_eq!(seen.get_untracked(), 0);
 }
 
-/// A render that writes live state only when its input changed (as the
-/// message scroller's once did, splicing its list when the thread grew)
-/// passes a cold re-render, which sees no change and so writes nothing,
-/// but not the render check: the frame that renders the change fails.
+/// A source that was pure at mount still checks writes after invalidation.
 #[cfg(debug_assertions)]
 #[test]
 fn a_render_that_writes_only_when_its_input_changes_fails() {
@@ -410,16 +406,15 @@ fn a_render_that_writes_only_when_its_input_changes_fails() {
     let mut s = Scenario::measuring(
         move || {
             div()
-                .child(component((), move |_| {
-                    let last = Rc::new(Cell::new(0_i32));
+                .child(show(
                     move || {
-                        let now = n.get();
-                        if last.replace(now) != now {
-                            changes.set(changes.get_untracked().wrapping_add(1));
+                        if n.get() != 0 {
+                            changes.set(1);
                         }
-                        text(format!("n {now}")).into_element()
-                    }
-                }))
+                        true
+                    },
+                    || text("mounted"),
+                ))
                 .into_element()
         },
         200,
@@ -430,14 +425,13 @@ fn a_render_that_writes_only_when_its_input_changes_fails() {
     s.check_cold(true);
     s.settle().expect("nothing changed: nothing written");
     s.act("change", || n.set(1));
-    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.settle()))
-        .expect_err("the render that saw the change wrote live state");
-    let message = failed
-        .downcast_ref::<String>()
-        .cloned()
-        .or_else(|| failed.downcast_ref::<&str>().map(|m| (*m).to_owned()))
-        .unwrap_or_default();
-    assert!(message.contains("a render wrote live state"), "{message}");
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.settle())).expect_err("refused");
+    let reason = message(&*failed);
+    assert!(
+        reason.contains("a render wrote live state") && reason.contains("show"),
+        "{reason}"
+    );
+    assert_eq!(changes.get_untracked(), 0);
 }
 
 /// The same instance with its write moved out of render (to the input that
@@ -449,9 +443,7 @@ fn a_pure_render_passes_the_cold_check() {
     let mut s = Scenario::measuring(
         move || {
             div()
-                .child(component((), move |_| {
-                    move || text(format!("n {}", n.get())).into_element()
-                }))
+                .child(dynamic_view(move || n.get(), |v| text(format!("n {v}"))))
                 .into_element()
         },
         200,
@@ -480,10 +472,7 @@ fn message(failed: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_default()
 }
 
-/// A render whose input changed hands the write to an effect: the render
-/// writes nothing (the cold check, on, re-renders it and compares), and the
-/// effect runs once the render returns, before layout, so the frame that
-/// renders the change shows what the effect wrote.
+/// An effect installed by row setup writes before this frame's layout.
 #[test]
 fn an_effect_a_render_makes_writes_before_the_same_frames_layout() {
     let n = Signal::new(0_i32);
@@ -491,16 +480,13 @@ fn an_effect_a_render_makes_writes_before_the_same_frames_layout() {
     let mut s = Scenario::measuring(
         move || {
             div()
-                .child(component((), move |_| {
-                    let last = Rc::new(Cell::new(0_i32));
-                    move || {
-                        let now = n.get();
-                        if last.replace(now) != now {
-                            Effect::new(move || seen.set(now));
-                        }
-                        text(format!("n {now}")).into_element()
-                    }
-                }))
+                .child(dynamic_view(
+                    move || n.get(),
+                    move |&now| {
+                        Effect::new(move || seen.set(now));
+                        text(format!("n {now}"))
+                    },
+                ))
                 .child(text_bound(move || format!("seen {}", seen.get())))
                 .into_element()
         },
@@ -521,7 +507,7 @@ fn an_effect_a_render_makes_writes_before_the_same_frames_layout() {
     );
 }
 
-/// The effects a cold re-render makes never run: they go with its scope.
+/// The cold check must never run an extra row setup effect.
 #[test]
 fn a_cold_re_renders_effects_never_run() {
     let n = Signal::new(0_i32);
@@ -532,16 +518,17 @@ fn a_cold_re_renders_effects_never_run() {
         move || {
             let (r, e) = (Rc::clone(&r), Rc::clone(&e));
             div()
-                .child(component((), move |_| {
-                    move || {
-                        if !gui::component::is_cold_render() {
+                .child(dynamic_view(
+                    move || n.get(),
+                    move |v| {
+                        if !gui::engine::forking() {
                             r.set(r.get() + 1);
                         }
                         let e = Rc::clone(&e);
                         Effect::new(move || e.set(e.get() + 1));
-                        text(format!("n {}", n.get())).into_element()
-                    }
-                }))
+                        text(format!("n {v}"))
+                    },
+                ))
                 .into_element()
         },
         200,
@@ -553,7 +540,7 @@ fn a_cold_re_renders_effects_never_run() {
     s.settle().expect("a frame");
     s.act("change", || n.set(1));
     s.settle().expect("a frame");
-    assert_eq!(renders.get(), 2, "two renders of its own");
+    assert_eq!(renders.get(), 2, "two live row setups");
     assert_eq!(
         runs.get(),
         renders.get(),
@@ -583,12 +570,13 @@ fn a_refused_write_leaves_the_signal_as_it_was() {
     let mut s = Scenario::measuring(
         move || {
             div()
-                .child(component((), move |_| {
+                .child(show(
                     move || {
                         seen.set(5);
-                        text("x").into_element()
-                    }
-                }))
+                        true
+                    },
+                    || text("x"),
+                ))
                 .into_element()
         },
         200,
@@ -597,7 +585,11 @@ fn a_refused_write_leaves_the_signal_as_it_was() {
     )
     .expect("a scenario");
     let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.settle())).expect_err("refused");
-    assert!(message(&*failed).contains("a render wrote live state"));
+    let reason = message(&*failed);
+    assert!(
+        reason.contains("a render wrote live state") && reason.contains("show"),
+        "{reason}"
+    );
     assert_eq!(seen.get_untracked(), 0, "the refused value never landed");
 }
 
@@ -611,27 +603,17 @@ fn a_sibling_marked_by_a_later_siblings_effect_renders_in_the_same_frame() {
     let trigger = Signal::new(0_i32);
     let mut s = Scenario::measuring(
         move || {
-            component((), move |_| {
-                move || {
-                    div()
-                        .child(component((), move |_| {
-                            move || text(format!("a {}", read_by_a.get())).into_element()
-                        }))
-                        .child(component((), move |_| {
-                            let last = Rc::new(Cell::new(0_i32));
-                            move || {
-                                let now = trigger.get();
-                                if last.replace(now) != now {
-                                    Effect::new(move || read_by_a.set(now));
-                                }
-                                text(format!("b {now}")).into_element()
-                            }
-                        }))
-                        .child(component((), move |_| move || text("c").into_element()))
-                        .into_element()
-                }
-            })
-            .into_element()
+            div()
+                .child(dynamic_view(move || read_by_a.get(), |v| text(format!("a {v}"))))
+                .child(dynamic_view(
+                    move || trigger.get(),
+                    move |&now| {
+                        Effect::new(move || read_by_a.set(now));
+                        text(format!("b {now}"))
+                    },
+                ))
+                .child(text("c"))
+                .into_element()
         },
         200,
         100,
@@ -649,36 +631,28 @@ fn a_sibling_marked_by_a_later_siblings_effect_renders_in_the_same_frame() {
     );
 }
 
-/// A child's effect, made by its render, panics as it runs after that
-/// render (inside its parent's resolve); the caller catches the panic.
-/// The parent's retained output stays in place: the child then invalidated
-/// alone renders again under its parent's output, not into nothing.
+/// A child row's setup effect faults during an update. The retained parent
+/// still contains the child when its bound label changes independently.
 #[test]
 fn a_childs_panicking_effect_leaves_its_parents_output_in_place() {
     let boom = Signal::new(false);
     let n = Signal::new(0_i32);
-    let fired = Rc::new(Cell::new(false));
     let mut s = Scenario::measuring(
         move || {
-            let fired = Rc::clone(&fired);
-            component((), move |_| {
-                let fired = Rc::clone(&fired);
-                move || {
-                    let fired = Rc::clone(&fired);
-                    let on = boom.get();
-                    div()
-                        .child(text(if on { "parent on" } else { "parent off" }))
-                        .child(component((), move |_| {
-                            let fired = Rc::clone(&fired);
-                            move || {
-                                if boom.get() && !fired.replace(true) {
-                                    let _boom = Effect::new(|| panic!("the child's effect fails"));
-                                }
-                                text(format!("child {}", n.get())).into_element()
+            gui::component::once::component(move || {
+                div()
+                    .child(text_bound(move || {
+                        if boom.get() { "parent on" } else { "parent off" }.to_owned()
+                    }))
+                    .child(dynamic_view(
+                        move || boom.get(),
+                        move |&on| {
+                            if on {
+                                Effect::new(|| panic!("the child's effect fails"));
                             }
-                        }))
-                        .into_element()
-                }
+                            text_bound(move || format!("child {}", n.get()))
+                        },
+                    ))
             })
             .into_element()
         },
@@ -693,15 +667,7 @@ fn a_childs_panicking_effect_leaves_its_parents_output_in_place() {
     assert!(failed.is_err(), "the panic reaches the caller");
     s.act("the child alone changes", || n.set(1));
     s.settle().expect("settled");
-    let shown = texts(&s);
-    assert!(
-        shown.contains(&"parent on".to_owned()),
-        "the parent's output is there: {shown:?}"
-    );
-    assert!(
-        shown.contains(&"child 1".to_owned()),
-        "the child renders under it: {shown:?}"
-    );
+    assert_eq!(texts(&s), ["parent on", "child 1"]);
 }
 
 /// Props whose comparison (user code, run as the parent passes them)
@@ -754,11 +720,11 @@ fn a_panicking_after_layout_hook_leaves_none_after_it_unrun() {
     let mut s = Scenario::measuring(
         move || {
             let r = Rc::clone(&r);
-            component((), move |_| {
+            gui::component::once::component(move || {
                 gui::after_layout(|| panic!("the first hook fails"));
                 let r = Rc::clone(&r);
                 gui::after_layout(move || r.set(true));
-                || text("x").into_element()
+                text("x").into_element()
             })
             .into_element()
         },

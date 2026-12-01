@@ -47,13 +47,16 @@ const CONTENT_WIDTH: f32 = 820.0;
 const READING_LINE: f32 = 96.0;
 
 /// One part of a page: what "On this page" lists (when titled) and scrolls to.
-pub struct Part {
+pub struct PageSection {
     key: ElementKey,
     toc: Option<String>,
     body: Element,
 }
 
-impl Part {
+// The sibling page modules import the section type under this name.
+pub use PageSection as Part;
+
+impl PageSection {
     fn new(id: &str, toc: Option<&str>, body: impl IntoElement) -> Self {
         Self::keyed(key_of(id), toc.map(str::to_owned), body)
     }
@@ -209,7 +212,7 @@ impl Docs {
     }
 
     /// The page's parts, then the links to the pages either side of it.
-    fn parts(&self, route: Route) -> Vec<Part> {
+    fn parts(&self, route: Route) -> Vec<PageSection> {
         let verdicts = self.verdicts.get();
         let mut parts = match route {
             Route::Introduction => intro::parts(&self.catalog, &verdicts, &self.nav),
@@ -224,7 +227,7 @@ impl Docs {
             }
             Route::Page(_) => Vec::new(),
         };
-        parts.push(Part::new("pager", None, pager(&self.catalog, &self.nav, route)));
+        parts.push(PageSection::new("pager", None, pager(&self.catalog, &self.nav, route)));
         parts
     }
 
@@ -679,7 +682,7 @@ fn page_view(catalog: Rc<Catalog>, nav: Nav, verdicts: Signal<Rc<Verdicts>>, i: 
             };
             let lifted = lift::lift(render());
             let mut parts = component::parts(&catalog, i, lifted, verdicts);
-            parts.push(Part::new("pager", None, pager(&catalog, &nav, Route::Page(i))));
+            parts.push(PageSection::new("pager", None, pager(&catalog, &nav, Route::Page(i))));
             body(&nav, parts).into_element()
         }
     })
@@ -710,7 +713,7 @@ fn pager(catalog: &Catalog, nav: &Nav, route: Route) -> Div {
 }
 
 /// The page's column and its "On this page" list.
-fn body(nav: &Nav, parts: Vec<Part>) -> Div {
+fn body(nav: &Nav, parts: Vec<PageSection>) -> Div {
     let t = theme();
     let listed: Vec<(ElementKey, String)> = parts
         .iter()

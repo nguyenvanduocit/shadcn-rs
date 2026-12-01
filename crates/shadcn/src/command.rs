@@ -16,18 +16,16 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gui::component::once;
 use gui::list::{ListRow, virtual_each_in};
 use gui::prelude::*;
-use gui::{
-    Bind, Callback, Div, Icon, Model, Slot, Text, TextField, component, div, icon, provide, text, text_input, use_model,
-};
+use gui::{Bind, Callback, Div, Icon, Model, Slot, Text, TextField, div, icon, provide, text, text_input};
 
 use primitives::command::{Command, CommandList as ListModel, Row, options_of};
 pub use primitives::command::{CommandItem, CommandSection};
 
 use crate::focus::StateLook;
-use crate::part::{Part, PartProps, part_root};
-use crate::theme::{ColorRole, Tone, theme, use_theme};
+use crate::theme::{ColorRole, Tone, use_theme};
 
 /// What the rows of a list are named (`command-item`, `combobox-item`, …).
 #[derive(Clone, Copy)]
@@ -64,18 +62,7 @@ pub(crate) struct CommandContext {
 }
 
 impl CommandContext {
-    /// The nearest command's, from the setup of the part `part` that needs
-    /// the root `root` (a combobox is a command inside): outside it, a
-    /// reported error and `None`.
-    pub(crate) fn find_in<P: 'static>(
-        props: gui::Signal<PartProps<P>>,
-        part: &'static str,
-        root: &'static str,
-    ) -> Option<Self> {
-        part_root(props, part, root)
-    }
-
-    /// The same, for a part that keeps its own place (made at `at`).
+    /// Find the root from the place the caller created the part.
     pub(crate) fn find_at(
         part: &'static str,
         root: &'static str,
@@ -101,7 +88,7 @@ pub struct CommandProps {
 
 impl Default for CommandProps {
     /// No value of its own: shadcn-vue's `Command` passes `modelValue`
-    /// `''` unless the caller binds one, so without a [`model`](Part::model)
+    /// `''` unless the caller binds one, so without a [`model`](CommandRoot::model)
     /// a pick is an action (heard by `on_change`) and nothing is ever read
     /// as selected.
     fn default() -> Self {
@@ -112,38 +99,61 @@ impl Default for CommandProps {
     }
 }
 
-impl Part<CommandProps> {
+#[derive(Clone)]
+pub struct CommandRoot {
+    props: CommandProps,
+    root: Div,
+}
+
+impl Fluent for CommandRoot {}
+impl Styled for CommandRoot {
+    fn style_and_bindings(&mut self) -> (&mut gui::Style, Option<&mut gui::value::Bindings>) {
+        self.root.style_and_bindings()
+    }
+}
+
+impl CommandRoot {
+    pub fn child(mut self, child: impl IntoElement) -> Self {
+        self.root = self.root.child(child);
+        self
+    }
+
     /// The value picked, kept by the caller (`v-model`).
     #[must_use]
-    pub fn model(self, model: impl Into<Model<String>>) -> Self {
-        self.with_props(|p| p.value = p.value.clone().with_model(model))
+    pub fn model(mut self, model: impl Into<Model<String>>) -> Self {
+        self.props.value = self.props.value.with_model(model);
+        self
     }
 
     /// Call `f` with each value picked (`@update:model-value`).
     #[must_use]
-    pub fn on_change(self, f: impl Into<gui::Callback<String>>) -> Self {
-        self.with_props(|p| p.value = p.value.clone().on_change(f))
+    pub fn on_change(mut self, f: impl Into<gui::Callback<String>>) -> Self {
+        self.props.value = self.props.value.on_change(f);
+        self
     }
 
     /// The search, kept by the caller (`v-model:search`): what its
     /// [`command_input`] shows and what filters the list. A field outside
     /// the command that binds the same model filters it too (a listbox's
-    /// filter: a tags input's [`text`](Part::text)).
+    /// filter: a tags input's [`text`](crate::tags_input)).
     #[must_use]
-    pub fn search(self, search: impl Into<Model<String>>) -> Self {
-        self.with_props(|p| p.search = p.search.clone().with_model(search))
+    pub fn search(mut self, search: impl Into<Model<String>>) -> Self {
+        self.props.search = self.props.search.with_model(search);
+        self
     }
 
     /// The search it starts with when no `search` model is given.
     #[must_use]
-    pub fn default_search(self, search: impl Into<String>) -> Self {
-        self.with_props(|p| p.search = p.search.clone().with_default(search.into()))
+    pub fn default_search(mut self, search: impl Into<String>) -> Self {
+        self.props.search = self.props.search.with_default(search.into());
+        self
     }
 
     /// Call `f` with the search after each change (`@update:search`).
     #[must_use]
-    pub fn on_search_change(self, f: impl Into<gui::Callback<String>>) -> Self {
-        self.with_props(|p| p.search = p.search.clone().on_change(f))
+    pub fn on_search_change(mut self, f: impl Into<gui::Callback<String>>) -> Self {
+        self.props.search = self.props.search.on_change(f);
+        self
     }
 }
 
@@ -151,30 +161,36 @@ impl Part<CommandProps> {
 /// overflow-hidden rounded-md`; it keeps the search and the highlight and
 /// takes the list's keys. Give it a [`command_input`] and a [`command_list`].
 #[must_use]
-pub fn command() -> Part<CommandProps> {
-    let t = theme();
+pub fn command() -> CommandRoot {
+    let t = use_theme();
     let root = div()
         .named("command")
-        .background(t.popover)
-        .text_color(t.popover_foreground)
+        .background(move || t.colors().popover)
+        .text_color(move || t.colors().popover_foreground)
         .height(pct(100.0))
         .width(pct(100.0))
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .overflow(Overflow::Hidden)
         .radius(8.0);
-    Part::new(CommandProps::default(), root, |p| {
-        component(p, |cx| {
-            let props = cx.props();
-            let value = use_model(props, |p| &p.props.value);
-            let typed = use_model(props, |p| &p.props.search);
-            let search = TextField::new(typed.get_untracked());
-            crate::part::bind_field(search, typed);
+    CommandRoot {
+        props: CommandProps::default(),
+        root,
+    }
+}
+
+impl IntoElement for CommandRoot {
+    fn into_element(self) -> gui::Element {
+        once::component(move || {
+            let value = once::use_model(self.props.value);
+            let typed = once::use_model(self.props.search);
+            let search = TextField::new(typed.get_untracked().unwrap_or_default());
+            crate::form::bind_field(search, typed);
             let cmd = Command::new(
                 search,
                 move || search.text(),
                 Command::listbox(),
-                move |item: &CommandItem| !item.null && value.with(|v| *v == item.value),
+                move |item: &CommandItem| !item.null && value.with(|v| *v == item.value).unwrap_or(false),
                 move |item: CommandItem| {
                     if !item.null {
                         value.set(item.value);
@@ -187,14 +203,10 @@ pub fn command() -> Part<CommandProps> {
                 search,
                 on_list: None,
             });
-            move || {
-                props
-                    .with(|p| p.slot.0.clone())
-                    .on_key_down(move |ev| cmd.key(ev))
-                    .into_element()
-            }
+            self.root.on_key_down(move |ev| cmd.key(ev))
         })
-    })
+        .into_element()
+    }
 }
 
 /// The search box: `flex h-9 items-center gap-2 border-b px-3`, a faded
@@ -202,15 +214,10 @@ pub fn command() -> Part<CommandProps> {
 /// it mounts (`auto-focus`).
 #[must_use]
 #[track_caller]
-pub fn command_input(placeholder: &str) -> Part<String> {
-    input_part(placeholder, |p| input_setup(p, "command_input", "command"))
-}
-
-/// The search box made as `mount` says (a command's, or a combobox's: each
-/// names its own part and root when it is outside one).
-#[track_caller]
-pub(crate) fn input_part(placeholder: &str, mount: fn(PartProps<String>) -> gui::ComponentElement) -> Part<String> {
-    let t = theme();
+pub fn command_input(placeholder: &str) -> gui::ComponentElement {
+    let at = std::panic::Location::caller();
+    let placeholder = placeholder.to_owned();
+    let t = use_theme();
     let root = div()
         .named("command-input-wrapper")
         .display(Display::Flex)
@@ -218,45 +225,34 @@ pub(crate) fn input_part(placeholder: &str, mount: fn(PartProps<String>) -> gui:
         .align_items(Align::Center)
         .gap(8.0)
         .border_bottom(1.0)
-        .border_color(t.border)
+        .border_color(move || t.colors().border)
         .padding_x(12.0)
         .child(icon(Icon::Search).flex_shrink(0.0).opacity(0.5));
-    Part::new(placeholder.to_owned(), root, mount)
-}
-
-/// The setup of a search box whose public part is `part`, in `root`.
-pub(crate) fn input_setup(p: PartProps<String>, part: &'static str, root: &'static str) -> gui::ComponentElement {
-    {
-        component(p, move |cx| {
-            let props = cx.props();
-            let cmd = CommandContext::find_in(props, part, root);
-            if let Some(c) = &cmd {
-                let focus = c.search.focus;
-                gui::on_mounted(move || focus.focus());
-            }
-            move || {
-                let (placeholder, root) = props.with(|p| (p.props.clone(), p.slot.0.clone()));
-                let Some(cmd) = &cmd else {
-                    return root.into_element();
-                };
-                let t = theme();
-                let input = text_input(&cmd.search)
-                    .named("command-input")
-                    .placeholder(placeholder)
-                    .placeholder_color(t.muted_foreground)
-                    .selection_color(t.primary.opacity(0.35))
-                    .display(Display::Flex)
-                    .height(40.0)
-                    .width(pct(100.0))
-                    .radius(8.0)
-                    .padding_y(12.0)
-                    .text_size(14.0)
-                    .line_height(20.0)
-                    .with_interaction(|d, i| d.cursor_disabled(i).dim_disabled(i, 0.5));
-                root.child(cmd.cmd.field(input)).into_element()
-            }
-        })
-    }
+    once::component(move || {
+        let cmd = CommandContext::find_at("command_input", "command", at);
+        if let Some(c) = &cmd {
+            let focus = c.search.focus;
+            gui::on_mounted(move || focus.focus());
+        }
+        let Some(cmd) = &cmd else {
+            return root.into_element();
+        };
+        let t = use_theme();
+        let input = text_input(&cmd.search)
+            .named("command-input")
+            .placeholder(placeholder)
+            .placeholder_color(move || t.colors().muted_foreground)
+            .selection_color(move || t.colors().primary.opacity(0.35))
+            .display(Display::Flex)
+            .height(40.0)
+            .width(pct(100.0))
+            .radius(8.0)
+            .padding_y(12.0)
+            .text_size(14.0)
+            .line_height(20.0)
+            .with_interaction(|d, i| d.cursor_disabled(i).dim_disabled(i, 0.5));
+        root.child(cmd.cmd.field(input)).into_element()
+    })
 }
 
 /// What adds an item's icon, label and shortcut to its row.
@@ -363,16 +359,13 @@ const ROW: f32 = 32.0;
 
 impl IntoElement for CommandList {
     fn into_element(self) -> gui::Element {
-        component(self, |cx| {
-            let props = cx.props();
-            let at = props.with_untracked(|p| p.at);
-            let (part, root) = props.with_untracked(|p| p.reported_as);
-            let Some(ctx) = CommandContext::find_at(part, root, at) else {
-                let empty: Box<dyn Fn() -> gui::Element> = Box::new(|| gui::Element::Empty);
-                return empty;
+        once::component(move || {
+            let (part, root) = self.reported_as;
+            let Some(ctx) = CommandContext::find_at(part, root, self.at) else {
+                return gui::Element::Empty;
             };
-            let built = CommandList::mount(props, ctx, Some(cx.event_opt(|p| p.on_select.as_ref())));
-            Box::new(move || built.clone())
+            let on_select = self.on_select.clone();
+            CommandList::mount(gui::Signal::new(self), ctx, on_select)
         })
         .named("command-list")
         .into_element()
@@ -670,13 +663,10 @@ mod tests {
     }
 
     /// A part inside the command that hands its context to the test.
-    fn probe() -> Part<()> {
-        Part::new((), div(), |p| {
-            component(p, |cx| {
-                FOUND.set(CommandContext::find_at("probe", "command", std::panic::Location::caller()).map(Rc::new));
-                let props = cx.props();
-                move || props.with(|p| p.slot.0.clone()).into_element()
-            })
+    fn probe() -> gui::ComponentElement {
+        once::component(|| {
+            FOUND.set(CommandContext::find_at("probe", "command", std::panic::Location::caller()).map(Rc::new));
+            div()
         })
     }
 

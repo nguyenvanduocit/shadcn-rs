@@ -164,24 +164,22 @@ fn row(k: u32, cx: &Cx) -> Element {
         .on_stage(|_| log("stage"))
         .width(100.0)
         .height(10.0)
-        .child(gui::component((), move |_| {
+        .child(gui::component::show(
             move || {
-                // A cold frame renders everything again to compare: the
-                // live runs are what the gate decides.
-                if tick.get() > 0 && !gui::component::is_cold_render() {
+                if tick.get() > 0 && !gui::engine::forking() {
                     log("render");
                 }
-                div()
-                    .size(1.0)
-                    .opacity(move || {
-                        if tick.get() > 0 && !gui::component::is_cold_render() {
-                            log("binding");
-                        }
-                        1.0
-                    })
-                    .into_element()
-            }
-        }))
+                true
+            },
+            move || {
+                div().size(1.0).opacity(move || {
+                    if tick.get() > 0 && !gui::engine::forking() {
+                        log("binding");
+                    }
+                    1.0
+                })
+            },
+        ))
         .into_element()
 }
 

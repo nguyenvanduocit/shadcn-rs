@@ -486,21 +486,17 @@ fn frame_after(held: Held, stale: bool) -> Result<(), String> {
         move || {
             let w = Rc::clone(&w);
             let d = div()
-                .child(gui::component((), move |_| {
-                    let w = Rc::clone(&w);
-                    move || div().width(w.get()).height(10.).into_element()
-                }))
-                .child(gui::component((), move |_| {
-                    move || gui::text(format!("o {}", other.get())).into_element()
-                }));
+                .child(div().width(move || w.get()).height(10.))
+                .child(gui::element::text_bound(move || format!("o {}", other.get())));
             match held {
                 Held::Nothing => d,
-                Held::Render => d.child(gui::component((), move |_| {
+                Held::Render => d.child(gui::component::show(
                     move || {
                         assert!(!boom.get(), "held");
-                        gui::text("held").into_element()
-                    }
-                })),
+                        true
+                    },
+                    || gui::text("held"),
+                )),
                 Held::Text => d.child(gui::element::text_bound(move || {
                     assert!(!boom.get(), "held");
                     "held".to_owned()
@@ -547,11 +543,9 @@ fn a_fault_held_in_one_window_hides_no_missed_dependency_in_another() {
     let mut a = Scenario::measuring(
         move || {
             div()
-                .child(gui::component((), move |_| {
-                    move || {
-                        assert!(!boom.get(), "a");
-                        gui::text("a").into_element()
-                    }
+                .child(gui::element::text_bound(move || {
+                    assert!(!boom.get(), "a");
+                    "a".to_owned()
                 }))
                 .into_element()
         },
@@ -598,22 +592,18 @@ fn a_held_render_with_no_dependencies_leaves_the_check_on() {
             let first = Rc::clone(&first);
             let probe = Rc::clone(&probe);
             div()
-                .child(gui::component((), move |_| {
-                    let first = Rc::clone(&first);
+                .child(gui::component::show(
                     move || {
-                        // Panics once, having read nothing.
-                        assert!(!first.replace(false) || gui::engine::forking(), "held");
-                        gui::text("held").into_element()
+                        assert!(!first.replace(false), "held");
+                        true
+                    },
+                    || gui::text("held"),
+                ))
+                .child(gui::text_bound(move || {
+                    if gui::engine::forking() {
+                        probe.set(probe.get() + 1);
                     }
-                }))
-                .child(gui::component((), move |_| {
-                    let probe = Rc::clone(&probe);
-                    move || {
-                        if gui::engine::forking() {
-                            probe.set(probe.get() + 1);
-                        }
-                        gui::text(format!("n {}", n.get())).into_element()
-                    }
+                    format!("n {}", n.get())
                 }))
                 .into_element()
         },
@@ -1196,9 +1186,7 @@ fn a_held_width_hides_no_stale_height_on_the_same_node() {
                         })
                         .height(move || h.get()),
                 )
-                .child(gui::component((), move |_| {
-                    move || gui::text(format!("o {}", other.get())).into_element()
-                }))
+                .child(gui::element::text_bound(move || format!("o {}", other.get())))
                 .into_element()
         },
         100,

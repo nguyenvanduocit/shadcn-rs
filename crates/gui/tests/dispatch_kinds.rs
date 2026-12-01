@@ -356,42 +356,38 @@ fn fixture(p: Parts, members: Members<u32>) -> Scenario {
                 .child(s)
                 .child(v)
                 .child(div().position(Position::Absolute).left(100.).top(170.).child(link));
-            // D: a render calling a derivation (its kind, `Derive`), told
-            // as `shift` renders it again; what it shows is the same
-            // either way, so a panic held at the render shows the same.
+            // Control sources enter the Render gate. Keep their output stable
+            // across a fault so the script can compare all dispatch paths.
             let shift = p.shift;
-            r = r.child(gui::component((), move |_| {
-                let derive = gui::component::Derive::new(|on: bool| {
-                    if on {
-                        call("D", "derive", "as the render runs again");
-                    }
-                    on
-                });
+            let derive = gui::component::Derive::new(|on: bool| {
+                if on {
+                    call("D", "derive", "as the render runs again");
+                }
+                on
+            });
+            r = r.child(gui::component::show(
                 move || {
                     let _shown = derive.call(shift.get());
-                    div().size(1.).into_element()
-                }
-            }));
-            // R: a render (its kind, `Render`), told as `shift` renders it
-            // again; and a bound attribute (`Binding`), told as `shift`
-            // runs it again. What each gives is the same either way, so a
-            // panic held at either shows the same.
-            r = r.child(gui::component((), move |_| {
+                    true
+                },
+                || div().size(1.),
+            ));
+            r = r.child(gui::component::show(
                 move || {
                     if shift.get() {
                         call("R", "render", "as it renders again");
                     }
-                    div()
-                        .size(1.)
-                        .opacity(move || {
-                            if shift.get() {
-                                call("R", "binding", "as it runs again");
-                            }
-                            1.0
-                        })
-                        .into_element()
-                }
-            }));
+                    true
+                },
+                move || {
+                    div().size(1.).opacity(move || {
+                        if shift.get() {
+                            call("R", "binding", "as it runs again");
+                        }
+                        1.0
+                    })
+                },
+            ));
             if p.shift.get() {
                 r = r.child(
                     div()

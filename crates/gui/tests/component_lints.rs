@@ -109,6 +109,7 @@ const SIGNAL_CELLS: &[(&str, &str)] = &[
     ("primitives:pin_input.rs: Signal<Collection<usize>>: Collection.0", MEMBERS),
     ("primitives:stepper.rs: Signal<Collection<(usize, Availability)>>: Collection.0", MEMBERS),
     ("primitives:tree.rs: Signal<State<N, K>>: State.laid", MEMBERS),
+    ("primitives:carousel.rs: Signal<Members<(usize, NodeRef)>>: Members.0", MEMBERS),
     ("primitives:carousel.rs: Signal<Members<SlideKey>>: Members.0", MEMBERS),
     ("primitives:command.rs: Signal<Members<CommandList>>: Members.0", MEMBERS),
     ("primitives:roving.rs: Signal<State<T>>: State.items", MEMBERS),
@@ -118,9 +119,6 @@ const SIGNAL_CELLS: &[(&str, &str)] = &[
     ("primitives:navigation_menu.rs: Signal<Nav>: Nav.top", MEMBERS),
     ("primitives:navigation_menu.rs: Signal<Nav>: Nav.items", NAV_ITEM),
     ("primitives:menu.rs: Signal<Level>: Level.items", MENU_ITEMS),
-    ("shadcn:navigation_menu.rs: Signal<Vec<(NavigationMenuItem, gui::Registration, PanelSlot)>>: NavigationMenuItem.flags", NAV_ITEM),
-    ("shadcn:navigation_menu.rs: Signal<Vec<(NavigationMenuItem, gui::Registration, PanelSlot)>>: NavigationMenuItem.links", NAV_ITEM),
-    ("shadcn:navigation_menu.rs: Signal<Vec<(NavigationMenuItem, gui::Registration, PanelSlot)>>: NavigationMenuItem.nav", NAV_ITEM),
     ("gui:canvas/mod.rs: Signal<WorldState>: WorldState.base", "a canvas world's base cache, in a world cell (ADR-0034 S7): a cache of what the signal holds, not state a reader is told of"),
     ("gui:canvas/mod.rs: Signal<WorldState>: WorldState.damage_list", "a canvas world's damage list, in a world cell (ADR-0034 S7): what the next paint redraws, not state a reader is told of"),
     ("gui:canvas/mod.rs: Signal<WorldState>: WorldState.snapshot", "a canvas world's snapshot, in a world cell (ADR-0034 S7): a cache of what the signal holds, not state a reader is told of"),
@@ -184,7 +182,6 @@ const SIGNAL_CELLS: &[(&str, &str)] = &[
     ("primitives:splitter.rs: Signal<State>: State.init_size", WORLD_CELLS),
     ("primitives:splitter.rs: Signal<State>: State.inside", WORLD_CELLS),
     ("primitives:splitter.rs: Signal<State>: State.last", WORLD_CELLS),
-    ("primitives:splitter.rs: Signal<State>: State.name", WORLD_CELLS),
     ("primitives:splitter.rs: Signal<State>: State.partners", WORLD_CELLS),
     ("primitives:splitter.rs: Signal<State>: State.stale", WORLD_CELLS),
     ("primitives:splitter.rs: Signal<State>: State.told", WORLD_CELLS),
@@ -1557,10 +1554,10 @@ fn relative_module_hides_signal_cell() {
 /// own and fails until it is listed with its own reason.
 #[test]
 fn a_new_cell_beside_a_listed_one_is_a_hit_of_its_own() {
-    let base = fixture("struct PartProps<P> { list: WorldCell<P> } struct Model<P> { p: Signal<PartProps<P>> }");
+    let base = fixture("struct FieldGroup<P> { list: WorldCell<P> } struct Model<P> { p: Signal<FieldGroup<P>> }");
     let extra = fixture(
-        "struct PartProps<P> { list: WorldCell<P>, unrelated: Rc<std::cell::Cell<bool>> } \
-         struct Model<P> { p: Signal<PartProps<P>> }",
+        "struct FieldGroup<P> { list: WorldCell<P>, unrelated: Rc<std::cell::Cell<bool>> } \
+         struct Model<P> { p: Signal<FieldGroup<P>> }",
     );
     let hits = |f: &syn::File| signal_hits(&[("shadcn:part.rs".into(), f)]);
     let (base, extra) = (hits(&base), hits(&extra));

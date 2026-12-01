@@ -14,11 +14,7 @@
 
 use std::panic::Location;
 
-use gui::{
-    ComponentElement, Div, Element, ElementKey, Fluent, IntoElement, Signal, Slot, Style, Styled, TextField, UseModel,
-    watch,
-};
-use primitives::context::use_root_at;
+use gui::{ComponentElement, Div, Element, ElementKey, Fluent, IntoElement, Slot, Style, Styled};
 
 /// Ordinary content inside a compound part. Only complete elements (including
 /// component roots) satisfy this bound. Scoped part descriptions do not.
@@ -49,21 +45,6 @@ impl<Parent> ScopedPart<'_, Parent> {
     }
 }
 
-/// Called in setup: `field` and the text `value` (a part's `v-model`) stay
-/// one. An edit writes the text up; a text written from outside (a form's
-/// reset, a sibling sharing the model) is what the field then shows.
-pub(crate) fn bind_field<P: 'static>(field: TextField, value: UseModel<P, String>) {
-    watch(move || field.text(), move |text, _| value.set(text.clone()));
-    watch(
-        move || value.get(),
-        move |text, _| {
-            if field.edit.with_untracked(|e| e.text() != *text) {
-                field.set_text(text.clone());
-            }
-        },
-    );
-}
-
 /// What a part's instance is given: the part's own props and its slot.
 #[derive(Clone)]
 pub struct PartProps<P> {
@@ -74,24 +55,6 @@ pub struct PartProps<P> {
     /// Where the caller's code made the part (a report of a missing root
     /// names it).
     pub at: &'static Location<'static>,
-}
-
-/// The state of the root `root` that the part `part`, whose props are
-/// `props`, sits in; called in its setup. Outside the root it is the
-/// reported error of [`use_root`], naming where the caller made the part.
-#[must_use]
-pub(crate) fn part_root<P: 'static, T: Clone + 'static>(
-    props: Signal<PartProps<P>>,
-    part: &'static str,
-    root: &'static str,
-) -> Option<T> {
-    use_root_at(part, root, part_at(props))
-}
-
-/// Where the caller's code made the part whose props are `props`.
-#[must_use]
-pub(crate) fn part_at<P: 'static>(props: Signal<PartProps<P>>) -> &'static Location<'static> {
-    props.with_untracked(|p| p.at)
 }
 
 impl<P> PartialEq for PartProps<P> {

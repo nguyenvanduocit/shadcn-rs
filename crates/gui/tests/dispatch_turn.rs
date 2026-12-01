@@ -425,15 +425,16 @@ fn a_failing_component_keeps_its_last_output_and_the_rest_draws() {
     let mut s = Scenario::measuring(
         move || {
             div()
-                .child(gui::component((), move |_| {
+                .child(gui::component::dynamic_view(
                     move || {
                         let v = a.get();
                         assert!(v != 1, "a is not 1");
-                        gui::text(format!("a {v}")).into_element()
-                    }
-                }))
-                .child(gui::component((), move |_| {
-                    move || gui::text(format!("b {}", b.get())).into_element()
+                        v
+                    },
+                    |v| gui::text(format!("a {v}")),
+                ))
+                .child(gui::component::once::component(move || {
+                    gui::text_bound(move || format!("b {}", b.get()))
                 }))
                 .into_element()
         },
@@ -513,15 +514,15 @@ fn a_child_whose_setup_panics_leaves_its_slot_empty_and_the_rest_drawn() {
             let a = Rc::clone(&a);
             let v = n.get();
             let failing = (v > 0).then(|| {
-                gui::component(v, move |_| {
+                gui::component::once::component(move || {
                     assert!(!a.replace(false), "setup");
-                    || gui::text("late").into_element()
+                    gui::text("late")
                 })
             });
             div()
                 .child(gui::text(format!("n {v}")))
                 .children(failing)
-                .child(gui::component((), |_| || gui::text("sibling").into_element()))
+                .child(gui::component::once::component(|| gui::text("sibling")))
                 .into_element()
         },
         200,

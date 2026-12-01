@@ -128,7 +128,7 @@ fn atom(tree: &Tree) -> &str {
 }
 
 /// A relative colour's component: a number replaces the origin's, `*K`, `+K`, `-K` compute from it.
-fn component(op: &str) -> impl FnOnce(f32) -> f32 {
+fn channel_operation(op: &str) -> impl FnOnce(f32) -> f32 {
     let (kind, k) = match op.split_at_checked(1) {
         Some((kind @ ("*" | "+" | "-"), k)) => (kind.to_owned(), k.parse::<f32>().unwrap()),
         _ => (String::new(), op.parse::<f32>().unwrap()),
@@ -187,7 +187,7 @@ fn eval(tree: &Tree) -> Value {
             }
         }
         which @ ("l" | "c" | "h" | "alpha") => {
-            let op = component(atom(&args[0]));
+            let op = channel_operation(atom(&args[0]));
             let origin = eval(&args[1]).oklch();
             Value::Oklch(match which {
                 "l" => origin.with_lightness(op),

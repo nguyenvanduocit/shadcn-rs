@@ -76,12 +76,13 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
+use gui::component::once::UseModel;
 use gui::element::Node;
 use gui::events::{KeyEvent, NamedKey};
 use gui::focus::FocusId;
 use gui::list::ListState;
 use gui::prelude::*;
-use gui::{Direction, Div, FocusHandle, NodeRef, Signal, TextField, UseModel};
+use gui::{Direction, Div, FocusHandle, NodeRef, Signal, TextField};
 
 use crate::availability::Availability;
 use crate::collection::{Collection, Item, Items};
@@ -214,27 +215,8 @@ pub enum HeldFork {
     Outside(&'static str),
 }
 
-impl<P: 'static, T: Clone + PartialEq + 'static> Held<T> for UseModel<P, T> {
-    /// The part's props and its own value: signals.
-    fn fork_policy(&self) -> HeldFork {
-        HeldFork::Signals
-    }
-
-    fn get(&self) -> T {
-        UseModel::get(self)
-    }
-
-    fn get_untracked(&self) -> T {
-        UseModel::get_untracked(self)
-    }
-
-    fn set(&self, value: T) {
-        UseModel::set(self, value);
-    }
-}
-
-impl<T: Clone + Default + PartialEq + 'static> Held<T> for gui::component::once::UseModel<T> {
-    /// A run-once body's value: signals, as [`UseModel`]'s are.
+impl<T: Clone + Default + PartialEq + 'static> Held<T> for UseModel<T> {
+    /// The run-once model stores its value in forked signals.
     fn fork_policy(&self) -> HeldFork {
         HeldFork::Signals
     }

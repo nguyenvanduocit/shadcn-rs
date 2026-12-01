@@ -28,9 +28,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use syn::visit::Visit;
 
-/// Why a field may hold a cell.
+/// The reason a field may hold a cell across forks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Why {
+enum ForkPolicyReason {
     /// Set as the value is made and never changed after, or a memo of a
     /// pure function of the value that holds it (equal on a hit and a
     /// miss, so a check that fills it writes what live would).
@@ -51,75 +51,84 @@ enum Why {
     Shared,
 }
 
-/// The files of the world switch: the only ones a [`Why::Mechanism`] entry
+/// The files of the world switch: the only ones a [`ForkPolicyReason::Mechanism`] entry
 /// may name.
 const MECHANISM_FILES: &[&str] = &["gui:engine.rs", "gui:engine/log_key.rs", "gui:engine/world_cell.rs"];
 
 /// Every field that holds a cell: `(crate:file, Type.field, why, reason)`.
 #[rustfmt::skip] // A table: one field a line.
-const FIELDS: &[(&str, &str, Why, &str)] = &[
+const FIELDS: &[(&str, &str, ForkPolicyReason, &str)] = &[
     // Set once, by type, or a memo of a pure function of its holder.
-    ("gui:icon.rs", "SvgIcon.drawing", Why::Immutable, "a `OnceLock`: the icon's paths, read from its `static` SVG once"),
-    ("gui:canvas/mod.rs", "PathBody.levels", Why::Immutable, "the path simplified per level: a pure function of the path and the level, the last few kept"),
-    ("gui:clip.rs", "HitIndex.placed", Why::Immutable, "the spaces placed for the frames hit last: a pure function of the index and the frame's key"),
+    ("gui:icon.rs", "SvgIcon.drawing", ForkPolicyReason::Immutable, "a `OnceLock`: the icon's paths, read from its `static` SVG once"),
+    ("gui:canvas/mod.rs", "PathBody.levels", ForkPolicyReason::Immutable, "the path simplified per level: a pure function of the path and the level, the last few kept"),
+    ("gui:clip.rs", "HitIndex.placed", ForkPolicyReason::Immutable, "the spaces placed for the frames hit last: a pure function of the index and the frame's key"),
     // One thread's plumbing, or the pipeline's own: no check runs on it or reaches it.
-    ("gui:canvas/planner.rs", "Shared.queue", Why::Plumbing, "the planner's worker pool: the UI thread hands work to its workers"),
-    ("gui:chunk/readback.rs", "Flight.state", Why::Plumbing, "a readback's map state, set by the GPU's map callback (the render thread's device)"),
-    ("gui:chunk/series.rs", "Page.data", Why::Plumbing, "a page the render thread reads to upload; private (ADR-0035, D5), read through `Page::with`, written only through `&mut SeriesState`, its signal's, which a check cannot write live"),
-    ("gui:chunk/timing.rs", "Set.done", Why::Plumbing, "a timing query set's map state, set by the GPU's map callback (the render thread)"),
-    ("gui:chunk/timing.rs", "Set.mapped", Why::Plumbing, "a timing query set's map state, set by the GPU's map callback (the render thread)"),
-    ("gui:clip.rs", "HitView.walks", Why::Plumbing, "the compositor's count of chains walked, lent to one hit query (the compositor thread)"),
-    ("gui:compositor/mod.rs", "Compositor.chain_walks", Why::Plumbing, "the compositor thread's count of clip chains walked"),
-    ("gui:compositor/mod.rs", "Compositor.first", Why::Plumbing, "the compositor thread's frame for input before the first present, made once a commit"),
-    ("gui:compositor/mod.rs", "OnScreen.timeline", Why::Plumbing, "frames on screen: written by the compositor thread, read by the threads that stamp input"),
-    ("gui:compositor/mod.rs", "OnScreen.told", Why::Plumbing, "whether the UI thread was told of frames: the compositor thread's"),
-    ("gui:compositor/thread.rs", "Forwarding.0", Why::Plumbing, "the input route, under one lock for the platform and compositor threads"),
-    ("gui:compositor/thread.rs", "RenderThread.log", Why::Plumbing, "the render thread's frame statistics"),
-    ("gui:devtools.rs", "Attached.again", Why::Plumbing, "the pipeline's own devtools: commands run again after a present, on the UI thread outside any check"),
-    ("gui:devtools.rs", "Attached.inbox", Why::Plumbing, "the pipeline's own devtools: requests from its socket thread, taken by the pipeline outside any check"),
-    ("gui:gpu/mod.rs", "GpuRenderer.lost", Why::Plumbing, "the render thread's device-lost flag, set by wgpu's callback"),
-    ("gui:gpu/mod.rs", "GpuRenderer.wake", Why::Plumbing, "the render thread's wake, set by the window"),
-    ("gui:gpu/mod.rs", "Remake.wake", Why::Plumbing, "the render thread's wake for a remade device"),
-    ("gui:list/view.rs", "Shared.finished", Why::Plumbing, "a list view's worker thread's count of builds; the UI side asks only live (`Inner::ask` returns in a check)"),
-    ("gui:list/view.rs", "Shared.latest", Why::Plumbing, "a list view's worker thread's latest request; the UI side asks only live (`Inner::ask` returns in a check)"),
-    ("gui:list/view.rs", "Shared.slot", Why::Plumbing, "a list view's worker thread's job slot; the UI side asks only live (`Inner::ask` returns in a check)"),
-    ("gui:mailbox.rs", "Bell.wake", Why::Plumbing, "a window's wake, installed from its UI loop; BELLS is Fresh, Sender::send rejects fork delivery, and Ends routes live last-sender notifications back to live"),
-    ("gui:mailbox.rs", "Bell.closed", Why::Plumbing, "sender refusal and worker cancellation: forget writes only bells from Fresh BELLS, and only live spawn lends its flag to closed_by; Task::cancel returns in a fork"),
-    ("gui:mailbox.rs", "Bell.ended", Why::Plumbing, "last-sender notification: Ends<LastSender> runs end in the bell's world, queuing a captured live bell's end until live resumes"),
-    ("gui:mailbox.rs", "Bell.gone", Why::Plumbing, "UI retirement bit written by forget through Fresh BELLS; a fork's retire or release cannot find a live bell"),
-    ("gui:mailbox.rs", "Bell.sent", Why::Plumbing, "sending-thread channel accounting: Sender::send returns before sending or counting in a fork"),
-    ("gui:mailbox.rs", "Bell.taken", Why::Plumbing, "UI channel accounting: run returns in a fork before it takes a drain from Fresh BOXES, and held deliveries run from Fresh POST outside forks"),
-    ("gui:mailbox.rs", "Waiting.0", Why::Plumbing, "held-value count allocated by closed_by and reached through Fresh BOXES and POST; Ends routes the decrement to the creating world"),
-    ("gui:port.rs", "Cancel.0", Why::Plumbing, "worker cancellation flag: Task::cancel rejects fork writes; spawn's fork path creates and sets its own flag, and mailbox retirement writes only a bell found in Fresh BELLS"),
-    ("gui:port.rs", "Entry.deliver", Why::Plumbing, "UI callback borrow: Port::post returns in a fork before looking up Fresh PORTS; a held post resumes only from Fresh POST outside forks"),
-    ("gui:port.rs", "Entry.queued", Why::Plumbing, "UI reentrant-delivery queue: only deliver mutates it, through a Fresh PORTS entry reached by a live post or live held-post drain"),
-    ("gui:port.rs", "Entry.running", Why::Plumbing, "UI reentrant-delivery flag: only deliver and its stack guard write it; a fork cannot reach the live entry through Fresh PORTS"),
-    ("gui:port.rs", "Entry.waiting", Why::Plumbing, "UI held-post count: post returns in a fork; the held entry's drop looks up its id through Fresh PORTS, and the held entry itself lives in Fresh POST"),
-    ("gui:port.rs", "Running.0", Why::Plumbing, "stack guard of a live UI port delivery, scoped to deliver and borrowing only its own Fresh PORTS entry's running flag"),
-    ("gui:port.rs", "Task.answered", Why::Plumbing, "UI answer flag written only by the live spawn mailbox handler; spawn in a fork returns before registering a mailbox and mailbox run declines fork delivery"),
-    ("gui:window.rs", "Offscreen.log", Why::Plumbing, "an offscreen window's render thread's frame statistics"),
-    ("gui:window.rs", "Platform.tapped", Why::Plumbing, "the platform thread's event loop: scroll events its tap took, taken in before the next event"),
-    ("gui:window.rs", "RenderLink.latency", Why::Plumbing, "`InputLatencies`: the UI thread's message loop records each input as it takes it, between turns, outside any check"),
-    ("gui:window.rs", "Threads.forwarded", Why::Plumbing, "`InputLatencies`: what input waited on the render thread, recorded there"),
-    ("gui:window.rs", "Threads.latency", Why::Plumbing, "`InputLatencies`: the UI thread's message loop records each input as it takes it, between turns, outside any check"),
-    ("gui:window.rs", "Threads.priorities", Why::Plumbing, "each window thread's scheduling, set by that thread as it starts"),
+    ("gui:canvas/planner.rs", "Shared.queue", ForkPolicyReason::Plumbing, "the planner's worker pool: the UI thread hands work to its workers"),
+    ("gui:chunk/readback.rs", "Flight.state", ForkPolicyReason::Plumbing, "a readback's map state, set by the GPU's map callback (the render thread's device)"),
+    ("gui:chunk/series.rs", "Page.data", ForkPolicyReason::Plumbing, "a page the render thread reads to upload; private (ADR-0035, D5), read through `Page::with`, written only through `&mut SeriesState`, its signal's, which a check cannot write live"),
+    ("gui:chunk/timing.rs", "Set.done", ForkPolicyReason::Plumbing, "a timing query set's map state, set by the GPU's map callback (the render thread)"),
+    ("gui:chunk/timing.rs", "Set.mapped", ForkPolicyReason::Plumbing, "a timing query set's map state, set by the GPU's map callback (the render thread)"),
+    ("gui:clip.rs", "HitView.walks", ForkPolicyReason::Plumbing, "the compositor's count of chains walked, lent to one hit query (the compositor thread)"),
+    ("gui:compositor/mod.rs", "Compositor.chain_walks", ForkPolicyReason::Plumbing, "the compositor thread's count of clip chains walked"),
+    ("gui:compositor/mod.rs", "Compositor.first", ForkPolicyReason::Plumbing, "the compositor thread's frame for input before the first present, made once a commit"),
+    ("gui:compositor/mod.rs", "OnScreen.timeline", ForkPolicyReason::Plumbing, "frames on screen: written by the compositor thread, read by the threads that stamp input"),
+    ("gui:compositor/mod.rs", "OnScreen.told", ForkPolicyReason::Plumbing, "whether the UI thread was told of frames: the compositor thread's"),
+    ("gui:compositor/thread.rs", "Forwarding.0", ForkPolicyReason::Plumbing, "the input route, under one lock for the platform and compositor threads"),
+    ("gui:compositor/thread.rs", "RenderThread.log", ForkPolicyReason::Plumbing, "the render thread's frame statistics"),
+    ("gui:devtools.rs", "Attached.again", ForkPolicyReason::Plumbing, "the pipeline's own devtools: commands run again after a present, on the UI thread outside any check"),
+    ("gui:devtools.rs", "Attached.inbox", ForkPolicyReason::Plumbing, "the pipeline's own devtools: requests from its socket thread, taken by the pipeline outside any check"),
+    ("gui:field.rs", "SessionState.closing", ForkPolicyReason::Plumbing, "the field recorder's session: closing is set by the platform at shutdown; the UI side writes only through `field::with_live`, which returns unless `field_world_is_live`"),
+    ("gui:field.rs", "SessionState.journal", ForkPolicyReason::Plumbing, "the field recorder's incident journal, shared with its writer thread; written by `Sender::incident` only through `field::with_live`, which returns unless `field_world_is_live`"),
+    ("gui:field.rs", "SessionState.lossy", ForkPolicyReason::Plumbing, "the field recorder's queue overflow flag, read by its writer thread; set only through `field::with_live`, which returns unless `field_world_is_live`"),
+    ("gui:field.rs", "SessionState.pending", ForkPolicyReason::Plumbing, "the field recorder's journal-waiting flag, taken by its writer thread; set only through `field::with_live`, which returns unless `field_world_is_live`"),
+    ("gui:field.rs", "SessionState.thread_failed", ForkPolicyReason::Plumbing, "set by the render and UI threads' `ThreadExit` as a thread unwinds, read by the platform at shutdown; no check reaches it"),
+    ("gui:field/replay.rs", "Origins.cancelled", ForkPolicyReason::Plumbing, "the replay watchdog thread's stop flag, set only by `watch_result`; the replay UI thread only reads it"),
+    ("gui:field/replay.rs", "Origins.now", ForkPolicyReason::Plumbing, "the replay UI's scripted input clock, written only by `publish_time`, which returns unless `field_world_is_live`"),
+    ("gui:field/replay.rs", "Origins.progress", ForkPolicyReason::Plumbing, "the replay driver's progress, read by its watchdog thread; written by `phase`/`begin_line`/`start_frame` through `published`, which returns unless `field_world_is_live`"),
+    ("gui:gpu/mod.rs", "GpuRenderer.lost", ForkPolicyReason::Plumbing, "the render thread's device-lost flag, set by wgpu's callback"),
+    ("gui:gpu/mod.rs", "GpuRenderer.wake", ForkPolicyReason::Plumbing, "the render thread's wake, set by the window"),
+    ("gui:gpu/mod.rs", "Remake.wake", ForkPolicyReason::Plumbing, "the render thread's wake for a remade device"),
+    ("gui:list/view.rs", "Shared.finished", ForkPolicyReason::Plumbing, "a list view's worker thread's count of builds; the UI side asks only live (`Inner::ask` returns in a check)"),
+    ("gui:list/view.rs", "Shared.latest", ForkPolicyReason::Plumbing, "a list view's worker thread's latest request; the UI side asks only live (`Inner::ask` returns in a check)"),
+    ("gui:list/view.rs", "Shared.slot", ForkPolicyReason::Plumbing, "a list view's worker thread's job slot; the UI side asks only live (`Inner::ask` returns in a check)"),
+    ("gui:mailbox.rs", "Bell.wake", ForkPolicyReason::Plumbing, "a window's wake, installed from its UI loop; BELLS is Fresh, Sender::send rejects fork delivery, and Ends routes live last-sender notifications back to live"),
+    ("gui:mailbox.rs", "Bell.closed", ForkPolicyReason::Plumbing, "sender refusal and worker cancellation: forget writes only bells from Fresh BELLS, and only live spawn lends its flag to closed_by; Task::cancel returns in a fork"),
+    ("gui:mailbox.rs", "Bell.ended", ForkPolicyReason::Plumbing, "last-sender notification: Ends<LastSender> runs end in the bell's world, queuing a captured live bell's end until live resumes"),
+    ("gui:mailbox.rs", "Bell.gone", ForkPolicyReason::Plumbing, "UI retirement bit written by forget through Fresh BELLS; a fork's retire or release cannot find a live bell"),
+    ("gui:mailbox.rs", "Bell.sent", ForkPolicyReason::Plumbing, "sending-thread channel accounting: Sender::send returns before sending or counting in a fork"),
+    ("gui:mailbox.rs", "Bell.taken", ForkPolicyReason::Plumbing, "UI channel accounting: run returns in a fork before it takes a drain from Fresh BOXES, and held deliveries run from Fresh POST outside forks"),
+    ("gui:mailbox.rs", "Waiting.0", ForkPolicyReason::Plumbing, "held-value count allocated by closed_by and reached through Fresh BOXES and POST; Ends routes the decrement to the creating world"),
+    ("gui:port.rs", "Cancel.0", ForkPolicyReason::Plumbing, "worker cancellation flag: Task::cancel rejects fork writes; spawn's fork path creates and sets its own flag, and mailbox retirement writes only a bell found in Fresh BELLS"),
+    ("gui:port.rs", "Entry.deliver", ForkPolicyReason::Plumbing, "UI callback borrow: Port::post returns in a fork before looking up Fresh PORTS; a held post resumes only from Fresh POST outside forks"),
+    ("gui:port.rs", "Entry.queued", ForkPolicyReason::Plumbing, "UI reentrant-delivery queue: only deliver mutates it, through a Fresh PORTS entry reached by a live post or live held-post drain"),
+    ("gui:port.rs", "Entry.running", ForkPolicyReason::Plumbing, "UI reentrant-delivery flag: only deliver and its stack guard write it; a fork cannot reach the live entry through Fresh PORTS"),
+    ("gui:port.rs", "Entry.waiting", ForkPolicyReason::Plumbing, "UI held-post count: post returns in a fork; the held entry's drop looks up its id through Fresh PORTS, and the held entry itself lives in Fresh POST"),
+    ("gui:port.rs", "Running.0", ForkPolicyReason::Plumbing, "stack guard of a live UI port delivery, scoped to deliver and borrowing only its own Fresh PORTS entry's running flag"),
+    ("gui:port.rs", "Task.answered", ForkPolicyReason::Plumbing, "UI answer flag written only by the live spawn mailbox handler; spawn in a fork returns before registering a mailbox and mailbox run declines fork delivery"),
+    ("gui:window.rs", "Diagnostics.log", ForkPolicyReason::Plumbing, "`spawn`'s argument, taken apart as it starts: the offscreen window's render thread's frame statistics (`Offscreen.log`, `RenderThread.log`)"),
+    ("gui:window.rs", "Offscreen.log", ForkPolicyReason::Plumbing, "an offscreen window's render thread's frame statistics"),
+    ("gui:window.rs", "Platform.tapped", ForkPolicyReason::Plumbing, "the platform thread's event loop: scroll events its tap took, taken in before the next event"),
+    ("gui:window.rs", "RenderLink.latency", ForkPolicyReason::Plumbing, "`InputLatencies`: the UI thread's message loop records each input as it takes it, between turns, outside any check"),
+    ("gui:window.rs", "Threads.forwarded", ForkPolicyReason::Plumbing, "`InputLatencies`: what input waited on the render thread, recorded there"),
+    ("gui:window.rs", "Threads.latency", ForkPolicyReason::Plumbing, "`InputLatencies`: the UI thread's message loop records each input as it takes it, between turns, outside any check"),
+    ("gui:window.rs", "Threads.priorities", ForkPolicyReason::Plumbing, "each window thread's scheduling, set by that thread as it starts"),
     // The world switch itself.
-    ("gui:engine.rs", "At::Cell.0", Why::Mechanism, "a registry piece's live cell, reached only through the switch"),
-    ("gui:engine.rs", "At::Shadow.0", Why::Mechanism, "a registry piece's fork copy, reached only through the switch"),
-    ("gui:engine.rs", "CancelFlag.0", Why::Mechanism, "a fork's cancel, set by the thread that cancels it"),
-    ("gui:engine.rs", "EngineKey.slot", Why::Mechanism, "a piece's slot in the registry, set once as it is first used"),
-    ("gui:engine.rs", "ForkPart.shadow", Why::Mechanism, "a piece's copy in the open fork"),
-    ("gui:engine.rs", "Held.state", Why::Mechanism, "a held piece's state across the switch"),
-    ("gui:engine.rs", "Held.value", Why::Mechanism, "a held piece's value across the switch"),
-    ("gui:engine.rs", "IdLeases.forks", Why::Mechanism, "the ids each fork leased"),
-    ("gui:engine.rs", "IdLeases.live", Why::Mechanism, "the ids the live world leased"),
-    ("gui:engine.rs", "SlabSlot.value", Why::Mechanism, "a `ForkSlab` entry's value, logged by the switch"),
-    ("gui:engine/log_key.rs", "LogCell.cell", Why::Mechanism, "a logged piece's cell, written through the switch's log"),
-    ("gui:engine/world_cell.rs", "WorldCell.cell", Why::Mechanism, "the cell of one world: its type refuses another world's write"),
-    ("gui:engine/world_cell.rs", "WorldRefCell.cell", Why::Mechanism, "the cell of one world: its type refuses another world's write"),
+    ("gui:engine.rs", "At::Cell.0", ForkPolicyReason::Mechanism, "a registry piece's live cell, reached only through the switch"),
+    ("gui:engine.rs", "At::Shadow.0", ForkPolicyReason::Mechanism, "a registry piece's fork copy, reached only through the switch"),
+    ("gui:engine.rs", "CancelFlag.0", ForkPolicyReason::Mechanism, "a fork's cancel, set by the thread that cancels it"),
+    ("gui:engine.rs", "EngineKey.slot", ForkPolicyReason::Mechanism, "a piece's slot in the registry, set once as it is first used"),
+    ("gui:engine.rs", "ForkPart.shadow", ForkPolicyReason::Mechanism, "a piece's copy in the open fork"),
+    ("gui:engine.rs", "Held.state", ForkPolicyReason::Mechanism, "a held piece's state across the switch"),
+    ("gui:engine.rs", "Held.value", ForkPolicyReason::Mechanism, "a held piece's value across the switch"),
+    ("gui:engine.rs", "IdLeases.forks", ForkPolicyReason::Mechanism, "the ids each fork leased"),
+    ("gui:engine.rs", "IdLeases.live", ForkPolicyReason::Mechanism, "the ids the live world leased"),
+    ("gui:engine.rs", "SlabSlot.value", ForkPolicyReason::Mechanism, "a `ForkSlab` entry's value, logged by the switch"),
+    ("gui:engine/log_key.rs", "LogCell.cell", ForkPolicyReason::Mechanism, "a logged piece's cell, written through the switch's log"),
+    ("gui:engine/world_cell.rs", "WorldCell.cell", ForkPolicyReason::Mechanism, "the cell of one world: its type refuses another world's write"),
+    ("gui:engine/world_cell.rs", "WorldRefCell.cell", ForkPolicyReason::Mechanism, "the cell of one world: its type refuses another world's write"),
     // A `[Shared]` piece's bookkeeping.
-    ("gui:style.rs", "Chains.dead", Why::Shared, "`CHAINS`, the interned decoration chains: links let go since the last sweep, which a fork never runs"),
-    ("gui:style.rs", "Link.dead", Why::Shared, "`CHAINS`, the interned decoration chains: a link's drop counts toward the table's next sweep"),
+    ("gui:style.rs", "Chains.dead", ForkPolicyReason::Shared, "`CHAINS`, the interned decoration chains: links let go since the last sweep, which a fork never runs"),
+    ("gui:style.rs", "Link.dead", ForkPolicyReason::Shared, "`CHAINS`, the interned decoration chains: a link's drop counts toward the table's next sweep"),
 ];
 
 /// Files that are test modules of their own (declared under
@@ -395,7 +404,7 @@ fn hits(files: &[(String, syn::File)]) -> BTreeSet<(String, String)> {
 }
 
 /// What is wrong with `found` against `listed`, each a line.
-fn audit(found: &BTreeSet<(String, String)>, listed: &[(&str, &str, Why, &str)]) -> Vec<String> {
+fn audit(found: &BTreeSet<(String, String)>, listed: &[(&str, &str, ForkPolicyReason, &str)]) -> Vec<String> {
     let mut problems = Vec::new();
     for (file, item) in found {
         if !listed.iter().any(|(f, i, ..)| f == file && i == item) {
@@ -413,7 +422,7 @@ fn audit(found: &BTreeSet<(String, String)>, listed: &[(&str, &str, Why, &str)])
         if reason.is_empty() {
             problems.push(format!("{file}: `{item}` has no reason"));
         }
-        if *why == Why::Mechanism && !MECHANISM_FILES.contains(file) {
+        if *why == ForkPolicyReason::Mechanism && !MECHANISM_FILES.contains(file) {
             problems.push(format!(
                 "{file}: `{item}` is listed as the world switch's, outside its files ({MECHANISM_FILES:?})"
             ));
@@ -487,9 +496,19 @@ fn the_field_lint_sees_through_aliases_variants_and_crates() {
     .collect();
     assert_eq!(found, want);
     let listed = [
-        ("gui:fixture.rs", "Tree.marks", Why::Immutable, "a fixture"),
-        ("gui:fixture.rs", "Gone.cell", Why::Plumbing, "no longer there"),
-        ("gui:fixture.rs", "Root.1", Why::Mechanism, "not the switch's"),
+        ("gui:fixture.rs", "Tree.marks", ForkPolicyReason::Immutable, "a fixture"),
+        (
+            "gui:fixture.rs",
+            "Gone.cell",
+            ForkPolicyReason::Plumbing,
+            "no longer there",
+        ),
+        (
+            "gui:fixture.rs",
+            "Root.1",
+            ForkPolicyReason::Mechanism,
+            "not the switch's",
+        ),
     ];
     let found = hits(&files);
     let problems = audit(&found, &listed);
