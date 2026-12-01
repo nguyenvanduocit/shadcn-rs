@@ -37,18 +37,25 @@ mod grid;
 mod inline;
 mod leaf;
 mod overflow;
+#[cfg(test)]
+mod position_tests;
 mod row;
 mod sizing;
 mod stack;
 pub mod typed;
 
-pub use cache::{Bound, Passes, ROOT_WIDTHS, STRICT_MEASURES};
-pub use leaf::{Measured, compute as compute_leaf};
+#[cfg(any(test, feature = "testing"))]
+pub use cache::Passes;
+#[cfg(any(test, feature = "testing"))]
+pub use cache::{Bound, ROOT_WIDTHS, STRICT_MEASURES};
+pub use leaf::Measured;
+#[cfg(any(test, feature = "testing"))]
+pub use leaf::compute as compute_leaf;
 #[cfg(any(test, feature = "testing"))]
 pub use stack::set_memo_min;
-pub use typed::{
-    Align, Anchor, Child, Edge, Item, Lay, LineKind, MAX_WEIGHT, Offset, Place, Slot, SlotMut, Typed, weight,
-};
+#[cfg(any(test, feature = "testing"))]
+pub use typed::{Align, Anchor, Child, Edge, Lay, LineKind, MAX_WEIGHT, Offset, Place, Slot, SlotMut, weight};
+pub use typed::{Item, Typed};
 #[cfg(any(test, feature = "testing"))]
 pub use typed::{check_passes, check_passes_split};
 
@@ -417,6 +424,7 @@ pub fn pool() -> &'static rayon::ThreadPool {
 /// algorithm ran), leaf measures, final layouts that placed children, and
 /// parallel jobs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Stats {
     /// Child slots inspected during patch discovery, summary updates and layout job discovery.
     pub scanned: u64,
@@ -429,11 +437,11 @@ pub struct Stats {
     /// Calls to leaf content measurement.
     pub measures: u64,
     /// Runs of a container's algorithm for a final layout: each placed the
-    /// container's children ([`cache::NodeCache::unplace`]).
+    /// container's children (`cache::NodeCache::unplace`).
     pub placements: u64,
     /// Layout jobs dispatched to pool workers.
     pub jobs: u64,
-    /// What the pool threads' measuring contexts did ([`Worker::take_work`]).
+    /// What the pool threads' measuring contexts did (`Worker::take_work`).
     pub work: u64,
     /// The min-content questions a CSS parent put to a typed child
     /// (ADR-0027, "The bridge"), counted apart; debug and test builds only.
@@ -448,6 +456,7 @@ pub struct Stats {
 
 /// A count to each kind of question a parent puts to a child.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Asks {
     /// A size probe with an axis at its min-content.
     pub min_content: u64,
@@ -622,7 +631,7 @@ pub struct Node<S: NodeStyle, L> {
     /// whatever its style's `display`. A change to it is a change of style.
     pub typed: Option<Typed>,
     /// Its slot in its parent, when the parent is typed: written by the
-    /// parent's [`Lay`] only. A change to it is a change of style.
+    /// parent's [`typed::Lay`] only. A change to it is a change of style.
     pub item: Item,
     /// A typed container's children as its last run saw them (kept for
     /// their capacity).
@@ -646,6 +655,7 @@ pub struct Node<S: NodeStyle, L> {
     reposition: bool,
     cache: NodeCache,
     layout: Layout,
+    #[cfg(any(test, feature = "testing"))]
     rounded: Layout,
     hoisted: Vec<NodeId>,
     foreign: Vec<(usize, u64)>,
@@ -674,10 +684,10 @@ pub struct Node<S: NodeStyle, L> {
     placed_in: u64,
     /// A float is in its subtree (as last settled).
     floats: bool,
-    /// An out-of-flow box is in its subtree (as last settled): its output
-    /// passes it up to a containing block, so its parent uses more of it
-    /// than its size.
-    oof: bool,
+    /// This box's own membership at the previous settle.
+    was_out_of_flow: bool,
+    /// Its parent's item list needs rebuilding when it accounts this slot.
+    flow_membership_changed: bool,
     /// Its content changed: lay it out again for each answer in `check`
     /// and compare (the parent's results stand if all agree).
     verify: bool,
@@ -954,6 +964,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             reposition: false,
             cache: NodeCache::default(),
             layout: Layout::with_order(0),
+            #[cfg(any(test, feature = "testing"))]
             rounded: Layout::with_order(0),
             hoisted: Vec::new(),
             foreign: Vec::new(),
@@ -972,7 +983,8 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             placed_in: 0,
             info: taffy::DetailedLayoutInfo::None,
             floats: false,
-            oof: false,
+            was_out_of_flow: false,
+            flow_membership_changed: false,
             verify: false,
             check: Vec::new(),
             failed: false,
@@ -1158,6 +1170,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
 
     /// Its layout as [`Node::round`] snapped it.
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn rounded(&self) -> &Layout {
         &self.rounded
     }
@@ -1189,6 +1202,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
 
     /// Nodes in its subtree, as last settled.
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn count(&self) -> u32 {
         self.count
     }
@@ -1196,6 +1210,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     /// What its own algorithm ran since its cache was last cleared
     /// ([`Passes`]; zeros in a release build).
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn passes(&self) -> Passes {
         self.cache.passes()
     }
@@ -1204,6 +1219,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     /// (`Node::heights_read`): its cache answers a width probe at any
     /// height from one entry when it does not.
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn width_reads_height(&self) -> bool {
         self.width_reads_height
     }
@@ -1248,13 +1264,16 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     /// compared with the old ones, and the parent lays out again only if
     /// one differs (as Blink stops at a box whose size did not change).
     pub fn settle(&mut self, style: bool, content: bool, children: Change) -> Change {
-        self.reindex_children();
-        self.finish_settle(style, content, children)
+        let had_positioned = self.subtree_has_positioned();
+        let membership_changed = self.reindex_children();
+        self.finish_settle(style, content || membership_changed, children, had_positioned)
     }
 
-    fn account_child(&mut self, i: usize) {
+    fn account_child(&mut self, i: usize) -> bool {
         let align_items = FlexboxContainerStyle::align_items(&self.style.view());
-        let Some(c) = self.children.get_mut(i) else { return };
+        let Some(c) = self.children.get_mut(i) else {
+            return false;
+        };
         self.discovery_scans = self
             .discovery_scans
             .saturating_add(1)
@@ -1269,7 +1288,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         let new = ChildSummary {
             count: c.count,
             floats: c.floats,
-            positioned: c.oof,
+            positioned: c.subtree_has_positioned(),
             width_reads_height: c.width_reads_height,
             flow_width_reads_height: flow && c.width_reads_height,
             row_reads_height: flow && (c.reads_available_height || stretch && c.width_reads_height),
@@ -1278,9 +1297,11 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         for ((total, old), new) in self.child_totals.iter_mut().zip(old.counts()).zip(new.counts()) {
             *total = total.saturating_sub(old).saturating_add(new);
         }
+        std::mem::take(&mut c.flow_membership_changed)
     }
 
-    fn reindex_children(&mut self) {
+    fn reindex_children(&mut self) -> bool {
+        let mut membership_changed = false;
         self.child_totals = [0; 6];
         self.dirty_slots.clear();
         for i in 0..self.children.len() {
@@ -1291,8 +1312,9 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
                     self.dirty_slots.push(i);
                 }
             }
-            self.account_child(i);
+            membership_changed |= self.account_child(i);
         }
+        membership_changed
     }
 
     /// Settle a child edit against the parent's unchanged slot order and style.
@@ -1300,17 +1322,18 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         if i >= self.children.len() {
             return self.settle(false, true, change);
         }
-        self.account_child(i);
+        let had_positioned = self.subtree_has_positioned();
+        let membership_changed = self.account_child(i);
         if change != Change::None
             && let Some(c) = self.children.get_mut(i)
             && !std::mem::replace(&mut c.queued, true)
         {
             self.dirty_slots.push(i);
         }
-        self.finish_settle(false, false, change)
+        self.finish_settle(false, membership_changed, change, had_positioned)
     }
 
-    fn finish_settle(&mut self, style: bool, content: bool, children: Change) -> Change {
+    fn finish_settle(&mut self, style: bool, content: bool, children: Change, had_positioned: bool) -> Change {
         self.count = u32::try_from(self.child_totals[0].saturating_add(1)).unwrap_or(u32::MAX);
         // What its answers read changed: its cached answers, and its
         // parent's built on them, were matched on what it read before.
@@ -1320,13 +1343,21 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         self.floats = self.style.view().float().is_floated() || self.child_totals[1] != 0;
         // Out-of-flow boxes inside it before or after the change: one that
         // left or joined its containing block's list is not laid out alone.
-        let had_oof = self.oof;
-        self.oof = self.style.view().position().is_out_of_flow() || self.child_totals[2] != 0;
-        let oof = had_oof || self.oof;
+        let own = self.out_of_flow();
+        let switched = std::mem::replace(&mut self.was_out_of_flow, own) != own;
+        self.flow_membership_changed |= switched;
+        let has_positioned = self.subtree_has_positioned();
+        let positioning_changed = switched || had_positioned != has_positioned;
+        let positioned_before_or_after = had_positioned || has_positioned;
+        if switched {
+            self.hoisted_frame = None;
+            self.placement = None;
+        }
         // Slot and style changes can move a positioned descendant even if
         // every in-flow size still agrees. Its containing block must place it.
-        self.reposition |=
-            (style && self.out_of_flow()) || (oof && content && !self.children.is_empty()) || had_oof != self.oof;
+        self.reposition |= (style && own)
+            || (positioned_before_or_after && content && !self.children.is_empty())
+            || positioning_changed;
         // Whatever this node's own change, a child that changed inside is
         // laid out (or checked) before it, else its flags would outlive the pass.
         if children != Change::None {
@@ -1342,7 +1373,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         // its own, would place it elsewhere), and one an out-of-flow box
         // joined or left changes its containing block's list: either way
         // its parent lays out again.
-        let goes_up = (self.floats && self.in_flow) || had_oof != self.oof;
+        let goes_up = (self.floats && self.in_flow) || positioning_changed;
         if style
             && !goes_up
             && self.hoisted_frame.is_some()
@@ -1363,7 +1394,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
                 self.check.clear();
                 return Change::Outer;
             }
-            if !style && !oof && self.is_boundary() {
+            if !style && !positioned_before_or_after && self.is_boundary() {
                 self.invalidate();
                 self.relayout = true;
                 return Change::Inner;
@@ -1418,6 +1449,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     }
 
     /// Recount every subtree (a tree built directly, not settled).
+    #[cfg(any(test, feature = "testing"))]
     pub fn recount(&mut self) -> u32 {
         self.count = self
             .children
@@ -1431,7 +1463,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             (self.reads_available_height, self.width_reads_height) = reads;
         }
         self.floats = self.style.view().float().is_floated() || self.children.iter().any(|c| c.floats);
-        self.oof = self.style.view().position().is_out_of_flow() || self.children.iter().any(|c| c.oof);
+        self.was_out_of_flow = self.out_of_flow();
         self.count
     }
 
@@ -1556,14 +1588,20 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         s.position().is_out_of_flow() && self.style.display() != Display::None
     }
 
+    fn subtree_has_positioned(&self) -> bool {
+        self.was_out_of_flow || self.child_totals[2] != 0
+    }
+
     /// Snap the tree's layout to whole pixels as Taffy's `round_layout`
     /// does, into [`Node::rounded`] (what Taffy's fixtures expect; `gui`
     /// itself lays out in fractions, ADR-0006).
+    #[cfg(any(test, feature = "testing"))]
     pub fn round(&mut self) {
         round(self, 0.0, 0.0);
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
 fn round<S: NodeStyle, L: Measure>(node: &mut Node<S, L>, x: f32, y: f32) {
     let u = node.layout;
     let mut l = u;
@@ -1785,7 +1823,7 @@ fn relayout<S: NodeStyle, L: Measure>(
             // whose answers carry its overflow: the node's own answers
             // agreeing says nothing about it, so the change goes up.
             Some(check) => outer = !verify(node, check, cx, schedule, stats) || node.reposition,
-            None if node.is_boundary() && !node.oof => node.relayout = true,
+            None if node.is_boundary() && !node.subtree_has_positioned() => node.relayout = true,
             None => outer = true,
         }
     }

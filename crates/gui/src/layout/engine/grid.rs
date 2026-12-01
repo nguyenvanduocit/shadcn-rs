@@ -637,7 +637,7 @@ fn accept<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, c: &Constants, s: &mu
             continue;
         }
         if cs.position().is_out_of_flow()
-            || child.oof
+            || child.subtree_has_positioned()
             || cs.is_replaced()
             || cs.is_compressible_replaced()
             || cs.size().width.is_sizing_keyword()

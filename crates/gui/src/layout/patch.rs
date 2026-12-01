@@ -69,12 +69,6 @@ impl Drop for Homes<'_> {
     }
 }
 
-// A hidden layer stays in a temporary home while patch can re-enter the
-// tree. Only its pointer should live across that recursive call.
-fn take_for_layer_patch(layer: &mut HeldLayer) -> Option<Box<Node>> {
-    layer.node.take().map(Box::new)
-}
-
 impl LayoutTree {
     /// Whether retained node `e` stands for `el`, matched among one
     /// parent's children or one declaring node's held layers: the one
@@ -552,6 +546,10 @@ impl LayoutTree {
         if !placed && self.faults.unplaced_layers_wait {
             return;
         }
+        if !placed {
+            self.patch_unplaced_layers(pass, declarer, kids, mine);
+            return;
+        }
         let mut held = 0_usize;
         for (i, kid) in kids.iter().enumerate() {
             let Element::Deferred(d) = kid else { continue };
@@ -560,65 +558,57 @@ impl LayoutTree {
             if self
                 .extra(declarer)
                 .and_then(|e| e.layers.get(k))
-                .is_some_and(|h| h.placement == Positioning::InFlow)
+                .is_none_or(|h| h.placement != Positioning::InFlow)
             {
-                continue;
-            }
-            if placed {
                 Self::declare(pass, declarer, k, d, path.child(kid.seg(i)), mine);
-                continue;
-            }
-            let detached = self.detached;
-            let Some(layer) = self.extra_mut(declarer).and_then(|e| e.layers.get_mut(k)) else {
-                continue;
-            };
-            let Some(mut n) = take_for_layer_patch(layer) else {
-                if !detached && layer.unbuilt.as_ref().is_none_or(|was| !was.ptr_eq(&d.child)) {
-                    layer.unbuilt = Some(d.child.clone());
-                    self.nominate_unbuilt_exits(&d.child);
-                }
-                continue;
-            };
-            // Out of its home while it is patched, and put back whatever
-            // happens: a panic leaves it held.
-            let (inherit, layer) = self.extra(n.user).map_or_else(
-                || {
-                    (
-                        Inherit {
-                            invisible: true,
-                            ..mine.clone()
-                        },
-                        0,
-                    )
-                },
-                |e| {
-                    (
-                        e.inherit.clone().unwrap_or_else(|| Inherit {
-                            invisible: true,
-                            ..mine.clone()
-                        }),
-                        e.layer,
-                    )
-                },
-            );
-            let ran = crate::engine::attempt(|| self.patch(pass, &mut n, &d.child, &inherit, layer, false, true));
-            let changed = !matches!(ran, Ok(Some(engine::Change::None)));
-            self.finish_layer_patch(declarer, k, n, changed);
-            if let Err(failed) = ran {
-                failed.go_on();
             }
         }
     }
 
-    fn finish_layer_patch(&mut self, declarer: u32, k: usize, node: Box<Node>, changed: bool) {
-        match self.extra_mut(declarer).and_then(|e| e.layers.get_mut(k)) {
-            Some(layer) => {
-                layer.node = Some(*node);
-                if changed {
-                    layer.memo = None;
+    fn patch_unplaced_layers(&mut self, pass: &mut Pass<'_>, declarer: u32, kids: &[Element], mine: &Inherit) {
+        let Some(owner) = self.extra_mut(declarer) else { return };
+        if owner.layers.is_empty() {
+            return;
+        }
+        // match_layers put these slots in declaration order. Borrow their
+        // existing heap storage while patching descendants, then restore it
+        // before an unwind reaches tree repair.
+        let mut layers = std::mem::take(&mut owner.layers);
+        let ran = crate::engine::attempt(|| {
+            let deferred = kids.iter().filter_map(|kid| match kid {
+                Element::Deferred(d) => Some(d),
+                _ => None,
+            });
+            for (held, d) in layers.iter_mut().zip(deferred) {
+                if held.placement == Positioning::InFlow {
+                    continue;
+                }
+                let Some(n) = held.node.as_mut() else {
+                    if !self.detached && held.unbuilt.as_ref().is_none_or(|was| !was.ptr_eq(&d.child)) {
+                        held.unbuilt = Some(d.child.clone());
+                        self.nominate_unbuilt_exits(&d.child);
+                    }
+                    continue;
+                };
+                let extra = self.extra(n.user);
+                let layer = extra.map_or(0, |e| e.layer);
+                let inherit = extra.and_then(|e| e.inherit.clone()).unwrap_or_else(|| Inherit {
+                    invisible: true,
+                    ..mine.clone()
+                });
+                let memo = held.memo.take();
+                if self.patch(pass, n, &d.child, &inherit, layer, false, true) == Some(engine::Change::None) {
+                    held.memo = memo;
                 }
             }
-            None => self.release(*node),
+        });
+        if let Some(owner) = self.extra_mut(declarer) {
+            owner.layers = layers;
+        } else {
+            self.release_all(layers.into_iter().filter_map(|held| held.node));
+        }
+        if let Err(failed) = ran {
+            failed.go_on();
         }
     }
 

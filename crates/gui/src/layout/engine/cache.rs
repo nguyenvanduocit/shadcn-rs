@@ -68,6 +68,7 @@ impl Reads {
     /// Everything: what Taffy's own cache assumes, but the parent size,
     /// read on the axes `parent` says.
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub const fn all(parent: Size<bool>) -> Self {
         Self {
             parent,
@@ -216,6 +217,7 @@ pub struct NodeCache {
 
 /// Distinct measures a node with a typed parent may run in a pass: two
 /// (ADR-0027, "Counts (L2)").
+#[cfg(any(test, feature = "testing"))]
 pub const STRICT_MEASURES: usize = 2;
 
 /// The widths the root of a bridge region (a typed node whose parent is a
@@ -224,13 +226,14 @@ pub const STRICT_MEASURES: usize = 2;
 /// widths and its final one, or the parent's own `min-width`), each by at
 /// most a width alone (`AtMost(w)`) and both sizes (`Exact(w)`) (ADR-0027,
 /// "Corrected (L2 r3, D086)", four widths by D087). Counted by kind
-/// (D091, rule 3): at most one `Unbounded` width and [`FINITE_WIDTHS`]
+/// (D091, rule 3): at most one `Unbounded` width and `FINITE_WIDTHS`
 /// finite ones. A node below it is bound by what the root was asked
-/// ([`Passes::region`]). A node past either goes to the architect with its
+/// (`Passes::region`). A node past either goes to the architect with its
 /// questions; the bound is not widened.
 pub const ROOT_WIDTHS: usize = 4;
 
 /// The finite widths among a region root's [`ROOT_WIDTHS`] (D091, rule 3).
+#[cfg(any(test, feature = "testing"))]
 pub const FINITE_WIDTHS: usize = ROOT_WIDTHS - 1;
 
 /// The distinct measures a node keeps apart: as many as a node below a
@@ -283,6 +286,7 @@ pub struct Passes {
 /// The bound a node is held to ([`Passes::fault`], D095). Each question
 /// run once and one layout in all three.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(any(test, feature = "testing"))]
 pub enum Bound {
     /// A node with a typed parent and no CSS container above it: at
     /// `Unbounded` and at most two finite heights (its parent's share in
@@ -310,6 +314,7 @@ pub enum Bound {
 /// inside for `Unbounded`) and a height, each where counted.
 #[cfg(debug_assertions)]
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg(any(test, feature = "testing"))]
 struct Cell {
     width: Option<Option<u32>>,
     height: Option<(Kind, u32)>,
@@ -318,6 +323,7 @@ struct Cell {
 /// A height as a probe is compared with the heights a node was asked at:
 /// a known and an at-most height of one value are one height.
 #[cfg(debug_assertions)]
+#[cfg(any(test, feature = "testing"))]
 fn height_of(k: (Kind, u32)) -> (Kind, u32) {
     match k {
         (Kind::Definite, v) => (Kind::Known, v),
@@ -391,7 +397,10 @@ impl Passes {
         #[cfg(not(debug_assertions))]
         let _ = (&self, input, height);
     }
+}
 
+#[cfg(any(test, feature = "testing"))]
+impl Passes {
     /// The distinct finite heights its measures were asked at, and with
     /// `probes` its min-content probes too (D095): a known and an at-most
     /// height of one value are one.
@@ -745,6 +754,7 @@ impl NodeCache {
     }
 
     /// What its own algorithm ran since the last clear.
+    #[cfg(any(test, feature = "testing"))]
     pub fn passes(&self) -> Passes {
         self.passes
     }

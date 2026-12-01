@@ -29,7 +29,7 @@
 //!   ("How fills grow"); a fit's by the shrink loop ("How fits shrink"),
 //!   whose floor is the child's padding and border, or its `min` when larger.
 //!
-//! What it allocates is kept on the node ([`Node`]'s `cells`), so a steady
+//! What it allocates is kept on the node (`Node`'s `cells`), so a steady
 //! relayout allocates nothing once the node has run once.
 
 #![expect(
@@ -283,13 +283,13 @@ pub fn weight(w: f32) -> f32 {
 
 /// `Lay<Row, _>`: a row's children are added through its slots.
 #[derive(Debug)]
-pub struct Row;
+pub struct Row(());
 /// `Lay<Column, _>`.
 #[derive(Debug)]
-pub struct Column;
+pub struct Column(());
 /// `Lay<Stack, _>`.
 #[derive(Debug)]
-pub struct Stack;
+pub struct Stack(());
 
 mod sealed {
     pub trait Line {}
@@ -298,24 +298,24 @@ mod sealed {
 }
 
 /// A row or a column: the containers with slots along a main axis.
-pub trait LineKind: sealed::Line {
-    /// Typed algorithm selected by this container marker.
-    const TYPED: super::typed::Typed;
+pub trait LineKind: sealed::Line {}
+
+impl LineKind for Row {}
+impl LineKind for Column {}
+
+impl Row {
+    pub(crate) const TYPED: Typed = Typed::row();
 }
 
-impl LineKind for Row {
-    const TYPED: Typed = Typed::row();
-}
-
-impl LineKind for Column {
-    const TYPED: Typed = Typed::column();
+impl Column {
+    pub(crate) const TYPED: Typed = Typed::column();
 }
 
 /// What a container's builder closure is given (ADR-0027: `r: &mut
 /// Lay<Row>`): the only way to add a child to a typed container, so a slot
 /// the container does not have, a child without a slot, or a weight in a
 /// stack does not compile. `T` is the child's description (a layout
-/// [`Node`] here; an element where gui builds one). A spacer has no child of
+/// `Node` here; an element where gui builds one). A spacer has no child of
 /// its own: the entry's child is `None`.
 #[derive(Debug)]
 pub struct Lay<C, T> {
@@ -372,7 +372,13 @@ impl<C, T> Lay<C, T> {
 
     /// The slots added, in order, with their children.
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn into_entries(self) -> Vec<(Item, Option<T>)> {
+        self.entries
+    }
+
+    #[cfg(not(any(test, feature = "testing")))]
+    pub(crate) fn into_entries(self) -> Vec<(Item, Option<T>)> {
         self.entries
     }
 
@@ -401,7 +407,7 @@ impl<C, T> Lay<C, T> {
     }
 }
 
-/// What a [`Lay`] of `T` takes as a child: a `T` (a layout [`Node`]), or
+/// What a [`Lay`] of `T` takes as a child: a `T` (a layout `Node`), or
 /// anything that is an element where `T` is gui's element entry.
 pub trait Child<T> {
     /// Consume the supplied child and return the representation the container stores.
@@ -455,6 +461,7 @@ impl<T> Lay<Stack, T> {
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
 impl<S: NodeStyle + Default, L: Measure> Node<S, L> {
     /// A typed container of `style` whose children `lay` added; a spacer
     /// becomes an empty node of the default style.

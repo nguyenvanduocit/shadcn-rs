@@ -473,18 +473,32 @@ fn oracle_regression_wrapping_edit() {
     assert_eq!(run(9, Schedule::default(), 3..14), None);
 }
 
-fn run(seed: u64, schedule: Schedule, steps: std::ops::Range<usize>) -> Option<String> {
+#[path = "common/positioned_edits.rs"]
+mod positioned_edits;
+
+fn positioned_fixture(seed: u64) -> (Rng, Desc) {
     let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let mut desc = page(&mut r);
+    let desc = page(&mut r);
+    (r, desc)
+}
+
+fn compare_cold(ours: &Ours, desc: &Desc, space: Size<AvailableSpace>) -> Option<String> {
+    let mut tree = Oracle::<Text>::new();
+    tree.disable_rounding();
+    let id = build_taffy(desc, &mut tree);
+    if let Err(error) = tree.compute_layout_with_measure(id, space, measure) {
+        return Some(format!("Taffy could not lay out the fixture: {error:?}"));
+    }
+    compare(ours, &tree, id, "")
+}
+
+fn run(seed: u64, schedule: Schedule, steps: std::ops::Range<usize>) -> Option<String> {
+    let (mut r, mut desc) = positioned_fixture(seed);
     let mut space = space(&mut r);
     let mut ours = build_ours(&desc);
     ours.recount();
     let check = |ours: &Ours, desc: &Desc, space: Size<AvailableSpace>, what: &str| {
-        let mut tree = Oracle::<Text>::new();
-        tree.disable_rounding();
-        let id = build_taffy(desc, &mut tree);
-        tree.compute_layout_with_measure(id, space, measure).ok()?;
-        compare(ours, &tree, id, "").map(|d| format!("seed {seed} {schedule:?} {what}{d}"))
+        compare_cold(ours, desc, space).map(|d| format!("seed {seed} {schedule:?} {what}{d}"))
     };
     ours.compute_root(space, &mut (), schedule);
     if let Some(d) = check(&ours, &desc, space, "cold") {
@@ -532,30 +546,6 @@ fn run(seed: u64, schedule: Schedule, steps: std::ops::Range<usize>) -> Option<S
             return Some(d);
         }
     }
-    // Exercise an intrinsic edit after the containing block has placed the
-    // same positioned leaf at two different widths. A replaced final answer
-    // can no longer be verified against every question the parent asked.
-    if steps.is_empty() && !leaves.is_empty() {
-        let path = &leaves[r.below(leaves.len())];
-        let leaf = desc_at(&mut desc, path);
-        leaf.style = Style {
-            position: Position::Absolute,
-            ..Style::default()
-        };
-        leaf.text = Some(words(&mut r));
-        change(&mut ours, path, &desc, true);
-        for width in [100.0, 48.0] {
-            space.width = AvailableSpace::Definite(width);
-            ours.compute_root(space, &mut (), schedule);
-            if let Some(d) = check(&ours, &desc, space, "positioned resize") {
-                return Some(d);
-            }
-        }
-        desc_at(&mut desc, path).text = Some(words(&mut r));
-        change(&mut ours, path, &desc, false);
-        ours.compute_root(space, &mut (), schedule);
-        return check(&ours, &desc, space, "positioned text edit");
-    }
     None
 }
 
@@ -573,14 +563,6 @@ const SCHEDULES: [Schedule; 3] = [
         reverse: true,
     },
 ];
-
-#[test]
-fn positioned_text_after_two_containing_block_widths_matches_cold() {
-    gui::layout::engine::set_memo_min(0);
-    for seed in 0..120 {
-        assert_eq!(run(seed, Schedule::default(), 0..0), None);
-    }
-}
 
 #[test]
 fn wrapping_flex_lays_out_as_taffy_after_every_change() {

@@ -446,10 +446,10 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
 /// its size, minimum, maximum, insets, margins, padding, border or flex basis.
 pub(super) fn items_read_width<S: NodeStyle, L: Measure>(view: &View<'_, S, L>) -> bool {
     view.node.children.iter().any(|child| {
-        child.style.reads_parent().width
-            || FlexboxItemStyle::flex_basis(&child.style.view())
-                .into_raw()
-                .uses_percentage()
+        let style = child.style.view();
+        !style.position().is_out_of_flow()
+            && style.box_generation_mode() != BoxGenerationMode::None
+            && (child.style.reads_parent().width || style.flex_basis().into_raw().uses_percentage())
     })
 }
 

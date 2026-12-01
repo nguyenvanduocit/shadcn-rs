@@ -197,6 +197,8 @@ impl ModelRange {
         let root = crate::component::Root::of_pipeline(move || {
             div().child(crate::component(move || {
                 each(move || keys.get(), |key| *key, |row| text(row.key().to_string()))
+                    .into_element()
+                    .restyle(|s| s.height(12.0))
             }))
         });
         Self { root, keys, seen: true }
@@ -775,6 +777,44 @@ fn an_each_in_a_layer_moved_on_by_an_insert_before_it_keeps_its_rows() {
     let mut after = root.clone();
     after.kids.insert(0, M::leaf(4, Some(4), false));
     run_states(vec![root, after]);
+}
+
+/// A three-row range shifts the physical indexes of the two unkeyed declarations.
+#[test]
+fn deferred_siblings_after_each_keep_their_static_places() {
+    let refs = [crate::NodeRef::new(), crate::NodeRef::new()];
+    let mut root = M::leaf(1, Some(900_002), false);
+    root.rows = Some(vec![0, 1, 2]);
+    let mut docked = M::leaf(3, None, false);
+    docked.reference = Some(refs[0]);
+    docked.layer = true;
+    docked.docked = true;
+    let mut layer = M::leaf(5, None, false);
+    layer.reference = Some(refs[1]);
+    layer.layer = true;
+    root.kids = vec![M::leaf(2, Some(2), false), docked, M::leaf(4, Some(4), false), layer];
+    let mut after = root.clone();
+    after.kids[1].docked = false;
+    let (mut tree, mut motion, mut text, mut referee) = tree3();
+    let mut ranges = HashMap::new();
+    let boom = Signal::new(0);
+    let mut before_ids = None;
+    for model in [root, after] {
+        let el = build(&model, &[], boom, &[], &mut ranges);
+        referee.observe(&el);
+        let frame = tree.layout(&el, 300.0, 200.0, &UiState::default(), &mut motion, &mut text);
+        let ids = refs.map(|reference| {
+            let index = frame.ref_index(reference).expect("declaring node is visible");
+            (frame.nodes[index].seg, frame.nodes[index].id)
+        });
+        assert_eq!(ids[0].0, crate::geometry::PathSeg::Index(2));
+        assert_eq!(ids[1].0, crate::geometry::PathSeg::Index(4));
+        assert_ne!(ids[0].1, ids[1].1);
+        assert_eq!(*before_ids.get_or_insert(ids), ids);
+        referee
+            .check(&el, frame)
+            .expect("identities retain their declared places");
+    }
 }
 
 /// D039: structural edits (insert, remove, move, hide and show, a

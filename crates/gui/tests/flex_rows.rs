@@ -653,6 +653,25 @@ fn oracle_regression_baseline_row_edit() {
     assert_eq!(run(1, Schedule::default(), 6..11, 2), None);
 }
 
+#[path = "common/positioned_edits.rs"]
+mod positioned_edits;
+
+fn positioned_fixture(seed: u64) -> (Rng, Desc) {
+    let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, 2);
+    let desc = table(&mut r);
+    (r, desc)
+}
+
+fn compare_cold(ours: &Ours, desc: &Desc, space: Size<AvailableSpace>) -> Option<String> {
+    let mut tree = Oracle::<Text>::new();
+    tree.disable_rounding();
+    let id = build_taffy(desc, &mut tree);
+    if let Err(error) = tree.compute_layout_with_measure(id, space, measure) {
+        return Some(format!("Taffy could not lay out the fixture: {error:?}"));
+    }
+    compare(ours, &tree, id, "")
+}
+
 fn run(seed: u64, schedule: Schedule, steps: std::ops::Range<usize>, wild: u8) -> Option<String> {
     let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, wild);
     let mut desc = table(&mut r);
@@ -660,11 +679,7 @@ fn run(seed: u64, schedule: Schedule, steps: std::ops::Range<usize>, wild: u8) -
     let mut ours = build_ours(&desc);
     ours.recount();
     let check = |ours: &Ours, desc: &Desc, space: Size<AvailableSpace>, what: &str| {
-        let mut tree = Oracle::<Text>::new();
-        tree.disable_rounding();
-        let id = build_taffy(desc, &mut tree);
-        tree.compute_layout_with_measure(id, space, measure).ok()?;
-        compare(ours, &tree, id, "").map(|d| format!("seed {seed} {schedule:?} {what}{d}"))
+        compare_cold(ours, desc, space).map(|d| format!("seed {seed} {schedule:?} {what}{d}"))
     };
     ours.compute_root(space, &mut (), schedule);
     if let Some(d) = check(&ours, &desc, space, "cold") {

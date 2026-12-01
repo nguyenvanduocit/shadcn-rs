@@ -44,19 +44,10 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem::Discriminant;
 
-use crate::element::{Common, Element};
+use crate::element::Element;
 use crate::geometry::{NodeId, PathSeg};
 
 use super::frame::{Content, Frame};
-
-/// Where an element is among its parent's, as the referee tells it.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-enum At {
-    Component(u64, Option<u64>),
-    Key(u64),
-    /// Its static place, else its index among its parent's elements.
-    Index(usize),
-}
 
 /// One step of a declared chain.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -64,7 +55,7 @@ struct Seg {
     /// How many layers wrap the element at this step.
     layers: u32,
     kind: Discriminant<Element>,
-    at: At,
+    at: PathSeg,
     instance: Option<crate::reactive::OwnerId>,
 }
 
@@ -81,10 +72,10 @@ fn seg_of(kid: &Element, index: usize) -> Option<(Seg, &Element)> {
     // A static place is the index the element had before a range came
     // beside it: one position, either way.
     let at = match (c.component_key, c.key, c.place) {
-        (Some(k), key, _) => At::Component(k, key),
-        (None, Some(k), _) => At::Key(k),
-        (None, None, Some(p)) => At::Index(usize::try_from(p).unwrap_or(usize::MAX)),
-        (None, None, None) => At::Index(index),
+        (Some(k), key, _) => PathSeg::Component(k, key),
+        (None, Some(k), _) => PathSeg::Key(k),
+        (None, None, Some(p)) => PathSeg::Index(usize::try_from(p).unwrap_or(usize::MAX)),
+        (None, None, None) => PathSeg::Index(index),
     };
     Some((
         Seg {
@@ -102,22 +93,6 @@ fn chain_of(parent: u64, seg: &Seg) -> u64 {
     parent.hash(&mut h);
     seg.hash(&mut h);
     h.finish()
-}
-
-/// Whether a frame node whose segment is `seg` was laid out from `c`, at
-/// `index` among its parent's elements. Pairing only, inside one frame;
-/// `by_position`: a layer root may also be placed by its layer's index.
-fn laid_from(c: &Common, index: usize, seg: PathSeg, by_position: bool) -> bool {
-    let own = match seg {
-        PathSeg::Component(k, key) => c.component_key == Some(k) && c.key == key,
-        PathSeg::Key(k) => c.component_key.is_none() && c.key == Some(k),
-        PathSeg::Index(n) => {
-            c.component_key.is_none()
-                && c.key.is_none()
-                && c.place.map_or(index, |p| usize::try_from(p).unwrap_or(usize::MAX)) == n
-        }
-    };
-    own || (by_position && seg == PathSeg::Index(index))
 }
 
 /// Whether an element of `el`'s kind shows `content`.
@@ -190,9 +165,7 @@ impl Walk<'_> {
                 let Some(node) = self.frame.nodes.get(c) else { continue };
                 let found = (next..kids.len()).find(|&i| {
                     kids.get(i).is_some_and(|k| !matches!(k, Element::Deferred(d) if d.bound.is_none() && d.positioning != crate::Positioning::InFlow))
-                        && segs.get(i).copied().flatten().is_some_and(|(_, e)| {
-                            e.common().is_some_and(|cm| laid_from(cm, i, node.seg, false)) && shows(e, &node.content)
-                        })
+                        && segs.get(i).copied().flatten().is_some_and(|(seg, e)| seg.at == node.seg && shows(e, &node.content))
                 });
                 if let Some(i) = found {
                     if let Some(l) = laid.get_mut(i) {
@@ -207,9 +180,11 @@ impl Walk<'_> {
                 let found = (0..kids.len()).find(|&i| {
                     matches!(kids.get(i), Some(Element::Deferred(_)))
                         && laid.get(i).copied().flatten().is_none()
-                        && segs.get(i).copied().flatten().is_some_and(|(_, e)| {
-                            e.common().is_some_and(|cm| laid_from(cm, i, node.seg, true)) && shows(e, &node.content)
-                        })
+                        && segs
+                            .get(i)
+                            .copied()
+                            .flatten()
+                            .is_some_and(|(seg, e)| seg.at == node.seg && shows(e, &node.content))
                 });
                 if let Some(l) = found.and_then(|i| laid.get_mut(i)) {
                     *l = Some(r);

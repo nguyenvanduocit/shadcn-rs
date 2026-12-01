@@ -90,7 +90,10 @@ fn flexbox_counted<T: LayoutFlexboxContainer>(
     if tree.child_count(id) == 0 {
         return (compute_flexbox_layout(tree, id, inputs), false);
     }
-    let reads = tree.child_ids(id).any(|c| reads_width(style(tree, c)));
+    let reads = tree.child_ids(id).any(|c| {
+        let child = style(tree, c);
+        child.display != Display::None && !child.position.is_out_of_flow() && reads_width(child)
+    });
     let width_in = |tree: &mut T, width: AvailableSpace| {
         let probe = LayoutInput {
             run_mode: RunMode::ComputeSize,

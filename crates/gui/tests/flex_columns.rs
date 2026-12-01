@@ -388,18 +388,32 @@ fn oracle_regression_column_descendant_style_edit() {
     assert_eq!(run(31, Schedule::default(), 3..5), None);
 }
 
-fn run(seed: u64, schedule: Schedule, steps: std::ops::Range<usize>) -> Option<String> {
+#[path = "common/positioned_edits.rs"]
+mod positioned_edits;
+
+fn positioned_fixture(seed: u64) -> (Rng, Desc) {
     let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let mut desc = column(&mut r);
+    let desc = column(&mut r);
+    (r, desc)
+}
+
+fn compare_cold(ours: &Ours, desc: &Desc, space: Size<AvailableSpace>) -> Option<String> {
+    let mut tree = Oracle::<Text>::new();
+    tree.disable_rounding();
+    let id = build_taffy(desc, &mut tree);
+    if let Err(error) = tree.compute_layout_with_measure(id, space, measure) {
+        return Some(format!("Taffy could not lay out the fixture: {error:?}"));
+    }
+    compare(ours, &tree, id, "")
+}
+
+fn run(seed: u64, schedule: Schedule, steps: std::ops::Range<usize>) -> Option<String> {
+    let (mut r, mut desc) = positioned_fixture(seed);
     let space = space(&mut r);
     let mut ours = build_ours(&desc);
     ours.recount();
     let check = |ours: &Ours, desc: &Desc, what: &str| {
-        let mut tree = Oracle::<Text>::new();
-        tree.disable_rounding();
-        let id = build_taffy(desc, &mut tree);
-        tree.compute_layout_with_measure(id, space, measure).ok()?;
-        compare(ours, &tree, id, "").map(|d| format!("seed {seed} {schedule:?} {what}{d}"))
+        compare_cold(ours, desc, space).map(|d| format!("seed {seed} {schedule:?} {what}{d}"))
     };
     ours.compute_root(space, &mut (), schedule);
     if let Some(d) = check(&ours, &desc, "cold") {
