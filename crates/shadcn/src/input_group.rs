@@ -20,6 +20,7 @@ use gui::value::IntoValue;
 
 /// Where an addon sits (`align`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum InputGroupAlign {
     /// Before the control, on its row.
     #[default]
@@ -59,6 +60,7 @@ pub struct InputGroupControl {
 }
 
 impl InputGroupControl {
+    /// Sets the hint displayed while the input is empty.
     #[must_use]
     pub fn placeholder<M>(self, text: impl gui::value::IntoValue<String, M>) -> Self {
         Self {
@@ -193,6 +195,7 @@ pub struct InputGroupAddon {
 }
 
 impl InputGroupAddon {
+    /// Adds the supplied child at this position in the component.
     #[must_use]
     pub fn child(self, child: impl IntoElement) -> Self {
         Self {
@@ -318,13 +321,14 @@ fn frame(body: Body) -> InputGroup {
             .align_items(Align::Center)
             .radius(8.0)
             .border(1.0)
-            .shadow(Shadow {
-                x: 0.0,
-                y: 1.0,
-                blur: 2.0,
-                spread: 0.0,
-                color: Color::BLACK.opacity(0.05),
-            })
+            .shadow(
+                Shadow::default()
+                    .x(0.0)
+                    .y(1.0)
+                    .blur(2.0)
+                    .spread(0.0)
+                    .color(Color::BLACK.opacity(0.05)),
+            )
             .height(36.0)
             .min_width(0.0),
         body,
@@ -334,6 +338,7 @@ fn frame(body: Body) -> InputGroup {
 }
 
 impl InputGroup {
+    /// Appends a configured adornment alongside the group’s input.
     #[must_use]
     pub fn addon(mut self, addon: InputGroupAddon) -> Self {
         self.addons.push(addon);
@@ -549,11 +554,16 @@ fn place(addon: InputGroupAddon, focus: Option<FocusHandle>, disabled: Prop<bool
 
 /// A button's size inside a group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum InputGroupButtonSize {
+    /// Uses the extra-small size from the component’s scale.
     #[default]
     Xs,
+    /// Uses the small size from the component’s scale.
     Sm,
+    /// Uses the extra-small square icon control from the component’s scale.
     IconXs,
+    /// Uses the small square icon control from the component’s scale.
     IconSm,
 }
 

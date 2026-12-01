@@ -56,12 +56,7 @@ pub fn render() -> Render {
                 "ScrollFadeDemo.vue",
                 frame().margin_x(Length::Auto).width(pct(100.0)).max_width(320.0).child(
                     rows(numbered(12))
-                        .mask(ScrollFade {
-                            axis: Axis::Vertical,
-                            start: true,
-                            end: true,
-                            size: None,
-                        })
+                        .mask(ScrollFade::new(Axis::Vertical).start(true).end(true).size(None))
                         .height(288.0),
                 ),
             ))
@@ -77,12 +72,7 @@ pub fn render() -> Render {
                     .child(labelled(
                         frame().child(
                             rows(TASKS.map(String::from))
-                                .mask(ScrollFade {
-                                    axis: Axis::Vertical,
-                                    start: true,
-                                    end: false,
-                                    size: None,
-                                })
+                                .mask(ScrollFade::new(Axis::Vertical).start(true).end(false).size(None))
                                 .height(144.0),
                         ),
                         "scroll-fade-t",
@@ -90,44 +80,31 @@ pub fn render() -> Render {
                     .child(labelled(
                         frame().child(
                             rows(TASKS.map(String::from))
-                                .mask(ScrollFade {
-                                    axis: Axis::Vertical,
-                                    start: false,
-                                    end: true,
-                                    size: None,
-                                })
+                                .mask(ScrollFade::new(Axis::Vertical).start(false).end(true).size(None))
                                 .height(144.0),
                         ),
                         "scroll-fade-b",
                     ))
                     .child(labelled(
-                        frame().child(tags(TEAMS.iter().take(8), Tag::Pill).mask(ScrollFade {
-                            axis: Axis::Horizontal,
-                            start: true,
-                            end: false,
-                            size: None,
-                        })),
+                        frame().child(
+                            tags(TEAMS.iter().take(8), Tag::Pill)
+                                .mask(ScrollFade::new(Axis::Horizontal).start(true).end(false).size(None)),
+                        ),
                         "scroll-fade-s",
                     ))
                     .child(labelled(
-                        frame().child(tags(TEAMS.iter().take(8), Tag::Pill).mask(ScrollFade {
-                            axis: Axis::Horizontal,
-                            start: false,
-                            end: true,
-                            size: None,
-                        })),
+                        frame().child(
+                            tags(TEAMS.iter().take(8), Tag::Pill)
+                                .mask(ScrollFade::new(Axis::Horizontal).start(false).end(true).size(None)),
+                        ),
                         "scroll-fade-e",
                     )),
             ))
             .child(demo(
                 "ScrollFadeHorizontalDemo.vue",
                 frame().margin_x(Length::Auto).width(pct(100.0)).max_width(320.0).child(
-                    tags(TEAMS.iter(), Tag::Chip).mask(ScrollFade {
-                        axis: Axis::Horizontal,
-                        start: true,
-                        end: true,
-                        size: None,
-                    }),
+                    tags(TEAMS.iter(), Tag::Chip)
+                        .mask(ScrollFade::new(Axis::Horizontal).start(true).end(true).size(None)),
                 ),
             ))
             .child(demo(
@@ -140,25 +117,17 @@ pub fn render() -> Render {
                     .gap(24.0)
                     .grid_columns(Tracks::repeat(2, Track::Fr(1.0)))
                     .child(labelled(
-                        frame()
-                            .direction(Direction::Ltr)
-                            .child(tags(TEAMS.iter().take(10), Tag::Chip).mask(ScrollFade {
-                                axis: Axis::Horizontal,
-                                start: true,
-                                end: true,
-                                size: None,
-                            })),
+                        frame().direction(Direction::Ltr).child(
+                            tags(TEAMS.iter().take(10), Tag::Chip)
+                                .mask(ScrollFade::new(Axis::Horizontal).start(true).end(true).size(None)),
+                        ),
                         "dir=\"ltr\"",
                     ))
                     .child(labelled(
-                        frame()
-                            .direction(Direction::Rtl)
-                            .child(tags(RTL_TEAMS.iter(), Tag::Chip).mask(ScrollFade {
-                                axis: Axis::Horizontal,
-                                start: true,
-                                end: true,
-                                size: None,
-                            })),
+                        frame().direction(Direction::Rtl).child(
+                            tags(RTL_TEAMS.iter(), Tag::Chip)
+                                .mask(ScrollFade::new(Axis::Horizontal).start(true).end(true).size(None)),
+                        ),
                         "dir=\"rtl\"",
                     )),
             ))
@@ -168,12 +137,7 @@ pub fn render() -> Render {
                     .child(labelled(
                         frame().child(
                             rows(numbered(8))
-                                .mask(ScrollFade {
-                                    axis: Axis::Vertical,
-                                    start: true,
-                                    end: true,
-                                    size: None,
-                                })
+                                .mask(ScrollFade::new(Axis::Vertical).start(true).end(true).size(None))
                                 .height(192.0),
                         ),
                         "scroll-fade",
@@ -181,12 +145,7 @@ pub fn render() -> Render {
                     .child(labelled(
                         frame().child(
                             rows(numbered(8))
-                                .mask(ScrollFade {
-                                    axis: Axis::Vertical,
-                                    start: true,
-                                    end: true,
-                                    size: None,
-                                })
+                                .mask(ScrollFade::new(Axis::Vertical).start(true).end(true).size(None))
                                 .mask(None)
                                 .height(192.0),
                         ),
@@ -199,12 +158,7 @@ pub fn render() -> Render {
                     .margin_x(Length::Auto)
                     .width(pct(100.0))
                     .max_width(320.0)
-                    .child(rows(numbered(3)).mask(ScrollFade {
-                        axis: Axis::Vertical,
-                        start: true,
-                        end: true,
-                        size: None,
-                    })),
+                    .child(rows(numbered(3)).mask(ScrollFade::new(Axis::Vertical).start(true).end(true).size(None))),
             ))
             .child(demo(
                 "ScrollFadeSizeDemo.vue",
@@ -212,12 +166,7 @@ pub fn render() -> Render {
                     .child(labelled(
                         frame().child(
                             rows(numbered(8))
-                                .mask(ScrollFade {
-                                    axis: Axis::Vertical,
-                                    start: true,
-                                    end: true,
-                                    size: Some(16.0),
-                                })
+                                .mask(ScrollFade::new(Axis::Vertical).start(true).end(true).size(Some(16.0)))
                                 .height(192.0),
                         ),
                         "scroll-fade-4",
@@ -225,12 +174,7 @@ pub fn render() -> Render {
                     .child(labelled(
                         frame().child(
                             rows(numbered(8))
-                                .mask(ScrollFade {
-                                    axis: Axis::Vertical,
-                                    start: true,
-                                    end: true,
-                                    size: Some(96.0),
-                                })
+                                .mask(ScrollFade::new(Axis::Vertical).start(true).end(true).size(Some(96.0)))
                                 .height(192.0),
                         ),
                         "scroll-fade-24",

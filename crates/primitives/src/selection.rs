@@ -79,12 +79,14 @@ pub fn range<I: Items + ?Sized>(items: &I, anchor: usize, to: usize) -> Vec<Rang
 /// length (a virtual listbox) keeps, on `gui::list::Selection`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rows {
+    /// Holds the currently selected rows.
     pub selection: Selection,
     /// Where a Shift range starts.
     pub anchor: Option<usize>,
 }
 
 impl Rows {
+    /// Creates an empty selection with no range anchor.
     #[must_use]
     pub fn new() -> Self {
         Self::default()

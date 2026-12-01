@@ -80,6 +80,7 @@ use crate::listbox::Bound;
 /// What separates tags typed or pasted in one go: a string, or a pattern
 /// (reka's `delimiter`, a string or a `RegExp`).
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum Delimiter {
     /// One character (`,`).
     Char(char),
@@ -144,17 +145,37 @@ impl Delimiter {
 /// How a tags input adds (reka's defaults: Enter and `,` add, nothing else
 /// does, no duplicates, no limit).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TagsConfig {
+    /// Splits input into individual tag values.
     pub delimiter: Delimiter,
     /// Enter adds the draft (a field whose Enter a caller takes, picking
     /// from a list, says no: reka adds nothing on a prevented Enter).
     pub add_on_enter: bool,
+    /// Commits the draft when Tab is pressed.
     pub add_on_tab: bool,
+    /// Adds tags from pasted text when enabled.
     pub add_on_paste: bool,
+    /// Commits the draft when focus leaves the field.
     pub add_on_blur: bool,
+    /// Allows a value that is already present to be added again.
     pub duplicates: bool,
     /// The most tags; 0 is no limit.
     pub max: usize,
+}
+
+impl TagsConfig {
+    setters!(const
+        add_on_enter: bool,
+        add_on_tab: bool,
+        add_on_paste: bool,
+        add_on_blur: bool,
+        duplicates: bool,
+        max: usize,
+    );
+    setters!(
+        delimiter: Delimiter,
+    );
 }
 
 impl Default for TagsConfig {
@@ -174,8 +195,16 @@ impl Default for TagsConfig {
 /// What assistive technology is told of a tag's delete button; English by
 /// default, an app gives its own.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct TagsNames {
+    /// Builds the accessible remove-button name from the tag's displayed text.
     pub remove: fn(&str) -> String,
+}
+
+impl TagsNames {
+    setters!(const
+        remove: fn(&str) -> String,
+    );
 }
 
 impl Default for TagsNames {
@@ -189,7 +218,9 @@ impl Default for TagsNames {
 /// Why an addition was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Refused {
+    /// The value is already present and duplicates are disabled.
     Duplicate,
+    /// Adding another tag would exceed the configured maximum.
     Limit,
 }
 
@@ -367,7 +398,7 @@ impl<T: Clone + PartialEq + 'static> TagsInput<T> {
         self.state.update(|s| s.on_invalid = Some(f));
     }
 
-    /// Name the delete buttons by `names`.
+    /// Set the function that names each remove button from its tag's displayed text.
     pub fn set_names(self, names: TagsNames) {
         self.state.update(|s| s.names = names);
     }
@@ -693,6 +724,7 @@ impl<T: Clone + PartialEq + 'static> TagsInput<T> {
         )
     }
 
+    /// Binds a remove button to the current tag index and uses its displayed text for the accessible name.
     pub fn delete_at(
         self,
         d: Div,

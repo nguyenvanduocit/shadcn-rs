@@ -1,6 +1,6 @@
 //! Number field (`ui/number-field`): a number typed, or stepped with − and +.
 //!
-//! As reka's `NumberFieldRoot`, [`number_field`] keeps the value, its own
+//! As reka's `NumberFieldRoot`, [`number_field`](fn@crate::number_field) keeps the value, its own
 //! (`default_value`) or the caller's (`model`, `v-model`), with its bounds,
 //! step and format; the input and the two buttons inside read it. Its
 //! behaviour (commit on Enter and blur, steps from the typed text, snapping,
@@ -21,6 +21,7 @@ pub use primitives::number_format::{NumberFormat, NumberStyle, SignDisplay, Unit
 use crate::focus::StateLook;
 use crate::form::Prop;
 
+/// Places the numeric editor and step controls in the field layout.
 pub struct NumberFieldParts<'a> {
     field: NumberField,
     pair: crate::ControlLabel,
@@ -28,6 +29,7 @@ pub struct NumberFieldParts<'a> {
 }
 
 impl NumberFieldParts<'_> {
+    /// Places the numeric editor in the field’s control stack.
     pub fn input(&mut self) {
         self.lay.child(
             Place {
@@ -38,10 +40,12 @@ impl NumberFieldParts<'_> {
         );
     }
 
+    /// Adds a plus button that advances the value by one step.
     pub fn increment(&mut self) {
         self.button(StepDirection::Up, "increment", Icon::Plus, Edge::End(Offset::ZERO));
     }
 
+    /// Adds a minus button that reduces the value by one step.
     pub fn decrement(&mut self) {
         self.button(StepDirection::Down, "decrement", Icon::Minus, Edge::Start(Offset::ZERO));
     }
@@ -64,6 +68,7 @@ impl NumberFieldParts<'_> {
 
 type Content = Rc<dyn Fn(&mut NumberFieldParts<'_>)>;
 
+/// Binds the numeric editor and step buttons to one bounded numeric value.
 #[derive(Clone)]
 pub struct NumberFieldRoot {
     value: Bind<f64>,
@@ -111,46 +116,55 @@ impl NumberFieldRoot {
         self
     }
 
+    /// Binds the current value to a caller-supplied model.
     pub fn model(mut self, model: impl Into<Model<f64>>) -> Self {
         self.value = self.value.with_model(model);
         self
     }
 
+    /// Sets the initial value for locally managed state.
     pub fn default_value(mut self, value: f64) -> Self {
         self.value = self.value.with_default(value);
         self
     }
 
+    /// Calls the supplied callback with the updated value.
     pub fn on_change(mut self, f: impl Into<gui::Callback<f64>>) -> Self {
         self.value = self.value.on_change(f);
         self
     }
 
+    /// Sets the lower bound for the number field value.
     pub fn min<M>(mut self, value: impl IntoValue<f64, M>) -> Self {
         self.min = Some(Prop(value.into_value()));
         self
     }
 
+    /// Sets the upper bound for the number field value.
     pub fn max<M>(mut self, value: impl IntoValue<f64, M>) -> Self {
         self.max = Some(Prop(value.into_value()));
         self
     }
 
+    /// Sets the interval used when stepping the numeric value.
     pub fn step<M>(mut self, value: impl IntoValue<f64, M>) -> Self {
         self.step = Prop(value.into_value());
         self
     }
 
+    /// Supplies the rules for displaying the numeric value.
     pub fn format<M>(mut self, value: impl IntoValue<NumberFormat, M>) -> Self {
         self.format = Prop(value.into_value());
         self
     }
 
+    /// Controls whether the user can interact with the control.
     pub fn disabled<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.disabled = Prop(value.into_value());
         self
     }
 
+    /// Prevents user edits while enabled.
     pub fn read_only<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.readonly = Prop(value.into_value());
         self
@@ -160,14 +174,14 @@ impl NumberFieldRoot {
 impl IntoElement for NumberFieldRoot {
     fn into_element(self) -> Element {
         gui::component::once::component(move || {
-            let config = move || NumberConfig {
-                min: self.min.as_ref().map(Prop::get),
-                max: self.max.as_ref().map(Prop::get),
-                step: self.step.get(),
-                format: self.format.get(),
-                read_only: self.readonly.get(),
-                availability: Availability::from_disabled(self.disabled.get()),
-                ..NumberConfig::default()
+            let config = move || {
+                NumberConfig::default()
+                    .min(self.min.as_ref().map(Prop::get))
+                    .max(self.max.as_ref().map(Prop::get))
+                    .step(self.step.get())
+                    .format(self.format.get())
+                    .read_only(self.readonly.get())
+                    .availability(Availability::from_disabled(self.disabled.get()))
             };
             let field = NumberField::new(gui::component::once::use_model(self.value), gui::untracked(&config));
             gui::watch(config, move |c, _| field.set_config(c.clone()));
@@ -211,20 +225,18 @@ fn number_input(field: NumberField) -> gui::TextInput {
         .line_height(20.0)
         .text_align(TextAlign::Center)
         .shadow([
-            Shadow {
-                x: 0.0,
-                y: 1.0,
-                blur: 3.0,
-                spread: 0.0,
-                color: Color::BLACK.opacity(0.1),
-            },
-            Shadow {
-                x: 0.0,
-                y: 1.0,
-                blur: 2.0,
-                spread: -1.0,
-                color: Color::BLACK.opacity(0.1),
-            },
+            Shadow::default()
+                .x(0.0)
+                .y(1.0)
+                .blur(3.0)
+                .spread(0.0)
+                .color(Color::BLACK.opacity(0.1)),
+            Shadow::default()
+                .x(0.0)
+                .y(1.0)
+                .blur(2.0)
+                .spread(-1.0)
+                .color(Color::BLACK.opacity(0.1)),
         ])
         .with_interaction(|mut d, i| {
             let base = d.style_mut().ring;

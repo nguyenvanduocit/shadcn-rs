@@ -10,6 +10,57 @@
 
 use std::cell::Cell;
 
+pub(crate) use seeded::Rng;
+
+pub(crate) mod seeded {
+    /// An independent SplitMix64 sequence for reproducible tests and scripted input.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Rng(u64);
+
+    impl Rng {
+        /// Start an independent sequence. Reusing the seed reproduces every draw.
+        #[must_use]
+        pub fn new(seed: u64) -> Self {
+            Self(seed)
+        }
+
+        /// Advance this sequence and return its next 64 bits.
+        pub fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(super::STEP);
+            super::mix(self.0)
+        }
+
+        /// A number below `n` (0 when `n` is 0).
+        pub fn below(&mut self, n: u64) -> u64 {
+            super::sample_below(n, || self.next_u64())
+        }
+
+        /// An index below `n` (0 when `n` is 0).
+        pub fn index(&mut self, n: usize) -> usize {
+            usize::try_from(self.below(u64::try_from(n).unwrap_or(u64::MAX))).unwrap_or(0)
+        }
+
+        /// A number in `0..1`.
+        pub fn unit(&mut self) -> f32 {
+            // 24 bits: what an f32 holds exactly.
+            let bits = u32::try_from(self.next_u64() >> 40).unwrap_or(0);
+            crate::convert::u32_to_f32(bits) / 16_777_216.0
+        }
+
+        /// True with probability `p`.
+        #[cfg(any(test, feature = "testing"))]
+        pub fn chance(&mut self, p: f32) -> bool {
+            self.unit() < p
+        }
+
+        /// Choose one element, returning `None` for an empty slice.
+        pub fn pick<'a, T>(&mut self, from: &'a [T]) -> Option<&'a T> {
+            let i = self.index(from.len());
+            from.get(i)
+        }
+    }
+}
+
 crate::engine::engine_local! {
     /// The generator's state; `None` until the first draw or [`seed`]. A
     /// fork draws from a copy and the live sequence is as before it.
@@ -48,10 +99,11 @@ fn fresh() -> u64 {
     h.finish()
 }
 
+const STEP: u64 = 0x9e37_79b9_7f4a_7c15;
+
 /// The next 64 random bits.
 #[must_use]
 pub fn next_u64() -> u64 {
-    const STEP: u64 = 0x9e37_79b9_7f4a_7c15;
     let state = if let Some(origin) = crate::field::replay::origins() {
         REPLAY_STATE.with(|slot| {
             let (id, previous) = slot.get();
@@ -70,7 +122,10 @@ pub fn next_u64() -> u64 {
             next
         })
     };
-    let mut z = state;
+    mix(state)
+}
+
+fn mix(mut z: u64) -> u64 {
     z = (z ^ z.wrapping_shr(30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ z.wrapping_shr(27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     z ^ z.wrapping_shr(31)
@@ -80,13 +135,17 @@ pub fn next_u64() -> u64 {
 /// rare biased draws rejected); `0` for `n == 0`.
 #[must_use]
 pub fn below(n: u64) -> u64 {
+    sample_below(n, next_u64)
+}
+
+fn sample_below(n: u64, mut draw: impl FnMut() -> u64) -> u64 {
     if n == 0 {
         return 0;
     }
     // `n` is not 0 here: the remainder is defined.
     let threshold = n.wrapping_neg().checked_rem(n).unwrap_or(0);
     loop {
-        let wide = u128::from(next_u64()).wrapping_mul(u128::from(n));
+        let wide = u128::from(draw()).wrapping_mul(u128::from(n));
         let low = u64::try_from(wide & u128::from(u64::MAX)).unwrap_or(u64::MAX);
         if low >= threshold {
             return u64::try_from(wide.wrapping_shr(64)).unwrap_or(0);
@@ -109,6 +168,18 @@ pub fn unit() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_and_replay_generators_agree() {
+        for initial in [0, 1, u64::MAX] {
+            let mut local = super::Rng::new(initial);
+            super::seed(initial);
+            for bound in [0, 1, 2, 17, (1_u64 << 63) + 1, u64::MAX] {
+                assert_eq!(local.next_u64(), super::next_u64());
+                assert_eq!(local.below(bound), super::below(bound));
+            }
+        }
+    }
 
     #[test]
     fn a_seed_gives_the_same_draws() {

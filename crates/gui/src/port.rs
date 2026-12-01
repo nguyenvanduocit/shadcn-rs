@@ -24,7 +24,7 @@ use crate::engine::{Site, Stored};
 ///
 /// It stays on the UI thread that made it: its `deliver` lives there, so a
 /// port is neither `Send` nor `Sync` (another thread hands the UI thread a
-/// value through a [`crate::mailbox`]'s [`crate::Sender`]):
+/// value through a [`crate::mailbox()`]'s [`crate::Sender`]):
 ///
 /// ```compile_fail
 /// fn needs_send<T: Send>(_: T) {}
@@ -298,7 +298,7 @@ impl<M: 'static> Port<M> {
 
 /// A job's cancel token: set as its owner ends or its window closes (at
 /// once, whatever a delivery under way holds: it is the closed flag of the
-/// job's answer mailbox, [`crate::mailbox`]), or by [`Task::cancel`]. A
+/// job's answer mailbox, [`crate::mailbox()`]), or by [`Task::cancel`]. A
 /// job that answered is not cancelled. A job reads it where it can stop
 /// early.
 #[derive(Clone, Debug, Default)]
@@ -356,7 +356,7 @@ impl Task {
 ///
 /// # Panics
 /// In a debug build, with neither a scope running nor a window's code, as
-/// [`crate::mailbox`].
+/// [`crate::mailbox()`].
 #[track_caller]
 pub fn spawn<T: Send + 'static>(
     job: impl FnOnce(&Cancel) -> T + Send + 'static,

@@ -19,7 +19,7 @@
 //!   animation out (the engine's, ADR-0007), read as closed at once; one
 //!   open as it mounts plays no entry, and its height animates from the
 //!   size layout gives it, which the look's animation reads
-//!   (`gui::Animation::accordion_down().after_mount()`): reka measures the
+//!   (`gui::Animation::accordion_down().after_mount(true)`): reka measures the
 //!   node with its animations blocked to learn the same size, and keeps a
 //!   flag until the first frame for the same "no animation at mount"
 //!   (`Collapsible/CollapsibleContent.vue:53-96`).

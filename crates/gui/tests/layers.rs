@@ -98,13 +98,7 @@ fn click(s: &mut Scenario, name: &str) {
 }
 
 fn key(s: &mut Scenario, k: NamedKey, shift: bool) {
-    s.press(
-        k,
-        Modifiers {
-            shift,
-            ..Modifiers::default()
-        },
-    );
+    s.press(k, Modifiers::default().shift(shift));
     s.settle().expect("settled");
 }
 
@@ -262,7 +256,7 @@ fn escape_goes_to_the_top_layer_alone_and_never_while_an_input_method_composes()
                         }
                         clears
                     });
-                    let layer = Layer::new().modal(true).focus_scope(FocusScope::trapped());
+                    let layer = Layer::new().modal(true).focus_scope(FocusScope::new().trapped(true));
                     let region = div()
                         .layer(answering("dialog", layer, dialog, &l, &v))
                         .child(input)
@@ -418,7 +412,7 @@ fn focus_scopes_stack_take_focus_as_they_open_and_give_it_back_unless_taken() {
                     let layer = Layer::new()
                         .modal(true)
                         .dismiss(DismissPolicy::DEFAULT.focus_outside(false))
-                        .focus_scope(FocusScope::trapped());
+                        .focus_scope(FocusScope::new().trapped(true));
                     let region = div()
                         .layer(answering("dialog", layer, dialog, &l, &v))
                         .child(button("D1", d1, &c))
@@ -510,7 +504,7 @@ fn a_scope_focuses_as_it_is_told_and_a_trapped_one_that_does_not_cycle_stops_at_
                 move || open.get(),
                 move || {
                     let scope = match mode.get() {
-                        0 => FocusScope::trapped().cycle(false),
+                        0 => FocusScope::new().trapped(true).cycle(false),
                         1 => FocusScope::new().auto_focus(AutoFocus::Keep),
                         _ => FocusScope::new().auto_focus(AutoFocus::Region),
                     };
@@ -580,13 +574,7 @@ fn touch(s: &mut Scenario, phase: TouchPhase, at: (f32, f32)) {
 }
 
 fn contact(s: &mut Scenario, kind: PointerKind, phase: TouchPhase, (x, y): (f32, f32)) {
-    s.send(Input::Touch(TouchEvent {
-        id: 3,
-        kind,
-        phase,
-        x,
-        y,
-    }));
+    s.send(Input::Touch(TouchEvent::for_test(3, kind, phase, x, y)));
     s.settle().expect("settled");
 }
 
@@ -919,7 +907,7 @@ fn relations_name_their_targets_and_a_modal_hides_the_rest_from_assistive_techno
                         .labelled_by(title)
                         .described_by(desc)
                         .described_by(missing)
-                        .layer(Layer::new().modal(true).focus_scope(FocusScope::trapped()))
+                        .layer(Layer::new().modal(true).focus_scope(FocusScope::new().trapped(true)))
                         .child(text("Edit profile").node_ref(title))
                         .child(text("Make changes here.").node_ref(desc))
                         .child(

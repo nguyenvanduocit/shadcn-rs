@@ -13,10 +13,21 @@ use primitives::{Availability, use_direction};
 use crate::part::{Brand, ScopedPart};
 use crate::theme::{ColorRole, use_theme};
 
+/// Controls movement between steps and the orientation of the sequence.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[non_exhaustive]
 pub struct StepperOptions {
+    /// Restricts navigation to the allowed sequence of steps.
     pub linear: bool,
+    /// Direction in which the steps are laid out.
     pub axis: Axis,
+}
+
+impl StepperOptions {
+    setters!(const
+        linear: bool,
+        axis: Axis,
+    );
 }
 impl Default for StepperOptions {
     fn default() -> Self {
@@ -27,15 +38,29 @@ impl Default for StepperOptions {
     }
 }
 
+/// Supplies completion and interaction state for an individual step.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+#[non_exhaustive]
 pub struct StepOptions {
+    /// Marks this step as complete.
     pub completed: bool,
+    /// Prevents interaction while true.
     pub disabled: bool,
 }
 
+impl StepOptions {
+    setters!(const
+        completed: bool,
+        disabled: bool,
+    );
+}
+
+/// Brands children accepted by the step scope.
 pub enum StepParent {}
+/// A child accepted only by the matching step scope.
 pub type StepPart<'s> = ScopedPart<'s, StepParent>;
 
+/// Creates parts tied to one stepper instance.
 pub struct StepperCx<'s> {
     state: Stepper,
     fixed_axis: Option<Axis>,
@@ -45,35 +70,42 @@ pub struct StepperCx<'s> {
 /// A step's live state, shared by its indicator, labels and separator.
 #[derive(Clone, Copy)]
 pub struct StepperItem {
+    /// Identifies the step in the sequence.
     pub step: usize,
     state: Stepper,
     options: gui::Computed<StepOptions>,
     labels: StepLabels,
 }
 impl StepperItem {
+    /// Reads the current activation and completion state of this step.
     pub fn state(self) -> StepState {
         self.state.state(self.step, self.options.get().completed)
     }
     fn availability(self) -> Availability {
         Availability::from_disabled(self.options.get().disabled)
     }
+    /// Returns whether the current navigation rules allow selecting this step.
     pub fn reachable(self) -> bool {
         self.state.reachable(self.step, self.availability())
     }
 }
 
+/// Collects content and controls belonging to one step.
 pub struct StepperItemParts {
     item: StepperItem,
     children: Vec<gui::Element>,
 }
 
 impl StepperItemParts {
+    /// Returns the step handle used to read state and style this item’s parts.
     pub fn item(&self) -> StepperItem {
         self.item
     }
+    /// Adds the supplied child at this position in the component.
     pub fn child(&mut self, child: impl IntoElement) {
         self.children.push(child.into_element());
     }
+    /// Connects the supplied trigger to the component’s interaction state.
     pub fn trigger(&mut self, control: impl Into<Div>) {
         let item = self.item;
         self.child(
@@ -85,6 +117,7 @@ impl StepperItemParts {
     }
 }
 
+/// Connects the current step to a scoped sequence of step controls.
 pub fn stepper<M>(
     value: impl Into<Bind<usize>>,
     options: impl IntoValue<StepperOptions, M>,
@@ -115,6 +148,7 @@ pub fn stepper<M>(
 }
 
 impl<'s> StepperCx<'s> {
+    /// Creates a numbered step with its own completion state, trigger and content.
     pub fn item<M>(
         &self,
         step: usize,
@@ -153,6 +187,7 @@ impl<'s> StepperCx<'s> {
         )
     }
 
+    /// Places the supplied steps in sequence along the configured axis.
     pub fn group(&self, steps: impl IntoIterator<Item = StepPart<'s>>) -> Div {
         let steps = steps.into_iter().map(ScopedPart::take);
         let state = self.state;
@@ -188,6 +223,7 @@ impl<'s> StepperCx<'s> {
     }
 }
 
+/// Displays a circular indicator whose fill and text colour follow the step state.
 pub fn stepper_indicator(item: StepperItem) -> Div {
     let t = use_theme();
     div()
@@ -217,6 +253,7 @@ pub fn stepper_indicator(item: StepperItem) -> Div {
         .opacity(move || if item.reachable() { 1.0 } else { 0.5 })
 }
 
+/// Draws the connector between steps using the accent or muted tone.
 pub fn stepper_separator(item: StepperItem) -> Div {
     let t = use_theme();
     Separator::DEFAULT
@@ -238,6 +275,7 @@ fn label<M>(v: impl IntoValue<String, M>) -> gui::Text {
         Value::Bound(read) => text_bound(move || read()),
     }
 }
+/// Displays the bound step title in semibold text.
 pub fn stepper_title<M>(item: StepperItem, title: impl IntoValue<String, M>) -> gui::Text {
     item.labels
         .title(label(title))
@@ -245,6 +283,7 @@ pub fn stepper_title<M>(item: StepperItem, title: impl IntoValue<String, M>) -> 
         .font_weight(600)
         .nowrap(true)
 }
+/// Displays supporting text in the theme’s muted foreground.
 pub fn stepper_description<M>(item: StepperItem, description: impl IntoValue<String, M>) -> gui::Text {
     let t = use_theme();
     item.labels

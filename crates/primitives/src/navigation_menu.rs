@@ -106,6 +106,7 @@ pub trait NavValue {
     fn is(&self, value: &str) -> bool;
     /// The open item's value, untracked.
     fn current(&self) -> Option<String>;
+    /// Opens the item identified by the value. `None` closes all panels.
     fn set(&self, value: Option<String>);
 }
 
@@ -141,6 +142,7 @@ impl NavValue for UseModel<Option<String>> {
 
 /// What a navigation menu is set up with (reka's root props).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct NavOptions {
     /// [`OPEN_DELAY`] by default.
     pub delay: Duration,
@@ -158,6 +160,18 @@ pub struct NavOptions {
 }
 
 impl NavOptions {
+    setters!(const
+        delay: Duration,
+        skip_delay: Duration,
+        orientation: Axis,
+        disable_click: bool,
+        disable_hover: bool,
+        disable_pointer_leave_close: bool,
+    );
+}
+
+impl NavOptions {
+    /// Uses horizontal navigation with the standard open and skip delays.
     pub const DEFAULT: Self = Self {
         delay: OPEN_DELAY,
         skip_delay: SKIP_DELAY,

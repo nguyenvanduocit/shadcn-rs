@@ -54,12 +54,27 @@ use crate::listbox::{Bound, Held};
 /// A time as a field's segments hold it: the hour (0–23, whatever the
 /// clock shows), the minute and the second, each empty until given one, to
 /// `precision` (an hour at least).
+///
+/// ```compile_fail,E0451
+/// use primitives::time_field::Time;
+/// let _ = Time { hour: Some(99), ..Time::default() };
+/// ```
+///
+/// ```compile_fail,E0616
+/// use primitives::time_field::Time;
+/// let mut entry = Time::default();
+/// entry.hour = Some(99);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Time {
-    pub precision: Precision,
-    pub hour: Option<u8>,
-    pub minute: Option<u8>,
-    pub second: Option<u8>,
+    /// Finest time segment included in the entry.
+    precision: Precision,
+    /// Hour from 0 to 23, or `None` while blank.
+    hour: Option<u8>,
+    /// Minute from 0 to 59, or `None` while blank.
+    minute: Option<u8>,
+    /// Second from 0 to 59, or `None` while blank.
+    second: Option<u8>,
 }
 
 /// An empty time to the minute (reka's default granularity).
@@ -70,6 +85,37 @@ impl Default for Time {
 }
 
 impl Time {
+    /// Finest time segment included in the entry.
+    #[must_use]
+    pub const fn precision(self) -> Precision {
+        self.precision
+    }
+
+    /// Hour from 0 to 23, or `None` while blank.
+    #[must_use]
+    pub const fn hour(self) -> Option<u8> {
+        self.hour
+    }
+
+    /// Minute from 0 to 59, or `None` while blank.
+    #[must_use]
+    pub const fn minute(self) -> Option<u8> {
+        self.minute
+    }
+
+    /// Second from 0 to 59, or `None` while blank.
+    #[must_use]
+    pub const fn second(self) -> Option<u8> {
+        self.second
+    }
+
+    /// Accepts blank segments and rejects values outside the clock or finer than `precision`.
+    #[must_use]
+    pub fn new(precision: Precision, hour: Option<u8>, minute: Option<u8>, second: Option<u8>) -> Option<Self> {
+        let time = Self::at(precision, hour, minute, second);
+        ((time.precision, time.hour, time.minute, time.second) == (precision, hour, minute, second)).then_some(time)
+    }
+
     /// No segment set, to `precision` (a [`Precision::Day`] reads as an hour).
     #[must_use]
     pub fn empty(precision: Precision) -> Self {
@@ -166,7 +212,7 @@ impl Time {
     /// The time segments of `entry`.
     #[must_use]
     pub fn of_entry(entry: DateEntry) -> Self {
-        Self::at(entry.precision, entry.hour, entry.minute, entry.second)
+        Self::at(entry.precision(), entry.hour(), entry.minute(), entry.second())
     }
 }
 
@@ -192,13 +238,18 @@ impl Submit for Time {
 
 /// What a time field is told (reka's `TimeFieldRoot` props).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TimeFieldOptions {
+    /// Controls whether the time field accepts interaction.
     pub availability: Availability,
+    /// Prevents user edits to the time segments.
     pub readonly: bool,
     /// Times before `min` or after `max` make the field invalid (not held);
     /// a bound is a time of day.
     pub min: Option<Time>,
+    /// Inclusive upper time-of-day validation bound, or `None` for no upper bound.
     pub max: Option<Time>,
+    /// Supplies the localized time presentation and default hour cycle.
     pub locale: CalendarLocale,
     /// The clock; none for the locale's.
     pub hour_cycle: Option<HourCycle>,
@@ -208,6 +259,22 @@ pub struct TimeFieldOptions {
     pub round_to_step: bool,
     /// What assistive technology is told; none for the locale's.
     pub strings: Option<DateStrings>,
+}
+
+impl TimeFieldOptions {
+    setters!(const
+        readonly: bool,
+        round_to_step: bool,
+    );
+    setters!(
+        availability: Availability,
+        min: Option<Time>,
+        max: Option<Time>,
+        locale: CalendarLocale,
+        hour_cycle: Option<HourCycle>,
+        steps: Steps,
+        strings: Option<DateStrings>,
+    );
 }
 
 impl Default for TimeFieldOptions {
@@ -475,24 +542,17 @@ mod tests {
     }
 
     fn press(f: Field, s: Segment, key: NamedKey) -> bool {
-        f.key(
-            s,
-            &KeyEvent {
-                key: Key::Named(key),
-                text: None,
-                modifiers: Modifiers::default(),
-            },
-        )
+        f.key(s, &KeyEvent::for_test(Key::Named(key), None, Modifiers::default()))
     }
 
     fn type_in(f: Field, s: Segment, digits: &str) -> bool {
         f.key(
             s,
-            &KeyEvent {
-                key: Key::Character(digits.into()),
-                text: Some(digits.to_owned()),
-                modifiers: Modifiers::default(),
-            },
+            &KeyEvent::for_test(
+                Key::Character(digits.into()),
+                Some(digits.to_owned()),
+                Modifiers::default(),
+            ),
         )
     }
 
@@ -598,11 +658,11 @@ mod tests {
             "58 + 15 wraps to 13: the arrows step, not round"
         );
         let r = f.field.rounded(Segment::Minute, Time::parse("10:58").entry());
-        assert_eq!(r.minute, Some(45), "58 rounds to 45: 60 passes the largest");
+        assert_eq!(r.minute(), Some(45), "58 rounds to 45: 60 passes the largest");
         let r = f.field.rounded(Segment::Minute, Time::parse("10:07").entry());
-        assert_eq!(r.minute, Some(0));
+        assert_eq!(r.minute(), Some(0));
         let r = f.field.rounded(Segment::Minute, Time::parse("10:08").entry());
-        assert_eq!(r.minute, Some(15));
+        assert_eq!(r.minute(), Some(15));
     }
 
     #[test]
@@ -679,23 +739,10 @@ mod tests {
     #[test]
     fn a_shortcut_is_left_to_the_page() {
         let f = field(Time::parse("10:20:30"));
-        for modifiers in [
-            Modifiers {
-                control: true,
-                ..Modifiers::default()
-            },
-            Modifiers {
-                command: true,
-                ..Modifiers::default()
-            },
-        ] {
+        for modifiers in [Modifiers::default().control(true), Modifiers::default().command(true)] {
             let took = f.key(
                 Segment::Hour,
-                &KeyEvent {
-                    key: Key::Named(NamedKey::ArrowUp),
-                    text: None,
-                    modifiers,
-                },
+                &KeyEvent::for_test(Key::Named(NamedKey::ArrowUp), None, modifiers),
             );
             assert!(!took);
             assert_eq!(now(f), Time::parse("10:20:30"));

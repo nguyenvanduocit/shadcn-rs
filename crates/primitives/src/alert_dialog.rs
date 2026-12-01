@@ -1,5 +1,5 @@
 //! A dialog that asks for a decision (reka's `AlertDialog`): a
-//! [`Dialog`](crate::dialog::Dialog) that is always modal, read as an
+//! [`Dialog`] that is always modal, read as an
 //! `alertdialog`, closed only by Escape, its Cancel and its Action.
 //!
 //! - No press and no focus outside it closes it (`AlertDialogContent`
@@ -22,6 +22,7 @@ use crate::presence::Presence;
 
 /// What an alert dialog's caller chooses.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct AlertDialogOptions {
     /// Kept mounted while closed (reka's `forceMount`).
     pub keep_mounted: bool,
@@ -33,6 +34,18 @@ pub struct AlertDialogOptions {
     pub veto: Option<Veto>,
     /// Described by a description part (as [`DialogOptions::described`]).
     pub described: bool,
+}
+
+impl AlertDialogOptions {
+    setters!(const
+        keep_mounted: bool,
+        open_auto_focus: bool,
+        close_auto_focus: bool,
+        described: bool,
+    );
+    setters!(
+        veto: Option<Veto>,
+    );
 }
 
 impl Default for AlertDialogOptions {
@@ -108,6 +121,7 @@ impl AlertDialog {
         self.0.is_open()
     }
 
+    /// Writes the requested open state to the dialog model.
     pub fn set_open(self, open: bool) {
         self.0.set_open(open);
     }

@@ -1,4 +1,4 @@
-//! The GPU renderer: a [`Scene`] drawn with wgpu on Metal, Vulkan or DX12
+//! The GPU renderer: a scene drawn with wgpu on Metal, Vulkan or DX12
 //! (no OpenGL: a machine with none of them uses lavapipe), learned from
 //! GPUI's renderers and from Chromium's compositor (ADR-0016). Three kinds
 //! of primitive share each pass, in the scene's order:
@@ -7,23 +7,23 @@
 //!   gradients and images, whose coverage comes from signed distances in
 //!   closed form, and glyphs and icons read from multi-page atlases;
 //! - paths (`path_render.wgsl`): vector paths flattened, stroked and binned
-//!   into tiles by compute passes (`path_compute.wgsl`, [`path`]) and
+//!   into tiles by compute passes (`path_compute.wgsl`, `path`) and
 //!   covered with exact area (ADR-0017); icons are rasterized by the same
 //!   passes once into the coverage atlas;
-//! - curve text (`slug.wgsl`, [`slug`]): glyphs above 128 device ppem or
+//! - curve text (`slug.wgsl`, `slug`): glyphs above 128 device ppem or
 //!   under a transform that is not a translation, drawn from their curves.
 //!
 //! What is kept across frames:
 //!
-//! - each paint chunk's quad records ([`record`]), written once into a
-//!   buffer kept on the GPU ([`words`]) and replayed while the chunk is the
+//! - each paint chunk's quad records (`record`), written once into a
+//!   buffer kept on the GPU (`words`) and replayed while the chunk is the
 //!   same; a scroll, a moving translation or a fade writes an entry of the
 //!   property tables (offsets, clips, folded opacity) and no record;
 //! - the frame, in a canvas texture: a frame redraws only what changed
-//!   ([`damage`]), scissored, over what the canvas holds, and is copied to
+//!   (`damage`), scissored, over what the canvas holds, and is copied to
 //!   the window's surface by one triangle. A frame with nothing changed
 //!   submits and presents nothing, even with a frame texture taken to wait
-//!   for the vblank ([`Window`]);
+//!   for the vblank (`Window`);
 //! - effect layers: an effect gets a layer of its own only when it needs one
 //!   (a filter, a mask, a fade over primitives that overlap, a transform of
 //!   what cannot be drawn transformed); else its opacity is multiplied into
@@ -133,6 +133,7 @@ impl std::error::Error for GpuError {}
 
 /// How a renderer is made: what tests vary.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct GpuOptions {
     /// Use dual-source blending where the adapter has it (subpixel text);
     /// off, every primitive blends by its alpha and text is grey.
@@ -141,6 +142,17 @@ pub struct GpuOptions {
     pub atlas_side: u32,
     /// The most pages an atlas holds before it evicts one.
     pub max_pages: u32,
+}
+
+impl GpuOptions {
+    gui_api!(
+        /// Set [`dual_source`](Self::dual_source).
+        dual_source: bool => [const],
+        /// Set [`atlas_side`](Self::atlas_side).
+        atlas_side: u32 => [const],
+        /// Set [`max_pages`](Self::max_pages).
+        max_pages: u32 => [const],
+    );
 }
 
 impl Default for GpuOptions {
@@ -844,7 +856,7 @@ impl GpuRenderer {
     }
 
     /// A renderer with no window: it draws into its canvas, and
-    /// [`Renderer::capture`] reads a scene back.
+    /// `Renderer::capture` reads a scene back.
     ///
     /// # Errors
     ///
@@ -1390,7 +1402,7 @@ impl GpuRenderer {
     /// if it has none free (ADR-0015: the render thread's vsync); how long
     /// it waited, or `None` with no window or no texture. It is presented
     /// at the end of the first frame that changes what the window shows,
-    /// and held until then ([`Window`]).
+    /// and held until then (`Window`).
     pub fn acquire(&mut self) -> Option<std::time::Duration> {
         let before = self.waited;
         self.window_view()?;
@@ -1774,7 +1786,7 @@ impl GpuRenderer {
 
     /// The layers the last frame was drawn with (or, for a page taller
     /// than a texture, read back with), by effect id
-    /// ([`crate::scene::LayerStage`]): published with what it showed, so
+    /// (`LayerStage`): published with what it showed, so
     /// hit testing follows how each pixel was made rather than guessing.
     /// The same list (one `Arc`) while the plan's layers stay as they are.
     #[must_use]
@@ -2089,10 +2101,5 @@ fn radii(r: Corners, b: Bounds, s: f32) -> [f32; 4] {
 }
 
 fn rgba(c: Color) -> [f32; 4] {
-    [
-        c.r.clamp(0.0, 1.0),
-        c.g.clamp(0.0, 1.0),
-        c.b.clamp(0.0, 1.0),
-        c.a.clamp(0.0, 1.0),
-    ]
+    c.to_rgba()
 }

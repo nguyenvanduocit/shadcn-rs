@@ -11,6 +11,7 @@ use super::{CalendarDate, quot, rem, s};
 /// The systems `createCalendar` knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 pub enum CalendarSystem {
+    /// Uses Gregorian month lengths and leap-year rules.
     #[default]
     Gregorian,
     /// Gregorian months, years counted in the emperor's era.
@@ -43,12 +44,56 @@ pub enum CalendarSystem {
 /// the Gregorian one for the systems that only rename years, and one that
 /// may be zero or negative before a system's epoch; see [`CalendarSystem::era`]
 /// for the year a reader is shown.
+///
+/// ```compile_fail,E0451
+/// use primitives::date::system::SystemDate;
+/// # fn example(mut value: SystemDate) {
+/// let _ = SystemDate { month: 0, ..value };
+/// # }
+/// ```
+///
+/// ```compile_fail,E0616
+/// use primitives::date::system::SystemDate;
+/// # fn example(mut value: SystemDate) {
+/// let mut entry = value;
+/// entry.month = 0;
+/// # }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SystemDate {
-    pub year: i32,
+    /// Year in the selected calendar system.
+    year: i32,
     /// From 1.
-    pub month: u8,
-    pub day: u8,
+    month: u8,
+    /// One-based day within the calendar month.
+    day: u8,
+}
+
+impl SystemDate {
+    /// Year in the selected calendar system.
+    #[must_use]
+    pub const fn year(self) -> i32 {
+        self.year
+    }
+
+    /// From 1.
+    #[must_use]
+    pub const fn month(self) -> u8 {
+        self.month
+    }
+
+    /// One-based day within the calendar month.
+    #[must_use]
+    pub const fn day(self) -> u8 {
+        self.day
+    }
+
+    /// Checks that the coordinates identify a representable day in `system`.
+    #[must_use]
+    pub fn new(system: CalendarSystem, year: i32, month: u8, day: u8) -> Option<Self> {
+        let fields = Self { year, month, day };
+        (system.fields(system.date(year, month, day)) == fields).then_some(fields)
+    }
 }
 
 /// The era a year is shown in, as `Intl` names it.
@@ -56,24 +101,32 @@ pub struct SystemDate {
 pub enum Era {
     /// Not shown (Gregorian AD, Hebrew AM).
     Unnamed,
+    /// Japanese year numbering for the Meiji era beginning in 1868.
     Meiji,
+    /// Japanese year numbering for the Taisho era beginning in 1912.
     Taisho,
+    /// Japanese year numbering for the Showa era beginning in 1926.
     Showa,
+    /// Japanese year numbering for the Heisei era beginning in 1989.
     Heisei,
+    /// Japanese year numbering for the Reiwa era beginning in 2019.
     Reiwa,
     /// Buddhist era.
     Be,
     /// Republic of China.
     Minguo,
+    /// Identifies Republic of China calendar years before its epoch.
     BeforeMinguo,
     /// Anno Persico.
     Ap,
+    /// Identifies years in the Indian national calendar's Saka era.
     Saka,
     /// Anno Hegirae.
     Ah,
     /// ICU's unnamed eras: Coptic before and after Diocletian, Ethiopic
     /// Amete Alem and Amete Mihret.
     Era0,
+    /// Identifies the later era in the Coptic and Ethiopian calendars.
     Era1,
 }
 
@@ -243,6 +296,7 @@ impl CalendarSystem {
         CalendarDate::from_days((jd - n(UNIX_JD)).0)
     }
 
+    /// Counts the months of this calendar year, including its leap month when applicable.
     #[must_use]
     pub fn months_in_year(self, year: i32) -> u8 {
         match self {
@@ -252,6 +306,7 @@ impl CalendarSystem {
         }
     }
 
+    /// Returns the length in days of the one-based month in the given calendar year.
     #[must_use]
     pub fn days_in_month(self, year: i32, month: u8) -> u8 {
         let (y, m) = (n(year), n(month));

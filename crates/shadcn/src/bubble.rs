@@ -2,7 +2,7 @@
 //! side, with reactions pinned to its edge.
 //!
 //! Vue styles `bubble-content` from its bubble's `data-variant` and
-//! `data-align`; [`bubble`] gives its required content the enclosing [`BubbleProps`].
+//! `data-align`; [`bubble`](fn@crate::bubble) gives its required content the enclosing [`BubbleProps`].
 
 use gui::prelude::*;
 use gui::{Color, Div, div, px};
@@ -10,35 +10,55 @@ use gui::{Color, Div, div, px};
 use crate::focus::StateLook;
 use crate::theme::{ColorRole, ThemeHandle, use_theme};
 
+/// Selects the visual treatment applied to the bubble.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum BubbleVariant {
+    /// Uses a primary surface with primary-foreground text.
     #[default]
     Default,
+    /// Uses secondary surface colours.
     Secondary,
+    /// Uses a muted surface for lower emphasis.
     Muted,
     /// A soft tint of the primary colour.
     Tinted,
+    /// Draws an outlined surface.
     Outline,
     /// No frame, full width: assistant text.
     Ghost,
+    /// Uses the destructive theme colour to indicate danger.
     Destructive,
 }
 
 /// Which side of the thread a bubble sits on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum BubbleAlign {
+    /// Aligns the content to the inline start.
     #[default]
     Start,
+    /// Aligns the content to the inline end.
     End,
 }
 
 /// What a bubble's content reads from it. In an end-aligned
-/// [`message`](crate::message) give the bubble [`BubbleAlign::End`]: Vue reads
+/// [`crate::message()`] give the bubble [`BubbleAlign::End`]: Vue reads
 /// that from the message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct BubbleProps {
+    /// Visual treatment applied to the bubble.
     pub variant: BubbleVariant,
+    /// Inline edge to which the bubble’s content aligns.
     pub align: BubbleAlign,
+}
+
+impl BubbleProps {
+    setters!(const
+        variant: BubbleVariant,
+        align: BubbleAlign,
+    );
 }
 
 /// A message bubble with its required content. A reaction belongs to this bubble.
@@ -55,6 +75,7 @@ pub fn bubble_button(p: BubbleProps, content: impl IntoElement, click: impl Fn(&
     Bubble(bubble_node(p).child(bubble_content_button(p).child(content).on_click(click)))
 }
 
+/// A styled message surface that accepts caller content.
 #[must_use]
 pub struct Bubble(Div);
 
@@ -236,8 +257,11 @@ pub fn bubble_group() -> Div {
 
 /// Which edge of the bubble the reactions sit on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum BubbleReactionsSide {
+    /// Places the surface at the top edge.
     Top,
+    /// Places the surface at the bottom edge.
     #[default]
     Bottom,
 }

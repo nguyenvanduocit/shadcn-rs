@@ -7,23 +7,30 @@ use crate::element::ElementKey;
 /// A rectangle in logical window pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Bounds {
+    /// Horizontal coordinate of the left edge.
     pub x: f32,
+    /// Vertical coordinate of the top edge.
     pub y: f32,
+    /// Horizontal distance from the left edge to the right edge.
     pub width: f32,
+    /// Vertical distance from the top edge to the bottom edge.
     pub height: f32,
 }
 
 impl Bounds {
+    /// Return the x coordinate just beyond the right edge.
     #[must_use]
     pub fn right(&self) -> f32 {
         self.x + self.width
     }
 
+    /// Return the y coordinate just beyond the bottom edge.
     #[must_use]
     pub fn bottom(&self) -> f32 {
         self.y + self.height
     }
 
+    /// Test a point using inclusive left and top edges and exclusive right and bottom edges.
     #[must_use]
     pub fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
@@ -64,6 +71,7 @@ impl Bounds {
         }
     }
 
+    /// Whether the rectangle encloses no area.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.width <= 0.0 || self.height <= 0.0
@@ -171,6 +179,7 @@ impl NodeId {
         self.0
     }
 
+    /// Return the identity namespace to which this node belongs.
     #[must_use]
     pub fn domain(self) -> Domain {
         match self.0 >> 62 {
@@ -180,11 +189,13 @@ impl NodeId {
         }
     }
 
+    /// Return the arena slot within this identity domain.
     #[must_use]
     pub fn slot(self) -> u32 {
         u32::try_from((self.0 >> 32) & u64::from(SLOTS - 1)).unwrap_or(0)
     }
 
+    /// Return the generation distinguishing successive occupants of the slot.
     #[must_use]
     pub fn generation(self) -> u32 {
         u32::try_from(self.0 & u64::from(u32::MAX)).unwrap_or(0)
@@ -344,8 +355,11 @@ impl Ids {
 /// are reordered).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PathSeg {
+    /// Select a child by its static sibling position.
     Index(usize),
+    /// Select a child by its application-supplied key.
     Key(ElementKey),
+    /// Cross a component identity boundary with its optional root key.
     Component(ElementKey, Option<ElementKey>),
 }
 
@@ -386,6 +400,7 @@ impl NodePath {
         self.0.len().saturating_sub(1)
     }
 
+    /// Extend the path by one child segment.
     #[must_use]
     pub fn child(&self, seg: PathSeg) -> Self {
         Self(

@@ -471,7 +471,7 @@ fn a_dashed_line_has_gaps() {
     let path = Path::builder().move_to(8.0, 48.0).line_to(88.0, 48.0).build();
     let style = PathStyle::stroke(
         Gradient::Solid(Color::WHITE),
-        Stroke::new(4.0).dash(vec![10.0, 10.0], 0.0),
+        Stroke::new(4.0).dash(Some(crate::Dash::default().array(vec![10.0, 10.0]))),
     );
     let shot = shot_of(&mut gpu, &path, &style, (0.0, 0.0));
     assert_eq!(at(&shot, 13, 48)[0], 255, "in the first dash");
@@ -656,7 +656,7 @@ fn chunks(size: (u32, u32), list: &[(u64, State, &std::sync::Arc<crate::scene::D
     let mut scene = Scene::new(size, 1.0, Some(Color::WHITE));
     for (id, state, display) in list {
         scene.chunks.push(crate::scene::Chunk {
-            id: crate::scene::ChunkId(*id),
+            id: crate::scene::ChunkId::new(*id),
             state: *state,
             display: std::sync::Arc::clone(display),
         });
@@ -1185,7 +1185,7 @@ fn a_backdrop_blurs_what_lies_below_inside_its_box() {
             bounds: rect(16.0, 16.0, 64.0, 64.0),
             radius: Corners::default(),
             curve: 1.0,
-            backdrop: crate::shape::Backdrop::blur(blur),
+            backdrop: crate::shape::Backdrop::new(blur),
         }]);
         let scene = chunks((96, 96), &[(1, State::default(), &below), (2, State::default(), &top)]);
         let shot = gpu.capture(&scene, None, &mut text).expect("read back");
@@ -1242,7 +1242,7 @@ fn damage_under_a_blurred_backdrop_redraws_its_box() {
         bounds: rect(32.0, 32.0, 64.0, 48.0),
         radius: Corners::all(12.0),
         curve: 2.0,
-        backdrop: crate::shape::Backdrop::blur(6.0),
+        backdrop: crate::shape::Backdrop::new(6.0),
     }]);
     let red = solid(rect(36.0, 36.0, 4.0, 4.0), Color::hex(0xdc2626));
     let blue = solid(rect(36.0, 36.0, 4.0, 4.0), Color::hex(0x2563eb));
@@ -2004,7 +2004,7 @@ fn a_viewport_sized_chunk_under_a_small_clip_damages_no_more_than_the_clip() {
             }
         }
         scene.chunks.push(crate::scene::Chunk {
-            id: crate::scene::ChunkId(7),
+            id: crate::scene::ChunkId::new(7),
             state: State {
                 clip,
                 ..State::default()
@@ -2325,7 +2325,7 @@ fn every_pipeline_is_made_and_draws_in_both_variants_without_a_validation_error(
             bounds: rect(16.0, 16.0, 64.0, 64.0),
             radius: Corners::default(),
             curve: 1.0,
-            backdrop: crate::shape::Backdrop::blur(8.0),
+            backdrop: crate::shape::Backdrop::new(8.0),
         }]);
         let blurred = chunks((96, 96), &[(1, State::default(), &below), (2, State::default(), &top)]);
         gpu.capture(&blurred, None, &mut text).expect("read back");
@@ -3406,3 +3406,16 @@ fn allocates_little(frames: &[(usize, Option<u64>)], rows: u16) {
 /// here, a thousand rows or four), with room for a frame that meets
 /// the device's housekeeping.
 const FRAME_ALLOCATIONS: u64 = 192;
+
+#[test]
+fn literal_sdr_channels_are_normalized_in_gpu_parameters() {
+    for (a, expected) in [(2.0, 1.0), (-1.0, 0.0), (f32::NAN, 0.0)] {
+        let raw = crate::Color {
+            r: 1.5,
+            g: -1.0,
+            b: f32::NAN,
+            a,
+        };
+        assert_eq!(super::rgba(raw), [1.0, 0.0, 0.0, expected]);
+    }
+}

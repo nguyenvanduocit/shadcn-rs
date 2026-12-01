@@ -6,9 +6,9 @@
 //! pointer and the arrow keys highlight, Enter picks, typing jumps, Escape
 //! and a click outside close, and closing gives focus back to the trigger.
 //!
-//! [`select`] is reka's `SelectRoot` and its `SelectTrigger` in one box,
+//! [`select`](fn@crate::select) is reka's `SelectRoot` and its `SelectTrigger` in one box,
 //! since the list floats against the trigger. It keeps what is chosen (its
-//! [`Bind`]: a model, a value the caller keeps, or a default; one value
+//! [`Bind`](gui::Bind): a model, a value the caller keeps, or a default; one value
 //! with `Option<String>`, several with `Vec<String>`), and its body makes
 //! the trigger's value and the list, once (ADR-0026, the slice's select):
 //! the list is one held layer that sleeps while closed (ADR-0037, A1), so
@@ -49,7 +49,9 @@ use gui::layout::lay::{Lay, column, kind::Column};
 pub enum SelectParent {}
 /// The placement scope for option rows in a viewport or group.
 pub enum OptionsParent {}
+/// A child accepted only by the matching select scope.
 pub type SelectPart<'s> = ScopedPart<'s, SelectParent>;
+/// A child accepted only by the matching options scope.
 pub type OptionPart<'s> = ScopedPart<'s, OptionsParent>;
 use crate::theme::{ColorRole, Tone, use_theme};
 
@@ -64,6 +66,7 @@ type SelectHandle<M> = Select<String, M>;
 
 /// Where the list opens (`<SelectContent position>`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum SelectPosition {
     /// Below the trigger, at least as wide, on the side with room.
     #[default]
@@ -72,10 +75,14 @@ pub enum SelectPosition {
     ItemAligned,
 }
 
+/// Selects the dimensions used to lay out the select.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum SelectSize {
+    /// Makes the select trigger 36 px tall.
     #[default]
     Default,
+    /// Makes the select trigger 32 px tall.
     Sm,
 }
 
@@ -174,13 +181,14 @@ fn trigger_box() -> Div {
         .text_size(14.0)
         .line_height(20.0)
         .nowrap(true)
-        .shadow(Shadow {
-            x: 0.0,
-            y: 1.0,
-            blur: 2.0,
-            spread: 0.0,
-            color: Color::BLACK.opacity(0.05),
-        })
+        .shadow(
+            Shadow::default()
+                .x(0.0)
+                .y(1.0)
+                .blur(2.0)
+                .spread(0.0)
+                .color(Color::BLACK.opacity(0.05)),
+        )
         .cursor_disabled(i)
         .dim_disabled(i, 0.5)
         .height(36.0)
@@ -248,6 +256,7 @@ impl<M: SelectModel> crate::form::FormControl for SelectRoot<M> {
 }
 
 impl<M: SelectModel> SelectRoot<M> {
+    /// Marks the input as invalid when the supplied value is true.
     pub fn invalid<K>(mut self, invalid: impl IntoValue<bool, K>) -> Self {
         let invalid = invalid.into_value();
         let th = use_theme();
@@ -411,20 +420,18 @@ fn content_box() -> Div {
         .border(1.0)
         .border_color(th.bind_ink(Tone::role(ColorRole::Border)))
         .shadow([
-            Shadow {
-                x: 0.0,
-                y: 4.0,
-                blur: 6.0,
-                spread: -1.0,
-                color: Color::BLACK.opacity(0.1),
-            },
-            Shadow {
-                x: 0.0,
-                y: 2.0,
-                blur: 4.0,
-                spread: -2.0,
-                color: Color::BLACK.opacity(0.1),
-            },
+            Shadow::default()
+                .x(0.0)
+                .y(4.0)
+                .blur(6.0)
+                .spread(-1.0)
+                .color(Color::BLACK.opacity(0.1)),
+            Shadow::default()
+                .x(0.0)
+                .y(2.0)
+                .blur(4.0)
+                .spread(-2.0)
+                .color(Color::BLACK.opacity(0.1)),
         ])
 }
 
@@ -602,6 +609,7 @@ pub struct SelectSlots<'lay, 's, M: SelectModel> {
     lay: &'lay mut Lay<Column>,
 }
 impl<'s, M: SelectModel> SelectSlots<'_, 's, M> {
+    /// Appends one option part to the column at its intrinsic height.
     pub fn push(&mut self, item: OptionPart<'s>) {
         self.lay.hug(item.take());
     }
@@ -699,6 +707,7 @@ impl<'s, M: SelectModel> SelectItem<'s, M> {
         self
     }
 
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, child: impl PartContent) -> Self {
         self.children.push(child.into_element());
         self

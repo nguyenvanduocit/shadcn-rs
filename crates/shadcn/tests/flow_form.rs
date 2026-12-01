@@ -2,6 +2,49 @@ use gui::prelude::*;
 use gui::{Modifiers, NamedKey, Scenario, ScenarioError, Signal};
 
 #[test]
+fn range_restyle_in_field_and_group_wrappers() -> Result<(), ScenarioError> {
+    for wrapper in 0..4 {
+        let hint = Signal::new(false);
+        let orientation = Signal::new(shadcn::FieldOrientation::Responsive);
+        let mut scene = Scenario::measuring(
+            move || {
+                let child = gui::component::show(move || hint.get(), || gui::text("conditional hint"));
+                match wrapper {
+                    0 => shadcn::field(shadcn::FieldOrientation::Responsive, false)
+                        .child(gui::text("Email"))
+                        .child(child)
+                        .into_element(),
+                    1 => shadcn::field(move || orientation.get(), false)
+                        .child(gui::text("Email"))
+                        .child(child)
+                        .into_element(),
+                    2 => shadcn::button_group(
+                        shadcn::Orientation::Horizontal,
+                        [gui::text("Email").into_element(), child.into_element()],
+                    )
+                    .into_element(),
+                    _ => shadcn::input_group_content(gui::div().child("Email"))
+                        .addon(shadcn::input_group_addon(shadcn::InputGroupAlign::InlineEnd).child(child))
+                        .into_element(),
+                }
+            },
+            320,
+            100,
+            1.0,
+        )?;
+        scene.settle()?;
+        assert!(scene.locate("conditional hint").is_err());
+        scene.act("show hint", || hint.set(true));
+        scene.settle()?;
+        assert!(scene.locate("conditional hint").is_ok());
+        scene.act("hide hint", || hint.set(false));
+        scene.settle()?;
+        assert!(scene.locate("conditional hint").is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn switching_a_focused_input_to_readonly_blocks_the_next_edit() -> Result<(), ScenarioError> {
     let value = Signal::new(String::new());
     let readonly = Signal::new(false);
@@ -202,10 +245,7 @@ fn validate_then_submit_the_completed_form() -> Result<(), ScenarioError> {
     let mut s = Scenario::measuring(
         move || {
             gui::component::once::component(move || {
-                let checks = shadcn::Checks {
-                    on_blur: false,
-                    on_change: shadcn::OnChange::Recheck,
-                };
+                let checks = shadcn::Checks::new(false, shadcn::OnChange::Recheck);
                 let name = shadcn::FormField::new(gui::TextField::new(""), checks, |v: &String| {
                     shadcn::form::required(v, "Enter a name")
                 });

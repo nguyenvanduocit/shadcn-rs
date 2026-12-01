@@ -56,6 +56,7 @@ pub trait BarValue {
     fn is(&self, value: &str) -> bool;
     /// The open menu's value, untracked.
     fn current(&self) -> String;
+    /// Selects the open menu by value. An empty string closes all menus.
     fn set(&self, value: String);
 }
 

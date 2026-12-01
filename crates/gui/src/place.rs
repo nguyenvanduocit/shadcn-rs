@@ -8,11 +8,25 @@
 /// Child `index` of `count` siblings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Place {
-    pub index: usize,
-    pub count: usize,
+    /// Zero-based position among the present siblings.
+    index: usize,
+    /// Number of present siblings, including this child.
+    count: usize,
 }
 
 impl Place {
+    /// Zero-based position among the siblings.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self.index
+    }
+
+    /// Number of siblings, including this child.
+    #[must_use]
+    pub const fn count(self) -> usize {
+        self.count
+    }
+
     /// The only child.
     pub const ONLY: Self = Self { index: 0, count: 1 };
 

@@ -13,7 +13,7 @@ fn today() -> CalendarDate {
 
 fn describe(value: DateRange) -> String {
     let day = |d: CalendarDate| format!("{} {}", d.month_name(), d.day());
-    match (value.start, value.end) {
+    match (value.start(), value.end()) {
         (None, None) => "No range picked".to_owned(),
         (Some(start), None) | (None, Some(start)) => format!("From {}, pick the end", day(start)),
         (Some(start), Some(end)) => format!("{} to {}", day(start), day(end)),
@@ -42,20 +42,18 @@ pub fn render() -> Render {
                         .border(1.0)
                         .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
                         .shadow([
-                            Shadow {
-                                x: 0.0,
-                                y: 1.0,
-                                blur: 3.0,
-                                spread: 0.0,
-                                color: gui::Color::BLACK.opacity(0.1),
-                            },
-                            Shadow {
-                                x: 0.0,
-                                y: 1.0,
-                                blur: 2.0,
-                                spread: -1.0,
-                                color: gui::Color::BLACK.opacity(0.1),
-                            },
+                            Shadow::default()
+                                .x(0.0)
+                                .y(1.0)
+                                .blur(3.0)
+                                .spread(0.0)
+                                .color(gui::Color::BLACK.opacity(0.1)),
+                            Shadow::default()
+                                .x(0.0)
+                                .y(1.0)
+                                .blur(2.0)
+                                .spread(-1.0)
+                                .color(gui::Color::BLACK.opacity(0.1)),
                         ]),
                 ))
                 .child(

@@ -14,10 +14,13 @@ use super::store::BufferId;
 use super::{ChunkKind, FrameInfo};
 use crate::color::Color;
 
-pub use self::candles::{CandleParams, Candles};
-pub use self::heatmap::{Heatmap, HeatmapParams};
+pub(crate) use self::candles::CandleParams;
+pub use self::candles::Candles;
+pub use self::heatmap::Heatmap;
+pub(crate) use self::heatmap::HeatmapParams;
 pub use self::m4::MAX_COLUMNS;
-pub use self::scatter::{Scatter, ScatterParams};
+pub use self::scatter::Scatter;
+pub(crate) use self::scatter::ScatterParams;
 
 /// Words of every kind's parameters.
 pub type Words = [u32; 64];
@@ -26,11 +29,16 @@ pub type Words = [u32; 64];
 /// x from `x0` (left) to `x1` (right), y from `y0` (bottom) to `y1` (top);
 /// areas and bars stand on `base` (`None`: the bottom).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MarkView {
+pub(crate) struct MarkView {
+    /// Data coordinate at the left edge of the plot.
     pub x0: i64,
+    /// Data coordinate at the right edge of the plot.
     pub x1: i64,
+    /// Value aligned with the bottom of the plot.
     pub y0: f64,
+    /// Value aligned with the top of the plot.
     pub y1: f64,
+    /// Baseline for a filled mark. Omit it to extend the fill to the bottom edge.
     pub base: Option<f64>,
 }
 
@@ -84,7 +92,7 @@ const NAN: u32 = 0x7fc0_0000;
 
 /// A colour as four words from `at`.
 fn put_color(w: &mut Words, at: usize, c: Color) {
-    for (slot, v) in w.iter_mut().skip(at).zip([c.r, c.g, c.b, c.a]) {
+    for (slot, v) in w.iter_mut().skip(at).zip(c.to_rgba()) {
         *slot = v.to_bits();
     }
 }
@@ -98,11 +106,12 @@ fn color(w: &Words, at: usize) -> Color {
         b: f(2),
         a: f(3),
     }
+    .normalized()
 }
 
 /// A colour as the four floats a shader reads.
 fn rgba(c: Color) -> [f32; 4] {
-    [c.r, c.g, c.b, c.a]
+    c.to_rgba()
 }
 
 /// How a line turns at a point.
@@ -111,13 +120,16 @@ pub enum LineJoin {
     /// Mitred up to the limit, then bevelled (SVG's default).
     #[default]
     Miter,
+    /// Cut off the outer corner with a straight segment.
     Bevel,
+    /// Join neighbouring strokes with a circular arc.
     Round,
 }
 
 /// What runs between a line's points.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LineCurve {
+    /// Connect adjacent samples with straight segments.
     #[default]
     Linear,
     /// d3's natural cubic spline (`curveNatural`), for series of at most
@@ -131,16 +143,22 @@ pub const CURVE_MAX: u32 = 65_536;
 /// A line, an area under it, or both (source 0 the series; source 1, with
 /// `floor`, the series the area stands on: the one below in a stack).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LineParams {
+pub(crate) struct LineParams {
+    /// Map series coordinates into the mark's bounds.
     pub view: MarkView,
     /// The line's colour and width (logical pixels); a width of 0 draws no line.
     pub color: Color,
+    /// Stroke thickness in logical pixels. Zero draws only the area.
     pub width: f32,
     /// The area's colour at the top and the bottom of the bounds; `None`, no area.
     pub area: Option<(Color, Color)>,
+    /// How adjacent stroke segments meet at a sample.
     pub join: LineJoin,
+    /// Maximum miter length as a multiple of stroke width before the corner is beveled.
     pub miter_limit: f32,
+    /// Interpolation used between consecutive samples in a run.
     pub curve: LineCurve,
+    /// Use source 1 as the lower boundary of the area.
     pub floor: bool,
     /// Dashes along the line: up to two on and off lengths and where the
     /// pattern starts (logical pixels), restarting at every break.
@@ -150,9 +168,12 @@ pub struct LineParams {
 /// A line's dash pattern (logical pixels): on and off lengths in turn,
 /// `count` of `array` used (even), and how far into it a run starts.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LineDash {
+pub(crate) struct LineDash {
+    /// Alternating painted and unpainted lengths in logical pixels.
     pub array: [f32; 8],
+    /// Number of entries in the repeating pattern. A complete pattern has even length.
     pub count: u32,
+    /// Starting distance into the repeating pattern, in logical pixels.
     pub offset: f32,
 }
 
@@ -188,6 +209,7 @@ impl LineDash {
 }
 
 impl LineParams {
+    /// Encode the line and fill settings into the parameter block consumed by the renderer.
     #[must_use]
     pub fn words(&self) -> Words {
         let mut w = [0; 64];
@@ -224,6 +246,7 @@ impl LineParams {
         w
     }
 
+    /// Decode a parameter block produced by this line kind.
     #[must_use]
     pub fn from_words(w: &Words) -> Self {
         let at = |i: usize| w.get(i).copied().unwrap_or(0);
@@ -258,12 +281,18 @@ impl LineParams {
 /// `width` wide, moved `offset` right of the point (logical pixels), the
 /// far corners rounded by `radius`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BarParams {
+pub(crate) struct BarParams {
+    /// Map series coordinates into the mark's bounds.
     pub view: MarkView,
+    /// Fill colour shared by the bars in this mark.
     pub color: Color,
+    /// Horizontal extent of one bar, in logical pixels.
     pub width: f32,
+    /// Horizontal displacement of the bar's left edge from its sample, in logical pixels.
     pub offset: f32,
+    /// Radius of the corners away from the baseline, in logical pixels.
     pub radius: f32,
+    /// Take the bar's baseline from the corresponding sample in source 1.
     pub floor: bool,
 }
 
@@ -288,15 +317,15 @@ impl BarParams {
         scale: f32,
         pointer: (f32, f32),
     ) -> Option<(u32, (f32, f32))> {
-        use super::series::{column, column_boundary, column_count};
+        use super::series::{column, column_boundary, column_count, column_origin};
         let shape = self.geometry(scale);
         let v = self.view;
         let w = bounds.width * scale;
         let h = bounds.height * scale;
-        if !(w > 0.0 && h > 0.0 && shape.width > 0.0 && v.x1 > v.x0 && self.color.a > 0.0) {
+        if !(w > 0.0 && h > 0.0 && shape.width > 0.0 && v.x1 > v.x0 && !self.color.is_transparent()) {
             return None;
         }
-        let frac = (bounds.x * scale).rem_euclid(1.0);
+        let (_, frac) = column_origin(bounds.x * scale);
         let px = (pointer.0 - bounds.x) * scale;
         let py = (pointer.1 - bounds.y) * scale;
         let columns = column_count(w, frac).min(MAX_COLUMNS);
@@ -337,6 +366,7 @@ impl BarParams {
         }
         None
     }
+    /// Encode the bar settings into the parameter block consumed by the renderer.
     #[must_use]
     pub fn words(&self) -> Words {
         let mut w = [0; 64];
@@ -353,6 +383,7 @@ impl BarParams {
         w
     }
 
+    /// Decode a parameter block produced by this bar kind.
     #[must_use]
     pub fn from_words(w: &Words) -> Self {
         let at = |i: usize| w.get(i).copied().unwrap_or(0);
@@ -602,7 +633,6 @@ impl ChunkKind for Lines {
             let a = d.array.map(|v| v * s);
             (a, a.iter().sum::<f32>(), d.offset * s)
         });
-        let first_col = frame.bounds[0].floor();
         let mut style: Vec<u32> = vec![
             state.m4.n,
             state.sub,
@@ -613,7 +643,7 @@ impl ChunkKind for Lines {
             state.m4.scale.0.to_bits(),
             state.m4.scale.1.to_bits(),
             u32::from(fcurve),
-            first_col.to_bits(),
+            frame.first_column.to_bits(),
             reach,
             state.cap,
         ];

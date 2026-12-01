@@ -163,15 +163,12 @@ fn a_provided_content_style_reaches_only_what_it_does_not_set() {
                 .font_weight(700)
                 .child(
                     div()
-                        .provide_content(ContentStyle {
-                            color: Some(lit()),
-                            text: TextStyle {
-                                size: Some(20.0),
-                                tabular_nums: Some(true),
-                                ..TextStyle::default()
-                            },
-                            icon_size: Some(24.0),
-                        })
+                        .provide_content(
+                            ContentStyle::default()
+                                .color(Some(lit()))
+                                .text(TextStyle::default().size(Some(20.0)).tabular_nums(Some(true)))
+                                .icon_size(Some(24.0)),
+                        )
                         .child(text("provided"))
                         .child(text("set").text_color(own()).text_size(10.0))
                         .child(icon(Icon::Plus)),

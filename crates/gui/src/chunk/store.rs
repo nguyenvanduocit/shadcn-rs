@@ -49,18 +49,61 @@ pub(crate) struct StoreTexture {
 /// Where each part of a page's words starts, for a capacity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PageLayout {
-    pub cap: u32,
-    pub x_hi: u32,
-    pub x_lo: u32,
-    pub y: u32,
+    pub(crate) cap: u32,
+    pub(crate) x_hi: u32,
+    pub(crate) x_lo: u32,
+    pub(crate) y: u32,
     /// y's low parts; equal to `y` when the series is not precise.
-    pub lo: u32,
+    pub(crate) lo: u32,
     /// Level 1 of the pyramid.
-    pub levels: u32,
-    pub words: u32,
+    pub(crate) levels: u32,
+    pub(crate) words: u32,
 }
 
 impl PageLayout {
+    /// Capacity of the page in points.
+    #[must_use]
+    pub const fn cap(&self) -> u32 {
+        self.cap
+    }
+
+    /// Word offset of the high x coordinates.
+    #[must_use]
+    pub const fn x_hi(&self) -> u32 {
+        self.x_hi
+    }
+
+    /// Word offset of the low x coordinates.
+    #[must_use]
+    pub const fn x_lo(&self) -> u32 {
+        self.x_lo
+    }
+
+    /// Word offset of the y coordinates.
+    #[must_use]
+    pub const fn y(&self) -> u32 {
+        self.y
+    }
+
+    /// Word offset of the low parts of precise y coordinates.
+    #[must_use]
+    pub const fn lo(&self) -> u32 {
+        self.lo
+    }
+
+    /// Word offset of the first summary level.
+    #[must_use]
+    pub const fn levels(&self) -> u32 {
+        self.levels
+    }
+
+    /// Number of words reserved on the GPU.
+    #[must_use]
+    pub const fn words(&self) -> u32 {
+        self.words
+    }
+
+    /// Derive the GPU word layout for this capacity and precision.
     #[must_use]
     pub fn new(cap: usize, precise: bool) -> Self {
         let c = u32::try_from(cap).unwrap_or(u32::MAX);
@@ -116,14 +159,19 @@ pub(crate) struct GpuPage {
 
 /// A series' pages as a frame draws them.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ResidentPage {
+    /// Stable identity used to bind the resident page.
     pub seq: u64,
     /// Where the page starts in the snapshot, and its points in it.
     pub at: u32,
+    /// Number of resident points.
     pub len: u32,
+    /// Word layout of the resident buffer.
     pub layout: PageLayout,
     /// x of its first and last point.
     pub x_first: i64,
+    /// Last horizontal coordinate in the page.
     pub x_last: i64,
 }
 

@@ -2,12 +2,15 @@
 //! (five blocks typed three characters at a time) and `CodeBlockMarkdownDemo`
 //! (a chat answer in Markdown, a word at a time, its fence a code block).
 
+use std::ops::Range;
+use std::rc::Rc;
+
 use gui::prelude::*;
-use gui::{Div, Element, Icon, Signal, Span, div, icon, span, text};
+use gui::{Div, Icon, Signal, Span, div, icon, span};
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use shadcn::{
     ButtonSize, ButtonVariant, CodeBlockContentProps, CodeBlockLineVariant, CodeBlockProps, MessageProps, button,
-    code_block, code_block_copy_button, highlighted_lines, message,
+    code_block, code_block_copy_button, message,
 };
 
 use super::super::thread::{Script, frames, replay, user_turn};
@@ -137,12 +140,7 @@ impl Streaming {
             let end = offset;
             blocks.push(gui::component::show(
                 move || length.get() > start,
-                move || {
-                    gui::component::dynamic_view(
-                        move || length.get().min(end).saturating_sub(start),
-                        move |&written| streamed(block, written, length, end),
-                    )
-                },
+                move || streamed(block, start, length, end),
             ));
         }
         let me = self.clone();
@@ -165,40 +163,40 @@ impl Streaming {
 }
 
 /// `block` with its first `written` bytes.
-fn streamed(block: &Block, written: usize, length: Signal<usize>, end: usize) -> Div {
-    let code = block.code.get(..written).unwrap_or(block.code);
-    let rows: Vec<&str> = code.split('\n').collect();
-    let source = if block.diff {
-        rows.iter()
-            .map(|r| r.get(1..).unwrap_or_default())
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else {
-        code.to_owned()
+fn streamed(block: &'static Block, start: usize, length: Signal<usize>, end: usize) -> Div {
+    let source = move || {
+        let written = length.get().min(end).saturating_sub(start);
+        let code = block
+            .code
+            .get(..block.code.floor_char_boundary(written))
+            .unwrap_or_default();
+        if block.diff {
+            code.split('\n')
+                .map(|r| r.get(1..).unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            code.to_owned()
+        }
     };
-    let lines = highlighted_lines(&source, block.language)
-        .into_iter()
-        .enumerate()
-        .map(|(i, mut line)| {
-            line.variant = if block.diff {
-                match rows.get(i).and_then(|r| r.chars().next()) {
-                    Some('+') => CodeBlockLineVariant::Added,
-                    Some('-') => CodeBlockLineVariant::Removed,
+    let prefixes: Vec<_> = block.code.lines().map(|line| line.chars().next()).collect();
+    let p = CodeBlockProps::default();
+    let c = CodeBlockContentProps::default().line_numbers(block.line_numbers);
+    code_block(p, c, source)
+        .language(block.language)
+        .mark(move |i, _| {
+            if block.diff {
+                match prefixes.get(i) {
+                    Some(Some('+')) => CodeBlockLineVariant::Added,
+                    Some(Some('-')) => CodeBlockLineVariant::Removed,
                     _ => CodeBlockLineVariant::Default,
                 }
             } else if block.highlight.contains(&i) {
                 CodeBlockLineVariant::Highlighted
             } else {
                 CodeBlockLineVariant::Default
-            };
-            line
-        });
-    let p = CodeBlockProps::default();
-    let c = CodeBlockContentProps {
-        line_numbers: block.line_numbers,
-        ..CodeBlockContentProps::default()
-    };
-    code_block(p, c, lines)
+            }
+        })
         .when_some(block.title, |b, title| {
             b.header(
                 None,
@@ -249,7 +247,7 @@ const FLOW: f32 = 1.25;
 /// first word), while a replay runs.
 #[derive(Clone)]
 pub struct MarkdownChat {
-    answer: Signal<Option<String>>,
+    answer: Rc<MarkdownAnswer>,
     script: Script,
 }
 
@@ -257,24 +255,23 @@ impl MarkdownChat {
     /// The whole exchange, as the demo opens.
     pub fn new() -> Self {
         Self {
-            answer: Signal::labeled("markdown answer", Some(RESPONSE.to_owned())),
+            answer: Rc::new(MarkdownAnswer::new()),
             script: Script::new("markdown replay"),
         }
     }
 
     fn replay(&self) {
         // JavaScript's `split(/(?<=\s)/)`: each chunk keeps the white space after it.
-        let chunks: Vec<&'static str> = RESPONSE.split_inclusive(char::is_whitespace).collect();
-        let count = chunks.len();
-        // The demo's interval runs once more after the last word to stop itself.
+        let mut offset = 0_usize;
         let steps = std::iter::once((0, 0))
-            .chain((1..=count).map(|k| (WORD, k)))
-            .chain(std::iter::once((WORD, count)))
+            .chain(RESPONSE.split_inclusive(char::is_whitespace).map(|chunk| {
+                offset = offset.saturating_add(chunk.len());
+                (WORD, offset)
+            }))
+            .chain(std::iter::once((WORD, RESPONSE.len())))
             .collect();
-        let answer = self.answer;
-        self.script.play(frames(steps, move |k: &usize| {
-            answer.set((*k > 0).then(|| chunks.get(..*k).unwrap_or_default().concat()));
-        }));
+        let answer = Rc::clone(&self.answer);
+        self.script.play(frames(steps, move |end| answer.reveal(*end)));
     }
 
     pub fn view(&self) -> Div {
@@ -291,18 +288,14 @@ impl MarkdownChat {
             .line_height(20.0)
             .child(user_turn(QUESTION))
             .child({
-                let answer = self.answer;
+                let answer = Rc::clone(&self.answer);
+                let visible = answer.visible;
                 gui::component::show(
-                    move || answer.with(Option::is_some),
+                    move || visible.get() > 0,
                     move || {
                         let p = MessageProps::default();
                         message(p, |root| {
-                            root.content(|content| {
-                                content.child(gui::component::dynamic_view(
-                                    move || answer.get().unwrap_or_default(),
-                                    move |source| typeset(source, answer),
-                                ))
-                            })
+                            root.content(|content| content.child(typeset(Rc::clone(&answer))))
                         })
                     },
                 )
@@ -311,46 +304,96 @@ impl MarkdownChat {
     }
 }
 
-/// `source` as the demo's comark renders it inside `.typeset`: paragraphs
-/// with inline code, and each fence as a code block whose copy button waits
-/// for the closing fence while the answer streams.
-fn typeset(source: &str, answer: Signal<Option<String>>) -> Div {
-    let mut blocks: Vec<Element> = Vec::new();
-    let mut runs: Vec<Span> = Vec::new();
-    let mut fence: Option<(String, String)> = None;
-    for event in Parser::new(source) {
+/// The replay has a fixed script. Parse it once and reveal its blocks by byte offset.
+struct MarkdownAnswer {
+    blocks: Vec<MarkdownBlock>,
+    visible: Signal<usize>,
+}
+
+impl MarkdownAnswer {
+    fn new() -> Self {
+        let blocks = markdown_blocks(RESPONSE);
+        Self {
+            visible: Signal::new(blocks.len()),
+            blocks,
+        }
+    }
+
+    fn reveal(&self, cursor: usize) {
+        let count = self.blocks.partition_point(|b| b.show_at <= cursor);
+        // Update the previous tail and newly visible blocks. On a rewind only the
+        // new tail survives partially revealed. A re-entering block is refreshed here.
+        let start = self.visible.get_untracked().min(count).saturating_sub(1);
+        gui::batch(|| {
+            for block in self.blocks.get(start..count).unwrap_or_default() {
+                block.progress.set(cursor.min(block.end));
+            }
+            self.visible.set(count);
+        });
+    }
+}
+
+struct MarkdownBlock {
+    show_at: usize,
+    end: usize,
+    content: MarkdownContent,
+    progress: Signal<usize>,
+}
+
+enum MarkdownContent {
+    Paragraph(Vec<(Range<usize>, String, bool)>),
+    Fence { language: String, body: Range<usize> },
+}
+
+fn markdown_blocks(source: &str) -> Vec<MarkdownBlock> {
+    let mut blocks = Vec::new();
+    let mut runs = Vec::new();
+    let mut fence = None;
+    for (event, range) in Parser::new(source).into_offset_iter() {
         match event {
             Event::Start(Tag::CodeBlock(kind)) => {
-                let language = match kind {
-                    CodeBlockKind::Fenced(l) => l.to_string(),
-                    CodeBlockKind::Indented => String::new(),
+                let (language, start) = match kind {
+                    CodeBlockKind::Fenced(l) => {
+                        let start = source
+                            .get(range.clone())
+                            .and_then(|s| s.find('\n'))
+                            .map_or(range.end, |i| range.start.saturating_add(i).saturating_add(1));
+                        (l.into_string(), start)
+                    }
+                    CodeBlockKind::Indented => (String::new(), range.start),
                 };
-                fence = Some((language, String::new()));
+                fence = Some((language, start..start));
             }
-            Event::Text(t) => match &mut fence {
-                Some((_, code)) => code.push_str(&t),
-                None => runs.push(span(t.to_string())),
+            Event::Text(text) => match &mut fence {
+                Some((_, body)) => body.end = range.end,
+                None => runs.push((range, text.into_string(), false)),
             },
-            Event::Code(c) => runs.push(inline_code(&c)),
-            Event::SoftBreak | Event::HardBreak => runs.push(span(" ")),
-            Event::End(TagEnd::Paragraph) => {
-                blocks.push(text("").spans(std::mem::take(&mut runs)).into_element());
-            }
+            Event::Code(code) => runs.push((range, code.into_string(), true)),
+            Event::SoftBreak | Event::HardBreak => runs.push((range, " ".to_owned(), false)),
+            Event::End(TagEnd::Paragraph) => blocks.push(MarkdownBlock {
+                show_at: range.start.saturating_add(1),
+                end: range.end,
+                progress: Signal::new(range.end),
+                content: MarkdownContent::Paragraph(std::mem::take(&mut runs)),
+            }),
             Event::End(TagEnd::CodeBlock) => {
-                if let Some((language, code)) = fence.take() {
-                    blocks.push(code_block_of(&language, &code, answer).into_element());
+                if let Some((language, body)) = fence.take() {
+                    blocks.push(MarkdownBlock {
+                        show_at: body.start,
+                        end: range.end,
+                        progress: Signal::new(range.end),
+                        content: MarkdownContent::Fence { language, body },
+                    });
                 }
             }
             _ => {}
         }
     }
-    // A stream cut mid-block shows what has arrived.
-    if let Some((language, code)) = fence.take() {
-        blocks.push(code_block_of(&language, &code, answer).into_element());
-    }
-    if !runs.is_empty() {
-        blocks.push(text("").spans(runs).into_element());
-    }
+    blocks
+}
+
+fn typeset(answer: Rc<MarkdownAnswer>) -> Div {
+    let count = answer.visible;
     let gap = FLOW * SIZE;
     div()
         .display(Display::Flex)
@@ -360,12 +403,53 @@ fn typeset(source: &str, answer: Signal<Option<String>>) -> Div {
         .text_size(SIZE)
         .line_height(SIZE * LEADING)
         .text_color(crate::palette_color(shadcn::theme::ColorRole::Foreground))
-        .children(
-            blocks
-                .into_iter()
-                .enumerate()
-                .map(|(i, b)| div().min_width(0.0).when(i > 0, |d| d.margin_top(gap)).child(b)),
-        )
+        .child(gui::component::each(
+            move || (0..count.get()).collect(),
+            |index| *index,
+            move |row| {
+                let index = row.key();
+                let Some(block) = answer.blocks.get(index) else {
+                    return div();
+                };
+                let end = block.end;
+                let progress = block.progress;
+                let content = match &block.content {
+                    MarkdownContent::Paragraph(runs) => {
+                        let runs = runs.clone();
+                        gui::text_spans(move || {
+                            let cursor = progress.get();
+                            runs.iter()
+                                .take_while(|(r, _, _)| r.start < cursor)
+                                .map(|(r, text, code)| {
+                                    if cursor < r.end {
+                                        span(RESPONSE.get(r.start..cursor).unwrap_or_default().to_owned())
+                                    } else if *code {
+                                        inline_code(text)
+                                    } else {
+                                        span(text.clone())
+                                    }
+                                })
+                                .collect()
+                        })
+                        .into_element()
+                    }
+                    MarkdownContent::Fence { language, body } => {
+                        let range = body.clone();
+                        let source = move || {
+                            RESPONSE
+                                .get(range.start..progress.get().clamp(range.start, range.end))
+                                .unwrap_or_default()
+                                .to_owned()
+                        };
+                        code_block_of(language, source, move || progress.get() < end).into_element()
+                    }
+                };
+                div()
+                    .min_width(0.0)
+                    .when(index > 0, |d| d.margin_top(gap))
+                    .child(content)
+            },
+        ))
 }
 
 /// The demo's `MarkdownCode`: `rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.9em]`.
@@ -383,38 +467,70 @@ fn inline_code(code: &str) -> Span {
 
 /// The demo's `MarkdownCodeBlock`: the language as its title, a copy button
 /// that waits for the closing fence (`incomplete`), the highlighted lines.
-fn code_block_of(language: &str, code: &str, answer: Signal<Option<String>>) -> Div {
+fn code_block_of(
+    language: &str,
+    code: impl Fn() -> String + Clone + 'static,
+    incomplete: impl Fn() -> bool + 'static,
+) -> Div {
     let p = CodeBlockProps::default();
-    let code = code.strip_suffix('\n').unwrap_or(code);
     let title = if language.is_empty() { "text" } else { language };
-    code_block(p, CodeBlockContentProps::default(), highlighted_lines(code, language))
+    code_block(p, CodeBlockContentProps::default(), code.clone())
+        .language(language)
         .header(
             None,
             title,
             [code_block_copy_button(move || {
-                answer.with_untracked(|answer| {
-                    answer
-                        .as_deref()
-                        .unwrap_or_default()
-                        .lines()
-                        .skip_while(|l| !l.starts_with("```"))
-                        .skip(1)
-                        .take_while(|l| !l.starts_with("```"))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                })
+                let text = code();
+                text.strip_suffix('\n').unwrap_or(&text).to_owned()
             })
-            .disabled(move || {
-                answer.with(|answer| {
-                    answer
-                        .as_deref()
-                        .unwrap_or_default()
-                        .lines()
-                        .filter(|l| l.starts_with("```"))
-                        .count()
-                        < 2
-                })
-            })],
+            .disabled(incomplete)],
         )
         .build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streaming_a_fence_keeps_its_block_and_hides_future_bytes() -> Result<(), gui::ScenarioError> {
+        let header = RESPONSE.find("```ts\n").expect("scripted TypeScript fence");
+        let body = header.saturating_add("```ts\n".len());
+        let answer = Rc::new(MarkdownAnswer::new());
+        answer.reveal(header.saturating_add(4));
+        let view = Rc::clone(&answer);
+        let mut scene = gui::Scenario::measuring(move || typeset(Rc::clone(&view)), 448, 320, 1.0)?;
+        let block_id = |s: &gui::Scenario| {
+            s.last()
+                .nodes
+                .iter()
+                .find(|n| n.name == Some("code-block"))
+                .map(|n| n.id)
+        };
+        scene.settle()?;
+        assert_eq!(block_id(&scene), None, "the language is still arriving");
+        scene.act("finish the header", || answer.reveal(body));
+        scene.settle()?;
+        let id = block_id(&scene).expect("one mounted fence");
+        scene.act("append the first source token", || {
+            answer.reveal(body.saturating_add(6))
+        });
+        scene.settle()?;
+        assert_eq!(block_id(&scene), Some(id));
+        let text: Vec<_> = scene
+            .last()
+            .nodes
+            .iter()
+            .filter_map(|n| match &n.content {
+                gui::layout::Content::Text { content, .. } => Some(content.as_ref()),
+                _ => None,
+            })
+            .collect();
+        assert!(text.contains(&"export"), "visible text after the first chunk: {text:?}");
+        assert!(
+            text.iter()
+                .all(|s| !s.contains("const debounced") && !s.starts_with("Pass the debounced"))
+        );
+        Ok(())
+    }
 }

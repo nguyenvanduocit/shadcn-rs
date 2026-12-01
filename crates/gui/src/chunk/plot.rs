@@ -93,6 +93,7 @@ impl Series {
         self.0.with(SeriesState::len)
     }
 
+    /// Whether the series has zero samples.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -115,6 +116,7 @@ impl Grid {
         self.0.set(GridSnapshot::new(width, height, values));
     }
 
+    /// Capture the current grid for a renderer to read consistently.
     #[must_use]
     pub fn snapshot(&self) -> GridSnapshot {
         self.0.get()
@@ -123,11 +125,21 @@ impl Grid {
 
 /// How a plot's y follows what it shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct YAuto {
     /// Reach 0 too (bars, areas).
     pub zero: bool,
     /// Room above and below, as a share of the span.
     pub pad: f64,
+}
+
+impl YAuto {
+    gui_api!(
+        /// Set [`zero`](Self::zero).
+        zero: bool => [const],
+        /// Set [`pad`](Self::pad).
+        pad: f64 => [const],
+    );
 }
 
 impl Default for YAuto {
@@ -662,12 +674,15 @@ impl Mark {
 
 /// The point under the pointer: which, where in data, where on screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Hover {
     /// The hovered mark, in the order given.
     pub mark: usize,
     /// The point's index in its series' snapshot.
     pub index: u32,
+    /// Horizontal coordinate in the series domain.
     pub x: i64,
+    /// Sample value in the series' vertical domain.
     pub y: f64,
     /// Where it is drawn, window pixels.
     pub at: (f32, f32),
@@ -1005,7 +1020,7 @@ impl RuleParams {
         }
         let mut stroke = crate::figure::Stroke::new(self.width);
         if let Some((array, offset)) = &self.dash {
-            stroke = stroke.dash(array.clone(), *offset);
+            stroke = stroke.dash(Some(crate::Dash::default().array(array.clone()).offset(*offset)));
         }
         Some((
             b.build(),

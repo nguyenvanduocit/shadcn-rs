@@ -43,6 +43,7 @@ impl<T> fmt::Debug for Computed<T> {
 type Cell<T> = RefCell<Option<T>>;
 
 impl<T: PartialEq + 'static> Computed<T> {
+    /// Derive a cached value from the signals read by the supplied function.
     #[track_caller]
     pub fn new(f: impl Fn() -> T + 'static) -> Self {
         let created_at = Location::caller();

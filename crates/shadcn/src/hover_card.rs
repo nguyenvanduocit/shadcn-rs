@@ -26,28 +26,34 @@ impl gui::Styled for HoverPanel<'_> {
 }
 
 impl HoverPanel<'_> {
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.root = self.root.child(child);
         self
     }
+    /// Appends the supplied children in iterator order.
     pub fn children<E: IntoElement>(mut self, children: impl IntoIterator<Item = E>) -> Self {
         self.root = self.root.children(children);
         self
     }
+    /// Chooses the side of the anchor on which the panel opens.
     pub fn side(mut self, side: Side) -> Self {
         self.side = side;
         self
     }
+    /// Aligns the panel along the chosen side of its anchor.
     pub fn align(mut self, align: SideAlign) -> Self {
         self.align = align;
         self
     }
+    /// Sets the gap in logical pixels between the panel and its anchor.
     pub fn side_offset(mut self, offset: f32) -> Self {
         self.offset = offset;
         self
     }
 }
 
+/// Connects a hover trigger and floating panel with independently configurable open and close delays.
 pub struct HoverCardRoot {
     trigger: Div,
     panel: Div,
@@ -57,6 +63,7 @@ pub struct HoverCardRoot {
     close_delay: Duration,
 }
 
+/// Builds the hover card with the supplied trigger. Reads `Popover`, `PopoverForeground`, `Border` from the theme.
 pub fn hover_card(
     trigger: impl Into<Div>,
     build: impl for<'s> FnOnce(HoverPanel<'s>) -> HoverPanel<'s>,
@@ -93,22 +100,27 @@ pub fn hover_card(
     }
 }
 impl HoverCardRoot {
+    /// Binds whether the panel is open to the supplied model.
     pub fn open(mut self, model: impl Into<Model<bool>>) -> Self {
         self.open = self.open.with_model(model);
         self
     }
+    /// Sets the initial open state for an uncontrolled panel.
     pub fn default_open(mut self, value: bool) -> Self {
         self.open = self.open.with_default(value);
         self
     }
+    /// Reports the updated open state to the supplied callback.
     pub fn on_open_change(mut self, f: impl Into<gui::Callback<bool>>) -> Self {
         self.open = self.open.on_change(f);
         self
     }
+    /// Sets the delay before the hover panel appears.
     pub fn open_delay(mut self, delay: Duration) -> Self {
         self.open_delay = delay;
         self
     }
+    /// Sets the delay before the hover panel disappears.
     pub fn close_delay(mut self, delay: Duration) -> Self {
         self.close_delay = delay;
         self
@@ -118,10 +130,10 @@ impl HoverCardRoot {
 impl IntoElement for HoverCardRoot {
     fn into_element(self) -> Element {
         gui::component::once::component(move || {
-            let card = HoverCard::new(gui::component::once::use_model(self.open), move || HoverCardOptions {
-                open_delay: self.open_delay,
-                close_delay: self.close_delay,
-                ..HoverCardOptions::default()
+            let card = HoverCard::new(gui::component::once::use_model(self.open), move || {
+                HoverCardOptions::default()
+                    .open_delay(self.open_delay)
+                    .close_delay(self.close_delay)
             });
             div()
                 .named("hover-card")

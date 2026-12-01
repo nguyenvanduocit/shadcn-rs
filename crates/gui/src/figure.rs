@@ -45,15 +45,18 @@ pub enum Verb {
 /// Which points a fill covers, as SVG's `fill-rule`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FillRule {
+    /// Fill where signed winding is nonzero.
     #[default]
     NonZero,
+    /// Fill where an odd number of contours cover the point.
     EvenOdd,
 }
 
 /// One curve of a path in a renderer's terms: its points (two for a line,
 /// three for a quadratic, four for a cubic), where it sits in its subpath.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Curve {
+pub(crate) struct Curve {
+    /// Control polygon in traversal order, including the segment endpoints.
     pub points: [[f32; 2]; 4],
     /// 2, 3 or 4 points.
     pub order: u8,
@@ -107,33 +110,6 @@ impl Curve {
             3 => c,
             _ => d,
         }
-    }
-
-    /// The direction it leaves its start in (zero for a point).
-    #[must_use]
-    pub fn start_tangent(&self) -> [f32; 2] {
-        let p0 = self.points[0];
-        for q in self.points.iter().take(usize::from(self.order)).skip(1) {
-            let d = [q[0] - p0[0], q[1] - p0[1]];
-            if d[0] != 0.0 || d[1] != 0.0 {
-                return d;
-            }
-        }
-        [0.0, 0.0]
-    }
-
-    /// The direction it arrives at its end in (zero for a point).
-    #[must_use]
-    pub fn end_tangent(&self) -> [f32; 2] {
-        let n = usize::from(self.order).min(4);
-        let end = self.end();
-        for q in self.points.iter().take(n.saturating_sub(1)).rev() {
-            let d = [end[0] - q[0], end[1] - q[1]];
-            if d[0] != 0.0 || d[1] != 0.0 {
-                return d;
-            }
-        }
-        [0.0, 0.0]
     }
 
     /// The point at `t`.
@@ -218,7 +194,8 @@ impl PartialEq for Path {
 
 /// One subpath as curves.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Subpath {
+pub(crate) struct Subpath {
+    /// Segments in contour traversal order.
     pub curves: Vec<Curve>,
     /// Ended by a close: its end joins its start.
     pub closed: bool,
@@ -366,11 +343,13 @@ impl Path {
         p.close()
     }
 
+    /// Return the path commands in replay order.
     #[must_use]
     pub fn verbs(&self) -> &[Verb] {
         &self.0.verbs
     }
 
+    /// Return coordinates consumed by the path commands.
     #[must_use]
     pub fn points(&self) -> &[[f32; 2]] {
         &self.0.points
@@ -382,6 +361,7 @@ impl Path {
         self.0.bounds
     }
 
+    /// Rule used to decide interior coverage.
     #[must_use]
     pub fn fill_rule(&self) -> FillRule {
         self.0.fill_rule
@@ -393,6 +373,7 @@ impl Path {
         self.0.key
     }
 
+    /// Whether the path has no geometry to draw.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.points.is_empty()
@@ -400,7 +381,7 @@ impl Path {
 
     /// The path as subpaths of curves.
     #[must_use]
-    pub fn subpaths(&self) -> Vec<Subpath> {
+    pub(crate) fn subpaths(&self) -> Vec<Subpath> {
         let mut out: Vec<Subpath> = Vec::new();
         let mut points = self.0.points.iter().copied();
         let mut current: Option<Subpath> = None;
@@ -528,6 +509,7 @@ pub struct PathBuilder {
 }
 
 impl PathBuilder {
+    /// Begin a new contour at the supplied point.
     #[must_use]
     pub fn move_to(mut self, x: f32, y: f32) -> Self {
         self.verbs.push(Verb::Move);
@@ -552,6 +534,7 @@ impl PathBuilder {
         }
     }
 
+    /// Append a straight segment ending at the supplied point.
     #[must_use]
     pub fn line_to(mut self, x: f32, y: f32) -> Self {
         self.ensure_open();
@@ -560,6 +543,7 @@ impl PathBuilder {
         self
     }
 
+    /// Append a quadratic Bézier segment with one control point.
     #[must_use]
     pub fn quad_to(mut self, cx: f32, cy: f32, x: f32, y: f32) -> Self {
         self.ensure_open();
@@ -568,6 +552,7 @@ impl PathBuilder {
         self
     }
 
+    /// Append a cubic Bézier segment with two control points.
     #[must_use]
     pub fn cubic_to(mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) -> Self {
         self.ensure_open();
@@ -578,7 +563,7 @@ impl PathBuilder {
 
     /// `c` from the pen (its first point is taken to be the pen).
     #[must_use]
-    pub fn curve(self, c: &Curve) -> Self {
+    pub(crate) fn curve(self, c: &Curve) -> Self {
         let p = c.points;
         match c.order {
             2 => self.line_to(p[1][0], p[1][1]),
@@ -587,6 +572,7 @@ impl PathBuilder {
         }
     }
 
+    /// Connect the contour to its starting point and close it.
     #[must_use]
     pub fn close(mut self) -> Self {
         if self.open {
@@ -596,6 +582,7 @@ impl PathBuilder {
         self
     }
 
+    /// Select how overlapping contours determine interior coverage.
     #[must_use]
     pub fn fill_rule(mut self, rule: FillRule) -> Self {
         self.fill_rule = rule;
@@ -656,39 +643,68 @@ impl PathBuilder {
 /// How an open stroke ends.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Cap {
+    /// End the stroke at the path endpoint.
     #[default]
     Butt,
+    /// Extend the endpoint with a semicircle of half the stroke width.
     Round,
+    /// Extend the endpoint by half the stroke width with a square edge.
     Square,
 }
 
 /// How a stroke turns a corner.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Join {
+    /// Join edges at their intersection, subject to the miter limit.
     #[default]
     Miter,
+    /// Round the outside corner of the stroke.
     Round,
+    /// Cut off the outer corner with a straight edge.
     Bevel,
 }
 
 /// A dash pattern: on and off lengths, and where in it the path starts.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Dash {
+    /// Alternating dash and gap lengths along the path.
     pub array: Vec<f32>,
+    /// Starting displacement into the repeating pattern.
     pub offset: f32,
+}
+
+impl Dash {
+    gui_api!(
+        /// Set [`array`](Self::array).
+        array: Vec<f32> => [],
+        /// Set [`offset`](Self::offset).
+        offset: f32 => [const],
+    );
 }
 
 /// How a path's outline is drawn, as SVG's `stroke-*` properties.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Stroke {
+    /// Distance between the two stroke edges.
     pub width: f32,
+    /// Shape used at each open endpoint.
     pub cap: Cap,
+    /// Shape connecting consecutive stroke segments.
     pub join: Join,
+    /// Maximum miter length as a multiple of stroke width.
     pub miter_limit: f32,
+    /// Repeating pattern, or a continuous stroke when absent.
     pub dash: Option<Dash>,
 }
 
 impl Stroke {
+    gui_api!(
+        /// Set the stroke width in logical pixels.
+        width: f32 => [const],
+    );
+
     /// SVG's defaults: butt caps, miter joins up to 4.
     #[must_use]
     pub fn new(width: f32) -> Self {
@@ -711,71 +727,102 @@ impl Stroke {
         }
     }
 
+    /// Select the treatment of open endpoints.
     #[must_use]
     pub fn cap(mut self, cap: Cap) -> Self {
         self.cap = cap;
         self
     }
 
+    /// Select how adjacent stroke segments meet.
     #[must_use]
     pub fn join(mut self, join: Join) -> Self {
         self.join = join;
         self
     }
 
+    /// Limit the extension of sharp miter joins.
     #[must_use]
     pub fn miter_limit(mut self, limit: f32) -> Self {
         self.miter_limit = limit;
         self
     }
 
-    #[must_use]
-    pub fn dash(mut self, array: Vec<f32>, offset: f32) -> Self {
-        self.dash = Some(Dash { array, offset });
-        self
-    }
+    gui_api!(
+        /// Set the dash pattern, or clear it for a continuous stroke.
+        dash: Option<Dash> => [],
+    );
 }
 
 /// Filled, or stroked along its outline.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Draw {
+    /// Paint the interior according to the path's fill rule.
     Fill,
+    /// Paint along the contour with the supplied stroke parameters.
     Stroke(Stroke),
 }
 
 /// What a path is painted with and how.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct PathStyle {
+    /// Colour or gradient sampled over the path.
     pub paint: Gradient,
+    /// Select whether coverage comes from the interior or the stroke.
     pub draw: Draw,
 }
 
 impl PathStyle {
+    gui_api!(
+        /// Set [`paint`](Self::paint).
+        paint: Gradient => [],
+        /// Set [`draw`](Self::draw).
+        draw: Draw => [],
+    );
+}
+
+impl PathStyle {
+    /// Combine a paint with its coverage rule.
     #[must_use]
-    pub fn fill(paint: Gradient) -> Self {
-        Self {
-            paint,
-            draw: Draw::Fill,
-        }
+    pub fn new(paint: Gradient, draw: Draw) -> Self {
+        Self { paint, draw }
     }
 
+    /// Paint the covered interior with the supplied paint.
+    #[must_use]
+    pub fn fill(paint: Gradient) -> Self {
+        Self::new(paint, Draw::Fill)
+    }
+
+    /// Paint the stroked outline with the supplied paint.
     #[must_use]
     pub fn stroke(paint: Gradient, stroke: Stroke) -> Self {
-        Self {
-            paint,
-            draw: Draw::Stroke(stroke),
-        }
+        Self::new(paint, Draw::Stroke(stroke))
     }
 }
 
 /// A path and how it is painted: what an element of figures draws (`gui::figures`).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Figure {
+    /// Geometry in the figure's local coordinate system.
     pub path: Path,
+    /// Coverage rule and paint applied to the geometry.
     pub style: PathStyle,
 }
 
 impl Figure {
+    gui_api!(
+        /// Set [`path`](Self::path).
+        path: Path => [],
+        /// Set [`style`](Self::style).
+        style: PathStyle => [],
+    );
+}
+
+impl Figure {
+    /// Pair path geometry with its fill or stroke.
     #[must_use]
     pub fn new(path: Path, style: PathStyle) -> Self {
         Self { path, style }

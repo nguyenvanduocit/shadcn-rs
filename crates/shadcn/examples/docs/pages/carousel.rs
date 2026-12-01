@@ -93,11 +93,9 @@ pub fn render() -> Render {
             // `stopOnMouseEnter`, and the demo's own `@mouseleave` plays it again.
             numbered(
                 Default::default(),
-                CarouselProps {
-                    autoplay: Some(Duration::from_secs(2)),
-                    stop_on_mouse_enter: true,
-                    ..Default::default()
-                },
+                CarouselProps::default()
+                    .autoplay(Some(Duration::from_secs(2)))
+                    .stop_on_mouse_enter(true),
                 320.0,
                 |d| d,
                 |d| d,
@@ -109,10 +107,7 @@ pub fn render() -> Render {
             "CarouselSize.vue",
             numbered(
                 Default::default(),
-                CarouselProps {
-                    basis: 1.0 / 3.0,
-                    ..Default::default()
-                },
+                CarouselProps::default().basis(1.0 / 3.0),
                 320.0,
                 |d| d,
                 |d| d,
@@ -124,10 +119,7 @@ pub fn render() -> Render {
             "CarouselSpacing.vue",
             numbered(
                 Default::default(),
-                CarouselProps {
-                    basis: 1.0 / 3.0,
-                    ..Default::default()
-                },
+                CarouselProps::default().basis(1.0 / 3.0),
                 384.0,
                 |d| d.margin_left(-4.0),
                 |d| d.padding_left(4.0),
@@ -139,11 +131,7 @@ pub fn render() -> Render {
             "CarouselOrientation.vue",
             numbered(
                 Default::default(),
-                CarouselProps {
-                    orientation: Orientation::Vertical,
-                    basis: 0.5,
-                    ..Default::default()
-                },
+                CarouselProps::default().orientation(Orientation::Vertical).basis(0.5),
                 320.0,
                 |d| d.margin_top(-4.0).height(200.0),
                 |d| d.padding(4.0),

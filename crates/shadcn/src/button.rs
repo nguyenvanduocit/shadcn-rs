@@ -8,27 +8,45 @@ use crate::design::{DesignHandle, HoverOn, Size, use_design};
 use crate::focus::StateLook;
 use crate::theme::{ColorRole, Scheme, ThemeHandle, use_theme};
 
+/// Selects the visual treatment applied to the button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ButtonVariant {
+    /// Paints primary-foreground text over the primary fill.
     #[default]
     Default,
+    /// Pairs destructive text with a translucent destructive fill that strengthens on hover.
     Destructive,
+    /// Draws an outlined surface.
     Outline,
+    /// Pairs a secondary fill with secondary-foreground text and uses the preset’s hover tone.
     Secondary,
+    /// Uses a low-emphasis button surface that highlights on hover.
     Ghost,
+    /// Shows primary-coloured link text without a button fill.
     Link,
 }
 
+/// Selects the dimensions used to lay out the button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ButtonSize {
+    /// Uses the standard control dimensions.
     #[default]
     Default,
+    /// Uses the extra-small size from the component’s scale.
     Xs,
+    /// Uses the small size from the component’s scale.
     Sm,
+    /// Uses the large size from the component’s scale.
     Lg,
+    /// Square control sized for one glyph.
     Icon,
+    /// Uses the extra-small square icon control from the component’s scale.
     IconXs,
+    /// Uses the small square icon control from the component’s scale.
     IconSm,
+    /// Uses the large square icon control from the component’s scale.
     IconLg,
 }
 

@@ -1,3 +1,5 @@
+#![warn(missing_docs)]
+
 //! Behaviour without look: the state, keyboard tables, parts and context of
 //! reka-ui's primitives (`references/reka-ui/packages/core/src`), built on
 //! `gui`'s engine (ADR-0022, ADR-0024, ADR-0025).
@@ -45,6 +47,24 @@
 //! [`gui::Bind`] read through [`gui::use_model`]: its owner is decided once,
 //! as the instance is made, and a write equal to the value does nothing,
 //! whoever owns it (ADR-0025).
+
+// Generate by-value setters beside the public fields they configure.
+macro_rules! setters {
+    ($($field:ident: $ty:ty),+ $(,)?) => {
+        $(setters!(@method [] $field: $ty);)+
+    };
+    (const $($field:ident: $ty:ty),+ $(,)?) => {
+        $(setters!(@method [const] $field: $ty);)+
+    };
+    (@method [$($qual:tt)*] $field:ident: $ty:ty) => {
+        #[doc = concat!("Set [`", stringify!($field), "`](Self::", stringify!($field), ").")]
+        #[must_use]
+        pub $($qual)* fn $field(mut self, value: $ty) -> Self {
+            self.$field = value;
+            self
+        }
+    };
+}
 
 pub mod accordion;
 pub mod alert_dialog;

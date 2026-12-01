@@ -66,6 +66,7 @@ use crate::listbox::{Bound, Held};
 
 /// Which characters a slot takes (reka's `type`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum PinKind {
     /// Any character, spaces too.
     #[default]
@@ -87,22 +88,41 @@ impl PinKind {
 
 /// A pin's settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct PinConfig {
+    /// Restricts the characters that may occupy a slot.
     pub kind: PinKind,
     /// Slots are filled in order (one-time codes; shadcn's default for its
     /// pin input).
     pub otp: bool,
     /// The look masks the characters.
     pub mask: bool,
+    /// Controls whether the pin accepts user input.
     pub availability: Availability,
+}
+
+impl PinConfig {
+    setters!(const
+        kind: PinKind,
+        otp: bool,
+        mask: bool,
+        availability: Availability,
+    );
 }
 
 /// What a screen reader names each slot by: reka's English string by
 /// default (`PinInputInput.vue:298`).
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct PinNames {
     /// Slot `i` (from 1) of `n`.
     pub slot: fn(usize, usize) -> String,
+}
+
+impl PinNames {
+    setters!(const
+        slot: fn(usize, usize) -> String,
+    );
 }
 
 impl PartialEq for PinNames {
@@ -187,12 +207,17 @@ pub fn full(values: &[Option<String>], shown: &[usize]) -> bool {
 /// A pin's value as a form reads it: one entry per position, and the
 /// positions of the slots shown, which are what it sends.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct PinCode {
+    /// Character at each position, with `None` for an empty slot.
     pub values: Vec<Option<String>>,
+    /// Zero-based positions of visible slots in submission order.
     pub shown: Vec<usize>,
 }
 
 impl PinCode {
+    setters!(values: Vec<Option<String>>, shown: Vec<usize>);
+
     /// The characters of the slots shown, joined: what a form sends and a
     /// rule checks.
     #[must_use]
@@ -318,7 +343,7 @@ impl PinInput {
         self.config.set(config);
     }
 
-    /// Name the slots by `names` from now on.
+    /// Set the accessible label for each slot from its one-based position and the total slot count.
     pub fn set_names(self, names: PinNames) {
         self.names.set(names);
     }
@@ -551,6 +576,7 @@ impl PinInput {
         self.slot_bound(d, i, focus, move || availability)
     }
 
+    /// Registers the indexed text input and reads its current availability from the supplied function.
     pub fn slot_bound(
         self,
         d: Div,

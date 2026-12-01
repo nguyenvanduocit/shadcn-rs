@@ -2,11 +2,11 @@
 //! time input (`type="time"`) and a file picker (`type="file"`).
 //!
 //! As shadcn-vue's `Input` (`useVModel(props, 'modelValue', emits, {
-//! passive: true, defaultValue })`), [`input`] keeps its own text
+//! passive: true, defaultValue })`), [`input`](fn@crate::input) keeps its own text
 //! (`default_value`) or the caller's (`model`, `v-model`); `on_change`
 //! hears each edit. What it edits with (the caret, the selection, an IME's
 //! composition, focus) is the instance's own, unless the caller hands it a
-//! [`TextField`] to share (`field`), as a form or an input group does.
+//! [`TextField`](gui::edit::TextField) to share (`field`), as a form or an input group does.
 
 use std::rc::Rc;
 
@@ -41,7 +41,7 @@ pub fn input() -> Input {
     frame(Input::new("input", Style::default()))
 }
 
-/// A text input being built: [`input`] or [`crate::textarea`].
+/// A text input being built: [`input`] or [`crate::textarea()`].
 #[derive(Clone)]
 pub struct Input {
     value: Bind<String>,
@@ -114,6 +114,7 @@ impl Input {
         self
     }
 
+    /// Sets the hint displayed while the input is empty.
     #[must_use]
     pub fn placeholder<M>(mut self, value: impl IntoValue<String, M>) -> Self {
         self.placeholder = Prop(value.into_value());
@@ -134,6 +135,7 @@ impl Input {
         self
     }
 
+    /// Controls whether the user can interact with the control.
     #[must_use]
     pub fn disabled<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.disabled = Prop(value.into_value());
@@ -316,13 +318,14 @@ fn frame<S: Styled>(el: S) -> S {
         .padding_y(move || design.field().padding[1])
         .text_size(14.0)
         .line_height(20.0)
-        .shadow(Shadow {
-            x: 0.0,
-            y: 1.0,
-            blur: 2.0,
-            spread: 0.0,
-            color: Color::BLACK.opacity(0.05),
-        })
+        .shadow(
+            Shadow::default()
+                .x(0.0)
+                .y(1.0)
+                .blur(2.0)
+                .spread(0.0)
+                .color(Color::BLACK.opacity(0.05)),
+        )
 }
 
 /// A time input being built ([`input_time`]): Chrome's hour, minute and
@@ -457,12 +460,12 @@ impl IntoElement for TimeInput {
             let value = gui::component::once::use_model(self.value);
             let segments = TimeField::new(
                 value,
-                move || TimeFieldOptions {
-                    availability: (self.availability)(),
-                    readonly: self.read_only.get(),
-                    hour_cycle: Some(HourCycle::H23),
-                    strings: self.strings.as_ref().map(Prop::get),
-                    ..TimeFieldOptions::default()
+                move || {
+                    TimeFieldOptions::default()
+                        .availability((self.availability)())
+                        .readonly(self.read_only.get())
+                        .hour_cycle(Some(HourCycle::H23))
+                        .strings(self.strings.as_ref().map(Prop::get))
                 },
                 ReadDirection::fixed(gui::Direction::Ltr),
             );

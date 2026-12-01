@@ -97,6 +97,7 @@ pub const MAX_ARROW_STEPS: u32 = 366;
 /// the predicates aside by pointer (a [`Derive`], called as a render reads
 /// reads signals is read again when they change).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CalendarOptions {
     /// The day counted as today (`data-today`): the caller's, so it is the
     /// day in the zone it chooses and stays current if it keeps it so.
@@ -112,15 +113,18 @@ pub struct CalendarOptions {
     /// month when a year or more (`Calendar/useCalendar.ts:212-302`). A
     /// button's own function ([`CalendarGrid::page_button_by`]) overrides it.
     pub next_page: Option<Derive<CalendarDate, CalendarDate>>,
+    /// Overrides backward paging from the current date. `None` uses the default page step.
     pub prev_page: Option<Derive<CalendarDate, CalendarDate>>,
     /// `fixedWeeks`: always six weeks.
     pub fixed_weeks: bool,
     /// `minValue`, `maxValue`: days outside are blocked.
     pub min: Option<CalendarDate>,
+    /// Latest selectable date, inclusive. `None` leaves the upper bound open.
     pub max: Option<CalendarDate>,
     /// `weekStartsOn`, 0 for Sunday (absolute, not relative to the locale);
     /// none for the locale's.
     pub first_weekday: Option<u8>,
+    /// Chooses the width of weekday names in the column headers.
     pub weekday_format: WeekdayFormat,
     /// `disableDaysOutsideCurrentView`.
     pub disable_outside_view: bool,
@@ -143,6 +147,32 @@ pub struct CalendarOptions {
     /// `isDateUnavailable`: days that take focus but cannot be picked
     /// (already booked).
     pub is_unavailable: Option<Derive<CalendarDate, bool>>,
+}
+
+impl CalendarOptions {
+    setters!(const
+        months: u8,
+        paged: bool,
+        first_weekday: Option<u8>,
+        fixed_weeks: bool,
+        disable_outside_view: bool,
+        readonly: bool,
+        prevent_deselect: bool,
+    );
+    setters!(
+        today: CalendarDate,
+        next_page: Option<Derive<CalendarDate, CalendarDate>>,
+        prev_page: Option<Derive<CalendarDate, CalendarDate>>,
+        min: Option<CalendarDate>,
+        max: Option<CalendarDate>,
+        weekday_format: WeekdayFormat,
+        availability: Availability,
+        system: CalendarSystem,
+        strings: Option<DateStrings>,
+        locale: CalendarLocale,
+        is_blocked: Option<Derive<CalendarDate, bool>>,
+        is_unavailable: Option<Derive<CalendarDate, bool>>,
+    );
 }
 
 impl Default for CalendarOptions {
@@ -174,7 +204,7 @@ impl Default for CalendarOptions {
 impl CalendarOptions {
     /// The weekday a week starts on, 0 for Sunday.
     #[must_use]
-    pub fn first_weekday(&self) -> u8 {
+    fn resolved_first_weekday(&self) -> u8 {
         self.first_weekday
             .filter(|d| *d < 7)
             .unwrap_or_else(|| self.locale.first_weekday())
@@ -182,7 +212,7 @@ impl CalendarOptions {
 
     /// The strings assistive technology is told.
     #[must_use]
-    pub fn strings(&self) -> DateStrings {
+    fn resolved_strings(&self) -> DateStrings {
         self.strings.clone().unwrap_or_else(|| self.locale.strings())
     }
 
@@ -213,7 +243,9 @@ impl CalendarOptions {
 /// What a day's cell is, for its look and its behaviour: what reka's cell
 /// trigger reads into its `data-*` attributes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Day {
+    /// Calendar date represented by this cell, including days from adjacent months.
     pub date: CalendarDate,
     /// The first day of the month whose grid the cell is in.
     pub month: CalendarDate,
@@ -396,14 +428,14 @@ impl CalendarGrid {
     /// The weeks of the grid of `month` (tracked).
     #[must_use]
     pub fn weeks(self, month: CalendarDate) -> Vec<[CalendarDate; 7]> {
-        self.with(|o| month_weeks(o.system, o.first_weekday(), month, o.fixed_weeks))
+        self.with(|o| month_weeks(o.system, o.resolved_first_weekday(), month, o.fixed_weeks))
     }
 
     /// The weekdays' names over the columns, in order (tracked).
     #[must_use]
     pub fn weekdays(self) -> [&'static str; 7] {
         self.with(|o| {
-            let first = o.first_weekday();
+            let first = o.resolved_first_weekday();
             std::array::from_fn(|i| {
                 let day = u8::try_from(i)
                     .unwrap_or(0)
@@ -452,7 +484,7 @@ impl CalendarGrid {
     /// `day`'s number as its cell shows it, in the locale's digits.
     #[must_use]
     pub fn number(self, day: CalendarDate) -> String {
-        self.with(|o| o.locale.number(i64::from(o.system.fields(day).day)))
+        self.with(|o| o.locale.number(i64::from(o.system.fields(day).day())))
     }
 
     /// Whether `day` is in a month shown (tracked).
@@ -649,7 +681,7 @@ impl CalendarGrid {
                 let mut to = f.call(base);
                 let diff = to.days_until(base);
                 if diff >= i64::from(days_in_month(system, base)) {
-                    let year = system.fields(to).year;
+                    let year = system.fields(to).year();
                     to = system.with_month(to, system.months_in_year(year));
                 }
                 if diff >= 7 {
@@ -810,7 +842,7 @@ impl CalendarGrid {
             return CellKey::Ignored;
         }
         let m = ev.modifiers;
-        let (first_weekday, system) = self.peek(|o| (o.first_weekday(), o.system));
+        let (first_weekday, system) = self.peek(|o| (o.resolved_first_weekday(), o.system));
         let forward: i64 = if self.direction.get() == Direction::Rtl { -1 } else { 1 };
         if ev.is(NamedKey::Enter) || ev.is(NamedKey::Space) || ev.text.as_deref() == Some(" ") {
             return if m.control || m.alt || m.command {
@@ -999,7 +1031,7 @@ impl CalendarGrid {
         };
         let label = move || {
             self.with(|o| {
-                let s = o.strings();
+                let s = o.resolved_strings();
                 if step < 0 { s.previous_page } else { s.next_page }
             })
         };
@@ -1020,7 +1052,7 @@ impl CalendarGrid {
 /// The days in `day`'s month, in `system`.
 fn days_in_month(system: CalendarSystem, day: CalendarDate) -> u8 {
     let f = system.fields(day);
-    system.days_in_month(f.year, f.month)
+    system.days_in_month(f.year(), f.month())
 }
 
 /// What a calendar picks: one day or many. Two types, no `multiple` flag.
@@ -1078,6 +1110,7 @@ impl Picked for Vec<CalendarDate> {
 /// A calendar's state: its grid and its value, read and written through
 /// the part's bound model. Made once in setup, `Copy`.
 pub struct Calendar<V: 'static> {
+    /// Drives the visible months, day navigation and focus for this selection model.
     pub grid: CalendarGrid,
     model: crate::listbox::Bound<V>,
     value: Computed<V>,

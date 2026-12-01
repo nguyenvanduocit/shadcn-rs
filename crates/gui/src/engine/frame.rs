@@ -597,6 +597,7 @@ pub(crate) fn fork<R>(f: impl FnOnce() -> R) -> Ended<R> {
 /// `f` panicked (its panic goes on, as a string); the check faulted, was
 /// dropped at a site that cannot answer in one, or the thread is poisoned.
 #[expect(clippy::panic, reason = "a test's check with no result: the test is wrong")]
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn in_cold_frame<R>(f: impl FnOnce() -> R) -> R {
     match fork(f) {
         Ended::Kept(out) => out,

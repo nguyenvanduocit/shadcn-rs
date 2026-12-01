@@ -159,13 +159,7 @@ fn tab_resumes_after_blur_or_removal() -> Result<(), ScenarioError> {
                 s.act("lose focus", || if remove { present.set(false) } else { b.blur() });
             }
             s.settle()?;
-            s.press(
-                NamedKey::Tab,
-                Modifiers {
-                    shift,
-                    ..Default::default()
-                },
-            );
+            s.press(NamedKey::Tab, Modifiers::default().shift(shift));
             s.settle()?;
             assert_eq!(
                 s.read(gui::focus::focused),
@@ -247,13 +241,7 @@ fn generated_removals_collapse_to_a_surviving_neighbour() -> Result<(), Scenario
                 rows.set(kept);
             });
             s.settle()?;
-            s.press(
-                NamedKey::Tab,
-                Modifiers {
-                    shift: back,
-                    ..Default::default()
-                },
-            );
+            s.press(NamedKey::Tab, Modifiers::default().shift(back));
             s.settle()?;
             assert_eq!(
                 s.read(gui::focus::focused),

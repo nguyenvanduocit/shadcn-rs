@@ -13,6 +13,7 @@ use crate::icons::IconSet;
 /// [`Theme`] they name. Written back ([`fmt::Display`]) with every key, in [`ThemeSpec::KEYS`] order, so two specs
 /// naming the same choices print the same.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct ThemeSpec {
     /// `baseColor`.
     pub base: BaseColor,
@@ -29,6 +30,18 @@ pub struct ThemeSpec {
     pub menu: Menu,
     /// `iconLibrary`.
     pub icons: IconSet,
+}
+
+impl ThemeSpec {
+    setters!(const
+        base: BaseColor,
+        accent: Option<Accent>,
+        radius: Radius,
+        font: Font,
+        heading: Option<Font>,
+        menu: Menu,
+        icons: IconSet,
+    );
 }
 
 impl Default for ThemeSpec {
@@ -50,18 +63,24 @@ impl Default for ThemeSpec {
 pub enum SpecError {
     /// A `key=value` pair without the `=`.
     NotAPair(String),
+    /// Carries the unrecognized key supplied to the theme parser.
     UnknownKey(String),
     /// A key given twice.
     Repeated(&'static str),
     /// A value its key has no choice of; `choices` lists those it has.
     UnknownValue {
+        /// Registry key whose value failed validation.
         key: &'static str,
+        /// Unrecognized setting value supplied by the caller.
         value: String,
+        /// Registry values accepted for this key.
         choices: Vec<&'static str>,
     },
     /// `theme` names another base colour than `baseColor` (upstream's schema refuses it too).
     ThemeOfOtherBase {
+        /// Base colour selected by the baseColor setting.
         base: BaseColor,
+        /// Conflicting base colour selected by the theme setting.
         theme: BaseColor,
     },
 }

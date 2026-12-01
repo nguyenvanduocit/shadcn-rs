@@ -10,8 +10,11 @@ use super::runtime::{self, NodeId};
 
 /// A signal as it appears in a trace: its id and the label it was given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct SignalRef {
+    /// Runtime identity used to correlate reads and writes of the same signal.
     pub id: u64,
+    /// Caller-supplied name, when the signal was created with a label.
     pub label: Option<&'static str>,
 }
 
@@ -28,6 +31,7 @@ impl fmt::Display for SignalRef {
 
 /// What the reactive runtime did between [`start_trace`] and [`take_trace`].
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct ReactiveTrace {
     /// Signals written, in write order (a signal written twice appears twice).
     pub writes: Vec<SignalRef>,
@@ -56,10 +60,15 @@ pub fn stop_trace() {
 
 /// The reactive graph alive on this thread.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Graph {
+    /// Number of live signal nodes on this thread.
     pub signals: usize,
+    /// Number of live computed nodes on this thread.
     pub computeds: usize,
+    /// Number of live effect nodes on this thread.
     pub effects: usize,
+    /// Number of live ownership scopes on this thread.
     pub scopes: usize,
     /// Component renders (ADR-0013).
     pub renders: usize,
@@ -212,9 +221,13 @@ fn parse_as<T: 'static>(text: &str) -> Result<T, String> {
 
 /// A labeled signal's value at one moment.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SignalValue {
+    /// Runtime identity of the inspected signal.
     pub id: u64,
+    /// Name supplied when the signal was registered.
     pub label: &'static str,
+    /// Rust type of the value the inspector read.
     pub type_name: &'static str,
     /// Its value as `{:?}` prints it.
     pub value: String,

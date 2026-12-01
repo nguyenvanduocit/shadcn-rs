@@ -566,10 +566,10 @@ fn scene_ids(scene: &crate::scene::Scene) -> (Vec<u64>, Vec<(u32, u16)>) {
         .chunks
         .iter()
         .map(|c| {
-            if c.id.0 & pushed == 0 {
-                c.id.0
+            if c.id.get() & pushed == 0 {
+                c.id.get()
             } else {
-                pushed | ((c.id.0 & !pushed) % (1 << 16))
+                pushed | ((c.id.get() & !pushed) % (1 << 16))
             }
         })
         .collect();

@@ -11,13 +11,12 @@ use gui::{Color, Signal, div, text};
 static HEAP: gui::heap::Counting = gui::heap::COUNTING;
 
 fn shadow(y: f32) -> Shadow {
-    Shadow {
-        x: 0.0,
-        y,
-        blur: 2.0 * y,
-        spread: 0.0,
-        color: Color::BLACK.opacity(0.1),
-    }
+    Shadow::default()
+        .x(0.0)
+        .y(y)
+        .blur(2.0 * y)
+        .spread(0.0)
+        .color(Color::BLACK.opacity(0.1))
 }
 
 /// The node's fixed style with its bindings replayed over it.

@@ -44,6 +44,7 @@ pub struct DrawId(u32);
 /// What a pipeline binding is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BindKind {
+    /// Bind a uniform buffer read by the shader.
     Uniform,
     /// Storage the pipeline reads.
     Storage,
@@ -56,11 +57,13 @@ pub enum BindKind {
 /// What a binding holds in a dispatch or draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Bind {
+    /// Bind all of the identified GPU buffer.
     Buffer(BufferId),
     /// `size` bytes of a buffer from `offset` (a uniform block).
     Range(BufferId, u64, u64),
-    /// A series page, by its [`super::store::ResidentPage::seq`].
+    /// A series page, by its `super::store::ResidentPage::seq`.
     Page(u64),
+    /// Bind the identified texture for shader reads.
     Texture(TextureId),
     /// The chunk's own coverage texture.
     Coverage,
@@ -81,28 +84,52 @@ pub enum Target {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DataOp {
     /// Source `source` is new or every point of it was replaced.
-    Replaced { source: usize },
+    Replaced {
+        /// Index of the source whose contents must be uploaded again.
+        source: usize,
+    },
     /// Points from `from` to `to` (places among all the series was ever
     /// given) were appended.
-    Appended { source: usize, from: u64, to: u64 },
+    Appended {
+        /// Index of the series that grew.
+        source: usize,
+        /// Absolute sequence position of the first new point.
+        from: u64,
+        /// Exclusive end of the appended sequence.
+        to: u64,
+    },
     /// Points before `until` were let go.
-    Dropped { source: usize, until: u64 },
+    Dropped {
+        /// Index of the series that discarded its prefix.
+        source: usize,
+        /// Exclusive end of the discarded sequence.
+        until: u64,
+    },
 }
 
 /// Where a chunk draws this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct FrameInfo {
     /// Its texture: its region's device pixels, floored.
     pub size: (u32, u32),
     /// Where its data maps in the texture's pixels: x, y, width, height.
     pub bounds: [f32; 4],
+    /// Whole pixel column containing the view’s left edge, relative to the texture origin.
+    pub first_column: f32,
+    /// Fraction of a device pixel from that column’s left edge to the view.
+    pub column_phase: f32,
+    /// Device pixels per logical pixel in the destination.
     pub scale: f32,
 }
 
 /// A series source as uploaded: its snapshot and its pages on the GPU.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct SeriesPages<'a> {
+    /// Immutable series contents corresponding to these GPU pages.
     pub snapshot: &'a SeriesSnapshot,
+    /// Resident GPU pages supplying the series in this frame.
     pub pages: &'a [ResidentPage],
 }
 
@@ -173,6 +200,7 @@ impl PipelineBuilder<'_> {
         self.device.limits()
     }
 
+    /// Compile a WGSL compute entry point with group-zero bindings in the supplied order.
     pub fn compute(&mut self, label: &str, source: &str, entry: &str, binds: &[BindKind]) -> ComputeId {
         let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(label),
@@ -515,6 +543,7 @@ impl ChunkCompute<'_> {
         }
     }
 
+    /// Enqueue a dispatch with the supplied workgroup counts when all dimensions are nonzero.
     pub fn dispatch(&mut self, pipe: ComputeId, binds: &[Bind], groups: [u32; 3]) {
         if groups.iter().all(|g| *g > 0) {
             self.cmds.push(ComputeCmd::Dispatch {
@@ -614,7 +643,7 @@ impl ChunkDraw<'_> {
     /// The colours the chunk's main draws read (`chunk_item` in
     /// `chunk.wgsl`): an area's at the top and the bottom, a line's.
     pub fn colors(&mut self, area_top: Color, area_bottom: Color, line: Color) {
-        let c = |c: Color| [c.r, c.g, c.b, c.a];
+        let c = Color::to_rgba;
         *self.colors = [c(area_top), c(area_bottom), c(line)];
     }
 }
@@ -1054,14 +1083,18 @@ impl Runtime {
             crate::convert::f32_to_u32((y1 - oy).ceil()).clamp(1, max),
         );
         let b = item.bounds;
+        let device_x = b.x.mul_add(scale, off.0);
+        let (first_column, column_phase) = super::series::column_origin(device_x);
         let frame = FrameInfo {
             size,
             bounds: [
-                b.x.mul_add(scale, off.0) - ox,
+                device_x - ox,
                 b.y.mul_add(scale, off.1) - oy,
                 b.width * scale,
                 b.height * scale,
             ],
+            first_column: first_column - ox,
+            column_phase,
             scale,
         };
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1073,6 +1106,8 @@ impl Runtime {
         }
         size.hash(&mut h);
         frame.bounds.map(f32::to_bits).hash(&mut h);
+        frame.first_column.to_bits().hash(&mut h);
+        frame.column_phase.to_bits().hash(&mut h);
         let sig = h.finish();
         let frame_no = self.frame;
         let fresh = !self.slots.get(&item.key).is_some_and(|s| s.kind == item.kind);

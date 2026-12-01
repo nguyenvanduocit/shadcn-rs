@@ -145,6 +145,7 @@ impl crate::engine::Ending for LastSender {
 /// A send to a mailbox that is gone ([`Sender::send`]): its scope ended,
 /// its window closed, or its thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Closed;
 
 impl std::fmt::Display for Closed {

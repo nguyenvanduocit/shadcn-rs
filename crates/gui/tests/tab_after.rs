@@ -432,13 +432,7 @@ fn external_panel_follows_invoker_in_both_directions_in_reversed_groups() {
         };
         for (&from, &to) in order.iter().zip(order.iter().cycle().skip(1)) {
             s.act("focus", || to.focus());
-            s.press(
-                NamedKey::Tab,
-                Modifiers {
-                    shift: true,
-                    ..Default::default()
-                },
-            );
+            s.press(NamedKey::Tab, Modifiers::default().shift(true));
             s.settle().expect("shift tab");
             assert!(s.read(|| from.is_focused()));
             next(&mut s, from, to);

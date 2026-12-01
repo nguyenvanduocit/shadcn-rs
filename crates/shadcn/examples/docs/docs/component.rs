@@ -7,10 +7,7 @@ use std::rc::Rc;
 
 use gui::prelude::*;
 use gui::{Bind, Div, Element, Icon, Signal, div, icon, text};
-use shadcn::{
-    BadgeVariant, CodeBlockContentProps, CodeBlockProps, badge, code_block, code_block_copy_button, highlighted_lines,
-    tabs,
-};
+use shadcn::{BadgeVariant, CodeBlockContentProps, CodeBlockProps, badge, code_block, code_block_copy_button, tabs};
 
 use super::Part;
 use super::catalog::Entry;
@@ -144,18 +141,15 @@ fn code_view(entry: &Entry, file: &str) -> Div {
         );
     };
     let p = CodeBlockProps::default();
-    let block = code_block(
-        p,
-        CodeBlockContentProps::default(),
-        highlighted_lines(&found.code, "rust"),
-    )
-    .header(
-        Some(Icon::FileCode),
-        entry.path.clone(),
-        [code_block_copy_button(found.code.clone())],
-    )
-    .content_style(|c| c.max_height(520.0))
-    .build();
+    let block = code_block(p, CodeBlockContentProps::default(), &found.code)
+        .language("rust")
+        .header(
+            Some(Icon::FileCode),
+            entry.path.clone(),
+            [code_block_copy_button(found.code.clone())],
+        )
+        .content_style(|c| c.max_height(520.0))
+        .build();
     div()
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)

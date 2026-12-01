@@ -62,37 +62,20 @@ fn plain(s: &mut Scenario, k: NamedKey) {
 }
 
 fn shift(s: &mut Scenario, k: NamedKey) {
-    key(
-        s,
-        k,
-        Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        },
-    );
+    key(s, k, Modifiers::default().shift(true));
 }
 
 fn control(s: &mut Scenario, k: NamedKey) {
-    key(
-        s,
-        k,
-        Modifiers {
-            control: true,
-            ..Modifiers::default()
-        },
-    );
+    key(s, k, Modifiers::default().control(true));
 }
 
 /// Control + A.
 fn select_all(s: &mut Scenario) {
-    s.send(gui::window::Input::Key(gui::KeyEvent {
-        key: gui::Key::Character("a".into()),
-        text: Some("a".to_owned()),
-        modifiers: Modifiers {
-            control: true,
-            ..Modifiers::default()
-        },
-    }));
+    s.send(gui::window::Input::Key(gui::KeyEvent::for_test(
+        gui::Key::Character("a".into()),
+        Some("a".to_owned()),
+        Modifiers::default().control(true),
+    )));
     s.settle().expect("settled");
 }
 
@@ -833,7 +816,9 @@ fn placed_select(props: PlacedProps) -> Element {
                     .children(options),
                 aligned,
             );
-            let popper = primitives::select::POPPER.side_offset(4.0).arrow();
+            let popper = primitives::select::POPPER
+                .side_offset(4.0)
+                .arrow(Some(primitives::popper::ARROW));
             let list = div()
                 .named("list")
                 .display(Display::Flex)
@@ -1043,13 +1028,13 @@ fn select_beside(value: Signal<Option<String>>, open: Signal<bool>, clicks: Rc<C
 }
 
 fn touch(s: &mut Scenario, phase: gui::TouchPhase, at: (f32, f32)) {
-    s.send(gui::window::Input::Touch(gui::TouchEvent {
-        id: 1,
-        kind: gui::PointerKind::Touch,
+    s.send(gui::window::Input::Touch(gui::TouchEvent::for_test(
+        1,
+        gui::PointerKind::Touch,
         phase,
-        x: at.0,
-        y: at.1,
-    }));
+        at.0,
+        at.1,
+    )));
     s.settle().expect("settled");
 }
 
@@ -1434,13 +1419,7 @@ fn a_listbox_of_several_selects_ranges_and_all_that_can_be_chosen() {
     shift(&mut s, NamedKey::ArrowDown);
     assert_eq!(value.get_untracked(), ["apple", "banana", "cherry"]);
     // Control + A: everything that can be chosen.
-    s.press(
-        NamedKey::Enter,
-        Modifiers {
-            control: true,
-            ..Modifiers::default()
-        },
-    );
+    s.press(NamedKey::Enter, Modifiers::default().control(true));
     s.settle().expect("settled");
     assert_eq!(
         value.get_untracked(),
@@ -1637,10 +1616,7 @@ fn type_caller_refuses_close_reopen_by_click_highlights_the_chosen_option() {
         deferred: None,
         accept: Rc::clone(&accept),
     };
-    let config = ComboboxConfig {
-        open_on_click: true,
-        ..ComboboxConfig::REKA
-    };
+    let config = ComboboxConfig::REKA.open_on_click(true);
     let mut s = scenario(move || combobox_ui_held(value, held.clone(), config));
     let c = combo();
     s.act("focus", || c.field().focus.focus());
@@ -1674,11 +1650,7 @@ fn each_reset_option_puts_the_text_back_after_a_choice_on_its_own() {
     ] {
         let value = Signal::new(None);
         let open = Signal::new(false);
-        let config = ComboboxConfig {
-            reset_on_close: close,
-            reset_on_select: select,
-            ..ComboboxConfig::REKA
-        };
+        let config = ComboboxConfig::REKA.reset_on_close(close).reset_on_select(select);
         let mut s = scenario(move || combobox_ui_with(value, open, config));
         let c = combo();
         s.act("focus", || c.field().focus.focus());
@@ -1757,11 +1729,9 @@ fn typing_in_a_closed_combobox_with_a_value_highlights_the_first_match_not_the_c
     s.act("focus", || c.field().focus.focus());
     s.settle().expect("settled");
     // The platform's select-all, so the typing replaces the value's text.
-    let all = Modifiers {
-        command: cfg!(target_os = "macos"),
-        control: !cfg!(target_os = "macos"),
-        ..Modifiers::default()
-    };
+    let all = Modifiers::default()
+        .command(cfg!(target_os = "macos"))
+        .control(!cfg!(target_os = "macos"));
     s.shortcut('a', all);
     s.settle().expect("settled");
     typed(&mut s, "a");
@@ -2079,10 +2049,7 @@ fn an_arrow_in_a_combobox_or_a_tags_input_runs_no_value_watch_and_copies_no_text
 #[test]
 fn a_tags_input_pastes_its_pieces_and_leaves_the_draft() {
     let tags = Signal::new(vec!["apple".to_owned()]);
-    let config = TagsConfig {
-        add_on_paste: true,
-        ..TagsConfig::default()
-    };
+    let config = TagsConfig::default().add_on_paste(true);
     let (mut s, input) = tags_scenario(tags, config);
     s.act("focus", || input.field().focus.focus());
     s.settle().expect("settled");
@@ -2118,12 +2085,7 @@ fn a_tags_input_pastes_its_pieces_and_leaves_the_draft() {
 #[test]
 fn a_tags_input_adds_on_tab_and_blur_up_to_its_limit() {
     let tags = Signal::new(Vec::new());
-    let config = TagsConfig {
-        add_on_tab: true,
-        add_on_blur: true,
-        max: 2,
-        ..TagsConfig::default()
-    };
+    let config = TagsConfig::default().add_on_tab(true).add_on_blur(true).max(2);
     let (mut s, input) = tags_scenario(tags, config);
     s.act("focus", || input.field().focus.focus());
     s.settle().expect("settled");
@@ -2131,11 +2093,7 @@ fn a_tags_input_adds_on_tab_and_blur_up_to_its_limit() {
     plain(&mut s, NamedKey::Tab);
     assert_eq!(tags.get_untracked(), ["a"], "Tab adds, trimmed");
     assert!(focused(&mut s, input.field().focus), "and focus stays");
-    let empty_tab = gui::KeyEvent {
-        key: gui::Key::Named(NamedKey::Tab),
-        text: None,
-        modifiers: Modifiers::default(),
-    };
+    let empty_tab = gui::KeyEvent::for_test(gui::Key::Named(NamedKey::Tab), None, Modifiers::default());
     assert!(!input.key(&empty_tab), "an empty draft: Tab is left to move focus");
     assert_eq!(tags.get_untracked(), ["a"]);
     typed(&mut s, "b");
@@ -2162,10 +2120,7 @@ fn focus_moving_into_the_list_the_field_controls_adds_no_draft() {
         let h = Rc::clone(&h);
         gui::component::once::component(move || {
             let field = TextField::new("");
-            let config = TagsConfig {
-                add_on_blur: true,
-                ..TagsConfig::default()
-            };
+            let config = TagsConfig::default().add_on_blur(true);
             let input = TagsInput::strings(Bound::new(tags), field, config, Direction::Ltr.into());
             let (option, outside) = (FocusHandle::new(), FocusHandle::new());
             h.set(Some((input, option, outside)));
@@ -2319,13 +2274,13 @@ fn data() -> TreeData<Node3, &'static str> {
         },
         leaf("readme"),
     ];
-    TreeData {
-        roots: Rc::new(move || roots.clone()),
-        children: Rc::new(|n: &Node3| n.children.clone()),
-        key: Rc::new(|n: &Node3| n.key),
-        label: Rc::new(|n: &Node3| n.key.to_owned()),
-        availability: Rc::new(|n: &Node3| Availability::from_disabled(n.disabled)),
-    }
+    TreeData::new(
+        Rc::new(move || roots.clone()),
+        Rc::new(|n: &Node3| n.children.clone()),
+        Rc::new(|n: &Node3| n.key),
+        Rc::new(|n: &Node3| n.key.to_owned()),
+        Rc::new(|n: &Node3| Availability::from_disabled(n.disabled)),
+    )
 }
 
 type TestTree = Tree<Node3, &'static str, Vec<&'static str>>;
@@ -2338,10 +2293,7 @@ fn tree_scenario(
     tree_scenario_with(
         value,
         expanded,
-        TreeConfig {
-            behavior,
-            propagate: false,
-        },
+        TreeConfig::default().behavior(behavior).propagate(false),
     )
 }
 
@@ -2393,8 +2345,8 @@ fn a_tree_shows_new_data_without_being_made_again() {
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
         gui::component::once::component(move || {
-            let data = TreeData {
-                roots: Rc::new(move || {
+            let data = TreeData::new(
+                Rc::new(move || {
                     roots
                         .get()
                         .into_iter()
@@ -2404,21 +2356,18 @@ fn a_tree_shows_new_data_without_being_made_again() {
                         })
                         .collect()
                 }),
-                children: Rc::new(move |n: &Node3| {
-                    n.children.as_ref().map(|_| files.get().into_iter().map(leaf).collect())
-                }),
-                key: Rc::new(|n: &Node3| n.key),
-                label: Rc::new(|n: &Node3| n.key.to_owned()),
-                availability: Rc::new(|_: &Node3| Availability::Enabled),
-            };
+                Rc::new(move |n: &Node3| n.children.as_ref().map(|_| files.get().into_iter().map(leaf).collect())),
+                Rc::new(|n: &Node3| n.key),
+                Rc::new(|n: &Node3| n.key.to_owned()),
+                Rc::new(|_: &Node3| Availability::Enabled),
+            );
             let tree: TestTree = Tree::new(
                 data,
                 Bound::new(value),
                 Bound::new(expanded),
-                TreeConfig {
-                    behavior: primitives::SelectionBehavior::Toggle,
-                    propagate: true,
-                },
+                TreeConfig::default()
+                    .behavior(primitives::SelectionBehavior::Toggle)
+                    .propagate(true),
                 Direction::Ltr.into(),
             );
             h.set(Some(tree));
@@ -2514,10 +2463,9 @@ fn a_propagating_tree_chooses_alike_by_key_and_by_click() {
     let (mut s, tree) = tree_scenario_with(
         value,
         expanded,
-        TreeConfig {
-            behavior: primitives::SelectionBehavior::Toggle,
-            propagate: true,
-        },
+        TreeConfig::default()
+            .behavior(primitives::SelectionBehavior::Toggle)
+            .propagate(true),
     );
     let state = |key: &str| {
         gui::untracked(|| {
@@ -2604,7 +2552,7 @@ fn palette_of(items: usize) -> Arc<Vec<CommandSection>> {
     Arc::new(vec![
         CommandSection::group(
             Some("Letters"),
-            [CommandItem::new("alpha"), CommandItem::disabled("beta")],
+            [CommandItem::new("alpha"), CommandItem::new("beta").disabled(true)],
         ),
         CommandSection::Separator,
         CommandSection::group(
@@ -2652,10 +2600,11 @@ fn command_scenario_of(
                 let body = gui::list::virtual_each_in(
                     &model.state,
                     model.clone(),
-                    move |i| flat.with(|f| f.0.key(usize::try_from(i).unwrap_or(usize::MAX))),
+                    move |i| flat.with(|f| f.rows().key(usize::try_from(i).unwrap_or(usize::MAX))),
                     move |row| {
                         let record = flat.with_untracked(|f| {
-                            f.0.rows
+                            f.rows()
+                                .rows
                                 .get(usize::try_from(row.index_untracked()).unwrap_or(usize::MAX))
                                 .copied()
                         });
@@ -2670,8 +2619,9 @@ fn command_scenario_of(
                                     (false, section, item),
                                     move || {
                                         flat.with(|f| {
-                                            f.0.item_position(usize::try_from(row.index()).ok()?)
-                                                .map(|p| (p, f.0.item_count()))
+                                            f.rows()
+                                                .item_position(usize::try_from(row.index()).ok()?)
+                                                .map(|p| (p, f.rows().item_count()))
                                         })
                                     },
                                 )
@@ -2788,11 +2738,7 @@ fn a_listbox_key_reports_what_it_did() {
         let list: ListCore<String> = ListCore::new(ListConfig::LISTBOX);
         let value: Bound<Option<String>> = Bound::new(Signal::new(None));
         for k in [NamedKey::ArrowDown, NamedKey::Enter, NamedKey::Tab] {
-            let ev = gui::KeyEvent {
-                key: gui::Key::Named(k),
-                text: None,
-                modifiers: Modifiers::default(),
-            };
+            let ev = gui::KeyEvent::for_test(gui::Key::Named(k), None, Modifiers::default());
             keys.push(list.key(&ev, &items[..], Some(value)));
         }
     });
@@ -3209,7 +3155,7 @@ fn a_popup_search_field_never_claims_the_openers_reference() {
                     div()
                         .role(gui::Role::Button)
                         .aria_label("Probe")
-                        .controls(combo.linked().trigger),
+                        .controls(combo.linked().trigger_ref()),
                 )
         })
         .into_element()
@@ -3301,16 +3247,16 @@ gui::engine_local! {
 /// A tree of `roots` roots of `kids` leaves each, every root open, and a
 /// count of the times its children were asked.
 fn wide_tree(roots: usize, kids: usize) -> TreeData<(usize, usize), (usize, usize)> {
-    TreeData {
-        roots: Rc::new(move || (0..roots).map(|r| (r, usize::MAX)).collect()),
-        children: Rc::new(move |n: &(usize, usize)| {
+    TreeData::new(
+        Rc::new(move || (0..roots).map(|r| (r, usize::MAX)).collect()),
+        Rc::new(move |n: &(usize, usize)| {
             TREE_CHILD_READS.set(TREE_CHILD_READS.get() + 1);
             (n.1 == usize::MAX).then(|| (0..kids).map(|k| (n.0, k)).collect())
         }),
-        key: Rc::new(|n: &(usize, usize)| *n),
-        label: Rc::new(|n: &(usize, usize)| format!("{}.{}", n.0, n.1)),
-        availability: Rc::new(|_: &(usize, usize)| Availability::Enabled),
-    }
+        Rc::new(|n: &(usize, usize)| *n),
+        Rc::new(|n: &(usize, usize)| format!("{}.{}", n.0, n.1)),
+        Rc::new(|_: &(usize, usize)| Availability::Enabled),
+    )
 }
 
 #[test]
@@ -3372,13 +3318,13 @@ fn a_tree_of_a_million_rows_reads_its_rows_once() {
 fn a_tree_of_any_depth_lays_out() {
     // A chain 200 000 deep, open all the way: no recursion to overflow.
     const DEPTH: usize = 200_000;
-    let data = TreeData {
-        roots: Rc::new(|| vec![0_usize]),
-        children: Rc::new(|n: &usize| (*n + 1 < DEPTH).then(|| vec![*n + 1])),
-        key: Rc::new(|n: &usize| *n),
-        label: Rc::new(|n: &usize| n.to_string()),
-        availability: Rc::new(|_: &usize| Availability::Enabled),
-    };
+    let data = TreeData::new(
+        Rc::new(|| vec![0_usize]),
+        Rc::new(|n: &usize| (*n + 1 < DEPTH).then(|| vec![*n + 1])),
+        Rc::new(|n: &usize| *n),
+        Rc::new(|n: &usize| n.to_string()),
+        Rc::new(|_: &usize| Availability::Enabled),
+    );
     let expanded: Signal<Vec<usize>> = Signal::new((0..DEPTH).collect());
     let value: Signal<Vec<usize>> = Signal::new(Vec::new());
     let mut s = scenario(|| div().into_element());
@@ -3387,10 +3333,9 @@ fn a_tree_of_any_depth_lays_out() {
             data,
             Bound::new(value),
             Bound::new(expanded),
-            TreeConfig {
-                behavior: primitives::SelectionBehavior::Toggle,
-                propagate: true,
-            },
+            TreeConfig::default()
+                .behavior(primitives::SelectionBehavior::Toggle)
+                .propagate(true),
             Direction::Ltr.into(),
         );
         let rows = gui::untracked(|| tree.rows());
@@ -3438,11 +3383,11 @@ fn a_tags_input_that_cannot_be_used_adds_nothing() {
     let tags = Signal::new(Vec::new());
     let (mut s, input) = tags_scenario(
         tags,
-        TagsConfig {
-            delimiter: primitives::tags_input::Delimiter::Pattern(regex::Regex::new("[;|]").expect("a pattern")),
-            add_on_blur: true,
-            ..TagsConfig::default()
-        },
+        TagsConfig::default()
+            .delimiter(primitives::tags_input::Delimiter::Pattern(
+                regex::Regex::new("[;|]").expect("a pattern"),
+            ))
+            .add_on_blur(true),
     );
     s.act("focus", || input.field().focus.focus());
     s.settle().expect("settled");
@@ -4054,13 +3999,13 @@ fn twin_tree(roots: Signal<Vec<u8>>, held: &Held<Tree<Twin, Twin, Vec<Twin>>>) -
     scenario(move || {
         let h = Rc::clone(&h);
         gui::component::once::component(move || {
-            let data = TreeData {
-                roots: Rc::new(move || roots.get().into_iter().map(Twin).collect()),
-                children: Rc::new(|_: &Twin| None),
-                key: Rc::new(Twin::clone),
-                label: Rc::new(|n: &Twin| format!("row {}", n.0)),
-                availability: Rc::new(|_: &Twin| Availability::Enabled),
-            };
+            let data = TreeData::new(
+                Rc::new(move || roots.get().into_iter().map(Twin).collect()),
+                Rc::new(|_: &Twin| None),
+                Rc::new(Twin::clone),
+                Rc::new(|n: &Twin| format!("row {}", n.0)),
+                Rc::new(|_: &Twin| Availability::Enabled),
+            );
             let tree: Tree<Twin, Twin, Vec<Twin>> = Tree::new(
                 data,
                 Bound::new(value),
@@ -4095,13 +4040,13 @@ fn virtual_rows_whose_keys_hash_alike_each_render_their_component() {
     let expanded: Signal<Vec<Twin>> = Signal::new(Vec::new());
     let mut s = scenario(move || {
         gui::component::once::component(move || {
-            let data = TreeData {
-                roots: Rc::new(|| vec![Twin(1), Twin(2)]),
-                children: Rc::new(move |node: &Twin| (node.0 == 1 && has_child.get()).then(|| vec![Twin(3)])),
-                key: Rc::new(Twin::clone),
-                label: Rc::new(|n: &Twin| format!("row {}", n.0)),
-                availability: Rc::new(|_: &Twin| Availability::Enabled),
-            };
+            let data = TreeData::new(
+                Rc::new(|| vec![Twin(1), Twin(2)]),
+                Rc::new(move |node: &Twin| (node.0 == 1 && has_child.get()).then(|| vec![Twin(3)])),
+                Rc::new(Twin::clone),
+                Rc::new(|n: &Twin| format!("row {}", n.0)),
+                Rc::new(|_: &Twin| Availability::Enabled),
+            );
             let tree: Tree<Twin, Twin, Vec<Twin>> = Tree::new(
                 data,
                 Bound::new(value),

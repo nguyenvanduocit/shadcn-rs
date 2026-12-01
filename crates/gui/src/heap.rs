@@ -66,7 +66,8 @@ fn start() {
 }
 
 /// The process's heap at one moment.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Heap {
     /// Allocations (reallocations included) since the process started.
     pub allocations: usize,
@@ -92,7 +93,8 @@ impl Heap {
 }
 
 /// What one thread allocated.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ThreadHeap {
     /// Allocations (reallocations included) made on the thread.
     pub allocations: u64,

@@ -17,8 +17,10 @@ use crate::value::{Convert, Inline};
 /// A size or offset along one axis.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum Length {
+    /// Let the layout algorithm determine this length from its context.
     #[default]
     Auto,
+    /// Absolute distance in logical pixels.
     Px(f32),
     /// A fraction of the containing block, `0.0..=1.0`.
     Fraction(f32),
@@ -27,7 +29,9 @@ pub enum Length {
     FitContent,
     /// `calc(fraction × 100% + px)` (`max-w-[calc(100%-2rem)]`).
     Calc {
+        /// Multiplier of the containing block's reference length.
         fraction: f32,
+        /// Absolute distance added to the percentage term.
         px: f32,
     },
 }
@@ -90,13 +94,18 @@ impl Convert<Edges<Length>> for Length {
 /// One value per side.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Edges<T> {
+    /// Value at the physical top edge.
     pub top: T,
+    /// Value at the physical right edge.
     pub right: T,
+    /// Value at the physical bottom edge.
     pub bottom: T,
+    /// Value at the physical left edge.
     pub left: T,
 }
 
 impl<T: Copy> Edges<T> {
+    /// Apply the same value to all four physical edges.
     #[must_use]
     pub const fn all(v: T) -> Self {
         Self {
@@ -120,13 +129,18 @@ impl<T: Copy> Edges<T> {
 /// Corner radii in pixels, clockwise from the top-left.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Corners<T = f32> {
+    /// Radius at the upper left corner.
     pub top_left: T,
+    /// Radius at the upper right corner.
     pub top_right: T,
+    /// Radius at the lower right corner.
     pub bottom_right: T,
+    /// Radius at the lower left corner.
     pub bottom_left: T,
 }
 
 impl<T: Copy> Corners<T> {
+    /// Apply the same radius to all four corners.
     #[must_use]
     pub const fn all(r: T) -> Self {
         Self {
@@ -168,30 +182,41 @@ impl Corners {
         }
     }
 
+    /// Whether every corner has zero radius.
     #[must_use]
     pub fn is_zero(&self) -> bool {
         self.top_left <= 0.0 && self.top_right <= 0.0 && self.bottom_right <= 0.0 && self.bottom_left <= 0.0
     }
 }
 
+/// Selects the algorithm used to place this box's children in CSS layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Display {
+    /// Lay children out in block flow.
     #[default]
     Block,
+    /// Distribute children along the flex main axis.
     Flex,
+    /// Place children into grid tracks.
     Grid,
+    /// Exclude the box and its descendants from layout and paint.
     None,
 }
 
+/// Determines whether a box occupies space in the normal flow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Position {
+    /// Keep the box in flow and apply any relative inset.
     #[default]
     Relative,
+    /// Place the box against its containing block outside normal flow.
     Absolute,
 }
 
+/// Controls clipping and scrolling where content extends past the box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Overflow {
+    /// Allow content to paint beyond the box.
     #[default]
     Visible,
     /// Children are clipped to the padding box.
@@ -200,44 +225,66 @@ pub enum Overflow {
     Scroll,
 }
 
+/// Order and orientation of the main axis in flex layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum FlexDirection {
+    /// Place items along the inline axis in reading order.
     #[default]
     Row,
+    /// Place items from top to bottom.
     Column,
+    /// Place items opposite to inline reading order.
     RowReverse,
+    /// Place items from bottom to top.
     ColumnReverse,
 }
 
 /// `align-items`, `align-self`, `justify-items`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
+    /// Place the item against the starting edge.
     Start,
+    /// Center the item in the available space.
     Center,
+    /// Place the item against the ending edge.
     End,
+    /// Expand an auto-sized item to fill the available cross size.
     Stretch,
+    /// Line up the items' baselines.
     Baseline,
 }
 
 /// `justify-content`, `align-content`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Justify {
+    /// Pack the tracks or items against the start.
     Start,
+    /// Center the group within the container.
     Center,
+    /// Pack the group against the end.
     End,
+    /// Distribute free space between adjacent items.
     Between,
+    /// Distribute free space around items, leaving half-gaps at the edges.
     Around,
+    /// Leave equal gaps between items and at both edges.
     Evenly,
+    /// Distribute remaining space by stretching eligible tracks or lines.
     Stretch,
 }
 
 /// One grid track.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Track {
+    /// Share of the remaining space after non-flexible tracks are sized.
     Fr(f32),
+    /// Fixed track breadth in logical pixels.
     Px(f32),
+    /// Size the track from its items and available space.
     Auto,
+    /// Use the largest minimum-content contribution.
     MinContent,
+    /// Use the largest maximum-content contribution.
     MaxContent,
 }
 
@@ -261,6 +308,7 @@ impl Track {
 pub struct GridSpan {
     /// 1-based start line; `None` lets auto-placement choose.
     pub start: Option<i16>,
+    /// Number of consecutive tracks occupied by the item.
     pub span: Option<u16>,
 }
 
@@ -272,15 +320,23 @@ impl GridSpan {
     }
 }
 
+/// Pointer shape requested while the pointer is over the box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Cursor {
+    /// Use the platform's ordinary pointer.
     #[default]
     Default,
+    /// Indicate an activatable link or control.
     Pointer,
+    /// Indicate selectable or editable text.
     Text,
+    /// Indicate an unavailable action.
     NotAllowed,
+    /// Indicate an object that can be dragged.
     Grab,
+    /// Indicate a draggable boundary between columns.
     ResizeColumn,
+    /// Indicate a draggable boundary between rows.
     ResizeRow,
     /// Resizes along either horizontal way (`ew-resize`).
     ResizeEastWest,
@@ -289,14 +345,20 @@ pub enum Cursor {
     /// Resizes only toward the east (`e-resize`): what a splitter at its
     /// limit shows, as VS Code does.
     ResizeEast,
+    /// Indicate that resizing can continue toward the west.
     ResizeWest,
+    /// Indicate that resizing can continue toward the north.
     ResizeNorth,
+    /// Indicate that resizing can continue toward the south.
     ResizeSouth,
     /// Resizes only toward the north-east (`ne-resize`), and so on: two
     /// splitter handles crossing, each at a limit.
     ResizeNorthEast,
+    /// Indicate that resizing can continue toward the northwest.
     ResizeNorthWest,
+    /// Indicate that resizing can continue toward the southeast.
     ResizeSouthEast,
+    /// Indicate that resizing can continue toward the southwest.
     ResizeSouthWest,
     /// Moves either way (`move`): two splitter handles crossing.
     Move,
@@ -304,12 +366,45 @@ pub enum Cursor {
 
 /// A box shadow; `inset` shadows are not drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[non_exhaustive]
 pub struct Shadow {
+    /// Horizontal displacement from the casting box, in logical pixels.
     pub x: f32,
+    /// Vertical displacement from the casting box, in logical pixels.
     pub y: f32,
+    /// Blur radius in logical pixels.
     pub blur: f32,
+    /// Distance the shadow shape expands before blurring.
     pub spread: f32,
+    /// Tint and opacity of the shadow.
     pub color: Color,
+}
+
+impl Shadow {
+    /// A shadow of this color with zero displacement, spread and blur.
+    #[must_use]
+    pub const fn new(color: Color) -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            blur: 0.0,
+            spread: 0.0,
+            color,
+        }
+    }
+
+    gui_api!(
+        /// Set [`x`](Self::x).
+        x: f32 => [const],
+        /// Set [`y`](Self::y).
+        y: f32 => [const],
+        /// Set [`blur`](Self::blur).
+        blur: f32 => [const],
+        /// Set [`spread`](Self::spread).
+        spread: f32 => [const],
+        /// Set [`color`](Self::color).
+        color: Color => [const],
+    );
 }
 
 /// A node's box shadows, painted first to last, kept inline
@@ -331,13 +426,27 @@ pub type Filters = Inline<Filter, 2>;
 /// `outline-offset`. The two differ only at corners smaller than the
 /// distance out ([`RingCorners`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Ring {
+    /// Thickness of the painted ring in logical pixels.
     pub width: f32,
     /// Pixels between the border box and the ring; negative draws it inside.
     pub offset: f32,
+    /// Tint and opacity of the ring.
     pub color: Color,
     /// How the ring's corners grow from the shape's.
     pub corners: RingCorners,
+}
+
+impl Ring {
+    gui_api!(
+        /// Set [`width`](Self::width).
+        width: f32 => [const],
+        /// Set [`color`](Self::color).
+        color: Color => [const],
+        /// Set [`corners`](Self::corners).
+        corners: RingCorners => [const],
+    );
 }
 
 /// How a ring's corners grow from the shape's, as Chrome draws each.
@@ -395,12 +504,17 @@ impl Ring {
 /// as CSS resolves `currentColor` at used-value time.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum StopColor {
+    /// Use a fixed colour independently of the node's text colour.
     Color(Color),
     /// `oklch(from currentColor max(floor, l + lift) c h / calc(alpha * alpha_scale + alpha_add))`.
     Current {
+        /// Lower bound on adjusted OKLCH lightness.
         lightness_floor: f32,
+        /// Amount added to the inherited lightness before applying the floor.
         lightness_lift: f32,
+        /// Multiplier applied to the inherited alpha.
         alpha_scale: f32,
+        /// Amount added to the scaled alpha before clamping.
         alpha_add: f32,
     },
 }
@@ -418,7 +532,7 @@ impl StopColor {
     #[must_use]
     pub fn resolve(self, current: Color) -> Color {
         match self {
-            Self::Color(c) => c,
+            Self::Color(c) => c.normalized(),
             Self::Current {
                 lightness_floor,
                 lightness_lift,
@@ -426,7 +540,7 @@ impl StopColor {
                 alpha_add,
             } => {
                 let [l, a, b] = current.to_oklab();
-                let alpha = current.a.mul_add(alpha_scale, alpha_add).clamp(0.0, 1.0);
+                let alpha = current.to_rgba()[3].mul_add(alpha_scale, alpha_add);
                 // CSS clamps OKLCH lightness to 0..=1.
                 let l = (l + lightness_lift).max(lightness_floor).clamp(0.0, 1.0);
                 Color::oklab([l, a, b], alpha)
@@ -440,8 +554,11 @@ impl StopColor {
 /// the node's `0`.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Calc {
+    /// Multiplier of the property's reference length.
     pub fraction: f32,
+    /// Additive distance in logical pixels.
     pub px: f32,
+    /// Distance in units of the font's zero glyph advance.
     pub ch: f32,
 }
 
@@ -453,6 +570,7 @@ impl Convert<Calc> for f32 {
 }
 
 impl Calc {
+    /// Construct a length relative to the property's percentage basis.
     #[must_use]
     pub const fn fraction(fraction: f32) -> Self {
         Self {
@@ -462,6 +580,7 @@ impl Calc {
         }
     }
 
+    /// Construct a length independent of font and containing-box size.
     #[must_use]
     pub const fn px(px: f32) -> Self {
         Self {
@@ -481,7 +600,9 @@ impl Calc {
 /// One colour stop of a gradient, placed along the gradient line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stop {
+    /// Colour sampled at the stop.
     pub color: StopColor,
+    /// Position along the gradient line.
     pub at: Calc,
 }
 
@@ -491,16 +612,34 @@ pub type Stops = Inline<Stop, 4>;
 
 /// CSS `linear-gradient(<angle>, <stops>)`, interpolated in OKLab.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct LinearGradient {
     /// CSS degrees: 0 points up, 90 right, 180 down.
     pub angle: f32,
+    /// Colour transitions in gradient order.
     pub stops: Stops,
+}
+
+impl LinearGradient {
+    /// Paint the ordered stops along the supplied CSS angle in degrees.
+    #[must_use]
+    pub fn new(angle: f32, stops: Stops) -> Self {
+        Self { angle, stops }
+    }
+
+    gui_api!(
+        /// Set [`angle`](Self::angle).
+        angle: f32 => [const],
+        /// Set [`stops`](Self::stops).
+        stops: Stops => [],
+    );
 }
 
 /// Where a node's whole background shows, its colour and its image alike
 /// (CSS `background-clip`): one value per node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum BackgroundClip {
+    /// Paint up to the outside edge of the border.
     #[default]
     BorderBox,
     /// Inside the border, along its inner corners (`bg-clip-padding`): a
@@ -514,13 +653,32 @@ pub enum BackgroundClip {
 
 /// A gradient background tile (`background-repeat: no-repeat`).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct BackgroundImage {
+    /// Gradient drawn as this background image.
     pub gradient: LinearGradient,
     /// The tile's width and height against the padding box (`background-size`).
     pub size: [Calc; 2],
     /// The tile's offset (`background-position`); as in CSS, the percentage is
     /// of the room left, padding box less tile.
     pub position: [Calc; 2],
+}
+
+impl BackgroundImage {
+    /// Size the gradient to the full padding box.
+    #[must_use]
+    pub fn new(gradient: LinearGradient) -> Self {
+        Self::from(gradient)
+    }
+
+    gui_api!(
+        /// Set [`gradient`](Self::gradient).
+        gradient: LinearGradient => [],
+        /// Set [`size`](Self::size).
+        size: [Calc; 2] => [const],
+        /// Set [`position`](Self::position).
+        position: [Calc; 2] => [const],
+    );
 }
 
 impl From<LinearGradient> for BackgroundImage {
@@ -541,9 +699,12 @@ impl Convert<Option<BackgroundImage>> for LinearGradient {
     }
 }
 
+/// Physical axis used by scrolling and layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {
+    /// Along the width of the viewport.
     Horizontal,
+    /// Along the height of the viewport.
     Vertical,
 }
 
@@ -555,7 +716,9 @@ const FADE_REVEAL: f32 = 96.0;
 /// lies beyond them. A mask gradient whose edge stops follow the scroll
 /// position, as the utility's scroll-driven animation moves them.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ScrollFade {
+    /// Axis along which the fade tracks the scroll position.
     pub axis: Axis,
     /// Fade the top or left edge.
     pub start: bool,
@@ -563,6 +726,30 @@ pub struct ScrollFade {
     pub end: bool,
     /// Full fade size in pixels; `None` is `min(12%, 40px)` of the box.
     pub size: Option<f32>,
+}
+
+impl ScrollFade {
+    /// Fade both ends along this axis using the default fade length.
+    #[must_use]
+    pub const fn new(axis: Axis) -> Self {
+        Self {
+            axis,
+            start: true,
+            end: true,
+            size: None,
+        }
+    }
+
+    gui_api!(
+        /// Set [`axis`](Self::axis).
+        axis: Axis => [const],
+        /// Set [`start`](Self::start).
+        start: bool => [const],
+        /// Set [`end`](Self::end).
+        end: bool => [const],
+        /// Set [`size`](Self::size).
+        size: Option<f32> => [const],
+    );
 }
 
 impl ScrollFade {
@@ -620,7 +807,9 @@ fn ease_in_out(x: f32) -> f32 {
 /// What masks a node's painting, children included (`mask-image`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum MaskImage {
+    /// Use gradient alpha as the mask.
     Linear(LinearGradient),
+    /// Derive the mask from the remaining scroll distance.
     ScrollFade(ScrollFade),
 }
 
@@ -648,19 +837,38 @@ impl Convert<Option<MaskImage>> for ScrollFade {
 /// Paint beyond a solid box: a gradient background, a mask and filters over
 /// the node's painting.
 #[derive(Clone, Debug, PartialEq, Default)]
+#[non_exhaustive]
 pub struct Effects {
+    /// Image painted above the solid background, when supplied.
     pub background_image: Option<BackgroundImage>,
+    /// Alpha mask applied to the node's painting and its children.
     pub mask: Option<MaskImage>,
+    /// Filter functions applied to the subtree in sequence.
     pub filters: Filters,
+}
+
+impl Effects {
+    gui_api!(
+        /// Set [`background_image`](Self::background_image).
+        background_image: Option<BackgroundImage> => [],
+        /// Set [`mask`](Self::mask).
+        mask: Option<MaskImage> => [],
+        /// Set [`filters`](Self::filters).
+        filters: Filters => [],
+    );
 }
 
 /// The generic family a [`FontFamily`] ends in, as CSS names them; what
 /// none of its named fonts has falls back to it, then per script.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GenericFamily {
+    /// Fall back to a face without serifs.
     SansSerif,
+    /// Fall back to a face with serifs.
     Serif,
+    /// Fall back to a fixed-advance face.
     Monospace,
+    /// Use the platform's interface font.
     SystemUi,
 }
 
@@ -669,9 +877,21 @@ pub enum GenericFamily {
 /// [`Self::GEIST_MONO`]); which of them is a design system's "sans" or
 /// "mono" is the design system's to say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct FontFamily {
+    /// Preferred named faces, searched in order.
     pub names: &'static [&'static str],
+    /// Fallback class used after the named faces.
     pub generic: GenericFamily,
+}
+
+impl FontFamily {
+    gui_api!(
+        /// Set [`names`](Self::names).
+        names: &'static [&'static str] => [const],
+        /// Set [`generic`](Self::generic).
+        generic: GenericFamily => [const],
+    );
 }
 
 impl FontFamily {
@@ -700,6 +920,7 @@ impl Default for FontFamily {
     }
 }
 
+/// Alignment of each line inside a paragraph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum TextAlign {
     /// The side lines start from: left, or right under [`Direction::Rtl`]
@@ -708,8 +929,11 @@ pub enum TextAlign {
     Start,
     /// The side lines end on (CSS `end`).
     End,
+    /// Align against the physical left edge.
     Left,
+    /// Center each line horizontally.
     Center,
+    /// Align against the physical right edge.
     Right,
 }
 
@@ -719,8 +943,10 @@ pub enum TextAlign {
 /// node (ADR-0004, ADR-0022).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Direction {
+    /// Lay out in left-to-right reading order.
     #[default]
     Ltr,
+    /// Lay out in right-to-left reading order.
     Rtl,
 }
 
@@ -739,7 +965,9 @@ pub enum WrapStyle {
 /// Line height: a multiple of the font size or an absolute size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LineHeight {
+    /// Line height as a multiple of font size.
     Relative(f32),
+    /// Fixed line height in logical pixels.
     Px(f32),
 }
 
@@ -754,21 +982,30 @@ impl Convert<LineHeight> for f32 {
 /// each field it sets is its subtree's, `None` leaves the enclosing
 /// provider's. Only paragraphs and text fields read it.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[non_exhaustive]
 pub struct TextStyle {
+    /// Override the inherited font size in logical pixels.
     pub size: Option<f32>,
+    /// Override the inherited line spacing.
     pub line_height: Option<LineHeight>,
+    /// Requested font weight, on the CSS numeric scale.
     pub weight: Option<u16>,
+    /// Override the inherited font search order.
     pub family: Option<FontFamily>,
+    /// Override the inherited paragraph alignment.
     pub align: Option<TextAlign>,
     /// Keep the text on one line.
     pub nowrap: Option<bool>,
     /// Cut overflowing text with an ellipsis (implies one line).
     pub truncate: Option<bool>,
+    /// Choose the italic or upright face for this span of content.
     pub italic: Option<bool>,
+    /// Declare an underline at this box.
     pub underline: Option<bool>,
     /// How far below the baseline an underline sits (`underline-offset-*`);
     /// `None` leaves a gap of half the line's thickness, as CSS's `auto`.
     pub underline_offset: Option<f32>,
+    /// Declare a strike through the text at this box.
     pub line_through: Option<bool>,
     /// Letter spacing in em.
     pub tracking: Option<f32>,
@@ -779,6 +1016,41 @@ pub struct TextStyle {
     pub line_clamp: Option<u16>,
     /// How wrapped lines are chosen (`text-wrap`).
     pub wrap_style: Option<WrapStyle>,
+}
+
+impl TextStyle {
+    gui_api!(
+        /// Set [`size`](Self::size).
+        size: Option<f32> => [const],
+        /// Set [`line_height`](Self::line_height).
+        line_height: Option<LineHeight> => [const],
+        /// Set [`weight`](Self::weight).
+        weight: Option<u16> => [const],
+        /// Set [`family`](Self::family).
+        family: Option<FontFamily> => [const],
+        /// Set [`align`](Self::align).
+        align: Option<TextAlign> => [const],
+        /// Set [`nowrap`](Self::nowrap).
+        nowrap: Option<bool> => [const],
+        /// Set [`truncate`](Self::truncate).
+        truncate: Option<bool> => [const],
+        /// Set [`italic`](Self::italic).
+        italic: Option<bool> => [const],
+        /// Set [`underline`](Self::underline).
+        underline: Option<bool> => [const],
+        /// Set [`underline_offset`](Self::underline_offset).
+        underline_offset: Option<f32> => [const],
+        /// Set [`line_through`](Self::line_through).
+        line_through: Option<bool> => [const],
+        /// Set [`tracking`](Self::tracking).
+        tracking: Option<f32> => [const],
+        /// Set [`tabular_nums`](Self::tabular_nums).
+        tabular_nums: Option<bool> => [const],
+        /// Set [`line_clamp`](Self::line_clamp).
+        line_clamp: Option<u16> => [const],
+        /// Set [`wrap_style`](Self::wrap_style).
+        wrap_style: Option<WrapStyle> => [const],
+    );
 }
 
 /// What a container provides to the content of its subtree (ADR-0022,
@@ -821,12 +1093,25 @@ pub struct TextStyle {
 /// enclosing content colour" (`Ink::Content` in `shadcn`) is a provider
 /// leaving [`ContentStyle::color`] `None`.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[non_exhaustive]
 pub struct ContentStyle {
     /// The colour of text and icons, and CSS's `currentColor`.
     pub color: Option<Color>,
+    /// Typography provided to descendant text.
     pub text: TextStyle,
     /// The width and height of an icon that sets no size of its own.
     pub icon_size: Option<f32>,
+}
+
+impl ContentStyle {
+    gui_api!(
+        /// Set [`color`](Self::color).
+        color: Option<Color> => [const],
+        /// Set [`text`](Self::text).
+        text: TextStyle => [const],
+        /// Set [`icon_size`](Self::icon_size).
+        icon_size: Option<f32> => [const],
+    );
 }
 
 /// The decoration lines one box declares, as that box (CSS's decorating
@@ -835,17 +1120,42 @@ pub struct ContentStyle {
 /// by its ascent, a line is as thick as its size makes it) and (an
 /// underline) at that box's offset.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TextDecoration {
+    /// Lines painted from this decoration declaration.
     pub lines: DecorationLines,
+    /// Colour at the box declaring the decoration.
     pub color: Color,
     /// The declaring box's font: its size (the lines' thickness), and with
     /// its family, weight and slant the ascent a line-through sits by.
     pub size: f32,
+    /// Font family used to derive decoration metrics.
     pub family: FontFamily,
+    /// Font weight used to select decoration metrics.
     pub weight: u16,
+    /// Whether the declaring face is italic.
     pub italic: bool,
     /// How far below the baseline an underline sits; `None` is CSS's `auto`.
     pub offset: Option<f32>,
+}
+
+impl TextDecoration {
+    gui_api!(
+        /// Set [`lines`](Self::lines).
+        lines: DecorationLines => [const],
+        /// Set [`color`](Self::color).
+        color: Color => [const],
+        /// Set [`size`](Self::size).
+        size: f32 => [const],
+        /// Set [`family`](Self::family).
+        family: FontFamily => [const],
+        /// Set [`weight`](Self::weight).
+        weight: u16 => [const],
+        /// Set [`italic`](Self::italic).
+        italic: bool => [const],
+        /// Set [`offset`](Self::offset).
+        offset: Option<f32> => [const],
+    );
 }
 
 /// Which lines a box declares: an underline, a line-through, both or
@@ -854,8 +1164,11 @@ pub struct TextDecoration {
 pub struct DecorationLines(u8);
 
 impl DecorationLines {
+    /// An empty set of decoration lines.
     pub const NONE: Self = Self(0);
+    /// Draw a line below the baseline.
     pub const UNDERLINE: Self = Self(1);
+    /// Draw a line through the text.
     pub const LINE_THROUGH: Self = Self(2);
 
     /// The lines `underline` and `line_through` say.
@@ -866,16 +1179,19 @@ impl DecorationLines {
         Self(u | l)
     }
 
+    /// Whether this set includes an underline.
     #[must_use]
     pub const fn underline(self) -> bool {
         self.0 & Self::UNDERLINE.0 != 0
     }
 
+    /// Whether this set includes a line-through.
     #[must_use]
     pub const fn line_through(self) -> bool {
         self.0 & Self::LINE_THROUGH.0 != 0
     }
 
+    /// Whether no decoration lines are selected.
     #[must_use]
     pub const fn is_empty(self) -> bool {
         self.0 == 0
@@ -886,6 +1202,12 @@ impl TextDecoration {
     /// The lines `t` draws when it declares them (none yet).
     #[must_use]
     pub fn of(t: &ResolvedText) -> Self {
+        Self::new(t)
+    }
+
+    /// Start a decoration using the declaring box’s resolved font and colour.
+    #[must_use]
+    pub fn new(t: &ResolvedText) -> Self {
         Self {
             lines: DecorationLines::NONE,
             color: t.color,
@@ -964,7 +1286,7 @@ impl LinkKey {
         Self {
             parent: parent.addr(),
             lines: d.lines,
-            color: [c.r.to_bits(), c.g.to_bits(), c.b.to_bits(), c.a.to_bits()],
+            color: c.to_rgba().map(f32::to_bits),
             size: d.size.to_bits(),
             family: d.family,
             weight: d.weight,
@@ -1055,6 +1377,7 @@ impl TextDecorations {
         *self = chains().push(self, d);
     }
 
+    /// Whether there are no decorations to paint.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_none()
@@ -1103,12 +1426,6 @@ impl TextDecorations {
     pub(crate) fn sweep() {
         chains().sweep();
     }
-
-    /// Links held (every thread's).
-    #[must_use]
-    pub fn held() -> usize {
-        chains().found.values().filter(|w| w.strong_count() > 0).count()
-    }
 }
 
 impl PartialEq for TextDecorations {
@@ -1135,34 +1452,94 @@ impl std::fmt::Debug for TextDecorations {
 /// ([`ContentStyle`]), with the node's [`Direction`]: what a paragraph,
 /// an icon or a text field is drawn with.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ResolvedText {
+    /// Resolved colour used to draw glyphs.
     pub color: Color,
+    /// Resolved font size in logical pixels.
     pub size: f32,
+    /// Resolved line height in logical pixels.
     pub line_height: f32,
+    /// Weight passed to the font matcher.
     pub weight: u16,
+    /// Face search order used for shaping.
     pub family: FontFamily,
+    /// Placement of each line within its paragraph.
     pub align: TextAlign,
+    /// Base reading direction of the paragraph.
     pub direction: Direction,
+    /// Keep the paragraph on a single line.
     pub nowrap: bool,
+    /// Ellipsize overflowing single-line text.
     pub truncate: bool,
+    /// Whether to request an italic face.
     pub italic: bool,
     /// The lines drawn under and over its text, each as the box that
     /// declares it draws it (the box itself, and those enclosing it).
     pub decorations: TextDecorations,
     /// How far below the baseline an underline this box declares sits.
     pub underline_offset: Option<f32>,
+    /// Additional spacing between letters, in em.
     pub tracking: f32,
+    /// Request equal-width digits when the face supports them.
     pub tabular_nums: bool,
+    /// Maximum number of visible lines before ellipsizing.
     pub line_clamp: Option<u16>,
+    /// Line-breaking strategy for wrapped paragraphs.
     pub wrap_style: WrapStyle,
     /// Width and height of an icon that sets no size of its own.
     pub icon_size: f32,
 }
 
 impl ResolvedText {
+    gui_api!(
+        /// Set [`color`](Self::color).
+        color: Color => [const],
+        /// Set [`size`](Self::size).
+        size: f32 => [const],
+        /// Set [`line_height`](Self::line_height).
+        line_height: f32 => [const],
+        /// Set [`weight`](Self::weight).
+        weight: u16 => [const],
+        /// Set [`family`](Self::family).
+        family: FontFamily => [const],
+        /// Set [`align`](Self::align).
+        align: TextAlign => [const],
+        /// Set [`direction`](Self::direction).
+        direction: Direction => [const],
+        /// Set [`nowrap`](Self::nowrap).
+        nowrap: bool => [const],
+        /// Set [`truncate`](Self::truncate).
+        truncate: bool => [const],
+        /// Set [`italic`](Self::italic).
+        italic: bool => [const],
+        /// Set [`decorations`](Self::decorations).
+        decorations: TextDecorations => [],
+        /// Set [`underline_offset`](Self::underline_offset).
+        underline_offset: Option<f32> => [const],
+        /// Set [`tracking`](Self::tracking).
+        tracking: f32 => [const],
+        /// Set [`tabular_nums`](Self::tabular_nums).
+        tabular_nums: bool => [const],
+        /// Set [`line_clamp`](Self::line_clamp).
+        line_clamp: Option<u16> => [const],
+        /// Set [`wrap_style`](Self::wrap_style).
+        wrap_style: WrapStyle => [],
+        /// Set [`icon_size`](Self::icon_size).
+        icon_size: f32 => [],
+    );
+}
+
+impl ResolvedText {
     /// The root's content: 16px/24px normal weight.
     #[must_use]
     pub fn root(color: Color) -> Self {
+        Self::new(color)
+    }
+
+    /// Resolve the root font and paragraph settings with this foreground colour.
+    #[must_use]
+    pub fn new(color: Color) -> Self {
         Self {
             color,
             size: 16.0,
@@ -1340,6 +1717,7 @@ impl Origin {
 /// scales and how far it turns, about [`Origin`]. Moving takes the pointer
 /// along, as in CSS; scaling and turning are painted.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Transform {
     /// `translate`: against the node's own border box.
     pub translate: [Calc; 2],
@@ -1347,10 +1725,27 @@ pub struct Transform {
     /// side the layer opened: tw-animate's `slide-in-from-*` under reka's
     /// `data-side`.
     pub toward_anchor: f32,
+    /// Uniform scale applied about the transform origin.
     pub scale: f32,
     /// Degrees, clockwise.
     pub rotate: f32,
+    /// Pivot for rotating and scaling the box.
     pub origin: Origin,
+}
+
+impl Transform {
+    gui_api!(
+        /// Set [`translate`](Self::translate).
+        translate: [Calc; 2] => [const],
+        /// Set [`toward_anchor`](Self::toward_anchor).
+        toward_anchor: f32 => [const],
+        /// Set [`scale`](Self::scale).
+        scale: f32 => [const],
+        /// Set [`rotate`](Self::rotate).
+        rotate: f32 => [const],
+        /// Set [`origin`](Self::origin).
+        origin: Origin => [const],
+    );
 }
 
 impl Default for Transform {
@@ -1403,9 +1798,13 @@ impl Transform {
 /// A node's scale and turn as painted, about `origin`, in pixels from the
 /// top-left corner of its border box.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Painted {
+    /// Resolved uniform scale about the pivot.
     pub scale: f32,
+    /// Clockwise rotation in degrees.
     pub rotate: f32,
+    /// Pivot in logical pixels relative to the border-box origin.
     pub origin: (f32, f32),
 }
 
@@ -1420,8 +1819,11 @@ impl Painted {
 /// How a flex item grows and shrinks, and from what size (CSS `flex`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flex {
+    /// Relative share of positive free space.
     pub grow: f32,
+    /// Scaled shrink weight when flex items exceed the available size.
     pub shrink: f32,
+    /// Initial main-axis size before distributing free space.
     pub basis: Length,
 }
 
@@ -1453,65 +1855,104 @@ impl Flex {
 /// Which way a grid places items that name no line (`grid-auto-flow`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum GridAutoFlow {
+    /// Fill each row before starting another row.
     #[default]
     Row,
+    /// Fill each column before starting another column.
     Column,
 }
 
 /// Everything about one node's box: layout, paint and the content it provides.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Style {
+    /// CSS algorithm used to lay out this node's children.
     pub display: Display,
     /// Inline-level (`inline-flex`, `inline-block`): in block flow the box
     /// shrinks to fit its content instead of filling the line.
     pub inline: bool,
+    /// Whether the node participates in its parent's normal flow.
     pub position: Position,
+    /// Offsets from the physical sides of the containing block.
     pub inset: Edges<Length>,
+    /// Preferred horizontal size before applying constraints.
     pub width: Length,
+    /// Preferred vertical size before applying constraints.
     pub height: Length,
+    /// Lower bound on the used width.
     pub min_width: Length,
+    /// Lower bound on the used height.
     pub min_height: Length,
+    /// Upper bound on the used width.
     pub max_width: Length,
+    /// Upper bound on the used height.
     pub max_height: Length,
+    /// Preferred width divided by height for aspect-dependent sizing.
     pub aspect_ratio: Option<f32>,
+    /// Space outside the border on each physical side.
     pub margin: Edges<Length>,
     /// `margin-inline-start` (`ms-*`): the left margin, or the right one
     /// under [`Direction::Rtl`]; it wins over the physical side it lands on.
     pub margin_start: Option<Length>,
     /// `margin-inline-end` (`me-*`).
     pub margin_end: Option<Length>,
+    /// Space between the border and content on each physical side.
     pub padding: Edges<f32>,
+    /// Thickness of each physical border in logical pixels.
     pub border_widths: Edges<f32>,
+    /// Main axis and ordering for flex children.
     pub flex_direction: FlexDirection,
+    /// Whether flex items can wrap onto additional lines.
     pub flex_wrap: bool,
+    /// Share of positive free space assigned to this flex item.
     pub flex_grow: f32,
+    /// Weight for reducing this flex item's size when space is short.
     pub flex_shrink: f32,
+    /// Main-axis size used to begin flex distribution.
     pub flex_basis: Length,
+    /// Default alignment for items on the cross or block axis.
     pub align_items: Option<Align>,
+    /// Override the container's alignment for this item.
     pub align_self: Option<Align>,
+    /// Default inline-axis alignment of grid items.
     pub justify_items: Option<Align>,
+    /// Override inline-axis alignment for this grid item.
     pub justify_self: Option<Align>,
+    /// Distribution of free space on the flex main or grid inline axis.
     pub justify_content: Option<Justify>,
+    /// Distribution of free space between flex lines or grid rows.
     pub align_content: Option<Justify>,
     /// Space between rows (`gap-y`).
     pub row_gap: f32,
     /// Space between columns (`gap-x`).
     pub column_gap: f32,
+    /// Track sizes for explicitly declared grid columns.
     pub grid_columns: Tracks,
+    /// Track sizes for explicitly declared grid rows.
     pub grid_rows: Tracks,
+    /// Sizing pattern for implicitly created grid rows.
     pub grid_auto_rows: Tracks,
+    /// Direction used to place grid items without explicit tracks.
     pub grid_auto_flow: GridAutoFlow,
+    /// Starting line and span of this item on the column axis.
     pub grid_column: GridSpan,
+    /// Starting line and span of this item on the row axis.
     pub grid_row: GridSpan,
+    /// Treatment of content exceeding the horizontal bounds.
     pub overflow_x: Overflow,
+    /// Treatment of content exceeding the vertical bounds.
     pub overflow_y: Overflow,
 
+    /// Solid colour painted behind the node's content.
     pub background: Option<Color>,
+    /// Colour painted within the border widths.
     pub border_color: Option<Color>,
     /// The outline everything of the node follows: background, border,
     /// ring, shadows, clip, hit testing.
     pub shape: crate::shape::Shape,
+    /// Shadows cast from this node's box.
     pub shadows: Shadows,
+    /// Additional outline painted around the node.
     pub ring: Option<Ring>,
     /// Decoration beyond the box: an edge bar, an inset layer, a border
     /// over the content, a blurred backdrop.
@@ -1521,11 +1962,13 @@ pub struct Style {
     pub hit_slop: Edges<f32>,
     /// Multiplies the alpha of everything this node and its children paint.
     pub opacity: f32,
+    /// Pointer shape requested when this node is hit.
     pub cursor: Option<Cursor>,
     /// Where this node's painting moves, scales and turns (`translate`, `scale`, `rotate`).
     pub transform: Transform,
     /// Hidden but still laid out (`invisible`).
     pub invisible: bool,
+    /// Gradient, masking and filter operations on this subtree.
     pub effects: Effects,
     /// How it moves: transitions and keyframe animations. Shared, as few
     /// nodes move and every node carries a style: cloning a style to
@@ -1548,6 +1991,31 @@ pub struct Style {
     pub direction: Option<Direction>,
     /// What it provides to the text and icons of its subtree.
     pub content: ContentStyle,
+}
+
+impl Style {
+    gui_api!(
+        /// Set [`border_widths`](Self::border_widths).
+        border_widths: Edges<f32> => [const],
+        /// Set [`shadows`](Self::shadows).
+        shadows: Shadows => [],
+        /// Set [`decoration`](Self::decoration).
+        decoration: crate::shape::Decoration => [],
+        /// Set [`transform`](Self::transform).
+        transform: Transform => [const],
+        /// Set [`effects`](Self::effects).
+        effects: Effects => [],
+        /// Set the motion configuration, or clear it to disable motion.
+        motion: Option<Rc<MotionStyle>> => [],
+        /// Set [`stroke_width`](Self::stroke_width).
+        stroke_width: f32 => [const],
+        /// Set [`placeholder_color`](Self::placeholder_color).
+        placeholder_color: Option<Color> => [const],
+        /// Set [`selection_color`](Self::selection_color).
+        selection_color: Option<Color> => [const],
+        /// Set [`content`](Self::content).
+        content: ContentStyle => [],
+    );
 }
 
 impl Default for Style {

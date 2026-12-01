@@ -947,7 +947,7 @@ impl GpuRenderer {
     /// The canvas's entry `k` of `plan`.
     fn root_entry(&self, scene: &Scene, plan: &Plan, k: usize) -> Shown {
         let key_of = |e: Entry| match e {
-            Entry::Chunk(i) => scene.chunks.get(i).map_or(0, |c| c.id.0),
+            Entry::Chunk(i) => scene.chunks.get(i).map_or(0, |c| c.id.get()),
             Entry::Layer(l) => {
                 let mut h = DefaultHasher::new();
                 (l, 0x1a7e_u32).hash(&mut h);
@@ -3293,5 +3293,5 @@ fn opaque_over(scene: &Scene, c: usize, r: Rect) -> bool {
     };
     let [x, y, w, h] = phys(bounds, scene.scale);
     let f = crate::convert::i32_to_f32;
-    color.a >= 1.0 && x <= f(r.x0) && y <= f(r.y0) && x + w >= f(r.x1) && y + h >= f(r.y1)
+    color.to_rgba()[3] >= 1.0 && x <= f(r.x0) && y <= f(r.y0) && x + w >= f(r.x1) && y + h >= f(r.y1)
 }

@@ -63,6 +63,7 @@ use crate::roving::{Nav, Roving};
 
 /// When a tab focused from the keyboard is selected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Activation {
     /// As focus reaches it (reka's default).
     #[default]
@@ -73,14 +74,25 @@ pub enum Activation {
 
 /// What the caller decides of a tabs, read when it is used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TabsOptions {
     /// The axis its list runs along: horizontal unless set.
     pub orientation: Axis,
+    /// Determines whether moving focus selects the tab or requires explicit activation.
     pub activation: Activation,
     /// Whether the arrows go on past the ends (reka's `loop`, on).
     pub wrap: Wrap,
     /// Inactive panels stay mounted, hidden and inert.
     pub keep_mounted: bool,
+}
+
+impl TabsOptions {
+    setters!(const
+        orientation: Axis,
+        activation: Activation,
+        wrap: Wrap,
+        keep_mounted: bool,
+    );
 }
 
 impl Default for TabsOptions {
@@ -106,7 +118,8 @@ impl TabsOptions {
 
 /// Where the selected tab lies in its list (reka's `TabsIndicator`'s
 /// three variables), in pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Indicator {
     /// From the list's padding box to the tab, along the list's axis.
     pub position: f32,
@@ -308,6 +321,7 @@ impl<T: Clone + Eq + Hash + 'static> Tabs<T> {
     /// and the nodes issued to the values (let go as the last tab or panel
     /// of a value leaves).
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn kept_tabs(self) -> usize {
         self.tabs.with_untracked(HashMap::len).max(self.links.len())
     }
@@ -370,7 +384,13 @@ impl<T: Clone + Eq + Hash + 'static> Tabs<T> {
     /// sets its thickness, or reads [`Indicator::thickness`].
     #[must_use]
     pub fn indicator_part(self, d: Div) -> Element {
-        let at = move || self.indicator().unwrap_or_default();
+        let at = move || {
+            self.indicator().unwrap_or(Indicator {
+                position: 0.0,
+                size: 0.0,
+                thickness: 0.0,
+            })
+        };
         let d = d.position(Position::Absolute);
         let bar = match gui::untracked(|| self.options()).orientation {
             Axis::Horizontal => d

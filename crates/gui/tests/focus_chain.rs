@@ -21,7 +21,7 @@ fn changed_restore_target_is_used_on_close() -> Result<(), ScenarioError> {
                         Positioning::Fill,
                         div()
                             .layer(move || {
-                                Layer::new().focus_scope(FocusScope::trapped().return_to(if swap.get() {
+                                Layer::new().focus_scope(FocusScope::new().trapped(true).return_to(if swap.get() {
                                     b
                                 } else {
                                     a
@@ -62,7 +62,7 @@ fn removing_scope_preserves_region_focus() -> Result<(), ScenarioError> {
                     Positioning::Fill,
                     div().layer(move || {
                         if scoped.get() {
-                            Layer::new().modal(true).focus_scope(FocusScope::trapped())
+                            Layer::new().modal(true).focus_scope(FocusScope::new().trapped(true))
                         } else {
                             Layer::new()
                         }

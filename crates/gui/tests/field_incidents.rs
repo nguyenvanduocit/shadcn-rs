@@ -60,10 +60,7 @@ fn record_panic(dir: &Path, shifted: bool, replace_hook: bool, cleanup: bool) ->
                 .into_element()
             }
         },
-        gui::RunOptions {
-            field: Some(FieldConfig::new(dir, gui::field::app!())),
-            ..gui::RunOptions::default()
-        },
+        gui::RunOptions::default().field(Some(FieldConfig::new(dir, gui::field::app!()))),
         (100, 100),
         1.0,
         Duration::from_millis(16),
@@ -176,10 +173,7 @@ fn drop_does_not_wait_for_a_busy_handler() {
                     .into_element()
             }
         },
-        gui::RunOptions {
-            field: Some(FieldConfig::new(&dir, gui::field::app!())),
-            ..Default::default()
-        },
+        gui::RunOptions::default().field(Some(FieldConfig::new(&dir, gui::field::app!()))),
         (100, 100),
         1.0,
         Duration::from_millis(16),
@@ -225,10 +219,7 @@ fn abort_is_recovered_by_the_next_open() {
     let open = |path: &Path| {
         gui::offscreen(
             || || div().size(100.0).into_element(),
-            gui::RunOptions {
-                field: Some(FieldConfig::new(path, gui::field::app!())),
-                ..gui::RunOptions::default()
-            },
+            gui::RunOptions::default().field(Some(FieldConfig::new(path, gui::field::app!()))),
             (100, 100),
             1.0,
             Duration::from_millis(16),
@@ -286,10 +277,7 @@ fn a_sixty_millisecond_live_frame_records_one_hang() {
                 div().size(100.0).into_element()
             }
         },
-        gui::RunOptions {
-            field: Some(FieldConfig::new(&dir, gui::field::app!())),
-            ..gui::RunOptions::default()
-        },
+        gui::RunOptions::default().field(Some(FieldConfig::new(&dir, gui::field::app!()))),
         (100, 100),
         1.0,
         Duration::from_millis(16),

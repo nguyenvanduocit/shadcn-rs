@@ -34,18 +34,9 @@ impl Library {
     /// every change.
     pub const fn checks(self) -> Checks {
         match self {
-            Self::Formisch => Checks {
-                on_blur: false,
-                on_change: OnChange::Recheck,
-            },
-            Self::TanStack => Checks {
-                on_blur: false,
-                on_change: OnChange::Clear,
-            },
-            Self::Vee => Checks {
-                on_blur: true,
-                on_change: OnChange::Check,
-            },
+            Self::Formisch => Checks::new(false, OnChange::Recheck),
+            Self::TanStack => Checks::new(false, OnChange::Clear),
+            Self::Vee => Checks::new(true, OnChange::Check),
         }
     }
 }
@@ -804,10 +795,7 @@ impl ArrayCard {
     fn address(library: Library) -> FormField<TextField> {
         // TanStack's demo validates its schema on blur.
         let checks = if library == Library::TanStack {
-            Checks {
-                on_blur: true,
-                on_change: OnChange::Keep,
-            }
+            Checks::new(true, OnChange::Keep)
         } else {
             library.checks()
         };

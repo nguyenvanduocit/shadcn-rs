@@ -142,11 +142,7 @@ fn an_edge_bar_covers_its_side_over_the_border() {
             .height(30.0)
             .border(1.0)
             .border_color(BLUE)
-            .edge_bar(EdgeBar {
-                side: Side::Left,
-                width: 2.0,
-                color: RED,
-            }),
+            .edge_bar(EdgeBar::new(Side::Left, 2.0, RED)),
         60,
         30,
     );
@@ -181,9 +177,9 @@ fn a_background_clipped_to_the_text_paints_no_box() {
             .size(40.0)
             .border(2.0)
             .background(BLUE)
-            .background_image(gui::style::LinearGradient {
-                angle: 90.0,
-                stops: [
+            .background_image(gui::style::LinearGradient::new(
+                90.0,
+                [
                     gui::style::Stop {
                         at: gui::style::Calc::px(0.0),
                         color: gui::style::StopColor::Color(RED),
@@ -194,7 +190,7 @@ fn a_background_clipped_to_the_text_paints_no_box() {
                     },
                 ]
                 .into(),
-            })
+            ))
             .background_clip(BackgroundClip::Text),
         40,
         40,
@@ -240,14 +236,15 @@ fn an_inset_layer_paints_inside_behind_the_content() {
             .size(60.0)
             // A flex container: its child's margin stays inside it.
             .display(Display::Flex)
-            .inset_layer(InsetLayer {
-                inset: Edges::all(8.0),
-                shape: Shape::Rounded(Corners::all(8.0)),
-                background: Some(BLUE),
-                border: 1.0,
-                border_color: Some(RED),
-                shadows: Shadows::new(),
-            })
+            .inset_layer(
+                InsetLayer::default()
+                    .inset(Edges::all(8.0))
+                    .shape(Shape::Rounded(Corners::all(8.0)))
+                    .background(Some(BLUE))
+                    .border(1.0)
+                    .border_color(Some(RED))
+                    .shadows(Shadows::new()),
+            )
             .child(div().margin(20.0).size(20.0).background(Color::BLACK)),
         60,
         60,
@@ -269,19 +266,16 @@ fn an_inset_layer_and_an_overlay_border_lie_inside_the_border() {
             .size(40.0)
             .border(4.0)
             .border_color(Color::BLACK)
-            .inset_layer(InsetLayer {
-                inset: Edges::all(4.0),
-                shape: Shape::Rect,
-                background: Some(BLUE),
-                border: 0.0,
-                border_color: None,
-                shadows: Shadows::new(),
-            })
-            .overlay_border(OverlayBorder {
-                width: 2.0,
-                color: RED,
-                blend: Blend::Normal,
-            }),
+            .inset_layer(
+                InsetLayer::default()
+                    .inset(Edges::all(4.0))
+                    .shape(Shape::Rect)
+                    .background(Some(BLUE))
+                    .border(0.0)
+                    .border_color(None)
+                    .shadows(Shadows::new()),
+            )
+            .overlay_border(OverlayBorder::default().width(2.0).color(RED).blend(Blend::Normal)),
         40,
         40,
     );
@@ -297,11 +291,7 @@ fn an_overlay_border_paints_over_the_children() {
         div()
             .size(40.0)
             .shape(Shape::Stadium)
-            .overlay_border(OverlayBorder {
-                width: 4.0,
-                color: RED,
-                blend: Blend::Normal,
-            })
+            .overlay_border(OverlayBorder::default().width(4.0).color(RED).blend(Blend::Normal))
             .child(div().size(40.0).background(Color::BLACK)),
         40,
         40,
@@ -325,11 +315,7 @@ fn a_darkening_overlay_border_keeps_the_darker_of_each_channel() {
         div()
             .size(40.0)
             .display(Display::Flex)
-            .overlay_border(OverlayBorder {
-                width: 4.0,
-                color: gray,
-                blend: Blend::Darken,
-            })
+            .overlay_border(OverlayBorder::default().width(4.0).color(gray).blend(Blend::Darken))
             .child(div().width(20.0).height(40.0).background(Color::WHITE))
             .child(div().width(20.0).height(40.0).background(Color::BLACK)),
         40,
@@ -354,7 +340,7 @@ fn a_backdrop_blurs_what_lies_below_inside_the_shape() {
         .top(20.0)
         .size(40.0)
         .shape(Shape::Rounded(Corners::all(8.0)))
-        .backdrop(Some(Backdrop::blur(4.0)));
+        .backdrop(Some(Backdrop::new(4.0)));
     let at = paint(
         div().size(80.0).position(Position::Relative).child(stripes).child(menu),
         80,
@@ -393,13 +379,11 @@ fn a_superellipse_clips_its_children_to_its_curve() {
 fn a_superellipse_casts_a_shadow_of_its_curve() {
     let shadowed = |shape: Shape| {
         paint(
-            div().margin(10.0).size(40.0).shape(shape).shadow(Shadow {
-                x: 0.0,
-                y: 0.0,
-                blur: 0.0,
-                spread: 4.0,
-                color: RED,
-            }),
+            div()
+                .margin(10.0)
+                .size(40.0)
+                .shape(shape)
+                .shadow(Shadow::default().x(0.0).y(0.0).blur(0.0).spread(4.0).color(RED)),
             60,
             60,
         )
@@ -533,11 +517,8 @@ fn an_overlay_coming_and_going_records_as_a_cold_frame_does() {
             div()
                 .size(60.0)
                 .overlay_border(move || {
-                    on.get().then_some(OverlayBorder {
-                        width: 1.0,
-                        color: RED,
-                        blend: Blend::Normal,
-                    })
+                    on.get()
+                        .then_some(OverlayBorder::default().width(1.0).color(RED).blend(Blend::Normal))
                 })
                 .child(div().size(30.0).background(Color::BLACK))
                 .into_element()
@@ -560,9 +541,9 @@ fn a_padding_clip_bounds_a_gradient_tile_that_runs_past_the_padding_edge() {
     // `background-clip` is the whole background's: a tile placed 8 px out
     // over the border is cut at the padding edge as the colour fill is.
     let tile = |clip: bool| {
-        let mut img = gui::style::BackgroundImage::from(gui::style::LinearGradient {
-            angle: 90.0,
-            stops: [
+        let mut img = gui::style::BackgroundImage::from(gui::style::LinearGradient::new(
+            90.0,
+            [
                 gui::style::Stop {
                     at: gui::style::Calc::px(0.0),
                     color: gui::style::StopColor::Color(Color::BLACK),
@@ -573,7 +554,7 @@ fn a_padding_clip_bounds_a_gradient_tile_that_runs_past_the_padding_edge() {
                 },
             ]
             .into(),
-        });
+        ));
         img.position = [gui::style::Calc::px(-8.0); 2];
         img.size = [gui::style::Calc::px(64.0); 2];
         paint(
@@ -646,12 +627,13 @@ fn a_background_clip_coming_and_going_records_as_a_cold_frame_does() {
 #[test]
 fn writing_shape_and_decoration_allocates_nothing() {
     let hovered = Signal::new(false);
-    let shadow = |y: f32| Shadow {
-        x: 0.0,
-        y,
-        blur: 2.0 * y,
-        spread: 0.0,
-        color: Color::BLACK.opacity(0.1),
+    let shadow = |y: f32| {
+        Shadow::default()
+            .x(0.0)
+            .y(y)
+            .blur(2.0 * y)
+            .spread(0.0)
+            .color(Color::BLACK.opacity(0.1))
     };
     let mut node = div()
         .shape(move || {
@@ -664,30 +646,31 @@ fn writing_shape_and_decoration_allocates_nothing() {
         .radius_left(move || if hovered.get() { 0.0 } else { 4.0 })
         .ring(move || hovered.get().then_some(Ring::new(3.0, BLUE).offset(2.0)))
         .edge_bar(move || {
-            Some(EdgeBar {
-                side: if hovered.get() { Side::Left } else { Side::Top },
-                width: 2.0,
-                color: RED,
-            })
+            Some(EdgeBar::new(
+                if hovered.get() { Side::Left } else { Side::Top },
+                2.0,
+                RED,
+            ))
         })
         .inset_layer(move || {
-            Some(InsetLayer {
-                inset: Edges::all(if hovered.get() { 8.0 } else { 4.0 }),
-                shape: Shape::Rounded(Corners::all(26.0)),
-                background: Some(Color::WHITE),
-                border: 1.0,
-                border_color: Some(BLUE),
-                shadows: [shadow(1.0), shadow(8.0)].into(),
-            })
+            Some(
+                InsetLayer::default()
+                    .inset(Edges::all(if hovered.get() { 8.0 } else { 4.0 }))
+                    .shape(Shape::Rounded(Corners::all(26.0)))
+                    .background(Some(Color::WHITE))
+                    .border(1.0)
+                    .border_color(Some(BLUE))
+                    .shadows([shadow(1.0), shadow(8.0)].into()),
+            )
         })
         .overlay_border(move || {
-            Some(OverlayBorder {
-                width: 1.0,
-                color: BLUE,
-                blend: if hovered.get() { Blend::Darken } else { Blend::Lighten },
-            })
+            Some(OverlayBorder::default().width(1.0).color(BLUE).blend(if hovered.get() {
+                Blend::Darken
+            } else {
+                Blend::Lighten
+            }))
         })
-        .backdrop(move || Some(Backdrop::blur(if hovered.get() { 40.0 } else { 8.0 })))
+        .backdrop(move || Some(Backdrop::new(if hovered.get() { 40.0 } else { 8.0 })))
         .hit_slop(move || Edges::all(if hovered.get() { 8.0 } else { 0.0 }))
         .background_clip(move || padding(hovered.get()));
     let (style, bindings) = node.style_and_bindings();

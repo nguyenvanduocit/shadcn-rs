@@ -127,10 +127,7 @@ pub fn render() -> Render {
         cx.group(STEPS.map(|entry| {
             horizontal_item(&cx, entry, last, move || {
                 let current = stepper.get();
-                StepOptions {
-                    disabled: entry.0 > current && !fields.valid(current),
-                    ..Default::default()
-                }
+                StepOptions::default().disabled(entry.0 > current && !fields.valid(current))
             })
         }))
         .width(pct(100.0))

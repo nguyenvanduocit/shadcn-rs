@@ -352,12 +352,15 @@ impl std::fmt::Display for Phase {
 /// read it (Chrome's lifecycle asserts): what the earlier phase made from
 /// it is stale on screen until another frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct LateWrite {
+    /// Signal whose write triggered the diagnostic.
     pub signal: SignalRef,
     /// Where the signal was made.
     pub created_at: &'static Location<'static>,
     /// The earliest phase that read it this frame.
     pub read_in: Phase,
+    /// Reactive phase active when the signal was written.
     pub written_in: Phase,
 }
 

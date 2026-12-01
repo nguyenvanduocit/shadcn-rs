@@ -43,11 +43,9 @@ pub fn render() -> Render {
             ))
             .child(demo(
                 "NumberFieldDecimalDemo.vue",
-                field("Number").default_value(5.0).format(NumberFormat {
-                    sign: SignDisplay::ExceptZero,
-                    min_fraction: 1,
-                    ..plain
-                }),
+                field("Number")
+                    .default_value(5.0)
+                    .format(plain.sign(SignDisplay::ExceptZero).min_fraction(1)),
             ))
             .child(demo(
                 "NumberFieldPercentageDemo.vue",

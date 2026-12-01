@@ -30,8 +30,8 @@ use crate::inspect::{self, Footprint, FrameReport, LayoutDiff, Spread, bytes, ms
 use crate::interact::{self, Outcome};
 use crate::layout::{Content, Frame};
 use crate::process;
+use crate::random::Rng;
 use crate::reactive;
-use crate::testing::Rng;
 use crate::window::Input;
 
 /// The devtools' reader of laid-out geometry ([`crate::layout::Sight`]):
@@ -122,17 +122,25 @@ pub const LOG_HANGS: usize = 64;
 /// A frame that took longer than [`HANG`]: what it did, kept after its
 /// report leaves the log (ADR-0023's hang log).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Hang {
+    /// Frame number from the original report, retained after the report ages out.
     pub number: u64,
     /// When it was drawn, since the log started.
     pub at: Duration,
+    /// Per-phase durations for the slow frame.
     pub timings: inspect::Timings,
+    /// Recorded reasons that this frame was scheduled.
     pub causes: Vec<String>,
     /// Instances mounted, layout's counters, chunks recorded, bytes uploaded.
     pub setups: usize,
+    /// Layout work performed during the slow frame.
     pub layout: inspect::LayoutStats,
+    /// Number of paint chunks recorded during this frame.
     pub recorded: usize,
+    /// Bytes uploaded during this frame.
     pub uploaded: u64,
+    /// Heap allocations during the frame when allocation counting was enabled.
     pub allocations: Option<u64>,
 }
 
@@ -218,6 +226,7 @@ impl Default for FrameLog {
 }
 
 impl FrameLog {
+    /// Append a report and retain a separate summary if its duration exceeds the hang threshold.
     pub fn push(&mut self, report: FrameReport) {
         self.seen = self.seen.saturating_add(1);
         if report.timings.total() > HANG {
@@ -237,6 +246,7 @@ impl FrameLog {
         self.hangs.iter()
     }
 
+    /// Borrow the newest report, or return `None` before the first frame.
     pub fn last(&self) -> Option<&FrameReport> {
         self.frames.back().map(|(_, r)| r)
     }

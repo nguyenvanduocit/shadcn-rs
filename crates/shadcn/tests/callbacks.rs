@@ -166,12 +166,9 @@ fn a_sidebar_menu_buttons_click_opens_its_group() {
     use shadcn::{SidebarMenuButtonProps, sidebar_menu_button};
     let open = Signal::new(false);
     let mut s = scenario(move || {
-        let button = sidebar_menu_button(SidebarMenuButtonProps {
-            tooltip: Some("Models".to_owned()),
-            ..SidebarMenuButtonProps::default()
-        })
-        .on_click(move |_| open.update(|o| *o = !*o))
-        .child(gui::text("Models"));
+        let button = sidebar_menu_button(SidebarMenuButtonProps::default().tooltip(Some("Models".to_owned())))
+            .on_click(move |_| open.update(|o| *o = !*o))
+            .child(gui::text("Models"));
         div()
             .width(300.0)
             .child(button)
@@ -376,12 +373,7 @@ fn an_open_tooltip_unmounted_after_its_provider_was_disposed_leaves_it_alone() {
     use primitives::tooltip::{TooltipOptions, TooltipProvider};
     use shadcn::{ButtonSize, ButtonVariant, button, tooltip};
     let scope = gui::Scope::detached();
-    let provider = scope.run(|| {
-        TooltipProvider::new(|| TooltipOptions {
-            delay: Duration::ZERO,
-            ..TooltipOptions::default()
-        })
-    });
+    let provider = scope.run(|| TooltipProvider::new(|| TooltipOptions::default().delay(Duration::ZERO)));
     // Outside any instance: every tooltip's.
     gui::provide(provider);
     let shown = Signal::new(true);

@@ -203,3 +203,47 @@ fn the_vendored_assets_are_the_locked_irosashi() {
         .expect("PROVENANCE.md names the version");
     assert_eq!(locked, vendored, "re-vendor assets/irosashi/ from irosashi {locked}");
 }
+
+#[test]
+fn edited_lines_match_a_fresh_whole_source_tokenization() {
+    use crate::code_block::{LineStore, Tokenizer};
+    let assets = build_highlighter().expect("vendored grammars");
+    let owner = gui::Scope::new();
+    owner.run(|| {
+        let mut store = LineStore {
+            tokenizer: Tokenizer::new("rust"),
+            lines: Vec::new(),
+        };
+        let rows = gui::Signal::new(Vec::new());
+        let inputs = [
+            ("let a = 1;\nlet b = 2;\nlet c = 3;\nlet d = 4;", 4),
+            ("let a = 1;\n/*\nlet c = 3;\nlet d = 4;", 3),
+            ("let a = 1;\n/*\nlet c = 3; */\nlet d = 4;", 2),
+            ("let a = 9;\n/*\nlet c = 3; */\nlet d = 8;", 2),
+            ("let a = 9;\n/*", 0),
+            ("let a = 9;\r\n/*\r\n*/\r\n", 1),
+        ];
+        for (source, expected_work) in inputs {
+            let count = store.update(source, rows);
+            assert_eq!(count, expected_work, "{source}");
+            let expected = tokenize(&assets, source, "rust").expect("cold tokenizer");
+            let actual = store
+                .lines
+                .iter()
+                .map(|line| line.data.tokens.get_untracked().as_ref().clone())
+                .collect::<Vec<_>>();
+            // Theme runs may be merged by the whole-source API. Compare the colour applied to every character.
+            let painted = |rows: &[Vec<HighlightedToken>]| {
+                rows.iter()
+                    .map(|line| {
+                        line.iter()
+                            .flat_map(|t| t.content.chars().map(move |c| (c, t.colors)))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(painted(&actual), painted(&expected), "{source}");
+        }
+    });
+    owner.dispose();
+}

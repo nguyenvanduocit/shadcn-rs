@@ -23,12 +23,15 @@ use crate::style::{Length, Track};
 /// interned once, when the style is built.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Len {
+    /// Resolve the dimension according to the layout algorithm.
     Auto,
+    /// Absolute distance in logical pixels.
     Px(f32),
     /// A fraction of the containing block (`0.5` is 50%).
     Percent(f32),
+    /// Fit the intrinsic content within the available space.
     FitContent,
-    /// An interned [`calc::CalcSum`].
+    /// Resolve the interned sum of the length's pixel and relative terms.
     Calc(usize),
 }
 
@@ -87,42 +90,75 @@ fn rect<T: Copy, U>(r: Rect<T>, f: impl Fn(T) -> U) -> Rect<U> {
     }
 }
 
-/// What a node lays out by.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BoxStyle {
-    pub display: ts::Display,
-    pub direction: ts::Direction,
-    pub position: ts::Position,
-    pub inset: Rect<Len>,
-    pub size: Size<Len>,
-    pub min_size: Size<Len>,
-    pub max_size: Size<Len>,
-    pub aspect_ratio: Option<f32>,
-    pub margin: Rect<Len>,
-    pub padding: Rect<f32>,
-    pub border: Rect<f32>,
-    pub flex_direction: FlexDirection,
-    pub flex_wrap: FlexWrap,
-    pub flex_grow: f32,
-    pub flex_shrink: f32,
-    pub flex_basis: Len,
-    pub align_items: AlignItems,
-    pub align_self: Option<AlignSelf>,
-    pub justify_items: AlignItems,
-    pub justify_self: Option<AlignSelf>,
-    pub justify_content: JustifyContent,
-    pub align_content: AlignContent,
-    pub gap: Size<f32>,
-    pub grid_template_columns: crate::style::Tracks,
-    pub grid_template_rows: crate::style::Tracks,
-    pub grid_auto_rows: crate::style::Tracks,
-    pub grid_auto_flow: GridAutoFlow,
-    pub grid_column: Line<GridPlacement<String>>,
-    pub grid_row: Line<GridPlacement<String>>,
-    pub overflow: Point<Overflow>,
-    /// Which axes of the parent's size its percentages read (the cache key,
-    /// L3), as [`BoxStyle::settled`] last found.
-    pub reads_parent: Size<bool>,
+gui_api! {
+    internal
+    /// What a node lays out by.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct BoxStyle {
+        /// Algorithm used to arrange children of this box.
+        pub display: ts::Display,
+        /// Inline reading direction inherited for layout.
+        pub direction: ts::Direction,
+        /// Whether the node participates in normal flow.
+        pub position: ts::Position,
+        /// Distances from the physical edges of the containing block.
+        pub inset: Rect<Len>,
+        /// Preferred dimensions before applying minimum and maximum constraints.
+        pub size: Size<Len>,
+        /// Lower bounds on the used dimensions.
+        pub min_size: Size<Len>,
+        /// Upper bounds on the used dimensions.
+        pub max_size: Size<Len>,
+        /// Preferred width divided by height for aspect-dependent sizing.
+        pub aspect_ratio: Option<f32>,
+        /// Space outside the border edges.
+        pub margin: Rect<Len>,
+        /// Padding between the border and the content, in logical pixels.
+        pub padding: Rect<f32>,
+        /// Border thickness on the four physical sides.
+        pub border: Rect<f32>,
+        /// Main axis and order for flex children.
+        pub flex_direction: FlexDirection,
+        /// Whether flex items can form multiple lines.
+        pub flex_wrap: FlexWrap,
+        /// Relative share of positive free space for this flex item.
+        pub flex_grow: f32,
+        /// Shrink weight when the available main size is insufficient.
+        pub flex_shrink: f32,
+        /// Main-axis size before flex distribution.
+        pub flex_basis: Len,
+        /// Default cross-axis alignment of the container's items.
+        pub align_items: AlignItems,
+        /// Cross-axis alignment override for this item.
+        pub align_self: Option<AlignSelf>,
+        /// Default inline-axis alignment of grid items.
+        pub justify_items: AlignItems,
+        /// Inline-axis alignment override for this grid item.
+        pub justify_self: Option<AlignSelf>,
+        /// Distribution of remaining space along the main or grid inline axis.
+        pub justify_content: JustifyContent,
+        /// Distribution of remaining space between flex lines or grid rows.
+        pub align_content: AlignContent,
+        /// Horizontal and vertical spacing between tracks.
+        pub gap: Size<f32>,
+        /// Explicit column sizing functions in declaration order.
+        pub grid_template_columns: crate::style::Tracks,
+        /// Explicit row sizing functions in declaration order.
+        pub grid_template_rows: crate::style::Tracks,
+        /// Sizing pattern for automatically created grid rows.
+        pub grid_auto_rows: crate::style::Tracks,
+        /// Direction of automatic grid placement.
+        pub grid_auto_flow: GridAutoFlow,
+        /// Grid lines delimiting this item's column placement.
+        pub grid_column: Line<GridPlacement<String>>,
+        /// Grid lines delimiting this item's row placement.
+        pub grid_row: Line<GridPlacement<String>>,
+        /// Horizontal and vertical overflow policy.
+        pub overflow: Point<Overflow>,
+        /// Which axes of the parent's size its percentages read (the cache key,
+        /// L3), as [`BoxStyle::settled`] last found.
+        pub reads_parent: Size<bool>,
+    }
 }
 
 impl BoxStyle {

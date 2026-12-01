@@ -11,6 +11,7 @@ use primitives::direction::use_direction;
 use primitives::scroll_area::{Bars, HIDE_DELAY, Policy, ScrollArea, ScrollAreaOptions};
 use std::time::Duration;
 
+/// Collects viewport content and controls which scrollbars appear and when they hide.
 #[derive(Clone)]
 pub struct ScrollAreaRoot {
     root: Div,
@@ -21,23 +22,28 @@ pub struct ScrollAreaRoot {
 }
 
 impl ScrollAreaRoot {
+    /// Selects the scrollbar axes exposed by the area.
     pub fn bars<M>(mut self, bars: impl IntoValue<Bars, M>) -> Self {
         self.bars = Prop(bars.into_value());
         self
     }
 
+    /// Chooses when scrollbars are displayed.
     pub fn policy<M>(mut self, policy: impl IntoValue<Policy, M>) -> Self {
         self.policy = Prop(policy.into_value());
         self
     }
+    /// Sets how long the scrollbar stays visible after interaction.
     pub fn hide_delay<M>(mut self, delay: impl IntoValue<Duration, M>) -> Self {
         self.delay = Prop(delay.into_value());
         self
     }
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.content.push(child.into_element());
         self
     }
+    /// Appends the supplied children in iterator order.
     pub fn children<E: IntoElement>(mut self, children: impl IntoIterator<Item = E>) -> Self {
         self.content.extend(children.into_iter().map(IntoElement::into_element));
         self
@@ -62,10 +68,11 @@ impl IntoElement for ScrollAreaRoot {
                 delay,
             } = self;
             let area = ScrollArea::new(
-                move || ScrollAreaOptions {
-                    bars: bars.get(),
-                    policy: policy.get(),
-                    hide_delay: delay.get(),
+                move || {
+                    ScrollAreaOptions::default()
+                        .bars(bars.get())
+                        .policy(policy.get())
+                        .hide_delay(delay.get())
                 },
                 use_direction(None),
             );
@@ -125,11 +132,13 @@ fn area(bars: Bars) -> ScrollAreaRoot {
     }
 }
 
+/// Starts a scroll viewport with a vertical scrollbar.
 #[must_use]
 pub fn scroll_area() -> ScrollAreaRoot {
     area(Bars::Vertical)
 }
 
+/// Starts a scroll viewport with both scrollbar axes enabled.
 #[must_use]
 pub fn scroll_area_horizontal() -> ScrollAreaRoot {
     area(Bars::Both)

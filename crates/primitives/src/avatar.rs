@@ -12,7 +12,7 @@
 //! is loading, then loaded or an error; a new source is worked out again.
 //! reka loads an `Image` outside the document to learn this and hides the
 //! `<img>` until it has; here the caller decodes off the UI thread (a
-//! [`gui::mailbox`] carries the result), and a part shows only what is
+//! [`gui::mailbox()`] carries the result), and a part shows only what is
 //! decoded, so a broken or half-drawn picture is never shown. The image
 //! part tells its caller each status from the first
 //! (`Avatar/AvatarImage.vue:36-44`).

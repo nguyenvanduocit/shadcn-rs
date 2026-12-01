@@ -61,6 +61,7 @@ pub const SKIP_DELAY: Duration = Duration::from_millis(300);
 /// How tooltips behave (reka's `TooltipProvider` props; each also a
 /// `TooltipRoot` prop).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TooltipOptions {
     /// How long the pointer rests before it opens.
     pub delay: Duration,
@@ -76,6 +77,17 @@ pub struct TooltipOptions {
     pub keyboard_focus_only: bool,
     /// The trigger does nothing.
     pub disabled: bool,
+}
+
+impl TooltipOptions {
+    setters!(const
+        delay: Duration,
+        skip_delay: Duration,
+        hoverable: bool,
+        closing_trigger: bool,
+        keyboard_focus_only: bool,
+        disabled: bool,
+    );
 }
 
 impl Default for TooltipOptions {
@@ -94,11 +106,17 @@ impl Default for TooltipOptions {
 /// A tooltip's own choices over its provider's: each `None` takes the
 /// provider's.
 #[derive(Clone, Debug, PartialEq, Default)]
+#[non_exhaustive]
 pub struct TooltipOverrides {
+    /// Overrides the provider's wait before opening on hover.
     pub delay: Option<Duration>,
+    /// Overrides whether the pointer may enter the tooltip content.
     pub hoverable: Option<bool>,
+    /// Overrides whether pressing the trigger closes the tooltip.
     pub closing_trigger: Option<bool>,
+    /// Overrides whether opening on focus requires keyboard input.
     pub keyboard_focus_only: Option<bool>,
+    /// Overrides whether the trigger is disabled.
     pub disabled: Option<bool>,
     /// Kept mounted while closed (reka's `forceMount`).
     pub keep_mounted: bool,
@@ -106,9 +124,24 @@ pub struct TooltipOverrides {
     pub veto: Option<Veto>,
 }
 
+impl TooltipOverrides {
+    setters!(const
+        delay: Option<Duration>,
+        hoverable: Option<bool>,
+        closing_trigger: Option<bool>,
+        keyboard_focus_only: Option<bool>,
+        disabled: Option<bool>,
+        keep_mounted: bool,
+    );
+    setters!(
+        veto: Option<Veto>,
+    );
+}
+
 /// How a tooltip is open: what its look reads (reka's `data-state`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TooltipState {
+    /// Content is closed, including while the opening delay is pending.
     Closed,
     /// Opened after the delay.
     DelayedOpen,
@@ -477,6 +510,7 @@ impl Tooltip {
         self.state.get()
     }
 
+    /// Cancels any pending opening timer and writes the requested open state.
     pub fn set_open(self, open: bool) {
         self.opening.cancel();
         self.open.set(open);

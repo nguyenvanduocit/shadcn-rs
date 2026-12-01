@@ -3,7 +3,7 @@
 //! `gui` has no table layout, where every row shares column widths found from
 //! all cells; each row is a grid on the columns the caller states, so `Fr` and
 //! `Px` tracks line up across rows and an `Auto` track does not. A table of
-//! many rows takes a [`Columns`] model instead (an `Auto` column as wide as
+//! many rows takes a [`Columns`](gui::list::Columns) model instead (an `Auto` column as wide as
 //! the widest cell seen, only growing) and a [`table_body_virtual`], which
 //! builds only the rows in view (ADR-0014): a million rows scroll as ten do.
 //!
@@ -133,22 +133,27 @@ pub struct TableRow {
 }
 
 impl TableRow {
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, cell: impl IntoElement) -> Self {
         self.root = self.root.child(cell);
         self
     }
+    /// Appends the supplied children in iterator order.
     pub fn children<E: IntoElement>(mut self, cells: impl IntoIterator<Item = E>) -> Self {
         self.root = self.root.children(cells);
         self
     }
+    /// Assigns a stable identity to the row across updates.
     pub fn key(mut self, key: ElementKey) -> Self {
         self.key = Some(key);
         self
     }
+    /// Sets the node name used by inspection and test queries.
     pub fn named(mut self, name: &'static str) -> Self {
         self.root = self.root.named(name);
         self
     }
+    /// Attaches a click handler to the underlying node.
     pub fn on_click(mut self, handle: impl Fn(&gui::ClickEvent) + 'static) -> Self {
         self.root = self.root.on_click(handle);
         self

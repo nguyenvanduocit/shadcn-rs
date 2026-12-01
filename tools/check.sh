@@ -12,6 +12,16 @@ cd "$root"
 fail=0
 step() { printf '\n== %s\n' "$1"; }
 
+export CARGO_NET_OFFLINE=true
+export RUSTUP_AUTO_INSTALL=0
+step "public API (pinned rustdoc, release snapshots and fixtures)"
+python3 tools/public_api.py --check-tools || exit 1
+python3 tools/public_api.py || fail=1
+PYTHONPATH=tools python3 -m unittest test_public_api.PublicApiFixtures || fail=1
+# Only nightly rustdoc verifies the error codes on compile_fail blocks.
+cargo +nightly-2026-09-07 test --offline --locked -p shadcn --doc typed_part_errors || fail=1
+cargo +nightly-2026-09-07 test --offline --locked -p primitives --doc -- --test-threads=1 || fail=1
+
 step "build (workspace, all targets, locked)"
 cargo build -q --workspace --all-targets --locked || fail=1
 
@@ -33,7 +43,7 @@ for c in $crates; do
 done
 
 step "dependency bans (cargo deny)"
-if command -v cargo-deny >/dev/null; then cargo deny -L error check bans || fail=1; else echo "cargo-deny not installed: skipped"; fi
+if command -v cargo-deny >/dev/null; then cargo deny --offline -L error check bans || fail=1; else echo "cargo-deny not installed: skipped"; fi
 
 step "scoreboard ratchets"
 if [ "${1:-}" = "--flows" ]; then python3 tools/score.py --flows --measure || fail=1; else python3 tools/score.py || fail=1; fi

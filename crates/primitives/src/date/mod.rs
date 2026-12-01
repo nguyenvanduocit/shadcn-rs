@@ -74,6 +74,7 @@ impl CalendarDate {
         .unwrap_or_else(|| Self::from_days(if date.year() < 1 { i64::MIN } else { i64::MAX }))
     }
 
+    /// Returns the Gregorian year of this date.
     #[must_use]
     pub fn year(self) -> i32 {
         self.year
@@ -85,6 +86,7 @@ impl CalendarDate {
         self.month
     }
 
+    /// Returns the one-based day within its Gregorian month.
     #[must_use]
     pub fn day(self) -> u8 {
         self.day
@@ -120,11 +122,13 @@ impl CalendarDate {
         CalendarSystem::Gregorian.add_months(self, n)
     }
 
+    /// Returns the first Gregorian day of the same month.
     #[must_use]
     pub fn start_of_month(self) -> Self {
         CalendarSystem::Gregorian.start_of_month(self)
     }
 
+    /// Returns the last valid Gregorian day of the same month.
     #[must_use]
     pub fn end_of_month(self) -> Self {
         CalendarSystem::Gregorian.end_of_month(self)

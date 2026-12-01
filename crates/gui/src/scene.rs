@@ -25,26 +25,32 @@ use crate::inspect::Raster;
 use crate::style::{Corners, Shadow};
 use crate::text::Glyphs;
 
-/// One frame: chunks painted in order over `background`, under the states
-/// `properties` holds.
-#[derive(Clone, Debug, Default)]
-pub struct Scene {
-    /// Physical pixels per logical pixel.
-    pub scale: f32,
-    /// The size painted, in physical pixels.
-    pub size: (u32, u32),
-    /// What the frame is painted over; `None` paints over what is there
-    /// (the overlay and the HUD over a frame).
-    pub background: Option<Color>,
-    pub properties: Properties,
-    pub chunks: Vec<Chunk>,
-    /// What the compositor moves by itself: scroll containers, the boxes a
-    /// wheel is hit-tested against, nodes whose opacity and transform move
-    /// (ADR-0015).
-    pub compositing: crate::compositor::Compositing,
+gui_api! {
+    internal
+    /// One frame: chunks painted in order over `background`, under the states
+    /// `properties` holds.
+    #[derive(Clone, Debug, Default)]
+    pub struct Scene {
+        /// Physical pixels per logical pixel.
+        pub scale: f32,
+        /// The size painted, in physical pixels.
+        pub size: (u32, u32),
+        /// What the frame is painted over; `None` paints over what is there
+        /// (the overlay and the HUD over a frame).
+        pub background: Option<Color>,
+        /// Property trees referenced by this scene's chunks.
+        pub properties: Properties,
+        /// Chunks in back-to-front paint order.
+        pub chunks: Vec<Chunk>,
+        /// What the compositor moves by itself: scroll containers, the boxes a
+        /// wheel is hit-tested against, nodes whose opacity and transform move
+        /// (ADR-0015).
+        pub compositing: crate::compositor::Compositing,
+    }
 }
 
 impl Scene {
+    /// Create an empty scene for a physical target with the given pixel scale and clear colour.
     #[must_use]
     pub fn new(size: (u32, u32), scale: f32, background: Option<Color>) -> Self {
         Self {
@@ -127,37 +133,66 @@ fn push_id<T>(v: &mut Vec<T>, t: T) -> u32 {
 
 /// Who a chunk is across frames: its node (and which of its chunks).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ChunkId(pub u64);
+pub struct ChunkId(u64);
 
-/// The property tree state a chunk paints under (Chromium's
-/// `PropertyTreeState`): ids into [`Properties`], 0 the root of each.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct State {
-    pub transform: u32,
-    pub clip: u32,
-    pub effect: u32,
+impl ChunkId {
+    /// Construct a retained paint chunk's identity.
+    pub(crate) const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    /// Read the value used to match retained chunks.
+    pub(crate) const fn get(self) -> u64 {
+        self.0
+    }
 }
 
-/// One node's paint, kept across frames while what it paints is the same.
-#[derive(Clone, Debug)]
-pub struct Chunk {
-    pub id: ChunkId,
-    pub state: State,
-    pub display: Arc<Display>,
+gui_api! {
+    internal
+    /// The property tree state a chunk paints under (Chromium's
+    /// `PropertyTreeState`): ids into [`Properties`], 0 the root of each.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+    pub struct State {
+        /// Transform tree index defining the chunk's coordinate space.
+        pub transform: u32,
+        /// Clip tree index delimiting the chunk.
+        pub clip: u32,
+        /// Effect tree index selecting the compositing group.
+        pub effect: u32,
+    }
 }
 
-/// What a chunk paints: its items in its paint space. A recording has a
-/// generation of its own; a chunk replayed as it was keeps it.
-///
-/// The UI thread records it and the render thread draws it, behind one
-/// `Arc`. Once every holder but the painter let go of a display it
-/// replaced (the render thread drew what replaced it), the painter records
-/// the next chunk into it ([`Self::renew`]): its `Arc` and its items'
-/// buffer are reused, so a repaint allocates nothing for them.
-#[derive(Debug)]
-pub struct Display {
-    pub generation: u64,
-    pub items: Vec<Item>,
+gui_api! {
+    internal
+    /// One node's paint, kept across frames while what it paints is the same.
+    #[derive(Clone, Debug)]
+    pub struct Chunk {
+        /// Stable identity used to match this chunk across frames.
+        pub id: ChunkId,
+        /// Property-tree indices applied to every item in this chunk.
+        pub state: State,
+        /// Shared display list retained while the chunk's contents stay valid.
+        pub display: Arc<Display>,
+    }
+}
+
+gui_api! {
+    internal
+    /// What a chunk paints: its items in its paint space. A recording has a
+    /// generation of its own; a chunk replayed as it was keeps it.
+    ///
+    /// The UI thread records it and the render thread draws it, behind one
+    /// `Arc`. Once every holder but the painter let go of a display it
+    /// replaced (the render thread drew what replaced it), the painter records
+    /// the next chunk into it ([`Self::renew`]): its `Arc` and its items'
+    /// buffer are reused, so a repaint allocates nothing for them.
+    #[derive(Debug)]
+    pub struct Display {
+        /// Version identifying the recorded contents for cache reuse.
+        pub generation: u64,
+        /// Primitives in drawing order within the chunk.
+        pub items: Vec<Item>,
+    }
 }
 
 /// The generations recordings are numbered by.
@@ -180,14 +215,20 @@ impl Display {
     }
 }
 
-/// The property trees (ADR-0016), indexed by id; entry 0 of each is the
-/// root. Ids are kept for a node across frames, so a renderer finds what
-/// changed by value.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Properties {
-    pub transforms: Vec<TransformNode>,
-    pub clips: Vec<ClipNode>,
-    pub effects: Vec<EffectNode>,
+gui_api! {
+    internal
+    /// The property trees (ADR-0016), indexed by id; entry 0 of each is the
+    /// root. Ids are kept for a node across frames, so a renderer finds what
+    /// changed by value.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Properties {
+        /// Transforms indexed by chunk state.
+        pub transforms: Vec<TransformNode>,
+        /// Clipping regions indexed by chunk state.
+        pub clips: Vec<ClipNode>,
+        /// Compositing groups indexed by chunk state.
+        pub effects: Vec<EffectNode>,
+    }
 }
 
 impl Default for Properties {
@@ -201,6 +242,7 @@ impl Default for Properties {
 }
 
 impl Properties {
+    /// Resolve a transform index, falling back to the root transform for an unknown index.
     #[must_use]
     pub fn transform(&self, id: u32) -> &TransformNode {
         static ROOT: TransformNode = TransformNode {
@@ -313,6 +355,7 @@ impl Properties {
         out
     }
 
+    /// Look up an effect node by index.
     #[must_use]
     pub fn effect(&self, id: u32) -> Option<&EffectNode> {
         (id != 0)
@@ -360,8 +403,11 @@ impl Properties {
 /// of a chain as what it does, or the end of a chain.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Depends {
+    /// Translation and optional group transform contributed by one ancestor.
     Transform {
+        /// Translation in logical coordinates.
         offset: (f32, f32),
+        /// Optional scaling and rotation about the group's pivot.
         matrix: Option<GroupTransform>,
     },
     /// A clip's own rounded rectangle, then its transform chain.
@@ -388,62 +434,78 @@ impl Groups {
     }
 }
 
-/// A transform node: what takes a paint space to its parent's, and so to
-/// the window. Scroll offsets and moving translations are `offset`s (the
-/// whole of it from the space to the window, not from the parent); a scale
-/// or a turn is `matrix`, applied about its origin after the offset.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct TransformNode {
-    pub parent: u32,
-    /// Logical pixels from the space to the window, before any matrix.
-    pub offset: (f32, f32),
-    pub matrix: Option<GroupTransform>,
+gui_api! {
+    internal
+    /// A transform node: what takes a paint space to its parent's, and so to
+    /// the window. Scroll offsets and moving translations are `offset`s (the
+    /// whole of it from the space to the window, not from the parent); a scale
+    /// or a turn is `matrix`, applied about its origin after the offset.
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct TransformNode {
+        /// Index of the transform applied outside this node.
+        pub parent: u32,
+        /// Logical pixels from the space to the window, before any matrix.
+        pub offset: (f32, f32),
+        /// Optional scaling and rotation about the group's pivot.
+        pub matrix: Option<GroupTransform>,
+    }
 }
 
-/// A clip node: a rounded rectangle in the window (as laid out, before any
-/// scale or turn), and the transform whose scales and turns it lies under.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct ClipNode {
-    pub clip: Clip,
-    pub transform: u32,
-    /// The clip it lies within (0 for none), each moved by its own
-    /// transform: a text input's own clip within the container's that
-    /// clips it, which stays with the container as what is between them
-    /// scrolls or moves ([`Properties::clip`] intersects them).
-    pub parent: u32,
+gui_api! {
+    internal
+    /// A clip node: a rounded rectangle in the window (as laid out, before any
+    /// scale or turn), and the transform whose scales and turns it lies under.
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct ClipNode {
+        /// Rounded region intersected with the ancestor clips.
+        pub clip: Clip,
+        /// Transform index defining the clip's coordinate space.
+        pub transform: u32,
+        /// The clip it lies within (0 for none), each moved by its own
+        /// transform: a text input's own clip within the container's that
+        /// clips it, which stays with the container as what is between them
+        /// scrolls or moves ([`Properties::clip`] intersects them).
+        pub parent: u32,
+    }
 }
 
-/// An effect node (CSS's stacking context with `opacity`, `filter`,
-/// `mask-image` or a scale or turn): what its subtree is faded, masked and
-/// filtered by as one. The renderer decides whether that needs a layer of
-/// its own (ADR-0016's per-case rule).
-#[derive(Clone, Debug, PartialEq)]
-pub struct EffectNode {
-    pub parent: u32,
-    pub opacity: f32,
-    pub filters: crate::style::Filters,
-    /// A gradient whose alpha scales the group's, before filters (window,
-    /// logical).
-    pub mask: Option<Gradient>,
-    /// The transform node its subtree paints under: its own when it moves
-    /// or scales or turns, else the one it inherits.
-    pub transform: u32,
-    /// That node is its own scale or turn.
-    pub transformed: bool,
-    /// The physical window pixels its subtree may paint, as untransformed.
-    pub region: Option<PixelRect>,
-    /// The clip its output lies in (Chrome's output clip): the clip of
-    /// the node it groups, 0 for none. A layer drawn for it holds its
-    /// subtree's clips below this one; this one and those above it clip
-    /// the layer where it is composited, after its filters and resampling.
-    ///
-    /// The contract: every chunk under the effect is clipped by this clip
-    /// or by one that lies in it (its clip's ancestry reaches this one), as
-    /// paint makes it (a node's clip is its layout parent's, or one inside
-    /// it). A layer's walks end at the first clip as shallow as this one,
-    /// so a chunk clipped on another branch would lose the clips it has
-    /// there; planning checks it in debug builds and under `GUI_COLD_CHECK`.
-    pub clip: u32,
+gui_api! {
+    internal
+    /// An effect node (CSS's stacking context with `opacity`, `filter`,
+    /// `mask-image` or a scale or turn): what its subtree is faded, masked and
+    /// filtered by as one. The renderer decides whether that needs a layer of
+    /// its own (ADR-0016's per-case rule).
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct EffectNode {
+        /// Parent effect group in the effect tree.
+        pub parent: u32,
+        /// Alpha multiplier applied to this group.
+        pub opacity: f32,
+        /// Filter operations applied to the group's output.
+        pub filters: crate::style::Filters,
+        /// A gradient whose alpha scales the group's, before filters (window,
+        /// logical).
+        pub mask: Option<Gradient>,
+        /// The transform node its subtree paints under: its own when it moves
+        /// or scales or turns, else the one it inherits.
+        pub transform: u32,
+        /// That node is its own scale or turn.
+        pub transformed: bool,
+        /// The physical window pixels its subtree may paint, as untransformed.
+        pub region: Option<PixelRect>,
+        /// The clip its output lies in (Chrome's output clip): the clip of
+        /// the node it groups, 0 for none. A layer drawn for it holds its
+        /// subtree's clips below this one; this one and those above it clip
+        /// the layer where it is composited, after its filters and resampling.
+        ///
+        /// The contract: every chunk under the effect is clipped by this clip
+        /// or by one that lies in it (its clip's ancestry reaches this one), as
+        /// paint makes it (a node's clip is its layout parent's, or one inside
+        /// it). A layer's walks end at the first clip as shallow as this one,
+        /// so a chunk clipped on another branch would lose the clips it has
+        /// there; planning checks it in debug builds and under `GUI_COLD_CHECK`.
+        pub clip: u32,
+    }
 }
 
 impl Default for EffectNode {
@@ -461,29 +523,32 @@ impl Default for EffectNode {
     }
 }
 
-/// One layer a frame was drawn with, as a stage of how its pixels were
-/// made (the renderer's plan, by its per-case rule: filters, a mask, an
-/// opacity over what overlaps, what it cannot draw through a scale or
-/// turn): its texels are the whole physical pixels of the space of its
-/// effect's transform, and its composite samples them into the target of
-/// the layer it lies in (`outer`; 0, the canvas) through `map`, bilinearly
-/// (`KIND_LAYER` in `gpu/shaders.wgsl`), under its output clip `clip`.
-/// Hit testing reads a frame's stages to follow a pixel back through each
-/// one that resamples ([`crate::clip::hit_in`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LayerStage {
-    /// Its effect, which names it.
-    pub effect: u32,
-    /// The layer it is composited into, 0 for the canvas.
-    pub outer: u32,
-    /// Its effect's transform: its texels' space.
-    pub transform: u32,
-    /// Its map from its space into `outer`'s, in physical pixels as the
-    /// scene's matrices are ([`GroupTransform::matrix`]), scales and turns
-    /// alone (offsets are whole device pixels, ADR-0020).
-    pub map: [f32; 6],
-    /// Its output clip ([`EffectNode::clip`]).
-    pub clip: u32,
+gui_api! {
+    internal
+    /// One layer a frame was drawn with, as a stage of how its pixels were
+    /// made (the renderer's plan, by its per-case rule: filters, a mask, an
+    /// opacity over what overlaps, what it cannot draw through a scale or
+    /// turn): its texels are the whole physical pixels of the space of its
+    /// effect's transform, and its composite samples them into the target of
+    /// the layer it lies in (`outer`; 0, the canvas) through `map`, bilinearly
+    /// (`KIND_LAYER` in `gpu/shaders.wgsl`), under its output clip `clip`.
+    /// Hit testing reads a frame's stages to follow a pixel back through each
+    /// one that resamples (`crate::clip::hit_in`).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct LayerStage {
+        /// Its effect, which names it.
+        pub effect: u32,
+        /// The layer it is composited into, 0 for the canvas.
+        pub outer: u32,
+        /// Its effect's transform: its texels' space.
+        pub transform: u32,
+        /// Its map from its space into `outer`'s, in physical pixels as the
+        /// scene's matrices are ([`GroupTransform::matrix`]), scales and turns
+        /// alone (offsets are whole device pixels, ADR-0020).
+        pub map: [f32; 6],
+        /// Its output clip ([`EffectNode::clip`]).
+        pub clip: u32,
+    }
 }
 
 impl LayerStage {
@@ -497,15 +562,21 @@ impl LayerStage {
     }
 }
 
-/// A rounded rectangle an item paints inside: an ancestor's clip, its
-/// bounds as laid out (snapped to device pixels when painted), its inner
-/// corners and their curve (the ancestor's shape's, CSS's
-/// `superellipse(k)`; 1 is round).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Clip {
-    pub bounds: Bounds,
-    pub radius: Corners,
-    pub curve: f32,
+gui_api! {
+    internal
+    /// A rounded rectangle an item paints inside: an ancestor's clip, its
+    /// bounds as laid out (snapped to device pixels when painted), its inner
+    /// corners and their curve (the ancestor's shape's, CSS's
+    /// `superellipse(k)`; 1 is round).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Clip {
+        /// Rectangle containing the clip in its transform space.
+        pub bounds: Bounds,
+        /// Corner radii in top-left, top-right, bottom-right and bottom-left order.
+        pub radius: Corners,
+        /// CSS superellipse parameter controlling the corner profile.
+        pub curve: f32,
+    }
 }
 
 impl Default for Clip {
@@ -520,74 +591,113 @@ impl Default for Clip {
 
 /// One primitive, in its chunk's paint space.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Item {
     /// A rectangle, edges anti-aliased.
-    Rect { bounds: Bounds, color: Color },
+    Rect {
+        /// Area covered by the filled rectangle.
+        bounds: Bounds,
+        /// Source colour filling the rectangle.
+        color: Color,
+    },
     /// A rounded rectangle.
     RoundedRect {
+        /// Rectangle occupied by this primitive in its paint space.
         bounds: Bounds,
+        /// Corner radii in top-left, top-right, bottom-right and bottom-left order.
         radius: Corners,
+        /// Colour applied to the primitive's covered pixels.
         color: Color,
     },
     /// What lies between two rounded rectangles: a border, a ring.
     Band {
+        /// Outside edge of the band.
         outer: Bounds,
+        /// Corner radii of the outer boundary.
         outer_radius: Corners,
         /// Empty paints the whole outer rectangle.
         inner: Bounds,
+        /// Corner radii of the cutout.
         inner_radius: Corners,
+        /// Colour applied to the primitive's covered pixels.
         color: Color,
     },
     /// A box whose corners curve as CSS's `superellipse(k)` (a
     /// [`crate::shape::Shape::Superellipse`]), filled, or with `inner`
     /// (same curve) cut out: a border, a ring. Radii are used values.
     Superellipse {
+        /// Outside edge of the band.
         outer: Bounds,
+        /// Corner radii of the outer boundary.
         outer_radius: Corners,
         /// Empty fills the whole outer box.
         inner: Bounds,
+        /// Corner radii of the cutout.
         inner_radius: Corners,
+        /// CSS superellipse exponent parameter shared by both boundaries.
         k: f32,
+        /// Colour applied to the primitive's covered pixels.
         color: Color,
     },
     /// A box shadow cast by `bounds` (snapped), drawn only outside it, as
     /// CSS does; the box's corners curve as `curve` (CSS's
     /// `superellipse(k)`, 1 round), and so do the shadow's.
     Shadow {
+        /// Rectangle occupied by this primitive in its paint space.
         bounds: Bounds,
+        /// Corner radii in top-left, top-right, bottom-right and bottom-left order.
         radius: Corners,
+        /// CSS superellipse parameter controlling the corner profile.
         curve: f32,
+        /// Offset, blur, spread and colour of the cast shadow.
         shadow: Shadow,
     },
     /// `gradient` filling a rounded rectangle.
     Gradient {
+        /// Rectangle occupied by this primitive in its paint space.
         bounds: Bounds,
+        /// Corner radii in top-left, top-right, bottom-right and bottom-left order.
         radius: Corners,
+        /// Paint sampled across the rectangle.
         gradient: Gradient,
     },
     /// One glyph of a font at physical position `x`, `y` (its pen, on the
     /// baseline), in `color`.
     Glyph {
+        /// Raster cache key for the shaped glyph.
         key: crate::text::GlyphKey,
+        /// Horizontal pen position in physical pixels.
         x: i32,
+        /// Baseline position in physical pixels.
         y: i32,
+        /// Colour applied to the primitive's covered pixels.
         color: Color,
     },
     /// A Lucide icon `size` physical pixels square, its top left at `x`, `y` physical.
     Icon {
+        /// Vector icon to rasterize.
         icon: Icon,
+        /// Width and height of the icon in physical pixels.
         size: u32,
+        /// Colour applied to the primitive's covered pixels.
         color: Color,
+        /// Stroke thickness used when rasterizing the icon.
         stroke_width: f32,
+        /// Left edge of the icon in physical pixels.
         x: i32,
+        /// Top edge of the icon in physical pixels.
         y: i32,
     },
     /// An image covering `bounds` (snapped), centred, inside corners of
     /// radii `radius` curving as `curve`.
     Image {
+        /// Decoded image to place within the destination.
         source: ImageSource,
+        /// Rectangle occupied by this primitive in its paint space.
         bounds: Bounds,
+        /// Corner radii in top-left, top-right, bottom-right and bottom-left order.
         radius: Corners,
+        /// CSS superellipse parameter controlling the corner profile.
         curve: f32,
     },
     /// What lies below `bounds` in its target (the canvas, or the layer of
@@ -596,9 +706,13 @@ pub enum Item {
     /// `radius`, curve `curve`): CSS's `backdrop-filter`. The blur reads
     /// only the box, its edges mirrored, as Chrome's does.
     Backdrop {
+        /// Rectangle occupied by this primitive in its paint space.
         bounds: Bounds,
+        /// Corner radii in top-left, top-right, bottom-right and bottom-left order.
         radius: Corners,
+        /// CSS superellipse parameter controlling the corner profile.
         curve: f32,
+        /// Filter parameters applied to the pixels behind this box.
         backdrop: crate::shape::Backdrop,
     },
     /// What lies between two boxes of one curve (a border), in `color`
@@ -606,20 +720,29 @@ pub enum Item {
     /// separable, in the target's encoded values as browsers blend). A
     /// [`crate::shape::Blend::Normal`] one is a [`Item::Band`].
     Blended {
+        /// Outside edge of the band.
         outer: Bounds,
+        /// Corner radii of the outer boundary.
         outer_radius: Corners,
         /// Empty paints the whole outer box.
         inner: Bounds,
+        /// Corner radii of the cutout.
         inner_radius: Corners,
+        /// CSS superellipse parameter controlling the corner profile.
         curve: f32,
+        /// Colour applied to the primitive's covered pixels.
         color: Color,
+        /// Blend operation against the destination.
         blend: crate::shape::Blend,
     },
     /// A vector path painted with `style`, its coordinates (logical) from
     /// `origin`: rasterized on the GPU (ADR-0017).
     Path {
+        /// Origin added to the path's logical coordinates.
         origin: (f32, f32),
+        /// Geometry whose coverage is rasterized.
         path: Path,
+        /// Fill or stroke and its paint.
         style: PathStyle,
     },
     /// Text showing `fill` through it in place of its colour
@@ -627,7 +750,9 @@ pub enum Item {
     /// decorations), whose alpha alone counts, and `region` (physical)
     /// bounds what they paint.
     TextThrough {
+        /// Physical rectangle containing the mask items.
         region: PixelRect,
+        /// Text and decoration items defining the alpha coverage.
         mask: Vec<Item>,
         /// The node's own background, beneath the gradient.
         background: Option<(Bounds, Color)>,
@@ -715,12 +840,18 @@ impl Item {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct GroupTransform {
-    pub origin: (f32, f32),
-    pub scale: f32,
-    /// Degrees, clockwise.
-    pub rotate: f32,
+gui_api! {
+    internal
+    /// Scale and rotation applied about a common pivot.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct GroupTransform {
+        /// Pivot for the transform in group coordinates.
+        pub origin: (f32, f32),
+        /// Uniform scale factor around the pivot.
+        pub scale: f32,
+        /// Degrees, clockwise.
+        pub rotate: f32,
+    }
 }
 
 impl GroupTransform {
@@ -747,9 +878,13 @@ impl GroupTransform {
 /// A rectangle of whole physical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PixelRect {
+    /// Signed physical pixel coordinate of the rectangle's origin.
     pub x: i32,
+    /// Signed physical pixel coordinate of the rectangle's origin.
     pub y: i32,
+    /// Horizontal extent in physical pixels.
     pub width: u32,
+    /// Vertical extent in physical pixels.
     pub height: u32,
 }
 
@@ -761,10 +896,15 @@ pub struct PixelRect {
 /// the stops.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Gradient {
+    /// Paint every covered point the same colour.
     Solid(Color),
+    /// Interpolate stops along the line from start to end.
     Linear {
+        /// Point corresponding to the start of the gradient.
         start: (f32, f32),
+        /// Point corresponding to the end of the gradient.
         end: (f32, f32),
+        /// Ordered stop positions and colours shared by draws.
         stops: std::sync::Arc<[(f32, Color)]>,
     },
 }
@@ -773,11 +913,17 @@ pub enum Gradient {
 /// they fill), images, the paths it binned (their buffers on the GPU), group
 /// layers (the textures) and the retained chunks' instances.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Held {
+    /// Retained glyph atlas entries and their memory use.
     pub glyphs: Raster,
+    /// Retained icon atlas entries and their memory use.
     pub icons: Raster,
+    /// Cached image resources and their memory use.
     pub images: Raster,
+    /// Cached vector path resources and their memory use.
     pub paths: Raster,
+    /// Retained group layer textures and their memory use.
     pub layers: Raster,
     /// Chunks whose instances live on the GPU, and the bytes they take.
     pub chunks: Raster,
@@ -786,6 +932,7 @@ pub struct Held {
 /// What a renderer did for the last frame (ADR-0016's counters, shown in
 /// [`crate::inspect::FrameReport`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Drawn {
     /// Work went to the GPU: a frame with no damage submits nothing.
     pub submitted: bool,
@@ -796,26 +943,30 @@ pub struct Drawn {
     pub uploaded: u64,
     /// Physical pixels redrawn, and the rectangles they were merged into.
     pub damage: u64,
+    /// Number of merged rectangles covering the damage.
     pub damage_rects: usize,
     /// Layers drawn this frame, and layers composited as they were kept.
     pub layers: usize,
+    /// Groups composited from previously drawn layers.
     pub layers_kept: usize,
     /// Effects whose opacity was multiplied into their instances, no layer needed.
     pub folded: usize,
     /// Chunks whose route and signature were decided again, and whether
     /// the frame was planned whole (not from what changed).
     pub signed: usize,
+    /// Whether planning visited the entire scene.
     pub planned_whole: bool,
     /// Clip table entries written: a clip that moved writes its own, not
     /// those of the clips within it (the shaders walk each chain).
     pub clips_written: usize,
     /// The longest effective clip chain among the clips decided this frame
-    /// (the clips the shaders walk for it, [`crate::clip::holds`]).
+    /// (the clips the shaders walk for it, `crate::clip::holds`).
     pub clip_chain: usize,
     /// The GPU time of the last frame whose timestamps came back (a frame
     /// or two behind; `None` without timestamp queries), its first pass's
     /// start to its last pass's end, and what each kind of pass took.
     pub gpu: Option<std::time::Duration>,
+    /// GPU pass measurements when timestamps are available.
     pub gpu_passes: Option<GpuPasses>,
     /// How long a headless frame waited for the GPU to finish it (part of
     /// its paint time: what is left is the CPU's).
@@ -825,12 +976,15 @@ pub struct Drawn {
     /// long a headless frame waited for the raster workers' plans (not the
     /// render thread's work: what is left of the frame is).
     pub raster: u32,
+    /// Raster tiles completed for this frame.
     pub tiles_done: usize,
+    /// Time spent waiting for raster work.
     pub raster_wait: std::time::Duration,
 }
 
 /// A frame's GPU time by kind of pass, from timestamp queries.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct GpuPasses {
     /// The path rasterizer's compute passes.
     pub paths: std::time::Duration,
@@ -855,6 +1009,7 @@ impl GpuPasses {
 /// The compositor knows it from the commits it took in and the entries
 /// its scroll and motion wrote.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Changed {
     /// Anything may have (the first frame, an order or a size changed): the
     /// renderer plans the scene whole.
@@ -864,6 +1019,7 @@ pub struct Changed {
     /// Transform entries that changed, with every transform under one
     /// whose matrix changed (it moves what they draw).
     pub transforms: Vec<u32>,
+    /// Clip tree indices referenced by this record.
     pub clips: Vec<u32>,
     /// Effect entries that changed, with every effect under one (its
     /// opacity is folded into theirs).

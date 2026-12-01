@@ -157,7 +157,7 @@ impl LayoutTree {
     /// A pass that panics (a binding's closure, a measure) keeps every node
     /// it retains (ADR-0026, "As built (K4e)": no node is left homeless as
     /// the pass unwinds), repairs what the unwind dropped, and has the next
-    /// pass resolve every node again ([`Self::repair`]): identity survives
+    /// pass resolve every node again (`Self::repair`): identity survives
     /// the panic, and no tracker of a node gone stays subscribed.
     pub fn layout(
         &mut self,

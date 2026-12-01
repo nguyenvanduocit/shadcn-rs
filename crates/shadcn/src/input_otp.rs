@@ -17,6 +17,7 @@ pub use primitives::input_otp::OtpPattern;
 use primitives::input_otp::{Otp, OtpConfig};
 use std::marker::PhantomData;
 
+/// Binds grouped code slots to a string with configurable length and character constraints.
 #[derive(Clone)]
 pub struct InputOtpRoot {
     value: Bind<String>,
@@ -27,6 +28,7 @@ pub struct InputOtpRoot {
     label: Prop<Option<primitives::label::Label>>,
 }
 
+/// Starts a one-time-code editor backed by a string.
 #[must_use]
 pub fn input_otp() -> InputOtpRoot {
     InputOtpRoot {
@@ -40,34 +42,42 @@ pub fn input_otp() -> InputOtpRoot {
 }
 
 impl InputOtpRoot {
+    /// Binds the current value to a caller-supplied model.
     pub fn model(mut self, model: impl Into<Model<String>>) -> Self {
         self.value = self.value.with_model(model);
         self
     }
+    /// Sets the initial value for locally managed state.
     pub fn default_value(mut self, value: impl Into<String>) -> Self {
         self.value = self.value.with_default(value.into());
         self
     }
+    /// Calls the supplied callback with the updated value.
     pub fn on_change(mut self, f: impl Into<gui::Callback<String>>) -> Self {
         self.value = self.value.on_change(f);
         self
     }
+    /// Controls whether the user can interact with the control.
     pub fn disabled<K>(mut self, v: impl IntoValue<bool, K>) -> Self {
         self.disabled = Prop(v.into_value());
         self
     }
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, part: impl Into<crate::input_otp::CodePart<Otp>>) -> Self {
         self.parts.push(part.into());
         self
     }
+    /// Limits the number of characters in the code.
     pub fn max_length<K>(mut self, v: impl IntoValue<usize, K>) -> Self {
         self.max_length = Prop(v.into_value());
         self
     }
+    /// Restricts the characters accepted by the code input.
     pub fn pattern<K>(mut self, v: impl IntoValue<OtpPattern, K>) -> Self {
         self.pattern = Prop(v.into_value());
         self
     }
+    /// Associates the input with its accessible label.
     pub fn label<M>(mut self, v: impl IntoValue<Option<primitives::label::Label>, M>) -> Self {
         self.label = Prop(v.into_value());
         self
@@ -77,11 +87,12 @@ impl InputOtpRoot {
 impl IntoElement for InputOtpRoot {
     fn into_element(self) -> gui::Element {
         gui::component::once::component(move || {
-            let config = move || OtpConfig {
-                max_length: self.max_length.get(),
-                pattern: self.pattern.get(),
-                label: self.label.get(),
-                availability: Availability::from_disabled(self.disabled.get()),
+            let config = move || {
+                OtpConfig::default()
+                    .max_length(self.max_length.get())
+                    .pattern(self.pattern.get())
+                    .label(self.label.get())
+                    .availability(Availability::from_disabled(self.disabled.get()))
             };
             let control = Otp::new(gui::component::once::use_model(self.value), gui::untracked(&config));
             gui::watch(config, move |v, _| control.set_config(*v));
@@ -127,13 +138,14 @@ impl<C> CodeSlot<C> {
                 .border_right(1.0)
                 .text_size(14.0)
                 .line_height(20.0)
-                .shadow(Shadow {
-                    x: 0.0,
-                    y: 1.0,
-                    blur: 2.0,
-                    spread: 0.0,
-                    color: Color::BLACK.opacity(0.05),
-                })
+                .shadow(
+                    Shadow::default()
+                        .x(0.0)
+                        .y(1.0)
+                        .blur(2.0)
+                        .spread(0.0)
+                        .color(Color::BLACK.opacity(0.05)),
+                )
                 .background(move || {
                     let t = theme.colors();
                     t.dark.then(|| t.input.opacity(0.3))
@@ -141,6 +153,7 @@ impl<C> CodeSlot<C> {
         }
     }
 
+    /// Marks the input as invalid when the supplied value is true.
     pub fn invalid<M>(mut self, invalid: impl IntoValue<bool, M>) -> Self {
         self.invalid = Prop(invalid.into_value());
         self
@@ -200,6 +213,7 @@ pub struct CodeGroup<C> {
     root: Div,
 }
 
+/// Collects indexed slots into an aligned visual group.
 pub fn input_otp_group<C>(slots: impl IntoIterator<Item = CodeSlot<C>>) -> CodeGroup<C> {
     CodeGroup {
         slots: slots.into_iter().collect(),
@@ -214,9 +228,12 @@ impl<C> Styled for CodeGroup<C> {
     }
 }
 
+/// A slot group or visual separator associated with one code-input type.
 #[derive(Clone)]
 pub enum CodePart<C> {
+    /// A contiguous group of indexed code slots.
     Group(CodeGroup<C>),
+    /// Places a visual divider between code slot groups.
     Separator(Div),
 }
 impl<C> From<CodeGroup<C>> for CodePart<C> {
@@ -248,6 +265,7 @@ impl<C> CodePart<C> {
     }
 }
 
+/// Creates a visual cell for the character at the supplied code position.
 pub fn input_otp_slot(index: usize) -> CodeSlot<Otp> {
     CodeSlot::new(index)
 }

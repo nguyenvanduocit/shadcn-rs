@@ -76,7 +76,7 @@
 //!   focus scope gives it (to the trigger, reka's `onCloseAutoFocus`; with
 //!   no trigger there, to what held it as the menu opened; unless something
 //!   else took it since or a press outside closed it): the wrappers' rules
-//!   are that one (research §8, the wrapper table). A wrapper vetoes what is not outside for it ([`Menu::veto`]).
+//!   are that one (research §8, the wrapper table). A wrapper vetoes what is not outside for it through its selection veto.
 //! - **Assistive technology.** The content is a `menu`, vertical, named by
 //!   its trigger where the wrapper says so; items are `menuitem`,
 //!   `menuitemcheckbox` (checked, unchecked, mixed) and `menuitemradio`;
@@ -169,6 +169,7 @@ impl OpenModel for gui::component::once::UseModel<bool> {
 
 /// Where focus goes in a content as it opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum OpenFocus {
     /// The content itself, no item highlighted: opened by the pointer.
     Content,
@@ -192,6 +193,7 @@ impl OpenFocus {
 /// What a menu root is set up with (reka's `MenuRoot` and `MenuContent`
 /// props).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MenuOptions {
     /// Modal (reka: true): focus kept in, the page below inert and hidden.
     pub modal: bool,
@@ -213,21 +215,25 @@ impl MenuOptions {
         labelled: true,
     };
 
+    /// Choose whether opening the menu blocks interaction with the underlying surface.
     #[must_use]
     pub const fn modal(self, modal: bool) -> Self {
         Self { modal, ..self }
     }
 
+    /// Choose whether keyboard navigation wraps at the first and last enabled item.
     #[must_use]
     pub const fn wrap(self, wrap: Wrap) -> Self {
         Self { wrap, ..self }
     }
 
+    /// Keep a closed panel mounted so its state survives reopening.
     #[must_use]
     pub const fn keep_mounted(self, keep_mounted: bool) -> Self {
         Self { keep_mounted, ..self }
     }
 
+    /// Choose whether the trigger provides the accessible name for the menu content.
     #[must_use]
     pub const fn labelled(self, labelled: bool) -> Self {
         Self { labelled, ..self }
@@ -628,6 +634,7 @@ impl Menu {
     /// How many rows this level keeps anything of (their boxes, their
     /// nodes): those laid out, filled by the layout; none beyond it.
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn kept_rows(self) -> usize {
         self.with(|l| l.items.len())
     }
@@ -828,6 +835,7 @@ impl Menu {
     /// The links this level's list of submenus has stepped through: the
     /// measure of the work walking it costs.
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn sub_visits(self) -> u64 {
         if !self.level.is_alive() {
             return 0;
@@ -1217,7 +1225,7 @@ impl Menu {
             return d.layer(
                 Layer::new().dismiss(DismissPolicy::NONE).focus_scope(
                     FocusScope::new()
-                        .trap(false)
+                        .trapped(false)
                         .cycle(false)
                         .auto_focus(AutoFocus::Keep)
                         .return_to(trigger),
@@ -1230,7 +1238,7 @@ impl Menu {
                 .dismiss(DismissPolicy::DEFAULT.focus_outside(!modal))
                 .focus_scope(
                     FocusScope::new()
-                        .trap(modal)
+                        .trapped(modal)
                         .cycle(false)
                         .auto_focus(AutoFocus::Keep)
                         .return_to(trigger),

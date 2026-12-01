@@ -147,42 +147,43 @@ fn class_8_same_focused_node_across_four_flips() {
     let reference = gui::NodeRef::new();
     let scroll = gui::ScrollHandle::new();
     let dismissals = Signal::new(0_u32);
-    let mut s =
-        Scenario::measuring(
-            move || {
-                div()
-                    .child(component(move || {
-                        deferred_at(
-                            move || mode(floating),
-                            div()
-                                .named("panel")
-                                .size(20.0)
-                                .layer(gui::Layer::new().focus_scope(gui::FocusScope::trapped()).on_dismiss(
-                                    move |_| {
+    let mut s = Scenario::measuring(
+        move || {
+            div()
+                .child(component(move || {
+                    deferred_at(
+                        move || mode(floating),
+                        div()
+                            .named("panel")
+                            .size(20.0)
+                            .layer(
+                                gui::Layer::new()
+                                    .focus_scope(gui::FocusScope::new().trapped(true))
+                                    .on_dismiss(move |_| {
                                         dismissals.update(|n| *n = n.saturating_add(1));
                                         gui::Dismiss::Veto
-                                    },
-                                ))
-                                .track_scroll(&scroll)
-                                .overflow_y(gui::Overflow::Scroll)
-                                .child(
-                                    div()
-                                        .height(500.0)
-                                        .track_focus(focus)
-                                        .node_ref(reference)
-                                        .role(gui::Role::Label)
-                                        .aria_label("carrier"),
-                                ),
-                        )
-                    }))
-                    .child(div().role(gui::Role::Button).labelled_by(reference))
-                    .into_element()
-            },
-            200,
-            100,
-            1.0,
-        )
-        .expect("scenario");
+                                    }),
+                            )
+                            .track_scroll(&scroll)
+                            .overflow_y(gui::Overflow::Scroll)
+                            .child(
+                                div()
+                                    .height(500.0)
+                                    .track_focus(focus)
+                                    .node_ref(reference)
+                                    .role(gui::Role::Label)
+                                    .aria_label("carrier"),
+                            ),
+                    )
+                }))
+                .child(div().role(gui::Role::Button).labelled_by(reference))
+                .into_element()
+        },
+        200,
+        100,
+        1.0,
+    )
+    .expect("scenario");
     s.frame("first").expect("frame");
     let panel = |s: &Scenario| {
         s.last()

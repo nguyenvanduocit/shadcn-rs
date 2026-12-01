@@ -59,14 +59,7 @@ pub fn render() -> Render {
         .child(menubar_checkbox_item("Always Show Full URLs", false).model(full_urls))
         .child(menubar_separator())
         .child(short("Reload", MenuItem::INSET, "⌘R"))
-        .child(short(
-            "Force Reload",
-            MenuItem {
-                inset: true,
-                ..MenuItem::DISABLED
-            },
-            "⇧⌘R",
-        ))
+        .child(short("Force Reload", MenuItem::DISABLED.inset(true), "⇧⌘R"))
         .child(menubar_separator())
         .child(item("Toggle Fullscreen", MenuItem::INSET))
         .child(menubar_separator())

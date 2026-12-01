@@ -1328,7 +1328,9 @@ fn mount_row(
     let own = scope.run(Scope::new);
     let id = create(Some((control, ident)), own, name, false);
     with_tree(|t| {
+        let modifier = t.get(control).and_then(|p| p.fallthrough.clone());
         if let Some(i) = t.get_mut(id) {
+            i.fallthrough = modifier;
             i.key = Some(ident);
         }
         if let Some(p) = t.get_mut(control) {
@@ -1703,6 +1705,7 @@ pub(super) fn referee(root: Id) -> Vec<String> {
 /// A key given twice to one [`each`] (or the like): every row is shown,
 /// the second as the key's second occurrence.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DuplicateKey {
     /// `each`, `show` or `dynamic_view`.
     pub node: &'static str,
@@ -1735,6 +1738,7 @@ pub fn take_duplicate_keys() -> Vec<DuplicateKey> {
 /// What control nodes did since the thread started: structure counts, in
 /// place of renders (ADR-0026).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct StructureStats {
     /// Commits run (a source changed).
     pub commits: u64,
@@ -1744,6 +1748,19 @@ pub struct StructureStats {
     pub unmounts: u64,
     /// Kept rows moved: those off the longest increasing run.
     pub moves: u64,
+}
+
+impl StructureStats {
+    /// Counts accumulated since a previous sample from the same thread.
+    #[must_use]
+    pub const fn since(self, before: Self) -> Self {
+        Self {
+            commits: self.commits.saturating_sub(before.commits),
+            mounts: self.mounts.saturating_sub(before.mounts),
+            unmounts: self.unmounts.saturating_sub(before.unmounts),
+            moves: self.moves.saturating_sub(before.moves),
+        }
+    }
 }
 
 /// What leaving rows did since the thread started (ADR-0026, "Leaving").

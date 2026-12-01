@@ -319,7 +319,7 @@ fn focus_returns_as_the_exit_begins() {
                             div().layer(
                                 Layer::new()
                                     .modal(true)
-                                    .focus_scope(FocusScope::trapped().auto_focus(AutoFocus::Node(f))),
+                                    .focus_scope(FocusScope::new().trapped(true).auto_focus(AutoFocus::Node(f))),
                             ),
                         )
                         .width(200.0)

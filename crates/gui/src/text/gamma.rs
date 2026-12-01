@@ -64,18 +64,22 @@ pub enum LuminanceScale {
     /// The colour is halved (macOS smoothing without subpixel coverage, CoreText's "some").
     Half,
     /// The colour is scaled by 3/4 (macOS subpixel smoothing).
+    #[cfg(any(test, feature = "testing"))]
     ThreeQuarters,
 }
 
-/// The inputs to Skia's mask gamma, as `SkSurfaceProps` and the platform's `onFilterRec` set them.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct GammaParams {
-    /// Artificial contrast in [0, 1]; it thickens dark text and tapers off to nothing for white.
-    pub contrast: f32,
-    /// The transfer function of the device, used for both the text colour and the background.
-    pub gamma: Gamma,
-    /// How the luminance colour is scaled before a row is picked.
-    pub luminance_scale: LuminanceScale,
+gui_api! {
+    internal
+    /// The inputs to Skia's mask gamma, as `SkSurfaceProps` and the platform's `onFilterRec` set them.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct GammaParams {
+        /// Artificial contrast in [0, 1]; it thickens dark text and tapers off to nothing for white.
+        pub contrast: f32,
+        /// The transfer function of the device, used for both the text colour and the background.
+        pub gamma: Gamma,
+        /// How the luminance colour is scaled before a row is picked.
+        pub luminance_scale: LuminanceScale,
+    }
 }
 
 impl GammaParams {
@@ -118,6 +122,7 @@ pub const ROW_WIDTH: usize = 256;
 
 /// The colour Skia assumes when the paint is not a solid colour (a gradient or an image): mid
 /// grey, `SkColor4f { 0.5, 0.5, 0.5, 1.0 }.toSkColor()`.
+#[cfg(any(test, feature = "testing"))]
 pub const NON_SOLID_PAINT_RGB: [u8; 3] = [128, 128, 128];
 
 /// Skia's `sk_t_scale255<3>`: a 3-bit value spread over 0..=255 by repeating its bits
@@ -218,6 +223,7 @@ fn scale(scale: LuminanceScale, channel: u8) -> u8 {
     match scale {
         LuminanceScale::Full => channel,
         LuminanceScale::Half => channel.wrapping_shr(1),
+        #[cfg(any(test, feature = "testing"))]
         LuminanceScale::ThreeQuarters => {
             u8::try_from(u16::from(channel).saturating_mul(3).wrapping_shr(2)).unwrap_or(u8::MAX)
         }

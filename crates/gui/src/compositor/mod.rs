@@ -21,7 +21,10 @@
 //! in order, so a scripted run is the same every time.
 
 mod compose;
+#[cfg(any(test, feature = "testing"))]
 pub mod input_log;
+#[cfg(not(any(test, feature = "testing")))]
+pub(crate) mod input_log;
 mod latch;
 pub(crate) mod motion;
 mod outbox;
@@ -32,10 +35,13 @@ pub(crate) mod thread;
 use std::sync::Arc;
 
 pub(crate) use latch::WheelGesture;
-pub use latch::{LATCH_SLOP, WHEEL_LATCH, WheelPhase, WheelStep};
+#[cfg(any(test, feature = "testing"))]
+pub use latch::{LATCH_SLOP, WHEEL_LATCH};
+pub use latch::{WheelPhase, WheelStep};
 pub use outbox::{Outbox, Pulled};
 pub(crate) use scroll::{GestureMotion, wheel_moves, wheel_takes};
 
+#[cfg(any(test, feature = "testing"))]
 pub use self::scroll::{Fling, ScrollPredictor};
 use self::scroll::{Scrolls, WheelTarget};
 pub use self::thread::FrameStat;
@@ -53,9 +59,22 @@ use crate::text::{GlyphUpdate, Glyphs};
 /// painter keys its property tree nodes by): two nodes never share one,
 /// and a stale one names no node.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct NodeKey(pub u64);
+pub struct NodeKey(u64);
 
 impl NodeKey {
+    /// Construct a key from its published identity.
+    #[must_use]
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    /// Return the published identity.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    /// Publish the node identity in the form carried between the UI and render threads.
     #[must_use]
     pub fn of(id: crate::geometry::NodeId) -> Self {
         Self(id.published())
@@ -65,6 +84,7 @@ impl NodeKey {
 /// A scroll container as the compositor scrolls it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScrollNode {
+    /// Published identity of the node in the committed tree.
     pub key: NodeKey,
     /// The component instance whose output it is: with [`Self::key`], its
     /// identity as the UI names it (`ScrollId`), which every piece of
@@ -76,12 +96,13 @@ pub struct ScrollNode {
     pub instance: u64,
     /// The transform its children paint under: the scroll offset is its offset.
     pub content: u32,
-    /// The offset as laid out, within `0..=max`, as drawn: [`Self::pos`]
+    /// The offset as laid out, within `0..=max`, as drawn: `Self::pos`
     /// in pixels.
     pub offset: (f32, f32),
     /// What the offset moved the children by, in whole device pixels and
     /// signed as paint applies it (ADR-0020).
     pub applied: (f32, f32),
+    /// Largest scroll offset on each axis.
     pub max: (f32, f32),
     /// The offset exactly ([`motion`]): what the compositor moves it from.
     pub(crate) pos: motion::Exact,
@@ -89,11 +110,12 @@ pub struct ScrollNode {
     pub(crate) end: motion::Exact,
     /// Its offsets run from the right.
     pub rtl: bool,
-    /// Bumped by each jump the program made ([`crate::scroll::Move::Jump`]):
+    /// Bumped by each jump the program made (`crate::scroll::Move::Jump`):
     /// a commit with another than the last stops what the compositor moves
     /// by itself there (a fling), as Chromium's clobbering commit does
     /// (ADR-0032, I4). A count, compared only with itself.
     pub generation: u64,
+    /// Thumb moved with this container, when the scrollbar is present.
     pub thumb: Option<ThumbNode>,
     /// The scroll container around it, by index in [`Compositing::scrollers`].
     pub parent: Option<u32>,
@@ -107,51 +129,61 @@ pub struct ScrollNode {
     pub below_modal: bool,
 }
 
-/// A scrollbar thumb the compositor moves with its scroll offset.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ThumbNode {
-    pub transform: u32,
-    /// Its opacity: 0 as committed, raised while the user scrolls.
-    pub effect: u32,
-    /// The thumb's offset at the top.
-    pub top: (f32, f32),
-    /// How far it travels from the top to the bottom.
-    pub travel: f32,
+gui_api! {
+    internal
+    /// A scrollbar thumb the compositor moves with its scroll offset.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct ThumbNode {
+        /// Transform tree entry used to move the thumb.
+        pub transform: u32,
+        /// Its opacity: 0 as committed, raised while the user scrolls.
+        pub effect: u32,
+        /// The thumb's offset at the top.
+        pub top: (f32, f32),
+        /// How far it travels from the top to the bottom.
+        pub travel: f32,
+    }
 }
 
-/// A box that takes the pointer, in painting order: what the compositor
-/// hit-tests a wheel event against, by the one rule the UI hit-tests by
-/// ([`crate::clip::hit_in`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Hit {
-    /// Its border box in its paint space, its shape and its hit slop: it
-    /// takes the pointer as the UI's node does
-    /// ([`crate::shape::takes_pointer`]).
-    pub rect: Bounds,
-    pub shape: crate::shape::Shape,
-    pub slop: crate::style::Edges<f32>,
-    pub transform: u32,
-    /// The clip it is hit inside, 0 for none.
-    pub clip: u32,
-    /// The effect it paints under, 0 for none: the layers it is drawn
-    /// through ([`crate::scene::LayerStage`]).
-    pub effect: u32,
-    /// The scroll container it is in (itself, when it is one), by index.
-    pub scroller: Option<u32>,
-    /// A wheel handler is on it or on an ancestor below [`Self::scroller`]:
-    /// the wheel over it goes to the UI, which may consume it.
-    pub wheel: bool,
-    /// Which node it is: what the UI hands a wheel over it to.
-    pub target: HitTarget,
-    /// The cursor it shows: its node's, or the nearest ancestor's with one
-    /// (a span's over its text: [`ShownSpan::cursor`]). A value the frame
-    /// shows, as its pixels are: a cursor changed shows with its frame.
-    pub cursor: Option<crate::style::Cursor>,
-    /// The target paints drawing content in this frame.
-    pub drawing: bool,
-    /// It is below the top modal layer: a gesture latched to it before
-    /// that layer opened is routed afresh (the UI's rule).
-    pub below_modal: bool,
+gui_api! {
+    internal
+    /// A box that takes the pointer, in painting order: what the compositor
+    /// hit-tests a wheel event against, by the one rule the UI hit-tests by
+    /// (`crate::clip::hit_in`).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Hit {
+        /// Its border box in its paint space, its shape and its hit slop: it
+        /// takes the pointer as the UI's node does
+        /// ([`crate::shape::takes_pointer`]).
+        pub rect: Bounds,
+        /// Outline used to test pointer coverage.
+        pub shape: crate::shape::Shape,
+        /// Per-edge expansion of the pointer target beyond the visible box.
+        pub slop: crate::style::Edges<f32>,
+        /// Transform that positions the hit region in the presented scene.
+        pub transform: u32,
+        /// The clip it is hit inside, 0 for none.
+        pub clip: u32,
+        /// The effect it paints under, 0 for none: the layers it is drawn
+        /// through ([`crate::scene::LayerStage`]).
+        pub effect: u32,
+        /// The scroll container it is in (itself, when it is one), by index.
+        pub scroller: Option<u32>,
+        /// A wheel handler is on it or on an ancestor below [`Self::scroller`]:
+        /// the wheel over it goes to the UI, which may consume it.
+        pub wheel: bool,
+        /// Which node it is: what the UI hands a wheel over it to.
+        pub target: HitTarget,
+        /// The cursor it shows: its node's, or the nearest ancestor's with one
+        /// (a span's over its text: [`ShownSpan::cursor`]). A value the frame
+        /// shows, as its pixels are: a cursor changed shows with its frame.
+        pub cursor: Option<crate::style::Cursor>,
+        /// The target paints drawing content in this frame.
+        pub drawing: bool,
+        /// It is below the top modal layer: a gesture latched to it before
+        /// that layer opened is routed afresh (the UI's rule).
+        pub below_modal: bool,
+    }
 }
 
 /// What a wheel gesture goes to: the UI (a handler may consume it) or the
@@ -198,8 +230,8 @@ impl Accepted {
 /// it tells apart named as the UI names them: the one latch, handed with
 /// the route (ADR-0033, r12). Exactly one side holds a gesture's latch at
 /// a time: the compositor hands it to the UI and keeps none as input is
-/// diverted ([`Compositor::hand_gesture`]); the UI hands it back as input
-/// comes through the compositor again ([`Compositor::take_gesture`]),
+/// diverted (`Compositor::hand_gesture`); the UI hands it back as input
+/// comes through the compositor again (`Compositor::take_gesture`),
 /// with whether the UI keeps it (`.1`: a wheel handler on the container
 /// or between it and the one around it, which the UI asks first, as the
 /// compositor routes such a gesture to the UI), and its motion so far
@@ -221,21 +253,24 @@ struct Routed {
     under: Option<u64>,
 }
 
-/// A wheel event from the platform, as the render thread takes it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WheelInput {
-    /// Where, logical window pixels.
-    pub point: (f32, f32),
-    /// How far: positive moves the content up and toward the inline start.
-    pub delta: (f32, f32),
-    /// When, nanoseconds on the frame clock ([`crate::clock::nanos`]).
-    pub time: u64,
-    /// A trackpad's, resampled; else a notched wheel's, applied.
-    pub precise: bool,
-    /// Its phase in the platform's gesture.
-    pub phase: WheelPhase,
-    /// The frame shown as it came ([`Shown::seen`]).
-    pub seen: Seen,
+gui_api! {
+    internal
+    /// A wheel event from the platform, as the render thread takes it.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct WheelInput {
+        /// Where, logical window pixels.
+        pub point: (f32, f32),
+        /// How far: positive moves the content up and toward the inline start.
+        pub delta: (f32, f32),
+        /// When, nanoseconds on the frame clock ([`crate::clock::nanos`]).
+        pub time: u64,
+        /// A trackpad's, resampled; else a notched wheel's, applied.
+        pub precise: bool,
+        /// Its phase in the platform's gesture.
+        pub phase: WheelPhase,
+        /// The frame shown as it came ([`Shown::seen`]).
+        pub seen: Seen,
+    }
 }
 
 impl WheelInput {
@@ -261,6 +296,7 @@ pub enum Wheeled {
     Ui(Option<HitTarget>, WheelStep),
     /// The compositor scrolls a container.
     Scrolled,
+    /// The wheel step caused neither UI dispatch nor compositor scrolling.
     Nothing,
 }
 
@@ -275,6 +311,7 @@ pub enum Dispatched {
     /// The compositor scrolled: it draws, and the UI takes the scroll in
     /// with its next main frame.
     Scrolled,
+    /// The wheel step caused neither UI dispatch nor compositor scrolling.
     Nothing,
 }
 
@@ -287,27 +324,38 @@ pub struct HitTarget {
     pub(crate) owner: Option<crate::reactive::OwnerId>,
 }
 
-/// A node whose opacity and transform the compositor moves.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MovingNode {
-    pub key: NodeKey,
-    /// Its own transform node, and its effect node, when it has them.
-    pub transform: Option<u32>,
-    pub effect: Option<u32>,
-    pub moving: Moving,
-    /// Its border box in its paint space.
-    pub space: Bounds,
-    pub invisible: bool,
-    /// Whether its matrix is drawn whatever its value (a scale or turn moves).
-    pub turns: bool,
+gui_api! {
+    internal
+    /// A node whose opacity and transform the compositor moves.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct MovingNode {
+        /// Published identity of the node in the committed tree.
+        pub key: NodeKey,
+        /// Its own transform node, and its effect node, when it has them.
+        pub transform: Option<u32>,
+        /// Effect entry through which the compositor applies opacity, if present.
+        pub effect: Option<u32>,
+        /// Motion tracks sampled for this node.
+        pub moving: Moving,
+        /// Its border box in its paint space.
+        pub space: Bounds,
+        /// Whether the node is hidden while retaining its layout.
+        pub invisible: bool,
+        /// Whether its matrix is drawn whatever its value (a scale or turn moves).
+        pub turns: bool,
+    }
 }
 
 /// What the compositor moves by itself, as the painter left it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Compositing {
+    /// Drawing data used to hit-test the picture actually shown.
     pub drawings: ShownDrawings,
+    /// Scroll containers available for independent compositor updates.
     pub scrollers: Arc<[ScrollNode]>,
+    /// Pointer targets in painting order.
     pub hits: Arc<[Hit]>,
+    /// Nodes with compositor-driven transforms or opacity.
     pub moving: Arc<[MovingNode]>,
     /// The text of each box of `hits` that shows text input hits into
     /// ([`ShownText`]), by the box's place in `hits`, in that order.
@@ -338,6 +386,7 @@ pub type ShownTexts = Arc<[(u32, Arc<ShownText>)]>;
 /// Interactive pictures by node, shared across commits until an entry changes.
 pub type ShownDrawings = Arc<std::collections::BTreeMap<NodeKey, ShownDrawing>>;
 
+/// Interactive drawing and coordinate mapping retained with the presented frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShownDrawing {
     pub(crate) picture: crate::chunk::Drawing,
@@ -358,10 +407,13 @@ pub enum ShownText {
     Spans(Arc<[ShownSpan]>),
     /// A text field's text: what its offsets are hit in, as painted.
     Field {
+        /// Text presented for hit testing, including display substitutions.
         content: Arc<str>,
+        /// Resolved typography used to lay out the displayed field.
         text: crate::style::ResolvedText,
         /// Its content box, from the corner of its border box.
         area: Bounds,
+        /// Whether lines can wrap in this field.
         multiline: bool,
         /// Painted focused (its text not cut short).
         focused: bool,
@@ -377,7 +429,9 @@ pub enum ShownText {
         /// order) and the range a composition took: what an input
         /// method's candidate window is placed by.
         caret: usize,
+        /// Anchor and caret offsets for the displayed selection.
         selection: (usize, usize),
+        /// Range occupied by the active input-method composition, if any.
         preedit: Option<(usize, usize)>,
     },
 }
@@ -407,16 +461,19 @@ impl ShownText {
     }
 }
 
-/// A box a span's text took in a frame, as that frame showed it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ShownSpan {
-    /// Which span it is ([`SpanId`]): its handler is found by it in the
-    /// frame laid out, as a node is by its key.
-    pub span: SpanId,
-    /// The cursor it showed over it.
-    pub cursor: Option<crate::style::Cursor>,
-    /// The box, from the corner of the paragraph's border box.
-    pub rect: Bounds,
+gui_api! {
+    internal
+    /// A box a span's text took in a frame, as that frame showed it.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct ShownSpan {
+        /// Which span it is ([`SpanId`]): its handler is found by it in the
+        /// frame laid out, as a node is by its key.
+        pub span: SpanId,
+        /// The cursor it showed over it.
+        pub cursor: Option<crate::style::Cursor>,
+        /// The box, from the corner of the paragraph's border box.
+        pub rect: Bounds,
+    }
 }
 
 /// What a span of a paragraph is across builds: its key
@@ -424,7 +481,9 @@ pub struct ShownSpan {
 /// paragraph's spans.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SpanId {
+    /// Stable identity supplied explicitly by the caller.
     Keyed(u64),
+    /// Identity supplied by position in the containing sequence.
     At(u32),
 }
 
@@ -519,13 +578,20 @@ pub(crate) fn moving_at(m: &MovingNode, at: u64, scale: f32) -> (TransformNode, 
     )
 }
 
-/// The transforms, clips and effects that changed between two frames, by id.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PropertiesDelta {
-    pub lens: (usize, usize, usize),
-    pub transforms: Vec<(u32, TransformNode)>,
-    pub clips: Vec<(u32, ClipNode)>,
-    pub effects: Vec<(u32, EffectNode)>,
+gui_api! {
+    internal
+    /// The transforms, clips and effects that changed between two frames, by id.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct PropertiesDelta {
+        /// Resulting lengths of the transform, clip and effect tables respectively.
+        pub lens: (usize, usize, usize),
+        /// Replacement transform nodes paired with their table indices.
+        pub transforms: Vec<(u32, TransformNode)>,
+        /// Replacement clip nodes paired with their table indices.
+        pub clips: Vec<(u32, ClipNode)>,
+        /// Replacement effect nodes paired with their table indices.
+        pub effects: Vec<(u32, EffectNode)>,
+    }
 }
 
 impl PropertiesDelta {
@@ -625,27 +691,36 @@ pub struct Commit {
     /// The [`MainFrame`] it answers.
     pub answers: u64,
     /// The pulls of the compositor's scroll its bases hold: every one the
-    /// UI took in through this number ([`Pulled::take`], ADR-0032 I4).
+    /// UI took in through this number (`Pulled::take`, ADR-0032 I4).
     pub taken: u64,
     /// The frame time it was laid out at, nanoseconds on the frame clock.
     pub at: u64,
     /// It carries the whole scene and every glyph table, not what changed
     /// since the last: what a renderer made afresh takes in first.
     pub full: bool,
+    /// Physical pixel dimensions of the render target.
     pub size: (u32, u32),
+    /// Physical pixels per logical pixel.
     pub scale: f32,
+    /// Colour behind the frame, when it has a background.
     pub background: Option<crate::color::Color>,
     /// The chunks' order changed: `order` holds their ids in painting order.
     pub reorder: bool,
+    /// Chunk identities in the new scene's paint order.
     pub order: Vec<ChunkId>,
     /// Chunks recorded again, new or under another state.
     pub chunks: Vec<Chunk>,
+    /// Table updates required to interpret this commit's chunk state.
     pub properties: PropertiesDelta,
     /// The tables of what it moves, each when it changed.
     pub scrollers: Option<Arc<[ScrollNode]>>,
+    /// Replacement hit regions when they changed.
     pub hits: Option<Arc<[Hit]>>,
+    /// Replacement motion records when they changed.
     pub moving: Option<Arc<[MovingNode]>>,
+    /// Replacement text geometry when it changed.
     pub texts: Option<ShownTexts>,
+    /// Replacement interactive drawings when they changed.
     pub drawings: Option<ShownDrawings>,
     /// The index of the scroll and hit tables, with either when it changed.
     pub(crate) index: Option<Arc<TableIndex>>,
@@ -747,9 +822,10 @@ impl Commit {
 }
 
 /// What the compositor moved one scroll container by that the UI takes in
-/// ([`Outbox::take`]): the UI adds it to its own offset (ADR-0032).
+/// from the outbox: the UI adds it to its own offset (ADR-0032).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ScrollDelta {
+    /// Published identity of the node in the committed tree.
     pub key: NodeKey,
     /// With `key`, the container's identity (its [`ScrollNode`]'s owner): a
     /// container another instance replaced at the same path is another.
@@ -781,25 +857,29 @@ pub struct ScrollDelta {
     pub steps: u32,
 }
 
-/// Leave to run one UI frame (`BeginMainFrame`): the time it will be
-/// presented at, by when the render thread wants its commit, and how far
-/// each container moving may go. Not `Clone`: one token, one commit.
-#[derive(Debug)]
-pub struct MainFrame {
-    pub sequence: u64,
-    /// The predicted present time, nanoseconds on the frame clock.
-    pub present_at: u64,
-    /// After this the render thread draws without the commit.
-    pub deadline: std::time::Instant,
-    /// The display's frame interval.
-    pub interval: std::time::Duration,
-    /// What the compositor moved since the last pull, pulled as the render
-    /// thread granted the frame: the UI takes it in before it builds
-    /// (ADR-0033).
-    pub taken: Pulled,
-    /// How far each moving container may yet go before the commit after
-    /// this one shows ([`ScrollDelta::reach`]); no displacement.
-    pub scroll: Vec<ScrollDelta>,
+gui_api! {
+    internal
+    /// Leave to run one UI frame (`BeginMainFrame`): the time it will be
+    /// presented at, by when the render thread wants its commit, and how far
+    /// each container moving may go. Not `Clone`: one token, one commit.
+    #[derive(Debug)]
+    pub struct MainFrame {
+        /// Sequence number associating this result with its input.
+        pub sequence: u64,
+        /// The predicted present time, nanoseconds on the frame clock.
+        pub present_at: u64,
+        /// After this the render thread draws without the commit.
+        pub deadline: std::time::Instant,
+        /// The display's frame interval.
+        pub interval: std::time::Duration,
+        /// What the compositor moved since the last pull, pulled as the render
+        /// thread granted the frame: the UI takes it in before it builds
+        /// (ADR-0033).
+        pub taken: Pulled,
+        /// How far each moving container may yet go before the commit after
+        /// this one shows ([`ScrollDelta::reach`]); no displacement.
+        pub scroll: Vec<ScrollDelta>,
+    }
 }
 
 impl MainFrame {
@@ -817,55 +897,62 @@ impl MainFrame {
     }
 }
 
-/// What a frame showed (ADR-0015): the input that arrives while it is on
-/// screen is hit-tested through it.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Presented {
-    pub drawings: ShownDrawings,
-    /// Frames the compositor drew, this one included.
-    pub frame: u64,
-    /// The last commit it showed.
-    pub commit: u64,
-    /// When it was to be presented, nanoseconds on the frame clock.
-    pub present_at: u64,
-    /// Each scroll container as shown ([`compose::ScrollShown`]).
-    pub scroll: ShownScrolls,
-    /// How far each moving node was shown from where its commit placed it.
-    pub moved: Vec<(NodeKey, (f32, f32))>,
-    /// The scale and turn each moving node was shown at, as sampled then
-    /// (its origin from the corner of its border box): input lands in it
-    /// as it showed, whatever scale and turn its commit had.
-    pub turned: Vec<(NodeKey, crate::style::Painted)>,
-    /// What input is hit-tested against, all of this one frame (the
-    /// frame's hit-test data, as Chromium's viz keeps a hit-test region
-    /// list per compositor frame): its boxes that take the pointer, its
-    /// property trees as composed (the compositor's scroll and motion in
-    /// them), its scale, and the layers the renderer drew it with
-    /// ([`crate::clip::hit_in`]), and the scroll containers a wheel's
-    /// first event is routed among. The tables are shared with the frame
-    /// before while unchanged; its property trees are its own, brought up
-    /// from the frame its buffer last held by the entries written since.
-    pub hits: Arc<[Hit]>,
-    pub scrollers: Arc<[ScrollNode]>,
-    /// The text its boxes showed ([`Compositing::texts`]), shared as its
-    /// hit table is.
-    pub texts: ShownTexts,
-    pub properties: crate::scene::Properties,
-    pub scale: f32,
-    /// The window it was drawn for, logical: where a pointer can fall in
-    /// it (what the hit index's cost is weighed over,
-    /// [`crate::clip::HitIndex`]).
-    pub viewport: (f32, f32),
-    /// The layers it was drawn with, by effect id
-    /// ([`crate::gpu::GpuRenderer::shown_stages`]), set when the frame is
-    /// drawn, before input can see it.
-    pub stages: Arc<[crate::scene::LayerStage]>,
-    /// Tests: a token each snapshot a compositor makes holds while it
-    /// lives (copies too, [`Compositor::alive`]), so a test counts the
-    /// snapshots alive without a weak reference, which would keep the
-    /// compositor from using one again.
-    #[cfg(test)]
-    pub(crate) alive: Option<Arc<()>>,
+gui_api! {
+    internal
+    /// What a frame showed (ADR-0015): the input that arrives while it is on
+    /// screen is hit-tested through it.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct Presented {
+        /// Drawing data used to hit-test the picture actually shown.
+        pub drawings: ShownDrawings,
+        /// Frames the compositor drew, this one included.
+        pub frame: u64,
+        /// The last commit it showed.
+        pub commit: u64,
+        /// When it was to be presented, nanoseconds on the frame clock.
+        pub present_at: u64,
+        /// Each scroll container as shown (`compose::ScrollShown`).
+        pub scroll: ShownScrolls,
+        /// How far each moving node was shown from where its commit placed it.
+        pub moved: Vec<(NodeKey, (f32, f32))>,
+        /// The scale and turn each moving node was shown at, as sampled then
+        /// (its origin from the corner of its border box): input lands in it
+        /// as it showed, whatever scale and turn its commit had.
+        pub turned: Vec<(NodeKey, crate::style::Painted)>,
+        /// What input is hit-tested against, all of this one frame (the
+        /// frame's hit-test data, as Chromium's viz keeps a hit-test region
+        /// list per compositor frame): its boxes that take the pointer, its
+        /// property trees as composed (the compositor's scroll and motion in
+        /// them), its scale, and the layers the renderer drew it with
+        /// (`crate::clip::hit_in`), and the scroll containers a wheel's
+        /// first event is routed among. The tables are shared with the frame
+        /// before while unchanged; its property trees are its own, brought up
+        /// from the frame its buffer last held by the entries written since.
+        pub hits: Arc<[Hit]>,
+        /// Scroll offsets as they appeared in the presented frame.
+        pub scrollers: Arc<[ScrollNode]>,
+        /// The text its boxes showed ([`Compositing::texts`]), shared as its
+        /// hit table is.
+        pub texts: ShownTexts,
+        /// Property trees sampled for this presentation.
+        pub properties: crate::scene::Properties,
+        /// Physical pixels per logical pixel.
+        pub scale: f32,
+        /// The window it was drawn for, logical: where a pointer can fall in
+        /// it (what the hit index's cost is weighed over,
+        /// `crate::clip::HitIndex`).
+        pub viewport: (f32, f32),
+        /// The layers it was drawn with, by effect id
+        /// ([`crate::gpu::GpuRenderer::shown_stages`]), set when the frame is
+        /// drawn, before input can see it.
+        pub stages: Arc<[crate::scene::LayerStage]>,
+        /// Tests: a token each snapshot a compositor makes holds while it
+        /// lives (copies too, [`Compositor::alive`]), so a test counts the
+        /// snapshots alive without a weak reference, which would keep the
+        /// compositor from using one again.
+        #[cfg(test)]
+        pub(crate) alive: Option<Arc<()>>,
+    }
 }
 
 impl Presented {
@@ -1249,7 +1336,7 @@ impl OnScreen {
 
     /// What the display shows at `t`, and the next vblank after `t` from
     /// which a frame entered shows something else under the pointer
-    /// ([`next_change`]). Worked out now, from the pointer and the frames
+    /// (`next_change`). Worked out now, from the pointer and the frames
     /// as they are, never kept: a move made after a frame entered is
     /// weighed against it, as is a frame entered after the move. The
     /// frame on screen is read in one look; the frames waiting for their
@@ -1372,9 +1459,11 @@ impl FromIterator<ShownScroll> for ShownScrolls {
 /// A scroll container as a frame showed it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShownScroll {
+    /// Published identity of the node in the committed tree.
     pub key: NodeKey,
     /// With `key`, which container it is (its [`ScrollNode`]'s owner).
     pub(crate) owner: Option<crate::reactive::OwnerId>,
+    /// Scroll offset on both axes in the presented frame.
     pub offset: (f32, f32),
     /// What the offset moved its children by, as paint applies it.
     pub applied: (f32, f32),
@@ -1452,6 +1541,7 @@ pub struct Compositor {
 }
 
 impl Compositor {
+    /// Create a compositor with the supplied shared glyph resources.
     #[must_use]
     pub fn new(glyphs: Glyphs) -> Self {
         Self {
@@ -1496,8 +1586,8 @@ impl Compositor {
     /// the first commit it takes in shows it on top of its base, and its
     /// fling goes on by time from where the one before brought it. It
     /// holds no gesture's latch: the one under way went to the UI as input
-    /// was diverted ([`Self::hand_gesture`]), and comes back as input is
-    /// restored ([`Self::take_gesture`]).
+    /// was diverted (`Self::hand_gesture`), and comes back as input is
+    /// restored (`Self::take_gesture`).
     #[must_use]
     pub fn after(glyphs: Glyphs, timeline: Arc<OnScreen>, accepted: Accepted) -> Self {
         let frame = timeline.latest().map_or(0, |p| p.frame);
@@ -1561,10 +1651,10 @@ impl Compositor {
     }
 
     /// Apply at `at` all the gesture under way holds of its events, and
-    /// its fling up to `at` ([`Scrolls::settle_gesture`]): what it accepted
+    /// its fling up to `at` (`Scrolls::settle_gesture`): what it accepted
     /// is moved, and in the outbox, before input stops coming through it
     /// or with no frame drawn (ADR-0033). Its fling is not ended: it goes
-    /// on by time. Its latch stays, for [`Self::hand_gesture`].
+    /// on by time. Its latch stays, for `Self::hand_gesture`.
     pub fn settle_gesture(&mut self, at: u64) {
         self.scrolls.settle_gesture(at);
     }
@@ -1804,8 +1894,8 @@ impl Compositor {
     /// event, even once that container cannot go on (no chaining within a
     /// gesture): a trackpad's from its fingers going down to their lifting
     /// and the momentum after, however long it rests; a notched wheel's
-    /// while it turns within [`WHEEL_LATCH`] of its last turn, the pointer
-    /// not moved past [`LATCH_SLOP`] nor onto another container. A new one
+    /// while it turns within `WHEEL_LATCH` of its last turn, the pointer
+    /// not moved past `LATCH_SLOP` nor onto another container. A new one
     /// starts at the innermost container under it that can still scroll
     /// that way, passing those at their end to the one around them. It is
     /// routed in the frame shown as it came (`w.seen`), that frame's hit
@@ -1943,7 +2033,7 @@ impl Compositor {
     /// present was made, or when nothing needed presenting (its pixels
     /// are those on screen); never for a present that failed. The frames
     /// the timeline lets go come back to be used again. Whether it changed
-    /// what is under the pointer ([`OnScreen::presented`]): only then is
+    /// what is under the pointer (`OnScreen::presented`): only then is
     /// the UI told.
     pub fn did_present(&mut self) -> bool {
         let moves = self.timeline.presented(Arc::clone(&self.presented), &mut self.pool);
@@ -2252,6 +2342,7 @@ impl Headless {
         true
     }
 
+    /// Attach a GPU renderer and glyph resources, optionally enabling pixel readback.
     #[must_use]
     pub fn new(mut gpu: GpuRenderer, glyphs: Glyphs, read: bool) -> Self {
         // Each frame sees every canvas plan the last one asked for, so runs repeat.
@@ -2273,12 +2364,14 @@ impl Headless {
 
     /// Plan main frames as if the UI took `late` to answer each (a test of
     /// a busy UI: the reach of a scroll covers it).
+    #[cfg(any(test, feature = "testing"))]
     pub fn set_ui_late(&mut self, late: std::time::Duration) {
         self.ui_late = late;
     }
 
     /// Scroll as the platform's wheel would, then draw the frame that shows
     /// it at `at`, as the render thread draws one without the UI.
+    #[cfg(any(test, feature = "testing"))]
     pub fn wheel(&mut self, at_point: (f32, f32), delta: (f32, f32), at: impl crate::clock::Moment) -> bool {
         let seen = self.shown().seen();
         let scrolled = self.compositor.wheel_input(WheelInput {
@@ -2339,6 +2432,7 @@ impl Headless {
 
     /// The frame presented last; before any, the last composed.
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn presented(&self) -> Arc<Presented> {
         self.compositor
             .on_screen()

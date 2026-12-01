@@ -17,30 +17,35 @@ use super::{Keep, Shaped, TextSystem, placed_units};
 /// past its last character, must be one too.
 const MAX_CHARACTERS: usize = 255;
 
-/// A run of laid out text: a line, or part of one, in one direction.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TextRun {
-    /// The bytes of the content it covers, the hard line break that ends
-    /// its line included (AccessKit's contract: the last run of a line holds it).
-    pub range: Range<usize>,
-    /// Its box, relative to the text box.
-    pub bounds: Bounds,
-    pub rtl: bool,
-    /// Each character's length in bytes.
-    pub lengths: Vec<u8>,
-    /// Each character's offset from the run's start edge (its right edge
-    /// when right to left), and its advance.
-    pub positions: Vec<f32>,
-    pub widths: Vec<f32>,
-    /// The characters that start a word.
-    pub word_starts: Vec<u8>,
-    /// The visual line it is on, counted from the first: runs sharing one
-    /// are linked on it (AccessKit's previous and next on line). What a
-    /// cut hides of the cut line's hard line is on the cut line, by its
-    /// ellipsis; each hard line it hides past that is a line of its own.
-    pub line: usize,
-    /// It shows nothing: what a cut hides, read zero wide at the ellipsis.
-    pub hidden: bool,
+gui_api! {
+    internal
+    /// A run of laid out text: a line, or part of one, in one direction.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct TextRun {
+        /// The bytes of the content it covers, the hard line break that ends
+        /// its line included (AccessKit's contract: the last run of a line holds it).
+        pub range: Range<usize>,
+        /// Its box, relative to the text box.
+        pub bounds: Bounds,
+        /// Whether the run reads from right to left.
+        pub rtl: bool,
+        /// Each character's length in bytes.
+        pub lengths: Vec<u8>,
+        /// Each character's offset from the run's start edge (its right edge
+        /// when right to left), and its advance.
+        pub positions: Vec<f32>,
+        /// Advance of each accessible character in logical pixels.
+        pub widths: Vec<f32>,
+        /// The characters that start a word.
+        pub word_starts: Vec<u8>,
+        /// The visual line it is on, counted from the first: runs sharing one
+        /// are linked on it (AccessKit's previous and next on line). What a
+        /// cut hides of the cut line's hard line is on the cut line, by its
+        /// ellipsis; each hard line it hides past that is a line of its own.
+        pub line: usize,
+        /// It shows nothing: what a cut hides, read zero wide at the ellipsis.
+        pub hidden: bool,
+    }
 }
 
 impl TextRun {

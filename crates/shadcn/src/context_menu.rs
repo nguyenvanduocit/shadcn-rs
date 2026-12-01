@@ -1,9 +1,9 @@
 //! Context menu (`ui/context-menu`): a menu opened by a right click (or a
 //! long press, or the context-menu key), at the pointer. Its behaviour is
 //! `primitives`' ([`primitives::context_menu::ContextMenu`] on the menu
-//! engine); the parts draw it (see [`crate::dropdown_menu`]).
+//! engine); the parts draw it (see [`mod@crate::dropdown_menu`]).
 //!
-//! The parts nest as in Vue: [`context_menu`] keeps whether it is open
+//! The parts nest as in Vue: [`context_menu`](fn@crate::context_menu) keeps whether it is open
 //! (`on_open_change` hears it) and where it opened; it holds the
 //! [`context_menu_trigger`] area and the [`context_menu_content`].
 
@@ -32,7 +32,7 @@ pub fn context_menu() -> ScopedMenu<ContextMenu> {
             gui::component::once::use_model(props.open_bind().clone()),
             props.options(),
         );
-        match props.press_open_delay() {
+        match props.press_open_delay {
             Some(delay) => menu.press_open_delay(delay),
             None => menu,
         }
@@ -69,6 +69,7 @@ pub fn context_menu_content() -> MenuPanel<ContextMenu> {
     )
 }
 
+/// Groups context-menu entries into one scoped child.
 #[must_use]
 pub fn context_menu_group() -> MenuGroup<ContextMenu> {
     MenuGroup::new(div().named("context-menu-group"))
@@ -147,11 +148,13 @@ pub fn context_menu_label(label: &str, inset: bool) -> Div {
         .child(label.to_owned())
 }
 
+/// Draws a themed divider between context-menu sections.
 #[must_use]
 pub fn context_menu_separator() -> Div {
     menu_item_separator(use_theme()).named("context-menu-separator")
 }
 
+/// Builds the context menu shortcut displaying the supplied key sequence.
 #[must_use]
 pub fn context_menu_shortcut(keys: &str) -> Text {
     menu_shortcut(use_theme(), keys).named("context-menu-shortcut")

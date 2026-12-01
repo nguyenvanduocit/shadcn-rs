@@ -53,14 +53,7 @@ fn plain(s: &mut Scenario, k: NamedKey) {
 }
 
 fn shift(s: &mut Scenario, k: NamedKey) {
-    key(
-        s,
-        k,
-        Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        },
-    );
+    key(s, k, Modifiers::default().shift(true));
 }
 
 fn button(name: &'static str, focus: FocusHandle) -> Div {
@@ -196,14 +189,7 @@ fn the_keyboard_table_wraps_as_the_keymap_says_and_turns_right_to_left() {
         plain(&mut s, k);
         assert!(focused(&mut s, r.items[at]), "{k:?} reaches item {at}");
     }
-    key(
-        &mut s,
-        NamedKey::ArrowLeft,
-        Modifiers {
-            control: true,
-            ..Modifiers::default()
-        },
-    );
+    key(&mut s, NamedKey::ArrowLeft, Modifiers::default().control(true));
     assert!(focused(&mut s, r.items[3]), "Control with an arrow does not move");
     plain(&mut s, NamedKey::Enter);
     assert_eq!(*r.moved.borrow(), ["enter"], "the item's own handler takes its keys");
@@ -281,11 +267,7 @@ fn a_key_from_a_descendant_is_not_the_groups() {
         .into_element()
     });
     let group = group_items.get().expect("the group");
-    let down = gui::KeyEvent {
-        key: gui::Key::Named(NamedKey::ArrowDown),
-        text: None,
-        modifiers: Modifiers::default(),
-    };
+    let down = gui::KeyEvent::for_test(gui::Key::Named(NamedKey::ArrowDown), None, Modifiers::default());
     assert_eq!(
         s.read(|| group.key(a, &down)),
         Nav::Ignored,
@@ -445,10 +427,7 @@ fn a_form_reset_puts_a_typed_field_back() {
     let mut s = scenario(move || {
         let probe = Rc::clone(&probe);
         gui::component::once::component(move || {
-            let checks = Checks {
-                on_blur: false,
-                on_change: OnChange::Keep,
-            };
+            let checks = Checks::new(false, OnChange::Keep);
             let title = FormField::new(field, checks, |v: &String| {
                 if v.is_empty() {
                     vec!["Required".to_owned()]

@@ -67,7 +67,7 @@ pub use announcement::{Announcement, Live, SharedString, announce};
 
 /// Where the application declared a virtual row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RowSource {
+pub(crate) struct RowSource {
     /// List that supplied the virtual row.
     pub list: &'static str,
     /// Component associated with the row declaration.
@@ -90,6 +90,7 @@ impl RowSource {
 
 /// A mounted virtual row whose semantic roots disagree with its list's model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RowFault {
     /// List that supplied the virtual row.
     pub list: &'static str,
@@ -231,6 +232,7 @@ pub fn tree(frame: &Frame, focused: Option<FocusId>, scale: f32, title: &str, te
 
 /// What the last update cost.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AccessStats {
     /// Nodes sent (text runs included).
     pub sent: usize,

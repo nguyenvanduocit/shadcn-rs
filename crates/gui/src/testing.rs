@@ -152,7 +152,9 @@ pub fn run_seeded(iterations: u64, explicit: &[u64], mut test: impl FnMut(u64)) 
 /// cold (ADR-0013), the measurement asserts skipped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pass {
+    /// Collect counts for the live frame with the cold referee disabled.
     Measured,
+    /// Check frame output against a cold rebuild and skip measurement assertions.
     Cold,
 }
 
@@ -182,57 +184,7 @@ pub fn both_passes(body: impl Fn(Pass)) {
 
 // ── Rng ──────────────────────────────────────────────────────────────────────
 
-/// A small seeded generator (xorshift64, its state spread from the seed by
-/// splitmix64 so every seed, 0 included, walks its own way).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Rng(u64);
-
-impl Rng {
-    #[must_use]
-    pub fn new(seed: u64) -> Self {
-        let mut z = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^= z >> 31;
-        Self(z.max(1))
-    }
-
-    pub fn next_u64(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        x
-    }
-
-    /// A number below `n` (0 when `n` is 0).
-    pub fn below(&mut self, n: u64) -> u64 {
-        self.next_u64().checked_rem(n).unwrap_or(0)
-    }
-
-    /// An index below `n` (0 when `n` is 0).
-    pub fn index(&mut self, n: usize) -> usize {
-        usize::try_from(self.below(u64::try_from(n).unwrap_or(u64::MAX))).unwrap_or(0)
-    }
-
-    /// A number in `0..1`.
-    pub fn unit(&mut self) -> f32 {
-        // 24 bits: what an f32 holds exactly.
-        let bits = u32::try_from(self.next_u64() >> 40).unwrap_or(0);
-        crate::convert::u32_to_f32(bits) / 16_777_216.0
-    }
-
-    /// True with probability `p`.
-    pub fn chance(&mut self, p: f32) -> bool {
-        self.unit() < p
-    }
-
-    pub fn pick<'a, T>(&mut self, from: &'a [T]) -> Option<&'a T> {
-        let i = self.index(from.len());
-        from.get(i)
-    }
-}
+pub use crate::random::seeded::Rng;
 
 // ── Scheduler ────────────────────────────────────────────────────────────────
 
@@ -283,6 +235,7 @@ impl Scheduler {
         }
     }
 
+    /// Return the original seed so a failing scheduling order can be replayed.
     #[must_use]
     pub fn seed(&self) -> u64 {
         self.seed
@@ -445,6 +398,7 @@ pub enum Topology {
 }
 
 impl Topology {
+    /// All generator shapes in the order selected by successive seeds from zero.
     pub const ALL: [Self; 4] = [Self::Wide, Self::Deep, Self::Mixed, Self::Narrow];
 
     /// The topology a seed picks.
@@ -549,6 +503,7 @@ impl RandomTree {
         self.nodes.len()
     }
 
+    /// Whether the tree contains no nodes. A newly generated tree includes its root.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()

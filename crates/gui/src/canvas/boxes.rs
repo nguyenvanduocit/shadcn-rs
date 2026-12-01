@@ -25,7 +25,7 @@ pub(crate) fn words(count: u32) -> Words {
 /// Box `rect` (device pixels from the item's bounds) of `color`, into `out`.
 pub(crate) fn push(out: &mut Vec<f32>, rect: [f32; 4], color: Color) {
     out.extend(rect);
-    out.extend([color.r, color.g, color.b, color.a]);
+    out.extend(color.to_rgba());
 }
 
 pub(crate) struct Boxes {

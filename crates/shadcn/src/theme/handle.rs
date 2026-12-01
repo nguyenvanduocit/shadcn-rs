@@ -160,6 +160,7 @@ impl ThemeHandle {
         }
     }
 
+    /// Read the current light or dark scheme and track changes to it.
     #[must_use]
     pub fn scheme(self) -> Scheme {
         self.groups(|g| g.scheme).get()
@@ -185,26 +186,31 @@ impl ThemeHandle {
         self.groups(|g| g.radius).get()
     }
 
+    /// Read the font families selected by the current theme.
     #[must_use]
     pub fn fonts(self) -> Fonts {
         self.groups(|g| g.fonts).get()
     }
 
+    /// Read the text sizes and line heights selected by the current theme.
     #[must_use]
     pub fn type_scale(self) -> TypeScale {
         self.groups(|g| g.type_scale).get()
     }
 
+    /// Read the elevations used by surfaces in the current theme.
     #[must_use]
     pub fn shadows(self) -> ShadowScale {
         self.groups(|g| g.shadows).get()
     }
 
+    /// Read the theme's menu appearance settings.
     #[must_use]
     pub fn menu(self) -> Menu {
         self.groups(|g| g.menu).get()
     }
 
+    /// Read the selected family of component icons.
     #[must_use]
     pub fn icons(self) -> IconSet {
         self.groups(|g| g.icons).get()
@@ -304,7 +310,7 @@ impl ThemeHandle {
         let fonts = self.fonts();
         match role {
             FontRole::Sans => fonts.sans,
-            FontRole::Heading => fonts.heading(),
+            FontRole::Heading => fonts.heading_family(),
             FontRole::Mono => fonts.mono,
         }
     }
@@ -377,21 +383,30 @@ fn corner_of(corner: Corner, radius: f32) -> f32 {
 
 /// Text of a role, resolved: what a text node's setters take.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TextStyle {
+    /// Text size in logical pixels for this typography role.
     pub size: f32,
+    /// Distance between consecutive baselines in logical pixels.
     pub line_height: f32,
+    /// Font weight used when shaping text in this role.
     pub weight: u16,
     /// Letter spacing, in em.
     pub tracking: f32,
+    /// Font family used for this typography role.
     pub family: FontFamily,
+    /// Whether text should be displayed in uppercase.
     pub uppercase: bool,
 }
 
 /// The painted palette of a scheme and whether it is dark, as a render reads it ([`super::theme`]): token by name
 /// (`t.border`, through `Deref` to its [`Palette`]) and `t.dark`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Colors {
+    /// Whether the resolved colours use the dark scheme.
     pub dark: bool,
+    /// Resolved role colours available within this scope.
     pub palette: Palette<Color>,
 }
 
@@ -427,6 +442,7 @@ pub fn install(theme: Theme, design: Design) -> (ThemeHandle, DesignHandle) {
 /// A child built after its provider installs the override. A component
 /// description already delays its own setup until it mounts.
 pub trait ScopeBody<Kind> {
+    /// Convert the supplied content into a reusable builder for the themed subtree.
     fn into_builder(self) -> impl FnOnce() -> gui::Element + Clone + 'static;
 }
 

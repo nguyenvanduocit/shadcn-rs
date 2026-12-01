@@ -19,11 +19,28 @@ const LOG_KEEP: usize = 4096;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
     /// Items `at..at + removed` were replaced by `inserted` new ones.
-    Splice { at: usize, removed: usize, inserted: usize },
+    Splice {
+        /// First index affected by this splice.
+        at: usize,
+        /// Number of consecutive items removed there.
+        removed: usize,
+        /// Number of new items inserted there.
+        inserted: usize,
+    },
     /// Item `at` changed in place.
-    Update { at: usize },
+    Update {
+        /// Index of the item whose value changed.
+        at: usize,
+    },
     /// Items `from..from + len` moved to start at `to` (counted after they left).
-    Move { from: usize, len: usize, to: usize },
+    Move {
+        /// Starting index before the move.
+        from: usize,
+        /// Number of consecutive items moved.
+        len: usize,
+        /// Insertion index after removing the original run.
+        to: usize,
+    },
     /// Everything changed: read the snapshot anew.
     Reset,
 }
@@ -72,11 +89,13 @@ impl<T: Clone + fmt::Debug> fmt::Debug for Snapshot<T> {
 }
 
 impl<T: Clone> Snapshot<T> {
+    /// Number of items visible in this snapshot.
     #[must_use]
     pub fn len(&self) -> usize {
         self.items.len()
     }
 
+    /// Whether the snapshot contains zero items.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
@@ -156,6 +175,7 @@ impl<T: Clone + 'static> fmt::Debug for Collection<T> {
 }
 
 impl<T: Clone + 'static> Collection<T> {
+    /// Create a reactive collection preserving the iteration order.
     #[track_caller]
     pub fn new(items: impl IntoIterator<Item = T>) -> Self {
         let state = State {
@@ -195,6 +215,7 @@ impl<T: Clone + 'static> Collection<T> {
         self.state.with(|s| s.items.len())
     }
 
+    /// Whether this collection has zero items.
     #[must_use]
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn is_empty(&self) -> bool {
@@ -251,15 +272,18 @@ impl<T: Clone + 'static> Collection<T> {
         });
     }
 
+    /// Insert an item at the current end and record the splice.
     pub fn push(&self, item: T) {
         let at = self.state.with_untracked(|s| s.items.len());
         self.splice(at, 0, [item]);
     }
 
+    /// Insert before the given position, appending when it is beyond the end.
     pub fn insert(&self, at: usize, item: T) {
         self.splice(at, 0, [item]);
     }
 
+    /// Remove the item at the given position if present.
     pub fn remove(&self, at: usize) {
         self.splice(at, 1, []);
     }

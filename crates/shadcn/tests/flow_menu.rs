@@ -104,13 +104,7 @@ fn command_k_opens_the_palette_and_enter_runs_the_action() -> Result<(), gui::Sc
     )?;
     s.settle()?;
     assert!(s.locate("Command palette").is_err());
-    s.shortcut(
-        'k',
-        Modifiers {
-            command: true,
-            ..Modifiers::default()
-        },
-    );
+    s.shortcut('k', Modifiers::default().command(true));
     s.settle()?;
     s.locate("Publish")?;
     s.press(NamedKey::Enter, Modifiers::default());

@@ -56,9 +56,16 @@ pub enum ProgressState {
 
 /// How a bar's value is read: its percentage of the max, rounded.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct ProgressText {
     /// The value text for a rounded percentage.
     pub percent: fn(i64) -> String,
+}
+
+impl ProgressText {
+    setters!(const
+        percent: fn(i64) -> String,
+    );
 }
 
 impl PartialEq for ProgressText {
@@ -121,11 +128,13 @@ impl Progress {
         self.value
     }
 
+    /// Returns the upper bound representing completed progress.
     #[must_use]
     pub const fn max(self) -> f64 {
         self.max
     }
 
+    /// Classifies the value as indeterminate, in progress or complete.
     #[must_use]
     pub fn state(self) -> ProgressState {
         match self.value {
@@ -156,12 +165,11 @@ impl Progress {
             let rounded = (self.fraction() * 100.0).round();
             (text.percent)(f64_to_i64(rounded))
         });
-        ValueRange {
-            now: self.value,
-            min: 0.0,
-            max: self.max,
-            text: percent,
-        }
+        ValueRange::default()
+            .now(self.value)
+            .min(0.0)
+            .max(self.max)
+            .text(percent)
     }
 }
 

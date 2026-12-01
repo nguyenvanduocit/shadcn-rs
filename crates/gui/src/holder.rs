@@ -268,12 +268,14 @@ struct Entries<T> {
     /// The removals that waited, applied as the last read ends.
     queued: WorldRefCell<Vec<Key>>,
     /// Slots stepped through, read or written: the measure of the work.
+    #[cfg(any(test, feature = "testing"))]
     visits: WorldCell<u64>,
 }
 
 impl<T> Entries<T> {
     /// One slot stepped through: counted in the registry's own world (a
     /// check reading a live one leaves its count).
+    #[cfg(any(test, feature = "testing"))]
     fn visit(&self) {
         if self.visits.is_here() {
             self.visits.set(self.visits.get().saturating_add(1));
@@ -288,12 +290,14 @@ impl<T> Entries<T> {
 
     fn slot(&self, i: usize) -> Option<&Slot<T>> {
         let s = self.slots.get(i)?;
+        #[cfg(any(test, feature = "testing"))]
         self.visit();
         Some(s)
     }
 
     fn slot_mut(&mut self, i: usize) -> Option<&mut Slot<T>> {
         let s = self.slots.get_mut(i)?;
+        #[cfg(any(test, feature = "testing"))]
         self.visits.set(self.visits.get().saturating_add(1));
         Some(s)
     }
@@ -318,6 +322,7 @@ impl<T> Entries<T> {
                     next: NIL,
                     gone: WorldCell::new("a registry slot's removal mark (`holder::Slot::gone`)", false),
                 });
+                #[cfg(any(test, feature = "testing"))]
                 self.visit();
                 (self.slots.len().saturating_sub(1), 0)
             }
@@ -510,6 +515,7 @@ impl<T: Clone + 'static> Registry<T> {
                 gone: WorldCell::new("a registry's removal count (`holder::Entries::gone`)", 0),
                 readers: WorldCell::new("a registry's read count (`holder::Entries::readers`)", 0),
                 queued: WorldRefCell::new("a registry's waiting removals (`holder::Entries::queued`)", Vec::new()),
+                #[cfg(any(test, feature = "testing"))]
                 visits: WorldCell::new("a registry's work count (`holder::Entries::visits`)", 0),
             }),
         }
@@ -669,6 +675,7 @@ impl<T: 'static> Registry<T> {
     /// The slots its reads and writes have stepped through so far: the
     /// measure of its work, for tests of what it costs.
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn visits(self) -> u64 {
         if !self.entries.is_alive() {
             return 0;
@@ -701,6 +708,7 @@ pub struct Keyed<K: 'static, V: 'static> {
 struct Memo<K, V> {
     map: Layered<K, Entry<V>>,
     /// Map operations so far: the measure of the work, for tests.
+    #[cfg(any(test, feature = "testing"))]
     work: u64,
     /// The next entry's generation: a hold is of one entry, not of a key.
     next: u64,
@@ -937,6 +945,7 @@ impl<K: Eq + std::hash::Hash + Clone + 'static, V: Copy + 'static> ErasedMemo fo
         let m = self.borrow();
         Rc::new(std::cell::RefCell::new(Memo {
             map: m.map.overlaid(),
+            #[cfg(any(test, feature = "testing"))]
             work: m.work,
             next: m.next,
         }))
@@ -1012,6 +1021,7 @@ impl<K: Eq + std::hash::Hash + Clone + 'static, V: Copy + 'static> Keyed<K, V> {
     pub fn new() -> Self {
         let memo: Rc<dyn ErasedMemo> = Rc::new(std::cell::RefCell::new(Memo::<K, V> {
             map: Layered::new(),
+            #[cfg(any(test, feature = "testing"))]
             work: 0,
             next: 0,
         }));
@@ -1063,6 +1073,7 @@ impl<K: Eq + std::hash::Hash + Clone + 'static, V: Copy + 'static> Keyed<K, V> {
 
     /// Count `n` operations of the live frame: the measure of its work (a
     /// fork reads, and does not copy a memo to count).
+    #[cfg(any(test, feature = "testing"))]
     fn count(self, n: u64) {
         if !crate::engine::forking() {
             self.write(|m| m.work = m.work.saturating_add(n));
@@ -1081,6 +1092,7 @@ impl<K: Eq + std::hash::Hash + Clone + 'static, V: Copy + 'static> Keyed<K, V> {
     }
 
     fn get_in_batch(self, key: &K, issue: impl FnOnce() -> V) -> V {
+        #[cfg(any(test, feature = "testing"))]
         self.count(1);
         match self.read(|m| m.map.get(key).map(|e| e.value)) {
             Some(Some(v)) => v,
@@ -1095,6 +1107,7 @@ impl<K: Eq + std::hash::Hash + Clone + 'static, V: Copy + 'static> Keyed<K, V> {
     /// The identity issued to `key` while it is kept, if any: asks for
     /// none, keeps none.
     pub fn peek(self, key: &K) -> Option<V> {
+        #[cfg(any(test, feature = "testing"))]
         self.count(1);
         self.read(|m| m.map.get(key).map(|e| e.value)).flatten()
     }
@@ -1117,6 +1130,7 @@ impl<K: Eq + std::hash::Hash + Clone + 'static, V: Copy + 'static> Keyed<K, V> {
         // is flushed as it ends (an observer that panics) finds all three.
         crate::reactive::batch(|| {
             let v = self.get_in_batch(key, issue);
+            #[cfg(any(test, feature = "testing"))]
             self.count(1);
             if let Some(generation) = self.write(|m| m.keep(key, v, 1).generation) {
                 let key = key.clone();
@@ -1129,6 +1143,7 @@ impl<K: Eq + std::hash::Hash + Clone + 'static, V: Copy + 'static> Keyed<K, V> {
     /// One holder fewer of the identity of `key` issued as `generation`:
     /// kept while it has one; none if that identity is gone.
     fn release_hold(self, key: &K, generation: u64) {
+        #[cfg(any(test, feature = "testing"))]
         self.count(1);
         let gone = self
             .write(|m| match m.map.get_mut(key) {
@@ -1156,6 +1171,7 @@ impl<K: Eq + std::hash::Hash + Clone + 'static, V: Copy + 'static> Keyed<K, V> {
             }) else {
                 return;
             };
+            #[cfg(any(test, feature = "testing"))]
             self.count(u64::try_from(held.len()).unwrap_or(u64::MAX));
             let refused: Vec<(K, u64)> = held
                 .into_iter()
@@ -1191,6 +1207,7 @@ impl<K: Eq + std::hash::Hash + Clone + 'static, V: Copy + 'static> Keyed<K, V> {
 
     /// The map operations done so far: the measure of its work.
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn work(self) -> u64 {
         self.read(|m| m.work).unwrap_or(0)
     }

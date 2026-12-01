@@ -1,6 +1,6 @@
 //! Radio group (`ui/radio-group`): a set of choices, one checked at a time.
 //!
-//! [`radio_group`] keeps the checked value: its own, from `default_value`,
+//! [`radio_group`](fn@crate::radio_group) keeps the checked value: its own, from `default_value`,
 //! or the caller's through `.model(…)` (reka's `v-model`); `on_change`
 //! hears each check. Its items read it. The group is one Tab stop, and the
 //! arrow keys move to the next or previous item and check it, wrapping;
@@ -31,6 +31,7 @@ pub fn radio_group() -> RadioGroupRoot {
     }
 }
 
+/// Binds a set of mutually exclusive choices to an optional selected string.
 pub struct RadioGroupRoot {
     value: Bind<Option<String>>,
     disabled: Prop<bool>,
@@ -48,31 +49,37 @@ impl Styled for RadioGroupRoot {
 }
 
 impl RadioGroupRoot {
+    /// Binds the current value to a caller-supplied model.
     pub fn model(mut self, model: impl Into<Model<Option<String>>>) -> Self {
         self.value = self.value.with_model(model);
         self
     }
 
+    /// Sets the initial value for locally managed state.
     pub fn default_value(mut self, value: impl Into<String>) -> Self {
         self.value = self.value.with_default(Some(value.into()));
         self
     }
 
+    /// Calls the supplied callback with the updated value.
     pub fn on_change(mut self, f: impl Into<gui::Callback<Option<String>>>) -> Self {
         self.value = self.value.on_change(f);
         self
     }
 
+    /// Controls whether the user can interact with the control.
     pub fn disabled<M>(mut self, disabled: impl IntoValue<bool, M>) -> Self {
         self.disabled = Prop(disabled.into_value());
         self
     }
 
+    /// Marks the group as requiring a selection.
     pub fn required<M>(mut self, required: impl IntoValue<bool, M>) -> Self {
         self.required = Prop(required.into_value());
         self
     }
 
+    /// Sets the node name used by inspection and test queries.
     pub fn named(mut self, name: &'static str) -> Self {
         self.name = name;
         self
@@ -172,13 +179,14 @@ fn radio(checked: gui::Computed<bool>) -> Div {
             Color::TRANSPARENT
         }
     })
-    .shadow(Shadow {
-        x: 0.0,
-        y: 1.0,
-        blur: 2.0,
-        spread: 0.0,
-        color: Color::BLACK.opacity(0.05),
-    })
+    .shadow(
+        Shadow::default()
+            .x(0.0)
+            .y(1.0)
+            .blur(2.0)
+            .spread(0.0)
+            .color(Color::BLACK.opacity(0.05)),
+    )
     .bound_focus_ring(i, move || {
         if checked.get() && filled() {
             t.colors().primary

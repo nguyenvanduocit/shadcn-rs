@@ -12,18 +12,23 @@ use crate::focus::StateLook;
 use crate::part::{Brand, ScopedPart};
 use crate::theme::{ColorRole, use_theme};
 
+/// Brands children accepted by the section scope.
 pub enum SectionParent {}
+/// A completed section that can be returned only to its originating accordion.
 pub struct AccordionItem<'s> {
     root: Div,
     brand: Brand<'s>,
 }
+/// A child accepted only by the matching section scope.
 pub type SectionPart<'s> = ScopedPart<'s, SectionParent>;
 
+/// Creates parts tied to one accordion instance.
 pub struct AccordionCx<'s> {
     accordion: Accordion<String>,
     brand: Brand<'s>,
 }
 
+/// Creates parts tied to one section instance.
 pub struct SectionCx<'s> {
     section: Section<String>,
     brand: Brand<'s>,
@@ -104,6 +109,7 @@ impl<'s> AccordionCx<'s> {
 }
 
 impl<'s> SectionCx<'s> {
+    /// Creates the labelled control that expands or collapses this section.
     pub fn trigger(&self, label: impl IntoElement) -> SectionPart<'s> {
         let section = self.section;
         let theme = use_theme();
@@ -145,13 +151,14 @@ impl<'s> SectionCx<'s> {
         )
     }
 
+    /// Wraps the body in a panel whose visibility follows the section trigger.
     pub fn content(&self, inner: impl IntoElement) -> SectionPart<'s> {
         let panel = div()
             .named("accordion-content")
             .overflow(Overflow::Hidden)
             .text_size(14.0)
             .line_height(20.0)
-            .animation(Animation::accordion_down().after_mount())
+            .animation(Animation::accordion_down().after_mount(true))
             .exit_animation(Animation::accordion_up())
             .child(div().padding_top(0.0).padding_bottom(16.0).child(inner));
         ScopedPart::new(self.section.content(panel))

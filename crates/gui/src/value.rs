@@ -43,7 +43,9 @@ pub use source::{Group, Grouped, Mapped, Toggle};
 /// What a setter was given: a value, or a closure that gives one.
 #[derive(Clone)]
 pub enum Value<T> {
+    /// Keep this value unchanged across updates.
     Fixed(T),
+    /// Evaluate this getter under the consuming node's dependency tracker.
     Bound(Rc<dyn Fn() -> T>),
 }
 
@@ -51,6 +53,7 @@ pub enum Value<T> {
 /// `T`, a value that converts to `T`, or a closure giving either); the
 /// compiler infers it, and no caller names it.
 pub trait IntoValue<T, M> {
+    /// Preserve whether the input is a fixed value or a tracked getter.
     fn into_value(self) -> Value<T>;
 
     /// What a style setter keeps of it: the value, or the closure with the
@@ -107,23 +110,24 @@ enum Given<T> {
 /// A source of `T` that a setter of `T` takes as well: pixels for a length,
 /// one shadow for a list of them.
 pub trait Convert<T> {
+    /// Produce the property type expected by the receiving setter.
     fn convert(self) -> T;
 }
 
 /// The markers of [`IntoValue`]'s impls.
-pub mod marker {
+mod marker {
     use std::marker::PhantomData;
 
     /// A value of the property's own type.
-    pub struct Fixed;
+    pub enum Fixed {}
     /// A closure giving the property's own type.
-    pub struct Bound;
+    pub enum Bound {}
     /// A value that [`super::Convert`]s to the property's type.
     pub struct Via<S>(PhantomData<S>);
     /// A closure giving a value that [`super::Convert`]s.
     pub struct BoundVia<S>(PhantomData<S>);
     /// A source ([`super::source`]) giving the property's own type.
-    pub struct Source;
+    pub enum Source {}
     /// A source giving a value that [`super::Convert`]s.
     pub struct SourceVia<S>(PhantomData<S>);
 }
@@ -255,7 +259,9 @@ impl<T: Clone + 'static> IntoValue<T, marker::Source> for Signal<T> {
 /// follows the theme's radius; a fixed one registers nowhere).
 #[derive(Clone, Debug)]
 pub enum FixedOr<T, S> {
+    /// Use this value without registering a dependency.
     Fixed(T),
+    /// Read the value from the supplied reactive source.
     Source(S),
 }
 
@@ -371,6 +377,7 @@ impl<T, const N: usize> Inline<T, N> {
         matches!(self.0, Items::Shared(_))
     }
 
+    /// Append one item, spilling to shared storage when inline capacity is exceeded.
     pub fn push(&mut self, item: T)
     where
         T: Clone,
@@ -387,6 +394,7 @@ impl<T, const N: usize> Inline<T, N> {
         }
     }
 
+    /// Remove all items from the collection.
     pub fn clear(&mut self) {
         self.0 = Items::Inline(SmallVec::new_const());
     }
@@ -489,109 +497,213 @@ impl<T, const N: usize> Convert<Inline<T, N>> for Vec<T> {
 /// corner's radius, the text colour. A setter writes one or more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
+    /// Binding slot written by [`Styled::display`](crate::styled::Styled::display).
     Display,
+    /// Binding slot written by [`Styled::inline`](crate::styled::Styled::inline).
     Inline,
+    /// Binding slot written by [`Styled::invisible`](crate::styled::Styled::invisible).
     Invisible,
+    /// Binding slot written by [`Styled::position`](crate::styled::Styled::position).
     Position,
+    /// Binding slot written by [`Styled::top`](crate::styled::Styled::top).
     InsetTop,
+    /// Binding slot written by [`Styled::right`](crate::styled::Styled::right).
     InsetRight,
+    /// Binding slot written by [`Styled::bottom`](crate::styled::Styled::bottom).
     InsetBottom,
+    /// Binding slot written by [`Styled::left`](crate::styled::Styled::left).
     InsetLeft,
+    /// Binding slot written by [`Styled::flex_direction`](crate::styled::Styled::flex_direction).
     FlexDirection,
+    /// Binding slot written by [`Styled::flex_wrap`](crate::styled::Styled::flex_wrap).
     FlexWrap,
+    /// Binding slot written by [`Styled::flex_grow`](crate::styled::Styled::flex_grow).
     FlexGrow,
+    /// Binding slot written by [`Styled::flex_shrink`](crate::styled::Styled::flex_shrink).
     FlexShrink,
+    /// Binding slot written by [`Styled::flex_basis`](crate::styled::Styled::flex_basis).
     FlexBasis,
+    /// Binding slot written by [`Styled::align_items`](crate::styled::Styled::align_items).
     AlignItems,
+    /// Binding slot written by [`Styled::align_self`](crate::styled::Styled::align_self).
     AlignSelf,
+    /// Binding slot written by [`Styled::justify_items`](crate::styled::Styled::justify_items).
     JustifyItems,
+    /// Binding slot written by [`Styled::justify_self`](crate::styled::Styled::justify_self).
     JustifySelf,
+    /// Binding slot written by [`Styled::justify_content`](crate::styled::Styled::justify_content).
     JustifyContent,
+    /// Binding slot written by [`Styled::align_content`](crate::styled::Styled::align_content).
     AlignContent,
+    /// Binding slot written by [`Styled::row_gap`](crate::styled::Styled::row_gap).
     RowGap,
+    /// Binding slot written by [`Styled::column_gap`](crate::styled::Styled::column_gap).
     ColumnGap,
+    /// Binding slot written by [`Styled::grid_columns`](crate::styled::Styled::grid_columns).
     GridColumns,
+    /// Binding slot written by [`Styled::grid_rows`](crate::styled::Styled::grid_rows).
     GridRows,
+    /// Binding slot written by [`Styled::grid_auto_rows`](crate::styled::Styled::grid_auto_rows).
     GridAutoRows,
+    /// Binding slot written by [`Styled::grid_auto_flow`](crate::styled::Styled::grid_auto_flow).
     GridAutoFlow,
+    /// Binding slot written by [`Styled::grid_column_start`](crate::styled::Styled::grid_column_start).
     GridColumnStart,
+    /// Binding slot written by [`Styled::grid_column_span`](crate::styled::Styled::grid_column_span).
     GridColumnSpan,
+    /// Binding slot written by [`Styled::grid_row_start`](crate::styled::Styled::grid_row_start).
     GridRowStart,
+    /// Binding slot written by [`Styled::grid_row_span`](crate::styled::Styled::grid_row_span).
     GridRowSpan,
+    /// Binding slot written by [`Styled::padding_top`](crate::styled::Styled::padding_top).
     PaddingTop,
+    /// Binding slot written by [`Styled::padding_right`](crate::styled::Styled::padding_right).
     PaddingRight,
+    /// Binding slot written by [`Styled::padding_bottom`](crate::styled::Styled::padding_bottom).
     PaddingBottom,
+    /// Binding slot written by [`Styled::padding_left`](crate::styled::Styled::padding_left).
     PaddingLeft,
+    /// Binding slot written by [`Styled::margin_top`](crate::styled::Styled::margin_top).
     MarginTop,
+    /// Binding slot written by [`Styled::margin_right`](crate::styled::Styled::margin_right).
     MarginRight,
+    /// Binding slot written by [`Styled::margin_bottom`](crate::styled::Styled::margin_bottom).
     MarginBottom,
+    /// Binding slot written by [`Styled::margin_left`](crate::styled::Styled::margin_left).
     MarginLeft,
+    /// Binding slot written by [`Styled::margin_start`](crate::styled::Styled::margin_start).
     MarginStart,
+    /// Binding slot written by [`Styled::margin_end`](crate::styled::Styled::margin_end).
     MarginEnd,
+    /// Binding slot written by [`Styled::width`](crate::styled::Styled::width).
     Width,
+    /// Binding slot written by [`Styled::height`](crate::styled::Styled::height).
     Height,
+    /// Binding slot written by [`Styled::min_width`](crate::styled::Styled::min_width).
     MinWidth,
+    /// Binding slot written by [`Styled::min_height`](crate::styled::Styled::min_height).
     MinHeight,
+    /// Binding slot written by [`Styled::max_width`](crate::styled::Styled::max_width).
     MaxWidth,
+    /// Binding slot written by [`Styled::max_height`](crate::styled::Styled::max_height).
     MaxHeight,
+    /// Binding slot written by [`Styled::aspect_ratio`](crate::styled::Styled::aspect_ratio).
     AspectRatio,
+    /// Binding slot written by [`Styled::icon_size`](crate::styled::Styled::icon_size).
     IconSize,
+    /// Binding slot written by [`Styled::overflow_x`](crate::styled::Styled::overflow_x).
     OverflowX,
+    /// Binding slot written by [`Styled::overflow_y`](crate::styled::Styled::overflow_y).
     OverflowY,
+    /// Binding slot written by [`Styled::scrollbar_hidden`](crate::styled::Styled::scrollbar_hidden).
     ScrollbarHidden,
+    /// Binding slot written by [`Styled::background`](crate::styled::Styled::background).
     Background,
+    /// Binding slot written by [`Styled::background_image`](crate::styled::Styled::background_image).
     BackgroundImage,
+    /// Binding slot written by [`Styled::border_top`](crate::styled::Styled::border_top).
     BorderTop,
+    /// Binding slot written by [`Styled::border_right`](crate::styled::Styled::border_right).
     BorderRight,
+    /// Binding slot written by [`Styled::border_bottom`](crate::styled::Styled::border_bottom).
     BorderBottom,
+    /// Binding slot written by [`Styled::border_left`](crate::styled::Styled::border_left).
     BorderLeft,
+    /// Binding slot written by [`Styled::border_color`](crate::styled::Styled::border_color).
     BorderColor,
+    /// Write the upper-left corner radius.
     RadiusTopLeft,
+    /// Write the upper-right corner radius.
     RadiusTopRight,
+    /// Write the lower-right corner radius.
     RadiusBottomRight,
+    /// Write the lower-left corner radius.
     RadiusBottomLeft,
+    /// Binding slot written by [`Styled::shadow`](crate::styled::Styled::shadow).
     Shadows,
+    /// Binding slot written by [`Styled::ring`](crate::styled::Styled::ring).
     Ring,
+    /// Binding slot written by [`Styled::opacity`](crate::styled::Styled::opacity).
     Opacity,
+    /// Binding slot written by [`Styled::rotate`](crate::styled::Styled::rotate).
     Rotate,
+    /// Binding slot written by [`Styled::scale`](crate::styled::Styled::scale).
     Scale,
+    /// Binding slot written by [`Styled::translate_x`](crate::styled::Styled::translate_x).
     TranslateX,
+    /// Binding slot written by [`Styled::translate_y`](crate::styled::Styled::translate_y).
     TranslateY,
+    /// Binding slot written by [`Styled::origin`](crate::styled::Styled::origin).
     Origin,
+    /// Binding slot written by [`Styled::mask`](crate::styled::Styled::mask).
     Mask,
+    /// Binding slot written by [`Styled::filters`](crate::styled::Styled::filters).
     Filters,
+    /// Binding slot written by [`Styled::cursor`](crate::styled::Styled::cursor).
     Cursor,
+    /// Binding slot written by [`Styled::transition`](crate::styled::Styled::transition).
     Transition,
+    /// Binding slot written by [`Styled::duration_ms`](crate::styled::Styled::duration_ms).
     Duration,
+    /// Binding slot written by [`Styled::delay_ms`](crate::styled::Styled::delay_ms).
     Delay,
+    /// Binding slot written by [`Styled::ease`](crate::styled::Styled::ease).
     Easing,
+    /// Binding slot written by [`Styled::animation`](crate::styled::Styled::animation).
     Animation,
+    /// Binding slot written by [`Styled::exit_animation`](crate::styled::Styled::exit_animation).
     ExitAnimation,
+    /// Binding slot written by [`Styled::text_color`](crate::styled::Styled::text_color).
     TextColor,
+    /// Binding slot written by [`Styled::text_size`](crate::styled::Styled::text_size).
     TextSize,
+    /// Binding slot written by [`Styled::line_height`](crate::styled::Styled::line_height).
     LineHeight,
+    /// Binding slot written by [`Styled::font_weight`](crate::styled::Styled::font_weight).
     FontWeight,
+    /// Binding slot written by [`Styled::font_family`](crate::styled::Styled::font_family).
     FontFamily,
+    /// Binding slot written by [`Styled::text_align`](crate::styled::Styled::text_align).
     TextAlign,
+    /// Binding slot written by [`Styled::direction`](crate::styled::Styled::direction).
     Direction,
+    /// Binding slot written by [`Styled::nowrap`](crate::styled::Styled::nowrap).
     Nowrap,
+    /// Binding slot written by [`Styled::truncate`](crate::styled::Styled::truncate).
     Truncate,
+    /// Binding slot written by [`Styled::line_clamp`](crate::styled::Styled::line_clamp).
     LineClamp,
+    /// Binding slot written by [`Styled::text_wrap`](crate::styled::Styled::text_wrap).
     TextWrap,
+    /// Binding slot written by [`Styled::italic`](crate::styled::Styled::italic).
     Italic,
+    /// Binding slot written by [`Styled::underline`](crate::styled::Styled::underline).
     Underline,
+    /// Binding slot written by [`Styled::underline_offset`](crate::styled::Styled::underline_offset).
     UnderlineOffset,
+    /// Binding slot written by [`Styled::line_through`](crate::styled::Styled::line_through).
     LineThrough,
+    /// Binding slot written by [`Styled::tracking`](crate::styled::Styled::tracking).
     Tracking,
+    /// Binding slot written by [`Styled::tabular_nums`](crate::styled::Styled::tabular_nums).
     TabularNums,
+    /// Write the stroke thickness used when painting the node.
     StrokeWidth,
+    /// Write the foreground colour of a field's placeholder.
     PlaceholderColor,
+    /// Write the colour used for the text selection.
     SelectionColor,
+    /// Binding slot written by [`Styled::edge_bar`](crate::styled::Styled::edge_bar).
     EdgeBar,
+    /// Binding slot written by [`Styled::inset_layer`](crate::styled::Styled::inset_layer).
     InsetLayer,
+    /// Binding slot written by [`Styled::overlay_border`](crate::styled::Styled::overlay_border).
     OverlayBorder,
+    /// Binding slot written by [`Styled::backdrop`](crate::styled::Styled::backdrop).
     Backdrop,
+    /// Binding slot written by [`Styled::hit_slop`](crate::styled::Styled::hit_slop).
     HitSlop,
+    /// Binding slot written by [`Styled::background_clip`](crate::styled::Styled::background_clip).
     BackgroundClip,
 }
 

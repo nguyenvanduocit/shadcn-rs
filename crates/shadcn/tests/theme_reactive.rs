@@ -92,11 +92,12 @@ fn each_group_reruns_only_what_read_it() {
         Theme::new(BaseColor::Stone)
             .accent(Accent::Blue)
             .scheme(Scheme::Dark)
-            .menu(Menu {
-                accent: MenuAccent::Bold,
-                inverted: false,
-                translucent: true,
-            }),
+            .menu(
+                Menu::default()
+                    .accent(MenuAccent::Bold)
+                    .inverted(false)
+                    .translucent(true),
+            ),
     );
     all([4, 3, 1, 1, 1, 1]);
 
@@ -119,7 +120,7 @@ fn swatch(_: usize) -> ComponentElement {
         let (t, d) = (use_theme(), use_design());
         div()
             .named("swatch")
-            .width(move || d.size().default)
+            .width(move || d.size().default_size)
             .height(24.0)
             .border(1.0)
             .background(move || t.ink(Tone::role(ColorRole::Card)))
@@ -207,7 +208,7 @@ fn switching_theme_or_scheme_renders_and_lays_out_nothing() {
     });
 
     // A height edit lays out, and still renders nothing.
-    s.act("height", || d.update(|d| d.size.default = 40.0));
+    s.act("height", || d.update(|d| d.size.default_size = 40.0));
     let r = s.frame("height");
     assert!(
         r.as_ref().is_ok_and(|r| r.setups.is_empty()),
@@ -250,8 +251,8 @@ fn a_subtree_override_follows_an_app_wide_switch() {
         Some(Theme::default().colors.dark.painted().background)
     );
 
-    d.update(|d| d.size.default = 44.0);
-    assert_eq!(id.size().default, 44.0, "the subtree follows a style edit");
+    d.update(|d| d.size.default_size = 44.0);
+    assert_eq!(id.size().default_size, 44.0, "the subtree follows a style edit");
     assert_eq!(id.focus().ring, 1.0, "and keeps its own ring");
 
     // Writing through the subtree's handle writes the app's theme; the override applies again on top.

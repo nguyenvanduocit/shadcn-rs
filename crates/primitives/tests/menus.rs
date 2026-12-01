@@ -291,14 +291,7 @@ fn the_menu_keyboard_table() {
     plain(&mut s, NamedKey::Tab);
     assert!(d.open.get_untracked(), "Tab does nothing in a modal menu");
     assert!(focused(&mut s, d.foci[0]), "focus stays on the item");
-    key(
-        &mut s,
-        NamedKey::Tab,
-        Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        },
-    );
+    key(&mut s, NamedKey::Tab, Modifiers::default().shift(true));
     assert!(focused(&mut s, d.foci[0]), "Shift+Tab too");
     plain(&mut s, NamedKey::Enter);
     assert_eq!(d.picked.borrow().len(), 2, "Enter picks the focused item");
@@ -899,15 +892,7 @@ fn a_secondary_press_on_another_area_closes_one_menu_and_opens_the_other() {
 #[test]
 fn a_context_menu_opens_on_a_700_ms_long_press() {
     let (mut s, c) = context_menu();
-    let touch = |phase, x, y| {
-        Input::Touch(TouchEvent {
-            id: 1,
-            kind: PointerKind::Touch,
-            phase,
-            x,
-            y,
-        })
-    };
+    let touch = |phase, x, y| Input::Touch(TouchEvent::for_test(1, PointerKind::Touch, phase, x, y));
     s.send(touch(TouchPhase::Started, 150.0, 150.0));
     wait(&mut s, 650);
     assert!(!c.open.get_untracked(), "not before 700 ms");
@@ -969,15 +954,7 @@ fn a_context_menu_opens_over_an_unavailable_item_on_right_click_and_long_press()
     s.settle().expect("settled");
     assert!(!open.get_untracked());
 
-    let touch = |phase, x, y| {
-        Input::Touch(TouchEvent {
-            id: 1,
-            kind: PointerKind::Touch,
-            phase,
-            x,
-            y,
-        })
-    };
+    let touch = |phase, x, y| Input::Touch(TouchEvent::for_test(1, PointerKind::Touch, phase, x, y));
     s.send(touch(TouchPhase::Started, 120.0, 120.0));
     wait(&mut s, 750);
     assert!(open.get_untracked(), "a long press on the unavailable item opens it");
@@ -1001,14 +978,7 @@ fn the_context_menu_key_opens_it_on_its_first_item() {
     assert!(focused(&mut s, c.foci[0]), "on its first item");
     plain(&mut s, NamedKey::Escape);
     assert!(focused(&mut s, c.area), "closing gives focus back to what held it");
-    key(
-        &mut s,
-        NamedKey::F10,
-        Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        },
-    );
+    key(&mut s, NamedKey::F10, Modifiers::default().shift(true));
     assert!(c.open.get_untracked(), "Shift+F10 too");
 }
 
@@ -1841,15 +1811,7 @@ fn a_press_elsewhere_released_on_an_item_picks_it() {
 #[test]
 fn a_long_press_lifted_on_an_item_picks_it_and_the_delay_is_the_callers() {
     let (mut s, c) = context_menu();
-    let touch = |phase, x, y| {
-        Input::Touch(TouchEvent {
-            id: 1,
-            kind: PointerKind::Touch,
-            phase,
-            x,
-            y,
-        })
-    };
+    let touch = |phase, x, y| Input::Touch(TouchEvent::for_test(1, PointerKind::Touch, phase, x, y));
     s.send(touch(TouchPhase::Started, 150.0, 150.0));
     wait(&mut s, 710);
     assert!(c.open.get_untracked());
@@ -2040,10 +2002,9 @@ fn a_highlight_moved_from_the_filter_is_scrolled_into_view_the_nearest_way() {
 fn a_filter_leaves_the_keys_to_a_composing_input_method() {
     let (mut s, _d, field, level) = filtered();
     let menu = level.get_untracked().expect("the menu");
-    s.send(Input::Ime(gui::events::ImeEvent::Preedit(gui::Preedit {
-        text: "ka".to_owned(),
-        cursor: Some((2, 2)),
-    })));
+    s.send(Input::Ime(gui::events::ImeEvent::Preedit(
+        gui::Preedit::default().text("ka".to_owned()).cursor(Some((2, 2))),
+    )));
     s.settle().expect("settled");
     let before = gui::untracked(|| menu.active_node());
     plain(&mut s, NamedKey::ArrowDown);
@@ -2217,14 +2178,7 @@ fn a_menubar_wraps_when_asked_is_one_tab_stop_and_its_value_is_the_callers() {
     assert!(focused(&mut s, t(1)));
     plain(&mut s, NamedKey::Tab);
     assert!(focused(&mut s, page), "Tab leaves the bar: it is one Tab stop");
-    key(
-        &mut s,
-        NamedKey::Tab,
-        Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        },
-    );
+    key(&mut s, NamedKey::Tab, Modifiers::default().shift(true));
     assert!(
         focused(&mut s, t(1)),
         "Shift+Tab comes back to the trigger focused last"
@@ -2261,14 +2215,7 @@ fn a_toolbar_remembers_its_item_and_an_all_disabled_one_is_no_stop() {
         .into_element()
     });
     let shift_tab = |s: &mut Scenario| {
-        key(
-            s,
-            NamedKey::Tab,
-            Modifiers {
-                shift: true,
-                ..Modifiers::default()
-            },
-        );
+        key(s, NamedKey::Tab, Modifiers::default().shift(true));
     };
     plain(&mut s, NamedKey::Tab);
     plain(&mut s, NamedKey::Tab);
@@ -2361,11 +2308,7 @@ fn a_toolbar_toggle_group_is_part_of_the_toolbar() {
 
 #[test]
 fn disable_click_turns_off_the_mouse_click_only() {
-    let options = NavOptions {
-        disable_click: true,
-        disable_hover: true,
-        ..NavOptions::DEFAULT
-    };
+    let options = NavOptions::DEFAULT.disable_click(true).disable_hover(true);
     let (mut s, n) = navigation(options);
     let one = n.triggers.get_untracked()[0];
     s.act("focus One", || one.focus());
@@ -2377,15 +2320,7 @@ fn disable_click_turns_off_the_mouse_click_only() {
     click(&mut s, "One");
     assert!(n.value.get_untracked().is_none(), "a mouse click does nothing");
     let (x, y) = at(&s, "One");
-    let touch = |phase| {
-        Input::Touch(TouchEvent {
-            id: 1,
-            kind: PointerKind::Touch,
-            phase,
-            x,
-            y,
-        })
-    };
+    let touch = |phase| Input::Touch(TouchEvent::for_test(1, PointerKind::Touch, phase, x, y));
     s.send(touch(TouchPhase::Started));
     s.send(touch(TouchPhase::Ended));
     s.settle().expect("settled");
@@ -2394,10 +2329,7 @@ fn disable_click_turns_off_the_mouse_click_only() {
 
 #[test]
 fn disable_hover_and_pointer_leave_close() {
-    let hoverless = NavOptions {
-        disable_hover: true,
-        ..NavOptions::DEFAULT
-    };
+    let hoverless = NavOptions::DEFAULT.disable_hover(true);
     let (mut s, n) = navigation(hoverless);
     let (x, y) = at(&s, "One");
     hover(&mut s, x, y);
@@ -2417,10 +2349,7 @@ fn disable_hover_and_pointer_leave_close() {
         "but leaving the panel still closes it after 150 ms (reka's rule)"
     );
 
-    let kept = NavOptions {
-        disable_pointer_leave_close: true,
-        ..NavOptions::DEFAULT
-    };
+    let kept = NavOptions::DEFAULT.disable_pointer_leave_close(true);
     let (mut s, n) = navigation(kept);
     hover(&mut s, x, y);
     wait(&mut s, 210);
@@ -2441,11 +2370,11 @@ fn a_held_space_toggles_a_trigger_once_and_tab_enters_the_panel() {
     plain(&mut s, NamedKey::Space);
     assert!(open_one(&n), "Space toggles");
     let repeat = || {
-        Input::KeyRepeat(gui::KeyEvent {
-            key: gui::events::Key::Named(NamedKey::Space),
-            text: Some(" ".to_owned()),
-            modifiers: Modifiers::default(),
-        })
+        Input::KeyRepeat(gui::KeyEvent::for_test(
+            gui::events::Key::Named(NamedKey::Space),
+            Some(" ".to_owned()),
+            Modifiers::default(),
+        ))
     };
     s.send(repeat());
     s.send(repeat());
@@ -2460,14 +2389,7 @@ fn a_held_space_toggles_a_trigger_once_and_tab_enters_the_panel() {
     assert!(focused(&mut s, n.links[1]));
     plain(&mut s, NamedKey::Tab);
     assert!(focused(&mut s, two), "past its last link, the next item");
-    key(
-        &mut s,
-        NamedKey::Tab,
-        Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        },
-    );
+    key(&mut s, NamedKey::Tab, Modifiers::default().shift(true));
     assert!(
         focused(&mut s, n.links[1]),
         "Shift+Tab from the next item, its last link"
@@ -2652,10 +2574,7 @@ fn a_viewport_shows_the_open_panel_and_its_tab_stops_follow_the_trigger() {
     assert!(focused(&mut s, links[1]));
     plain(&mut s, NamedKey::Tab);
     assert!(focused(&mut s, t[1]), "past the panel's end, the next item's trigger");
-    let back = Modifiers {
-        shift: true,
-        ..Modifiers::default()
-    };
+    let back = Modifiers::default().shift(true);
     key(&mut s, NamedKey::Tab, back);
     assert!(
         focused(&mut s, links[1]),

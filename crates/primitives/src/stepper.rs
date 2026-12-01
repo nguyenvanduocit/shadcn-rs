@@ -56,8 +56,11 @@ use crate::keymap::{Arrows, Intent, Keymap};
 /// Where a step stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StepState {
+    /// The step precedes the current step or has been explicitly marked complete.
     Completed,
+    /// The step is the current one.
     Active,
+    /// The step follows the current step.
     Inactive,
 }
 
@@ -79,6 +82,7 @@ pub fn state_of(step: usize, current: usize, completed: bool) -> StepState {
 /// What a screen reader is told of a stepper: reka's English strings by
 /// default.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct StepperNames {
     /// The root's name (`aria-label="progress"`).
     pub root: &'static str,
@@ -86,6 +90,14 @@ pub struct StepperNames {
     pub step: fn(usize) -> String,
     /// The status line: trigger `i` (from 1) of `n` is current.
     pub announce: fn(usize, usize) -> String,
+}
+
+impl StepperNames {
+    setters!(const
+        root: &'static str,
+        step: fn(usize) -> String,
+        announce: fn(usize, usize) -> String,
+    );
 }
 
 impl PartialEq for StepperNames {
@@ -121,6 +133,7 @@ impl Default for StepLabels {
 }
 
 impl StepLabels {
+    /// Creates fresh references for a step's title and description.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -219,6 +232,7 @@ impl Stepper {
     /// last laid out, and the steps' title and description nodes (let go
     /// as the last part naming them leaves).
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn kept_steps(self) -> usize {
         let shown = self.triggers.with_untracked(Collection::len);
         self.laid.with_untracked(Vec::len).max(shown).max(self.labels.len())
@@ -230,6 +244,7 @@ impl Stepper {
         self.orientation.set(orientation);
     }
 
+    /// Replace the progress label, step indicator text and current-step announcement.
     pub fn set_names(self, names: StepperNames) {
         self.names.set(names);
     }

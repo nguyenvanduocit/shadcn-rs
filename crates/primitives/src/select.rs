@@ -119,10 +119,31 @@ pub const SCROLL_EVERY: Duration = Duration::from_millis(50);
 /// An option as the trigger and the look know it: value, label, whether it
 /// can be used.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Known<T> {
+    /// Value written to the model when this option is selected.
     pub value: T,
+    /// Display text available even while the option is unmounted.
     pub label: Rc<str>,
+    /// Determines whether this option can be chosen.
     pub availability: Availability,
+}
+
+impl<T> Known<T> {
+    /// Creates the known from its required fields.
+    #[must_use]
+    pub fn new(value: T, label: Rc<str>) -> Self {
+        Self {
+            value,
+            label,
+            availability: Availability::Enabled,
+        }
+    }
+    setters!(
+        value: T,
+        label: Rc<str>,
+        availability: Availability,
+    );
 }
 
 /// The press on the trigger that opened the list, while it is held.
@@ -378,6 +399,7 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
     /// with the select's scope).
     #[doc(hidden)]
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn parts_held(self) -> std::rc::Weak<dyn std::any::Any> {
         let parts: Rc<dyn std::any::Any> = self.parts();
         Rc::downgrade(&parts)
@@ -741,7 +763,7 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
         let layer = Layer::new()
             .modal(true)
             .dismiss(DismissPolicy::DEFAULT.focus_outside(false))
-            .focus_scope(FocusScope::new().trap(true).auto_focus(AutoFocus::Keep))
+            .focus_scope(FocusScope::new().trapped(true).auto_focus(AutoFocus::Keep))
             .on_dismiss(move |reason| {
                 // Focus goes back to the trigger as the list goes (a press
                 // outside included: it reaches nothing below, so nothing
@@ -1042,7 +1064,7 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
         let layer = Layer::new()
             .modal(true)
             .dismiss(DismissPolicy::DEFAULT.focus_outside(false))
-            .focus_scope(FocusScope::new().trap(true).auto_focus(AutoFocus::Keep))
+            .focus_scope(FocusScope::new().trapped(true).auto_focus(AutoFocus::Keep))
             .on_dismiss(move |reason| {
                 let refocus = self.focus_inside();
                 self.close(refocus, matches!(reason, DismissReason::Escape));
@@ -1214,7 +1236,7 @@ pub fn separator(d: Div) -> Div {
 
 /// Where a select's list opens in popper mode: below, at the start, as wide
 /// as the trigger at least and no taller than the room below
-/// (`SelectPopperPosition.vue:12-15`). `.arrow()` gives it reka's arrow
+/// (`SelectPopperPosition.vue:12-15`). `.arrow(Some(ARROW))` gives it reka's arrow
 /// ([`Select::arrow`]).
 pub const POPPER: Popper = Popper::DEFAULT
     .align(SideAlign::Start)

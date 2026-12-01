@@ -8,6 +8,7 @@ node_modules/
 
 # refx lives in its own repo (github.com/nguyenvanduocit/refindex); its config is refx.toml.
 /tools/refindex/
+/tools/__pycache__/
 
 # Coordination notes are committed; bulky run output is not.
 /docs/m10/**/*.log

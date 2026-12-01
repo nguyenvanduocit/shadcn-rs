@@ -23,14 +23,30 @@ use std::rc::Rc;
 /// One entry of shadcn's `ChartConfig`: a series' name and colour. A chart's
 /// config lists its series in the order of each row's values.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ChartSeries {
+    /// Legend and tooltip label for this series.
     pub label: String,
+    /// Colour of this series in both the plot and its legend.
     pub color: Color,
+}
+
+impl ChartSeries {
+    /// Creates the chart series from its required fields.
+    #[must_use]
+    pub fn new(label: String, color: Color) -> Self {
+        Self { label, color }
+    }
+    setters!(
+        label: String,
+        color: Color,
+    );
 }
 
 /// One category of data: where it sits, its x-axis tick, its tooltip label,
 /// and one value per series.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ChartRow {
     /// Its place on the x axis, a continuous scale as unovis' over a date:
     /// days since the first row, or the row's index to space rows evenly.
@@ -39,18 +55,41 @@ pub struct ChartRow {
     pub tick: String,
     /// Atop the tooltip ("January").
     pub label: String,
+    /// One y value per series, in configuration order.
     pub values: Vec<f32>,
+}
+
+impl ChartRow {
+    /// Creates the chart row from its required fields.
+    #[must_use]
+    pub fn new(x: f32, tick: String, label: String, values: Vec<f32>) -> Self {
+        Self { x, tick, label, values }
+    }
+    setters!(const
+        x: f32,
+    );
+    setters!(
+        tick: String,
+        label: String,
+        values: Vec<f32>,
+    );
 }
 
 /// What an x-y chart draws for its series.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum ChartMark {
     /// Areas stacked in config order, the first at the bottom, each edged by a line.
     Area,
     /// Bars grouped side by side at each row's x (`VisGroupedBar`): the share
     /// of each group's slot left empty (`group-padding`), and the d3 band
     /// padding between and around a group's bars (`bar-padding`).
-    Bar { group_padding: f32, bar_padding: f32 },
+    Bar {
+        /// Fraction of the row's horizontal slot reserved between groups.
+        group_padding: f32,
+        /// Band padding between and around bars within a group.
+        bar_padding: f32,
+    },
     /// One line per series.
     Line,
 }
@@ -85,18 +124,26 @@ impl ChartXy {
 
 /// The swatch beside each tooltip row (`indicator`, or `hideIndicator`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ChartIndicator {
+    /// Draw a square colour swatch beside each value.
     #[default]
     Dot,
+    /// Draw a narrow colour bar beside each value.
     Line,
+    /// Omit the series swatch from the tooltip.
     Hidden,
 }
 
 /// An x-y chart's marks, data and axes. Its layout slot supplies the size.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ChartXy {
+    /// Geometry used to draw the series on the x-y axes.
     pub mark: ChartMark,
+    /// Series descriptions in the same order as each row's values.
     pub config: Vec<ChartSeries>,
+    /// Observations in horizontal display order.
     pub rows: Vec<ChartRow>,
     /// `VisAxis` x and y: the rows' ticks under the plot and a y grid. Without
     /// them the marks fill the box.
@@ -108,31 +155,105 @@ pub struct ChartXy {
     pub crosshair: Option<ChartCrosshair>,
 }
 
+impl ChartXy {
+    /// Creates the chart xy from its required fields.
+    #[must_use]
+    pub fn new(mark: ChartMark, config: Vec<ChartSeries>, rows: Vec<ChartRow>) -> Self {
+        Self {
+            mark,
+            config,
+            rows,
+            axes: false,
+            y_ticks: None,
+            crosshair: None,
+        }
+    }
+    setters!(const
+        axes: bool,
+    );
+    setters!(
+        mark: ChartMark,
+        config: Vec<ChartSeries>,
+        rows: Vec<ChartRow>,
+        y_ticks: Option<f32>,
+        crosshair: Option<ChartCrosshair>,
+    );
+}
+
 /// `ChartTooltip` and `ChartCrosshair`: hovering a row shows a dot on each
 /// area or line, and a tooltip of the row's values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct ChartCrosshair {
+    /// Choose which colour swatch the crosshair tooltip displays.
     pub indicator: ChartIndicator,
     /// `hideLabel`: the tooltip shows no title row.
     pub hide_label: bool,
 }
 
+impl ChartCrosshair {
+    setters!(const
+        indicator: ChartIndicator,
+        hide_label: bool,
+    );
+}
+
 /// A pie, or a donut when `arc_width` is set: one slice per series of `row`.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct ChartPie<'a> {
+    /// Series labels and colours in slice order.
     pub config: &'a [ChartSeries],
+    /// Values giving the relative size of each slice.
     pub row: &'a ChartRow,
     /// Width and height of the square it fills.
     pub size: f32,
+    /// Ring thickness for a donut. Omit it to fill the disk.
     pub arc_width: Option<f32>,
+}
+
+impl<'a> ChartPie<'a> {
+    /// Creates the chart pie from its required fields.
+    #[must_use]
+    pub fn new(config: &'a [ChartSeries], row: &'a ChartRow, size: f32) -> Self {
+        Self {
+            config,
+            row,
+            size,
+            arc_width: None,
+        }
+    }
+    setters!(const
+        config: &'a [ChartSeries],
+        row: &'a ChartRow,
+        size: f32,
+        arc_width: Option<f32>,
+    );
 }
 
 /// One row of a tooltip.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ChartTooltipItem {
+    /// Series name shown beside the formatted value.
     pub label: String,
+    /// Already-formatted value displayed to the reader.
     pub value: String,
+    /// Swatch colour for this tooltip entry.
     pub color: Color,
+}
+
+impl ChartTooltipItem {
+    /// Creates the chart tooltip item from its required fields.
+    #[must_use]
+    pub fn new(label: String, value: String, color: Color) -> Self {
+        Self { label, value, color }
+    }
+    setters!(
+        label: String,
+        value: String,
+        color: Color,
+    );
 }
 
 /// The x axis under the plot, as tall as unovis measures it: a 6px tick, 8px
@@ -343,14 +464,14 @@ fn grid_lines(g: Computed<Geometry>, theme: crate::ThemeHandle) -> Div {
         |_| {
             // A single currentColor stop resolves to a solid fill. Newly visible
             // rules inherit the grid's ink just as tick labels inherit theirs.
-            let ink = LinearGradient {
-                angle: 0.0,
-                stops: [Stop {
+            let ink = LinearGradient::new(
+                0.0,
+                [Stop {
                     color: StopColor::CURRENT,
                     at: Calc::px(0.0),
                 }]
                 .into(),
-            };
+            );
             div()
                 .height(0.0)
                 .flex_shrink(0.0)
@@ -576,20 +697,18 @@ where
         .text_size(12.0)
         .line_height(16.0)
         .shadow([
-            Shadow {
-                x: 0.0,
-                y: 20.0,
-                blur: 25.0,
-                spread: -5.0,
-                color: Color::BLACK.opacity(0.1),
-            },
-            Shadow {
-                x: 0.0,
-                y: 8.0,
-                blur: 10.0,
-                spread: -6.0,
-                color: Color::BLACK.opacity(0.1),
-            },
+            Shadow::default()
+                .x(0.0)
+                .y(20.0)
+                .blur(25.0)
+                .spread(-5.0)
+                .color(Color::BLACK.opacity(0.1)),
+            Shadow::default()
+                .x(0.0)
+                .y(8.0)
+                .blur(10.0)
+                .spread(-6.0)
+                .color(Color::BLACK.opacity(0.1)),
         ])
         .when_some(label, |d, l| d.child(l.font_weight(500)))
         .child(

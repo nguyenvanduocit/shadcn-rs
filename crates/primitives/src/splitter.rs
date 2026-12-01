@@ -158,6 +158,7 @@ pub const UNRELIABLE_SIZE: f32 = 50.0;
 
 /// What a panel's sizes are in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Unit {
     /// Percent of the group.
     #[default]
@@ -168,16 +169,31 @@ pub enum Unit {
 
 /// What a panel allows of its size, in its [`Unit`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Constraints {
+    /// Minimum expanded panel size in the configured unit.
     pub min: f64,
     /// None: as large as the group (100 %).
     pub max: Option<f64>,
+    /// Allows the panel to snap to its collapsed size.
     pub collapsible: bool,
     /// Its size while collapsed.
     pub collapsed: f64,
     /// Its size in the default layout; none shares what is left.
-    pub default: Option<f64>,
+    pub default_size: Option<f64>,
+    /// Unit for interpreting the panel size constraints.
     pub unit: Unit,
+}
+
+impl Constraints {
+    setters!(const
+        min: f64,
+        max: Option<f64>,
+        collapsible: bool,
+        collapsed: f64,
+        default_size: Option<f64>,
+        unit: Unit,
+    );
 }
 
 impl Default for Constraints {
@@ -187,7 +203,7 @@ impl Default for Constraints {
             max: None,
             collapsible: false,
             collapsed: 0.0,
-            default: None,
+            default_size: None,
             unit: Unit::Percent,
         }
     }
@@ -214,7 +230,7 @@ impl Constraints {
                     max: self.max.map(p),
                     collapsible: self.collapsible,
                     collapsed: p(self.collapsed),
-                    default: self.default.map(p),
+                    default_size: self.default_size.map(p),
                     unit: Unit::Percent,
                 })
             }
@@ -310,8 +326,11 @@ fn same(a: f64, b: f64) -> bool {
 /// What a move is from: a key collapses and expands in one press.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trigger {
+    /// A keyboard command initiated the resize.
     Keyboard,
+    /// A pointer drag initiated the resize.
     Pointer,
+    /// A programmatic request initiated the resize.
     Code,
 }
 
@@ -479,14 +498,14 @@ pub fn validate(layout: &[f64], constraints: &[Constraints]) -> Vec<f64> {
 /// evenly (reka's `calculateUnsafeDefaultLayout`), then made valid.
 #[must_use]
 pub fn default_layout(constraints: &[Constraints]) -> Vec<f64> {
-    let given: f64 = constraints.iter().filter_map(|c| c.default).sum();
-    let rest = constraints.iter().filter(|c| c.default.is_none()).count();
+    let given: f64 = constraints.iter().filter_map(|c| c.default_size).sum();
+    let rest = constraints.iter().filter(|c| c.default_size.is_none()).count();
     let share = if rest == 0 {
         0.0
     } else {
         (100.0 - given) / f64::from(u32::try_from(rest).unwrap_or(u32::MAX))
     };
-    let layout: Vec<f64> = constraints.iter().map(|c| c.default.unwrap_or(share)).collect();
+    let layout: Vec<f64> = constraints.iter().map(|c| c.default_size.unwrap_or(share)).collect();
     validate(&layout, constraints)
 }
 
@@ -508,11 +527,19 @@ pub fn aria_values(layout: &[f64], constraints: &[Constraints], pivot: usize) ->
 
 /// What the caller decides of a group, read when it is used.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SplitterOptions {
     /// The axis the panels run along.
     pub orientation: Axis,
     /// How far a key moves a handle, in percent.
     pub step: f64,
+}
+
+impl SplitterOptions {
+    setters!(const
+        orientation: Axis,
+        step: f64,
+    );
 }
 
 impl Default for SplitterOptions {
@@ -527,9 +554,19 @@ impl Default for SplitterOptions {
 /// A layout a group saved: its sizes in percent, and each collapsed
 /// panel's size before it collapsed, by index.
 #[derive(Clone, Debug, PartialEq, Default)]
+#[non_exhaustive]
 pub struct SavedLayout {
+    /// Panel sizes in group order, expressed as percentages.
     pub layout: Vec<f64>,
+    /// Panel indices and sizes to restore when those panels expand again.
     pub expand_to: Vec<(usize, f64)>,
+}
+
+impl SavedLayout {
+    setters!(
+        layout: Vec<f64>,
+        expand_to: Vec<(usize, f64)>,
+    );
 }
 
 /// Where a group saves its layout between runs (reka's `storage`,
@@ -574,7 +611,9 @@ type Notify = gui::Callback<()>;
 /// layout's key, and what it is told (reka's `SplitterPanel` props and
 /// events).
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub struct Panel {
+    /// Size limits and collapse rules used when distributing space.
     pub constraints: Constraints,
     /// The caller's id: a saved layout is keyed by it, else by the panel's
     /// order and constraints.
@@ -585,6 +624,16 @@ pub struct Panel {
     pub on_collapse: Option<Notify>,
     /// It expanded (`@expand`).
     pub on_expand: Option<Notify>,
+}
+
+impl Panel {
+    setters!(
+        constraints: Constraints,
+        id: Option<Rc<str>>,
+        on_resize: Option<SizeCallback>,
+        on_collapse: Option<Notify>,
+        on_expand: Option<Notify>,
+    );
 }
 
 impl std::fmt::Debug for Panel {
@@ -608,9 +657,11 @@ impl From<Constraints> for Panel {
 /// A handle's state, what its look reads (reka's `data-resize-handle-state`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HandleState {
+    /// The handle is idle outside a hover or drag.
     Inactive,
     /// The pointer is within its reach.
     Hover,
+    /// The user is dragging the resize handle.
     Drag,
 }
 
@@ -1741,6 +1792,7 @@ impl Splitter {
     /// How many panel nodes the group knows: the registered panels' own,
     /// none for an index no panel is mounted at.
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn kept_panel_nodes(self) -> usize {
         self.panels.with_untracked(|p| p.iter().flatten().count())
     }
@@ -1785,12 +1837,11 @@ impl Splitter {
             })
             .aria_value_range(move || {
                 let (now, min, max) = aria_values(&self.layout(), &self.constraints(), index);
-                gui::ValueRange {
-                    now: Some(now.round()),
-                    min: min.round(),
-                    max: max.round(),
-                    text: None,
-                }
+                gui::ValueRange::default()
+                    .now(Some(now.round()))
+                    .min(min.round())
+                    .max(max.round())
+                    .text(None)
             })
             .controls(move || self.panel_node(index).into_iter().collect::<Vec<_>>());
         let handles = self.state.with_untracked(|s| s.handles.clone());
@@ -2006,7 +2057,7 @@ mod tests {
     fn default_and_valid_layouts() {
         let cs = [
             Constraints {
-                default: Some(30.0),
+                default_size: Some(30.0),
                 ..Constraints::default()
             },
             Constraints::default(),

@@ -61,14 +61,30 @@ pub const TILE_ABOVE: usize = 4096;
 /// Where the canvas looks: the world point at its centre, logical pixels
 /// per world unit, and how far the view is turned.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Camera {
+    /// World coordinate at the center of the viewport.
     pub center: (f64, f64),
+    /// View scale relating world distances to viewport distances.
     pub zoom: f64,
     /// Radians the world is turned on screen, clockwise (y points down).
     pub rotation: f64,
     /// The camera is between gestures: a tiled canvas rasters at its exact
     /// zoom and turn, a moving one keeps the tiles it has.
     pub settled: bool,
+}
+
+impl Camera {
+    gui_api!(
+        /// Set [`center`](Self::center).
+        center: (f64, f64) => [const],
+        /// Set [`zoom`](Self::zoom).
+        zoom: f64 => [const],
+        /// Set [`rotation`](Self::rotation).
+        rotation: f64 => [const],
+        /// Set [`settled`](Self::settled).
+        settled: bool => [const],
+    );
 }
 
 impl Default for Camera {
@@ -204,11 +220,13 @@ pub struct WorldPath {
 }
 
 impl WorldPath {
+    /// Start a path with no contours.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Begin a contour at this world coordinate.
     #[must_use]
     pub fn move_to(mut self, x: f64, y: f64) -> Self {
         self.verbs.push(crate::figure::Verb::Move);
@@ -216,6 +234,7 @@ impl WorldPath {
         self
     }
 
+    /// Append a straight segment ending at this point.
     #[must_use]
     pub fn line_to(mut self, x: f64, y: f64) -> Self {
         self.verbs.push(crate::figure::Verb::Line);
@@ -223,6 +242,7 @@ impl WorldPath {
         self
     }
 
+    /// Append a quadratic Bézier segment ending at the supplied point.
     #[must_use]
     pub fn quad_to(mut self, cx: f64, cy: f64, x: f64, y: f64) -> Self {
         self.verbs.push(crate::figure::Verb::Quad);
@@ -230,6 +250,7 @@ impl WorldPath {
         self
     }
 
+    /// Append a cubic Bézier segment with two world-space control points.
     #[must_use]
     pub fn cubic_to(mut self, c1x: f64, c1y: f64, c2x: f64, c2y: f64, x: f64, y: f64) -> Self {
         self.verbs.push(crate::figure::Verb::Cubic);
@@ -237,6 +258,7 @@ impl WorldPath {
         self
     }
 
+    /// Close the current contour back to its starting point.
     #[must_use]
     pub fn close(mut self) -> Self {
         self.verbs.push(crate::figure::Verb::Close);
@@ -680,18 +702,23 @@ fn clip_polygon(points: &[[f64; 2]], area: &Aabb) -> Vec<[f64; 2]> {
 /// An object as the world holds it: what it is, its anchor, its box, the
 /// colour it shows as when it is a box ([`LOD_BOX`]), its place in the order.
 #[derive(Debug)]
-pub struct Placed {
+pub(crate) struct Placed {
+    /// Content drawn for the object at full detail.
     pub body: Body,
     /// Its box's corner: its `f32` coordinates are about it.
     pub anchor: (f64, f64),
+    /// World-space bounds used for spatial queries.
     pub bbox: Aabb,
+    /// Colour displayed when this object is reduced to a level-of-detail box.
     pub color: Color,
+    /// Ordering key used when objects overlap.
     pub z: ZKey,
 }
 
 /// What an object is.
 #[derive(Debug)]
-pub enum Body {
+pub(crate) enum Body {
+    /// Vector geometry retained for zoom-independent drawing.
     Path(PathBody),
     /// Shared by the object and its moved copies, so what is shaped for
     /// it (a [`Labels`] entry, by this allocation) is found for them too.
@@ -701,9 +728,12 @@ pub enum Body {
 /// A path: its `f64` source, its path about the anchor, how it is painted,
 /// and its simplified forms by level of detail.
 #[derive(Debug)]
-pub struct PathBody {
+pub(crate) struct PathBody {
+    /// Original double-precision geometry in world space.
     pub source: WorldPath,
+    /// Rebased path used to draw around the object's anchor.
     pub path: Path,
+    /// Paint and coverage rule for this geometry.
     pub style: PathStyle,
     /// The path simplified for a level ([`PathBody::at_level`]), the last few used.
     levels: std::sync::Mutex<Vec<(i32, Option<Path>)>>,
@@ -780,8 +810,10 @@ pub fn level_of(k: f64) -> i32 {
 /// Text: its content, how it is set, its size, the width it wraps to, and
 /// its glyphs, once shaped, in [`Labels`].
 #[derive(Debug)]
-pub struct TextBody {
+pub(crate) struct TextBody {
+    /// Text to shape into the object's paragraph.
     pub content: String,
+    /// Typography used to shape and align the text.
     pub style: crate::style::ResolvedText,
     /// World units per em.
     pub size: f64,
@@ -800,7 +832,7 @@ pub struct TextBody {
 /// gone meanwhile): adding is amortised O(1) and a frame shares the rest
 /// unchanged; a lookup walks O(log n) layers.
 #[derive(Debug, Default)]
-pub struct Labels {
+pub(crate) struct Labels {
     layer: std::collections::HashMap<usize, (std::sync::Weak<TextBody>, Arc<Shaped>)>,
     below: Option<Arc<Labels>>,
 }
@@ -849,10 +881,14 @@ crate::engine::engine_local! {
 /// y down), its colour; its widest line and its height (ems); each line's
 /// box (ems: x0, y0, x1, y1).
 #[derive(Clone, Debug, Default)]
-pub struct Shaped {
+pub(crate) struct Shaped {
+    /// Glyph identities, positions relative to the text origin in ems, and colours.
     pub glyphs: Vec<(crate::text::GlyphKey, (f64, f64), Color)>,
+    /// Width of the longest line in ems.
     pub width: f64,
+    /// Total shaped height in ems.
     pub height: f64,
+    /// Line rectangles in ems, ordered from first to last.
     pub lines: Vec<[f64; 4]>,
 }
 
@@ -860,15 +896,35 @@ pub struct Shaped {
 /// units per em, set as `style` sets it (its size there is ignored), on
 /// one line or wrapped to `width` world units.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct WorldText {
+    /// Text to shape into the object's paragraph.
     pub content: String,
+    /// Origin of the text in world coordinates.
     pub at: (f64, f64),
+    /// World units per em at the object's scale.
     pub size: f64,
+    /// Wrapping width in world units, or a single unwrapped line when absent.
     pub width: Option<f64>,
+    /// Typography used to shape and align the text.
     pub style: crate::style::ResolvedText,
 }
 
 impl WorldText {
+    gui_api!(
+        /// Set [`content`](Self::content).
+        content: String => [],
+        /// Set [`at`](Self::at).
+        at: (f64, f64) => [const],
+        /// Set [`size`](Self::size).
+        size: f64 => [const],
+        /// Set [`style`](Self::style).
+        style: crate::style::ResolvedText => [],
+    );
+}
+
+impl WorldText {
+    /// Place text at a world position with the given world units per em.
     #[must_use]
     pub fn new(content: impl Into<String>, at: (f64, f64), size: f64) -> Self {
         Self {
@@ -888,18 +944,21 @@ impl WorldText {
         self
     }
 
+    /// Set the colour used to draw the text.
     #[must_use]
     pub fn color(mut self, color: Color) -> Self {
         self.style.color = color;
         self
     }
 
+    /// Set the requested numeric font weight.
     #[must_use]
     pub fn weight(mut self, weight: u16) -> Self {
         self.style.weight = weight;
         self
     }
 
+    /// Align each line within the paragraph.
     #[must_use]
     pub fn align(mut self, align: crate::style::TextAlign) -> Self {
         self.style.align = align;
@@ -954,7 +1013,21 @@ impl Placed {
 
 /// An object's id in its world.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ObjectId(pub u32);
+pub struct ObjectId(u32);
+
+impl ObjectId {
+    /// Construct an object identifier from its stored value.
+    #[must_use]
+    pub const fn new(value: u32) -> Self {
+        Self(value)
+    }
+
+    /// Return the stored object identifier.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
 
 /// Objects a page of a base holds.
 const PAGE: usize = 1024;
@@ -968,11 +1041,11 @@ type Page = Arc<Vec<Option<Arc<Placed>>>>;
 /// What tiles draw of a world. Made again for each version, but never in
 /// `O(objects)` for one edit: the objects are pages shared until one of
 /// theirs changes (copy on write), the order is kept across moves, and the
-/// tree is a copy shared until [`FOLD`] objects were added or moved since,
+/// tree is a copy shared until `FOLD` objects were added or moved since,
 /// those found by a scan meanwhile. Lifting an object, or moving a lifted
 /// one, makes a new snapshot over the same base.
 #[derive(Debug)]
-pub struct Base {
+pub(crate) struct Base {
     pages: Vec<Page>,
     /// Each object's place in the draw order (rising with it, not dense).
     rank: Arc<Vec<u32>>,
@@ -1039,12 +1112,14 @@ pub type DamageList = Arc<[(u64, Aabb)]>;
 
 /// A world as one frame drew it.
 #[derive(Clone, Debug)]
-pub struct WorldSnapshot {
+pub(crate) struct WorldSnapshot {
+    /// Identity shared by snapshots of the same world.
     pub id: u64,
     /// What tiles show: moves with every change but one to a lifted object.
     pub version: u64,
     /// Moves with every change to a lifted object.
     pub live_version: u64,
+    /// Shared base geometry for this snapshot.
     pub base: Arc<Base>,
     /// The lifted objects as they are now, by id: left out of what tiles
     /// draw and drawn live, over the tiles, each frame.
@@ -1116,6 +1191,7 @@ impl WorldSnapshot {
 
     /// Lifted object `i` as it is now.
     #[must_use]
+    #[cfg(test)]
     pub fn live_object(&self, i: u32) -> Option<&Arc<Placed>> {
         let at = self.live.binary_search_by_key(&i, |(j, _)| *j).ok()?;
         self.live.get(at).map(|(_, o)| o)
@@ -1509,6 +1585,7 @@ impl World {
         self.0.with(|w| w.order.len())
     }
 
+    /// Whether the world contains no objects.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -1516,7 +1593,7 @@ impl World {
 
     /// What it holds now, tracked.
     #[must_use]
-    pub fn snapshot(&self) -> Arc<WorldSnapshot> {
+    pub(crate) fn snapshot(&self) -> Arc<WorldSnapshot> {
         self.0.with(|_| ());
         self.snapshot_untracked()
     }
@@ -1757,13 +1834,16 @@ impl WorldState {
 /// A canvas as one frame shows it: the world, the camera, how it is drawn.
 #[derive(Clone, Debug)]
 pub struct WorldView {
-    pub key: u64,
+    /// Identity used to retain the canvas drawing across frames.
+    pub(crate) key: u64,
     /// The view's box (logical, its paint chunk's space).
-    pub bounds: Bounds,
-    pub world: Arc<WorldSnapshot>,
-    pub camera: Camera,
+    pub(crate) bounds: Bounds,
+    /// Immutable world state viewed by this drawing.
+    pub(crate) world: Arc<WorldSnapshot>,
+    /// View transform used to project the world onto the viewport.
+    pub(crate) camera: Camera,
     /// Draw from tiles (many objects visible, the camera moving).
-    pub tiled: bool,
+    pub(crate) tiled: bool,
 }
 
 impl PartialEq for WorldView {

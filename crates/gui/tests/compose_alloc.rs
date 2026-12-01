@@ -116,12 +116,7 @@ fn many_clips(radius: gui::Signal<f32>, list: gui::ScrollHandle) -> gui::Element
         .radius(move || Corners::all(radius.get()))
         .overflow(Overflow::Hidden)
         .child(div().width(80.0).height(40.0));
-    let fade = ScrollFade {
-        axis: Axis::Vertical,
-        start: true,
-        end: true,
-        size: Some(10.0),
-    };
+    let fade = ScrollFade::new(Axis::Vertical).start(true).end(true).size(Some(10.0));
     let row = div().width(80.0).height(60.0).background(gui::Color::BLACK);
     // Both edges fade in a 100 high list: a gradient there is.
     let masked = match fade.gradient(60.0, 30.0, 100.0) {

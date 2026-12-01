@@ -16,18 +16,27 @@ use crate::form::Prop;
 use crate::theme::use_theme;
 use gui::value::IntoValue;
 
+/// Selects the visual treatment applied to the toggle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ToggleVariant {
+    /// Uses the preset’s standard toggle treatment.
     #[default]
     Default,
+    /// Draws an outlined surface.
     Outline,
 }
 
+/// Selects the dimensions used to lay out the toggle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ToggleSize {
+    /// Uses the standard 36 px control size.
     #[default]
     Default,
+    /// Uses the compact 32 px control size.
     Sm,
+    /// Uses the large 40 px control size.
     Lg,
 }
 
@@ -89,12 +98,14 @@ impl Toggle {
         self
     }
 
+    /// Controls whether the user can interact with the control.
     #[must_use]
     pub fn disabled<M>(mut self, disabled: impl IntoValue<bool, M>) -> Self {
         self.disabled = Prop(disabled.into_value());
         self
     }
 
+    /// Adds the supplied child at this position in the component.
     #[must_use]
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.children.push(child.into_element());

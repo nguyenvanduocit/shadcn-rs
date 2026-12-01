@@ -46,8 +46,11 @@ pub const CLOSE_DELAY: Duration = Duration::from_millis(300);
 /// What a hover card's caller chooses (reka's `HoverCardRoot` and
 /// `HoverCardContent` props).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct HoverCardOptions {
+    /// Time from entering the trigger to opening the card.
     pub open_delay: Duration,
+    /// Time to wait before closing after hover ends.
     pub close_delay: Duration,
     /// Kept mounted while closed (reka's `forceMount`).
     pub keep_mounted: bool,
@@ -55,6 +58,18 @@ pub struct HoverCardOptions {
     pub touch: bool,
     /// Asked before Escape, a press outside or a scroll closes it.
     pub veto: Option<Veto>,
+}
+
+impl HoverCardOptions {
+    setters!(const
+        keep_mounted: bool,
+        touch: bool,
+    );
+    setters!(
+        open_delay: Duration,
+        close_delay: Duration,
+        veto: Option<Veto>,
+    );
 }
 
 impl Default for HoverCardOptions {
@@ -187,6 +202,7 @@ impl HoverCard {
         self.open.get().unwrap_or(false)
     }
 
+    /// Requests the given open state for the card.
     pub fn set_open(self, open: bool) {
         self.opening.cancel();
         self.closing.cancel();

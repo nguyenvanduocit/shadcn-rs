@@ -72,14 +72,7 @@ fn plain(s: &mut Scenario, k: NamedKey) {
 }
 
 fn shift(s: &mut Scenario, k: NamedKey) {
-    key(
-        s,
-        k,
-        Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        },
-    );
+    key(s, k, Modifiers::default().shift(true));
 }
 
 fn typed(s: &mut Scenario, t: &str) {
@@ -544,12 +537,7 @@ fn slider_track(sl: Slider, width: f32, thumb_size: f32) -> Div {
 }
 
 fn percent() -> SliderConfig {
-    SliderConfig {
-        min: 0.0,
-        max: 100.0,
-        step: 1.0,
-        ..SliderConfig::default()
-    }
+    SliderConfig::default().min(0.0).max(100.0).step(1.0)
 }
 
 #[test]
@@ -597,10 +585,7 @@ fn a_slider_right_to_left_mirrors_the_horizontal_arrows() {
 #[test]
 fn a_range_keeps_its_thumbs_apart_by_steps_and_home_moves_the_first() {
     let value = Signal::new(vec![20.0_f64, 30.0]);
-    let config = SliderConfig {
-        min_steps_between: 10,
-        ..percent()
-    };
+    let config = percent().min_steps_between(10);
     let (mut s, sl, _) = slider(value, config, Direction::Ltr);
     focus(&mut s, sl.focus_of(1));
     plain(&mut s, NamedKey::ArrowLeft);
@@ -618,13 +603,7 @@ fn a_range_keeps_its_thumbs_apart_by_steps_and_home_moves_the_first() {
 fn a_decimal_step_spaces_thumbs_by_steps_and_an_unchanged_key_does_not_commit() {
     // Research §4 item 13: 0.3 − 0.2 is one step of 0.1, not less.
     let value = Signal::new(vec![0.2_f64, 0.5]);
-    let config = SliderConfig {
-        min: 0.0,
-        max: 0.7,
-        step: 0.1,
-        min_steps_between: 1,
-        ..SliderConfig::default()
-    };
+    let config = SliderConfig::default().min(0.0).max(0.7).step(0.1).min_steps_between(1);
     let (mut s, sl, commits) = slider(value, config, Direction::Ltr);
     focus(&mut s, sl.focus_of(1));
     plain(&mut s, NamedKey::ArrowLeft);
@@ -732,12 +711,7 @@ fn shown(n: NumberField) -> String {
 #[test]
 fn a_number_field_steps_by_keys_commits_typing_and_holds_its_range() {
     let value = Signal::new(f64::NAN);
-    let config = NumberConfig {
-        min: Some(0.0),
-        max: Some(20.0),
-        step: 5.0,
-        ..NumberConfig::default()
-    };
+    let config = NumberConfig::default().min(Some(0.0)).max(Some(20.0)).step(5.0);
     let (mut s, n) = number(value, config.clone());
     focus(&mut s, n.field().focus);
     plain(&mut s, NamedKey::ArrowUp);
@@ -767,10 +741,7 @@ fn a_number_field_steps_by_keys_commits_typing_and_holds_its_range() {
     assert_eq!(shown(n), "20", "and shows the value");
 
     // Read-only: the keys write nothing, Home and End included.
-    n.set_config(NumberConfig {
-        read_only: true,
-        ..config
-    });
+    n.set_config(config.read_only(true));
     focus(&mut s, n.field().focus);
     plain(&mut s, NamedKey::Home);
     plain(&mut s, NamedKey::ArrowDown);
@@ -786,10 +757,7 @@ fn a_number_field_steps_by_keys_commits_typing_and_holds_its_range() {
 #[test]
 fn a_held_button_repeats_after_400_ms_every_60_ms_and_stops_at_the_end() {
     let value = Signal::new(0.0);
-    let config = NumberConfig {
-        max: Some(5.0),
-        ..NumberConfig::default()
-    };
+    let config = NumberConfig::default().max(Some(5.0));
     let (mut s, n) = number(value, config);
     let (x, y) = s.locate("+").expect("the button");
     s.send(gui::window::Input::PointerMoved { x, y });
@@ -828,13 +796,13 @@ fn a_held_button_repeats_after_400_ms_every_60_ms_and_stops_at_the_end() {
 }
 
 fn touch(s: &mut Scenario, phase: gui::TouchPhase, x: f32, y: f32) {
-    s.send(gui::window::Input::Touch(gui::TouchEvent {
-        id: 7,
-        kind: gui::PointerKind::Touch,
+    s.send(gui::window::Input::Touch(gui::TouchEvent::for_test(
+        7,
+        gui::PointerKind::Touch,
         phase,
         x,
         y,
-    }));
+    )));
     s.settle().expect("settled");
 }
 
@@ -874,13 +842,13 @@ fn a_touch_on_a_button_steps_on_its_tap_repeats_when_held_and_cancels_when_moved
 
 /// Finger `id` on the window at `(x, y)`.
 fn finger(s: &mut Scenario, id: u64, phase: gui::TouchPhase, x: f32, y: f32) {
-    s.send(gui::window::Input::Touch(gui::TouchEvent {
+    s.send(gui::window::Input::Touch(gui::TouchEvent::for_test(
         id,
-        kind: gui::PointerKind::Touch,
+        gui::PointerKind::Touch,
         phase,
         x,
         y,
-    }));
+    )));
     s.settle().expect("settled");
 }
 
@@ -947,10 +915,7 @@ fn a_field_unmounted_while_a_finger_holds_its_button_repeats_no_more() {
 fn a_button_held_by_a_finger_to_the_max_lets_go_and_both_buttons_click_after() {
     use gui::TouchPhase::{Ended, Started};
     let value = Signal::new(0.0);
-    let config = NumberConfig {
-        max: Some(2.0),
-        ..NumberConfig::default()
-    };
+    let config = NumberConfig::default().max(Some(2.0));
     let (mut s, n) = number(value, config);
     let up = s.locate("+").expect("the + button");
     let down = s.locate("-").expect("the - button");
@@ -994,10 +959,7 @@ fn at_press(s: &mut Scenario, role: accesskit::Role, label: &str) {
 fn a_press_with_no_click_after_it_leaves_no_mark_on_the_next_at_press() {
     use accesskit::Role::Button;
     let value = Signal::new(0.0);
-    let config = NumberConfig {
-        max: Some(2.0),
-        ..NumberConfig::default()
-    };
+    let config = NumberConfig::default().max(Some(2.0));
     let (mut s, _) = number(value, config);
     at_press(&mut s, Button, "Increase");
     assert_eq!(value.get_untracked(), 1.0, "assistive technology's press steps once");
@@ -1088,11 +1050,9 @@ fn the_wheel_steps_a_focused_field_once_per_event_and_passes_an_idle_one_by() {
 fn a_field_in_a_locale_reads_and_writes_its_separators() {
     use primitives::number_format::NumberFormat;
     let value = Signal::new(f64::NAN);
-    let config = NumberConfig {
-        format: NumberFormat::default().in_locale(icu_locale_core::locale!("de-DE")),
-        step: 0.1,
-        ..NumberConfig::default()
-    };
+    let config = NumberConfig::default()
+        .format(NumberFormat::default().in_locale(icu_locale_core::locale!("de-DE")))
+        .step(0.1);
     let (mut s, n) = number(value, config);
     focus(&mut s, n.field().focus);
     typed(&mut s, "1.234,5");
@@ -1146,11 +1106,7 @@ fn code(v: &[Option<String>]) -> String {
 #[test]
 fn a_pin_moves_on_as_it_is_typed_and_back_on_backspace() {
     let value = Signal::new(Vec::new());
-    let config = PinConfig {
-        kind: PinKind::Number,
-        otp: false,
-        ..PinConfig::default()
-    };
+    let config = PinConfig::default().kind(PinKind::Number).otp(false);
     let (mut s, slots, done) = pin(value, config);
     focus(&mut s, slots[0]);
     typed(&mut s, "1a2");
@@ -1179,10 +1135,7 @@ fn a_pin_moves_on_as_it_is_typed_and_back_on_backspace() {
 #[test]
 fn a_one_time_pin_holds_focus_to_its_first_empty_slot() {
     let value = Signal::new(vec![Some("4".to_owned())]);
-    let config = PinConfig {
-        otp: true,
-        ..PinConfig::default()
-    };
+    let config = PinConfig::default().otp(true);
     let (mut s, slots, _) = pin(value, config);
     focus(&mut s, slots[3]);
     assert!(
@@ -1207,11 +1160,7 @@ fn an_otp_takes_its_pattern_in_order_and_says_when_full() {
         let probe = Rc::clone(&probe);
         let log = Rc::clone(&log);
         gui::component::once::component(move || {
-            let config = OtpConfig {
-                max_length: 4,
-                pattern: OtpPattern::Digits,
-                ..OtpConfig::default()
-            };
+            let config = OtpConfig::default().max_length(4).pattern(OtpPattern::Digits);
             let otp = Otp::new(gui::component::once::use_model(Bind::model(value)), config);
             otp.set_on_complete(move |c| log.borrow_mut().push(c));
             probe.set(Some(otp));
@@ -1262,10 +1211,7 @@ fn an_input_method_types_into_a_pin_and_an_otp() {
     };
     ime(
         &mut s,
-        gui::ImeEvent::Preedit(gui::edit::Preedit {
-            text: "か".to_owned(),
-            cursor: None,
-        }),
+        gui::ImeEvent::Preedit(gui::edit::Preedit::default().text("か".to_owned()).cursor(None)),
     );
     assert_eq!(code(&value.get_untracked()), "", "a composition writes nothing");
     typed(&mut s, "x");
@@ -1293,10 +1239,7 @@ fn an_input_method_types_into_a_pin_and_an_otp() {
     focus(&mut s, otp.focus());
     ime(
         &mut s,
-        gui::ImeEvent::Preedit(gui::edit::Preedit {
-            text: "ab".to_owned(),
-            cursor: None,
-        }),
+        gui::ImeEvent::Preedit(gui::edit::Preedit::default().text("ab".to_owned()).cursor(None)),
     );
     assert_eq!(otp.composing().as_deref(), Some("ab"), "shown in the next slot");
     ime(&mut s, gui::ImeEvent::Commit("ab".to_owned()));
@@ -1372,10 +1315,7 @@ fn a_control_press_on_a_trigger_neither_moves_nor_takes_focus() {
     let value = Signal::new(1_usize);
     let (mut s, _, t) = stepper(value, false, Signal::new(false));
     focus(&mut s, t[0]);
-    let control = Modifiers {
-        control: true,
-        ..Modifiers::default()
-    };
+    let control = Modifiers::default().control(true);
     let (x, y) = s.locate("three").expect("on screen");
     s.send(gui::window::Input::Modifiers(control));
     s.send(gui::window::Input::PointerMoved { x, y });
@@ -1448,10 +1388,7 @@ fn a_form_sends_a_slider_and_a_pin_checks_and_resets_them_and_skips_them_disable
                 PinConfig::default(),
                 Direction::Ltr,
             );
-            let checks = Checks {
-                on_blur: false,
-                on_change: OnChange::Keep,
-            };
+            let checks = Checks::new(false, OnChange::Keep);
             let range = FormField::new(sl, checks, |_: &SliderValues| Vec::new())
                 .named("range")
                 .availability(move || sl.availability());
@@ -1507,10 +1444,7 @@ fn a_form_sends_a_slider_and_a_pin_checks_and_resets_them_and_skips_them_disable
 
     s.act("disable", || {
         sl.set_availability(Availability::Disabled);
-        pin.set_config(PinConfig {
-            availability: Availability::Disabled,
-            ..PinConfig::default()
-        });
+        pin.set_config(PinConfig::default().availability(Availability::Disabled));
     });
     s.settle().expect("settled");
     assert!(
@@ -1766,10 +1700,7 @@ fn a_screen_reader_is_told_a_slider_enabled_and_disabled() {
     let tree = told(|| {
         let slider = |values: Vec<f64>| {
             let sl = Slider::new(gui::component::once::use_model(Bind::value(values)), Direction::Ltr);
-            sl.set_config(SliderConfig {
-                orientation: Axis::Horizontal,
-                ..percent()
-            });
+            sl.set_config(percent().orientation(Axis::Horizontal));
             sl
         };
         let (range, off) = (slider(vec![20.0, 60.0]), slider(vec![40.0]));
@@ -1795,11 +1726,7 @@ fn a_screen_reader_is_told_a_slider_enabled_and_disabled() {
 fn a_screen_reader_is_told_a_number_field_bounded_or_not() {
     let tree = told(|| {
         let field = |config: NumberConfig| NumberField::new(gui::component::once::use_model(Bind::value(3.0)), config);
-        let bounded = field(NumberConfig {
-            min: Some(0.0),
-            max: Some(10.0),
-            ..NumberConfig::default()
-        });
+        let bounded = field(NumberConfig::default().min(Some(0.0)).max(Some(10.0)));
         let open = field(NumberConfig::default());
         move || {
             let one = |n: NumberField| {
@@ -1830,10 +1757,7 @@ fn a_screen_reader_is_told_a_pin_and_an_otp_with_what_they_hold() {
         let label = Label::new();
         let labelled = Otp::new(
             gui::component::once::use_model(Bind::value(String::new())),
-            OtpConfig {
-                label: Some(label),
-                ..OtpConfig::default()
-            },
+            OtpConfig::default().label(Some(label)),
         );
         let f = [FocusHandle::new(), FocusHandle::new()];
         move || {
@@ -2020,10 +1944,7 @@ fn slider_thumbs_that_come_and_go_leave_nothing_behind() {
         let probe = Rc::clone(&probe);
         gui::component::once::component(move || {
             let sl = Slider::new(gui::component::once::use_model(Bind::model(values)), Direction::Ltr);
-            sl.set_config(SliderConfig {
-                orientation: Axis::Horizontal,
-                ..percent()
-            });
+            sl.set_config(percent().orientation(Axis::Horizontal));
             probe.set(Some(sl));
             slider_track(sl, 400.0, 4.0)
         })

@@ -15,7 +15,7 @@
 //!
 //! **Segments** run in the locale's order (`formatToParts`): month, day,
 //! year in `en-US`; day, month, year in `vi-VN`; then hour, minute, second
-//! and, on a 12-hour clock, the day period ([`DateField::parts`]). Each is a
+//! and, on a 12-hour clock, the day period ([`DateField::segments`]). Each is a
 //! Tab stop and a spin button to assistive technology, named in the
 //! locale ([`DateStrings`]); literals between them are hidden from it.
 //!
@@ -87,11 +87,17 @@ use crate::listbox::{Bound, Held};
 /// One editable part of a date or time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Segment {
+    /// Targets the editable year segment.
     Year,
+    /// Targets the editable month segment.
     Month,
+    /// Targets the editable day segment.
     Day,
+    /// Targets the editable hour segment.
     Hour,
+    /// Targets the editable minute segment.
     Minute,
+    /// Targets the editable second segment.
     Second,
     /// AM or PM, on a 12-hour clock.
     DayPeriod,
@@ -119,13 +125,17 @@ pub enum Precision {
     /// A date alone.
     #[default]
     Day,
+    /// Includes time segments down to hours.
     Hour,
+    /// Includes time segments down to minutes.
     Minute,
+    /// Includes time segments down to seconds.
     Second,
 }
 
 /// A 12- or 24-hour clock (`hourCycle`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum HourCycle {
     /// 1–12 with AM and PM.
     H12,
@@ -135,17 +145,35 @@ pub enum HourCycle {
 
 /// A date and time as a field's segments hold it, each empty until given
 /// one, counted in `system`; `precision` says which time segments it has.
+///
+/// ```compile_fail,E0451
+/// use primitives::date_field::DateEntry;
+/// let _ = DateEntry { hour: Some(99), ..DateEntry::default() };
+/// ```
+///
+/// ```compile_fail,E0616
+/// use primitives::date_field::DateEntry;
+/// let mut entry = DateEntry::default();
+/// entry.hour = Some(99);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DateEntry {
-    pub system: CalendarSystem,
-    pub precision: Precision,
-    pub year: Option<i32>,
-    pub month: Option<u8>,
-    pub day: Option<u8>,
+    /// Calendar used to interpret the year, month and day.
+    system: CalendarSystem,
+    /// Finest time or date segment included in the entry.
+    precision: Precision,
+    /// Year in the selected calendar, or `None` while blank.
+    year: Option<i32>,
+    /// One-based calendar month, or `None` while blank.
+    month: Option<u8>,
+    /// One-based day within the month, or `None` while blank.
+    day: Option<u8>,
     /// 0–23, whatever the clock shows.
-    pub hour: Option<u8>,
-    pub minute: Option<u8>,
-    pub second: Option<u8>,
+    hour: Option<u8>,
+    /// Minute from 0 to 59, or `None` while blank.
+    minute: Option<u8>,
+    /// Second from 0 to 59, or `None` while blank.
+    second: Option<u8>,
 }
 
 impl Default for DateEntry {
@@ -155,6 +183,71 @@ impl Default for DateEntry {
 }
 
 impl DateEntry {
+    /// Calendar used to interpret the year, month and day.
+    #[must_use]
+    pub const fn system(self) -> CalendarSystem {
+        self.system
+    }
+
+    /// Finest time or date segment included in the entry.
+    #[must_use]
+    pub const fn precision(self) -> Precision {
+        self.precision
+    }
+
+    /// Year in the selected calendar, or `None` while blank.
+    #[must_use]
+    pub const fn year(self) -> Option<i32> {
+        self.year
+    }
+
+    /// One-based calendar month, or `None` while blank.
+    #[must_use]
+    pub const fn month(self) -> Option<u8> {
+        self.month
+    }
+
+    /// One-based day within the month, or `None` while blank.
+    #[must_use]
+    pub const fn day(self) -> Option<u8> {
+        self.day
+    }
+
+    /// 0–23, whatever the clock shows.
+    #[must_use]
+    pub const fn hour(self) -> Option<u8> {
+        self.hour
+    }
+
+    /// Minute from 0 to 59, or `None` while blank.
+    #[must_use]
+    pub const fn minute(self) -> Option<u8> {
+        self.minute
+    }
+
+    /// Second from 0 to 59, or `None` while blank.
+    #[must_use]
+    pub const fn second(self) -> Option<u8> {
+        self.second
+    }
+
+    /// Builds an entry with an optional date and clock segments. Returns `None` if
+    /// a supplied segment is outside its clock range or finer than the chosen precision.
+    #[must_use]
+    pub fn new(
+        system: CalendarSystem,
+        precision: Precision,
+        date: Option<CalendarDate>,
+        hour: Option<u8>,
+        minute: Option<u8>,
+        second: Option<u8>,
+    ) -> Option<Self> {
+        let entry = Self::empty(system, precision)
+            .with_date(date)
+            .with_time(hour, minute, second);
+        ((entry.hour, entry.minute, entry.second) == (hour, minute, second)).then_some(entry)
+    }
+
     /// No segment set.
     #[must_use]
     pub const fn empty(system: CalendarSystem, precision: Precision) -> Self {
@@ -181,9 +274,9 @@ impl DateEntry {
     pub fn with_date(self, date: Option<CalendarDate>) -> Self {
         let f = date.map(|d| self.system.fields(d));
         Self {
-            year: f.map(|f| f.year),
-            month: f.map(|f| f.month),
-            day: f.map(|f| f.day),
+            year: f.map(|f| f.year()),
+            month: f.map(|f| f.month()),
+            day: f.map(|f| f.day()),
             ..self
         }
     }
@@ -192,9 +285,9 @@ impl DateEntry {
     #[must_use]
     pub fn with_time(self, hour: Option<u8>, minute: Option<u8>, second: Option<u8>) -> Self {
         Self {
-            hour: hour.filter(|h| *h < 24),
-            minute: minute.filter(|m| *m < 60),
-            second: second.filter(|s| *s < 60),
+            hour: hour.filter(|h| *h < 24 && self.precision >= Precision::Hour),
+            minute: minute.filter(|m| *m < 60 && self.precision >= Precision::Minute),
+            second: second.filter(|s| *s < 60 && self.precision >= Precision::Second),
             ..self
         }
     }
@@ -238,7 +331,7 @@ impl DateEntry {
     /// [`held`](Self::held), so 29 February typed before its year (en-US
     /// types the year last) survives the year's first digits.
     #[must_use]
-    pub fn set(self, s: Segment, v: Option<i32>) -> Self {
+    fn set(self, s: Segment, v: Option<i32>) -> Self {
         let byte = v.and_then(|v| u8::try_from(v).ok());
         let mut e = self;
         match s {
@@ -332,6 +425,7 @@ impl Submit for DateEntry {
 
 /// What a typed digit made of a segment ([`type_digit`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Typed {
     /// The segment's value: none while what was typed is below its least.
     pub value: Option<i32>,
@@ -384,13 +478,31 @@ pub fn step_value(value: Option<i32>, up: bool, step: i32, min: i32, max: i32, e
 
 /// The step of each unit for the arrow keys (reka's `step`, 1 each by default).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Steps {
+    /// Increment in years for a segment step.
     pub year: u16,
+    /// Increment in months for a segment step.
     pub month: u8,
+    /// Increment in days for a segment step.
     pub day: u8,
+    /// Increment in hours for a segment step.
     pub hour: u8,
+    /// Increment in minutes for a segment step.
     pub minute: u8,
+    /// Increment in seconds for a segment step.
     pub second: u8,
+}
+
+impl Steps {
+    setters!(const
+        year: u16,
+        month: u8,
+        day: u8,
+        hour: u8,
+        minute: u8,
+        second: u8,
+    );
 }
 
 impl Default for Steps {
@@ -408,17 +520,23 @@ impl Default for Steps {
 
 /// What a date field is told.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct DateFieldOptions {
+    /// Controls whether the field accepts interaction.
     pub availability: Availability,
+    /// Prevents editing the displayed segments.
     pub readonly: bool,
     /// Days before `min` or after `max` make the field invalid (not held).
     pub min: Option<CalendarDate>,
+    /// Inclusive upper validation bound, or `None` for no upper bound.
     pub max: Option<CalendarDate>,
     /// `isDateUnavailable`: days that make the field invalid.
     pub is_unavailable: Option<Derive<CalendarDate, bool>>,
+    /// Determines segment order, separators and localized text.
     pub locale: CalendarLocale,
     /// The clock; none for the locale's.
     pub hour_cycle: Option<HourCycle>,
+    /// Increment to apply when stepping each segment.
     pub steps: Steps,
     /// `stepSnapping`: an hour, minute or second whose unit steps by more
     /// than 1 is rounded to its nearest multiple when focus leaves it, held
@@ -429,6 +547,24 @@ pub struct DateFieldOptions {
     pub strings: Option<DateStrings>,
     /// The day an empty year steps from (reka's `placeholder`), today by default.
     pub anchor: CalendarDate,
+}
+
+impl DateFieldOptions {
+    setters!(const
+        readonly: bool,
+        round_to_step: bool,
+    );
+    setters!(
+        availability: Availability,
+        min: Option<CalendarDate>,
+        max: Option<CalendarDate>,
+        is_unavailable: Option<Derive<CalendarDate, bool>>,
+        locale: CalendarLocale,
+        hour_cycle: Option<HourCycle>,
+        steps: Steps,
+        strings: Option<DateStrings>,
+        anchor: CalendarDate,
+    );
 }
 
 impl Default for DateFieldOptions {
@@ -489,7 +625,9 @@ impl DateFieldOptions {
 /// A range as two fields hold it (reka's `DateRangeField`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DateRangeEntry {
+    /// Editable entry for the beginning of the range.
     pub start: DateEntry,
+    /// Editable entry for the end of the range.
     pub end: DateEntry,
 }
 
@@ -497,10 +635,7 @@ impl DateRangeEntry {
     /// The days, as far as each field has a whole one.
     #[must_use]
     pub fn range(self) -> crate::range_calendar::DateRange {
-        crate::range_calendar::DateRange {
-            start: self.start.date(),
-            end: self.end.date(),
-        }
+        crate::range_calendar::DateRange::of(self.start.date(), self.end.date())
     }
 
     /// What a form sends: "`<start>` - `<end>`", empty while either is
@@ -572,7 +707,9 @@ impl Source {
 /// A piece of a field as it is laid out: a segment, or the text between two.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Piece {
+    /// An editable part with its own keyboard handling.
     Segment(Segment),
+    /// Fixed separator text between editable parts.
     Literal(&'static str),
 }
 
@@ -584,7 +721,7 @@ enum Moved {
 }
 
 /// A date field's state: its value, read and written through the part's
-/// [`UseModel`] and nowhere else, the digits being typed, the day period
+/// [`gui::UseModel`] and nowhere else, the digits being typed, the day period
 /// waiting for an hour, and each segment's focus. Made once in setup, `Copy`.
 pub struct DateField {
     value: Source,
@@ -895,14 +1032,14 @@ impl DateField {
             Segment::Year => (1, 9999),
             Segment::Month => (
                 1,
-                i32::from(system.months_in_year(v.year.unwrap_or_else(|| system.fields(anchor).year))),
+                i32::from(system.months_in_year(v.year.unwrap_or_else(|| system.fields(anchor).year()))),
             ),
             Segment::Day => {
                 let days = match (v.year, v.month) {
                     (Some(y), Some(m)) => system.days_in_month(y, m),
                     // No year yet: the longest that month runs in any year.
                     (None, Some(m)) => {
-                        let y = system.fields(anchor).year;
+                        let y = system.fields(anchor).year();
                         (0..8)
                             .map(|n| system.days_in_month(y.saturating_add(n), m))
                             .max()
@@ -1032,7 +1169,7 @@ impl DateField {
             Segment::DayPeriod => 1,
         };
         let empty = if s == Segment::Year {
-            let y = v.system.fields(anchor).year;
+            let y = v.system.fields(anchor).year();
             (y, y)
         } else {
             (min, max)
@@ -1195,12 +1332,11 @@ impl DateField {
                 } else {
                     self.strings().blank
                 };
-                ValueRange {
-                    now: now.map(f64::from),
-                    min: f64::from(min),
-                    max: f64::from(max),
-                    text: Some(text),
-                }
+                ValueRange::default()
+                    .now(now.map(f64::from))
+                    .min(f64::from(min))
+                    .max(f64::from(max))
+                    .text(Some(text))
             })
             .aria_invalid(move || self.invalid())
             .aria_readonly(move || self.options.with(|o| o.readonly))

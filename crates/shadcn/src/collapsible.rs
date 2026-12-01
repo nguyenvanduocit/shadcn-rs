@@ -9,14 +9,27 @@ use primitives::{Availability, collapsible::Collapsible};
 
 /// Options that can change while the root remains mounted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CollapsibleOptions {
+    /// Prevents interaction while true.
     pub disabled: bool,
+    /// Preserves the content subtree while collapsed.
     pub keep_mounted: bool,
 }
 
+impl CollapsibleOptions {
+    setters!(const
+        disabled: bool,
+        keep_mounted: bool,
+    );
+}
+
+/// Brands children accepted by the collapsible scope.
 pub enum CollapsibleParent {}
+/// A child accepted only by the matching collapsible scope.
 pub type CollapsiblePart<'s> = ScopedPart<'s, CollapsibleParent>;
 
+/// Creates parts tied to one collapsible instance.
 pub struct CollapsibleCx<'s> {
     state: Collapsible,
     brand: Brand<'s>,
@@ -59,10 +72,12 @@ impl<'s> CollapsibleCx<'s> {
         .named("collapsible")
     }
 
+    /// Adds the supplied child at this position in the component.
     pub fn child(&self, child: impl IntoElement) -> CollapsiblePart<'s> {
         ScopedPart::new(child)
     }
 
+    /// Connects the supplied trigger to the component’s interaction state.
     pub fn trigger(&self, control: impl Into<Div>) -> CollapsiblePart<'s> {
         ScopedPart::new(self.state.trigger(control.into()))
     }
@@ -72,6 +87,7 @@ impl<'s> CollapsibleCx<'s> {
         ScopedPart::new(wrap(self.state.trigger(control.into())))
     }
 
+    /// Wraps the body in the panel controlled by this disclosure.
     pub fn content(&self, body: impl IntoElement) -> CollapsiblePart<'s> {
         ScopedPart::new(self.state.content(div().named("collapsible-content").child(body)))
     }

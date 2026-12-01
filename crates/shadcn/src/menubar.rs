@@ -2,9 +2,9 @@
 //! open, pointing at another trigger opens that one, and ArrowLeft or
 //! ArrowRight in a menu moves to its neighbour. Its behaviour is
 //! `primitives`' ([`primitives::menubar::Menubar`] on the menu engine); the
-//! parts draw it (see [`crate::dropdown_menu`]).
+//! parts draw it (see [`mod@crate::dropdown_menu`]).
 //!
-//! The parts nest as in Vue: [`menubar`] keeps which menu is open (reka's
+//! The parts nest as in Vue: [`menubar`](fn@crate::menubar) keeps which menu is open (reka's
 //! `modelValue`, the open menu's value or `""`), its own or the caller's
 //! (`model`); each [`menubar_menu`] holds a trigger and its content, and is
 //! open while the bar's value is its own.
@@ -38,22 +38,27 @@ pub struct MenubarRoot {
 }
 
 impl MenubarRoot {
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, menu: BarMenu) -> Self {
         self.menus.push(menu);
         self
     }
+    /// Binds the current value to a caller-supplied model.
     pub fn model(mut self, model: impl Into<Model<String>>) -> Self {
         self.value = self.value.with_model(model);
         self
     }
+    /// Sets the initial value for locally managed state.
     pub fn default_value(mut self, value: impl Into<String>) -> Self {
         self.value = self.value.with_default(value.into());
         self
     }
+    /// Controls keyboard navigation at the first and last items.
     pub fn wrap(mut self, wrap: Wrap) -> Self {
         self.wrap = wrap;
         self
     }
+    /// Calls the supplied callback with the updated value.
     pub fn on_change(mut self, f: impl Into<gui::Callback<String>>) -> Self {
         self.value = self.value.on_change(f);
         self
@@ -86,6 +91,7 @@ impl IntoElement for MenubarRoot {
     }
 }
 
+/// Starts a menu bar whose keyboard traversal stops at the ends by default.
 #[must_use]
 pub fn menubar() -> MenubarRoot {
     MenubarRoot {
@@ -95,6 +101,7 @@ pub fn menubar() -> MenubarRoot {
     }
 }
 
+/// Collects the trigger and entries for one menu in a menubar.
 #[derive(Clone, Default)]
 pub struct BarMenu {
     value: Option<String>,
@@ -102,10 +109,12 @@ pub struct BarMenu {
 }
 
 impl BarMenu {
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, part: impl Into<crate::dropdown_menu::MenuSlot<MenubarMenu>>) -> Self {
         self.parts.push(part.into());
         self
     }
+    /// Assigns the string that identifies this menu in the menubar selection model.
     pub fn value(mut self, value: impl Into<String>) -> Self {
         self.value = Some(value.into());
         self
@@ -127,6 +136,7 @@ impl BarMenu {
 
 static NEXT_MENU: gui::engine::IdKind = gui::engine::IdKind::new("menubar menu");
 
+/// Starts one top-level menu to populate with its trigger and entries.
 #[must_use]
 pub fn menubar_menu() -> BarMenu {
     BarMenu::default()
@@ -188,6 +198,7 @@ pub fn menubar_content() -> MenuPanel<MenubarMenu> {
     )
 }
 
+/// Groups entries belonging to the same top-level menu.
 #[must_use]
 pub fn menubar_group() -> MenuGroup<MenubarMenu> {
     MenuGroup::new(div().named("menubar-group"))
@@ -266,11 +277,13 @@ pub fn menubar_label(label: &str, inset: bool) -> Div {
         .child(label.to_owned())
 }
 
+/// Draws a themed divider between groups of menu entries.
 #[must_use]
 pub fn menubar_separator() -> Div {
     menu_item_separator(use_theme()).named("menubar-separator")
 }
 
+/// Builds the menubar shortcut displaying the supplied key sequence.
 #[must_use]
 pub fn menubar_shortcut(keys: &str) -> Text {
     menu_shortcut(use_theme(), keys).named("menubar-shortcut")

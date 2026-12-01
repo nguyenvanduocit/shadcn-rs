@@ -39,11 +39,12 @@ pub fn textarea() -> Input {
         // `text-base md:text-sm`: a desktop window is taken to be past `md`.
         .text_size(14.0)
         .line_height(20.0)
-        .shadow(Shadow {
-            x: 0.0,
-            y: 1.0,
-            blur: 2.0,
-            spread: 0.0,
-            color: Color::BLACK.opacity(0.05),
-        })
+        .shadow(
+            Shadow::default()
+                .x(0.0)
+                .y(1.0)
+                .blur(2.0)
+                .spread(0.0)
+                .color(Color::BLACK.opacity(0.05)),
+        )
 }

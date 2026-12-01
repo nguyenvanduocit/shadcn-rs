@@ -13,8 +13,11 @@ use crate::reactive::Signal;
 
 /// What a chunk read back: the tag its kind gave the read, and the bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Readout {
+    /// Caller-supplied tag identifying the originating read request.
     pub tag: u32,
+    /// Bytes copied back from the requested GPU buffer range.
     pub bytes: Vec<u8>,
 }
 

@@ -29,6 +29,7 @@ use crate::theme::{ColorRole, Scheme, ShadowStep, use_theme};
 type PanelView = Rc<dyn Fn(NavigationMenuItem, bool) -> Element>;
 type Panels = BTreeMap<String, (NavigationMenuItem, PanelView)>;
 
+/// Owns the active navigation item and the optional shared content viewport.
 #[derive(Clone)]
 pub struct NavigationRoot {
     value: Bind<Option<String>>,
@@ -47,22 +48,27 @@ pub fn navigation_menu() -> NavigationRoot {
 }
 
 impl NavigationRoot {
+    /// Install the list of items controlled by this root.
     pub fn child(mut self, list: NavigationList) -> Self {
         self.lists.push(list);
         self
     }
+    /// Choose whether item panels share the root's viewport.
     pub fn viewport(mut self, enabled: bool) -> Self {
         self.viewport = enabled;
         self
     }
+    /// Bind the active item's value to the caller's model.
     pub fn model(mut self, model: impl Into<Model<Option<String>>>) -> Self {
         self.value = self.value.with_model(model);
         self
     }
+    /// Set the initially active value for an uncontrolled navigation menu.
     pub fn default_value(mut self, value: impl Into<String>) -> Self {
         self.value = self.value.with_default(Some(value.into()));
         self
     }
+    /// Notify the caller when an item opens or the navigation closes.
     pub fn on_change(mut self, change: impl Into<gui::Callback<Option<String>>>) -> Self {
         self.value = self.value.on_change(change);
         self
@@ -96,6 +102,7 @@ impl IntoElement for NavigationRoot {
     }
 }
 
+/// Container for the top-level items in keyboard navigation order.
 #[derive(Clone, Default)]
 pub struct NavigationList {
     items: Vec<NavigationItem>,
@@ -108,6 +115,7 @@ pub fn navigation_menu_list() -> NavigationList {
 }
 
 impl NavigationList {
+    /// Append a top-level item to this list.
     pub fn child(mut self, item: NavigationItem) -> Self {
         self.items.push(item);
         self
@@ -125,6 +133,7 @@ impl NavigationList {
     }
 }
 
+/// Groups a top-level navigation link or trigger with its panel.
 #[derive(Clone)]
 pub struct NavigationItem {
     value: String,
@@ -141,6 +150,7 @@ pub fn navigation_menu_item(value: &str) -> NavigationItem {
     }
 }
 
+/// A part that can be placed directly in a navigation item.
 #[derive(Clone)]
 pub struct NavigationItemPart(ItemPart);
 
@@ -152,6 +162,7 @@ enum ItemPart {
 }
 
 impl NavigationItem {
+    /// Add an item part in display order.
     pub fn child(mut self, part: impl Into<NavigationItemPart>) -> Self {
         self.parts.push(part.into());
         self
@@ -197,6 +208,7 @@ pub fn navigation_menu_trigger(label: &str) -> NavigationItemPart {
     NavigationItemPart(ItemPart::Trigger(label.to_owned()))
 }
 
+/// Return the standard navigation trigger styling for its current open state.
 #[must_use]
 pub fn navigation_menu_trigger_style(open: bool) -> Div {
     trigger_look(div(), move || open)
@@ -335,6 +347,7 @@ pub struct NavigationPanel<'s> {
 pub type NavigationPanelPart<'s> = ScopedPart<'s, NavigationMenuItem>;
 
 impl<'s> NavigationPanel<'s> {
+    /// Place a navigation link in this panel's typed content.
     pub fn link(self, link: NavigationLink) -> NavigationPanelPart<'s> {
         ScopedPart::new(link.build(self.item, true))
     }
@@ -351,6 +364,7 @@ impl<'s> NavigationPanel<'s> {
 
 type PanelChild = Rc<dyn Fn(NavigationMenuItem) -> Element>;
 
+/// Content displayed for the active navigation item.
 #[derive(Clone)]
 pub struct NavigationContent {
     root: Div,
@@ -368,11 +382,13 @@ pub fn navigation_menu_content() -> NavigationContent {
 }
 
 impl NavigationContent {
+    /// Append content to this navigation panel.
     pub fn child(mut self, child: impl IntoElement) -> Self {
         let child = child.into_element();
         self.children.push(Rc::new(move |_| child.clone()));
         self
     }
+    /// Build the panel using its scoped part constructors.
     pub fn body(mut self, build: impl for<'s> Fn(NavigationPanel<'s>) -> NavigationPanelPart<'s> + 'static) -> Self {
         self.children.push(Rc::new(move |item| {
             build(NavigationPanel {
@@ -417,6 +433,7 @@ fn opening(motion: Option<Motion>) -> Animation {
     }
 }
 
+/// A styled navigation link that participates in the menu.
 #[derive(Clone)]
 pub struct NavigationLink {
     root: Div,
@@ -450,10 +467,12 @@ pub fn navigation_menu_link_as(
 }
 
 impl NavigationLink {
+    /// Append visible content to this link.
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.root = self.root.child(child);
         self
     }
+    /// Customize the root div while retaining the link's navigation behaviour.
     pub fn map_root(mut self, f: impl FnOnce(Div) -> Div) -> Self {
         self.root = f(self.root);
         self

@@ -34,10 +34,7 @@ const ITEMS: [(&str, &str, [&str; 2]); 3] = [
 pub fn render() -> Render {
     let sections = accordion(
         gui::Bind::default_value(Some("item-1".to_owned())),
-        AccordionOptions {
-            collapsible: true,
-            ..Default::default()
-        },
+        AccordionOptions::default().collapsible(true),
         |root| {
             ITEMS
                 .iter()

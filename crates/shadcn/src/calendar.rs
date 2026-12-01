@@ -21,10 +21,21 @@ use primitives::{
 };
 use std::rc::Rc;
 
+/// Controls the dimensions and reading direction of the date grid.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CalendarLook {
+    /// Side length of a day cell in logical pixels.
     pub cell_size: f32,
+    /// Lays out the calendar in right-to-left order when true.
     pub rtl: bool,
+}
+
+impl CalendarLook {
+    setters!(const
+        cell_size: f32,
+        rtl: bool,
+    );
 }
 impl Default for CalendarLook {
     fn default() -> Self {
@@ -35,17 +46,24 @@ impl Default for CalendarLook {
     }
 }
 
+/// Chooses between a text heading and month or year selectors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum CalendarLayout {
+    /// Displays a text heading without selectors.
     #[default]
     Heading,
+    /// Displays separate month and year selectors.
     MonthAndYear,
+    /// Makes the month selectable in the heading.
     MonthOnly,
+    /// Makes the year selectable in the heading.
     YearOnly,
 }
 
 type HeadingBuilder = Rc<dyn for<'s> Fn(CalendarHeadingCx<'s>) -> Div>;
 
+/// Stores heading and focus options for single-date selection.
 #[derive(Clone)]
 pub struct SingleCalendar {
     layout: Prop<CalendarLayout>,
@@ -53,6 +71,7 @@ pub struct SingleCalendar {
     heading: Option<HeadingBuilder>,
 }
 
+/// Binds the displayed dates and selection to a single-date or range calendar.
 #[derive(Clone)]
 pub struct CalendarRoot<V: 'static, K> {
     pub(crate) value: Bind<V>,
@@ -63,8 +82,10 @@ pub struct CalendarRoot<V: 'static, K> {
     pub(crate) root: Div,
 }
 
+/// A calendar configured for single-date selection.
 pub type CalendarPicker = CalendarRoot<Option<CalendarDate>, SingleCalendar>;
 
+/// Starts a picker for a single optional date.
 pub fn calendar() -> CalendarPicker {
     CalendarRoot::new(
         "calendar",
@@ -115,40 +136,49 @@ impl<V: Clone + Default + PartialEq + 'static, K> CalendarRoot<V, K> {
             kind,
         }
     }
+    /// Binds the current value to a caller-supplied model.
     pub fn model(mut self, v: impl Into<Model<V>>) -> Self {
         self.value = self.value.with_model(v);
         self.shown = None;
         self
     }
+    /// Displays the supplied selection and reads it again when its binding changes.
     pub fn value<M>(mut self, v: impl IntoValue<V, M>) -> Self {
         self.shown = Some(Prop(v.into_value()));
         self
     }
+    /// Sets the initial value for locally managed state.
     pub fn default_value(mut self, v: V) -> Self {
         self.value = self.value.with_default(v);
         self.shown = None;
         self
     }
+    /// Calls the supplied callback with the updated value.
     pub fn on_change(mut self, f: impl Into<gui::Callback<V>>) -> Self {
         self.value = self.value.on_change(f);
         self
     }
+    /// Supplies the navigation, availability and selection rules for the calendar.
     pub fn options<M>(mut self, v: impl IntoValue<CalendarOptions, M>) -> Self {
         self.options = Prop(v.into_value());
         self
     }
+    /// Supplies the cell geometry and direction for the calendar.
     pub fn look<M>(mut self, v: impl IntoValue<CalendarLook, M>) -> Self {
         self.look = Prop(v.into_value());
         self
     }
+    /// Sets the day cell size in logical pixels.
     pub fn cell_size<M>(mut self, v: impl IntoValue<f32, M>) -> Self {
         self.look = update(self.look, Prop(v.into_value()), |o, v| o.cell_size = v);
         self
     }
+    /// Arranges the calendar for right-to-left reading order.
     pub fn rtl<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.look = update(self.look, Prop(value.into_value()), |o, v| o.rtl = v);
         self
     }
+    /// Sets the calendar system and locale used to display dates.
     pub fn calendar<S, L>(
         mut self,
         system: impl IntoValue<CalendarSystem, S>,
@@ -158,66 +188,81 @@ impl<V: Clone + Default + PartialEq + 'static, K> CalendarRoot<V, K> {
         self.options = update(self.options, Prop(locale.into_value()), |o, v| o.locale = v);
         self
     }
+    /// Supplies the date the picker treats as today.
     pub fn today<M>(mut self, v: impl IntoValue<CalendarDate, M>) -> Self {
         self.options = update(self.options, Prop(v.into_value()), |o, v| o.today = v);
         self
     }
+    /// Sets the number of visible months, with a minimum of one.
     pub fn number_of_months<M>(mut self, v: impl IntoValue<u8, M>) -> Self {
         self.options = update(self.options, Prop(v.into_value()), |o, v| o.months = v.max(1));
         self
     }
+    /// Overrides the locale’s first weekday for the month grid.
     pub fn week_starts_on<M>(mut self, v: impl IntoValue<u8, M>) -> Self {
         self.options = update(self.options, Prop(v.into_value()), |o, v| o.first_weekday = Some(v));
         self
     }
+    /// Sets the lower bound for the calendar value.
     pub fn min<M>(mut self, v: impl IntoValue<CalendarDate, M>) -> Self {
         self.options = update(self.options, Prop(v.into_value()), |o, v| o.min = Some(v));
         self
     }
+    /// Sets the upper bound for the calendar value.
     pub fn max<M>(mut self, v: impl IntoValue<CalendarDate, M>) -> Self {
         self.options = update(self.options, Prop(v.into_value()), |o, v| o.max = Some(v));
         self
     }
+    /// Chooses the format of weekday labels above the grid.
     pub fn weekday_format<M>(mut self, v: impl IntoValue<WeekdayFormat, M>) -> Self {
         self.options = update(self.options, Prop(v.into_value()), |o, v| o.weekday_format = v);
         self
     }
+    /// Supplies localized labels for the calendar controls.
     pub fn strings<M>(mut self, v: impl IntoValue<DateStrings, M>) -> Self {
         self.options = update(self.options, Prop(v.into_value()), |o, v| o.strings = Some(v));
         self
     }
+    /// Controls whether navigation advances a full page of months.
     pub fn paged_navigation<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.options = update(self.options, Prop(value.into_value()), |o, v| o.paged = v);
         self
     }
+    /// Keeps each month grid six weeks tall when enabled.
     pub fn fixed_weeks<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.options = update(self.options, Prop(value.into_value()), |o, v| o.fixed_weeks = v);
         self
     }
+    /// Prevents the user from editing the selected date when enabled.
     pub fn readonly<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.options = update(self.options, Prop(value.into_value()), |o, v| o.readonly = v);
         self
     }
+    /// Disables selection of dates outside the current view.
     pub fn disable_days_outside_current_view<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.options = update(self.options, Prop(value.into_value()), |o, v| {
             o.disable_outside_view = v
         });
         self
     }
+    /// Keeps the selection when the user activates the selected date again.
     pub fn prevent_deselect<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.options = update(self.options, Prop(value.into_value()), |o, v| o.prevent_deselect = v);
         self
     }
+    /// Controls whether the user can interact with the control.
     pub fn disabled<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.options = update(self.options, Prop(value.into_value()), |o, disabled| {
             o.availability = Availability::from_disabled(disabled)
         });
         self
     }
+    /// Tests individual dates to determine which cells are disabled.
     pub fn is_date_disabled(mut self, f: impl Into<Derive<CalendarDate, bool>>) -> Self {
         self.options = update(self.options, Prop::fixed(f.into()), |o, v| o.is_blocked = Some(v));
         self
     }
+    /// Tests individual dates to mark them unavailable for selection.
     pub fn is_date_unavailable(mut self, f: impl Into<Derive<CalendarDate, bool>>) -> Self {
         self.options = update(self.options, Prop::fixed(f.into()), |o, v| o.is_unavailable = Some(v));
         self
@@ -262,14 +307,17 @@ impl<V: Clone + PartialEq + Default + 'static> primitives::listbox::Held<V> for 
 }
 
 impl CalendarPicker {
+    /// Selects the heading layout used to navigate between months.
     pub fn layout<M>(mut self, v: impl IntoValue<CalendarLayout, M>) -> Self {
         self.kind.layout = Prop(v.into_value());
         self
     }
+    /// Requests focus on the calendar when mounted.
     pub fn initial_focus(mut self) -> Self {
         self.kind.initial_focus = true;
         self
     }
+    /// Replaces the standard calendar heading with scoped controls.
     pub fn heading(mut self, f: impl for<'s> Fn(CalendarHeadingCx<'s>) -> Div + 'static) -> Self {
         self.kind.heading = Some(Rc::new(f));
         self
@@ -553,17 +601,22 @@ impl IntoElement for CalendarPicker {
     }
 }
 
+/// Brands children accepted by the calendar heading scope.
 pub enum CalendarHeadingParent {}
+/// A child accepted only by the matching calendar heading scope.
 pub type CalendarHeadingPart<'s> = ScopedPart<'s, CalendarHeadingParent>;
+/// Creates parts tied to one calendar heading instance.
 pub struct CalendarHeadingCx<'s> {
     grid: CalendarGrid,
     look: Computed<CalendarLook>,
     brand: Brand<'s>,
 }
 impl<'s> CalendarHeadingCx<'s> {
+    /// Adds the supplied child at this position in the component.
     pub fn child(&self, node: impl IntoElement) -> CalendarHeadingPart<'s> {
         ScopedPart::new(node)
     }
+    /// Arranges the supplied scoped heading parts in one row.
     pub fn row(&self, parts: impl IntoIterator<Item = CalendarHeadingPart<'s>>) -> Div {
         calendar_row(self.look)
             .children(parts.into_iter().map(ScopedPart::take))
@@ -571,9 +624,11 @@ impl<'s> CalendarHeadingCx<'s> {
             .justify_content(Justify::Center)
             .gap(4.0)
     }
+    /// Builds a month selector bound to the displayed grid.
     pub fn month_select(&self) -> CalendarHeadingPart<'s> {
         self.child(heading_select(self.grid, self.look, true))
     }
+    /// Builds a year selector bound to the displayed grid.
     pub fn year_select(&self) -> CalendarHeadingPart<'s> {
         self.child(heading_select(self.grid, self.look, false))
     }
@@ -593,9 +648,9 @@ fn heading_select(grid: CalendarGrid, look: Computed<CalendarLook>, month: bool)
         let o = grid.options();
         let fields = o.system.fields(grid.first_month());
         if month {
-            fields.month.to_string()
+            fields.month().to_string()
         } else {
-            fields.year.to_string()
+            fields.year().to_string()
         }
     };
     let value = Signal::new(gui::untracked(key));
@@ -603,7 +658,7 @@ fn heading_select(grid: CalendarGrid, look: Computed<CalendarLook>, month: bool)
     let entries = move || {
         let o = grid.options();
         let shown = grid.first_month();
-        let year = |d| o.system.fields(d).year;
+        let year = |d| o.system.fields(d).year();
         if month {
             (1..=o.system.months_in_year(year(shown)))
                 .map(|m| {
@@ -662,6 +717,7 @@ fn heading_select(grid: CalendarGrid, look: Computed<CalendarLook>, month: bool)
         )
         .child(select)
 }
+/// Creates the flex container for month navigation and the heading.
 pub fn calendar_header() -> Div {
     div()
         .named("calendar-header")
@@ -673,6 +729,7 @@ pub fn calendar_header() -> Div {
         .padding_top(4.0)
         .padding_x(32.0)
 }
+/// Displays heading text that follows the supplied value.
 pub fn calendar_heading<M>(heading: impl IntoValue<String, M>) -> impl IntoElement {
     let heading = Prop(heading.into_value());
     text_bound(move || heading.get())
@@ -681,6 +738,7 @@ pub fn calendar_heading<M>(heading: impl IntoValue<String, M>) -> impl IntoEleme
         .line_height(20.0)
         .font_weight(500)
 }
+/// Highlights a selected day with a rounded accent background.
 pub fn calendar_cell<M>(selected: impl IntoValue<bool, M>) -> Div {
     let active = Prop(selected.into_value());
     let radius = active.clone();

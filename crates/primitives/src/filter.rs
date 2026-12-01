@@ -31,8 +31,11 @@ use icu_normalizer::ComposingNormalizerBorrowed;
 /// Where in a text a search must match.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Match {
+    /// Matches the query as a prefix using the filter's collation.
     StartsWith,
+    /// Matches the query as a suffix using the filter's collation.
     EndsWith,
+    /// Matches the query as a substring using the filter's collation.
     #[default]
     Contains,
 }
@@ -138,16 +141,19 @@ impl Search<'_> {
         }
     }
 
+    /// Returns whether the supplied text begins with the prepared query under this filter's collation.
     #[must_use]
     pub fn starts_with(&self, text: &str) -> bool {
         self.matches(text, Match::StartsWith)
     }
 
+    /// Returns whether the supplied text ends with the prepared query under this filter's collation.
     #[must_use]
     pub fn ends_with(&self, text: &str) -> bool {
         self.matches(text, Match::EndsWith)
     }
 
+    /// Returns whether the supplied text contains the prepared query under this filter's collation.
     #[must_use]
     pub fn contains(&self, text: &str) -> bool {
         self.matches(text, Match::Contains)

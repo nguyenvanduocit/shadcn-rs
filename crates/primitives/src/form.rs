@@ -32,6 +32,7 @@ use crate::availability::Availability;
 
 /// What a change of a field's value does to its errors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum OnChange {
     /// They stay until the next check.
     Keep,
@@ -46,18 +47,34 @@ pub enum OnChange {
 
 /// When a field is checked besides a submit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Checks {
     /// When its control loses focus.
     pub on_blur: bool,
+    /// Callback invoked when the field's value changes.
     pub on_change: OnChange,
+}
+
+impl Checks {
+    /// Creates the checks from its required fields.
+    #[must_use]
+    pub const fn new(on_blur: bool, on_change: OnChange) -> Self {
+        Self { on_blur, on_change }
+    }
+    setters!(const
+        on_blur: bool,
+        on_change: OnChange,
+    );
 }
 
 /// A control's state a [`FormField`] reads, watches and resets: a `Copy`
 /// handle the control is bound to.
 pub trait FormValue: Copy + 'static {
+    /// Value type that the control reads and writes through the form.
     type Value: Clone + PartialEq + 'static;
     /// The value now; reading it subscribes the reader.
     fn value(&self) -> Self::Value;
+    /// Apply a new form value to this control.
     fn set_value(&self, value: Self::Value);
     /// The focus it blurs from, for [`Checks::on_blur`]; none for a control
     /// that is not one focus stop.
@@ -191,6 +208,7 @@ impl FormData {
 
 /// A value a form can send.
 pub trait Submit {
+    /// Collect the control's current values for form submission.
     fn form_data(&self) -> FormData;
 }
 

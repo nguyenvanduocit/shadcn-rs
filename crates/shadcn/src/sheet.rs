@@ -6,14 +6,20 @@ use gui::style::Calc;
 use gui::{Animation, Div, div};
 /// The window edge a sheet sits on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum SheetSide {
+    /// Places the surface at the top edge.
     Top,
+    /// Places the surface along the right edge.
     #[default]
     Right,
+    /// Places the surface at the bottom edge.
     Bottom,
+    /// Places the surface along the left edge.
     Left,
 }
 
+/// Creates a titled panel that opens from the configured edge.
 pub fn sheet(
     side: SheetSide,
     title: impl Into<ModalTitle>,

@@ -5,8 +5,8 @@ use gui::prelude::*;
 use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon};
 use shadcn::{
     ButtonSize, ButtonVariant, CodeBlockContentProps, CodeBlockProps, ItemMediaVariant, ItemSize, ItemVariant,
-    SheetSide, TraceStatus, button, code_block, code_block_lines, sheet, spinner, trace, trace_action,
-    trace_collapsible, trace_end_icon, trace_icon, trace_line, trace_title,
+    SheetSide, TraceStatus, button, code_block, sheet, spinner, trace, trace_action, trace_collapsible, trace_end_icon,
+    trace_icon, trace_line, trace_title,
 };
 
 use super::thread::{Follow, Script, Step, after, assistant_turn, output, stream, thread, user_turn, wait};
@@ -401,10 +401,7 @@ impl FileRead {
     fn file(&self) -> Div {
         const PATH: &str = "package.json";
         let lines = PACKAGE_JSON.lines().count();
-        let content = CodeBlockContentProps {
-            line_numbers: true,
-            ..CodeBlockContentProps::default()
-        };
+        let content = CodeBlockContentProps::default().line_numbers(true);
         let p = CodeBlockProps::default();
         trace().child(
             sheet(SheetSide::Right, PATH, |panel| {
@@ -412,7 +409,7 @@ impl FileRead {
                     .title_style(|t| t.font_family(FontFamily::GEIST_MONO))
                     .description(format!("{lines} lines"))
                     .child(
-                        code_block(p, content, code_block_lines(PACKAGE_JSON))
+                        code_block(p, content, PACKAGE_JSON)
                             .margin_x(24.0)
                             .margin_bottom(24.0)
                             .width(Length::Auto)

@@ -9,6 +9,7 @@ use super::scale::Scheme;
 
 /// A colour as data, resolved against the palette in scope when the binding that reads it runs.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Ink {
     /// A token: `bg-primary`.
     Role(ColorRole),
@@ -46,9 +47,25 @@ impl Ink {
 
 /// One ink per scheme. Upstream's `dark:` is a style's decision, so it is data, not a branch in a component.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Tone {
+    /// Ink expression evaluated for the light scheme.
     pub light: Ink,
+    /// Ink expression evaluated for the dark scheme.
     pub dark: Ink,
+}
+
+impl Default for Tone {
+    fn default() -> Self {
+        Tone::CLEAR
+    }
+}
+
+impl Tone {
+    setters!(const
+        light: Ink,
+        dark: Ink,
+    );
 }
 
 impl Tone {
@@ -80,11 +97,31 @@ impl Tone {
 /// A tone for each combination of the two states that change a control's fill and text, hover and expanded: what
 /// Chrome shows in each, as data, so no rule of precedence is needed.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct StateTones {
+    /// Colour used while neither expanded nor hovered.
     pub rest: Tone,
+    /// Colour used while hovered and collapsed.
     pub hovered: Tone,
+    /// Colour used while expanded without hover.
     pub expanded: Tone,
+    /// Colour used while both expanded and hovered.
     pub expanded_hovered: Tone,
+}
+
+impl Default for StateTones {
+    fn default() -> Self {
+        Self::of(Tone::CLEAR)
+    }
+}
+
+impl StateTones {
+    setters!(const
+        rest: Tone,
+        hovered: Tone,
+        expanded: Tone,
+        expanded_hovered: Tone,
+    );
 }
 
 impl StateTones {

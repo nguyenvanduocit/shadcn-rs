@@ -660,20 +660,12 @@ fn main() {
         },
         // A window's app runs on its UI thread: the theme is provided there.
         Some((flag, tail)) if flag == "--serve" => docs::run(
-            gui::DebugTools {
-                attach: true,
-                hud: tail.iter().any(|a| a == "--hud"),
-                ..gui::DebugTools::default()
-            },
+            gui::DebugTools::default()
+                .attach(true)
+                .hud(tail.iter().any(|a| a == "--hud")),
             theme_signal,
         ),
-        Some((flag, _)) if flag == "--hud" => docs::run(
-            gui::DebugTools {
-                hud: true,
-                ..gui::DebugTools::default()
-            },
-            theme_signal,
-        ),
+        Some((flag, _)) if flag == "--hud" => docs::run(gui::DebugTools::default().hud(true), theme_signal),
         _ => docs::run(gui::DebugTools::default(), theme_signal),
     }
 }

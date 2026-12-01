@@ -10,6 +10,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+testing = []
+
 [dependencies]
 # The per-thread slots engine state is stored in (crate::engine).
 gui-tls = { path = "../gui-tls" }
@@ -95,6 +98,7 @@ fontique = { version = "0.13", features = ["fontconfig-dlopen"] }
 
 
 [dev-dependencies]
+gui = { path = ".", features = ["testing"] }
 # The assembled shaders parsed and validated against the Rust side (V3,
 # `gpu/contract/`). The version wgpu 30 builds, so no second copy is compiled.
 naga = { version = "=30.0.2", default-features = false, features = ["wgsl-in"] }

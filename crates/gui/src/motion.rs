@@ -24,6 +24,7 @@ use crate::style::{Calc, Edges, Length, Ring, Shadow, Style};
 /// A CSS timing function: how far along a value is at a share of its time.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Easing {
+    /// Advance at a constant rate over the interval.
     Linear,
     /// `cubic-bezier(x1, y1, x2, y2)`.
     CubicBezier(f32, f32, f32, f32),
@@ -79,19 +80,27 @@ impl Easing {
 pub struct Properties(u16);
 
 impl Properties {
+    /// Disable interpolation for all properties.
     pub const NONE: Self = Self(0);
     /// `color`: the text colour (and the icons that take it).
     pub const COLOR: Self = Self(1);
+    /// Interpolate changes to the background.
     pub const BACKGROUND: Self = Self(2);
+    /// Interpolate changes to the border colour.
     pub const BORDER_COLOR: Self = Self(4);
+    /// Interpolate changes to the node's opacity.
     pub const OPACITY: Self = Self(8);
     /// `box-shadow`: the shadows and the ring Tailwind draws as one.
     pub const SHADOW: Self = Self(16);
     /// `transform`, `translate`, `scale`, `rotate`.
     pub const TRANSFORM: Self = Self(32);
+    /// Interpolate changes to the laid-out width.
     pub const WIDTH: Self = Self(64);
+    /// Interpolate changes to the laid-out height.
     pub const HEIGHT: Self = Self(128);
+    /// Interpolate changes to the outer margins.
     pub const MARGIN: Self = Self(256);
+    /// Interpolate changes to the inner padding.
     pub const PADDING: Self = Self(512);
     /// `top`, `right`, `bottom`, `left`.
     pub const INSET: Self = Self(1024);
@@ -120,6 +129,7 @@ impl BitOr for Properties {
 /// How a node moves, as CSS's `transition` and `animation` properties and
 /// Tailwind's `duration-*`, `ease-*` and `delay-*` say.
 #[derive(Clone, Debug, PartialEq, Default)]
+#[non_exhaustive]
 pub struct MotionStyle {
     /// What eases to a new value instead of jumping to it.
     pub transition: Properties,
@@ -137,6 +147,25 @@ pub struct MotionStyle {
     /// Told each [`Stage`] the node reaches, as it reaches it
     /// ([`crate::Div::on_stage`]).
     pub report: Option<StageReport>,
+}
+
+impl MotionStyle {
+    gui_api!(
+        /// Set [`transition`](Self::transition).
+        transition: Properties => [const],
+        /// Set [`duration`](Self::duration).
+        duration: Option<f32> => [const],
+        /// Set [`easing`](Self::easing).
+        easing: Option<Easing> => [const],
+        /// Set [`delay`](Self::delay).
+        delay: Option<f32> => [const],
+        /// Set [`animation`](Self::animation).
+        animation: Option<Rc<Animation>> => [],
+        /// Set [`exit`](Self::exit).
+        exit: Option<Rc<Animation>> => [],
+        /// Set [`report`](Self::report).
+        report: Option<StageReport> => [],
+    );
 }
 
 /// A point in a node's life its look's animations mark (reka's `Presence`
@@ -160,6 +189,7 @@ pub enum Stage {
 /// reached each, in order, every one of them, as the work of the owner
 /// that built the node (none once it is disposed).
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct StageReport(pub Rc<dyn Fn(Stage)>, pub Option<crate::component::Owner>);
 
 /// The same closure is the same report.
@@ -194,6 +224,7 @@ impl MotionStyle {
 /// A height a keyframe sets.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Extent {
+    /// Set an explicit height in logical pixels.
     Px(f32),
     /// The height the node takes without one (reka's
     /// `--reka-accordion-content-height`, measured once it has laid out).
@@ -203,18 +234,45 @@ pub enum Extent {
 /// The values one keyframe sets; what it leaves `None` follows the node's
 /// own value.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[non_exhaustive]
 pub struct Pose {
+    /// Opacity to reach at this keyframe.
     pub opacity: Option<f32>,
+    /// Horizontal displacement in pixels or relative to the node's width.
     pub translate_x: Option<Calc>,
+    /// Vertical displacement in pixels or relative to the node's height.
     pub translate_y: Option<Calc>,
     /// Pixels toward the layer's anchor (see [`crate::style::Transform::toward_anchor`]).
     pub toward_anchor: Option<f32>,
+    /// Uniform scale factor to reach at this keyframe.
     pub scale: Option<f32>,
     /// Degrees.
     pub rotate: Option<f32>,
+    /// Height to use when this pose is sampled.
     pub height: Option<Extent>,
     /// `background-position-x`, a fraction of the room the background tile moves in.
     pub background_x: Option<f32>,
+}
+
+impl Pose {
+    gui_api!(
+        /// Set [`opacity`](Self::opacity).
+        opacity: Option<f32> => [const],
+        /// Set [`translate_x`](Self::translate_x).
+        translate_x: Option<Calc> => [const],
+        /// Set [`translate_y`](Self::translate_y).
+        translate_y: Option<Calc> => [const],
+        /// Set [`toward_anchor`](Self::toward_anchor).
+        toward_anchor: Option<f32> => [const],
+        /// Set [`scale`](Self::scale).
+        scale: Option<f32> => [const],
+        /// Set [`rotate`](Self::rotate).
+        rotate: Option<f32> => [const],
+        /// Set [`height`](Self::height).
+        height: Option<Extent> => [const],
+        /// Set [`background_x`](Self::background_x).
+        background_x: Option<f32> => [const],
+    );
 }
 
 /// Where an [`Animation::enter`] slides in from, or an
@@ -234,27 +292,71 @@ pub enum Slide {
 
 /// A keyframe: a [`Pose`] at a share `at` (`0.0..=1.0`) of the animation.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Keyframe {
+    /// Fraction of the animation duration at which the pose is reached.
     pub at: f32,
+    /// Property values to reach at this time.
     pub pose: Pose,
+}
+
+impl Keyframe {
+    /// Place a pose at a fraction of the animation duration.
+    #[must_use]
+    pub const fn new(at: f32, pose: Pose) -> Self {
+        Self { at, pose }
+    }
+
+    gui_api!(
+        /// Set [`at`](Self::at).
+        at: f32 => [const],
+        /// Set [`pose`](Self::pose).
+        pose: Pose => [const],
+    );
 }
 
 /// A keyframe animation (`@keyframes` with its `animation` timing).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Animation {
-    keyframes: Vec<Keyframe>,
+    /// Poses in the order sampled by the animation.
+    pub keyframes: Vec<Keyframe>,
     /// One iteration, in seconds.
-    duration: f32,
-    easing: Easing,
-    delay: f32,
+    pub duration: f32,
+    /// Easing applied between successive poses.
+    pub easing: Easing,
+    /// Seconds to wait before playback.
+    pub delay: f32,
     /// How many times it runs; `None` runs forever.
-    iterations: Option<f32>,
-    reverse: bool,
+    pub iterations: Option<f32>,
+    /// Whether playback runs backwards.
+    pub reverse: bool,
     /// The node's `duration-*` and `ease-*` win over the animation's own, as
     /// tw-animate's `var(--tw-duration, …)` and `var(--tw-ease, …)` let them.
-    themed: bool,
+    pub themed: bool,
     /// It plays only on a node that appears under a parent already shown.
-    after_mount: bool,
+    pub after_mount: bool,
+}
+
+impl Animation {
+    gui_api!(
+        /// Set [`keyframes`](Self::keyframes).
+        keyframes: Vec<Keyframe> => [],
+        /// Set [`duration`](Self::duration).
+        duration: f32 => [const],
+        /// Set [`easing`](Self::easing).
+        easing: Easing => [const],
+        /// Set [`delay`](Self::delay).
+        delay: f32 => [const],
+        /// Set [`iterations`](Self::iterations).
+        iterations: Option<f32> => [const],
+        /// Set [`reverse`](Self::reverse).
+        reverse: bool => [const],
+        /// Set [`themed`](Self::themed).
+        themed: bool => [const],
+        /// Set [`after_mount`](Self::after_mount).
+        after_mount: bool => [const],
+    );
 }
 
 impl Animation {
@@ -273,54 +375,11 @@ impl Animation {
         }
     }
 
-    /// One iteration takes `seconds`, unless the node's `duration-*` says
-    /// otherwise for a themed one (`data-[state=open]:duration-500`).
-    #[must_use]
-    pub fn duration(self, seconds: f32) -> Self {
-        Self {
-            duration: seconds,
-            ..self
-        }
-    }
-
     /// Run forever (`infinite`).
     #[must_use]
     pub fn infinite(self) -> Self {
         Self {
             iterations: None,
-            ..self
-        }
-    }
-
-    /// Run `n` iterations (`animation-iteration-count`); a fraction stops part
-    /// way through the last one.
-    #[must_use]
-    pub fn iterations(self, n: f32) -> Self {
-        Self {
-            iterations: Some(n),
-            ..self
-        }
-    }
-
-    /// Run backwards (`animation-direction: reverse`).
-    #[must_use]
-    pub fn reverse(self) -> Self {
-        Self { reverse: true, ..self }
-    }
-
-    /// Take the node's `duration-*` and `ease-*` over its own.
-    #[must_use]
-    pub fn themed(self) -> Self {
-        Self { themed: true, ..self }
-    }
-
-    /// Play only on a node that appears under a parent already shown: one that
-    /// mounts with its parent shows at once (reka's collapsible content, open
-    /// as its item mounts, prevents its mount animation).
-    #[must_use]
-    pub fn after_mount(self) -> Self {
-        Self {
-            after_mount: true,
             ..self
         }
     }
@@ -337,7 +396,7 @@ impl Animation {
             0.15,
             Easing::EASE,
         )
-        .themed()
+        .themed(true)
     }
 
     /// tw-animate's `animate-out`: from the node's own pose to the one its
@@ -352,7 +411,7 @@ impl Animation {
             0.15,
             Easing::EASE,
         )
-        .themed()
+        .themed(true)
     }
 
     /// The pose of an [`Animation::enter`] or [`Animation::exit`] its modifiers edit.
@@ -402,7 +461,7 @@ impl Animation {
             0.2,
             Easing::EASE_OUT,
         )
-        .themed()
+        .themed(true)
     }
 
     /// `animate-accordion-up` (and `animate-collapsible-up`): height from the
@@ -421,7 +480,7 @@ impl Animation {
             0.2,
             Easing::EASE_OUT,
         )
-        .themed()
+        .themed(true)
     }
 
     /// `animate-spin`: one linear turn a second, forever.
@@ -461,7 +520,7 @@ impl Animation {
 
     /// `animate-caret-blink`: shown at 0%, 70% and 100%, hidden at 20% and
     /// 50%, 1.25s `ease-out`, for as long as a caret blinks
-    /// ([`crate::paint::CARET_BLINK_TIMEOUT`]) and then shown: CSS's
+    /// (`crate::paint::CARET_BLINK_TIMEOUT`) and then shown: CSS's
     /// `infinite` would keep an idle window drawing every frame of it
     /// forever. A caret that moves is a new one, and blinks again.
     #[must_use]
@@ -479,7 +538,7 @@ impl Animation {
             PERIOD,
             Easing::EASE_OUT,
         )
-        .iterations((crate::paint::CARET_BLINK_TIMEOUT / PERIOD).ceil())
+        .iterations(Some((crate::paint::CARET_BLINK_TIMEOUT / PERIOD).ceil()))
     }
 
     /// How long and how it runs on a node styled `style`.
@@ -1492,8 +1551,11 @@ struct CurvePlay {
 
 /// A node's opacity and transform at a moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Moment {
+    /// Opacity sampled at the requested animation time.
     pub opacity: f32,
+    /// Transform sampled at the same time as the opacity.
     pub transform: crate::style::Transform,
 }
 

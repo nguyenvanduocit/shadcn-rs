@@ -155,11 +155,14 @@ pub fn area(exit: Point, from: Bounds, to: Bounds) -> Vec<Point> {
 /// placed: the anchor is the trigger's side.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Boxes {
+    /// Trigger rectangle used to evaluate pointer travel.
     pub trigger: Bounds,
+    /// Popup rectangle used to evaluate pointer travel.
     pub content: Bounds,
 }
 
 impl Boxes {
+    /// Extracts the trigger and popup rectangles from a resolved placement.
     #[must_use]
     pub fn of(p: &Placement) -> Self {
         Self {
@@ -330,6 +333,7 @@ pub struct Delay {
 }
 
 impl Delay {
+    /// Creates a delay owned by the current scope with no timer pending.
     #[must_use]
     #[track_caller]
     pub fn new() -> Self {

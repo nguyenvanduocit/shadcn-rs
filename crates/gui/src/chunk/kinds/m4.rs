@@ -305,8 +305,7 @@ impl M4State {
             return false;
         }
         let [bx, by, bw, bh] = frame.bounds;
-        let first_col = bx.floor();
-        let frac = bx - first_col;
+        let frac = frame.column_phase;
         let cols = column_count(bw, frac).min(MAX_COLUMNS);
         let columns = series.snapshot.columns(view.x0, view.x1, bw, frac);
         let (kx, ky) = view.pixel_scales(bw, bh);

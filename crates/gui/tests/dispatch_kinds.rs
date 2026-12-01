@@ -545,22 +545,12 @@ fn send(s: &mut Scenario, path: Path, input: Input) {
 
 /// A key press of `key`.
 fn key(key: NamedKey) -> KeyEvent {
-    KeyEvent {
-        key: Key::Named(key),
-        text: None,
-        modifiers: Modifiers::default(),
-    }
+    KeyEvent::for_test(Key::Named(key), None, Modifiers::default())
 }
 
 /// A touch's `phase` at `(x, y)`.
 fn touch(phase: TouchPhase, x: f32, y: f32) -> Input {
-    Input::Touch(TouchEvent {
-        id: 1,
-        kind: PointerKind::Touch,
-        phase,
-        x,
-        y,
-    })
+    Input::Touch(TouchEvent::for_test(1, PointerKind::Touch, phase, x, y))
 }
 
 /// The node a screen reader names `label`.
@@ -612,10 +602,9 @@ fn apply(s: &mut Scenario, path: Path, step: Step, cx: &Ctx) {
         Step::Preedit => send(
             s,
             path,
-            Input::Ime(ImeEvent::Preedit(Preedit {
-                text: "a".to_owned(),
-                cursor: Some((1, 1)),
-            })),
+            Input::Ime(ImeEvent::Preedit(
+                Preedit::default().text("a".to_owned()).cursor(Some((1, 1))),
+            )),
         ),
         Step::Commit => send(s, path, Input::Ime(ImeEvent::Commit("ab".to_owned()))),
         Step::Act(action, label) => {

@@ -8,8 +8,11 @@ use gui::{Div, div};
 use crate::base_parts::{Content, Parts, build};
 use crate::theme::{ColorRole, Tone, use_theme};
 
+/// Selects the visual treatment applied to the marker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum MarkerVariant {
+    /// Uses the preset’s standard marker treatment.
     #[default]
     Default,
     /// Centred between two rules.

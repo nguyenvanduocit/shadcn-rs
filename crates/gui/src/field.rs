@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 
 pub(crate) mod replay;
 pub(crate) use replay::run_replay;
-pub use replay::{Replayed, Stuck, Trial, Unresolved, Watch, minimize, replay, replay_with_watch};
+pub use replay::{Replayed, Stuck, Trial, Unresolved, minimize, replay};
+#[cfg(any(test, feature = "testing"))]
+pub use replay::{Watch, replay_with_watch};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -30,10 +32,35 @@ crate::engine::engine_local! {
 
 /// The app build that owns a report. Use [`app!`] in the app crate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct App {
+    /// Application name included in recorded field reports.
     pub name: &'static str,
+    /// Application version that produced the recording.
     pub version: &'static str,
+    /// Source revision of the recorded build, when available.
     pub commit: Option<&'static str>,
+}
+
+impl App {
+    /// Identify the application and its version in a field recording.
+    #[must_use]
+    pub const fn new(name: &'static str, version: &'static str) -> Self {
+        Self {
+            name,
+            version,
+            commit: None,
+        }
+    }
+
+    gui_api!(
+        /// Set [`name`](Self::name).
+        name: &'static str => [const],
+        /// Set [`version`](Self::version).
+        version: &'static str => [const],
+        /// Set [`commit`](Self::commit).
+        commit: Option<&'static str> => [const],
+    );
 }
 
 /// Take the build identity from the calling app's crate.
@@ -41,11 +68,7 @@ pub struct App {
 #[doc(hidden)]
 macro_rules! __gui_field_app {
     () => {
-        $crate::field::App {
-            name: env!("CARGO_PKG_NAME"),
-            version: env!("CARGO_PKG_VERSION"),
-            commit: option_env!("APP_COMMIT"),
-        }
+        $crate::field::App::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")).commit(option_env!("APP_COMMIT"))
     };
 }
 
@@ -53,13 +76,29 @@ pub use crate::__gui_field_app as app;
 
 /// Store reports in a local directory. User content is redacted by default.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FieldConfig {
-    directory: PathBuf,
-    app: App,
-    full_content: bool,
+    /// Directory for local recordings.
+    pub directory: PathBuf,
+    /// Build identity recorded with each session.
+    pub app: App,
+    /// Whether the local recording includes unredacted user content.
+    pub full_content: bool,
 }
 
 impl FieldConfig {
+    gui_api!(
+        /// Set [`directory`](Self::directory).
+        directory: PathBuf => [],
+        /// Set [`app`](Self::app).
+        app: App => [],
+        /// Set [`full_content`](Self::full_content).
+        full_content: bool => [const],
+    );
+}
+
+impl FieldConfig {
+    /// Configure recording in the supplied directory, tagged with the build's identity.
     #[must_use]
     pub fn new(directory: impl Into<PathBuf>, app: App) -> Self {
         Self {
@@ -289,6 +328,7 @@ impl Session {
         self.sender.tx.try_send((Instant::now(), Line::Wake)).ok();
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn worker_name(&self) -> Option<&str> {
         self.worker.thread().name()
     }
@@ -1343,6 +1383,7 @@ pub(crate) fn panic(panic: Panic) {
 /// executable's counting allocator. The writer and its allocations are
 /// on their own thread, as in a window.
 #[doc(hidden)]
+#[cfg(any(test, feature = "testing"))]
 pub fn measure_steady_frames(
     config: Option<FieldConfig>,
     frames: usize,

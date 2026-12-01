@@ -1,8 +1,8 @@
 //! Tabs (`ui/tabs`): a row of triggers, each showing its own panel.
 //!
-//! The behaviour is `primitives::tabs` (reka's `Tabs`): [`tabs`] keeps
+//! The behaviour is `primitives::tabs` (reka's `Tabs`): [`tabs`](fn@crate::tabs) keeps
 //! which tab is selected, its own from a default or the caller's through a
-//! model (reka's `v-model`), the form fixed by the [`Bind`] given; the
+//! model (reka's `v-model`), the form fixed by the [`Bind`](gui::Bind) given; the
 //! triggers are one Tab stop, the arrow keys (wrapping, swapped right to
 //! left), Home and End move between them, and a trigger reached so is
 //! selected unless the tabs are [`manual`](TabsRoot::manual); a press
@@ -42,6 +42,7 @@ use crate::part::{Brand, PartContent, ScopedPart};
 
 /// The placement scope of a tabs root's lists and panels.
 pub enum TabsParent {}
+/// A child accepted only by the matching tabs scope.
 pub type TabsPart<'s> = ScopedPart<'s, TabsParent>;
 use crate::theme::{ColorRole, use_theme};
 
@@ -151,10 +152,7 @@ impl<T: Clone + Eq + Hash + 'static> IntoElement for TabsRoot<T> {
             body,
         } = self;
         once::component(move || {
-            let options = TabsOptions {
-                wrap: Wrap::Around,
-                ..options
-            };
+            let options = options.wrap(Wrap::Around);
             let tabs = Tabs::new(once::use_model(value.clone()), move || options, use_direction(None));
             root.clone().children(body(tabs, full_width_list))
         })
@@ -299,11 +297,13 @@ impl<'s, T: 'static> TabsTrigger<'s, T> {
         self
     }
 
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, child: impl PartContent) -> Self {
         self.root = self.root.child(child);
         self
     }
 
+    /// Appends the supplied children in iterator order.
     pub fn children<E: PartContent>(mut self, children: impl IntoIterator<Item = E>) -> Self {
         self.root = self.root.children(children);
         self
@@ -321,20 +321,18 @@ impl<'s, T: 'static> Styled for TabsTrigger<'s, T> {
 /// The active trigger's shadow (`data-[state=active]:shadow-sm`).
 fn active_shadow() -> Shadows {
     Shadows::from([
-        Shadow {
-            x: 0.0,
-            y: 1.0,
-            blur: 3.0,
-            spread: 0.0,
-            color: Color::BLACK.opacity(0.1),
-        },
-        Shadow {
-            x: 0.0,
-            y: 1.0,
-            blur: 2.0,
-            spread: -1.0,
-            color: Color::BLACK.opacity(0.1),
-        },
+        Shadow::default()
+            .x(0.0)
+            .y(1.0)
+            .blur(3.0)
+            .spread(0.0)
+            .color(Color::BLACK.opacity(0.1)),
+        Shadow::default()
+            .x(0.0)
+            .y(1.0)
+            .blur(2.0)
+            .spread(-1.0)
+            .color(Color::BLACK.opacity(0.1)),
     ])
 }
 
@@ -440,11 +438,13 @@ pub struct TabsContent<'s, T: 'static = String> {
 }
 
 impl<'s, T: 'static> TabsContent<'s, T> {
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, child: impl PartContent) -> Self {
         self.root = self.root.child(child);
         self
     }
 
+    /// Appends the supplied children in iterator order.
     pub fn children<E: PartContent>(mut self, children: impl IntoIterator<Item = E>) -> Self {
         self.root = self.root.children(children);
         self

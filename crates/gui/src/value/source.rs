@@ -6,7 +6,7 @@
 //! A closure given to a setter runs under a tracker of its own on each
 //! node it is mounted on: a node of the reactive arena, and a link to each
 //! signal it read. A source needs neither. Its mount registers with what
-//! it reads, in a list of [`Waiters`] that is the source's own. A write
+//! it reads, in a list of `Waiters` that is the source's own. A write
 //! wakes exactly the mounts registered there, each by the mark of the node
 //! it is mounted on (the one a tracker of that node would run), and flags
 //! each of them woken; a mount that was not woken does not run when its
@@ -14,7 +14,7 @@
 //!
 //! Who owns what:
 //! - The flag sources of every [`Interaction`] handle share one list
-//!   ([`HANDLE_WAITERS`]), a chain per handle, whatever node the handle is
+//!   (`HANDLE_WAITERS`), a chain per handle, whatever node the handle is
 //!   bound to: a handle costs no allocation of its own. Writing a flag of
 //!   a node wakes the chain of the handle bound to it, for that flag;
 //!   binding the handle to a node, or unbinding it, wakes the whole chain.
@@ -22,10 +22,10 @@
 //!   closure is: one source costs what the closure it replaces does. Read
 //!   by more, all of them share one hub, one tracker: the second mount
 //!   makes it, and the first moves in when its node resolves next
-//!   ([`HUBS`]). It goes with the last.
+//!   (`HUBS`). It goes with the last.
 //! - A group's hub is the group's ([`Group::new`]), one tracker for every
 //!   mount of every map of it.
-//! - A registration ([`Wait`]) is the mount's: it leaves the list when the
+//! - A registration (`Wait`) is the mount's: it leaves the list when the
 //!   mount goes (its node, or its write no longer bound), or moves to the
 //!   node's parent when the node is hidden (`display: none`), as a
 //!   tracker's reads do; not one on a handle bound inside the hidden

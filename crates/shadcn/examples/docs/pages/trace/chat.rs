@@ -206,14 +206,10 @@ fn thread() -> Div {
 }
 
 fn user_message(m: &Msg) -> Div {
-    let p = MessageProps {
-        align: BubbleAlign::End,
-        ..MessageProps::default()
-    };
-    let b = BubbleProps {
-        variant: BubbleVariant::Muted,
-        align: BubbleAlign::End,
-    };
+    let p = MessageProps::default().align(BubbleAlign::End);
+    let b = BubbleProps::default()
+        .variant(BubbleVariant::Muted)
+        .align(BubbleAlign::End);
     message(p, |root| {
         root.content(|content| content.child(bubble(b, text(m.text()))))
     })

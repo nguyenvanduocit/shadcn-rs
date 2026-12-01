@@ -16,18 +16,58 @@ use crate::compositor::input_log::{Event, InputLog, Told};
 /// The first incident reproduced or the first observation that differed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Replayed {
-    Reproduced { signature: u64, line: usize },
-    Diverged { frame: u64, line: usize, why: String },
-    Hung { frame: u64, line: usize, at: Stuck },
-    Starved { frame: u64, line: usize, waited: Duration },
+    /// The replay encountered the recorded incident.
+    Reproduced {
+        /// Identifier of the incident reproduced.
+        signature: u64,
+        /// Log line at which the incident was reproduced.
+        line: usize,
+    },
+    /// A replayed observation differed from the record.
+    Diverged {
+        /// Frame at the first differing observation.
+        frame: u64,
+        /// Log line being checked.
+        line: usize,
+        /// Description of the difference.
+        why: String,
+    },
+    /// Replay stopped making progress inside an execution boundary.
+    Hung {
+        /// Frame in which progress stopped.
+        frame: u64,
+        /// Last log line reached.
+        line: usize,
+        /// Execution boundary that failed to finish.
+        at: Stuck,
+    },
+    /// The replay failed to service scheduled work in time.
+    Starved {
+        /// Frame waiting for work to run.
+        frame: u64,
+        /// Log line at which starvation was detected.
+        line: usize,
+        /// Elapsed time without service.
+        waited: Duration,
+    },
+    /// Replay reached the end of the recording without reproducing an incident or diverging.
     Clean,
 }
 
+/// Last execution boundary reached before the replay stopped responding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stuck {
+    /// The application's setup failed to finish.
     Setup,
+    /// An engine turn failed to finish.
     Turn,
-    Mail { site: u64, nth: u64 },
+    /// Delivery of a recorded message did not finish.
+    Mail {
+        /// Identity of the message delivery site.
+        site: u64,
+        /// Occurrence of that site in the recording.
+        nth: u64,
+    },
 }
 
 impl std::fmt::Display for Stuck {
@@ -562,6 +602,7 @@ pub fn replay<C: FnOnce() -> crate::Element + Clone + 'static>(
 
 /// Exercise the watchdog with test limits and an engine-start fault.
 #[doc(hidden)]
+#[cfg(any(test, feature = "testing"))]
 pub fn replay_with_watch<C: FnOnce() -> crate::Element + Clone + 'static>(
     log: &str,
     watch: Watch,
@@ -808,16 +849,24 @@ fn is_event(line: &str) -> bool {
     })
 }
 
+/// Outcome of one reduction attempt against the incident signature.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Trial {
+    /// The candidate recording reproduced the requested incident.
     Reproduced,
+    /// The candidate completed with a different outcome.
     Other,
+    /// The attempt could not classify the candidate and retains the reason.
     Unresolved(String),
 }
 
+/// Explanation of a reduction attempt that could not classify a candidate.
 #[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Unresolved {
+    /// Index of the reduction attempt.
     pub trial: usize,
+    /// Reason the attempt could not decide whether the incident reproduced.
     pub why: String,
 }
 

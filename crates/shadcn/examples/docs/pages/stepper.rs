@@ -78,20 +78,18 @@ fn round_trigger(item: StepperItem) -> gui::Div {
         }
         let t = shadcn::use_theme();
         [
-            Shadow {
-                x: 0.0,
-                y: 0.0,
-                blur: 0.0,
-                spread: 4.0,
-                color: t.colors().ring,
-            },
-            Shadow {
-                x: 0.0,
-                y: 0.0,
-                blur: 0.0,
-                spread: 2.0,
-                color: t.colors().background,
-            },
+            Shadow::default()
+                .x(0.0)
+                .y(0.0)
+                .blur(0.0)
+                .spread(4.0)
+                .color(t.colors().ring),
+            Shadow::default()
+                .x(0.0)
+                .y(0.0)
+                .blur(0.0)
+                .spread(2.0)
+                .color(t.colors().background),
         ]
         .into()
     })
@@ -151,10 +149,7 @@ pub(super) fn horizontal_item<'s, M>(
 fn vertical() -> gui::ComponentElement {
     stepper(
         gui::Bind::default_value(1),
-        StepperOptions {
-            axis: gui::Axis::Vertical,
-            ..Default::default()
-        },
+        StepperOptions::default().axis(gui::Axis::Vertical),
         |cx| {
             cx.group(VERTICAL_STEPS.map(|(step, title, description)| {
                 let row = |d: gui::Div| {

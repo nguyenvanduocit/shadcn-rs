@@ -1,6 +1,39 @@
+#![warn(missing_docs)]
+
 //! A native GUI framework in Rust: fine-grained reactive state, an element tree
 //! whose properties take values or closures, Taffy layout, Parley text, and a
 //! scene of primitives painted on the GPU (wgpu), in a window and headless.
+
+// Declare testing-only fields and by-value setters for app-written records.
+macro_rules! gui_api {
+    // Testing exposes engine fixtures by name. In release builds their fields also stay private
+    // when a caller obtains a record through type inference.
+    (internal $(#[$attr:meta])* pub struct $name:ident $(<$lt:lifetime>)? {
+        $($(#[$doc:meta])* $visibility:vis $field:ident: $ty:ty),* $(,)?
+    }) => {
+        $(#[$attr])*
+        pub struct $name $(<$lt>)? {
+            $(
+                $(#[$doc])*
+                #[cfg(any(test, feature = "testing"))]
+                $visibility $field: $ty,
+                $(#[$doc])*
+                #[cfg(not(any(test, feature = "testing")))]
+                pub(crate) $field: $ty,
+            )*
+        }
+    };
+    ($($(#[$attr:meta])* $field:ident: $ty:ty => [$($qual:tt)*]),+ $(,)?) => {
+        $(
+            $(#[$attr])*
+            #[must_use]
+            pub $($qual)* fn $field(mut self, value: $ty) -> Self {
+                self.$field = value;
+                self
+            }
+        )+
+    };
+}
 
 pub mod access;
 pub mod app;
@@ -12,7 +45,20 @@ pub mod clipboard;
 pub mod clock;
 pub mod color;
 pub mod component;
-pub mod compositor;
+#[path = "compositor/mod.rs"]
+mod compositor_state;
+
+/// Published frame measurements and input timing.
+pub mod compositor {
+    #[cfg(not(any(test, feature = "testing")))]
+    pub use crate::compositor_state::{FrameStat, NodeKey, WheelPhase};
+
+    #[cfg(any(test, feature = "testing"))]
+    pub use crate::compositor_state::*;
+
+    #[cfg(not(any(test, feature = "testing")))]
+    pub(crate) use crate::compositor_state::*;
+}
 mod convert;
 pub mod devtools;
 pub mod edit;
@@ -50,15 +96,51 @@ pub mod priority;
 pub mod process;
 pub mod random;
 pub mod reactive;
-pub mod scene;
+#[path = "scene.rs"]
+mod scene_types;
+
+/// Paint primitives accepted from a picture and measurements reported by the renderer.
+pub mod scene {
+    pub use crate::scene_types::{ChunkId, Drawn, GpuPasses, Gradient, Held, Item, PixelRect};
+
+    #[cfg(any(test, feature = "testing"))]
+    pub use crate::scene_types::{
+        Changed, Chunk, Clip, ClipNode, Depends, Display, EffectNode, GroupTransform, Groups, LayerStage, Properties,
+        Renderer, Scene, State, TransformNode,
+    };
+
+    pub(crate) use crate::scene_types::Marks;
+    #[cfg(not(any(test, feature = "testing")))]
+    pub(crate) use crate::scene_types::{
+        Changed, Chunk, Clip, ClipNode, Depends, Display, EffectNode, GroupTransform, Groups, LayerStage, Properties,
+        Renderer, Scene, State, TransformNode,
+    };
+}
 pub mod scroll;
 pub mod shape;
 pub mod style;
 pub mod styled;
-pub mod sum_tree;
+pub(crate) mod sum_tree;
 mod svg;
+#[cfg(any(test, feature = "testing"))]
 pub mod testing;
-pub mod text;
+#[path = "text/mod.rs"]
+mod text_engine;
+
+/// Text shaping, font settings and coordinate conversion.
+pub mod text {
+    #[cfg(any(test, feature = "testing"))]
+    pub use crate::text_engine::*;
+
+    #[cfg(not(any(test, feature = "testing")))]
+    pub use crate::text_engine::{
+        Coverage, GlyphContent, GlyphKey, GlyphUpdate, Glyphs, OBJECT, Step, TextSystem, logical, physical,
+        physical_pos, readable, settings,
+    };
+
+    #[cfg(not(any(test, feature = "testing")))]
+    pub(crate) use crate::text_engine::*;
+}
 pub mod value;
 pub mod window;
 

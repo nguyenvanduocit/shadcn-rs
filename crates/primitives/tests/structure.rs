@@ -61,14 +61,7 @@ fn plain(s: &mut Scenario, k: NamedKey) {
 }
 
 fn shift(s: &mut Scenario, k: NamedKey) {
-    key(
-        s,
-        k,
-        Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        },
-    );
+    key(s, k, Modifiers::default().shift(true));
 }
 
 fn click(s: &mut Scenario, label: &str) {
@@ -287,12 +280,8 @@ fn accordion(open: Bind<Option<&'static str>>, options: Signal<AccordionOptions>
             Direction::Ltr,
         );
         held.set(Some(Sections { accordion }));
-        let section = |value: &'static str, availability| {
-            accordion.section(SectionItem {
-                availability,
-                ..SectionItem::new(value)
-            })
-        };
+        let section =
+            |value: &'static str, availability| accordion.section(SectionItem::new(value).availability(availability));
         let sections = [
             section("a", Availability::Enabled),
             section("b", Availability::Disabled),
@@ -324,10 +313,7 @@ fn accordion_single_collapsible_and_not() {
     click(&mut s, "C");
     assert!(a.is_open(&"c") && !a.is_open(&"a"), "one at most");
     s.act("collapsible", || {
-        options.set(AccordionOptions {
-            collapsible: true,
-            ..AccordionOptions::default()
-        });
+        options.set(AccordionOptions::default().collapsible(true));
     });
     s.settle().expect("settled");
     click(&mut s, "C");
@@ -437,10 +423,7 @@ fn tabs_automatic_selects_as_focus_moves_and_skips_disabled() {
 
 #[test]
 fn tabs_manual_selects_on_enter_and_space_only() {
-    let options = Signal::new(TabsOptions {
-        activation: Activation::Manual,
-        ..TabsOptions::default()
-    });
+    let options = Signal::new(TabsOptions::default().activation(Activation::Manual));
     let held: TabsHeld = Rc::default();
     let h = Rc::clone(&held);
     let mut s = scenario(move || tabs(Bind::default_value("a"), options, &h));
@@ -456,11 +439,11 @@ fn tabs_manual_selects_on_enter_and_space_only() {
     assert_eq!(t.value(), Some("a"), "Space selects");
     // Vertical: the arrows turn with the orientation, read as it changes.
     s.act("vertical", || {
-        options.set(TabsOptions {
-            orientation: gui::Axis::Vertical,
-            activation: Activation::Manual,
-            ..TabsOptions::default()
-        });
+        options.set(
+            TabsOptions::default()
+                .orientation(gui::Axis::Vertical)
+                .activation(Activation::Manual),
+        );
     });
     s.settle().expect("settled");
     plain(&mut s, NamedKey::ArrowDown);
@@ -577,13 +560,11 @@ fn pagination(page: Bind<usize>, options: Signal<PaginationOptions>, held: &Held
 }
 
 fn ten_pages() -> PaginationOptions {
-    PaginationOptions {
-        total: 100,
-        items_per_page: 10,
-        siblings: 1,
-        show_edges: true,
-        ..PaginationOptions::default()
-    }
+    PaginationOptions::default()
+        .total(100)
+        .items_per_page(10)
+        .siblings(1)
+        .show_edges(true)
 }
 
 #[test]
@@ -629,10 +610,7 @@ fn pagination_steps_and_pages_within_the_count() {
     );
     // Disabled: every button.
     s.act("disable", || {
-        options.set(PaginationOptions {
-            availability: Availability::Disabled,
-            ..ten_pages()
-        });
+        options.set(ten_pages().availability(Availability::Disabled));
     });
     s.settle().expect("settled");
     press(&mut s, "Next");
@@ -643,7 +621,7 @@ fn pagination_steps_and_pages_within_the_count() {
 fn pagination_clamps_a_page_written_out_of_range_when_asked() {
     let heard: Rc<RefCell<Vec<usize>>> = Rc::default();
     let clamped = |clamp: bool, heard: &Rc<RefCell<Vec<usize>>>| {
-        let options = Signal::new(PaginationOptions { clamp, ..ten_pages() });
+        let options = Signal::new(ten_pages().clamp(clamp));
         let held: Held<Pagination> = Rc::default();
         let (h, h2) = (Rc::clone(&held), Rc::clone(heard));
         let s = scenario(move || {
@@ -674,11 +652,7 @@ fn pagination_clamps_a_page_written_out_of_range_when_asked() {
         a11y(&mut s)
     );
     s.act("fewer items", || {
-        options.set(PaginationOptions {
-            total: 30,
-            clamp: true,
-            ..ten_pages()
-        });
+        options.set(ten_pages().total(30).clamp(true));
     });
     s.settle().expect("settled");
     assert_eq!(p.page(), 3, "fewer pages: the last there is");
@@ -868,13 +842,7 @@ fn scroll_area_keys_scroll_the_view_physically_right_to_left() {
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
         once::component(move || {
-            let area = ScrollArea::new(
-                || ScrollAreaOptions {
-                    bars: Bars::Both,
-                    ..ScrollAreaOptions::default()
-                },
-                Direction::Rtl,
-            );
+            let area = ScrollArea::new(|| ScrollAreaOptions::default().bars(Bars::Both), Direction::Rtl);
             h.set(Some(area));
             {
                 area.viewport(
@@ -911,13 +879,7 @@ fn scroll_area_a_scroll_moves_the_thumb_with_no_render() {
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
         once::component(move || {
-            let area = ScrollArea::new(
-                || ScrollAreaOptions {
-                    policy: Policy::Always,
-                    ..ScrollAreaOptions::default()
-                },
-                Direction::Ltr,
-            );
+            let area = ScrollArea::new(|| ScrollAreaOptions::default().policy(Policy::Always), Direction::Ltr);
             h.set(Some(area));
             {
                 let bar = once::component(move || {
@@ -961,13 +923,13 @@ fn scroll_area_a_scroll_moves_the_thumb_with_no_render() {
 
 /// A finger `id` on the window at `(x, y)`.
 fn finger(s: &mut Scenario, id: u64, phase: gui::TouchPhase, x: f32, y: f32) {
-    s.send(gui::window::Input::Touch(gui::TouchEvent {
+    s.send(gui::window::Input::Touch(gui::TouchEvent::for_test(
         id,
-        kind: gui::PointerKind::Touch,
+        gui::PointerKind::Touch,
         phase,
         x,
         y,
-    }));
+    )));
     s.settle().expect("settled");
 }
 
@@ -979,13 +941,7 @@ fn scroll_area_a_bar_follows_the_finger_that_took_it_and_no_other() {
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
         once::component(move || {
-            let area = ScrollArea::new(
-                || ScrollAreaOptions {
-                    policy: Policy::Always,
-                    ..ScrollAreaOptions::default()
-                },
-                Direction::Ltr,
-            );
+            let area = ScrollArea::new(|| ScrollAreaOptions::default().policy(Policy::Always), Direction::Ltr);
             h.set(Some(area));
             {
                 let thumb = area.thumb(div().named("thumb").width(8.0), Axis::Vertical);
@@ -1045,13 +1001,7 @@ fn scroll_area_virtualizer_builds_the_rows_in_view_and_keeps_the_focused_ones() 
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
         once::component(move || {
-            let area = ScrollArea::new(
-                || ScrollAreaOptions {
-                    policy: Policy::Always,
-                    ..ScrollAreaOptions::default()
-                },
-                Direction::Ltr,
-            );
+            let area = ScrollArea::new(|| ScrollAreaOptions::default().policy(Policy::Always), Direction::Ltr);
             let list = area.virtualizer(VirtualizerOptions::default());
             *h.borrow_mut() = Some((area, list));
             {
@@ -1199,24 +1149,9 @@ fn splitter_with(layout: Bind<Vec<f64>>, direction: Direction, held: &SplitHeld,
     let held = Rc::clone(held);
     once::component(move || {
         let sp = Splitter::new(once::use_model(layout), SplitterOptions::default, direction);
-        sp.register(
-            0,
-            Constraints {
-                min: 20.0,
-                collapsible: true,
-                collapsed: 5.0,
-                ..Constraints::default()
-            },
-        );
+        sp.register(0, Constraints::default().min(20.0).collapsible(true).collapsed(5.0));
         sp.register(1, Constraints::default());
-        sp.register(
-            2,
-            Constraints {
-                min: 10.0,
-                max: Some(50.0),
-                ..Constraints::default()
-            },
-        );
+        sp.register(2, Constraints::default().min(10.0).max(Some(50.0)));
         let focus = [FocusHandle::new(), FocusHandle::new()];
         held.set(Some((sp, focus)));
         {
@@ -1402,13 +1337,7 @@ fn nested_splitters_while(held: &Nested, hovered: &Rc<Cell<bool>>, inner_shown: 
     once::component(move || {
         let layout = Bind::default_value(vec![50.0, 50.0]);
         let outer = Splitter::new(once::use_model(layout), SplitterOptions::default, Direction::Ltr);
-        outer.register(
-            0,
-            Constraints {
-                min: 40.0,
-                ..Constraints::default()
-            },
-        );
+        outer.register(0, Constraints::default().min(40.0));
         outer.register(1, Constraints::default());
         let focus = FocusHandle::new();
         let (held, hovered) = (Rc::clone(&held), Rc::clone(&hovered));
@@ -1424,10 +1353,7 @@ fn nested_splitters_while(held: &Nested, hovered: &Rc<Cell<bool>>, inner_shown: 
                 let layout = Bind::default_value(vec![50.0, 50.0]);
                 let inner = Splitter::new(
                     once::use_model(layout),
-                    || SplitterOptions {
-                        orientation: Axis::Vertical,
-                        ..SplitterOptions::default()
-                    },
+                    || SplitterOptions::default().orientation(Axis::Vertical),
                     Direction::Ltr,
                 );
                 inner.register(0, Constraints::default());
@@ -1826,14 +1752,7 @@ fn carousel_steps_by_buttons_and_keys_within_its_snaps() {
     assert!(s.read(gui::focus::focused).is_some(), "the root is a Tab stop");
     plain(&mut s, NamedKey::ArrowRight);
     assert_eq!(c.index(), 2, "ArrowRight: the next snap");
-    key(
-        &mut s,
-        NamedKey::ArrowRight,
-        Modifiers {
-            control: true,
-            ..Modifiers::default()
-        },
-    );
+    key(&mut s, NamedKey::ArrowRight, Modifiers::default().control(true));
     assert_eq!(c.index(), 2, "with Control: not handled");
     plain(&mut s, NamedKey::End);
     assert_eq!(c.index(), 3, "End: the last");
@@ -1945,10 +1864,7 @@ fn carousel_wraps_when_asked() {
     let held: CarouselHeld = Rc::default();
     let h = Rc::clone(&held);
     let setup = CarouselSetup {
-        options: CarouselOptions {
-            wrap: true,
-            ..CarouselOptions::default()
-        },
+        options: CarouselOptions::default().wrap(true),
         ..CarouselSetup::default()
     };
     let setup_keys = Rc::clone(&setup.keys);
@@ -1992,10 +1908,7 @@ fn carousel_fades_one_slide_over_another_in_place() {
     let held: CarouselHeld = Rc::default();
     let h = Rc::clone(&held);
     let setup = CarouselSetup {
-        options: CarouselOptions {
-            fade: true,
-            ..CarouselOptions::default()
-        },
+        options: CarouselOptions::default().fade(true),
         ..CarouselSetup::default()
     };
     let settled = Rc::clone(&setup.settled);
@@ -2077,10 +1990,7 @@ fn carousel_auto_height_follows_the_slides_in_view() {
     let held: CarouselHeld = Rc::default();
     let h = Rc::clone(&held);
     let setup = CarouselSetup {
-        options: CarouselOptions {
-            auto_height: true,
-            ..CarouselOptions::default()
-        },
+        options: CarouselOptions::default().auto_height(true),
         heights: Some([24.0, 60.0, 40.0, 24.0]),
         ..CarouselSetup::default()
     };
@@ -2111,10 +2021,7 @@ fn carousel_auto_height_restores_the_callers_live_viewport_height() {
         once::component(move || {
             let c = Carousel::new(
                 once::use_model(Bind::default_value(0)),
-                move || CarouselOptions {
-                    auto_height: auto.get(),
-                    ..Default::default()
-                },
+                move || CarouselOptions::default().auto_height(auto.get()),
                 None,
                 Direction::Ltr,
             );
@@ -2146,10 +2053,7 @@ fn a_carousel_slide_restores_its_callers_translation_and_opacity_after_fading() 
         once::component(move || {
             let carousel = Carousel::new(
                 once::use_model(Bind::default_value(0)),
-                move || CarouselOptions {
-                    fade: fade.get(),
-                    ..Default::default()
-                },
+                move || CarouselOptions::default().fade(fade.get()),
                 None,
                 Direction::Ltr,
             );
@@ -2352,10 +2256,7 @@ fn carousel_drag_free_glides_and_rests_off_its_snap() {
     let held: CarouselHeld = Rc::default();
     let h = Rc::clone(&held);
     let setup = CarouselSetup {
-        options: CarouselOptions {
-            drag_free: true,
-            ..CarouselOptions::default()
-        },
+        options: CarouselOptions::default().drag_free(true),
         ..CarouselSetup::default()
     };
     let heard = Rc::clone(&setup.settled);
@@ -2384,10 +2285,7 @@ fn carousel_wheel_pages_one_snap_a_gesture() {
     let held: CarouselHeld = Rc::default();
     let h = Rc::clone(&held);
     let setup = CarouselSetup {
-        options: CarouselOptions {
-            wheel: true,
-            ..CarouselOptions::default()
-        },
+        options: CarouselOptions::default().wheel(true),
         ..CarouselSetup::default()
     };
     let mut s = scenario(move || carousel(Bind::default_value(0), &setup, &h));
@@ -2759,22 +2657,10 @@ fn tabs_keys_with_modifiers_pages_and_leaving_backwards() {
     plain(&mut s, NamedKey::PageUp);
     assert!(focused(&mut s, f[0]) && t.value() == Some("a"), "PageUp: the first");
     for m in [
-        Modifiers {
-            control: true,
-            ..Modifiers::default()
-        },
-        Modifiers {
-            alt: true,
-            ..Modifiers::default()
-        },
-        Modifiers {
-            command: true,
-            ..Modifiers::default()
-        },
-        Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        },
+        Modifiers::default().control(true),
+        Modifiers::default().alt(true),
+        Modifiers::default().command(true),
+        Modifiers::default().shift(true),
     ] {
         key(&mut s, NamedKey::ArrowRight, m);
         assert!(focused(&mut s, f[0]) && t.value() == Some("a"), "{m:?}: not handled");
@@ -2795,10 +2681,7 @@ fn tabs_control_press_neither_selects_nor_focuses() {
     let mut s = scenario(move || tabs(Bind::default_value("a"), options, &h));
     let (t, f) = held.get().expect("made");
     let (x, y) = s.locate("Three").expect("shown");
-    s.send(Input::Modifiers(Modifiers {
-        control: true,
-        ..Modifiers::default()
-    }));
+    s.send(Input::Modifiers(Modifiers::default().control(true)));
     s.send(Input::PointerMoved { x, y });
     s.send(Input::MouseDown { x, y });
     s.send(Input::MouseUp { x, y });
@@ -2938,11 +2821,7 @@ fn area(
 }
 
 fn area_options(policy: Policy, bars: Bars) -> Signal<ScrollAreaOptions> {
-    Signal::new(ScrollAreaOptions {
-        policy,
-        bars,
-        ..ScrollAreaOptions::default()
-    })
+    Signal::new(ScrollAreaOptions::default().policy(policy).bars(bars))
 }
 
 #[test]
@@ -2994,12 +2873,7 @@ fn scroll_area_always_and_auto() {
     let a = held.get().expect("made");
     assert!(a.shown(Axis::Vertical), "always: even with nothing to scroll");
     assert!(!a.has_thumb(Axis::Vertical), "but no thumb");
-    s.act("auto", || {
-        options.set(ScrollAreaOptions {
-            policy: Policy::Auto,
-            ..options.get_untracked()
-        })
-    });
+    s.act("auto", || options.set(options.get_untracked().policy(Policy::Auto)));
     s.at(0.1);
     s.settle().expect("settled");
     assert!(!a.shown(Axis::Vertical), "auto: hidden without overflow");
@@ -3288,30 +3162,25 @@ fn px_splitter(
         let (c0, e0) = (Rc::clone(&heard.collapsed), Rc::clone(&heard.expanded));
         sp.register(
             0,
-            Panel {
-                constraints: Constraints {
-                    min: 60.0,
-                    collapsible: true,
-                    default: Some(120.0),
-                    unit: Unit::Pixels,
-                    ..Constraints::default()
-                },
-                on_resize: Some(gui::Callback::new(move |(now, was)| {
+            Panel::default()
+                .constraints(
+                    Constraints::default()
+                        .min(60.0)
+                        .collapsible(true)
+                        .default_size(Some(120.0))
+                        .unit(Unit::Pixels),
+                )
+                .on_resize(Some(gui::Callback::new(move |(now, was)| {
                     r0.borrow_mut().push((0, now, was))
-                })),
-                on_collapse: Some(gui::Callback::new(move |()| c0.set(c0.get() + 1))),
-                on_expand: Some(gui::Callback::new(move |()| e0.set(e0.get() + 1))),
-                ..Panel::default()
-            },
+                })))
+                .on_collapse(Some(gui::Callback::new(move |()| c0.set(c0.get() + 1))))
+                .on_expand(Some(gui::Callback::new(move |()| e0.set(e0.get() + 1)))),
         );
         sp.register(
             1,
-            Panel {
-                on_resize: Some(gui::Callback::new(move |(now, was)| {
-                    r1.borrow_mut().push((1, now, was))
-                })),
-                ..Panel::default()
-            },
+            Panel::default().on_resize(Some(gui::Callback::new(move |(now, was)| {
+                r1.borrow_mut().push((1, now, was))
+            }))),
         );
         let focus = FocusHandle::new();
         held.set(Some((sp, focus)));
@@ -3856,10 +3725,7 @@ fn carousel_slides_that_come_and_go_leave_nothing_behind() {
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
         once::component(move || {
-            let options = CarouselOptions {
-                auto_height: true,
-                ..CarouselOptions::default()
-            };
+            let options = CarouselOptions::default().auto_height(true);
             let c = Carousel::new(
                 once::use_model(Bind::default_value(0_usize)),
                 move || options,
@@ -3920,10 +3786,7 @@ fn a_carousel_lets_go_of_heights_in_linear_work() {
     let mut s = scenario(move || {
         let h = Rc::clone(&h);
         once::component(move || {
-            let options = CarouselOptions {
-                auto_height: true,
-                ..CarouselOptions::default()
-            };
+            let options = CarouselOptions::default().auto_height(true);
             let c = Carousel::new(
                 once::use_model(Bind::default_value(0_usize)),
                 move || options,

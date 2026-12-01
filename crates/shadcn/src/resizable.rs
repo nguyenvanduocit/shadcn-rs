@@ -25,20 +25,38 @@ use crate::part::{Brand, ScopedPart};
 use crate::theme::{ColorRole, use_theme};
 
 const GRAB: f32 = 2.0;
+/// Brands children accepted by the resizable scope.
 pub enum ResizableParent {}
+/// A child accepted only by the matching resizable scope.
 pub type ResizablePart<'s> = ScopedPart<'s, ResizableParent>;
 
+/// Creates parts tied to one resizable instance.
 pub struct ResizableCx<'s> {
     splitter: Splitter,
     brand: Brand<'s>,
 }
 
+/// Attaches an identity and resize or collapse callbacks to one panel.
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub struct PanelEvents {
+    /// Identifies this panel to the group.
     pub id: Option<Rc<str>>,
+    /// Reports the new panel size and its previous size when available.
     pub on_resize: Option<Callback<(f64, Option<f64>)>>,
+    /// Runs when the panel enters its collapsed state.
     pub on_collapse: Option<Callback<()>>,
+    /// Runs when the collapsed panel expands.
     pub on_expand: Option<Callback<()>>,
+}
+
+impl PanelEvents {
+    setters!(
+        id: Option<Rc<str>>,
+        on_resize: Option<Callback<(f64, Option<f64>)>>,
+        on_collapse: Option<Callback<()>>,
+        on_expand: Option<Callback<()>>,
+    );
 }
 
 /// A group with one layout model. Its panels and handles belong to this group alone.
@@ -59,12 +77,15 @@ pub fn resizable_panel_group<M>(
 }
 
 impl<'s> ResizableCx<'s> {
+    /// Associates the panel group with a storage key for layout persistence.
     pub fn save_layout(&mut self, id: impl Into<String>, storage: Rc<dyn Storage>) {
         self.splitter = self.splitter.persist(id, storage);
     }
+    /// Reports the panel sizes after a layout change.
     pub fn on_layout(&mut self, f: impl Into<Callback<Vec<f64>>>) {
         self.splitter = self.splitter.on_layout(f);
     }
+    /// Styles a group container and places its scoped parts in order.
     pub fn group(&self, style: impl FnOnce(Div) -> Div, parts: impl IntoIterator<Item = ResizablePart<'s>>) -> Div {
         let splitter = self.splitter;
         // CSS flex uses each panel's bound grow factor as the drag changes its share.
@@ -85,6 +106,7 @@ impl<'s> ResizableCx<'s> {
             .children(parts.into_iter().map(ScopedPart::take)),
         )
     }
+    /// Builds the resizable panel for the supplied slot index.
     pub fn panel<M>(
         &self,
         index: usize,
@@ -93,6 +115,7 @@ impl<'s> ResizableCx<'s> {
     ) -> ResizablePart<'s> {
         self.panel_with(index, constraints, PanelEvents::default(), body)
     }
+    /// Creates an indexed panel with its size constraints and lifecycle callbacks.
     pub fn panel_with<M>(
         &self,
         index: usize,
@@ -104,13 +127,12 @@ impl<'s> ResizableCx<'s> {
         let constraints = Prop(constraints.into_value());
         splitter.register(
             index,
-            Panel {
-                constraints: gui::untracked(|| constraints.get()),
-                id: events.id,
-                on_resize: events.on_resize,
-                on_collapse: events.on_collapse,
-                on_expand: events.on_expand,
-            },
+            Panel::default()
+                .constraints(gui::untracked(|| constraints.get()))
+                .id(events.id)
+                .on_resize(events.on_resize)
+                .on_collapse(events.on_collapse)
+                .on_expand(events.on_expand),
         );
         if let Value::Bound(read) = constraints.0 {
             gui::watch(move || read(), move |new, _| splitter.set_constraints(index, *new));
@@ -125,6 +147,7 @@ impl<'s> ResizableCx<'s> {
         ScopedPart::new(splitter.panel(panel, index))
     }
 
+    /// Builds the resizable handle for the supplied slot index. Reads `Border` from the theme.
     pub fn handle<G, D>(
         &self,
         index: usize,
@@ -166,20 +189,18 @@ impl<'s> ResizableCx<'s> {
                         return Shadows::default();
                     }
                     [
-                        Shadow {
-                            x: 0.0,
-                            y: 0.0,
-                            blur: 0.0,
-                            spread: 2.0,
-                            color: theme.color(ColorRole::Ring),
-                        },
-                        Shadow {
-                            x: 0.0,
-                            y: 0.0,
-                            blur: 0.0,
-                            spread: 1.0,
-                            color: theme.color(ColorRole::Background),
-                        },
+                        Shadow::default()
+                            .x(0.0)
+                            .y(0.0)
+                            .blur(0.0)
+                            .spread(2.0)
+                            .color(theme.color(ColorRole::Ring)),
+                        Shadow::default()
+                            .x(0.0)
+                            .y(0.0)
+                            .blur(0.0)
+                            .spread(1.0)
+                            .color(theme.color(ColorRole::Background)),
                     ]
                     .into()
                 })

@@ -395,14 +395,8 @@ fn a_long_fields_runs_for_a_screen_reader_allocate_by_the_run_not_the_character(
     // A short line, then the long one, hidden by the clamp.
     let lines = format!("ab\n{line}");
     let root = ResolvedText::root(LIT);
-    let truncated = ResolvedText {
-        truncate: true,
-        ..root.clone()
-    };
-    let clamped = ResolvedText {
-        line_clamp: Some(1),
-        ..root.clone()
-    };
+    let truncated = root.clone().truncate(true);
+    let clamped = root.clone().line_clamp(Some(1));
     for (what, content, t) in [
         ("whole", &line, &root),
         ("truncated", &line, &truncated),

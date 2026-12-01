@@ -32,19 +32,20 @@ pub(crate) const CURVE_EM: f32 = 1024.0;
 /// except its colour, which the shader applies (with the gamma table).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GlyphKey {
-    /// The face, as [`Fonts::face`] interned it.
-    pub font: u32,
-    pub glyph: u32,
+    /// The face, as `Fonts::face` interned it.
+    pub(crate) font: u32,
+    /// Glyph index within the selected face.
+    pub(crate) glyph: u32,
     /// Device pixels per em, as `f32` bits.
-    pub ppem: u32,
+    pub(crate) ppem: u32,
     /// The variation coordinates (`opsz`, `wght`, …), interned.
-    pub axes: u16,
+    pub(crate) axes: u16,
     /// Where the pen falls within a device pixel, in quarters.
-    pub bin: u8,
+    pub(crate) bin: u8,
     /// [`GlyphKey::HINTED`], [`GlyphKey::EMBOLDEN`], [`GlyphKey::COLOR`].
-    pub flags: u8,
+    pub(crate) flags: u8,
     /// A synthetic slant, in degrees (fontique's `Synthesis::skew`).
-    pub skew: i8,
+    pub(crate) skew: i8,
 }
 
 impl GlyphKey {
@@ -55,6 +56,7 @@ impl GlyphKey {
     /// A colour glyph (COLR, sbix, CBDT): drawn into an RGBA page.
     pub const COLOR: u8 = 4;
 
+    /// Whether to look up this glyph in the colour atlas.
     #[must_use]
     pub fn is_color(&self) -> bool {
         self.flags & Self::COLOR != 0
@@ -74,20 +76,27 @@ pub enum GlyphContent {
 
 /// A rasterized glyph: its pixels and where they sit from its pen on the baseline.
 #[derive(Clone, Debug)]
-pub struct GlyphImage {
+pub(crate) struct GlyphImage {
+    /// Horizontal pixel offset from the pen to the bitmap's left edge.
     pub left: i32,
     /// Rows above the baseline.
     pub top: i32,
+    /// Number of pixel columns in each bitmap row.
     pub width: u32,
+    /// Number of pixel rows in the bitmap.
     pub height: u32,
+    /// Encoding of each pixel in the rasterized bitmap.
     pub content: GlyphContent,
+    /// Row-major pixel bytes in the format selected by `content`.
     pub data: Vec<u8>,
 }
 
 /// How a glyph's coverage is wanted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Coverage {
+    /// Rasterize one coverage value per pixel.
     Gray,
+    /// Rasterize separate coverage for the display's subpixel arrangement.
     Lcd(Subpixel),
 }
 
@@ -463,7 +472,7 @@ impl Glyphs {
     /// Whether the colour glyph `key` paints with the text's colour, so a
     /// renderer keys it by that colour too.
     #[must_use]
-    pub fn uses_foreground(&self, key: &GlyphKey) -> bool {
+    pub(crate) fn uses_foreground(&self, key: &GlyphKey) -> bool {
         key.is_color()
             && self.data(key.font).is_some_and(|d| {
                 skrifa::FontRef::from_index(d.data.data(), d.index)
@@ -483,7 +492,7 @@ impl Glyphs {
     /// The pixels of glyph `key` as `coverage` asks, rasterized by `gui`;
     /// `foreground` is the text's colour, for a colour glyph that paints
     /// with it. A renderer caches what it makes of it.
-    pub fn raster(
+    pub(crate) fn raster(
         &mut self,
         key: &GlyphKey,
         coverage: Coverage,
@@ -536,7 +545,7 @@ impl Glyphs {
     /// A key for the shipped sans face's "g" at `ppem`: a glyph with curves,
     /// a counter and a descender, for a renderer to test itself with.
     #[must_use]
-    pub fn test_glyph(&self, ppem: f32) -> Option<GlyphKey> {
+    pub(crate) fn test_glyph(&self, ppem: f32) -> Option<GlyphKey> {
         let glyph = skrifa::FontRef::from_index(INTER, 0).ok()?.charmap().map('g')?;
         Some(GlyphKey {
             font: TEST_FACE,

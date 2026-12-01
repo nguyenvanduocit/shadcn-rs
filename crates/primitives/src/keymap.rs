@@ -37,14 +37,19 @@ use crate::collection::Items;
 
 /// The arrows a primitive takes (reka's `orientation`, unset meaning both).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Arrows {
+    /// Handles left and right navigation keys.
     Horizontal,
+    /// Handles up and down navigation keys.
     Vertical,
+    /// Handles navigation keys on either axis.
     Both,
 }
 
 /// What happens past the first or the last item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Wrap {
     /// Stay on it.
     Stop,
@@ -55,20 +60,33 @@ pub enum Wrap {
 /// Where a key asks focus to go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Intent {
+    /// Moves toward the preceding eligible item.
     Prev,
+    /// Moves toward the following eligible item.
     Next,
+    /// Moves to the first eligible item.
     First,
+    /// Moves to the last eligible item.
     Last,
 }
 
 /// A primitive's arrow keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Keymap {
+    /// Selects the axes whose arrow keys navigate.
     pub arrows: Arrows,
+    /// Determines whether navigation continues from the opposite end.
     pub wrap: Wrap,
     /// Whether Shift with a navigation key still navigates (a list
     /// extending its selection; reka's `allowShiftKey`).
     pub shift: bool,
+}
+
+impl Keymap {
+    setters!(const
+        shift: bool,
+    );
 }
 
 impl Keymap {
@@ -209,11 +227,7 @@ mod tests {
     use crate::collection::from_fn;
 
     fn key(k: NamedKey, modifiers: Modifiers) -> KeyEvent {
-        KeyEvent {
-            key: Key::Named(k),
-            text: None,
-            modifiers,
-        }
+        KeyEvent::for_test(Key::Named(k), None, modifiers)
     }
 
     fn plain(k: NamedKey) -> KeyEvent {
@@ -252,26 +266,14 @@ mod tests {
     fn modifiers_stop_navigation_and_shift_only_where_taken() {
         let ev = |m: Modifiers| key(NamedKey::ArrowDown, m);
         for m in [
-            Modifiers {
-                control: true,
-                ..Modifiers::default()
-            },
-            Modifiers {
-                alt: true,
-                ..Modifiers::default()
-            },
-            Modifiers {
-                command: true,
-                ..Modifiers::default()
-            },
+            Modifiers::default().control(true),
+            Modifiers::default().alt(true),
+            Modifiers::default().command(true),
         ] {
             assert_eq!(Keymap::LIST.intent(&ev(m), Direction::Ltr), None);
             assert_eq!(Keymap::LIST.with_shift(true).intent(&ev(m), Direction::Ltr), None);
         }
-        let shift = Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        };
+        let shift = Modifiers::default().shift(true);
         assert_eq!(Keymap::LIST.intent(&ev(shift), Direction::Ltr), None);
         assert_eq!(
             Keymap::LIST.with_shift(true).intent(&ev(shift), Direction::Ltr),

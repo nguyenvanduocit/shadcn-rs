@@ -44,7 +44,9 @@ fn empty_header(parts: impl for<'s> FnOnce(EmptyHeader<'s>) -> EmptyHeader<'s>) 
     .text_align(TextAlign::Center)
 }
 
+/// Selects the visual treatment applied to the empty media.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum EmptyMediaVariant {
     /// Bare (`bg-transparent`): an avatar, an image.
     #[default]
@@ -125,6 +127,7 @@ fn empty_content() -> Div {
 use crate::base_parts::{Content, Parts, build};
 
 /// The scope for the empty builder.
+#[non_exhaustive]
 pub struct EmptyScope;
 
 /// The scope for the empty header builder.
@@ -133,6 +136,7 @@ pub struct EmptyHeader<'s> {
 }
 
 /// The scope for the empty content builder.
+#[non_exhaustive]
 pub struct EmptyContentScope;
 
 #[must_use]
@@ -146,9 +150,11 @@ pub fn empty(parts: impl for<'s> FnOnce(Parts<'s, EmptyScope>) -> Parts<'s, Empt
 }
 
 impl Parts<'_, EmptyScope> {
+    /// Groups the empty state’s media, title and explanation.
     pub fn header(self, parts: impl for<'s> FnOnce(EmptyHeader<'s>) -> EmptyHeader<'s>) -> Self {
         self.child(empty_header(parts))
     }
+    /// Places supporting content or actions below the empty state’s heading.
     pub fn content(
         self,
         parts: impl for<'s> FnOnce(Parts<'s, EmptyContentScope>) -> Parts<'s, EmptyContentScope>,
@@ -159,11 +165,13 @@ impl Parts<'_, EmptyScope> {
 }
 
 impl EmptyHeader<'_> {
+    /// Adds the supplied child at this position in the component.
     pub fn child(self, child: impl IntoElement) -> Self {
         self.lay.hug(child);
         self
     }
 
+    /// Wraps the supplied header media in the selected visual treatment.
     pub fn media(
         self,
         variant: EmptyMediaVariant,
@@ -172,12 +180,15 @@ impl EmptyHeader<'_> {
         let node = empty_media(variant);
         self.child(build(node, Content, parts))
     }
+    /// Places a glyph in the empty state’s icon media frame.
     pub fn media_icon(self, value: Icon) -> Self {
         self.child(empty_media_icon(value))
     }
+    /// Adds the title using the component’s heading treatment.
     pub fn title(self, value: impl Into<String>) -> Self {
         self.child(empty_title(value))
     }
+    /// Supplies secondary text describing the component.
     pub fn description(self, value: impl Into<String>) -> Self {
         self.child(empty_description(value))
     }

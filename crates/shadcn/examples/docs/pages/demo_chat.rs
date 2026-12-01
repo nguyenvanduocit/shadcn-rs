@@ -139,12 +139,8 @@ pub fn animated(m: &DemoMessage, user: BubbleVariant, assistant: BubbleVariant) 
     } else {
         (BubbleAlign::Start, assistant)
     };
-    let p = MessageProps {
-        align,
-        bubble: variant,
-        ..MessageProps::default()
-    };
-    let b = BubbleProps { variant, align };
+    let p = MessageProps::default().align(align).bubble(variant);
+    let b = BubbleProps::default().variant(variant).align(align);
     let body = m.text;
     let paragraphs = gui::component::each(
         move || {

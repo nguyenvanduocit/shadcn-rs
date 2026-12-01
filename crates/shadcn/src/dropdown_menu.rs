@@ -5,7 +5,7 @@
 //! ([`primitives::dropdown_menu::DropdownMenu`]). This file draws them:
 //! each part makes its look once and hands it to the primitive's part
 //! function, which adds the behaviour. The parts nest as in Vue:
-//! [`dropdown_menu`] keeps whether it is open, its own (`default_open`) or
+//! [`dropdown_menu`](fn@crate::dropdown_menu) keeps whether it is open, its own (`default_open`) or
 //! the caller's (`open`, `v-model:open`), and is the anchor its
 //! [`dropdown_menu_content`] opens against; the [`dropdown_menu_trigger`]
 //! and the items below read it. A [`dropdown_menu_sub`] is a level of its
@@ -15,7 +15,7 @@
 //! dropdown_menu()
 //!     .child(dropdown_menu_trigger(button(ButtonVariant::Outline, ButtonSize::Default).child("Open")))
 //!     .child(dropdown_menu_content().align(SideAlign::Start).width(224.0)
-//!         .child(dropdown_menu_item("Profile", MenuItem::default()).on_select(|_| …).child("Profile")))
+//!         .child(dropdown_menu_item("Profile", MenuItem::default()).on_select(|_| ()).child("Profile")))
 //! ```
 //!
 //! The highlight is focus: a row is lit while its node holds focus
@@ -43,31 +43,49 @@ use crate::theme::{ColorRole, ThemeHandle, use_theme};
 
 /// What an item looks like and whether it takes input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct MenuItem {
     /// Indented to line up with checkbox and radio items (`inset`).
     pub inset: bool,
+    /// Prevent selection and keyboard activation of this item.
     pub disabled: bool,
+    /// Choose the row's normal or destructive styling.
     pub variant: MenuItemVariant,
 }
 
+impl MenuItem {
+    setters!(const
+        inset: bool,
+        disabled: bool,
+        variant: MenuItemVariant,
+    );
+}
+
+/// Visual emphasis for a selectable menu row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum MenuItemVariant {
+    /// Use the menu's ordinary text and focus colours.
     #[default]
     Default,
+    /// Mark an action as destructive using the theme's destructive colour.
     Destructive,
 }
 
 impl MenuItem {
+    /// Create a row skipped by keyboard navigation and activation.
     pub const DISABLED: Self = Self {
         inset: false,
         disabled: true,
         variant: MenuItemVariant::Default,
     };
+    /// Align the row's label with labels following an icon.
     pub const INSET: Self = Self {
         inset: true,
         disabled: false,
         variant: MenuItemVariant::Default,
     };
+    /// Use destructive styling for a selectable action.
     pub const DESTRUCTIVE: Self = Self {
         inset: false,
         disabled: false,
@@ -233,26 +251,31 @@ impl<F> ScopedMenu<F> {
         }
     }
 
+    /// Attach a trigger or panel belonging to this menu family.
     pub fn child(mut self, part: impl Into<MenuSlot<F>>) -> Self {
         self.parts.push(part.into());
         self
     }
 
+    /// Share the open state with a caller-owned model.
     pub fn open(mut self, model: impl Into<Model<bool>>) -> Self {
         self.props.open = self.props.open.with_model(model);
         self
     }
 
+    /// Choose whether interaction outside the open panel is blocked.
     pub fn modal(mut self, modal: bool) -> Self {
         self.props.modal = modal;
         self
     }
 
+    /// Set the initial open state of an uncontrolled menu.
     pub fn default_open(mut self, open: bool) -> Self {
         self.props.open = self.props.open.with_default(open);
         self
     }
 
+    /// Observe requested changes to the menu's open state.
     pub fn on_open_change(mut self, change: impl Into<Callback<bool>>) -> Self {
         self.props.open = self.props.open.on_change(change);
         self
@@ -260,6 +283,7 @@ impl<F> ScopedMenu<F> {
 }
 
 impl ScopedMenu<ContextMenu> {
+    /// Set how long a held press waits before opening this menu.
     pub fn press_open_delay(mut self, delay: std::time::Duration) -> Self {
         self.props.press_open_delay = Some(delay);
         self
@@ -276,7 +300,9 @@ impl<F: Copy + 'static> IntoElement for ScopedMenu<F> {
     }
 }
 
+/// Supplies the behaviour and type family for a menu panel's rows.
 pub trait MenuScope {
+    /// Identifies the menu family accepted by this scope's children.
     type Family;
 }
 impl MenuScope for DropdownMenu {
@@ -289,6 +315,7 @@ impl MenuScope for primitives::menubar::MenubarMenu {
     type Family = Self;
 }
 
+/// Builds a row with the menu instance that owns its interactions.
 #[derive(Clone)]
 pub struct RowBody(Rc<dyn Fn(Menu) -> Element>);
 impl RowBody {
@@ -302,6 +329,7 @@ impl RowBody {
 
 /// A child that the panel can construct for a level of its menu family.
 pub trait RowOf<F> {
+    /// Convert a typed row into content built inside its owning menu.
     fn into_row(self) -> RowBody;
 }
 
@@ -315,7 +343,9 @@ impl<F, E: IntoElement> RowOf<F> for E {
 /// A trigger or panel description consumed by its menu root.
 #[derive(Clone)]
 pub enum MenuSlot<F> {
+    /// Installs the control that opens this menu.
     Trigger(MenuTrigger<F>),
+    /// Installs the floating panel that receives this menu's rows.
     Panel(Box<MenuPanel<F>>),
 }
 
@@ -373,6 +403,7 @@ impl<F: Copy + 'static> MenuPanel<F> {
         })
     }
 
+    /// Append one row from the panel's menu family.
     pub fn child(mut self, child: impl RowOf<F::Family>) -> Self
     where
         F: MenuScope,
@@ -381,6 +412,7 @@ impl<F: Copy + 'static> MenuPanel<F> {
         self
     }
 
+    /// Append rows in the order used for display and keyboard navigation.
     pub fn children<E: RowOf<F::Family>>(mut self, children: impl IntoIterator<Item = E>) -> Self
     where
         F: MenuScope,
@@ -389,6 +421,7 @@ impl<F: Copy + 'static> MenuPanel<F> {
         self
     }
 
+    /// Align the popup along the chosen side of its anchor.
     pub fn align(mut self, align: SideAlign) -> Self {
         if let MenuPlace::Anchored { align: value, .. } = &mut self.place {
             *value = align;
@@ -396,6 +429,7 @@ impl<F: Copy + 'static> MenuPanel<F> {
         self
     }
 
+    /// Choose the preferred side of the anchor for the popup.
     pub fn side(mut self, side: Side) -> Self {
         if let MenuPlace::Anchored { side: value, .. } = &mut self.place {
             *value = side;
@@ -453,13 +487,25 @@ impl<F> MenuPlace<F> {
     }
 }
 
+/// Options supplied when creating a menu root.
 #[derive(Clone, PartialEq)]
+#[non_exhaustive]
 pub struct MenuRootProps {
-    open: Bind<bool>,
-    modal: bool,
+    /// Binding for the open state.
+    pub open: Bind<bool>,
+    /// Modality policy for the open panel.
+    pub modal: bool,
     /// A context menu's long press (reka's `pressOpenDelay`); none: the
     /// engine's 700 ms.
-    press_open_delay: Option<std::time::Duration>,
+    pub press_open_delay: Option<std::time::Duration>,
+}
+
+impl MenuRootProps {
+    setters!(
+        open: Bind<bool>,
+        modal: bool,
+        press_open_delay: Option<std::time::Duration>,
+    );
 }
 
 impl Default for MenuRootProps {
@@ -481,11 +527,6 @@ impl MenuRootProps {
     /// The menu's options, as the root is made.
     pub(crate) fn options(&self) -> MenuOptions {
         MenuOptions::DEFAULT.modal(self.modal)
-    }
-
-    /// A context menu's long press delay, if the caller set one.
-    pub(crate) fn press_open_delay(&self) -> Option<std::time::Duration> {
-        self.press_open_delay
     }
 }
 
@@ -551,10 +592,12 @@ pub struct MenuEntry<F, V> {
 }
 
 impl<F, V> MenuEntry<F, V> {
+    /// Append visible content to this selectable row.
     pub fn child(mut self, node: impl IntoElement) -> Self {
         self.node = self.node.child(node);
         self
     }
+    /// Handle activation and optionally keep the enclosing menu open.
     pub fn on_select(mut self, f: impl Into<Callback<SelectEvent>>) -> Self {
         self.on_select = Some(f.into());
         self
@@ -604,18 +647,22 @@ impl<F: 'static> RowOf<F> for MenuEntry<F, ()> {
     }
 }
 impl<F> MenuEntry<F, Bind<bool>> {
+    /// Bind checked state in both directions to the caller's model.
     pub fn model(mut self, value: impl Into<Model<bool>>) -> Self {
         self.value = self.value.with_model(value);
         self
     }
-    pub fn checked(mut self, value: bool) -> Self {
+    /// Read the caller's checked value whenever the item is displayed or activated.
+    pub fn checked<M>(mut self, value: impl gui::value::IntoValue<bool, M>) -> Self {
         self.value = self.value.with_value(value);
         self
     }
+    /// Set the initial state for an uncontrolled checkbox row.
     pub fn default_checked(mut self, value: bool) -> Self {
         self.value = self.value.with_default(value);
         self
     }
+    /// Receive the requested checked state on activation.
     pub fn on_change(mut self, f: impl Into<Callback<bool>>) -> Self {
         self.value = self.value.on_change(f);
         self
@@ -645,6 +692,7 @@ impl<F: 'static> RowOf<F> for MenuEntry<F, Bind<bool>> {
     }
 }
 
+/// Builds a radio choice with the menu and selection shared by its group.
 #[derive(Clone)]
 pub struct ChoiceBody(Rc<dyn Fn(Menu, gui::component::once::UseModel<String>) -> Element>);
 impl ChoiceBody {
@@ -655,7 +703,9 @@ impl ChoiceBody {
         (self.0)(menu, model)
     }
 }
+/// A radio item accepted by a choice group of this menu family.
 pub trait ChoiceOf<F> {
+    /// Build the choice in the context of the enclosing selection group.
     fn into_choice(self) -> ChoiceBody;
 }
 impl<F, E: IntoElement> ChoiceOf<F> for E {
@@ -688,6 +738,7 @@ impl<F: 'static> ChoiceOf<F> for MenuEntry<F, String> {
     }
 }
 
+/// A group of related rows sharing the enclosing menu's navigation.
 #[derive(Clone)]
 pub struct MenuGroup<F> {
     node: Div,
@@ -702,10 +753,12 @@ impl<F> MenuGroup<F> {
             family: Default::default(),
         }
     }
+    /// Append a row belonging to this group's menu family.
     pub fn child(mut self, row: impl RowOf<F>) -> Self {
         self.rows.push(row.into_row());
         self
     }
+    /// Append related rows in display order.
     pub fn children<E: RowOf<F>>(mut self, rows: impl IntoIterator<Item = E>) -> Self {
         self.rows.extend(rows.into_iter().map(RowOf::into_row));
         self
@@ -722,6 +775,7 @@ impl<F: 'static> RowOf<F> for MenuGroup<F> {
     }
 }
 
+/// A group of radio choices sharing one selected string value.
 #[derive(Clone)]
 pub struct MenuChoices<F> {
     node: Div,
@@ -738,22 +792,27 @@ impl<F> MenuChoices<F> {
             family: Default::default(),
         }
     }
+    /// Append a radio item of the same menu family.
     pub fn child(mut self, row: impl ChoiceOf<F>) -> Self {
         self.rows.push(row.into_choice());
         self
     }
+    /// Append radio choices in display order.
     pub fn children<E: ChoiceOf<F>>(mut self, rows: impl IntoIterator<Item = E>) -> Self {
         self.rows.extend(rows.into_iter().map(ChoiceOf::into_choice));
         self
     }
+    /// Bind the selected value in both directions to the caller's model.
     pub fn model(mut self, value: impl Into<Model<String>>) -> Self {
         self.value = self.value.with_model(value);
         self
     }
+    /// Set the initial value of an uncontrolled radio group.
     pub fn default_value(mut self, value: impl Into<String>) -> Self {
         self.value = self.value.with_default(value.into());
         self
     }
+    /// Receive the value requested by a radio choice.
     pub fn on_change(mut self, f: impl Into<Callback<String>>) -> Self {
         self.value = self.value.on_change(f);
         self
@@ -771,11 +830,13 @@ impl<F: 'static> RowOf<F> for MenuChoices<F> {
     }
 }
 
+/// Scope for rows that operate on a submenu of this family.
 #[derive(Clone, Copy)]
 pub struct SubScope<F>(Menu, std::marker::PhantomData<F>);
 impl<F> MenuScope for SubScope<F> {
     type Family = F;
 }
+/// Holds the trigger and panel for a nested menu.
 #[derive(Clone)]
 pub struct Submenu<F> {
     node: Div,
@@ -790,18 +851,22 @@ impl<F> Submenu<F> {
             parts: Vec::new(),
         }
     }
+    /// Attach a trigger or panel that belongs to this submenu.
     pub fn child(mut self, part: impl Into<MenuSlot<SubScope<F>>>) -> Self {
         self.parts.push(part.into());
         self
     }
+    /// Bind the submenu's open state to a caller-owned model.
     pub fn open(mut self, value: impl Into<Model<bool>>) -> Self {
         self.open = self.open.with_model(value);
         self
     }
+    /// Choose whether an uncontrolled submenu starts open.
     pub fn default_open(mut self, value: bool) -> Self {
         self.open = self.open.with_default(value);
         self
     }
+    /// Receive requests to open or close this submenu.
     pub fn on_open_change(mut self, f: impl Into<Callback<bool>>) -> Self {
         self.open = self.open.on_change(f);
         self
@@ -1003,11 +1068,13 @@ pub fn dropdown_menu_label(label: &str, inset: bool) -> Div {
         .child(label.to_owned())
 }
 
+/// Draw a separator between groups of menu rows.
 #[must_use]
 pub fn dropdown_menu_separator() -> Div {
     menu_item_separator(use_theme()).named("dropdown-menu-separator")
 }
 
+/// Show a shortcut hint aligned at the end of the row.
 #[must_use]
 pub fn dropdown_menu_shortcut(keys: &str) -> Text {
     menu_shortcut(use_theme(), keys).named("dropdown-menu-shortcut")
@@ -1062,5 +1129,31 @@ impl<F> Styled for ScopedMenu<F> {
     }
     fn node_interaction(&self) -> Option<Interaction> {
         self.root.node_interaction()
+    }
+}
+
+#[cfg(test)]
+mod getter_tests {
+    use super::*;
+    #[test]
+    fn getter_wrapper_tracks_external_check_state_and_only_requests_changes() {
+        let owner = gui::Scope::new();
+        owner.run(|| {
+            let shown = gui::Signal::new(false);
+            let requested = gui::Signal::new(None);
+            let entry = dropdown_menu_checkbox_item("Option", false)
+                .checked(move || shown.get())
+                .on_change(move |v| requested.set(Some(v)));
+            let model = gui::component::once::use_model(entry.value);
+            for seed in gui::testing::seeds(16, &[0, 1]) {
+                let value = seed % 2 == 0;
+                shown.set(value);
+                assert_eq!(model.get(), Some(value));
+                model.set(!value);
+                assert_eq!(requested.get(), Some(!value));
+                assert_eq!(model.get(), Some(value));
+            }
+        });
+        owner.dispose();
     }
 }

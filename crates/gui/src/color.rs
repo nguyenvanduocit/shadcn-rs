@@ -16,34 +16,55 @@ use std::fmt;
 
 use crate::convert::unit_to_u8;
 
-/// An sRGB colour with straight (not premultiplied) alpha, every channel in `0.0..=1.0`.
+/// An SDR, gamma-encoded sRGB colour with straight alpha. A literal can
+/// store any `f32`. Consumers treat NaN as zero and clamp all four channels
+/// to `0.0..=1.0` before blending, conversion or rendering. Constructors
+/// produce normalized values. [`Oklch`] preserves out-of-gamut colours.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Color {
+    /// Red sRGB channel, from zero to one.
     pub r: f32,
+    /// Green sRGB channel, from zero to one.
     pub g: f32,
+    /// Blue sRGB channel, from zero to one.
     pub b: f32,
+    /// Straight alpha. Zero is transparent and one is opaque.
     pub a: f32,
 }
 
 impl Color {
+    /// Fully transparent black.
     pub const TRANSPARENT: Self = Self {
         r: 0.0,
         g: 0.0,
         b: 0.0,
         a: 0.0,
     };
+    /// Opaque sRGB black.
     pub const BLACK: Self = Self {
         r: 0.0,
         g: 0.0,
         b: 0.0,
         a: 1.0,
     };
+    /// Opaque sRGB white.
     pub const WHITE: Self = Self {
         r: 1.0,
         g: 1.0,
         b: 1.0,
         a: 1.0,
     };
+
+    /// Returns straight SDR red, green, blue and alpha in rendering order.
+    #[must_use]
+    pub fn to_rgba(self) -> [f32; 4] {
+        [self.r, self.g, self.b, self.a].map(unit)
+    }
+
+    pub(crate) fn normalized(self) -> Self {
+        let [r, g, b, a] = self.to_rgba();
+        Self { r, g, b, a }
+    }
 
     /// An opaque colour from `0xRRGGBB`.
     #[must_use]
@@ -68,12 +89,7 @@ impl Color {
     #[must_use]
     pub fn oklab(lab: [f32; 3], alpha: f32) -> Self {
         let [r, g, b] = oklab_to_srgb(lab);
-        Self {
-            r: r.clamp(0.0, 1.0),
-            g: g.clamp(0.0, 1.0),
-            b: b.clamp(0.0, 1.0),
-            a: alpha,
-        }
+        Self { r, g, b, a: alpha }.normalized()
     }
 
     /// This colour in OKLCH, as a relative colour reads its origin
@@ -94,7 +110,8 @@ impl Color {
     /// This colour in OKLab, `[l, a, b]` (alpha aside).
     #[must_use]
     pub fn to_oklab(self) -> [f32; 3] {
-        let (r, g, b) = (linear(self.r), linear(self.g), linear(self.b));
+        let [r, g, b, _] = self.to_rgba();
+        let (r, g, b) = (linear(r), linear(g), linear(b));
         let l = 0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b;
         let m = 0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b;
         let s = 0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b;
@@ -110,14 +127,16 @@ impl Color {
     /// OKLab with premultiplied alpha, as CSS mixes and Tailwind's gradients do.
     #[must_use]
     pub fn mix_oklab(self, other: Self, t: f32) -> Self {
-        let alpha = self.a + (other.a - self.a) * t;
+        let from_alpha = unit(self.a);
+        let to_alpha = unit(other.a);
+        let alpha = from_alpha + (to_alpha - from_alpha) * t;
         if alpha <= 0.0 {
             return Self::TRANSPARENT;
         }
         let (from, to) = (self.to_oklab(), other.to_oklab());
         let channel = |i: usize| {
             let (x, y) = (from.get(i).copied().unwrap_or(0.0), to.get(i).copied().unwrap_or(0.0));
-            (x * self.a + (y * other.a - x * self.a) * t) / alpha
+            (x * from_alpha + (y * to_alpha - x * from_alpha) * t) / alpha
         };
         Self::oklab([channel(0), channel(1), channel(2)], alpha)
     }
@@ -127,25 +146,27 @@ impl Color {
     #[must_use]
     pub fn opacity(self, opacity: f32) -> Self {
         Self {
-            a: self.a * opacity.clamp(0.0, 1.0),
-            ..self
+            a: unit(self.a) * unit(opacity),
+            ..self.normalized()
         }
     }
 
     /// Whether painting this colour changes nothing.
     #[must_use]
     pub fn is_transparent(self) -> bool {
-        self.a <= 0.0
+        unit(self.a) == 0.0
     }
 
     /// `self` drawn over an opaque `below`.
     #[must_use]
     pub fn over(self, below: Self) -> Self {
-        let mix = |top: f32, bottom: f32| top * self.a + bottom * (1.0 - self.a);
+        let top = self.normalized();
+        let below = below.normalized();
+        let mix = |channel: f32, background: f32| channel * top.a + background * (1.0 - top.a);
         Self {
-            r: mix(self.r, below.r),
-            g: mix(self.g, below.g),
-            b: mix(self.b, below.b),
+            r: mix(top.r, below.r),
+            g: mix(top.g, below.g),
+            b: mix(top.b, below.b),
             a: 1.0,
         }
     }
@@ -153,18 +174,14 @@ impl Color {
     /// The four channels as bytes, straight alpha.
     #[must_use]
     pub fn to_rgba8(self) -> [u8; 4] {
-        [
-            unit_to_u8(self.r),
-            unit_to_u8(self.g),
-            unit_to_u8(self.b),
-            unit_to_u8(self.a),
-        ]
+        self.to_rgba().map(unit_to_u8)
     }
 
     /// Relative luminance (WCAG 2.2), for contrast checks.
     #[must_use]
     pub fn luminance(self) -> f32 {
-        0.2126 * linear(self.r) + 0.7152 * linear(self.g) + 0.0722 * linear(self.b)
+        let [r, g, b, _] = self.to_rgba();
+        0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
     }
 
     /// WCAG contrast ratio between two opaque colours, `1.0..=21.0`.
@@ -436,12 +453,7 @@ impl Oklch {
 impl From<Oklch> for Color {
     fn from(color: Oklch) -> Self {
         let [r, g, b, a] = color.to_srgb();
-        Self {
-            r: r.clamp(0.0, 1.0),
-            g: g.clamp(0.0, 1.0),
-            b: b.clamp(0.0, 1.0),
-            a,
-        }
+        Self { r, g, b, a }.normalized()
     }
 }
 
@@ -555,6 +567,31 @@ impl fmt::Display for Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn literal_sdr_channels_are_normalized_before_blending() {
+        for (a, expected) in [(2.0, 1.0), (-1.0, 0.0), (f32::NAN, 0.0)] {
+            let raw = Color {
+                r: 1.5,
+                g: -1.0,
+                b: f32::NAN,
+                a,
+            };
+            let clipped = Color {
+                r: 1.0,
+                g: 0.0,
+                b: 0.0,
+                a: expected,
+            };
+            assert_eq!(raw.over(Color::WHITE), clipped.over(Color::WHITE));
+            assert_eq!(raw.mix_oklab(Color::WHITE, 0.4), clipped.mix_oklab(Color::WHITE, 0.4));
+            assert_eq!(raw.mix_oklch(Color::WHITE, 0.4), clipped.mix_oklch(Color::WHITE, 0.4));
+            assert_eq!(Color::BLACK.mix_oklab(raw, 0.4), Color::BLACK.mix_oklab(clipped, 0.4));
+            assert_eq!(raw.to_rgba8(), clipped.to_rgba8());
+            assert_eq!(raw.opacity(0.5), clipped.opacity(0.5));
+            assert_eq!(Color::oklab([0.5, 0.0, 0.0], a).a, expected);
+        }
+    }
 
     #[test]
     fn oklch_matches_css_for_shadcn_tokens() {

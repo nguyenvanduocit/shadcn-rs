@@ -73,6 +73,7 @@ use crate::roving::Nav as RovingNav;
 
 /// An item of a command list.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CommandItem {
     /// What the search matches and what picking it hands over.
     pub value: String,
@@ -84,6 +85,13 @@ pub struct CommandItem {
 }
 
 impl CommandItem {
+    setters!(
+        value: String,
+    );
+}
+
+impl CommandItem {
+    /// Creates a command identified by `value` with default item options.
     #[must_use]
     pub fn new(value: impl Into<String>) -> Self {
         Self {
@@ -93,23 +101,7 @@ impl CommandItem {
         }
     }
 
-    /// An item that cannot be picked.
-    #[must_use]
-    pub fn disabled(value: impl Into<String>) -> Self {
-        Self {
-            disabled: true,
-            ..Self::new(value)
-        }
-    }
-
-    /// An item valued `null`, searched as `label`.
-    #[must_use]
-    pub fn null(label: impl Into<String>) -> Self {
-        Self {
-            null: true,
-            ..Self::new(label)
-        }
-    }
+    setters!(const disabled: bool, null: bool);
 }
 
 /// A part of a command list, in order.
@@ -118,7 +110,9 @@ pub enum CommandSection {
     /// A group under an optional heading; hidden when the search hides all
     /// its items.
     Group {
+        /// Text displayed above the group, or `None` for an unlabelled group.
         heading: Option<String>,
+        /// Commands in their source order before filtering.
         items: Vec<CommandItem>,
     },
     /// Items straight in the list, no group around them (reka's `ListboxContent`).
@@ -168,22 +162,32 @@ impl CommandSection {
 /// empty state the search leaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
+    /// Displays the heading of a visible group.
     Heading {
+        /// Zero-based index of the source section.
         section: usize,
     },
     /// `first`/`last`: the first and last rows of its group.
     Item {
+        /// Zero-based index of the section containing the command.
         section: usize,
+        /// Zero-based index of the command within its source section.
         item: usize,
         /// One-based rank among the items in this list or footer.
         position: usize,
+        /// Marks the first row of a group when that row is an item rather than a heading.
         first: bool,
+        /// Marks the last visible item of this group.
         last: bool,
     },
+    /// Displays a divider from the source sections.
     Separator {
+        /// Zero-based index of the source divider section.
         section: usize,
     },
+    /// Displays the configured empty-result row.
     Empty {
+        /// Zero-based index of the source empty-result section.
         section: usize,
     },
 }
@@ -192,10 +196,15 @@ pub enum Row {
 /// place there, whether in the footer), and the row it is on (`None` in a
 /// footer, which is not virtual).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Reach {
+    /// Zero-based source section containing the target.
     pub section: u32,
+    /// Zero-based item index within the section.
     pub item: u32,
+    /// Whether the target belongs to the footer.
     pub footer: bool,
+    /// Virtual list row to reveal, or `None` for a target outside the virtual list.
     pub row: Option<u64>,
 }
 
@@ -203,13 +212,30 @@ pub struct Reach {
 /// and the items the keys reach. Compared by pointer, so a million rows
 /// are never compared.
 #[derive(Clone)]
-pub struct Flat(pub Rc<FlatRows>);
+pub struct Flat(Rc<FlatRows>);
+
+impl Flat {
+    /// Transfers the shared row storage to a consumer.
+    #[must_use]
+    pub fn into_rows(self) -> Rc<FlatRows> {
+        self.0
+    }
+
+    /// Rows in display order for the current query.
+    #[must_use]
+    pub fn rows(&self) -> &FlatRows {
+        &self.0
+    }
+}
 
 /// See [`Flat`]. It names the items by their place in the data it holds
 /// (shared, not copied), so it is made off the UI thread for a long list.
 pub struct FlatRows {
+    /// Filtered rows in display order for the main list.
     pub rows: Vec<Row>,
+    /// Filtered rows displayed in the footer.
     pub tail: Vec<Row>,
+    /// Navigation targets in order, with footer targets after the main list.
     pub reach: Vec<Reach>,
     /// How many of `reach` are in the list, not its footer (they come first).
     main: usize,
@@ -446,8 +472,10 @@ pub struct CommandList {
     /// The rows under the search: set at once for a short list, as they
     /// come from their thread for a long one.
     pub flat: Signal<Flat>,
+    /// Tracks list navigation for the displayed commands.
     pub state: ListState,
     nodes: gui::Keyed<(bool, usize, usize), NodeRef>,
+    /// Called with the chosen command when activated. `None` installs no callback.
     pub on_select: Option<Callback<CommandItem>>,
 }
 

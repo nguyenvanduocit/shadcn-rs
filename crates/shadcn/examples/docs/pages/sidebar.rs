@@ -198,10 +198,11 @@ fn sidebar_07(demo: &Demo) -> Element {
     let (open, side, variant, collapsible) = (demo.open, demo.side, demo.variant, demo.collapsible);
     sidebar_provider(
         open,
-        move || SidebarProps {
-            side: side.get(),
-            variant: variant.get(),
-            collapsible: collapsible.get(),
+        move || {
+            SidebarProps::default()
+                .side(side.get())
+                .variant(variant.get())
+                .collapsible(collapsible.get())
         },
         move |cx| {
             cx.layout(
@@ -238,40 +239,37 @@ fn tile(label: impl IntoElement) -> Div {
 fn identity(cx: SidebarCx<'_>, tile: impl IntoElement, name: &str, detail: &str) -> Div {
     sidebar_menu().child(
         cx.menu_item().child(
-            cx.menu_button(SidebarMenuButtonProps {
-                size: SidebarMenuButtonSize::Lg,
-                ..SidebarMenuButtonProps::default()
-            })
-            .child(tile)
-            .child(
-                div()
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .flex(Flex::grow(1.0))
-                    .min_width(0.0)
-                    .text_align(TextAlign::Left)
-                    .text_size(14.0)
-                    .line_height(20.0)
-                    .line_height(LineHeight::Relative(1.25))
-                    .child(
-                        text(name)
-                            .truncate(true)
-                            .nowrap(true)
-                            .overflow_x(Overflow::Hidden)
-                            .min_width(0.0)
-                            .font_weight(500),
-                    )
-                    .child(
-                        text(detail)
-                            .truncate(true)
-                            .nowrap(true)
-                            .overflow_x(Overflow::Hidden)
-                            .min_width(0.0)
-                            .text_size(12.0)
-                            .line_height(16.0),
-                    ),
-            )
-            .child(icon(Icon::ChevronsUpDown).margin_left(Length::Auto)),
+            cx.menu_button(SidebarMenuButtonProps::default().size(SidebarMenuButtonSize::Lg))
+                .child(tile)
+                .child(
+                    div()
+                        .display(Display::Flex)
+                        .flex_direction(FlexDirection::Column)
+                        .flex(Flex::grow(1.0))
+                        .min_width(0.0)
+                        .text_align(TextAlign::Left)
+                        .text_size(14.0)
+                        .line_height(20.0)
+                        .line_height(LineHeight::Relative(1.25))
+                        .child(
+                            text(name)
+                                .truncate(true)
+                                .nowrap(true)
+                                .overflow_x(Overflow::Hidden)
+                                .min_width(0.0)
+                                .font_weight(500),
+                        )
+                        .child(
+                            text(detail)
+                                .truncate(true)
+                                .nowrap(true)
+                                .overflow_x(Overflow::Hidden)
+                                .min_width(0.0)
+                                .text_size(12.0)
+                                .line_height(16.0),
+                        ),
+                )
+                .child(icon(Icon::ChevronsUpDown).margin_left(Length::Auto)),
         ),
     )
 }
@@ -297,10 +295,7 @@ fn nav_main(cx: SidebarCx<'_>, demo: &Demo) -> Div {
             let is_open = move || open.with(|groups| groups.contains(&title));
             let groups = demo.open_groups;
             let button = cx
-                .menu_button(SidebarMenuButtonProps {
-                    tooltip: Some(title.to_owned()),
-                    ..SidebarMenuButtonProps::default()
-                })
+                .menu_button(SidebarMenuButtonProps::default().tooltip(Some(title.to_owned())))
                 .on_click(move |_| {
                     groups.update(|g| {
                         if g.contains(&title) {
@@ -459,16 +454,9 @@ fn parts(demo: &Demo) -> Element {
     let demo = demo.clone();
     sidebar_provider(
         gui::Bind::default_value(true),
-        SidebarProps {
-            collapsible: SidebarCollapsible::None,
-            ..Default::default()
-        },
+        SidebarProps::default().collapsible(SidebarCollapsible::None),
         move |cx| {
-            let props = |variant, size| SidebarMenuButtonProps {
-                variant,
-                size,
-                ..SidebarMenuButtonProps::default()
-            };
+            let props = |variant, size| SidebarMenuButtonProps::default().variant(variant).size(size);
             let inbox = sidebar_menu()
                 .child(
                     cx.menu_item()
@@ -603,11 +591,9 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("collapsed tooltip")?;
     s.shortcut(
         'b',
-        gui::Modifiers {
-            command: cfg!(target_os = "macos"),
-            control: !cfg!(target_os = "macos"),
-            ..Default::default()
-        },
+        gui::Modifiers::default()
+            .command(cfg!(target_os = "macos"))
+            .control(!cfg!(target_os = "macos")),
     );
     s.frame("expanded by shortcut")?;
     // The rail's right half lies under the inset, which is drawn after it.

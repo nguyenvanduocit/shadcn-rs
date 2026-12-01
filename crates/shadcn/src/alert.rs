@@ -6,10 +6,14 @@ use gui::{Div, Icon, Text, Track, div, icon, text};
 
 use crate::theme::{ColorRole, Tone, use_theme};
 
+/// Selects the visual treatment applied to the alert.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum AlertVariant {
+    /// Uses card-foreground text for the alert and muted foreground for its description.
     #[default]
     Default,
+    /// Uses the destructive theme colour to indicate danger.
     Destructive,
 }
 
@@ -112,9 +116,11 @@ pub fn alert(
 }
 
 impl Parts<'_, AlertScope> {
+    /// Adds the title using the component’s heading treatment.
     pub fn title(self, value: impl Into<String>) -> Self {
         self.child(alert_title(value))
     }
+    /// Supplies secondary text describing the component.
     pub fn description(self, parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>) -> Self {
         let node = alert_description(self.kind.0);
         self.child(build(node, Content, parts))

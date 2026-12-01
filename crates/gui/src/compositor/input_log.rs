@@ -4,11 +4,11 @@
 //! The platform thread turns each winit event it forwards into an
 //! [`Event`]: what the platform gave, before `gui` makes anything of it
 //! (a wheel's raw delta, line or pixel, in winit's sign, with its phase).
-//! [`Router::route`] then makes of it what the UI or the render thread is
+//! `Router::route` then makes of it what the UI or the render thread is
 //! sent, keeping the pointer position and the modifiers, as the platform
 //! thread does. A window run with `GUI_RECORD_INPUT=<file>` writes every
 //! [`Event`] with the moment it arrived to that file ([`Recorder`]); the
-//! compositor's replay tests feed such a log through [`Router::route`], the
+//! compositor's replay tests feed such a log through `Router::route`, the
 //! compositor and a UI pipeline on a fake display clock.
 //!
 //! The log is text, one line an event, so a log can be read, cut and
@@ -76,12 +76,12 @@
 //! - What the platform told of its window is a line of its own, in order
 //!   with the events: `resize <w> <h> <scale>`, `focus`, `visible`,
 //!   `hidden`, `chrome <flags> "<title>"`, `access on|off`, `quit`. A replay of a log
-//!   that has them follows them in sequence ([`super::replay`]).
+//!   that has them follows them in sequence (`super::replay`).
 //!
 //! A window's log is written where each input is taken: by the render
 //! thread, which every input goes through (ADR-0033), or by the platform
 //! while the render thread cannot serve, under the one lock that switches
-//! the two ([`super::thread::Forwarding`]). Its lines are in the one order
+//! the two (`super::thread::Forwarding`). Its lines are in the one order
 //! the events were taken, frames granted and drawn and commits taken in,
 //! and the UI handles what it is handed in that order too.
 
@@ -121,6 +121,7 @@ const WHEEL_PHASES: [(WheelPhase, &str); 9] = [
 pub enum Event {
     /// The pointer moved to `(x, y)`, logical window pixels.
     Moved(f32, f32),
+    /// Pointer left the window.
     Left,
     /// The window lost the keyboard focus: the pointers down are cancelled.
     Blur,
@@ -132,13 +133,18 @@ pub enum Event {
     /// The wheel or a trackpad scrolled, at its place in the platform's
     /// gesture as the platform told it.
     Wheel {
+        /// Scroll distance and units supplied by the platform.
         delta: WheelDelta,
+        /// Stage of the gesture or its momentum sequence.
         phase: WheelPhase,
     },
+    /// Platform modifier state changed.
     Modifiers(Modifiers),
     /// A key went down: its logical key and the text it types.
     Key {
+        /// Logical key pressed.
         key: Key,
+        /// Text produced by this key, when available.
         text: Option<String>,
         /// The platform sent it again for a key held down.
         repeat: bool,
@@ -150,10 +156,15 @@ pub enum Event {
     /// A finger (or a pen, when `pen`) touched, moved, lifted or was
     /// cancelled at `(x, y)`, logical window pixels.
     Touch {
+        /// Identifier joining events from this touch or pen contact.
         id: u64,
+        /// Whether the contact came from a pen.
         pen: bool,
+        /// Contact stage reported by the platform.
         phase: Phase,
+        /// Horizontal position in logical window pixels.
         x: f32,
+        /// Vertical position in logical window pixels.
         y: f32,
     },
     /// An assistive technology asked a node to act.
@@ -169,7 +180,12 @@ pub enum Event {
 pub enum Told {
     /// The window is `size` physical pixels at `scale` (physical pixels
     /// per logical pixel): its size or its scale changed.
-    Resized { size: (u32, u32), scale: f32 },
+    Resized {
+        /// Surface width and height in physical pixels.
+        size: (u32, u32),
+        /// Physical pixels per logical pixel at the time of the resize.
+        scale: f32,
+    },
     /// The window took the keyboard focus (losing it is input: `Blur`).
     Focused,
     /// The window can (or cannot) be seen.
@@ -183,7 +199,12 @@ pub enum Told {
     /// The renderer was rebuilt.
     Lost,
     /// A synchronous clipboard read. Length is in bytes.
-    Paste { len: Option<usize>, text: Option<String> },
+    Paste {
+        /// Clipboard text length in bytes when available.
+        len: Option<usize>,
+        /// Captured clipboard text when recording permits the contents.
+        text: Option<String>,
+    },
     /// The window closes.
     Quit,
 }
@@ -204,9 +225,13 @@ pub enum WheelDelta {
 /// `started` on the first event and `ended` on the axis stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
+    /// Platform began a new gesture.
     Started,
+    /// Input continued an existing gesture.
     Moved,
+    /// Platform reported normal completion.
     Ended,
+    /// Platform interrupted the gesture before normal completion.
     Cancelled,
 }
 
@@ -225,10 +250,15 @@ impl From<winit::event::TouchPhase> for Phase {
 /// Where a log's events came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
+    /// Use macOS gesture and momentum conventions when replaying.
     MacOs,
+    /// Use Windows pointer and scroll conventions when replaying.
     Windows,
+    /// Input recorded from a Wayland window.
     Wayland,
+    /// Input recorded from an X11 window.
     X11,
+    /// Input recorded on another platform.
     Other,
 }
 
@@ -257,6 +287,7 @@ impl Platform {
 /// What a log says of where it came from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Header {
+    /// Platform whose input conventions apply to this log.
     pub platform: Platform,
     /// The window's logical size when recording began.
     pub size: (u32, u32),
@@ -270,7 +301,9 @@ pub struct Header {
 /// An event and when it arrived, seconds since recording began.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stamped {
+    /// Seconds since the recording began.
     pub at: f64,
+    /// Input delivered at this timestamp.
     pub event: Event,
 }
 
@@ -315,7 +348,7 @@ pub enum Observation {
     /// before the input after is handed on with them (Opus r12 P2).
     Settled,
     /// The UI took one value another thread sent to the mailbox at this
-    /// address (its maker's site hash and number, [`crate::mailbox`]),
+    /// address (its maker's site hash and number, [`crate::mailbox()`]),
     /// here among the input: a nondeterministic input of its own, logged
     /// by the one producer where the UI takes it. A replay delivers that
     /// mailbox's next value here, and no mail anywhere else; the value is
@@ -333,15 +366,20 @@ pub enum Observation {
 /// after the log's first `after` events.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Observed {
+    /// Number of input events preceding this observation.
     pub after: usize,
+    /// Seconds since the recording began.
     pub at: f64,
+    /// Render-thread result observed between input events.
     pub what: Observation,
 }
 
 /// A log of input.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InputLog {
+    /// Environment and provenance needed to interpret the recording.
     pub header: Header,
+    /// Platform inputs in arrival order.
     pub events: Vec<Stamped>,
     /// What the threads observed between the events, in order
     /// ([`Observation`]): none in a log synthesized by hand.
@@ -359,9 +397,13 @@ pub struct FieldFacts {
     pub diagnostics: Vec<String>,
     /// How many events and observations precede each diagnostic.
     pub diagnostic_positions: Vec<usize>,
+    /// Whether the recording reports lost records.
     pub lossy: bool,
+    /// Whether the recording reports a truncated session.
     pub truncated: bool,
+    /// Whether a cut boundary was recorded.
     pub cut: bool,
+    /// Whether a clean session end was recorded.
     pub clean: bool,
 }
 
@@ -514,6 +556,7 @@ impl InputLog {
 
     /// The log as text, which [`Self::parse`] reads back the same.
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn write(&self) -> String {
         let magic = if self.field.is_some() { FIELD_MAGIC } else { MAGIC };
         let mut out = header_text(&self.header, magic);

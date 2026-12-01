@@ -48,8 +48,8 @@ enum AnsiColor {
 }
 
 /// The SGR state in force: what of it changes a token's colour.
-#[derive(Clone, Copy, Debug, Default)]
-struct Sgr {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Sgr {
     foreground: Option<AnsiColor>,
     background: Option<AnsiColor>,
     dim: bool,
@@ -115,14 +115,14 @@ fn color<'a>(parts: &mut impl Iterator<Item = &'a str>) -> Option<AnsiColor> {
 }
 
 /// One theme's terminal palette and its default colours.
-struct Palette {
+pub(super) struct Palette {
     named: [String; 16],
     foreground: String,
     background: String,
 }
 
 impl Palette {
-    fn of(highlighter: &Highlighter, theme: &str) -> Option<Self> {
+    pub(super) fn of(highlighter: &Highlighter, theme: &str) -> Option<Self> {
         let colors = highlighter.theme_colors(theme).ok()?;
         let named = std::array::from_fn(|i| {
             NAMES
@@ -202,45 +202,47 @@ fn dim(hex: &str) -> String {
 
 /// `code`'s lines as tokens coloured in GitHub's light and dark terminal
 /// palettes; the SGR state carries from one line to the next.
+#[cfg(test)]
 pub(super) fn tokenize(highlighter: &Highlighter, code: &str) -> Option<Vec<Vec<HighlightedToken>>> {
     let light = Palette::of(highlighter, "github-light")?;
     let dark = Palette::of(highlighter, "github-dark")?;
     let mut sgr = Sgr::default();
     Some(
         code.split('\n')
-            .map(|line| {
-                let line = line.strip_suffix('\r').unwrap_or(line);
-                let mut tokens = Vec::new();
-                let mut rest = line;
-                loop {
-                    // Shiki's `findSequence`: `ESC [` up to the next `m`; an
-                    // escape that is not one leaves the rest of the line as text.
-                    let found = rest.find('\x1B').and_then(|at| {
-                        let after = rest.get(at.saturating_add(1)..)?;
-                        let params = after.strip_prefix('[')?;
-                        let end = params.find('m')?;
-                        Some((at, params.get(..end)?, params.get(end.saturating_add(1)..)?))
-                    });
-                    let text = found.map_or(rest, |(at, _, _)| rest.get(..at).unwrap_or_default());
-                    if !text.is_empty() {
-                        let colors = light
-                            .color(sgr)
-                            .and_then(|c| parse_hex(&c))
-                            .zip(dark.color(sgr).and_then(|c| parse_hex(&c)))
-                            .map(|(light, dark)| TokenColors { light, dark });
-                        tokens.push(HighlightedToken {
-                            content: text.to_owned(),
-                            colors,
-                        });
-                    }
-                    let Some((_, params, after)) = found else {
-                        break;
-                    };
-                    sgr.apply(params);
-                    rest = after;
-                }
-                tokens
-            })
+            .map(|line| tokenize_line(&light, &dark, &mut sgr, line.trim_end_matches('\r')))
             .collect(),
     )
+}
+
+pub(super) fn tokenize_line(light: &Palette, dark: &Palette, sgr: &mut Sgr, line: &str) -> Vec<HighlightedToken> {
+    let mut tokens = Vec::new();
+    let mut rest = line;
+    loop {
+        // Shiki's `findSequence`: `ESC [` up to the next `m`; an
+        // escape that is not one leaves the rest of the line as text.
+        let found = rest.find('\x1B').and_then(|at| {
+            let after = rest.get(at.saturating_add(1)..)?;
+            let params = after.strip_prefix('[')?;
+            let end = params.find('m')?;
+            Some((at, params.get(..end)?, params.get(end.saturating_add(1)..)?))
+        });
+        let text = found.map_or(rest, |(at, _, _)| rest.get(..at).unwrap_or_default());
+        if !text.is_empty() {
+            let colors = light
+                .color(*sgr)
+                .and_then(|c| parse_hex(&c))
+                .zip(dark.color(*sgr).and_then(|c| parse_hex(&c)))
+                .map(|(light, dark)| TokenColors { light, dark });
+            tokens.push(HighlightedToken {
+                content: text.to_owned(),
+                colors,
+            });
+        }
+        let Some((_, params, after)) = found else {
+            break;
+        };
+        sgr.apply(params);
+        rest = after;
+    }
+    tokens
 }

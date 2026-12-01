@@ -16,7 +16,9 @@ use crate::separator::{Orientation, separator};
 use crate::theme::use_theme;
 use gui::value::IntoValue;
 
+/// Chooses how the label and control are placed relative to each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum FieldOrientation {
     /// Label above the control.
     #[default]
@@ -32,6 +34,7 @@ pub enum FieldOrientation {
 
 /// How a legend reads (`data-variant`); none keeps the surrounding size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FieldLegendVariant {
     /// `text-base`; a description right after it is pulled up.
     Legend,
@@ -53,6 +56,7 @@ enum Kind {
 
 /// Something a [`FieldStack`] can hold.
 pub trait IntoFieldChild {
+    /// Converts the child while preserving its role in field layout.
     fn into_field_child(self) -> FieldChild;
 }
 
@@ -85,6 +89,7 @@ impl FieldStack {
         }
     }
 
+    /// Adds the supplied child at this position in the component.
     #[must_use]
     pub fn child(mut self, child: impl IntoFieldChild) -> Self {
         // Nothing (a `None`, as Vue's `v-if` leaves a comment) is no sibling.
@@ -161,7 +166,7 @@ impl FieldStack {
                 Kind::Other(el) => el,
             });
             // `@md/field-group:[&>*]:w-auto`: a control drops its `w-full`.
-            if let (Some(value), Some(el)) = (&orientation, out.last_mut()) {
+            if let (Some(value), Some(el)) = (orientation.as_ref(), out.last_mut()) {
                 match &value.0 {
                     gui::value::Value::Fixed(FieldOrientation::Responsive) => {
                         *el = std::mem::take(el).restyle(|style| style.width(Length::Auto));
@@ -256,6 +261,7 @@ pub fn field_content() -> FieldContent {
 pub struct FieldContent(FieldStack);
 
 impl FieldContent {
+    /// Adds the supplied child at this position in the component.
     #[must_use]
     pub fn child(self, child: impl IntoFieldChild) -> Self {
         Self(self.0.child(child))
@@ -318,6 +324,7 @@ pub fn field_choices<G: Styled + IntoElement>(group: G) -> FieldChoices<G> {
 pub struct FieldChoices<G = Div>(G);
 
 impl FieldChoices<Div> {
+    /// Adds the supplied child at this position in the component.
     #[must_use]
     pub fn child(self, child: impl IntoElement) -> Self {
         Self(self.0.child(child))
@@ -612,6 +619,7 @@ pub fn field_error<M>(errors: impl IntoValue<Vec<String>, M>) -> FieldError {
     FieldError(Prop(errors.into_value()))
 }
 
+/// Supplies validation messages for the field’s error region.
 pub struct FieldError(Prop<Vec<String>>);
 
 impl IntoFieldChild for FieldError {

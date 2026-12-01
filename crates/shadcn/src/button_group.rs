@@ -31,10 +31,12 @@ pub struct ButtonGroupParts<'s> {
 }
 
 impl ButtonGroupParts<'_> {
+    /// Adds the supplied child at this position in the component.
     pub fn child(&mut self, item: impl IntoElement) {
         self.items.push(item.into_element());
     }
 
+    /// Inserts a divider perpendicular to the group’s layout axis.
     pub fn separator(&mut self) {
         let axis = match self.orientation {
             Orientation::Horizontal => Orientation::Vertical,
@@ -43,6 +45,7 @@ impl ButtonGroupParts<'_> {
         self.child(button_group_separator(axis));
     }
 
+    /// Places non-button content alongside controls in the group’s styled text container.
     pub fn text(
         &mut self,
         build: impl for<'s> FnOnce(
@@ -115,17 +118,18 @@ fn button_group_text() -> Div {
         .border(1.0)
         .border_color(t.bind_ink(Tone::role(ColorRole::Border)))
         // `cn-button-group-text`: a button's inset (`px-2.5` in vega).
-        .padding_x(move || design.spacing().control_x.default)
+        .padding_x(move || design.spacing().control_x.default_size)
         .text_size(14.0)
         .line_height(20.0)
         .font_weight(500)
-        .shadow(Shadow {
-            x: 0.0,
-            y: 1.0,
-            blur: 2.0,
-            spread: 0.0,
-            color: Color::BLACK.opacity(0.05),
-        })
+        .shadow(
+            Shadow::default()
+                .x(0.0)
+                .y(1.0)
+                .blur(2.0)
+                .spread(0.0)
+                .color(Color::BLACK.opacity(0.05)),
+        )
 }
 
 /// `flex w-fit items-stretch`.

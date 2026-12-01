@@ -12,7 +12,9 @@ pub type SharedString = Rc<str>;
 /// How urgently assistive technology should speak an announcement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Live {
+    /// Announce when assistive technology next has an opportunity.
     Polite,
+    /// Request an immediate announcement that can interrupt current speech.
     Assertive,
 }
 

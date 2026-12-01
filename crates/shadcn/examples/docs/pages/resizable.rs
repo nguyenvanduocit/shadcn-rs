@@ -20,10 +20,7 @@ pub fn render() -> Render {
     let grip = Signal::labeled("resizable sizes", vec![25.0_f64, 75.0]);
     let grip_v = Signal::labeled("resizable sizes", vec![25.0_f64, 75.0]);
     let horizontal = ResizableOptions::default();
-    let down = ResizableOptions {
-        orientation: Axis::Vertical,
-        ..horizontal
-    };
+    let down = horizontal.orientation(Axis::Vertical);
     let frame = move |root: gui::Div| {
         root.radius(10.0)
             .border(1.0)

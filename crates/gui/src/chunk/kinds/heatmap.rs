@@ -10,14 +10,19 @@ use crate::color::Color;
 
 /// Source 0's grid, its values from `min` (in `low`) to `max` (in `high`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HeatmapParams {
+pub(crate) struct HeatmapParams {
+    /// Colour assigned at the low end of the value range.
     pub low: Color,
+    /// Colour assigned at the high end of the value range.
     pub high: Color,
+    /// Grid value mapped to the low colour.
     pub min: f32,
+    /// Grid value mapped to the high colour.
     pub max: f32,
 }
 
 impl HeatmapParams {
+    /// Pack the colour ramp and its domain for the heatmap renderer.
     #[must_use]
     pub fn words(&self) -> Words {
         let mut w = [0; 64];
@@ -29,6 +34,7 @@ impl HeatmapParams {
         w
     }
 
+    /// Read the ramp and domain from their packed parameter block.
     #[must_use]
     pub fn from_words(w: &Words) -> Self {
         let at = |i: usize| w.get(i).copied().unwrap_or(0);
@@ -41,6 +47,7 @@ impl HeatmapParams {
     }
 }
 
+/// Draw the first source grid using its scalar values to select colours.
 pub struct Heatmap {
     draw: DrawId,
 }

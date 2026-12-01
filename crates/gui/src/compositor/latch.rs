@@ -37,7 +37,7 @@ pub enum WheelPhase {
     /// Fingers touched, not moving yet (macOS `MayBegin`, a touch-to-stop):
     /// it ends the gesture before and stops its fling, takes no target, and
     /// is the first contact of the gesture `Began` goes on with, whose start
-    /// it is ([`WheelGesture::touch`]). `Cancelled` follows if the fingers
+    /// it is (`WheelGesture::touch`). `Cancelled` follows if the fingers
     /// lift without moving.
     Touched,
     /// Fingers went down moving (macOS `Began`, Wayland's first event of a
@@ -82,7 +82,7 @@ impl WheelPhase {
 
     /// Whether a wheel event so phased (`precise`: a trackpad's) is of
     /// another gesture than a fling under way, which it then stops, as the
-    /// compositor's dispatch stops it ([`super::Compositor::wheel_input`]):
+    /// compositor's dispatch stops it (`Compositor::wheel_input`):
     /// a notched wheel, fingers down, or a trackpad's with no phases (which
     /// never flings). The rest (moves, the lift, the platform's momentum)
     /// go on the flung gesture, and leave its fling be (ADR-0033, "Accepted
@@ -93,28 +93,31 @@ impl WheelPhase {
     }
 }
 
-/// A wheel event's place in its gesture.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct WheelStep {
-    /// Where, logical window pixels.
-    pub point: (f32, f32),
-    /// When, nanoseconds on the frame clock ([`crate::clock::nanos`]), as
-    /// its source (the platform) told it: compared only with the times of
-    /// the same source (a gesture's identity, an unphased gesture's
-    /// [`WHEEL_LATCH`]), never to order it against other input.
-    pub time: u64,
-    /// A trackpad's (or a pan's) pixels, resampled; else a notched wheel's
-    /// lines, applied.
-    pub precise: bool,
-    /// Its phase in its platform gesture.
-    pub phase: WheelPhase,
-    /// The gesture the compositor found it in (when that began, its
-    /// identity: [`Went::began`]), set as it hands the step to the UI. The
-    /// compositor owns a platform gesture's life, from where it begins to
-    /// where it ends; the UI's latch (a wheel handler that declines, a
-    /// container scrolled there) follows it rather than deciding again.
-    /// `None` for what the UI alone sees (a pan, the devtools' wheel).
-    pub gesture: Option<u64>,
+gui_api! {
+    internal
+    /// A wheel event's place in its gesture.
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct WheelStep {
+        /// Where, logical window pixels.
+        pub point: (f32, f32),
+        /// When, nanoseconds on the frame clock ([`crate::clock::nanos`]), as
+        /// its source (the platform) told it: compared only with the times of
+        /// the same source (a gesture's identity, an unphased gesture's
+        /// [`WHEEL_LATCH`]), never to order it against other input.
+        pub time: u64,
+        /// A trackpad's (or a pan's) pixels, resampled; else a notched wheel's
+        /// lines, applied.
+        pub precise: bool,
+        /// Its phase in its platform gesture.
+        pub phase: WheelPhase,
+        /// The gesture the compositor found it in (when that began, its
+        /// identity: `Went::began`), set as it hands the step to the UI. The
+        /// compositor owns a platform gesture's life, from where it begins to
+        /// where it ends; the UI's latch (a wheel handler that declines, a
+        /// container scrolled there) follows it rather than deciding again.
+        /// `None` for what the UI alone sees (a pan, the devtools' wheel).
+        pub gesture: Option<u64>,
+    }
 }
 
 impl WheelStep {

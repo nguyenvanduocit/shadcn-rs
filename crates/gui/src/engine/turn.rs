@@ -68,13 +68,13 @@ crate::engine::engine_local! {
 pub(crate) struct Entering(());
 
 /// Leave to act as part of a turn (ADR-0015, the turn rule): made only in
-/// this module, by a turn as it opens ([`turn`], [`in_turn`]), and handed
+/// this module, by a turn as it opens (`turn`, `in_turn`), and handed
 /// to its work by reference, so it never outlives it. Every engine step
-/// that wakes user code takes one: an engine commit ([`commit`]), and so
+/// that wakes user code takes one: an engine commit (`commit`), and so
 /// every write of an engine-owned signal (a window's size, visibility and
 /// activity, the pointer, focus, a node's flags, the modality), and the
 /// platform's own entries (`Pipeline::told`). Code with no turn to show
-/// does not compile; what has none opens one ([`in_turn`]).
+/// does not compile; what has none opens one (`in_turn`).
 pub struct Turn(());
 
 /// Run `work`, from outside the UI thread's own code, as one turn of
@@ -257,7 +257,7 @@ macro_rules! sites {
         /// (`tests/dispatch_kinds.rs`) matches it without a wildcard, so a
         /// kind added fails to compile there until the harness reaches it.
         /// Effects and cleanups, which the reactive runtime runs of its
-        /// own, are reached through [`reach`], which takes a kind too.
+        /// own, are reached through `reach`, which takes a kind too.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum Site {
             $($(#[$meta])* $site,)*
@@ -486,6 +486,7 @@ crate::engine::engine_local! {
 #[cfg(debug_assertions)]
 #[doc(hidden)]
 #[must_use]
+#[cfg(any(test, feature = "testing"))]
 pub fn held_asks() -> u64 {
     ASKS.try_with(std::cell::Cell::get).unwrap_or(0)
 }
@@ -493,6 +494,7 @@ pub fn held_asks() -> u64 {
 /// Inject `fault` into this thread's gate, or none (tests; debug builds).
 #[cfg(debug_assertions)]
 #[doc(hidden)]
+#[cfg(any(test, feature = "testing"))]
 pub fn inject(fault: Option<GateFault>) {
     FAULT.with(|f| f.set(fault));
 }
@@ -550,7 +552,7 @@ impl Kept {
 ///
 /// `site` names the kind of user code `f` is ([`Site`]). Code reached here
 /// has no reactive owner (window-level code), a stated choice: it is never
-/// held. The engine's own callers state the owner ([`call_out_of`]).
+/// held. The engine's own callers state the owner (`call_out_of`).
 pub fn call_out<R>(site: Site, f: impl FnOnce() -> R) -> Option<R> {
     call_out_of(site, None, f)
 }
@@ -736,10 +738,6 @@ impl Drop for Gather {
 pub(crate) struct Failed(ToldPanic);
 
 impl Failed {
-    pub(crate) fn fault(message: String) -> Self {
-        Self(ToldPanic::capture(Box::new(message)))
-    }
-
     /// Attach the bound source's identity without losing the original field-recording context.
     pub(crate) fn contextualize(mut self, context: std::fmt::Arguments<'_>) -> Self {
         let message = format!("{context}: {}", said_of(&self.0.payload));
@@ -905,7 +903,7 @@ impl Here {
 crate::engine::engine_local! {
     /// The kinds of user code stored on this thread so far ([`Stored::new`],
     /// a bit per [`Site`]): what the fault harness finds by type, so a
-    /// kind stored with no case of its own fails it ([`stored_kinds`]).
+    /// kind stored with no case of its own fails it (`stored_kinds`).
     [Fork] static KINDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -921,8 +919,9 @@ pub(crate) fn stored_kind(site: Site) {
     KINDS.try_with(|k| k.set(k.get() | bit)).ok();
 }
 
-/// The kinds of user code stored on this thread so far ([`Stored`]).
+/// The kinds of user code stored on this thread so far (`Stored`).
 #[must_use]
+#[cfg(any(test, feature = "testing"))]
 pub fn stored_kinds() -> Vec<Site> {
     let bits = KINDS.try_with(std::cell::Cell::get).unwrap_or(0);
     Site::ALL
@@ -944,7 +943,7 @@ pub fn stored_kinds() -> Vec<Site> {
 /// cleanup or unmount hook, a hook after layout, a mailbox's handler).
 /// Made, it
 ///
-/// - registers its kind ([`stored_kinds`], what the harness finds);
+/// - registers its kind (`stored_kinds`, what the harness finds);
 /// - keeps the window current now, weakly (it never keeps a closed window
 ///   alive), with what it schedules: it runs there, whichever window's
 ///   turn runs it, in a turn ([`Self::run`]);

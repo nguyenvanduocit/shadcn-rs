@@ -113,6 +113,7 @@ impl Popup {
 /// A date picker's state: the entry its field types, the day its calendar
 /// shows, the open state, and the trigger. Made once in setup, `Copy`.
 pub struct DatePicker {
+    /// Segmented field bound to the picked date.
     pub field: DateField,
     value: Bound<DateEntry>,
     date: Signal<Option<CalendarDate>>,
@@ -175,7 +176,7 @@ impl DatePicker {
                 let next = match d {
                     Some(_) => {
                         let e = entry.with_date(*d);
-                        e.with_time(e.hour.or(Some(0)), e.minute.or(Some(0)), e.second.or(Some(0)))
+                        e.with_time(e.hour().or(Some(0)), e.minute().or(Some(0)), e.second().or(Some(0)))
                     }
                     None => entry.with_date(None).with_time(None, None, None),
                 };
@@ -237,7 +238,9 @@ impl DatePicker {
 /// calendar shows, the open state, and the trigger. Made once in setup,
 /// `Copy`.
 pub struct DateRangePicker {
+    /// Segmented field for the beginning of the picked range.
     pub start: DateField,
+    /// Segmented field for the end of the picked range.
     pub end: DateField,
     value: Bound<DateRangeEntry>,
     range: Signal<DateRange>,
@@ -298,8 +301,8 @@ impl DateRangePicker {
                 let entry = value.get_untracked();
                 if entry.range() != *r {
                     value.set(DateRangeEntry {
-                        start: entry.start.with_date(r.start),
-                        end: entry.end.with_date(r.end),
+                        start: entry.start.with_date(r.start()),
+                        end: entry.end.with_date(r.end()),
                     });
                 }
                 if r.is_complete() && close_on_select() {

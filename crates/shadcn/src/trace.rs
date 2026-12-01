@@ -2,7 +2,7 @@
 //! thought, used sources), each with an icon, a title and a status, and steps
 //! that open to show their output.
 //!
-//! A line takes its muted colour from [`trace`] or the
+//! A line takes its muted colour from [`trace`](fn@crate::trace) or the
 //! [`TraceCollapsible::trigger`] it sits in, so hovering the trigger
 //! brightens the line, as Vue's `in-[button:hover]:text-foreground` does.
 
@@ -146,28 +146,33 @@ pub struct TraceCollapsible {
     shown: Option<gui::Derive<(), bool>>,
 }
 
+/// Starts a disclosure for a trace line and its expanded details.
 #[must_use]
 pub fn trace_collapsible() -> TraceCollapsible {
     TraceCollapsible::default()
 }
 
 impl TraceCollapsible {
+    /// Binds the current value to a caller-supplied model.
     #[must_use]
     pub fn model(mut self, model: impl Into<gui::Model<bool>>) -> Self {
         self.bind = self.bind.with_model(model);
         self.shown = None;
         self
     }
+    /// Derives the expanded state from the supplied reader.
     #[must_use]
     pub fn open(mut self, read: impl Fn() -> bool + 'static) -> Self {
         self.shown = Some(gui::Derive::new(move |()| read()));
         self
     }
+    /// Calls the supplied callback with the updated value.
     #[must_use]
     pub fn on_change(mut self, write: impl Into<gui::Callback<bool>>) -> Self {
         self.bind = self.bind.on_change(write);
         self
     }
+    /// Uses the supplied trace line as the disclosure trigger and binds its failure styling.
     #[must_use]
     pub fn trigger<M>(self, failed: impl gui::value::IntoValue<bool, M>, line: impl IntoElement) -> TraceTrigger {
         TraceTrigger {
@@ -219,6 +224,7 @@ pub struct TraceTrigger {
 }
 
 impl TraceTrigger {
+    /// Assembles the clickable trace line and the details revealed when expanded.
     pub fn content(self, body: impl FnOnce(Div) -> Div) -> gui::ComponentElement {
         let t = crate::theme::use_theme();
         let ruled = body(
@@ -286,7 +292,7 @@ impl TraceTrigger {
                             .named("trace-collapsible-content")
                             .min_width(0.0)
                             .overflow(Overflow::Hidden)
-                            .animation(Animation::accordion_down().after_mount())
+                            .animation(Animation::accordion_down().after_mount(true))
                             .exit_animation(Animation::accordion_up())
                             .duration_ms(200.0)
                             .child(ruled),

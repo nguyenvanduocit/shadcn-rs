@@ -37,32 +37,32 @@ pub const VEGA: Design = Design {
     size: BySize {
         xs: 24.0,
         sm: 32.0,
-        default: 36.0,
+        default_size: 36.0,
         lg: 40.0,
     },
     spacing: Spacing {
         control_x: BySize {
             xs: 8.0,
             sm: 10.0,
-            default: 10.0,
+            default_size: 10.0,
             lg: 10.0,
         },
         beside_icon: BySize {
             xs: 6.0,
             sm: 6.0,
-            default: 8.0,
+            default_size: 8.0,
             lg: 8.0,
         },
         gap: BySize {
             xs: 4.0,
             sm: 4.0,
-            default: 6.0,
+            default_size: 6.0,
             lg: 6.0,
         },
         glyph: BySize {
             xs: 12.0,
             sm: 16.0,
-            default: 16.0,
+            default_size: 16.0,
             lg: 16.0,
         },
     },
@@ -70,7 +70,7 @@ pub const VEGA: Design = Design {
         control: BySize {
             xs: Corner::Capped(Md, 8.0),
             sm: Corner::Capped(Md, 10.0),
-            default: Corner::Step(Md),
+            default_size: Corner::Step(Md),
             lg: Corner::Step(Md),
         },
         control_in_group: BySize::all(Corner::Step(Md)),
@@ -85,7 +85,7 @@ pub const VEGA: Design = Design {
         control: BySize {
             xs: TextRole::step(TextStep::Xs, MEDIUM),
             sm: TextRole::step(TextStep::Sm, MEDIUM),
-            default: TextRole::step(TextStep::Sm, MEDIUM),
+            default_size: TextRole::step(TextStep::Sm, MEDIUM),
             lg: TextRole::step(TextStep::Sm, MEDIUM),
         },
         field: TextRole::step(TextStep::Sm, NORMAL),

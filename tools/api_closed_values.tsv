@@ -1,0 +1,18 @@
+# Fully qualified rustdoc path, then a tab and the reason its fields are a closed contract.
+gui::color::Color	Red, green, blue and alpha channels define the colour.
+gui::geometry::Bounds	Origin and extents define an axis-aligned rectangle.
+gui::layout::engine::typed::Anchor	The horizontal and vertical edges identify an anchor.
+gui::layout::engine::typed::Offset	The pixel and fractional terms define the offset.
+gui::layout::engine::typed::Place	The horizontal and vertical alignments define placement.
+gui::scene::PixelRect	Integer pixel origin and extents define an item region.
+gui::style::Calc	The three affine coefficients define the supported length expression.
+gui::style::Corners	The four corner radii define the value.
+gui::style::Edges	The four edge values define the box insets.
+gui::style::Flex	The flex shorthand consists of grow, shrink and basis.
+gui::style::GridSpan	The starting grid line and span define placement on one axis.
+gui::style::Stop	The position and colour define a gradient stop.
+primitives::date_field::DateRangeEntry	The two editable endpoints define the value.
+primitives::hover::Boxes	The trigger and content bounds define the two rectangles used for hover grace.
+primitives::selection::Rows	The selected rows and their range anchor define the selection state.
+primitives::slider::SliderValues	Form submission preserves thumb index order, including externally supplied values.
+primitives::toggle::Pressed	The wrapped boolean is the toggle state.

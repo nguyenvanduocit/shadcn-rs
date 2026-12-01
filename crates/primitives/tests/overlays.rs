@@ -227,12 +227,10 @@ fn toast_label(t: Toaster<&'static str>, id: ToastId) -> gui::Text {
 }
 
 fn says(text: &str, sensitivity: Sensitivity, r#for: Option<Duration>) -> ShowOptions {
-    ShowOptions {
-        sensitivity,
-        lifetime: r#for.map_or(Lifetime::Stays, Lifetime::For),
-        announcement: Announcement::new().text(text),
-        ..ShowOptions::default()
-    }
+    ShowOptions::default()
+        .sensitivity(sensitivity)
+        .lifetime(r#for.map_or(Lifetime::Stays, Lifetime::For))
+        .announcement(Announcement::new().text(text))
 }
 
 /// A part whose setup runs `register` (a title registering with its
@@ -287,11 +285,7 @@ fn a_mounted_dialog_tracks_its_modal_policy() {
     let mut s = scenario(move || {
         gui::component::once::component(move || {
             let d = Dialog::new(gui::component::once::use_model(Bind::model(open)), move || {
-                DialogOptions {
-                    modal: modal.get(),
-                    described: false,
-                    ..DialogOptions::default()
-                }
+                DialogOptions::default().modal(modal.get()).described(false)
             });
             div()
                 .child(div().child(gui::component::show(
@@ -359,9 +353,8 @@ fn dialog_page(props: Open, modal: bool, refuse: Option<&'static str>) -> Dialog
     let g = Rc::clone(&got);
     let make: Rc<dyn Fn(UseModel<bool>) -> Dialog> = Rc::new(move |open| {
         let heard = Rc::clone(&heard);
-        Dialog::new(open, move || DialogOptions {
-            modal,
-            veto: Some(gui::Callback::new({
+        Dialog::new(open, move || {
+            DialogOptions::default().modal(modal).veto(Some(gui::Callback::new({
                 let heard = Rc::clone(&heard);
                 move |r: DismissReason| {
                     heard.borrow_mut().push(why(&r));
@@ -371,8 +364,7 @@ fn dialog_page(props: Open, modal: bool, refuse: Option<&'static str>) -> Dialog
                         Dismiss::Close
                     }
                 }
-            })),
-            ..DialogOptions::default()
+            })))
         })
     });
     let render: Rc<dyn Fn(Dialog) -> Element> = Rc::new(move |d| {
@@ -488,9 +480,8 @@ fn alert_page(open_auto_focus: bool) -> AlertPage {
     let got: Got<AlertDialog> = Rc::default();
     let g = Rc::clone(&got);
     let make: Rc<dyn Fn(UseModel<bool>) -> AlertDialog> = Rc::new(move |open| {
-        let a = AlertDialog::new(open, move || AlertDialogOptions {
-            open_auto_focus,
-            ..AlertDialogOptions::default()
+        let a = AlertDialog::new(open, move || {
+            AlertDialogOptions::default().open_auto_focus(open_auto_focus)
         });
         a.register_cancel(cancel);
         a
@@ -707,9 +698,8 @@ fn tips(disabled: bool) -> Tips {
                 let one = |i: usize, label: &'static str| {
                     let make: Rc<dyn Fn(UseModel<bool>) -> Tooltip> = Rc::new(move |open| {
                         let provider = TooltipProvider::nearest_or_window(TooltipOptions::default());
-                        Tooltip::new(open, provider, move || TooltipOverrides {
-                            disabled: Some(disabled && i == 0),
-                            ..TooltipOverrides::default()
+                        Tooltip::new(open, provider, move || {
+                            TooltipOverrides::default().disabled(Some(disabled && i == 0))
                         })
                     });
                     let render: Rc<dyn Fn(Tooltip) -> Element> = Rc::new(move |t| {
@@ -835,22 +825,22 @@ fn a_drawer_asks_before_each_change_and_closes_when_swiped_away() {
     let make: Rc<dyn Fn(UseModel<bool>) -> Drawer> = Rc::new(move |open| {
         let heard = Rc::clone(&heard);
         let refuse = Rc::clone(&refuse);
-        Drawer::new(open, None, move || DrawerOptions {
-            modal: DrawerModal::On,
-            initial_focus: AutoFocus::First,
-            veto: Some(gui::Callback::new({
-                let heard = Rc::clone(&heard);
-                let refuse = Rc::clone(&refuse);
-                move |(open, why): (bool, ChangeReason)| {
-                    heard.borrow_mut().push((open, why));
-                    if why == ChangeReason::EscapeKey && refuse.get() {
-                        Dismiss::Veto
-                    } else {
-                        Dismiss::Close
+        Drawer::new(open, None, move || {
+            DrawerOptions::default()
+                .modal(DrawerModal::On)
+                .initial_focus(AutoFocus::First)
+                .veto(Some(gui::Callback::new({
+                    let heard = Rc::clone(&heard);
+                    let refuse = Rc::clone(&refuse);
+                    move |(open, why): (bool, ChangeReason)| {
+                        heard.borrow_mut().push((open, why));
+                        if why == ChangeReason::EscapeKey && refuse.get() {
+                            Dismiss::Veto
+                        } else {
+                            Dismiss::Close
+                        }
                     }
-                }
-            })),
-            ..DrawerOptions::default()
+                })))
         })
     });
     let render: Rc<dyn Fn(Drawer) -> Element> = Rc::new(move |d| {
@@ -926,10 +916,7 @@ fn toasts_count_down_pause_together_restart_on_update_and_leave_on_escape() {
     let mut s = scenario(move || {
         let g = Rc::clone(&g);
         once::component(move || {
-            let t: Toaster<&'static str> = Toaster::new(ToasterOptions {
-                duration: Some(5000 * MS),
-                ..ToasterOptions::default()
-            });
+            let t: Toaster<&'static str> = Toaster::new(ToasterOptions::default().duration(Some(5000 * MS)));
             g.set(Some(t));
             {
                 {
@@ -992,7 +979,7 @@ fn toasts_count_down_pause_together_restart_on_update_and_leave_on_escape() {
     assert_eq!(count(), 0, "`b` leaves 5s after its update");
 
     // Escape on a focused toast takes it away, focus staying in the region.
-    let c = ToastId(99);
+    let c = ToastId::new(99);
     s.act("show", || {
         toaster.show(c, "Copied", says("Copied", Sensitivity::Background, None))
     });
@@ -1019,13 +1006,13 @@ fn named(s: &Scenario, name: &str) -> gui::Bounds {
 fn tap(s: &mut Scenario, at: (f32, f32)) {
     use gui::window::Input;
     for phase in [TouchPhase::Started, TouchPhase::Ended] {
-        s.send(Input::Touch(TouchEvent {
-            id: 1,
-            kind: PointerKind::Touch,
+        s.send(Input::Touch(TouchEvent::for_test(
+            1,
+            PointerKind::Touch,
             phase,
-            x: at.0,
-            y: at.1,
-        }));
+            at.0,
+            at.1,
+        )));
     }
     s.settle().expect("settled");
 }
@@ -1037,12 +1024,8 @@ fn a_kept_dialog_takes_no_escape_while_closed_and_focuses_again_on_reopening() {
     let seen = Rc::clone(&escapes);
     let got: Got<Dialog> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<bool>) -> Dialog> = Rc::new(|open| {
-        Dialog::new(open, || DialogOptions {
-            keep_mounted: true,
-            ..DialogOptions::default()
-        })
-    });
+    let make: Rc<dyn Fn(UseModel<bool>) -> Dialog> =
+        Rc::new(|open| Dialog::new(open, || DialogOptions::default().keep_mounted(true)));
     let render: Rc<dyn Fn(Dialog) -> Element> = Rc::new(move |d| {
         let seen = Rc::clone(&seen);
         div()
@@ -1140,12 +1123,8 @@ fn a_dialog_that_is_not_modal_closes_when_focus_goes_outside() {
     let elsewhere = FocusHandle::new();
     let got: Got<Dialog> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<bool>) -> Dialog> = Rc::new(|open| {
-        Dialog::new(open, || DialogOptions {
-            modal: false,
-            ..DialogOptions::default()
-        })
-    });
+    let make: Rc<dyn Fn(UseModel<bool>) -> Dialog> =
+        Rc::new(|open| Dialog::new(open, || DialogOptions::default().modal(false)));
     let render: Rc<dyn Fn(Dialog) -> Element> = Rc::new(move |d| {
         // The content is declared beside the trigger alone: the trigger's
         // node owns it, and what is outside that is outside the dialog.
@@ -1179,16 +1158,14 @@ fn a_non_modal_dialog_opened_by_code_closes_once_on_the_next_press_of_what_opene
     let g = Rc::clone(&got);
     let make: Rc<dyn Fn(UseModel<bool>) -> Dialog> = Rc::new(move |o| {
         let heard = Rc::clone(&heard);
-        Dialog::new(o, move || DialogOptions {
-            modal: false,
-            veto: Some(gui::Callback::new({
+        Dialog::new(o, move || {
+            DialogOptions::default().modal(false).veto(Some(gui::Callback::new({
                 let heard = Rc::clone(&heard);
                 move |r: DismissReason| {
                     heard.borrow_mut().push(why(&r));
                     Dismiss::Close
                 }
-            })),
-            ..DialogOptions::default()
+            })))
         })
     });
     let render: Rc<dyn Fn(Dialog) -> Element> = Rc::new(move |d| {
@@ -1257,10 +1234,7 @@ fn popover_page(props: Open, modal: bool, anchored: bool) -> PopoverPage {
     let got: Got<Popover> = Rc::default();
     let g = Rc::clone(&got);
     let make: Rc<dyn Fn(UseModel<bool>) -> Popover> = Rc::new(move |open| {
-        let p = Popover::new(open, move || PopoverOptions {
-            modal,
-            ..PopoverOptions::default()
-        });
+        let p = Popover::new(open, move || PopoverOptions::default().modal(modal));
         if anchored {
             p.register_anchor();
         }
@@ -1368,13 +1342,10 @@ fn drawer_page(props: Open, options: impl Fn() -> DrawerOptions + 'static) -> Dr
             let heard = Rc::clone(&heard);
             let o = options();
             let refuse = o.veto.clone();
-            DrawerOptions {
-                veto: Some(gui::Callback::new(move |(open, why): (bool, ChangeReason)| {
-                    heard.borrow_mut().push((open, why));
-                    refuse.as_ref().and_then(|r| r.call((open, why))).unwrap_or_default()
-                })),
-                ..o
-            }
+            o.veto(Some(gui::Callback::new(move |(open, why): (bool, ChangeReason)| {
+                heard.borrow_mut().push((open, why));
+                refuse.as_ref().and_then(|r| r.call((open, why))).unwrap_or_default()
+            })))
         })
     });
     let render: Rc<dyn Fn(Drawer) -> Element> = Rc::new(move |d| {
@@ -1466,10 +1437,7 @@ fn a_kept_drawer_hides_its_panel_on_close_and_shows_the_same_panel_on_reopen() {
         Open {
             open: Bind::default_value(true),
         },
-        || DrawerOptions {
-            keep_mounted: true,
-            ..DrawerOptions::default()
-        },
+        || DrawerOptions::default().keep_mounted(true),
     );
     let panel = |s: &Scenario| {
         let node = s
@@ -1491,9 +1459,8 @@ fn a_kept_drawer_hides_its_panel_on_close_and_shows_the_same_panel_on_reopen() {
 
 #[test]
 fn a_drawer_that_only_traps_focus_lets_the_page_take_the_pointer_and_closes_on_a_press_outside() {
-    let mut p = drawer_page(Open::closed(), || DrawerOptions {
-        modal: DrawerModal::TrapFocus,
-        ..DrawerOptions::default()
+    let mut p = drawer_page(Open::closed(), || {
+        DrawerOptions::default().modal(DrawerModal::TrapFocus)
     });
     click(&mut p.s, DRAWER_TRIGGER);
     assert!(p.drawer.is_open() && focused(&mut p.s, p.inner));
@@ -1512,10 +1479,7 @@ fn a_drawer_that_only_traps_focus_lets_the_page_take_the_pointer_and_closes_on_a
 
 #[test]
 fn a_drawer_that_is_not_modal_closes_on_focus_outside_and_has_no_overlay() {
-    let mut p = drawer_page(Open::closed(), || DrawerOptions {
-        modal: DrawerModal::Off,
-        ..DrawerOptions::default()
-    });
+    let mut p = drawer_page(Open::closed(), || DrawerOptions::default().modal(DrawerModal::Off));
     click(&mut p.s, DRAWER_TRIGGER);
     assert!(p.drawer.is_open());
     assert!(!p.drawer.has_overlay());
@@ -1527,15 +1491,14 @@ fn a_drawer_that_is_not_modal_closes_on_focus_outside_and_has_no_overlay() {
 
 #[test]
 fn a_refused_swipe_slides_back_and_a_mouse_on_a_control_does_not_swipe() {
-    let mut p = drawer_page(Open::closed(), || DrawerOptions {
-        veto: Some(gui::Callback::new(|(open, why): (bool, ChangeReason)| {
+    let mut p = drawer_page(Open::closed(), || {
+        DrawerOptions::default().veto(Some(gui::Callback::new(|(open, why): (bool, ChangeReason)| {
             if !open && why == ChangeReason::Swipe {
                 Dismiss::Veto
             } else {
                 Dismiss::Close
             }
-        })),
-        ..DrawerOptions::default()
+        })))
     });
     click(&mut p.s, DRAWER_TRIGGER);
     p.s.drag(ON_DRAWER, (ON_DRAWER.0, ON_DRAWER.1 + 120.0));
@@ -1572,9 +1535,8 @@ fn named_centre(s: &Scenario, name: &str) -> (f32, f32) {
 
 #[test]
 fn a_drawer_with_snap_points_rests_at_the_nearest_and_closes_only_when_nearer_closed() {
-    let mut p = drawer_page(Open::closed(), || DrawerOptions {
-        snap_points: vec![SnapPoint::Px(100.0), SnapPoint::Number(1.0 / 3.0)],
-        ..DrawerOptions::default()
+    let mut p = drawer_page(Open::closed(), || {
+        DrawerOptions::default().snap_points(vec![SnapPoint::Px(100.0), SnapPoint::Number(1.0 / 3.0)])
     });
     click(&mut p.s, DRAWER_TRIGGER);
     assert_eq!(p.drawer.active_snap(), None, "none chosen: fully open");
@@ -1682,10 +1644,10 @@ fn a_drawer_is_settled_after_its_animations_and_gives_focus_to_the_node_named() 
         Open {
             open: Bind::model(open),
         },
-        move || DrawerOptions {
-            final_focus: FinalFocus::Node(elsewhere),
-            on_settled: Some(settled_callback.clone()),
-            ..DrawerOptions::default()
+        move || {
+            DrawerOptions::default()
+                .final_focus(FinalFocus::Node(elsewhere))
+                .on_settled(Some(settled_callback.clone()))
         },
     );
     let _ = elsewhere;
@@ -1845,12 +1807,8 @@ fn card_page(props: Open, touch: bool) -> CardPage {
     let inside = FocusHandle::new();
     let got: Got<HoverCard> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<bool>) -> HoverCard> = Rc::new(move |open| {
-        HoverCard::new(open, move || HoverCardOptions {
-            touch,
-            ..HoverCardOptions::default()
-        })
-    });
+    let make: Rc<dyn Fn(UseModel<bool>) -> HoverCard> =
+        Rc::new(move |open| HoverCard::new(open, move || HoverCardOptions::default().touch(touch)));
     let render: Rc<dyn Fn(HoverCard) -> Element> = Rc::new(move |c| {
         div()
             .width(80.0)
@@ -2042,10 +2000,7 @@ fn a_tooltip_that_is_not_hoverable_closes_as_the_pointer_leaves_its_trigger() {
     let g = Rc::clone(&got);
     let make: Rc<dyn Fn(UseModel<bool>) -> Tooltip> = Rc::new(|open| {
         Tooltip::new(open, TooltipProvider::window(TooltipOptions::default()), || {
-            TooltipOverrides {
-                hoverable: Some(false),
-                ..TooltipOverrides::default()
-            }
+            TooltipOverrides::default().hoverable(Some(false))
         })
     });
     let render: Rc<dyn Fn(Tooltip) -> Element> = Rc::new(|t| {
@@ -2081,13 +2036,7 @@ fn pressing_a_focused_trigger_does_not_swallow_the_next_keyboard_focus() {
     assert!(!left.is_open(), "the press closes it");
     plain(&mut t.s, NamedKey::Tab);
     assert!(right.is_open());
-    t.s.press(
-        NamedKey::Tab,
-        Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        },
-    );
+    t.s.press(NamedKey::Tab, Modifiers::default().shift(true));
     t.s.settle().expect("settled");
     assert!(focused(&mut t.s, t.triggers[0]));
     assert!(left.is_open(), "Tab back onto it opens it: the press is long over");
@@ -2175,14 +2124,11 @@ fn toast_page(options: ToasterOptions) -> ToastPage {
 
 #[test]
 fn toasts_pause_while_focused_within_and_while_the_window_is_in_the_background() {
-    let mut p = toast_page(ToasterOptions {
-        pause_on_hover: false,
-        ..ToasterOptions::default()
-    });
+    let mut p = toast_page(ToasterOptions::default().pause_on_hover(false));
     let t = p.toaster;
     p.s.act("show", || {
         t.show(
-            ToastId(1),
+            ToastId::new(1),
             "Saved",
             says("Saved", Sensitivity::Background, Some(5000 * MS)),
         )
@@ -2207,19 +2153,15 @@ fn toasts_pause_while_focused_within_and_while_the_window_is_in_the_background()
 
 #[test]
 fn toasts_past_the_limit_are_inert_and_a_swipe_takes_one_away() {
-    let mut p = toast_page(ToasterOptions {
-        limit: Some(1),
-        duration: None,
-        ..ToasterOptions::default()
-    });
+    let mut p = toast_page(ToasterOptions::default().limit(Some(1)).duration(None));
     let t = p.toaster;
     p.s.act("show", || {
-        t.show(ToastId(1), "Old", says("Old", Sensitivity::Background, None));
-        t.show(ToastId(2), "New", says("New", Sensitivity::Background, None));
+        t.show(ToastId::new(1), "Old", says("Old", Sensitivity::Background, None));
+        t.show(ToastId::new(2), "New", says("New", Sensitivity::Background, None));
     });
     p.s.settle().expect("settled");
     assert!(
-        t.limited(ToastId(1)) && !t.limited(ToastId(2)),
+        t.limited(ToastId::new(1)) && !t.limited(ToastId::new(2)),
         "the oldest is past the limit"
     );
     insta::assert_snapshot!("toast_limit_a11y", a11y(&mut p.s));
@@ -2227,15 +2169,15 @@ fn toasts_past_the_limit_are_inert_and_a_swipe_takes_one_away() {
     p.s.drag((450.0, 420.0), (480.0, 420.0));
     p.s.settle().expect("settled");
     assert_eq!(t.with(<[_]>::len), 2, "short of 50 px it slides back");
-    assert_eq!(t.swipe_offset(ToastId(2)), None);
+    assert_eq!(t.swipe_offset(ToastId::new(2)), None);
     p.s.drag((450.0, 420.0), (520.0, 420.0));
     p.s.settle().expect("settled");
     assert_eq!(
         t.with(|all| all.iter().map(|s| s.id).collect::<Vec<_>>()),
-        [ToastId(1)],
+        [ToastId::new(1)],
         "past 50 px it goes; the old one is back within the limit"
     );
-    assert!(!t.limited(ToastId(1)));
+    assert!(!t.limited(ToastId::new(1)));
 }
 
 /// A toaster whose one toast is a single action button over its whole
@@ -2247,10 +2189,7 @@ fn toast_with_action() -> (Scenario, Toaster<&'static str>, Rc<Cell<u32>>) {
     let mut s = scenario(move || {
         let (g, a) = (Rc::clone(&g), Rc::clone(&a));
         once::component(move || {
-            let t: Toaster<&'static str> = Toaster::new(ToasterOptions {
-                duration: None,
-                ..ToasterOptions::default()
-            });
+            let t: Toaster<&'static str> = Toaster::new(ToasterOptions::default().duration(None));
             g.set(Some(t));
             let a = Rc::clone(&a);
             {
@@ -2274,12 +2213,10 @@ fn toast_with_action() -> (Scenario, Toaster<&'static str>, Rc<Cell<u32>>) {
                                 move |row| {
                                     let id = row.key();
                                     let a = Rc::clone(&a);
-                                    t.toast(div().key(id.0).height(40.0).width(300.0), id).child(t.action(
-                                        div().width(300.0).height(40.0),
-                                        id,
-                                        &alt,
-                                        move |()| a.set(a.get() + 1),
-                                    ))
+                                    t.toast(div().key(id.get()).height(40.0).width(300.0), id)
+                                        .child(t.action(div().width(300.0).height(40.0), id, &alt, move |()| {
+                                            a.set(a.get() + 1)
+                                        }))
                                 },
                             )),
                         ),
@@ -2292,7 +2229,7 @@ fn toast_with_action() -> (Scenario, Toaster<&'static str>, Rc<Cell<u32>>) {
     s.settle().expect("settled");
     let t = got.get().expect("the toaster");
     s.act("show", || {
-        t.show(ToastId(1), "Go", says("Go", Sensitivity::Background, None));
+        t.show(ToastId::new(1), "Go", says("Go", Sensitivity::Background, None));
     });
     s.settle().expect("settled");
     (s, t, acted)
@@ -2335,7 +2272,7 @@ fn pressing_a_toast_leaves_an_open_popover_open() {
     let mut p = toast_page(ToasterOptions::default());
     let t = p.toaster;
     p.s.act("show", || {
-        t.show(ToastId(1), "Saved", says("Saved", Sensitivity::Background, None))
+        t.show(ToastId::new(1), "Saved", says("Saved", Sensitivity::Background, None))
     });
     p.s.settle().expect("settled");
     click(&mut p.s, TRIGGER);
@@ -2357,9 +2294,8 @@ fn a_drawer_is_not_settled_by_an_interrupted_close_nor_by_its_root_unmounting() 
     let make: Rc<dyn Fn(UseModel<bool>) -> Drawer> = Rc::new(move |o| {
         let heard = Rc::clone(&heard);
         let settled_callback = gui::Callback::new(move |value| heard.borrow_mut().push(value));
-        Drawer::new(o, None, move || DrawerOptions {
-            on_settled: Some(settled_callback.clone()),
-            ..DrawerOptions::default()
+        Drawer::new(o, None, move || {
+            DrawerOptions::default().on_settled(Some(settled_callback.clone()))
         })
     });
     let render: Rc<dyn Fn(Drawer) -> Element> = Rc::new(|d| {
@@ -2480,12 +2416,8 @@ fn a_modal_lacking_a_title_or_a_description_says_so() {
     let (titled, described, says_described) = (Signal::new(false), Signal::new(false), Signal::new(true));
     let got: Got<Dialog> = Rc::default();
     let g = Rc::clone(&got);
-    let make: Rc<dyn Fn(UseModel<bool>) -> Dialog> = Rc::new(move |open| {
-        Dialog::new(open, move || DialogOptions {
-            described: says_described.get(),
-            ..DialogOptions::default()
-        })
-    });
+    let make: Rc<dyn Fn(UseModel<bool>) -> Dialog> =
+        Rc::new(move |open| Dialog::new(open, move || DialogOptions::default().described(says_described.get())));
     let render: Rc<dyn Fn(Dialog) -> Element> = Rc::new(move |d| {
         div()
             .child(d.trigger(face("Open")))
@@ -2511,22 +2443,28 @@ fn a_modal_lacking_a_title_or_a_description_says_so() {
     let d = got.get().expect("the dialog");
     click(&mut s, TRIGGER);
     let missing = || gui::untracked(|| d.missing());
-    assert_eq!(
-        missing(),
-        Missing {
-            title: true,
-            description: true
-        },
+    assert!(
+        matches!(
+            missing(),
+            Missing {
+                title: true,
+                description: true,
+                ..
+            }
+        ),
         "no title, no description: both are reported"
     );
     s.act("say none", || says_described.set(false));
     s.settle().expect("settled");
-    assert_eq!(
-        missing(),
-        Missing {
-            title: true,
-            description: false
-        },
+    assert!(
+        matches!(
+            missing(),
+            Missing {
+                title: true,
+                description: false,
+                ..
+            }
+        ),
         "a dialog that says it has no description is not asked for one"
     );
     assert!(!a11y(&mut s).contains("described-by"), "nor does it point at one");
@@ -2559,12 +2497,15 @@ fn a_drawer_reports_a_missing_title_only() {
     let mut s = scenario(move || root(Open::closed(), Rc::clone(&make), Rc::clone(&render), &g));
     let d = got.get().expect("the drawer");
     click(&mut s, TRIGGER);
-    assert_eq!(
-        gui::untracked(|| d.missing()),
-        Missing {
-            title: true,
-            description: false
-        },
+    assert!(
+        matches!(
+            gui::untracked(|| d.missing()),
+            Missing {
+                title: true,
+                description: false,
+                ..
+            }
+        ),
         "reka's drawer asks for its title, not its description"
     );
 }
@@ -2591,10 +2532,7 @@ fn tab_page() -> TabPage {
     let s = scenario(move || {
         let (g, handles) = (Rc::clone(&g), Rc::clone(&handles));
         once::component(move || {
-            let t: Toaster<&'static str> = Toaster::new(ToasterOptions {
-                duration: None,
-                ..ToasterOptions::default()
-            });
+            let t: Toaster<&'static str> = Toaster::new(ToasterOptions::default().duration(None));
             g.set(Some(t));
             let handles = Rc::clone(&handles);
             {
@@ -2617,7 +2555,7 @@ fn tab_page() -> TabPage {
                                 |id| *id,
                                 move |row| {
                                     let id = row.key();
-                                    let (own, close) = handles[&id.0];
+                                    let (own, close) = handles[&id.get()];
                                     t.toast(div().height(40.0).track_focus(own), id)
                                         .child(toast_label(t, id))
                                         .child(t.closer(button("Close", close), id))
@@ -2647,13 +2585,7 @@ fn tab_page() -> TabPage {
 }
 
 fn shift_tab(s: &mut Scenario) {
-    s.press(
-        NamedKey::Tab,
-        Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        },
-    );
+    s.press(NamedKey::Tab, Modifiers::default().shift(true));
     s.settle().expect("settled");
 }
 
@@ -2662,8 +2594,8 @@ fn tab_visits_the_newest_toast_first_and_its_controls_then_the_older_ones() {
     let mut p = tab_page();
     let t = p.toaster;
     p.s.act("show", || {
-        t.show(ToastId(1), "Old", says("Old", Sensitivity::Background, None));
-        t.show(ToastId(2), "New", says("New", Sensitivity::Background, None));
+        t.show(ToastId::new(1), "Old", says("Old", Sensitivity::Background, None));
+        t.show(ToastId::new(2), "New", says("New", Sensitivity::Background, None));
     });
     p.s.settle().expect("settled");
     let (old, new) = (p.toasts[&1], p.toasts[&2]);
@@ -2693,7 +2625,7 @@ fn tab_visits_the_newest_toast_first_and_its_controls_then_the_older_ones() {
     plain(&mut p.s, NamedKey::Enter);
     assert_eq!(
         t.with(|all| all.iter().map(|s| s.id).collect::<Vec<_>>()),
-        [ToastId(1)],
+        [ToastId::new(1)],
         "Enter on Close takes its toast away"
     );
     assert!(
@@ -2715,12 +2647,9 @@ fn a_toast_is_announced_by_its_label_and_text_and_again_when_updated() {
     let alt = primitives::toast::Spoken::new("Undo the move").expect("not blank");
     p.s.act("show", || {
         t.show(
-            ToastId(1),
+            ToastId::new(1),
             "Moved",
-            ShowOptions {
-                announcement: Announcement::new().text("Moved").text("3 files").action(&alt),
-                ..ShowOptions::default()
-            },
+            ShowOptions::default().announcement(Announcement::new().text("Moved").text("3 files").action(&alt)),
         );
     });
     p.s.settle().expect("settled");
@@ -2743,7 +2672,7 @@ fn a_toast_is_announced_by_its_label_and_text_and_again_when_updated() {
     let mut previous = announcer(&mut p.s);
     for edit in ["change text", "repeat identical text"] {
         p.s.act(edit, || {
-            t.show(ToastId(1), "Moved", says("Moved", Sensitivity::Foreground, None))
+            t.show(ToastId::new(1), "Moved", says("Moved", Sensitivity::Foreground, None))
         });
         p.s.settle().expect("settled");
         let next = announcer(&mut p.s);
@@ -2767,11 +2696,7 @@ fn toast_generator_delivers_only_visible_updates_in_call_order() {
         let mounted = Rc::clone(&got);
         let mut window = gui::app::Pipeline::new(
             move || {
-                let toaster = Toaster::new(ToasterOptions {
-                    duration: None,
-                    limit: Some(limit),
-                    ..Default::default()
-                });
+                let toaster = Toaster::new(ToasterOptions::default().duration(None).limit(Some(limit)));
                 mounted.set(Some(toaster));
                 toaster.region(div(), "Notifications")
             },
@@ -2792,7 +2717,7 @@ fn toast_generator_delivers_only_visible_updates_in_call_order() {
         for step in 0..32 {
             let first_unread = serial;
             for _ in 0..=rng.index(4) {
-                let id = ToastId(rng.below(6));
+                let id = ToastId::new(rng.below(6));
                 queued.retain(|(_, key, _)| *key != id);
                 if rng.below(4) == 0 {
                     window.act("dismiss", || toaster.dismiss(id));
@@ -2812,11 +2737,9 @@ fn toast_generator_delivers_only_visible_updates_in_call_order() {
                         toaster.show(
                             id,
                             (),
-                            ShowOptions {
-                                sensitivity: lane,
-                                announcement: Announcement::new().text(&label),
-                                ..Default::default()
-                            },
+                            ShowOptions::default()
+                                .sensitivity(lane)
+                                .announcement(Announcement::new().text(&label)),
                         )
                     });
                     if shown.iter().take(limit).any(|key| *key == id) {
@@ -2905,12 +2828,9 @@ fn an_anchored_toast_shows_above_its_anchor_and_pauses_as_the_region_does() {
     let (t, anchor) = got.get().expect("the toaster");
     s.act("show", || {
         t.show(
-            ToastId(1),
+            ToastId::new(1),
             "Copied",
-            ShowOptions {
-                anchor: Some(anchor),
-                ..says("Copied", Sensitivity::Background, Some(5000 * MS))
-            },
+            says("Copied", Sensitivity::Background, Some(5000 * MS)).anchor(Some(anchor)),
         );
     });
     s.settle().expect("settled");
@@ -2943,7 +2863,7 @@ fn a_promise_toast_loads_until_its_result_arrives_from_another_thread() {
     let t = p.toaster;
     // One of the page's (its focus handles are by id 1 to 3); `next_id`
     // hands out ids of the engine's own space (ADR-0028, rule 3).
-    let id = ToastId(1);
+    let id = ToastId::new(1);
     let tx = t.promise(
         id,
         ("Saving", says("Saving", Sensitivity::Background, Some(1000 * MS))),

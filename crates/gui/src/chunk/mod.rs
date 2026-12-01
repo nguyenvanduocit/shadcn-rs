@@ -41,16 +41,14 @@ mod tests;
 use std::any::TypeId;
 use std::sync::Arc;
 
-pub use self::kinds::{
-    BarParams, Bars, CURVE_MAX, CandleParams, Candles, Heatmap, HeatmapParams, LineCurve, LineDash, LineJoin,
-    LineParams, Lines, MAX_COLUMNS, MarkView, Scatter, ScatterParams, Words,
-};
+pub(crate) use self::kinds::{BarParams, CandleParams, HeatmapParams, LineDash, LineParams, MarkView, ScatterParams};
+pub use self::kinds::{Bars, CURVE_MAX, Candles, Heatmap, LineCurve, LineJoin, Lines, MAX_COLUMNS, Scatter, Words};
 pub use self::readback::{Readback, ReadbackTo, Readout, readback};
 pub use self::runtime::{
     Bind, BindKind, ChunkCompute, ChunkDraw, ChunkUpload, ComputeId, DataOp, DrawId, FrameInfo, PipelineBuilder,
     SeriesPages, Target, register,
 };
-pub use self::store::{BufferId, TextureId};
+pub use self::store::{BufferId, PageLayout, ResidentPage, TextureId};
 
 use crate::geometry::Bounds;
 
@@ -63,6 +61,7 @@ pub const PAGE_BYTES: u64 = 128 << 20;
 pub struct KindId(TypeId);
 
 impl KindId {
+    /// Identify a registered chunk implementation by its Rust type.
     #[must_use]
     pub fn of<K: ChunkKind>() -> Self {
         Self(TypeId::of::<K>())
@@ -73,12 +72,19 @@ impl KindId {
 #[derive(Clone, Debug)]
 pub struct GridSnapshot(Arc<GridData>);
 
+/// Immutable rectangular scalar field shared with GPU rendering.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct GridData {
+    /// Identity used to match uploads of this grid.
     pub id: u64,
+    /// Revision of the values associated with this identity.
     pub version: u64,
+    /// Number of columns in the grid.
     pub width: u32,
+    /// Number of rows in the grid.
     pub height: u32,
+    /// Sample values in row-major order.
     pub values: Vec<f32>,
 }
 
@@ -97,6 +103,7 @@ impl GridSnapshot {
         }))
     }
 
+    /// Borrow the captured grid dimensions and samples.
     #[must_use]
     pub fn data(&self) -> &GridData {
         &self.0
@@ -157,6 +164,7 @@ pub(crate) fn comparing_content<R>(f: impl FnOnce() -> R) -> R {
 pub struct Bytes(Arc<(u64, Vec<u8>)>);
 
 impl Bytes {
+    /// Take ownership of a byte buffer for use as a chunk source.
     #[must_use]
     pub fn new(data: Vec<u8>) -> Self {
         /// The byte blocks made, numbered.
@@ -164,6 +172,7 @@ impl Bytes {
         Self(Arc::new((crate::engine::unique_id(&NEXT), data)))
     }
 
+    /// Borrow the immutable payload to upload.
     #[must_use]
     pub fn data(&self) -> &[u8] {
         &self.0.1
@@ -179,13 +188,16 @@ impl PartialEq for Bytes {
 /// What a data chunk reads.
 #[derive(Clone, Debug)]
 pub enum Source {
+    /// Retain a version of a paged numeric series.
     Series(series::SeriesSnapshot),
+    /// Retain a rectangular grid and its revision.
     Grid(GridSnapshot),
+    /// Retain an uninterpreted byte buffer.
     Bytes(Bytes),
 }
 
 /// The same source: the same one by identity (what live caching
-/// compares), or, in the cold check's compare ([`comparing_content`]),
+/// compares), or, in the cold check's compare (`comparing_content`),
 /// one holding the same data, as a frame built afresh holds it in
 /// allocations of its own. One match over every kind of source, both
 /// ways: a new kind is compared by content, or does not compile.
@@ -218,16 +230,41 @@ impl Source {
 /// and in its paint chunk's space. `key` is who it is across frames (its
 /// node and place), what the renderer keeps its GPU state under.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct DataItem {
+    /// Implementation responsible for recording this chunk.
     pub kind: KindId,
+    /// Stable key for retaining its GPU state across frames.
     pub key: u64,
+    /// Logical rectangle to which the data is mapped.
     pub bounds: Bounds,
+    /// Logical region this chunk may paint into.
     pub region: Bounds,
     /// The kind's [`ChunkKind::Params`], as words.
     pub params: Vec<u32>,
+    /// Input data snapshots consumed by the chunk implementation.
     pub sources: Vec<Source>,
     /// Where what its compute reads back goes ([`ChunkCompute::read_back`]).
     pub readback: Option<ReadbackTo>,
+}
+
+impl DataItem {
+    gui_api!(
+        /// Set [`kind`](Self::kind).
+        kind: KindId => [const],
+        /// Set [`key`](Self::key).
+        key: u64 => [const],
+        /// Set [`bounds`](Self::bounds).
+        bounds: Bounds => [const],
+        /// Set [`region`](Self::region).
+        region: Bounds => [const],
+        /// Set [`params`](Self::params).
+        params: Vec<u32> => [],
+        /// Set [`sources`](Self::sources).
+        sources: Vec<Source> => [],
+        /// Set [`readback`](Self::readback).
+        readback: Option<ReadbackTo> => [],
+    );
 }
 
 impl DataItem {
@@ -287,6 +324,7 @@ impl Drawing {
     pub(crate) fn same_picture(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
+    /// Erase a picture's concrete type while retaining its drawing and hit behavior.
     #[must_use]
     pub fn new(d: impl Picture) -> Self {
         Self(Arc::new(d))

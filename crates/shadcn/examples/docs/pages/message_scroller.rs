@@ -316,10 +316,7 @@ const DEFAULT_PEEK: f32 = 64.0;
 fn send_streams_into_the_mounted_scroller_bubble() -> Result<(), ScenarioError> {
     let chat = Chat {
         chat: DemoChat::new(&[(Role::User, "Ask"), (Role::Assistant, "onetwothree")], 0, 20),
-        props: MessageScrollerProps {
-            auto_scroll: true,
-            ..Default::default()
-        },
+        props: MessageScrollerProps::default().auto_scroll(true),
         copy: Copy {
             title: "Chat",
             description: "",
@@ -383,10 +380,10 @@ impl Context {
         let values = self.peek;
         #[expect(clippy::as_conversions, reason = "a peek of 64 to 128 px; `as` rounds to nearest")]
         let peek = move || values.get().first().map_or(DEFAULT_PEEK, |p| *p as f32);
-        let props = move || MessageScrollerProps {
-            scroll_margin: 24.0,
-            scroll_previous_item_peek: peek(),
-            ..MessageScrollerProps::default()
+        let props = move || {
+            MessageScrollerProps::default()
+                .scroll_margin(24.0)
+                .scroll_previous_item_peek(peek())
         };
         let me = self.clone();
         let chat = self.chat.clone();
@@ -693,10 +690,7 @@ impl Commands {
                 .child(jumps)
                 .into_element()
         };
-        let props = MessageScrollerProps {
-            default_scroll_position: MessageScrollerDefaultScrollPosition::End,
-            ..MessageScrollerProps::default()
-        };
+        let props = MessageScrollerProps::default().default_scroll_position(MessageScrollerDefaultScrollPosition::End);
         div()
             .position(Position::Relative)
             .display(Display::Flex)
@@ -838,10 +832,9 @@ fn apply(scroller: &MessageScroller, position: &str) {
         // "open-3".
         _ => scroller.scroll_to_message(
             2,
-            MessageScrollerScrollOptions {
-                align: MessageScrollerScrollAlign::Start,
-                scroll_margin: Some(64.0),
-            },
+            MessageScrollerScrollOptions::default()
+                .align(MessageScrollerScrollAlign::Start)
+                .scroll_margin(Some(64.0)),
         ),
     };
 }
@@ -931,10 +924,7 @@ fn scroll_status(s: MessageScrollerScrollable) -> &'static str {
 }
 
 fn scrollable(messages: Vec<DemoMessage>) -> Div {
-    let props = MessageScrollerProps {
-        default_scroll_position: MessageScrollerDefaultScrollPosition::Start,
-        ..MessageScrollerProps::default()
-    };
+    let props = MessageScrollerProps::default().default_scroll_position(MessageScrollerDefaultScrollPosition::Start);
     let card = move |state: &MessageScroller| {
         let scroller = state.clone();
         shell(
@@ -1041,10 +1031,7 @@ impl Visibility {
     }
 
     fn view(&self, messages: Vec<DemoMessage>) -> Div {
-        let props = MessageScrollerProps {
-            scroll_margin: 12.0,
-            ..MessageScrollerProps::default()
-        };
+        let props = MessageScrollerProps::default().scroll_margin(12.0);
         div()
             .position(Position::Relative)
             .display(Display::Flex)
@@ -1158,12 +1145,8 @@ fn group_row(item: &Item) -> Div {
                 (false, false) => BubbleVariant::Tinted,
             };
             let align = if mine { BubbleAlign::End } else { BubbleAlign::Start };
-            let p = MessageProps {
-                align,
-                bubble: variant,
-                ..MessageProps::default()
-            };
-            let b = BubbleProps { variant, align };
+            let p = MessageProps::default().align(align).bubble(variant);
+            let b = BubbleProps::default().variant(variant).align(align);
             message(p, |root| {
                 root.content(|content| {
                     content
@@ -1286,10 +1269,7 @@ pub fn render() -> Render {
     };
     let streaming = Chat {
         chat: DemoChat::new(STREAMING, 0, 20),
-        props: MessageScrollerProps {
-            auto_scroll: true,
-            ..MessageScrollerProps::default()
-        },
+        props: MessageScrollerProps::default().auto_scroll(true),
         copy: Copy {
             title: "Streaming Messages",
             description: "Auto-scroll follows the live edge of the conversation.",

@@ -132,13 +132,13 @@ pub fn render() -> Render {
     );
     let create_timezone = Arc::new(vec![
         CommandSection::Separator,
-        CommandSection::group(None, [CommandItem::null("Create timezone")]),
+        CommandSection::group(None, [CommandItem::new("Create timezone").null(true)]),
     ]);
     let users_list = Arc::new(vec![
         CommandSection::empty("No user found."),
         CommandSection::group(None, USERS.map(CommandItem::new)),
         CommandSection::Separator,
-        CommandSection::group(None, [CommandItem::null("Create user")]),
+        CommandSection::group(None, [CommandItem::new("Create user").null(true)]),
     ]);
     let listbox_list = Arc::new(vec![
         CommandSection::empty("No framework found."),

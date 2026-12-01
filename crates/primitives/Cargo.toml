@@ -11,6 +11,9 @@ description = "Behaviour without look: the state, keyboard tables, parts and con
 [lints]
 workspace = true
 
+[features]
+testing = ["gui/testing"]
+
 [dependencies]
 gui = { path = "../gui" }
 # A filter matches as reka's `useFilter` does with `Intl.Collator(…, { usage: 'search', sensitivity: 'base' })`:
@@ -35,6 +38,8 @@ unicode-segmentation = "1"
 regex = "1"
 
 [dev-dependencies]
+primitives = { path = ".", features = ["testing"] }
+gui = { path = "../gui", features = ["testing"] }
 # The tree a screen reader is given, to snapshot (ADR-0021).
 accesskit = "0.25"
 insta = "1"

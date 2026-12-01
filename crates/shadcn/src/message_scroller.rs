@@ -14,7 +14,7 @@
 //! viewport reports the rows inserted to the list), and the room below the
 //! last turn that lets it scroll to the top is the list's end space.
 //!
-//! The engine reads the list after each layout ([`ListState::on_layout`]),
+//! The engine reads the list after each layout ([`ListState::on_layout`](gui::list::ListState::on_layout)),
 //! where Vue reads the DOM in its observers: what it changes (the anchor, the
 //! end space) is laid out again before the frame is painted. The thread's
 //! gap is part of each row (room below every message but the last), so the
@@ -57,8 +57,11 @@ fn local(v: f64) -> f32 {
 
 /// Where a thread opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum MessageScrollerDefaultScrollPosition {
+    /// Initially show the beginning of the message thread.
     Start,
+    /// Initially show the most recent messages.
     #[default]
     End,
     /// The last anchored turn near the top, or the end when what follows it fits.
@@ -67,10 +70,14 @@ pub enum MessageScrollerDefaultScrollPosition {
 
 /// Which edge of the viewport a message is brought to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum MessageScrollerScrollAlign {
+    /// Align the target message with the start of the viewport.
     #[default]
     Start,
+    /// Center the target message within the viewport.
     Center,
+    /// Align the target message with the end of the viewport.
     End,
     /// Only as far as it takes to show it whole.
     Nearest,
@@ -78,22 +85,42 @@ pub enum MessageScrollerScrollAlign {
 
 /// How [`MessageScroller::scroll_to_message`] places a message.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[non_exhaustive]
 pub struct MessageScrollerScrollOptions {
+    /// Where the target message should appear after a programmatic scroll.
     pub align: MessageScrollerScrollAlign,
     /// Room kept between the message and the edge; the scroller's own when `None`.
     pub scroll_margin: Option<f32>,
 }
 
+impl MessageScrollerScrollOptions {
+    setters!(const
+        align: MessageScrollerScrollAlign,
+        scroll_margin: Option<f32>,
+    );
+}
+
 /// Whether there is more of the thread above (`start`) and below (`end`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MessageScrollerScrollable {
+    /// Whether more messages can be reached by scrolling toward the beginning.
     pub start: bool,
+    /// Whether more messages can be reached by scrolling toward the end.
     pub end: bool,
+}
+
+impl MessageScrollerScrollable {
+    const EMPTY: Self = Self {
+        start: false,
+        end: false,
+    };
 }
 
 /// The messages in view and the anchored turn the reader is in, as indices
 /// in the thread's data.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MessageScrollerVisibility {
     /// The last anchored turn whose top is at or above the line a new turn
     /// settles at (built or not).
@@ -102,17 +129,37 @@ pub struct MessageScrollerVisibility {
     pub visible: Range<usize>,
 }
 
+impl MessageScrollerVisibility {
+    const EMPTY: Self = Self {
+        current_anchor: None,
+        visible: 0..0,
+    };
+}
+
 /// Vue's `MessageScrollerProvider` props.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct MessageScrollerProps {
     /// Follow the end of the thread while the reader is there.
     pub auto_scroll: bool,
+    /// Which end of the thread to show on initial mount.
     pub default_scroll_position: MessageScrollerDefaultScrollPosition,
     /// How close to an edge counts as at it.
     pub scroll_edge_threshold: f32,
     /// How much of the turn before stays in view above a new anchored turn.
     pub scroll_previous_item_peek: f32,
+    /// Default clearance around a message when scrolling it into view.
     pub scroll_margin: f32,
+}
+
+impl MessageScrollerProps {
+    setters!(const
+        auto_scroll: bool,
+        default_scroll_position: MessageScrollerDefaultScrollPosition,
+        scroll_edge_threshold: f32,
+        scroll_previous_item_peek: f32,
+        scroll_margin: f32,
+    );
 }
 
 impl Default for MessageScrollerProps {
@@ -451,7 +498,7 @@ impl Engine {
                 end: self.list.extent() - top - f64::from(self.list.viewport_height()) > edge,
             }
         } else {
-            MessageScrollerScrollable::default()
+            MessageScrollerScrollable::EMPTY
         };
         self.update_mode_from_scroll(measured, top);
         let next = if self.mode == Mode::FollowingBottom {
@@ -581,11 +628,8 @@ impl Engine {
         if (self.list.view_top() - target).abs() <= SCROLL_EPSILON {
             return true;
         }
-        self.list.scroll_to(Anchor {
-            row: s.row,
-            key: None,
-            offset: local(target - top),
-        });
+        self.list
+            .scroll_to(Anchor::default().row(s.row).key(None).offset(local(target - top)));
         self.dirty = true;
         false
     }
@@ -743,8 +787,8 @@ impl MessageScroller {
     fn new(props: MessageScrollerProps) -> Self {
         let list = ListState::new(ROW_ESTIMATE);
         list.follow_tail(props.auto_scroll);
-        let scrollable = Signal::labeled("message scroller scrollable", MessageScrollerScrollable::default());
-        let visibility = Signal::labeled("message scroller visibility", MessageScrollerVisibility::default());
+        let scrollable = Signal::labeled("message scroller scrollable", MessageScrollerScrollable::EMPTY);
+        let visibility = Signal::labeled("message scroller visibility", MessageScrollerVisibility::EMPTY);
         let autoscrolling = Signal::labeled("message scroller autoscrolling", false);
         let owner = gui::Scope::new();
         let engine = Rc::new_cyclic(|me| {
@@ -810,7 +854,7 @@ impl MessageScroller {
         if self.scrollable.is_alive() {
             self.scrollable.get()
         } else {
-            Default::default()
+            MessageScrollerScrollable::EMPTY
         }
     }
 
@@ -820,7 +864,7 @@ impl MessageScroller {
         if self.visibility.is_alive() {
             self.visibility.get()
         } else {
-            Default::default()
+            MessageScrollerVisibility::EMPTY
         }
     }
 
@@ -905,6 +949,7 @@ type Row<T> = Rc<dyn Fn(gui::list::ListRow, gui::Computed<T>) -> Div>;
 /// The row's computed value tracks replacements under the same key. Its handle
 /// gives its live index after insertion or reordering.
 impl MessageScroller {
+    /// Build a windowed viewport from the message source and its row builder.
     #[must_use]
     #[track_caller]
     pub fn viewport<T: Clone + PartialEq + 'static, M>(
@@ -924,6 +969,7 @@ impl MessageScroller {
     }
 }
 
+/// Virtualized message content that shares scroll state with its provider.
 #[derive(Clone)]
 pub struct MessageScrollerViewport<T: 'static> {
     items: gui::value::Value<Vec<T>>,
@@ -935,12 +981,14 @@ pub struct MessageScrollerViewport<T: 'static> {
 }
 
 impl<T: 'static> MessageScrollerViewport<T> {
+    /// Set the gap between consecutive message rows in logical pixels.
     #[must_use]
     pub fn gap(mut self, gap: f32) -> Self {
         self.gap = gap;
         self
     }
 
+    /// Customize the viewport's container before its message rows are mounted.
     #[must_use]
     pub fn viewport(mut self, f: impl Fn(Div) -> Div + 'static) -> Self {
         self.viewport = Rc::new(f);
@@ -1039,12 +1087,7 @@ impl<T: Clone + PartialEq + 'static> MessageScrollerViewport<T> {
                     v.position(Position::Relative)
                         .flex(Flex::grow(1.0))
                         .min_height(0.0)
-                        .mask(ScrollFade {
-                            axis: Axis::Vertical,
-                            start: false,
-                            end: true,
-                            size: None,
-                        }),
+                        .mask(ScrollFade::new(Axis::Vertical).start(false).end(true).size(None)),
                 )
             },
         )
@@ -1059,8 +1102,11 @@ impl<T: Clone + PartialEq + 'static> MessageScrollerViewport<T> {
 
 /// Which end of the thread the button jumps to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum MessageScrollerDirection {
+    /// Scroll toward the earliest messages.
     Start,
+    /// Scroll toward the most recent messages.
     #[default]
     End,
 }
@@ -1069,6 +1115,7 @@ pub enum MessageScrollerDirection {
 /// there is more of the thread that way, jumping there. Vue centres it with
 /// `-translate-x-1/2`; here a full-width row that lets clicks through centres it.
 impl MessageScroller {
+    /// Build a button that scrolls this thread in the supplied direction.
     #[must_use]
     pub fn button(&self, direction: MessageScrollerDirection) -> ComponentElement {
         let state = self.clone();

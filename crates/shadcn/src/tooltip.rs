@@ -19,19 +19,30 @@ use crate::motion::popper;
 use crate::theme::{ColorRole, use_theme};
 
 /// shadcn's `TooltipProvider` defaults: reka's, with no delay.
-const SHADCN: TooltipOptions = TooltipOptions {
-    delay: Duration::ZERO,
-    skip_delay: primitives::tooltip::SKIP_DELAY,
-    hoverable: true,
-    closing_trigger: true,
-    keyboard_focus_only: false,
-    disabled: false,
-};
+fn provider_options() -> TooltipOptions {
+    TooltipOptions::default().delay(Duration::ZERO)
+}
 
 /// What [`tooltip_provider`] is given.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TooltipProviderProps {
-    options: TooltipOptions,
+    /// Delays and interaction settings shared by descendant tooltips.
+    pub options: TooltipOptions,
+}
+
+impl TooltipProviderProps {
+    setters!(
+        options: TooltipOptions,
+    );
+}
+
+impl Default for TooltipProviderProps {
+    fn default() -> Self {
+        Self {
+            options: provider_options(),
+        }
+    }
 }
 
 /// The tooltips inside share its delays (`TooltipProvider`; shadcn's
@@ -39,7 +50,7 @@ pub struct TooltipProviderProps {
 /// in the window whatever its provider.
 #[must_use]
 pub fn tooltip_provider() -> TooltipProviderProps {
-    TooltipProviderProps { options: SHADCN }
+    TooltipProviderProps::default()
 }
 
 impl TooltipProviderProps {
@@ -58,6 +69,7 @@ impl TooltipProviderProps {
         self
     }
 
+    /// Place a child under this tooltip provider so it inherits timing policy.
     pub fn child(self, child: impl IntoElement) -> Element {
         let child = child.into_element();
         gui::component::once::component(move || {
@@ -80,6 +92,7 @@ pub struct TooltipRoot {
     enabled: std::rc::Rc<dyn Fn() -> bool>,
 }
 
+/// Attach a tooltip panel to a trigger, opened by hover or keyboard focus.
 #[must_use]
 pub fn tooltip(trigger: impl Into<Div>, content: impl IntoElement) -> TooltipRoot {
     TooltipRoot {
@@ -95,48 +108,56 @@ pub fn tooltip(trigger: impl Into<Div>, content: impl IntoElement) -> TooltipRoo
 }
 
 impl TooltipRoot {
+    /// Evaluate whether the tooltip may open as the caller's state changes.
     #[must_use]
     pub fn enabled_when(mut self, enabled: impl Fn() -> bool + 'static) -> Self {
         self.enabled = std::rc::Rc::new(enabled);
         self
     }
 
+    /// Bind the visible state to a caller-owned model.
     #[must_use]
     pub fn open(mut self, open: impl Into<Model<bool>>) -> Self {
         self.open = self.open.with_model(open);
         self
     }
 
+    /// Set the initial visible state for an uncontrolled tooltip.
     #[must_use]
     pub fn default_open(mut self, open: bool) -> Self {
         self.open = self.open.with_default(open);
         self
     }
 
+    /// Notify the caller when the requested visible state changes.
     #[must_use]
     pub fn on_open_change(mut self, callback: impl Into<gui::Callback<bool>>) -> Self {
         self.open = self.open.on_change(callback);
         self
     }
 
+    /// Set the wait before pointer hover opens the tooltip.
     #[must_use]
     pub fn delay_duration(mut self, delay: Duration) -> Self {
         self.delay = Some(delay);
         self
     }
 
+    /// Choose the preferred side of the trigger for the floating panel.
     #[must_use]
     pub fn side(mut self, side: Side) -> Self {
         self.side = side;
         self
     }
 
+    /// Align the panel along the preferred side of the trigger.
     #[must_use]
     pub fn align(mut self, align: SideAlign) -> Self {
         self.align = align;
         self
     }
 
+    /// Set the tooltip panel's width.
     #[must_use]
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.root = self.root.width(width.into());
@@ -161,13 +182,13 @@ impl IntoElement for TooltipRoot {
             let design = crate::use_design();
             let tip = Tooltip::new(
                 gui::component::once::use_model(open),
-                TooltipProvider::nearest_or_window(SHADCN),
+                TooltipProvider::nearest_or_window(provider_options()),
                 {
                     let enabled = enabled.clone();
-                    move || TooltipOverrides {
-                        delay,
-                        disabled: (!enabled()).then_some(true),
-                        ..TooltipOverrides::default()
+                    move || {
+                        TooltipOverrides::default()
+                            .delay(delay)
+                            .disabled((!enabled()).then_some(true))
                     }
                 },
             );
@@ -193,7 +214,7 @@ impl IntoElement for TooltipRoot {
                                     return Vec::new();
                                 };
                                 let ink = theme.color(ColorRole::Foreground);
-                                vec![(placement.side, [ink.r, ink.g, ink.b, ink.a].map(f32::to_bits))]
+                                vec![(placement.side, ink.to_rgba().map(f32::to_bits))]
                             },
                             |(side, ink)| (std::mem::discriminant(side), *ink),
                             |row| {

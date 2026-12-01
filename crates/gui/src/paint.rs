@@ -1,4 +1,4 @@
-//! Recording a [`Frame`] as a [`Scene`] (ADR-0016): one paint chunk per
+//! Recording a [`Frame`] as a scene (ADR-0016): one paint chunk per
 //! node (its shadows, rounded background and border, focus ring, text, icon,
 //! paths or text input) and one per scrollbar thumb, each recorded in its
 //! node's paint space, and the property trees the chunks paint under:
@@ -686,7 +686,9 @@ pub fn window_background(frame: &Frame, size: (u32, u32), scale: f32, fallback: 
     let b = root.bounds(SIGHT);
     let covers = b.x <= 0.0 && b.y <= 0.0 && b.x + b.width >= w - 0.5 && b.y + b.height >= h - 0.5;
     match root.look.background {
-        Some(c) if covers && c.a >= 1.0 && root.look.opacity >= 1.0 && !root.look.invisible => c,
+        Some(c) if covers && c.to_rgba()[3] >= 1.0 && root.look.opacity >= 1.0 && !root.look.invisible => {
+            c.normalized()
+        }
         _ => fallback,
     }
 }
@@ -1237,7 +1239,7 @@ impl Painter {
                     *c = Some(scene.chunks.len());
                 }
                 scene.chunks.push(Chunk {
-                    id: ChunkId(key(node.id, Role::Chunk)),
+                    id: ChunkId::new(key(node.id, Role::Chunk)),
                     state: p.state(),
                     display,
                 });
@@ -1594,7 +1596,7 @@ impl Painter {
             }
             if let Some(c) = self.overlay_of.get(i).copied().flatten() {
                 let chunk = Chunk {
-                    id: ChunkId(key(node.id, Role::Overlay)),
+                    id: ChunkId::new(key(node.id, Role::Overlay)),
                     state: p.over_state(),
                     display: self.chunk(node, Role::Overlay, p.snap, scale, generation, text),
                 };
@@ -1607,7 +1609,7 @@ impl Painter {
             match (self.chunk_of.get(i).copied().flatten(), display.items.is_empty()) {
                 (Some(c), false) => {
                     let chunk = Chunk {
-                        id: ChunkId(key(node.id, Role::Chunk)),
+                        id: ChunkId::new(key(node.id, Role::Chunk)),
                         state: p.state(),
                         display,
                     };
@@ -1658,7 +1660,7 @@ impl Painter {
     /// content and keeps through a blink, so what it holds of the caret is
     /// as old as its own last recording, not the caret drawn.)
     fn caret_changed(&self, node: &FrameNode) -> bool {
-        let id = ChunkId(key(node.id, Role::Overlay));
+        let id = ChunkId::new(key(node.id, Role::Overlay));
         self.chunks.get(&id).is_some_and(
             |r| matches!(&r.input, Input::Node { caret, .. } if *caret != caret_on(node, self.caret.clock)),
         )
@@ -1705,7 +1707,7 @@ impl Painter {
                     scroller: None,
                     wheel: false,
                     target: crate::compositor::HitTarget {
-                        key: NodeKey(0),
+                        key: NodeKey::new(0),
                         owner: None,
                     },
                     cursor: None,
@@ -2059,7 +2061,7 @@ impl Painter {
     ) -> Arc<Display> {
         let now = self.frame;
         let overlay = matches!(role, Role::Overlay);
-        let id = ChunkId(key(node.id, role));
+        let id = ChunkId::new(key(node.id, role));
         let caret = caret_on(node, self.caret.clock);
         // What it may record: what its clip shows, and a margin.
         // A text input's content (its overlay chunk) lies under its scroll.
@@ -2275,7 +2277,7 @@ impl Painter {
                 *c = Some(scene.chunks.len());
             }
             scene.chunks.push(Chunk {
-                id: ChunkId(key(node.id, Role::Overlay)),
+                id: ChunkId::new(key(node.id, Role::Overlay)),
                 state: p.over_state(),
                 display,
             });
@@ -2351,7 +2353,7 @@ impl Painter {
                     travel,
                 },
             );
-            let id = ChunkId(key(node.id, Role::Thumb));
+            let id = ChunkId::new(key(node.id, Role::Thumb));
             let same = self.chunks.get(&id).is_some_and(|r| {
                 matches!(r.input, Input::Thumb { space, max, thumb, scale: k }
                     if space == node.space(SIGHT) && max == scroll.max && thumb == scroll.thumb && k == scale)
@@ -2905,7 +2907,7 @@ pub(crate) fn scene_differs(frame: &Frame, a: &Scene, b: &Scene) -> Option<Strin
     // Compare the actual wheel-routing tables. Transform IDs and scroll
     // instance numbers belong to their painter, while node keys survive
     // the cold record.
-    let barrier = |s: &Scene| s.compositing.hits.iter().position(|h| h.target.key == NodeKey(0));
+    let barrier = |s: &Scene| s.compositing.hits.iter().position(|h| h.target.key == NodeKey::new(0));
     let blocked_hits = |h: &&Hit| h.below_modal;
     let blocked_scroll = |s: &&ScrollNode| s.below_modal;
     if barrier(a) != barrier(b)
@@ -2982,7 +2984,7 @@ pub(crate) fn scene_differs(frame: &Frame, a: &Scene, b: &Scene) -> Option<Strin
             .position(|n| {
                 [Role::Chunk, Role::Overlay, Role::Thumb]
                     .into_iter()
-                    .any(|r| key(n.id, r) == id.0)
+                    .any(|r| key(n.id, r) == id.get())
             })
             .map_or_else(|| format!("{id:?}"), |i| frame.path_of(i).to_string())
     };

@@ -9,7 +9,7 @@
 
 use super::kinds::LinesState;
 use super::kinds::scatter::ScatterState;
-use super::series::{SeriesState, m4};
+use super::series::{SeriesState, column_origin, m4};
 use super::{DataItem, LineCurve, LineJoin, LineParams, Lines, MarkView, Scatter, ScatterParams, Source};
 use crate::color::Color;
 use crate::geometry::Bounds;
@@ -173,7 +173,7 @@ fn m4_on_the_gpu_equals_the_cpu_bit_for_bit() {
         let state = rt.state_of::<LinesState>(7).expect("the chunk's state");
         let bytes = rt.read_back(device, queue, state.m4.columns.expect("columns"));
         let words: &[u32] = bytemuck::cast_slice(&bytes);
-        let frac = b.x - b.x.floor();
+        let (_, frac) = column_origin(b.x);
         let cpu = m4(&snap, &snap.columns(x0, x1, b.width, frac));
         assert_eq!(usize::try_from(state.m4.n).unwrap(), cpu.len(), "view {k}: columns");
         for (e, c) in cpu.iter().enumerate() {
@@ -185,6 +185,42 @@ fn m4_on_the_gpu_equals_the_cpu_bit_for_bit() {
                 "view {k}, extended column {e}"
             );
         }
+    }
+}
+
+#[test]
+fn m4_column_963_keeps_its_phase_when_the_texture_starts_at_minus_four() {
+    let series = series_of(&[12_799, 12_800, 12_801], &[1.0, 2.0, 3.0]);
+    let view = MarkView {
+        x0: 0,
+        x1: 16_000,
+        y0: 0.0,
+        y1: 4.0,
+        base: None,
+    };
+    let col = 963;
+    let snapshot = series.snapshot();
+    let mut gpu = gpu();
+    // These positions round to the same x in the texture. A one-ulp move of the
+    // picture still changes the column boundary and must invalidate the cached reduction.
+    for (x, boundary, count) in [(0.6_f32, 12_800, 1), (0.6_f32.next_down(), 12_801, 2)] {
+        let bounds = rect(x, 0.0, 1203.0, 100.0);
+        let item = line_item(7, bounds, &line(view, Color::BLACK, 1.0), &series);
+        assert_eq!(bounds.outset(4.0).x.floor(), -4.0);
+        let (_, phase) = column_origin(x);
+        let columns = snapshot.columns(0, 16_000, bounds.width, phase);
+        assert_eq!(columns.bounds[col], boundary);
+        assert_eq!(m4(&snapshot, &columns)[col].count, count);
+
+        let mut scene = Scene::new((1300, 100), 1.0, Some(Color::WHITE));
+        scene.push(vec![item]);
+        shoot(&mut gpu, &scene);
+        let (device, queue, runtime) = gpu.chunk_probe();
+        let state = runtime.state_of::<LinesState>(7).expect("line state");
+        let bytes = runtime.read_back(device, queue, state.m4.columns.expect("column buffer"));
+        let words: &[u32] = bytemuck::cast_slice(&bytes);
+        assert_eq!(words[col * 20], count, "M4 points ending before {boundary}");
+        assert_eq!(words[col * 20 + 4], 0, "the column starts at the point at 12799");
     }
 }
 

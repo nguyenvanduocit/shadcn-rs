@@ -2,7 +2,7 @@
 //! between two frames, and the report of one frame.
 //!
 //! Pure functions over [`FrameNode`]s; painting them is the overlay's
-//! job ([`crate::overlay::record_overlay`]).
+//! job (`record_overlay`).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -24,7 +24,7 @@ pub(crate) struct Sight(());
 const SIGHT: Sight = Sight(());
 
 /// A reader of laid-out geometry for code outside the engine (tests,
-/// tools; [`crate::layout::Sight`]). The input side never holds it
+/// tools). The input side never holds it
 /// (`tests/shown_reads.rs`): it reads what the screen showed.
 #[derive(Clone, Copy, Debug)]
 pub struct Outside(());
@@ -47,36 +47,47 @@ fn resized(after: &Bounds, before: &Bounds) -> bool {
 /// How one node differs between two frames.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
+    /// Node appears for the first time in the later frame.
     Added {
+        /// Window bounds in the later frame.
         after: Bounds,
     },
+    /// Node has left the later frame.
     Removed {
+        /// Window bounds in the earlier frame.
         before: Bounds,
     },
     /// The node is in both frames and moved, resized or paints differently.
     Updated {
+        /// Window bounds in the earlier frame.
         before: Bounds,
+        /// Window bounds in the later frame.
         after: Bounds,
+        /// Whether its paint changed along with or independently of geometry.
         repainted: bool,
     },
     /// The node is in both frames, where it was, but paints and is hit in
     /// another order among its siblings (keyed siblings that swapped).
     Reordered {
+        /// Unchanged window bounds at the new stacking position.
         at: Bounds,
     },
 }
 
 impl Change {
+    /// Whether a retained node changed position between frames.
     #[must_use]
     pub fn moved(&self) -> bool {
         matches!(self, Self::Updated { before, after, .. } if moved(after, before))
     }
 
+    /// Whether a retained node changed size between frames.
     #[must_use]
     pub fn resized(&self) -> bool {
         matches!(self, Self::Updated { before, after, .. } if resized(after, before))
     }
 
+    /// Whether a retained node's paint changed between frames.
     #[must_use]
     pub fn repainted(&self) -> bool {
         matches!(self, Self::Updated { repainted: true, .. })
@@ -88,15 +99,21 @@ impl Change {
 /// allocating; [`Frame::path_of`](crate::layout::Frame::path_of) finds where
 /// the node is.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct NodeChange {
+    /// Identity used to match the node across the two frames.
     pub id: NodeId,
+    /// Compact description of the changed node for display.
     pub what: What,
+    /// Geometry, paint or order change observed for this node.
     pub change: Change,
 }
 
 /// Every node that differs between two frames, matched by [`NodeId`].
 #[derive(Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct LayoutDiff {
+    /// Differences discovered when comparing the two frames.
     pub changes: Vec<NodeChange>,
     /// Nodes in the new frame.
     pub nodes: usize,
@@ -118,6 +135,7 @@ impl Clone for LayoutDiff {
 }
 
 impl LayoutDiff {
+    /// Whether the comparison found no changed nodes.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.changes.is_empty()
@@ -462,6 +480,7 @@ enum Kind {
 }
 
 impl What {
+    /// Summarize the kind and visible content of a laid-out node.
     #[must_use]
     pub fn of(node: &FrameNode) -> Self {
         let kind = match &node.content {
@@ -611,9 +630,11 @@ pub fn find_text<'a>(nodes: &'a [FrameNode], text: &str) -> Option<&'a FrameNode
 
 /// Time spent in each stage of one frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Timings {
     /// Running the component to produce the element tree.
     pub build: Duration,
+    /// Time spent computing the frame's layout.
     pub layout: Duration,
     /// Recording the scene and handing it to the renderer.
     pub paint: Duration,
@@ -632,10 +653,14 @@ impl Timings {
 
 /// How a run of values (frame times, allocations) spreads: its median,
 /// 95th percentile and worst.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Spread<T = Duration> {
+    /// Median observed value.
     pub p50: T,
+    /// Value at the ninety-fifth percentile.
     pub p95: T,
+    /// Largest observed value.
     pub max: T,
 }
 
@@ -660,20 +685,26 @@ impl<T: Ord + Copy + Default> Spread<T> {
 
 /// Images held: how many and their pixels' bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Raster {
+    /// Number of retained resources in this category.
     pub count: usize,
+    /// Bytes occupied by the retained resources.
     pub bytes: usize,
 }
 
 /// What the app holds after a frame: the caches kept across frames, the
 /// reactive graph, and the heap when it is counted ([`crate::heap`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Footprint {
     /// Nodes in the frame.
     pub nodes: usize,
     /// Paragraphs shaped.
     pub shaped: usize,
+    /// Glyph raster storage held across frames.
     pub glyphs: Raster,
+    /// Icon raster storage held across frames.
     pub icons: Raster,
     /// Images and rasterised shapes, as textures.
     pub images: Raster,
@@ -683,6 +714,7 @@ pub struct Footprint {
     pub layers: Raster,
     /// Paint chunks whose instances the GPU keeps (ADR-0016).
     pub chunks: Raster,
+    /// Size of the reactive dependency graph at the end of the frame.
     pub graph: Graph,
     /// What this frame allocated in the whole process (`allocations`,
     /// `allocated`) and what the heap holds after it (`live`, `peak`).
@@ -717,15 +749,22 @@ impl Footprint {
 /// their capacity (what their elements own beyond them aside); a GPU owner
 /// counts its textures and buffers exactly, outside the heap.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Owner {
+    /// Resource category shown in the report.
     pub name: &'static str,
+    /// Number of live resources of this category.
     pub count: usize,
+    /// Unit used to describe each counted resource.
     pub unit: &'static str,
+    /// Total bytes occupied by this category.
     pub bytes: u64,
+    /// Whether the bytes are held on the GPU.
     pub gpu: bool,
 }
 
 impl Owner {
+    /// Describe a CPU-side allocation category with its measured size.
     #[must_use]
     pub fn heap(name: &'static str, count: usize, unit: &'static str, bytes: u64) -> Self {
         Self {
@@ -737,6 +776,7 @@ impl Owner {
         }
     }
 
+    /// Describe retained GPU resources using their renderer-reported footprint.
     #[must_use]
     pub fn gpu(name: &'static str, held: Raster, unit: &'static str) -> Self {
         Self {
@@ -758,10 +798,13 @@ pub fn bytes_of<T>(n: usize) -> u64 {
 /// Everything one frame did: why it ran, what the reactive runtime did,
 /// how long each stage took, how the layout changed and what it left held.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct FrameReport {
+    /// Sequence number identifying the measured frame.
     pub number: u64,
     /// What led to this frame (clicks, keys, resizes, explicit actions), in order.
     pub causes: Vec<String>,
+    /// Reactive operations attributed to this frame.
     pub reactive: ReactiveTrace,
     /// Names of component bodies that finished setup, in mount order.
     pub setups: Vec<&'static str>,
@@ -770,7 +813,9 @@ pub struct FrameReport {
     /// Pieces of text shaped (ADR-0019): none on a resize or a relayout,
     /// the changed one on a keystroke.
     pub shaped: u64,
+    /// Duration of each stage of this frame.
     pub timings: Timings,
+    /// Differences from the previous frame's layout and paint.
     pub diff: LayoutDiff,
     /// What layout did over the frame's passes (ADR-0014): calls, cache
     /// misses, measure calls, containers placed again (`placements`: none
@@ -793,6 +838,7 @@ pub struct FrameReport {
     pub duplicate_keys: Vec<crate::component::DuplicateKey>,
     /// What the renderer drew and uploaded.
     pub drawn: crate::scene::Drawn,
+    /// Resources held when the frame completed.
     pub footprint: Footprint,
 }
 
@@ -802,7 +848,9 @@ pub struct FrameReport {
 /// how many nodes only moved, faded or were clipped anew (`NeedsProperty`),
 /// which records nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PaintStats {
+    /// Total chunks represented in this frame's paint.
     pub chunks: usize,
     /// Chunks recorded this frame, new ones included.
     pub recorded: usize,
@@ -819,7 +867,9 @@ pub struct PaintStats {
 
 /// One region a frame's paint touched.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Repaint {
+    /// Window rectangle touched by the paint change.
     pub bounds: Bounds,
     /// Recorded again (`NeedsLayout`, `NeedsPaint`, or new), else only its
     /// offset, opacity, transform or clip changed (`NeedsProperty`).

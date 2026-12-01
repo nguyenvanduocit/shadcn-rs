@@ -141,20 +141,18 @@ fn a_hover_redraws_its_chunk_and_its_shadow_alone() {
                         .height(36.0)
                         .radius(8.0)
                         .shadow([
-                            Shadow {
-                                x: 0.0,
-                                y: 4.0,
-                                blur: 6.0,
-                                spread: -1.0,
-                                color: Color::BLACK.opacity(0.1),
-                            },
-                            Shadow {
-                                x: 0.0,
-                                y: 2.0,
-                                blur: 4.0,
-                                spread: -2.0,
-                                color: Color::BLACK.opacity(0.1),
-                            },
+                            Shadow::default()
+                                .x(0.0)
+                                .y(4.0)
+                                .blur(6.0)
+                                .spread(-1.0)
+                                .color(Color::BLACK.opacity(0.1)),
+                            Shadow::default()
+                                .x(0.0)
+                                .y(2.0)
+                                .blur(4.0)
+                                .spread(-2.0)
+                                .color(Color::BLACK.opacity(0.1)),
                         ])
                         .background(move || Color::hex(if i.hovered() { 0x3f3f46 } else { 0x18181b }))
                         .child(text("Button"))
@@ -215,13 +213,12 @@ fn paint_holds_the_same_across_grow_and_shrink_cycles() {
                             .background(if i % 2 == 0 { Color::hex(0xf4f4f5) } else { Color::WHITE })
                             .child(text(format!("{i}")));
                         if i % 5 == 0 {
-                            let cast = Shadow {
-                                x: 0.0,
-                                y: 1.0,
-                                blur: 2.0,
-                                spread: 0.0,
-                                color: Color::BLACK,
-                            };
+                            let cast = Shadow::default()
+                                .x(0.0)
+                                .y(1.0)
+                                .blur(2.0)
+                                .spread(0.0)
+                                .color(Color::BLACK);
                             row.shadow(gui::style::Shadows::repeat(8, cast))
                         } else {
                             row

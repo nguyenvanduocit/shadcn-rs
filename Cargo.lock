@@ -1263,6 +1263,7 @@ dependencies = [
  "foldhash",
  "fontique",
  "gdt-cpus",
+ "gui",
  "gui-display",
  "gui-tls",
  "insta",
@@ -2897,6 +2898,7 @@ dependencies = [
  "icu_provider",
  "insta",
  "jiff",
+ "primitives",
  "regex",
  "unicode-segmentation",
  "writeable",
@@ -3283,6 +3285,7 @@ dependencies = [
  "jiff",
  "primitives",
  "pulldown-cmark",
+ "shadcn",
  "trybuild",
 ]
 

@@ -461,11 +461,17 @@ impl<T: AsRef<str> + ?Sized> crate::value::Convert<Option<String>> for &T {
 /// the web: its role, its name, and its state. A node that sets no role
 /// takes the one its content implies (`crate::access`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Semantics {
+    /// Override the semantic role exposed to assistive technology.
     pub role: Option<Role>,
+    /// Supply an accessible name for this node.
     pub label: Option<String>,
+    /// Report the current checked or mixed state to assistive technology.
     pub checked: Option<Toggled>,
+    /// Report whether this item belongs to the current selection.
     pub selected: Option<bool>,
+    /// Report whether this node's controlled content is expanded.
     pub expanded: Option<bool>,
     /// Rows in all, of which only some are built (`aria-rowcount`, `aria-setsize`).
     pub row_count: Option<usize>,
@@ -495,10 +501,46 @@ pub struct Semantics {
     pub announce: Announce,
 }
 
+impl Semantics {
+    gui_api!(
+        /// Set [`role`](Self::role).
+        role: Option<Role> => [const],
+        /// Set [`label`](Self::label).
+        label: Option<String> => [],
+        /// Set [`checked`](Self::checked).
+        checked: Option<Toggled> => [const],
+        /// Set [`selected`](Self::selected).
+        selected: Option<bool> => [const],
+        /// Set [`expanded`](Self::expanded).
+        expanded: Option<bool> => [const],
+        /// Set [`row_count`](Self::row_count).
+        row_count: Option<usize> => [const],
+        /// Set [`row_index`](Self::row_index).
+        row_index: Option<usize> => [const],
+        /// Set [`set`](Self::set).
+        set: Option<(usize, usize)> => [const],
+        /// Set [`orientation`](Self::orientation).
+        orientation: Option<crate::style::Axis> => [const],
+        /// Set [`range`](Self::range).
+        range: Option<ValueRange> => [],
+        /// Set [`unavailable`](Self::unavailable).
+        unavailable: bool => [const],
+        /// Set [`hidden`](Self::hidden).
+        hidden: bool => [const],
+        /// Set [`node`](Self::node).
+        node: Option<crate::access::NodeRef> => [const],
+        /// Set [`relations`](Self::relations).
+        relations: Relations => [],
+        /// Set [`announce`](Self::announce).
+        announce: Announce => [],
+    );
+}
+
 /// What a node states to a screen reader beyond its role, name and state,
 /// changing nothing else about it: a heading's level, the current item of
 /// a set, a role's own name, a live region.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Announce {
     /// Its level as a heading, from 1 (`aria-level`; `h3` is 3).
     pub level: Option<usize>,
@@ -531,21 +573,65 @@ pub struct Announce {
     pub read_only: bool,
 }
 
+impl Announce {
+    gui_api!(
+        /// Set [`level`](Self::level).
+        level: Option<usize> => [const],
+        /// Set [`current`](Self::current).
+        current: Option<AriaCurrent> => [const],
+        /// Set [`role_description`](Self::role_description).
+        role_description: Option<String> => [],
+        /// Set [`description`](Self::description).
+        description: Option<String> => [],
+        /// Set [`live`](Self::live).
+        live: Option<Live> => [const],
+        /// Set [`multiselectable`](Self::multiselectable).
+        multiselectable: bool => [const],
+        /// Set [`value`](Self::value).
+        value: Option<String> => [],
+        /// Set [`required`](Self::required).
+        required: bool => [const],
+        /// Set [`has_popup`](Self::has_popup).
+        has_popup: Option<HasPopup> => [const],
+        /// Set [`auto_complete`](Self::auto_complete).
+        auto_complete: Option<AutoComplete> => [const],
+        /// Set [`invalid`](Self::invalid).
+        invalid: bool => [const],
+        /// Set [`read_only`](Self::read_only).
+        read_only: bool => [const],
+    );
+}
+
 /// A value in a range, as a screen reader is told it: a spin button's or a
 /// slider's. A node holding one takes AccessKit's `Increment` and
 /// `Decrement`, which reach its key handler as ArrowUp and ArrowDown, as a
 /// press of those keys steps it.
 #[derive(Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct ValueRange {
     /// The value; none while it is empty (a time segment showing `--`).
     pub now: Option<f64>,
     /// The ends; an infinite one (a number field with no bound) is no end
     /// and is not told.
     pub min: f64,
+    /// Upper bound of the accessible numeric range.
     pub max: f64,
     /// What is read for the value when its number is not what it means
     /// (`aria-valuetext`): "Blank" for an empty segment.
     pub text: Option<String>,
+}
+
+impl ValueRange {
+    gui_api!(
+        /// Set [`now`](Self::now).
+        now: Option<f64> => [const],
+        /// Set [`min`](Self::min).
+        min: f64 => [const],
+        /// Set [`max`](Self::max).
+        max: f64 => [const],
+        /// Set [`text`](Self::text).
+        text: Option<String> => [],
+    );
 }
 
 /// Equal when every number has the same bits, so the relation is an
@@ -565,15 +651,37 @@ impl Eq for ValueRange {}
 /// screen reader only towards nodes it is shown, so none points at
 /// something that is not there.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Relations {
+    /// References to nodes whose text supplies the accessible name.
     pub labelled_by: Vec<crate::access::NodeRef>,
+    /// References to nodes supplying the accessible description.
     pub described_by: Vec<crate::access::NodeRef>,
+    /// References to nodes operated by this control.
     pub controls: Vec<crate::access::NodeRef>,
+    /// References to nodes treated as accessible children of this owner.
     pub owns: Vec<crate::access::NodeRef>,
+    /// Reference to the active item for a container that retains focus.
     pub active_descendant: Option<crate::access::NodeRef>,
 }
 
 impl Relations {
+    gui_api!(
+        /// Set [`labelled_by`](Self::labelled_by).
+        labelled_by: Vec<crate::access::NodeRef> => [],
+        /// Set [`described_by`](Self::described_by).
+        described_by: Vec<crate::access::NodeRef> => [],
+        /// Set [`controls`](Self::controls).
+        controls: Vec<crate::access::NodeRef> => [],
+        /// Set [`owns`](Self::owns).
+        owns: Vec<crate::access::NodeRef> => [],
+        /// Set [`active_descendant`](Self::active_descendant).
+        active_descendant: Option<crate::access::NodeRef> => [const],
+    );
+}
+
+impl Relations {
+    /// Whether all accessibility relationship lists are empty and no active descendant is set.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.labelled_by.is_empty()
@@ -797,11 +905,17 @@ pub fn span(content: impl Into<String>) -> Span {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct IconSpec {
-    pub icon: Icon,
+mod icon_payload {
+    /// Payload carried by an icon element.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct IconSpec {
+        pub(crate) icon: super::Icon,
+    }
 }
 
+pub(crate) use icon_payload::IconSpec;
+
+/// Field state and presentation settings carried by a text-input element.
 #[derive(Clone)]
 pub struct InputSpec {
     pub(crate) field: TextField,
@@ -841,6 +955,7 @@ fn input_setting<T, M>(fixed: &mut T, bound: &mut Option<InputRead<T>>, value: i
 /// What a text input holds (`<input type>`), which decides how its value shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum InputType {
+    /// Display the editable value as ordinary text.
     #[default]
     Text,
     /// A bullet per character (`type="password"`); its value is never copied
@@ -850,10 +965,21 @@ pub enum InputType {
 
 /// How a text input shows and takes its value: its `type` and `readonly`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct InputMode {
+    /// Controls whether the displayed characters are masked.
     pub input_type: InputType,
     /// Focusable, selectable and copyable, but never edited, and no caret shows (`readonly`).
     pub read_only: bool,
+}
+
+impl InputMode {
+    gui_api!(
+        /// Set [`input_type`](Self::input_type).
+        input_type: InputType => [const],
+        /// Set [`read_only`](Self::read_only).
+        read_only: bool => [const],
+    );
 }
 
 impl InputMode {
@@ -890,17 +1016,24 @@ impl InputMode {
 /// Which side of its anchor a deferred layer opens on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
+    /// Place against the top edge.
     Top,
+    /// Place against the right edge.
     Right,
+    /// Place against the bottom edge.
     Bottom,
+    /// Place against the left edge.
     Left,
 }
 
 /// How a deferred layer lines up with its anchor along the other axis.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SideAlign {
+    /// Align the layer to the starting edge along the chosen side.
     Start,
+    /// Center the layer along the chosen side.
     Center,
+    /// Align the layer to the ending edge along the chosen side.
     End,
 }
 
@@ -912,7 +1045,9 @@ pub enum Positioning {
     InFlow,
     /// Next to the parent of the [`Deferred`] element, flipped and kept on screen.
     Anchored {
+        /// Preferred edge of the anchor before collision adjustments.
         side: Side,
+        /// Alignment along the anchor's selected edge.
         align: SideAlign,
         /// Gap between anchor and layer.
         offset: f32,
@@ -934,13 +1069,22 @@ pub enum Positioning {
     /// least `min_height` tall (or all of itself), and `part` shows whole:
     /// what the window's bottom edge would cut is made up above.
     Over {
+        /// Reference to the part of the popup to align with the anchor.
         part: crate::NodeRef,
+        /// Reference to the counterpart inside the anchor.
         anchor_part: crate::NodeRef,
+        /// Reading direction used to align the two parts.
         direction: crate::Direction,
+        /// Minimum available height requested for the positioned layer.
         min_height: f32,
     },
     /// At a point in the window (a context menu at the pointer).
-    At { x: f32, y: f32 },
+    At {
+        /// Horizontal window coordinate in logical pixels.
+        x: f32,
+        /// Vertical window coordinate in logical pixels.
+        y: f32,
+    },
     /// Covering the whole window (a dialog and its scrim, a sheet, toasts).
     Fill,
 }
@@ -1017,17 +1161,26 @@ impl Deferred {
 /// A node in the UI tree.
 #[derive(Clone, Default)]
 pub enum Element {
+    /// A box containing styled child elements.
     Div(Rc<Div>),
+    /// A paragraph containing text and inline spans.
     Text(Rc<Text>),
+    /// A built-in icon painted with the resolved foreground.
     Icon(Rc<IconElement>),
+    /// An editable text field with input and selection state.
     Input(Rc<TextInput>),
+    /// A group of vector figures painted within one element.
     Figures(Rc<Figures>),
+    /// An image drawn using the element's resolved bounds.
     Image(Rc<Image>),
+    /// Caller-supplied drawing content.
     Drawn(Rc<Drawn>),
+    /// A layer whose placement is resolved after its anchor.
     Deferred(Rc<Deferred>),
     /// A component instance's place (ADR-0013), replaced by its output
     /// when the frame resolves the tree.
     Instance(Rc<crate::component::ComponentElement>),
+    /// Contributes no visible content.
     #[default]
     Empty,
 }
@@ -1059,6 +1212,7 @@ impl Element {
         }
     }
 
+    /// Return the explicit identity used for matching siblings, if supplied.
     #[must_use]
     pub fn key(&self) -> Option<ElementKey> {
         self.common().and_then(|c| c.key)
@@ -1139,11 +1293,12 @@ impl Element {
         }
     }
 
-    /// The element with `f` applied to its root's style after its own, for
-    /// a parent that joins or sizes its children by position (CSS
-    /// `& > *`). A component's place keeps `f` and applies it to the root
-    /// of every output the component gives (Vue's attribute fallthrough);
-    /// a layer or nothing is returned as it is.
+    /// Applies `f` after the own style of every box this element places
+    /// directly in its parent (CSS `& > *`). Components and control ranges
+    /// forward the modifier to their outputs, including newly mounted rows.
+    /// A layer or empty output has no box to style. A parent that joins its
+    /// children by position counts a whole range as one child, so every box
+    /// in that range receives the same positional modifier.
     #[must_use]
     pub fn restyle(mut self, f: impl Fn(Style) -> Style + 'static) -> Self {
         if let Self::Instance(c) = &mut self {
@@ -1241,6 +1396,7 @@ impl Element {
 
 /// Anything that can stand where an element goes.
 pub trait IntoElement {
+    /// Convert this description into an element that can enter the UI tree.
     fn into_element(self) -> Element;
 }
 
@@ -2212,7 +2368,7 @@ impl<K> Node<K> {
     }
 
     /// The nodes whose text names this one (`aria-labelledby`): one target,
-    /// several, or a closure giving them ([`Self::relation`]'s rule: fixed
+    /// several, or a closure giving them (`Self::relation`'s rule: fixed
     /// calls add up, a closure gives the whole list).
     #[must_use]
     pub fn labelled_by<M>(self, to: impl crate::value::IntoValue<Targets, M>) -> Self {
@@ -2298,12 +2454,14 @@ impl Div {
         self
     }
 
+    /// Append one child after the box's existing children.
     #[must_use]
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.kind.push(child.into_element());
         self
     }
 
+    /// Append the supplied children in iterator order.
     #[must_use]
     pub fn children<E: IntoElement>(mut self, children: impl IntoIterator<Item = E>) -> Self {
         self.kind.extend(children.into_iter().map(IntoElement::into_element));
@@ -2382,6 +2540,7 @@ impl IconElement {
 }
 
 impl TextInput {
+    /// Supply the placeholder displayed while the field is empty.
     #[must_use]
     pub fn placeholder<M>(mut self, text: impl crate::value::IntoValue<String, M>) -> Self {
         input_setting(&mut self.kind.placeholder, &mut self.kind.bindings.placeholder, text);
@@ -2576,6 +2735,7 @@ pub fn deferred_at<M>(positioning: impl crate::value::IntoValue<Positioning, M>,
 
 /// Anything that renders to an element; implement it for a component struct.
 pub trait View {
+    /// Describe the element shown by this renderable value.
     fn render(&self) -> Element;
 }
 

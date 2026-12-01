@@ -53,12 +53,18 @@ const SHRINK: f32 = 0.05;
 
 /// Which icon a toast carries (`toast()`, `toast.success()`, …).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum ToastKind {
+    /// Uses the preset’s standard toast kind treatment.
     #[default]
     Default,
+    /// Marks the notification as a successful operation.
     Success,
+    /// Marks the notification as informational.
     Info,
+    /// Marks the notification as requiring attention.
     Warning,
+    /// Indicates that the operation failed.
     Error,
     /// A spinner; the toast stays until it is updated.
     Loading,
@@ -67,15 +73,31 @@ pub enum ToastKind {
 /// A button on a toast that runs `on_click` and then dismisses the toast;
 /// its label, never blank, is what it shows and what it is read as.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct ToastAction {
+    /// Label presented for the toast action.
     pub label: Spoken,
+    /// Runs when the user activates the toast action.
     pub on_click: gui::Callback<()>,
+}
+
+impl ToastAction {
+    /// Creates the toast action from its required fields.
+    #[must_use]
+    pub fn new(label: Spoken, on_click: gui::Callback<()>) -> Self {
+        Self { label, on_click }
+    }
+    setters!(
+        label: Spoken,
+        on_click: gui::Callback<()>,
+    );
 }
 
 /// What a toast says under its title: vue-sonner's `description`, a
 /// string or a component.
 #[derive(Clone)]
 pub enum ToastDescription {
+    /// Displays a plain-text description below the title.
     Text(String),
     /// Builds custom description content when the notification is shown or updated.
     View(Rc<dyn Fn() -> Element>),
@@ -87,12 +109,25 @@ pub type ToastClass = Rc<dyn Fn(gui::Style) -> gui::Style>;
 
 /// What a toast says.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct Toast {
+    /// Selects the notification’s status treatment.
     pub kind: ToastKind,
+    /// Heading shown in the notification.
     pub title: String,
+    /// Optional supporting content below the notification title.
     pub description: Option<ToastDescription>,
+    /// Optional control displayed alongside the notification.
     pub action: Option<ToastAction>,
+    /// Optional transformation applied to the toast node.
     pub class: Option<ToastClass>,
+}
+
+impl Toast {
+    setters!(
+        kind: ToastKind,
+        title: String,
+    );
 }
 
 impl Toast {
@@ -108,6 +143,7 @@ impl Toast {
         }
     }
 
+    /// Supplies secondary text describing the component.
     #[must_use]
     pub fn description(mut self, description: impl Into<String>) -> Self {
         self.description = Some(ToastDescription::Text(description.into()));
@@ -167,18 +203,17 @@ impl Toast {
         if let Some(a) = &self.action {
             announcement = announcement.action(&a.label);
         }
-        ShowOptions {
-            sensitivity: Sensitivity::Background,
-            lifetime: Lifetime::Toaster,
-            status: match self.kind {
+        ShowOptions::default()
+            .sensitivity(Sensitivity::Background)
+            .lifetime(Lifetime::Toaster)
+            .status(match self.kind {
                 ToastKind::Loading => ToastStatus::Loading,
                 ToastKind::Success => ToastStatus::Success,
                 ToastKind::Error => ToastStatus::Error,
                 ToastKind::Default | ToastKind::Info | ToastKind::Warning => ToastStatus::Plain,
-            },
-            anchor: None,
-            announcement,
-        }
+            })
+            .anchor(None)
+            .announcement(announcement)
     }
 }
 
@@ -325,7 +360,7 @@ pub mod toast {
 
 /// The next toast's id.
 fn fresh_id() -> ToastId {
-    ToastId(gui::engine::unique_id(&NEXT))
+    ToastId::new(gui::engine::unique_id(&NEXT))
 }
 
 /// The toaster (`<Toaster />`): the toasts over the window's bottom-right
@@ -337,17 +372,13 @@ pub fn toaster() -> Element {
         || true,
         || {
             let store = Store {
-                toasts: Toaster::new(ToasterOptions {
-                    duration: Some(LIFETIME),
-                    hotkey: Hotkey {
-                        key: Key::Character("t".into()),
-                        modifiers: Modifiers {
-                            alt: true,
-                            ..Modifiers::default()
-                        },
-                    },
-                    ..ToasterOptions::default()
-                }),
+                toasts: Toaster::new(
+                    ToasterOptions::default().duration(Some(LIFETIME)).hotkey(
+                        Hotkey::default()
+                            .key(Key::Character("t".into()))
+                            .modifiers(Modifiers::default().alt(true)),
+                    ),
+                ),
             };
             // In the toasters while mounted: a setup never pushes into the
             // shared list (one that never mounts, a cold re-render's, leaves it).
@@ -639,7 +670,7 @@ fn toast_box(store: Store, row: ToastItem, depth: impl Fn() -> f32 + Copy + 'sta
     let toasts = store.toasts;
     surface
         .named("toast")
-        .key(id.0)
+        .key(id.get())
         // Swiped, it follows the pointer, with no transition while it does
         // (vue-sonner's `--swipe-amount`, `[data-swiping=true]`).
         .translate_x(move || Calc::px(toasts.swipe_offset(id).map_or(0.0, |o| o.0)))
@@ -654,7 +685,7 @@ fn toast_box(store: Store, row: ToastItem, depth: impl Fn() -> f32 + Copy + 'sta
             Animation::exit()
                 .slide(Slide::Y(Calc::fraction(1.0)))
                 .fade(0.0)
-                .iterations(0.5),
+                .iterations(Some(0.5)),
         )
         .top(0.0)
         .bottom(0.0)

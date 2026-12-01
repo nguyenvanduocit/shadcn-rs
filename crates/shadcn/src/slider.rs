@@ -19,6 +19,7 @@ const TRACK: f32 = 6.0;
 const THUMB: f32 = 16.0;
 const OVERHANG: f32 = (TRACK - THUMB) / 2.0;
 
+/// Configures the values of the thumbs and the numeric limits and step shared by them.
 #[derive(Clone)]
 pub struct SliderRoot {
     value: Bind<Vec<f64>>,
@@ -64,34 +65,42 @@ impl Styled for SliderRoot {
     }
 }
 impl SliderRoot {
+    /// Binds the current value to a caller-supplied model.
     pub fn model(mut self, model: impl Into<Model<Vec<f64>>>) -> Self {
         self.value = self.value.with_model(model);
         self
     }
+    /// Sets the initial value for locally managed state.
     pub fn default_value(mut self, value: Vec<f64>) -> Self {
         self.value = self.value.with_default(value);
         self
     }
+    /// Calls the supplied callback with the updated value.
     pub fn on_change(mut self, f: impl Into<gui::Callback<Vec<f64>>>) -> Self {
         self.value = self.value.on_change(f);
         self
     }
+    /// Sets the lower bound for the slider value.
     pub fn min<M>(mut self, v: impl IntoValue<f64, M>) -> Self {
         self.min = Prop(v.into_value());
         self
     }
+    /// Sets the upper bound for the slider value.
     pub fn max<M>(mut self, v: impl IntoValue<f64, M>) -> Self {
         self.max = Prop(v.into_value());
         self
     }
+    /// Sets the interval used when stepping the numeric value.
     pub fn step<M>(mut self, v: impl IntoValue<f64, M>) -> Self {
         self.step = Prop(v.into_value());
         self
     }
+    /// Controls whether the user can interact with the control.
     pub fn disabled<M>(mut self, v: impl IntoValue<bool, M>) -> Self {
         self.disabled = Prop(v.into_value());
         self
     }
+    /// Sets the node name used by inspection and test queries.
     pub fn named(mut self, name: &'static str) -> Self {
         self.name = name;
         self
@@ -104,16 +113,14 @@ impl IntoElement for SliderRoot {
             let slider = Slider::new(gui::component::once::use_model(self.value), use_direction(None));
             let config = move || {
                 (
-                    SliderConfig {
-                        min: self.min.get(),
-                        max: self.max.get(),
-                        step: self.step.get(),
-                        orientation: match self.orientation.get() {
+                    SliderConfig::default()
+                        .min(self.min.get())
+                        .max(self.max.get())
+                        .step(self.step.get())
+                        .orientation(match self.orientation.get() {
                             Orientation::Horizontal => Axis::Horizontal,
                             Orientation::Vertical => Axis::Vertical,
-                        },
-                        ..SliderConfig::default()
-                    },
+                        }),
                     Availability::from_disabled(self.disabled.get()),
                 )
             };
@@ -209,20 +216,18 @@ fn thumb(slider: Slider, i: usize) -> Div {
         .border_color(move || t.colors().primary)
         .background(Color::WHITE)
         .shadow([
-            Shadow {
-                x: 0.0,
-                y: 1.0,
-                blur: 3.0,
-                spread: 0.0,
-                color: Color::BLACK.opacity(0.1),
-            },
-            Shadow {
-                x: 0.0,
-                y: 1.0,
-                blur: 2.0,
-                spread: -1.0,
-                color: Color::BLACK.opacity(0.1),
-            },
+            Shadow::default()
+                .x(0.0)
+                .y(1.0)
+                .blur(3.0)
+                .spread(0.0)
+                .color(Color::BLACK.opacity(0.1)),
+            Shadow::default()
+                .x(0.0)
+                .y(1.0)
+                .blur(2.0)
+                .spread(-1.0)
+                .color(Color::BLACK.opacity(0.1)),
         ])
         .with_interaction(|d, it| {
             d.ring(move || (it.hovered() || it.focus_visible()).then(|| Ring::new(4.0, t.colors().ring.opacity(0.5))))

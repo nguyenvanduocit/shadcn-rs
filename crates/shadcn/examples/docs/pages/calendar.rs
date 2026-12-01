@@ -172,20 +172,18 @@ fn framed<S: Styled>(d: S) -> S {
         .border(1.0)
         .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
         .shadow([
-            Shadow {
-                x: 0.0,
-                y: 1.0,
-                blur: 3.0,
-                spread: 0.0,
-                color: gui::Color::BLACK.opacity(0.1),
-            },
-            Shadow {
-                x: 0.0,
-                y: 1.0,
-                blur: 2.0,
-                spread: -1.0,
-                color: gui::Color::BLACK.opacity(0.1),
-            },
+            Shadow::default()
+                .x(0.0)
+                .y(1.0)
+                .blur(3.0)
+                .spread(0.0)
+                .color(gui::Color::BLACK.opacity(0.1)),
+            Shadow::default()
+                .x(0.0)
+                .y(1.0)
+                .blur(2.0)
+                .spread(-1.0)
+                .color(gui::Color::BLACK.opacity(0.1)),
         ])
 }
 
@@ -425,7 +423,7 @@ pub fn render() -> Render {
                 .gap(8.0)
                 .child(gui::text_bound(move || {
                     let fields = system.fields(persian_day());
-                    format!("{}/{}/{}", fields.year, fields.month, fields.day)
+                    format!("{}/{}/{}", fields.year(), fields.month(), fields.day())
                 }))
                 .child(gui::text_bound(move || {
                     format!(

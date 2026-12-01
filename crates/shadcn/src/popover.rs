@@ -25,36 +25,43 @@ impl Styled for PopoverPanel<'_> {
 }
 
 impl PopoverPanel<'_> {
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.root = self.root.child(child);
         self
     }
 
+    /// Appends the supplied children in iterator order.
     pub fn children<E: IntoElement>(mut self, children: impl IntoIterator<Item = E>) -> Self {
         self.root = self.root.children(children);
         self
     }
 
+    /// Chooses the side of the anchor on which the panel opens.
     pub fn side(mut self, side: Side) -> Self {
         self.placement = self.placement.side(side);
         self
     }
 
+    /// Aligns the panel along the chosen side of its anchor.
     pub fn align(mut self, align: SideAlign) -> Self {
         self.placement = self.placement.align(align);
         self
     }
 
+    /// Controls whether opening the panel moves focus into it.
     pub fn open_auto_focus(mut self, auto_focus: bool) -> Self {
         self.auto_focus = auto_focus;
         self
     }
 
+    /// Keeps the panel mounted while it is closed.
     pub fn force_mount(mut self) -> Self {
         self.force_mount = true;
         self
     }
 
+    /// Adds a control that dismisses the enclosing panel.
     pub fn close(self, button: impl Into<Div>) -> Self {
         let button = button.into();
         self.child(gui::component::once::component(move || {
@@ -66,6 +73,7 @@ impl PopoverPanel<'_> {
     }
 }
 
+/// Connects the trigger and anchored panel to an open-state binding and dismissal policy.
 pub struct PopoverRoot {
     root: Div,
     trigger: Div,
@@ -77,6 +85,7 @@ pub struct PopoverRoot {
     open: Bind<bool>,
 }
 
+/// Builds the popover with the supplied trigger. Reads `Popover`, `PopoverForeground`, `Border` from the theme.
 pub fn popover(
     trigger: impl Into<Div>,
     build: impl for<'s> FnOnce(PopoverPanel<'s>) -> PopoverPanel<'s>,
@@ -107,11 +116,9 @@ pub fn popover(
         anchor: None,
         panel: panel.root,
         placement: panel.placement,
-        options: PopoverOptions {
-            keep_mounted: panel.force_mount,
-            open_auto_focus: panel.auto_focus,
-            ..Default::default()
-        },
+        options: PopoverOptions::default()
+            .keep_mounted(panel.force_mount)
+            .open_auto_focus(panel.auto_focus),
         open: Bind::default(),
     }
 }
@@ -130,6 +137,7 @@ impl PopoverRoot {
         self
     }
 
+    /// Supplies the node used to position the popover.
     pub fn anchor(mut self, anchor: Div) -> Self {
         self.anchor = Some(anchor.key(primitives::popover::ANCHOR_KEY).into_element());
         self
@@ -147,26 +155,31 @@ impl PopoverRoot {
         self
     }
 
+    /// Binds whether the panel is open to the supplied model.
     pub fn open(mut self, open: impl Into<Model<bool>>) -> Self {
         self.open = self.open.with_model(open);
         self
     }
 
+    /// Sets the initial open state for an uncontrolled panel.
     pub fn default_open(mut self, open: bool) -> Self {
         self.open = self.open.with_default(open);
         self
     }
 
+    /// Reports the updated open state to the supplied callback.
     pub fn on_open_change(mut self, f: impl Into<gui::Callback<bool>>) -> Self {
         self.open = self.open.on_change(f);
         self
     }
 
+    /// Controls whether the open panel restricts interaction with the rest of the app.
     pub fn modal(mut self, modal: bool) -> Self {
         self.options.modal = modal;
         self
     }
 
+    /// Installs a callback that can veto dismissal.
     pub fn on_dismiss(mut self, f: impl Into<Veto>) -> Self {
         self.options.veto = Some(f.into());
         self

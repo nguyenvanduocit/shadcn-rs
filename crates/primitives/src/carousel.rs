@@ -162,6 +162,7 @@ pub const DRAG_START: f32 = 3.0;
 pub const CLICK_SLOP: f32 = 10.0;
 /// How far a swipe goes, or how fast (px/ms), to change a faded slide (`:24-25`).
 pub const SWIPE_DISTANCE: f32 = 40.0;
+/// Release speed in pixels per millisecond used to recognize a slide-changing swipe.
 pub const SWIPE_VELOCITY: f32 = 0.3;
 /// How far ahead the release velocity projects, in ms (`:27`).
 pub const PROJECTION: f32 = 120.0;
@@ -338,25 +339,46 @@ fn release_velocity(samples: &[(f32, f32)], now: f32) -> f32 {
 
 /// How a rotation moves the track.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Pace {
     /// One snap every `delay` (reka's `autoplay`, Embla's Autoplay); after
     /// the last back to the first, or a stop there with `stop_on_last`
     /// (ignored on a track that goes round).
-    Step { delay: Duration, stop_on_last: bool },
+    Step {
+        /// Time between automatic slide changes.
+        delay: Duration,
+        /// Stops at the last slide on a non-looping track.
+        stop_on_last: bool,
+    },
     /// On and on at `speed` px/s (reka's `autoScroll`, Embla's AutoScroll),
     /// towards the start with `backward`; it stops at an end of a track
     /// that does not go round.
-    Scroll { speed: f32, backward: bool },
+    Scroll {
+        /// Distance travelled per second in pixels.
+        speed: f32,
+        /// Moves toward the start of the track when enabled.
+        backward: bool,
+    },
 }
 
 /// How a carousel rotates.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Rotation {
+    /// Chooses timed slide changes or continuous scrolling.
     pub pace: Pace,
     /// The mouse over the carousel pauses it until it leaves.
     pub pause_on_hover: bool,
     /// The user's keys, presses, drags and wheel stop it.
     pub stop_on_interaction: bool,
+}
+
+impl Rotation {
+    setters!(const
+        pace: Pace,
+        pause_on_hover: bool,
+        stop_on_interaction: bool,
+    );
 }
 
 impl Rotation {
@@ -400,6 +422,7 @@ impl Default for Rotation {
 
 /// What the caller decides of a carousel, read when it is used.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CarouselOptions {
     /// The axis the slides run along.
     pub orientation: Axis,
@@ -431,6 +454,22 @@ pub struct CarouselOptions {
     pub duration: Duration,
 }
 
+impl CarouselOptions {
+    setters!(const
+        orientation: Axis,
+        per_view: f32,
+        wrap: bool,
+        fade: bool,
+        auto_height: bool,
+        at_end: Availability,
+        draggable: bool,
+        drag_free: bool,
+        skip_snaps: bool,
+        wheel: bool,
+        duration: Duration,
+    );
+}
+
 impl Default for CarouselOptions {
     fn default() -> Self {
         Self {
@@ -452,10 +491,15 @@ impl Default for CarouselOptions {
 /// What a screen reader is told: English strings by default; the numbers
 /// count from 1.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct CarouselNames {
+    /// Localized role description for the carousel container.
     pub carousel: String,
+    /// Localized role description for an individual slide.
     pub slide: String,
+    /// Accessible name for the button that moves back one slide.
     pub previous: String,
+    /// Accessible name for the button that advances one slide.
     pub next: String,
     /// A slide's name, of its number and the count ("2 of 5").
     pub slide_label: Rc<dyn Fn(usize, usize) -> String>,
@@ -467,7 +511,23 @@ pub struct CarouselNames {
     pub indicator: Rc<dyn Fn(usize) -> String>,
     /// The rotation button while it rotates, and while it does not.
     pub stop_rotation: String,
+    /// Accessible name for the rotation button while rotation is stopped.
     pub start_rotation: String,
+}
+
+impl CarouselNames {
+    setters!(
+        carousel: String,
+        slide: String,
+        previous: String,
+        next: String,
+        slide_label: Rc<dyn Fn(usize, usize) -> String>,
+        indicators: String,
+        tab: Rc<dyn Fn(usize) -> String>,
+        indicator: Rc<dyn Fn(usize) -> String>,
+        stop_rotation: String,
+        start_rotation: String,
+    );
 }
 
 impl std::fmt::Debug for CarouselNames {
@@ -602,6 +662,7 @@ struct State {
     present: WorldRefCell<HashSet<SlideKey>>,
     /// The slides and heights those passes stepped through: the measure of
     /// their work, for tests.
+    #[cfg(any(test, feature = "testing"))]
     prune_work: WorldCell<u64>,
 }
 
@@ -731,6 +792,7 @@ impl Carousel {
                 pending: WorldCell::new("a carousel's pending snap", None),
                 scrolling: WorldCell::new("a carousel's auto-scroll", None),
                 present: WorldRefCell::new("a carousel's slides laid out", HashSet::new()),
+                #[cfg(any(test, feature = "testing"))]
                 prune_work: WorldCell::new("a carousel's prune work (tests)", 0),
             }),
         };
@@ -761,13 +823,16 @@ impl Carousel {
                 let mut present = me.state.with_untracked(|s| s.present.take());
                 present.clear();
                 present.extend(now.iter().copied());
+                #[cfg(any(test, feature = "testing"))]
                 let kept = me.heights.with_untracked(HashMap::len);
+                #[cfg(any(test, feature = "testing"))]
                 let steps = u64::try_from(now.len().saturating_add(kept)).unwrap_or(u64::MAX);
                 if me.heights.with_untracked(|h| h.keys().any(|k| !present.contains(k))) {
                     me.heights.update(|h| h.retain(|k, _| present.contains(k)));
                 }
                 if me.state.is_alive() {
                     me.state.with_untracked(|s| {
+                        #[cfg(any(test, feature = "testing"))]
                         s.prune_work.set(s.prune_work.get().saturating_add(steps));
                         s.present.replace(present);
                     });
@@ -853,7 +918,7 @@ impl Carousel {
         me
     }
 
-    /// Tell a screen reader the parts by `names` from now on.
+    /// Replace the accessible names for slides, their indicators and the navigation controls.
     pub fn set_names(self, names: CarouselNames) {
         self.state.update(|s| s.names = names);
     }
@@ -1853,6 +1918,7 @@ impl Carousel {
     /// The slides and heights the passes letting go of heights stepped
     /// through so far: the measure of their work.
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn prune_work(self) -> u64 {
         if !self.state.is_alive() {
             return 0;
@@ -1863,6 +1929,7 @@ impl Carousel {
     /// How many slides the carousel keeps anything of (their place, their
     /// height, their snap's nodes): those laid out.
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn kept_slides(self) -> usize {
         let order = self.order.with_untracked(Vec::len);
         self.heights

@@ -3,7 +3,7 @@
 //! - The **platform thread** (the main thread, as winit and AccessKit want)
 //!   runs the event loop, the accessibility adapter, the input method and
 //!   the cursor. It stamps each event with when it arrived and what was on
-//!   screen then ([`Presented`]), and forwards it: the wheel to the render
+//!   screen then (`Presented`), and forwards it: the wheel to the render
 //!   thread, everything else to the UI thread. It never runs component
 //!   code, layout or GPU work.
 //! - The **UI thread** owns the reactive runtime (thread-local, `!Send`),
@@ -57,35 +57,50 @@ use crate::text::Glyphs;
 /// Input the window passes to its [`WindowHandler`], in logical pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
+    /// The pointer moved to a position in window coordinates.
     PointerMoved {
+        /// Horizontal position from the left edge in logical pixels.
         x: f32,
+        /// Vertical position from the top edge in logical pixels.
         y: f32,
     },
+    /// The pointer left the window and no longer designates a hovered node.
     PointerLeft,
     /// The window lost the keyboard focus: every pointer down is cancelled,
     /// as Chrome sends `pointercancel` and `lostpointercapture` then.
     Blur,
+    /// The primary pointer button was pressed at this position.
     MouseDown {
+        /// Horizontal position from the left edge in logical pixels.
         x: f32,
+        /// Vertical position from the top edge in logical pixels.
         y: f32,
     },
+    /// The primary pointer button was released at this position.
     MouseUp {
+        /// Horizontal position from the left edge in logical pixels.
         x: f32,
+        /// Vertical position from the top edge in logical pixels.
         y: f32,
     },
     /// A button other than the primary went down: the secondary (right)
     /// one, the middle one, or another (back, forward). Only a press counts;
     /// their releases do nothing in `gui`.
     ButtonDown {
+        /// Horizontal position from the left edge in logical pixels.
         x: f32,
+        /// Vertical position from the top edge in logical pixels.
         y: f32,
+        /// Which non-primary button was pressed.
         button: crate::layer::PointerButton,
     },
     /// Scroll by this many pixels (positive moves the content up / left)
     /// on the UI thread: the devtools' wheel. The platform's wheel scrolls
     /// on the render thread ([`crate::compositor`]).
     Wheel {
+        /// Horizontal scroll distance in logical pixels. Positive moves content left.
         dx: f32,
+        /// Vertical scroll distance in logical pixels. Positive moves content up.
         dy: f32,
     },
     /// The platform's wheel at `(x, y)`, which the render thread hands on
@@ -95,12 +110,15 @@ pub enum Input {
         /// Where and when, and its place in its gesture: the UI latches
         /// a gesture as the compositor does.
         step: crate::compositor::WheelStep,
+        /// Horizontal scroll distance in logical pixels. Positive moves content left.
         dx: f32,
+        /// Vertical scroll distance in logical pixels. Positive moves content up.
         dy: f32,
         /// The node it was over in that frame, which it goes to while it
         /// is there.
         target: Option<crate::compositor::HitTarget>,
     },
+    /// Deliver a keyboard event to the focused target.
     Key(KeyEvent),
     /// A key held down, sent again by the platform: a key press, but Space
     /// presses the focused control once per press (a browser activates a
@@ -112,6 +130,7 @@ pub enum Input {
     Ime(ImeEvent),
     /// Assistive technology asked a node to act (press, focus, set its value).
     Act(accesskit::ActionRequest),
+    /// Replace the set of held keyboard modifiers.
     Modifiers(Modifiers),
 }
 
@@ -144,10 +163,13 @@ impl Input {
 
 /// When the UI should run its next frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct Wake {
+    /// Request a frame to redraw the window.
     pub redraw: bool,
     /// Run the next frame too: something the UI lays out moves.
     pub animating: bool,
+    /// Earliest timer deadline at which the UI needs another turn.
     pub next_timer: Option<Instant>,
 }
 
@@ -935,6 +957,7 @@ pub(crate) fn run_ui_loop(handler: &mut dyn WindowHandler, messages: Vec<ToUi>) 
     ui_loop(handler, &rx, &mut link, &|_| {}, "test");
 }
 
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn measure_live_frames(handler: &mut dyn WindowHandler, frames: usize) -> Option<crate::heap::ThreadHeap> {
     let (tx, render) = mpsc::channel();
     let mut link = RenderLink {
@@ -2118,6 +2141,7 @@ pub struct Offscreen {
 impl Offscreen {
     #[doc(hidden)]
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn field_writer_name(&self) -> Option<&str> {
         self.threads
             .field

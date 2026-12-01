@@ -6,7 +6,8 @@
 use std::time::{Duration, Instant};
 
 /// The process's use of the machine at one moment.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Usage {
     /// CPU time spent since the process started, every thread's.
     pub cpu: Option<Duration>,

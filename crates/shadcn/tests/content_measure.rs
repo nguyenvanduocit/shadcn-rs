@@ -7,16 +7,8 @@ fn a_mounted_tinted_bubble_follows_the_accent_across_schemes() -> Result<(), gui
     let original = handle.get();
     let mut scene = Scenario::measuring(
         || {
-            once::component(|| {
-                bubble(
-                    BubbleProps {
-                        variant: shadcn::BubbleVariant::Tinted,
-                        ..Default::default()
-                    },
-                    "Reply",
-                )
-            })
-            .into_element()
+            once::component(|| bubble(BubbleProps::default().variant(shadcn::BubbleVariant::Tinted), "Reply"))
+                .into_element()
         },
         180,
         64,
@@ -50,34 +42,203 @@ use gui::prelude::*;
 use gui::{Scenario, ScenarioError, Signal, text_bound};
 use shadcn::{BubbleProps, MessageProps, bubble, message, message_scroller, message_scroller_provider};
 
+#[global_allocator]
+static HEAP: gui::heap::Counting = gui::heap::COUNTING;
+
+#[test]
+#[ignore = "score.py --measure"]
+#[expect(clippy::print_stdout, reason = "score.py records allocation counts")]
+fn highlighted_siblings_share_grammar_assets() -> Result<(), ScenarioError> {
+    fn mount(n: usize) -> Result<gui::heap::ThreadHeap, ScenarioError> {
+        let before = gui::heap::thread().expect("counting allocator installed");
+        let mut scene = Scenario::measuring(
+            move || {
+                gui::div()
+                    .children((0..n).map(|_| {
+                        shadcn::code_block(Default::default(), Default::default(), "let x = 1;").language("rust")
+                    }))
+                    .into_element()
+            },
+            320,
+            180,
+            1.0,
+        )?;
+        scene.settle()?;
+        Ok(gui::heap::thread().expect("counting allocator installed").since(before))
+    }
+    mount(1)?;
+    let one = mount(1)?;
+    let four = mount(4)?;
+    let alloc = four.allocations.saturating_sub(one.allocations);
+    let bytes = four.allocated.saturating_sub(one.allocated);
+    println!("CODE-MEASURE code/three_more_blocks: alloc {alloc} bytes {bytes}");
+    assert!(
+        alloc < 3_000 && bytes < 1_500_000,
+        "three extra blocks allocated {alloc} times, {bytes} bytes"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "score.py --measure"]
+#[expect(clippy::print_stdout, reason = "score.py records the frame counts")]
+fn code_stream_keeps_a_partially_written_line_mounted() -> Result<(), ScenarioError> {
+    let source = Signal::new("let first = 0;\nlet middle = 1;\nlet tail = 2".to_owned());
+    let mut scene = Scenario::measuring(
+        move || {
+            shadcn::code_block(Default::default(), Default::default(), source)
+                .language("rust")
+                .into_element()
+        },
+        360,
+        120,
+        1.0,
+    )?;
+    scene.settle()?;
+    let row_ids = |s: &Scenario| {
+        s.last()
+            .nodes
+            .iter()
+            .filter(|n| n.name == Some("code-block-line"))
+            .map(|n| n.id)
+            .collect::<Vec<_>>()
+    };
+    let mut prior_rows = row_ids(&scene);
+    assert_eq!(prior_rows.len(), 3);
+    let mut previous_bindings = None;
+    for (case, code, added) in [
+        ("append_chunk", "let first = 0;\nlet middle = 1;\nlet tail = 23", 0),
+        ("append_chunk", "let first = 0;\nlet middle = 1;\nlet tail = 234", 0),
+        (
+            "new_line_chunk",
+            "let first = 0;\nlet middle = 1;\nlet tail = 234\nnext();",
+            1,
+        ),
+        (
+            "edit_middle",
+            "let first = 0;\nlet middle = 3;\nlet tail = 234\nnext();",
+            0,
+        ),
+    ] {
+        let before = gui::component::stats();
+        scene.act("edit code", || source.set(code.to_owned()));
+        let frame = scene.frame("stream")?;
+        let after = gui::component::stats();
+        let setups = after.setups.saturating_sub(before.setups);
+        let unmounts = after.unmounts.saturating_sub(before.unmounts);
+        let bindings = frame.bindings;
+        let shaped_lines = frame.shaped;
+        let retokenized_lines = gui::reactive::probes()
+            .into_iter()
+            .find(|probe| probe.label == "code block lines retokenized")
+            .expect("mounted code block counter")
+            .value
+            .parse::<usize>()
+            .expect("line count");
+        println!(
+            "CODE-MEASURE code/{case}: setups {setups} unmounts {unmounts} bindings {bindings} retokenized_lines {retokenized_lines} shaped_lines {shaped_lines}"
+        );
+        let rows = row_ids(&scene);
+        assert!(rows.starts_with(&prior_rows));
+        assert_eq!(rows.len().saturating_sub(prior_rows.len()), added);
+        prior_rows = rows;
+        assert!(setups <= u64::try_from(added).expect("one row"));
+        assert_eq!((unmounts, retokenized_lines), (0, 1), "{case}");
+        assert!(shaped_lines <= 1, "{case} shaped {shaped_lines} paragraphs");
+        if case == "append_chunk"
+            && let Some(previous) = previous_bindings.replace(bindings)
+        {
+            assert_eq!(bindings, previous);
+        }
+        for line in code.lines() {
+            assert!(
+                scene.last().nodes.iter().any(|node| matches!(&node.content,
+                gui::layout::Content::Text { content, .. } if content.as_ref() == line)),
+                "missing {line}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn code_block_truncation_reuses_the_surviving_rows() -> Result<(), ScenarioError> {
+    let source = Signal::new("/*\ncomment\n*/\nvalue".to_owned());
+    let marked = Signal::new(false);
+    let mut scene = Scenario::measuring(
+        move || {
+            shadcn::code_block(Default::default(), Default::default(), source)
+                .language("rust")
+                .mark(move |i, _| {
+                    if i == 1 && marked.get() {
+                        shadcn::CodeBlockLineVariant::Added
+                    } else {
+                        Default::default()
+                    }
+                })
+                .into_element()
+        },
+        320,
+        180,
+        1.0,
+    )?;
+    scene.settle()?;
+    let rows = |s: &Scenario| {
+        s.last()
+            .nodes
+            .iter()
+            .filter(|n| n.name == Some("code-block-line"))
+            .map(|n| n.id)
+            .collect::<Vec<_>>()
+    };
+    let initial = rows(&scene);
+    assert_eq!(initial.len(), 4);
+    scene.act("change the marker", || marked.set(true));
+    scene.settle()?;
+    assert_eq!(rows(&scene), initial);
+    let second = initial.get(1).expect("second row");
+    assert!(
+        scene
+            .last()
+            .nodes
+            .iter()
+            .any(|n| n.id == *second && n.look.background.is_some())
+    );
+    scene.act("truncate during a multiline token", || {
+        source.set("/*\nstill open".to_owned())
+    });
+    scene.settle()?;
+    assert_eq!(rows(&scene), initial.get(..2).expect("two surviving rows"));
+    scene.act("close the comment", || source.set("/*\nstill open\n*/".to_owned()));
+    scene.settle()?;
+    let final_rows = rows(&scene);
+    assert_eq!(final_rows.len(), 3);
+    assert_eq!(final_rows.get(..2), initial.get(..2));
+    Ok(())
+}
+
 fn resting_chart_pointer(resize: bool) -> Result<(), ScenarioError> {
     use shadcn::{ChartCrosshair, ChartMark, ChartRow, ChartSeries, ChartXy, chart_xy};
     let width = Signal::new(if resize { 180_u16 } else { 420 });
     let count = Signal::new(2_u16);
-    let chart = move || ChartXy {
-        mark: if resize {
-            ChartMark::Bar {
-                group_padding: 0.0,
-                bar_padding: 0.0,
-            }
-        } else {
-            ChartMark::Line
-        },
-        config: vec![ChartSeries {
-            label: "Series".into(),
-            color: gui::Color::BLACK,
-        }],
-        rows: (0..count.get())
-            .map(|i| ChartRow {
-                x: f32::from(i),
-                tick: i.to_string(),
-                label: format!("Group {i}"),
-                values: vec![1.0],
-            })
-            .collect(),
-        axes: false,
-        y_ticks: None,
-        crosshair: Some(ChartCrosshair::default()),
+    let chart = move || {
+        ChartXy::new(
+            if resize {
+                ChartMark::Bar {
+                    group_padding: 0.0,
+                    bar_padding: 0.0,
+                }
+            } else {
+                ChartMark::Line
+            },
+            vec![ChartSeries::new("Series".into(), gui::Color::BLACK)],
+            (0..count.get())
+                .map(|i| ChartRow::new(f32::from(i), i.to_string(), format!("Group {i}"), vec![1.0]))
+                .collect(),
+        )
+        .axes(false)
+        .y_ticks(None)
+        .crosshair(Some(ChartCrosshair::default()))
     };
     let make = move || {
         gui::div()
@@ -133,13 +294,13 @@ fn resting_pointer_tracks_chart_append() -> Result<(), ScenarioError> {
 
 #[test]
 fn code_block_body_padding_survives_header_and_footer() -> Result<(), ScenarioError> {
-    use shadcn::{code_block, code_block_lines};
+    use shadcn::code_block;
     let bottom = Signal::new(32_u16);
     let mut scene = Scenario::measuring(
         move || {
             let mut root = gui::div();
             for order in 0..3 {
-                let block = code_block(Default::default(), Default::default(), code_block_lines("one"));
+                let block = code_block(Default::default(), Default::default(), "one");
                 fn parts(b: shadcn::CodeBlock<'_>) -> shadcn::CodeBlock<'_> {
                     b.header(None, "Title", Vec::<gui::Div>::new())
                         .footer(|p| p.child("Footer"))
@@ -182,7 +343,7 @@ fn floating_code_actions_keep_the_callers_fill_and_ring() -> Result<(), Scenario
     let ink = Signal::new(gui::Color::hex(0x123456));
     let mut scene = Scenario::measuring(
         move || {
-            shadcn::code_block(Default::default(), Default::default(), shadcn::code_block_lines("one"))
+            shadcn::code_block(Default::default(), Default::default(), "one")
                 .floating_actions(|actions| {
                     [actions
                         .copy_button("one")
@@ -300,28 +461,22 @@ fn grouped_bars_fill_their_slot_and_keep_the_plot_when_data_changes() -> Result<
     let width = Signal::new(180_u16);
     let count = Signal::new(2_u16);
     let first_color = Signal::new(gui::Color::hex(0xff0000));
-    let chart = move || ChartXy {
-        mark: ChartMark::Bar {
-            group_padding: 0.0,
-            bar_padding: 0.0,
-        },
-        config: [("Left", first_color.get()), ("Right", gui::Color::BLACK)]
-            .map(|(label, color)| ChartSeries {
-                label: label.into(),
-                color,
-            })
-            .to_vec(),
-        rows: (0..count.get())
-            .map(|i| ChartRow {
-                x: f32::from(i),
-                tick: i.to_string(),
-                label: format!("Group {i}"),
-                values: vec![1.0, 1.0],
-            })
-            .collect(),
-        axes: false,
-        y_ticks: None,
-        crosshair: Some(ChartCrosshair::default()),
+    let chart = move || {
+        ChartXy::new(
+            ChartMark::Bar {
+                group_padding: 0.0,
+                bar_padding: 0.0,
+            },
+            [("Left", first_color.get()), ("Right", gui::Color::BLACK)]
+                .map(|(label, color)| ChartSeries::new(label.into(), color))
+                .to_vec(),
+            (0..count.get())
+                .map(|i| ChartRow::new(f32::from(i), i.to_string(), format!("Group {i}"), vec![1.0, 1.0]))
+                .collect(),
+        )
+        .axes(false)
+        .y_ticks(None)
+        .crosshair(Some(ChartCrosshair::default()))
     };
     let make = move || {
         gui::div()
@@ -392,24 +547,18 @@ fn chart_ticks_keep_their_data_positions_through_resize() -> Result<(), Scenario
         move || {
             gui::div()
                 .child(
-                    chart_xy(ChartXy {
-                        mark: ChartMark::Line,
-                        config: vec![ChartSeries {
-                            label: "Series".into(),
-                            color: gui::Color::BLACK,
-                        }],
-                        rows: [(0.0, "A"), (1.0, "B"), (4.0, "C")]
-                            .map(|(x, tick)| ChartRow {
-                                x,
-                                tick: tick.into(),
-                                label: tick.into(),
-                                values: vec![1.0],
-                            })
-                            .to_vec(),
-                        axes: true,
-                        y_ticks: Some(3.0),
-                        crosshair: None,
-                    })
+                    chart_xy(
+                        ChartXy::new(
+                            ChartMark::Line,
+                            vec![ChartSeries::new("Series".into(), gui::Color::BLACK)],
+                            [(0.0, "A"), (1.0, "B"), (4.0, "C")]
+                                .map(|(x, tick)| ChartRow::new(x, tick.into(), tick.into(), vec![1.0]))
+                                .to_vec(),
+                        )
+                        .axes(true)
+                        .y_ticks(Some(3.0))
+                        .crosshair(None),
+                    )
                     .width(move || f32::from(width.get()))
                     .height(100.0),
                 )
@@ -491,25 +640,19 @@ fn streaming_one_token_updates_one_visible_bubble() -> Result<(), ScenarioError>
 #[expect(clippy::print_stdout, reason = "score.py records the frame counts")]
 fn adding_a_chart_point() -> Result<(), ScenarioError> {
     use shadcn::{ChartMark, ChartRow, ChartSeries, ChartXy, chart_xy};
-    let point = |x: f32| ChartRow {
-        x,
-        tick: x.to_string(),
-        label: x.to_string(),
-        values: vec![x + 1.0],
-    };
+    let point = |x: f32| ChartRow::new(x, x.to_string(), x.to_string(), vec![x + 1.0]);
     let rows = Signal::new(vec![point(0.0), point(1.0)]);
     let mut scene = Scenario::measuring(
         move || {
-            chart_xy(move || ChartXy {
-                mark: ChartMark::Line,
-                config: vec![ChartSeries {
-                    label: "Sales".into(),
-                    color: shadcn::theme().primary,
-                }],
-                rows: rows.get(),
-                axes: true,
-                y_ticks: Some(3.0),
-                crosshair: None,
+            chart_xy(move || {
+                ChartXy::new(
+                    ChartMark::Line,
+                    vec![ChartSeries::new("Sales".into(), shadcn::theme().primary)],
+                    rows.get(),
+                )
+                .axes(true)
+                .y_ticks(Some(3.0))
+                .crosshair(None)
             })
             .height(180.0)
             .into_element()

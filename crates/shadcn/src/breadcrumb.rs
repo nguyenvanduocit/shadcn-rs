@@ -12,9 +12,12 @@ use crate::theme::{ColorRole, use_theme};
 #[derive(Clone, Copy)]
 pub struct BreadcrumbCx<'s>(Brand<'s>);
 
+/// Accumulates a wrapping trail of items from one breadcrumb scope.
 pub struct BreadcrumbList<'s>(Div, Brand<'s>);
+/// Holds content or a separator belonging to one breadcrumb trail.
 pub struct BreadcrumbItem<'s>(Div, Brand<'s>);
 
+/// Constructs a navigation trail from a list belonging to this breadcrumb scope.
 pub fn breadcrumb(
     build: impl for<'s> FnOnce(BreadcrumbCx<'s>) -> BreadcrumbList<'s> + Clone + 'static,
 ) -> gui::ComponentElement {
@@ -29,6 +32,7 @@ pub fn breadcrumb(
 }
 
 impl<'s> BreadcrumbCx<'s> {
+    /// Arranges trail entries in a wrapping row with muted-foreground text.
     pub fn list(self) -> BreadcrumbList<'s> {
         let theme = use_theme();
         // A long trail wraps at item boundaries.
@@ -47,6 +51,7 @@ impl<'s> BreadcrumbCx<'s> {
         )
     }
 
+    /// Creates a trail entry that can hold a link or current-page label.
     pub fn item(self) -> BreadcrumbItem<'s> {
         BreadcrumbItem(
             div()
@@ -60,24 +65,29 @@ impl<'s> BreadcrumbCx<'s> {
         )
     }
 
+    /// Creates a right-chevron divider between trail entries.
     pub fn separator(self) -> BreadcrumbItem<'s> {
         self.separator_of(Icon::ChevronRight)
     }
+    /// Creates a trail separator using the supplied glyph.
     pub fn separator_of(self, glyph: Icon) -> BreadcrumbItem<'s> {
         BreadcrumbItem(separator(glyph), self.0)
     }
 }
 
 impl<'s> BreadcrumbList<'s> {
+    /// Adds the supplied child at this position in the component.
     pub fn child(self, item: BreadcrumbItem<'s>) -> Self {
         Self(self.0.child(item.0), self.1)
     }
 }
 
 impl BreadcrumbItem<'_> {
+    /// Adds the supplied child at this position in the component.
     pub fn child(self, content: impl IntoElement) -> Self {
         Self(self.0.child(content), self.1)
     }
+    /// Appends the supplied separator glyph after the item content.
     pub fn with_separator(self, glyph: Icon) -> Self {
         self.child(separator(glyph))
     }
@@ -97,6 +107,7 @@ fn label<M>(value: impl IntoValue<String, M>) -> gui::Text {
     }
 }
 
+/// Builds the breadcrumb link from the supplied value. Reads `Foreground` from the theme.
 pub fn breadcrumb_link<M>(title: impl IntoValue<String, M>) -> Div {
     let theme = use_theme();
     div()

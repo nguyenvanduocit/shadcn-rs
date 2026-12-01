@@ -7,23 +7,35 @@ use crate::focus::StateLook;
 use crate::separator::{Orientation, separator};
 use crate::theme::{ColorRole, Tone, use_theme};
 
+/// Selects the visual treatment applied to the item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ItemVariant {
+    /// Uses the preset’s standard item treatment.
     #[default]
     Default,
+    /// Draws an outlined surface.
     Outline,
+    /// Uses a muted surface for lower emphasis.
     Muted,
 }
 
+/// Selects the dimensions used to lay out the item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ItemSize {
+    /// Uses the standard control dimensions.
     #[default]
     Default,
+    /// Uses the small size from the component’s scale.
     Sm,
 }
 
+/// Selects the visual treatment applied to the item media.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ItemMediaVariant {
+    /// Uses the preset’s standard item media treatment.
     #[default]
     Default,
     /// An icon with a default size of 16 pixels.
@@ -230,9 +242,11 @@ use crate::base_parts::{Content, Parts, build};
 pub struct ItemScope(ItemSize);
 
 /// The scope for the item content builder.
+#[non_exhaustive]
 pub struct ItemContentScope;
 
 /// The scope for the item group builder.
+#[non_exhaustive]
 pub struct ItemGroupScope;
 
 #[must_use]
@@ -249,6 +263,7 @@ pub fn item(
     build(item_node(variant, size), ItemScope(size), parts)
 }
 
+/// Builds the interactive link form of the item with the chosen size and visual variant.
 #[must_use]
 pub fn item_link(
     variant: ItemVariant,
@@ -258,12 +273,14 @@ pub fn item_link(
     build(item_link_node(variant, size), ItemScope(size), parts)
 }
 
+/// Arranges related item rows and separators in one group.
 #[must_use]
 pub fn item_group(parts: impl for<'s> FnOnce(Parts<'s, ItemGroupScope>) -> Parts<'s, ItemGroupScope>) -> Div {
     build(item_group_node(), ItemGroupScope, parts)
 }
 
 impl Parts<'_, ItemScope> {
+    /// Adds the leading media slot with the chosen frame for icons, images or arbitrary content.
     pub fn media(
         self,
         variant: ItemMediaVariant,
@@ -272,6 +289,7 @@ impl Parts<'_, ItemScope> {
         let node = item_media(variant, self.kind.0);
         self.child(build(node, Content, parts))
     }
+    /// Places media beside an item that includes supporting text.
     pub fn media_described(
         self,
         variant: ItemMediaVariant,
@@ -280,6 +298,7 @@ impl Parts<'_, ItemScope> {
         let node = item_media_described(variant, self.kind.0);
         self.child(build(node, Content, parts))
     }
+    /// Groups the title and supporting description within the row’s main content area.
     pub fn content(
         self,
         parts: impl for<'s> FnOnce(Parts<'s, ItemContentScope>) -> Parts<'s, ItemContentScope>,
@@ -287,14 +306,17 @@ impl Parts<'_, ItemScope> {
         let node = item_content();
         self.child(build(node, ItemContentScope, parts))
     }
+    /// Places auxiliary controls in the row’s action area.
     pub fn actions(self, parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>) -> Self {
         let node = item_actions();
         self.child(build(node, Content, parts))
     }
+    /// Adds a header region above the row’s main content.
     pub fn header(self, parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>) -> Self {
         let node = item_header();
         self.child(build(node, Content, parts))
     }
+    /// Adds the footer content below the main body.
     pub fn footer(self, parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>) -> Self {
         let node = item_footer();
         self.child(build(node, Content, parts))
@@ -302,12 +324,15 @@ impl Parts<'_, ItemScope> {
 }
 
 impl Parts<'_, ItemContentScope> {
+    /// Adds the title using the component’s heading treatment.
     pub fn title(self, value: impl IntoElement) -> Self {
         self.child(item_title(value))
     }
+    /// Supplies secondary text describing the component.
     pub fn description(self, value: impl Into<String>) -> Self {
         self.child(item_description(value))
     }
+    /// Places additional inline content alongside the supplied title.
     pub fn title_with(
         self,
         title: impl IntoElement,
@@ -318,6 +343,7 @@ impl Parts<'_, ItemContentScope> {
 }
 
 impl Parts<'_, ItemGroupScope> {
+    /// Inserts a divider between entries in the item group.
     pub fn separator(self) -> Self {
         self.child(item_separator())
     }

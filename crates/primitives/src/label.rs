@@ -52,6 +52,7 @@ impl Default for Label {
 }
 
 impl Label {
+    /// Allocates the node reference shared by a label and its control.
     #[must_use]
     pub fn new() -> Self {
         Self { node: NodeRef::new() }

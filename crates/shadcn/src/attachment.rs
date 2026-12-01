@@ -10,46 +10,76 @@ use gui::{Div, Icon, IconElement, Image, ImageSource, Text, div, icon, image, te
 use crate::button::{ButtonSize, ButtonVariant, button};
 use crate::theme::{ColorRole, use_theme};
 
+/// Selects the dimensions used to lay out the attachment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum AttachmentSize {
+    /// Pairs 14 px text with a 40 px media slot.
     #[default]
     Default,
+    /// Pairs 12 px text with a 32 px media slot.
     Sm,
+    /// Pairs 12 px text with a compact 28 px media slot.
     Xs,
 }
 
+/// Chooses a row or column layout for the file preview and details.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum AttachmentOrientation {
+    /// Uses the horizontal axis for layout.
     #[default]
     Horizontal,
+    /// Uses the vertical axis for layout.
     Vertical,
 }
 
 /// Where the file is in its upload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum AttachmentState {
     /// Picked, not sent yet: a dashed border.
     Idle,
+    /// Shows that file transfer is in progress.
     Uploading,
+    /// Shows that the transferred file is being processed.
     Processing,
+    /// Indicates that the operation failed.
     Error,
+    /// Shows the completed attachment.
     #[default]
     Done,
 }
 
+/// Selects the visual treatment applied to the attachment media.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum AttachmentMediaVariant {
+    /// Displays a glyph in the media slot.
     #[default]
     Icon,
+    /// Displays an image preview in the media slot.
     Image,
 }
 
 /// What an attachment's parts read from it (Vue's `data-size`, `data-orientation`, `data-state`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct AttachmentProps {
+    /// Size used to lay out the attachment.
     pub size: AttachmentSize,
+    /// Axis used to lay out the attachment.
     pub orientation: AttachmentOrientation,
+    /// Upload lifecycle state presented by the attachment.
     pub state: AttachmentState,
+}
+
+impl AttachmentProps {
+    setters!(const
+        size: AttachmentSize,
+        orientation: AttachmentOrientation,
+        state: AttachmentState,
+    );
 }
 
 /// Which parts an attachment holds: Vue's `has-data-[slot=…]` selectors,
@@ -63,6 +93,7 @@ struct AttachmentSlots {
 }
 
 /// The attachment's actions can only be added through its actions row.
+#[non_exhaustive]
 pub struct AttachmentActions;
 
 /// A file card. Its media and content determine its padding and width.
@@ -74,6 +105,7 @@ pub struct Attachment {
     trigger: bool,
 }
 
+/// Starts a file preview with the supplied size, orientation and upload state.
 pub fn attachment(props: AttachmentProps) -> Attachment {
     Attachment {
         props,
@@ -87,6 +119,7 @@ pub fn attachment(props: AttachmentProps) -> Attachment {
 }
 
 impl Attachment {
+    /// Adds the supplied preview in the chosen icon or image frame.
     pub fn media(mut self, variant: AttachmentMediaVariant, content: impl IntoElement) -> Self {
         self.slots.media = true;
         self.children
@@ -94,11 +127,13 @@ impl Attachment {
         self
     }
 
+    /// Adds the glyph in an icon media slot.
     pub fn icon(self, icon: Icon) -> Self {
         let glyph = attachment_icon(self.props, icon);
         self.media(AttachmentMediaVariant::Icon, glyph)
     }
 
+    /// Places the supplied image source in the preview slot.
     pub fn image(self, source: Option<ImageSource>) -> Self {
         self.media(AttachmentMediaVariant::Image, source.map(attachment_image))
     }
@@ -115,6 +150,7 @@ impl Attachment {
         self
     }
 
+    /// Groups the supplied controls in the file preview’s action area.
     pub fn actions(
         mut self,
         fill: impl for<'s> FnOnce(
@@ -126,6 +162,7 @@ impl Attachment {
         self
     }
 
+    /// Collects the configured slots and children into the styled root.
     pub fn build(self) -> Div {
         attachment_root(self.props, self.slots)
             .when(self.trigger, trigger_node)
@@ -134,10 +171,12 @@ impl Attachment {
 }
 
 impl crate::base_parts::Parts<'_, AttachmentActions> {
+    /// Appends an icon button to the file’s action area.
     pub fn action(self, icon: Icon) -> Self {
         self.child(attachment_action(icon))
     }
 
+    /// Appends an icon action and lets the caller configure its contents and handler.
     pub fn action_with(
         self,
         icon: Icon,
@@ -338,7 +377,7 @@ fn attachment_action(which: Icon) -> Div {
 
 /// Makes the whole attachment pressable (open, preview). Vue lays a
 /// transparent button over the card because HTML cannot nest buttons; here
-/// the card takes the press itself, and the [`attachment_action`] buttons
+/// the card takes the press itself, and the buttons added through [`Attachment::actions`]
 /// inside keep theirs, as the innermost handler wins.
 pub fn attachment_trigger(props: AttachmentProps) -> Attachment {
     Attachment {
@@ -376,11 +415,6 @@ pub fn attachment_group() -> Div {
         .min_width(0.0)
         .overflow_x(Overflow::Scroll)
         .overflow_y(Overflow::Hidden)
-        .mask(ScrollFade {
-            axis: Axis::Horizontal,
-            start: true,
-            end: true,
-            size: None,
-        })
+        .mask(ScrollFade::new(Axis::Horizontal).start(true).end(true).size(None))
         .scrollbar_hidden(true)
 }

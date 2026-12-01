@@ -15,15 +15,21 @@ use crate::color::Color;
 /// wide (logical pixels) where a column holds one, wicks `wick` wide,
 /// `up` where the close is at or above the open, else `down`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CandleParams {
+pub(crate) struct CandleParams {
+    /// Project the four price series into this data range.
     pub view: MarkView,
+    /// Width of a candle body in logical pixels.
     pub width: f32,
+    /// Width of the high-to-low wick in logical pixels.
     pub wick: f32,
+    /// Colour when the close is at or above the open.
     pub up: Color,
+    /// Colour when the close is below the open.
     pub down: Color,
 }
 
 impl CandleParams {
+    /// Pack the projection, widths and colours into the candle renderer's parameters.
     #[must_use]
     pub fn words(&self) -> Words {
         let mut w = [0; 64];
@@ -36,6 +42,7 @@ impl CandleParams {
         w
     }
 
+    /// Read candle settings from their packed parameter block.
     #[must_use]
     pub fn from_words(w: &Words) -> Self {
         let at = |i: usize| w.get(i).copied().unwrap_or(0);
@@ -49,6 +56,7 @@ impl CandleParams {
     }
 }
 
+/// Draw open, high, low and close series as candle bodies and wicks.
 pub struct Candles {
     page: ComputeId,
     merge: ComputeId,
@@ -126,8 +134,7 @@ impl ChunkKind for Candles {
             return;
         }
         let [bx, by, bw, bh] = frame.bounds;
-        let first = bx.floor();
-        let frac = bx - first;
+        let frac = frame.column_phase;
         let cols = column_count(bw, frac).min(MAX_COLUMNS);
         let bounds = super::super::series::column_bounds(p.view.x0, p.view.x1, bw, frac);
         let span = i128::from(p.view.x1).saturating_sub(i128::from(p.view.x0)).max(1);

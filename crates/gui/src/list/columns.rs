@@ -16,12 +16,15 @@ use crate::style::Track;
 /// How a column's width is found.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Width {
+    /// Reserve this many logical pixels for the column.
     Px(f32),
     /// A share of what the fixed and `Auto` columns leave.
     Fr(f32),
     /// The widest cell seen, within `min..=max`.
     Auto {
+        /// Minimum width reserved before any cell has been measured.
         min: f32,
+        /// Upper limit on the width contributed by measured cells.
         max: f32,
     },
 }
@@ -148,6 +151,7 @@ impl std::fmt::Debug for Columns {
 }
 
 impl Columns {
+    /// Create a shared column layout using the width rules in display order.
     #[must_use]
     pub fn new(widths: impl IntoIterator<Item = Width>) -> Self {
         let widths: Rc<[Width]> = widths.into_iter().collect();

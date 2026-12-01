@@ -15,6 +15,7 @@ use primitives::command::Command;
 use primitives::listbox::{Bound, Options};
 use std::{rc::Rc, sync::Arc};
 
+/// Connects the trigger and searchable option list to selection and open-state bindings.
 #[derive(Clone)]
 pub struct ComboboxRoot<M: SelectModel> {
     value: Bind<M>,
@@ -24,6 +25,7 @@ pub struct ComboboxRoot<M: SelectModel> {
     root: Div,
 }
 
+/// Connects a trigger and searchable list to a common selection model.
 pub fn combobox<M: SelectModel>(trigger: impl Into<Div>, list: ComboboxList) -> ComboboxRoot<M> {
     ComboboxRoot {
         value: Bind::default(),
@@ -41,18 +43,22 @@ impl<M: SelectModel> Styled for ComboboxRoot<M> {
     }
 }
 impl<M: SelectModel> ComboboxRoot<M> {
+    /// Binds the current value to a caller-supplied model.
     pub fn model(mut self, value: impl Into<Model<M>>) -> Self {
         self.value = self.value.with_model(value);
         self
     }
+    /// Sets the initial value for locally managed state.
     pub fn default_value(mut self, value: M) -> Self {
         self.value = self.value.with_default(value);
         self
     }
+    /// Binds whether the panel is open to the supplied model.
     pub fn open(mut self, value: impl Into<Model<bool>>) -> Self {
         self.open = self.open.with_model(value);
         self
     }
+    /// Calls the supplied callback with the updated value.
     pub fn on_change(mut self, f: impl Into<gui::Callback<M>>) -> Self {
         self.value = self.value.on_change(f);
         self
@@ -87,11 +93,11 @@ impl<M: SelectModel> IntoElement for ComboboxRoot<M> {
                     }
                 },
             )
-            .list_known_as(combobox.linked().content);
+            .list_known_as(combobox.linked().content_ref());
             let on_list: crate::command::OnList = gui::Callback::new(move |model: primitives::command::CommandList| {
                 let flat = model.flat;
                 combobox.set_source(Rc::new(move || {
-                    let rows: Rc<dyn Options<String>> = flat.get().0;
+                    let rows: Rc<dyn Options<String>> = flat.get().into_rows();
                     rows
                 }));
             });
@@ -133,6 +139,7 @@ impl<M: SelectModel> IntoElement for ComboboxRoot<M> {
     }
 }
 
+/// Configures the anchored popup containing search and selectable items.
 #[derive(Clone)]
 pub struct ComboboxList {
     root: Div,
@@ -141,6 +148,7 @@ pub struct ComboboxList {
     items: ComboboxItems,
 }
 
+/// Pairs the searchable option list with a filter input using the supplied placeholder.
 pub fn combobox_list<M>(placeholder: impl IntoValue<String, M>, items: ComboboxItems) -> ComboboxList {
     let t = crate::use_theme();
     let root = popper(div(), Origin::Anchor)
@@ -153,20 +161,18 @@ pub fn combobox_list<M>(placeholder: impl IntoValue<String, M>, items: ComboboxI
         .text_color(move || t.colors().popover_foreground)
         .overflow(Overflow::Hidden)
         .shadow([
-            Shadow {
-                x: 0.0,
-                y: 4.0,
-                blur: 6.0,
-                spread: -1.0,
-                color: Color::BLACK.opacity(0.1),
-            },
-            Shadow {
-                x: 0.0,
-                y: 2.0,
-                blur: 4.0,
-                spread: -2.0,
-                color: Color::BLACK.opacity(0.1),
-            },
+            Shadow::default()
+                .x(0.0)
+                .y(4.0)
+                .blur(6.0)
+                .spread(-1.0)
+                .color(Color::BLACK.opacity(0.1)),
+            Shadow::default()
+                .x(0.0)
+                .y(2.0)
+                .blur(4.0)
+                .spread(-2.0)
+                .color(Color::BLACK.opacity(0.1)),
         ]);
 
     ComboboxList {
@@ -177,6 +183,7 @@ pub fn combobox_list<M>(placeholder: impl IntoValue<String, M>, items: ComboboxI
     }
 }
 impl ComboboxList {
+    /// Aligns the panel along the chosen side of its anchor.
     pub fn align<M>(mut self, align: impl IntoValue<SideAlign, M>) -> Self {
         self.align = Prop(align.into_value());
         self
@@ -227,6 +234,7 @@ const COMBOBOX_NAMES: Names = Names {
 type Sections = Arc<Vec<CommandSection>>;
 type DrawRow = Rc<dyn Fn(&CommandItem, Div, Element) -> Div>;
 
+/// Supplies the entries shown in the searchable list.
 #[derive(Clone)]
 pub struct ComboboxItems {
     sections: Prop<Sections>,
@@ -248,10 +256,12 @@ pub fn combobox_items<M>(
     }
 }
 impl ComboboxItems {
+    /// Limits the popup height in logical pixels.
     pub fn max_h_px<M>(mut self, height: impl IntoValue<f32, M>) -> Self {
         self.max_height = Prop(height.into_value());
         self
     }
+    /// Binds the footer sections shown below the command list.
     pub fn footer<M>(mut self, footer: impl IntoValue<Sections, M>) -> Self {
         self.footer = Prop(footer.into_value());
         self

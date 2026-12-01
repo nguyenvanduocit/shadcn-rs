@@ -265,13 +265,16 @@ pub(crate) struct Feedback {
 
 /// One frame the render thread drew, for measuring (ADR-0015's goals).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct FrameStat {
     /// The vblank it began at, and when it was to be presented.
     pub vsync: Instant,
+    /// Target presentation instant for this frame.
     pub present_at: Instant,
     /// When drawing began (the commit came, or its deadline passed), and
     /// when it was submitted.
     pub drawing: Instant,
+    /// Instant when the render thread submitted the frame.
     pub submitted: Instant,
     /// The commit it applied this frame, if one.
     pub commit: Option<u64>,
@@ -1592,7 +1595,7 @@ impl RenderThread {
         // is in the log on the same side of the grant as in the UI's queue
         // (Codex r11 plausible).
         self.wants = false;
-        self.owed = Some((self.sequence, deadline));
+        self.owed = Some((token.sequence, token.deadline));
         self.granted = Some(Instant::now());
         match &self.forwarding {
             Some(f) => f.send(|route| {

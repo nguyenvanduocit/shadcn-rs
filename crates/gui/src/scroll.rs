@@ -23,6 +23,7 @@ pub struct ScrollLayout {
     pub path: crate::geometry::NodePath,
     /// The border box in window pixels.
     pub bounds: Bounds,
+    /// Insets between the scroll container's border and its content.
     pub padding: Edges<f32>,
     /// The offset shown, within `0..=max` on each axis.
     pub offset: (f32, f32),
@@ -40,7 +41,9 @@ use crate::compositor::motion::{self, Exact};
 
 /// A child of a scroll container.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ScrollChild {
+    /// Stable child key, when the element supplied one.
     pub key: Option<ElementKey>,
     /// Its border box from the container's top-left corner, unscrolled.
     pub bounds: Bounds,
@@ -241,6 +244,7 @@ impl fmt::Debug for ScrollHandle {
 }
 
 impl ScrollHandle {
+    /// Create an unattached handle for reading and driving scroll state.
     #[must_use]
     pub fn new() -> Self {
         let state = State {
@@ -284,19 +288,20 @@ impl ScrollHandle {
     /// made goes with it).
     #[doc(hidden)]
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn live() -> usize {
         HANDLES.with_borrow(|h| h.len())
     }
 
     /// Start it afresh, as a handle never laid out: at the top, read as
     /// not laid out until its next layout (which a layer's placement
-    /// scrolls as it opens): a jump ([`Move::Jump`]). What one handle,
+    /// scrolls as it opens): a jump (`Move::Jump`). What one handle,
     /// kept by its owner, does in place of a new one made for each opening.
     ///
     /// Reset: the offset (to the top), the ends reached, the last layout,
     /// whether the reader scrolled it, the reach the compositor may scroll
     /// (none), and the generation (a new one). Kept: its hooks (the layout
-    /// hook and [`Self::on_wheel`]), a take or reveal asked for and not yet
+    /// hook and `Self::on_wheel`), a take or reveal asked for and not yet
     /// laid out, and the scrolls counted ([`Self::wheels`]), which never go
     /// back. Both signals it bumps are told.
     #[track_caller]
@@ -349,7 +354,7 @@ impl ScrollHandle {
     }
 
     /// Scroll to `offset`; the next layout clamps it to what the content
-    /// allows. Always a jump ([`Move::Jump`]), even to the offset this
+    /// allows. Always a jump (`Move::Jump`), even to the offset this
     /// side holds: the compositor may show it elsewhere (a fling it runs),
     /// and a program asking for a place gets that place.
     #[track_caller]

@@ -239,13 +239,7 @@ fn hit_testing_and_focus_write_each_flag() {
     s.press(NamedKey::Tab, Modifiers::default());
     s.settle().unwrap();
     assert!(!inner.focused() && !outer.focus_within());
-    s.press(
-        NamedKey::Tab,
-        Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        },
-    );
+    s.press(NamedKey::Tab, Modifiers::default().shift(true));
     s.settle().unwrap();
     assert!(inner.focused() && inner.focus_visible());
     assert!(outer.focus_within() && !outer.focus_visible());
@@ -421,13 +415,12 @@ fn shadowed_rows(shadows: usize) -> gui::Element {
                 .background(move || if i.hovered() { LIT } else { REST })
                 .child(text(format!("row {r}")));
             if r == 4 {
-                let cast = Shadow {
-                    x: 0.0,
-                    y: 1.0,
-                    blur: 2.0,
-                    spread: 0.0,
-                    color: Color::BLACK,
-                };
+                let cast = Shadow::default()
+                    .x(0.0)
+                    .y(1.0)
+                    .blur(2.0)
+                    .spread(0.0)
+                    .color(Color::BLACK);
                 row.shadow(Shadows::repeat(shadows, cast))
             } else {
                 row
@@ -504,13 +497,12 @@ fn rows_over_a_huge_chunk() -> gui::Element {
             .background(move || if i.hovered() { LIT } else { REST })
             .child(text(label.to_owned()))
     };
-    let cast = Shadow {
-        x: 0.0,
-        y: 1.0,
-        blur: 2.0,
-        spread: 0.0,
-        color: Color::BLACK,
-    };
+    let cast = Shadow::default()
+        .x(0.0)
+        .y(1.0)
+        .blur(2.0)
+        .spread(0.0)
+        .color(Color::BLACK);
     div()
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
@@ -580,13 +572,12 @@ fn huge_chunk(pass: Pass) {
 /// hovered and none at rest, so its chunk holds 40 more items each time it
 /// is hovered than the last time it recorded.
 fn a_row_that_grows_when_hovered() -> gui::Element {
-    let cast = Shadow {
-        x: 0.0,
-        y: 1.0,
-        blur: 2.0,
-        spread: 0.0,
-        color: Color::BLACK,
-    };
+    let cast = Shadow::default()
+        .x(0.0)
+        .y(1.0)
+        .blur(2.0)
+        .spread(0.0)
+        .color(Color::BLACK);
     let many = Shadows::repeat(40, cast);
     div()
         .display(Display::Flex)
@@ -1215,7 +1206,7 @@ fn hiding_dialog(
                     let layer = gui::Layer::new()
                         .modal(true)
                         .dismiss(gui::DismissPolicy::DEFAULT.focus_outside(false))
-                        .focus_scope(gui::FocusScope::trapped());
+                        .focus_scope(gui::FocusScope::new().trapped(true));
                     let region = div()
                         .layer(layer)
                         .invisible(move || gone.get())
@@ -1559,7 +1550,7 @@ fn an_inner_dialog_gone_with_its_opener_leaves_focus_in_the_outer() {
         gui::Layer::new()
             .modal(true)
             .dismiss(gui::DismissPolicy::DEFAULT.focus_outside(false))
-            .focus_scope(gui::FocusScope::trapped())
+            .focus_scope(gui::FocusScope::new().trapped(true))
     };
     let mut s = Scenario::measuring(
         move || {
@@ -1672,7 +1663,7 @@ fn a_dialog_opened_from_a_dormant_node_sleeps_with_it() {
                     gui::Layer::new()
                         .modal(true)
                         .dismiss(gui::DismissPolicy::DEFAULT.focus_outside(false))
-                        .focus_scope(gui::FocusScope::trapped()),
+                        .focus_scope(gui::FocusScope::new().trapped(true)),
                 )
                 .on_key_down(move |_| {
                     k.set(k.get() + 1);

@@ -1172,6 +1172,7 @@ fn each_change_sorted(was: &[usize], now: &[usize], mut f: impl FnMut(usize, boo
 /// its line, with about three characters either side so the candidate
 /// window need not move as the composition grows (Parley's `PlainEditor`).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ImeTarget {
     /// Focus identity of the text field receiving composition events.
     pub field: FocusId,
@@ -8396,7 +8397,7 @@ mod tests {
             };
             let boxes = (0..60).map(|_| div().width(10.0 + f32::from(step % 7)).height(4.0));
             let region = div()
-                .layer(Layer::new().focus_scope(FocusScope::trapped()))
+                .layer(Layer::new().focus_scope(FocusScope::new().trapped(true)))
                 .child(div().track_focus(first).width(50.0).height(20.0))
                 .child(stop(!moved));
             div()

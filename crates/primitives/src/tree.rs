@@ -84,15 +84,45 @@ pub type Roots<N> = Rc<dyn Fn() -> Vec<N>>;
 
 /// A tree's data: the caller's nodes and how to read them. Each part is
 /// read tracked: what it reads changing lays the rows out again.
+#[non_exhaustive]
 pub struct TreeData<N, K> {
+    /// Supplies the top-level nodes in tree order.
     pub roots: Roots<N>,
     /// A node's children; `None` for a leaf.
     pub children: Children<N>,
+    /// Returns the stable identity used to track a node across updates.
     pub key: Rc<dyn Fn(&N) -> K>,
     /// The text typeahead matches a node by.
     pub label: Rc<dyn Fn(&N) -> String>,
     /// Whether a node can be used.
     pub availability: Rc<dyn Fn(&N) -> Availability>,
+}
+
+impl<N, K> TreeData<N, K> {
+    /// Creates the tree data from its required fields.
+    #[must_use]
+    pub fn new(
+        roots: Roots<N>,
+        children: Children<N>,
+        key: Rc<dyn Fn(&N) -> K>,
+        label: Rc<dyn Fn(&N) -> String>,
+        availability: Rc<dyn Fn(&N) -> Availability>,
+    ) -> Self {
+        Self {
+            roots,
+            children,
+            key,
+            label,
+            availability,
+        }
+    }
+    setters!(
+        roots: Roots<N>,
+        children: Children<N>,
+        key: Rc<dyn Fn(&N) -> K>,
+        label: Rc<dyn Fn(&N) -> String>,
+        availability: Rc<dyn Fn(&N) -> Availability>,
+    );
 }
 
 impl<N: Clone, K> Clone for TreeData<N, K> {
@@ -109,18 +139,25 @@ impl<N: Clone, K> Clone for TreeData<N, K> {
 
 /// One row of the open part of a tree.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Row<N, K> {
+    /// Source node represented by the flattened row.
     pub node: N,
+    /// Stable node identity used for selection and expansion.
     pub key: K,
     /// Its depth, from 1 (`aria-level`).
     pub level: usize,
     /// Its parent's row.
     pub parent: Option<usize>,
+    /// Whether the node is a branch that can expose descendants.
     pub has_children: bool,
+    /// Whether this branch is expanded in the current view.
     pub open: bool,
     /// Its place among its siblings, from 1, and how many they are.
     pub position: (usize, usize),
+    /// Text matched when navigating by typeahead.
     pub label: String,
+    /// Controls whether this row is eligible for interaction.
     pub availability: Availability,
 }
 
@@ -154,6 +191,7 @@ impl<N, K: Clone + Eq + Hash> Rows<N, K> {
         self.rows.len()
     }
 
+    /// Returns true when there are no visible rows.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
@@ -232,11 +270,20 @@ impl<R> PartialEq for Shared<R> {
 
 /// How a tree chooses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TreeConfig {
+    /// Determines how choosing a node affects the existing selection.
     pub behavior: SelectionBehavior,
     /// Several: choosing a node chooses its descendants, and a parent is
     /// chosen once all its children are (reka's `propagateSelect`).
     pub propagate: bool,
+}
+
+impl TreeConfig {
+    setters!(const
+        behavior: SelectionBehavior,
+        propagate: bool,
+    );
 }
 
 impl Default for TreeConfig {
@@ -450,6 +497,7 @@ impl<N: Clone + 'static, K: Clone + PartialEq + Eq + Hash + 'static, M: Choice<K
     /// and the focused one (each let go as its row is not, or leaves the
     /// data).
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn kept_focus(self) -> usize {
         self.focus.len().max(self.state.with_untracked(|s| s.laid.len()))
     }

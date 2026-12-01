@@ -9,11 +9,21 @@ use gui::prelude::*;
 use gui::{Bind, FocusHandle};
 use primitives::alert_dialog::{AlertDialog, AlertDialogOptions};
 
+/// Carries dismissal policy for a confirmation dialog.
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub struct AlertDialogProps {
-    veto: Option<Veto>,
+    /// Callback consulted before dismissal.
+    pub veto: Option<Veto>,
 }
 
+impl AlertDialogProps {
+    setters!(
+        veto: Option<Veto>,
+    );
+}
+
+/// Creates a confirmation dialog with a title and scoped panel actions.
 pub fn alert_dialog(
     title: impl Into<ModalTitle>,
     make: impl for<'s> FnOnce(ModalPanel<'s, AlertDialogProps>) -> ModalPanel<'s, AlertDialogProps>,
@@ -44,20 +54,22 @@ pub fn alert_dialog(
 }
 
 fn mount(props: AlertDialogProps, open: Bind<bool>, described: bool) -> (Modal, gui::value::Value<bool>) {
-    let alert = AlertDialog::new(gui::component::once::use_model(open), move || AlertDialogOptions {
-        veto: props.veto.clone(),
-        described,
-        ..Default::default()
+    let alert = AlertDialog::new(gui::component::once::use_model(open), move || {
+        AlertDialogOptions::default()
+            .veto(props.veto.clone())
+            .described(described)
     });
     (Modal::Alert(alert), gui::value::Value::Fixed(true))
 }
 impl ModalRoot<AlertDialogProps> {
+    /// Installs a callback that can veto dismissal.
     pub fn on_dismiss(mut self, f: impl Into<Veto>) -> Self {
         self.props.veto = Some(f.into());
         self
     }
 }
 impl Parts<'_, ModalFooter<AlertDialogProps>> {
+    /// Adds the confirmation button and invokes the callback on activation.
     pub fn action(self, label: impl IntoElement, f: impl Into<gui::Callback<()>>) -> Self {
         let b = action_button(label).into_div();
         let f = f.into();
@@ -68,6 +80,7 @@ impl Parts<'_, ModalFooter<AlertDialogProps>> {
             }
         }))
     }
+    /// Adds a cancel button that dismisses the confirmation dialog.
     pub fn cancel(self, label: impl IntoElement) -> Self {
         let b = cancel_button(label).into_div();
         self.child(gui::component::once::component(move || {
@@ -115,7 +128,7 @@ mod tests {
     fn an_icon_given_after_the_part_keeps_the_styles_padding() {
         // Every button keeps a 1px clear border; an icon child narrows nothing (upstream narrows on
         // `data-icon` alone, which these parts do not set).
-        let pad = 1.0 + crate::design::VEGA.spacing.control_x.default;
+        let pad = 1.0 + crate::design::VEGA.spacing.control_x.default_size;
         let action = |with_icon: bool| {
             inset("alert-dialog-action", move || {
                 action_button("Delete")

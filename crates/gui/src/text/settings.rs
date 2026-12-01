@@ -26,6 +26,7 @@ pub enum Subpixel {
 
 /// How the user asked the OS to draw text.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TextSettings {
     /// Glyphs are antialiased at all. False means aliased (monochrome) text was requested; it is
     /// recorded so the renderer can decide, it may still antialias.
@@ -41,6 +42,27 @@ pub struct TextSettings {
     /// macOS: font smoothing is on, so CoreText thickens strokes and so do we. On by default
     /// when the user never changed it.
     pub stem_darkening: bool,
+}
+
+impl TextSettings {
+    gui_api!(
+        /// Set [`antialias`](Self::antialias).
+        antialias: bool => [const],
+        /// Set [`subpixel`](Self::subpixel).
+        subpixel: Option<Subpixel> => [const],
+        /// Set [`gamma`](Self::gamma).
+        gamma: Option<f32> => [const],
+        /// Set [`contrast`](Self::contrast).
+        contrast: Option<f32> => [const],
+        /// Set [`stem_darkening`](Self::stem_darkening).
+        stem_darkening: bool => [const],
+    );
+}
+
+impl Default for TextSettings {
+    fn default() -> Self {
+        Self::default_for_os()
+    }
 }
 
 impl TextSettings {
@@ -146,7 +168,8 @@ pub fn parse_rgba(value: &str) -> Option<Subpixel> {
 
 /// One XSETTINGS value.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum XValue {
+#[cfg(any(test, all(unix, not(target_os = "macos"), not(target_os = "android"))))]
+pub(crate) enum XValue {
     /// A signed 32-bit integer.
     Int(i32),
     /// A UTF-8 string (invalid bytes are replaced).
@@ -157,7 +180,8 @@ pub enum XValue {
 
 /// One named XSETTINGS entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct XSetting {
+#[cfg(any(test, all(unix, not(target_os = "macos"), not(target_os = "android"))))]
+pub(crate) struct XSetting {
     /// The setting's name, such as `Xft/RGBA`.
     pub name: String,
     /// The settings-manager serial at which this entry last changed.
@@ -168,13 +192,15 @@ pub struct XSetting {
 
 /// The decoded `_XSETTINGS_SETTINGS` property.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
-pub struct XSettings {
+#[cfg(any(test, all(unix, not(target_os = "macos"), not(target_os = "android"))))]
+pub(crate) struct XSettings {
     /// The serial of the whole set, bumped by the manager on every change.
     pub serial: u32,
     /// The entries in wire order.
     pub settings: Vec<XSetting>,
 }
 
+#[cfg(any(test, all(unix, not(target_os = "macos"), not(target_os = "android"))))]
 impl XSettings {
     /// The value named `name`, if present.
     #[must_use]
@@ -212,12 +238,14 @@ pub fn from_xft(antialias: Option<i32>, rgba: Option<&str>) -> TextSettings {
 }
 
 /// A cursor over the XSETTINGS wire format in its declared byte order.
+#[cfg(any(test, all(unix, not(target_os = "macos"), not(target_os = "android"))))]
 struct XReader<'a> {
     bytes: &'a [u8],
     at: usize,
     big_endian: bool,
 }
 
+#[cfg(any(test, all(unix, not(target_os = "macos"), not(target_os = "android"))))]
 impl<'a> XReader<'a> {
     fn take(&mut self, len: usize) -> Option<&'a [u8]> {
         let end = self.at.checked_add(len)?;
@@ -278,7 +306,8 @@ impl<'a> XReader<'a> {
 /// Returns `None` when the blob is malformed. An entry of an unknown type ends the parse, since
 /// its size is unknown; the entries before it are kept.
 #[must_use]
-pub fn parse_xsettings(bytes: &[u8]) -> Option<XSettings> {
+#[cfg(any(test, all(unix, not(target_os = "macos"), not(target_os = "android"))))]
+pub(crate) fn parse_xsettings(bytes: &[u8]) -> Option<XSettings> {
     let big_endian = match bytes.first()? {
         0 => false,
         1 => true,
@@ -346,7 +375,8 @@ pub fn from_gnome(antialiasing: Option<&str>, rgba_order: Option<&str>) -> TextS
 /// Text Tuner and read by DirectWrite: `PixelStructure` (0 flat, 1 RGB, 2 BGR), `GammaLevel`
 /// (1000 to 2200, thousandths) and `EnhancedContrastLevel` (0 to 1000, hundredths).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub struct WindowsRegistry {
+#[cfg(any(test, windows))]
+pub(crate) struct WindowsRegistry {
     /// `FontSmoothing`.
     pub font_smoothing: Option<u32>,
     /// `FontSmoothingType`.
@@ -361,7 +391,8 @@ pub struct WindowsRegistry {
 
 /// The ClearType Text Tuner's values for one display.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub struct ClearTypeTuner {
+#[cfg(any(test, windows))]
+pub(crate) struct ClearTypeTuner {
     /// `PixelStructure`.
     pub pixel_structure: Option<u32>,
     /// `GammaLevel`.
@@ -372,12 +403,15 @@ pub struct ClearTypeTuner {
 
 /// Skia's text contrast range (`SkSurfaceProps::kMinContrastInclusive..=kMaxContrastInclusive`),
 /// to which Chrome clamps DirectWrite's value.
+#[cfg(any(test, windows))]
 const CONTRAST_RANGE: (f32, f32) = (0.0, 1.0);
 /// Skia's text gamma range. Its top end is exclusive; Chrome clamps to `4 - f32::EPSILON`, which
 /// rounds back to 4, so we clamp to the largest float below 4 instead.
+#[cfg(any(test, windows))]
 const GAMMA_RANGE: (f32, f32) = (0.0, 4.0_f32.next_down());
 
 /// Converts a registry level to a float in `1 / divisor` units, clamped to `range`.
+#[cfg(any(test, windows))]
 fn level(value: u32, divisor: u16, range: (f32, f32)) -> Option<f32> {
     let value = u16::try_from(value).unwrap_or(u16::MAX);
     Some((f32::from(value) / f32::from(divisor)).clamp(range.0, range.1))
@@ -393,7 +427,8 @@ fn level(value: u32, divisor: u16, range: (f32, f32)) -> Option<f32> {
 /// `FontSmoothingGamma` when it is in its valid 1000 to 2200 range. Both are clamped to Skia's
 /// ranges as Chrome clamps them.
 #[must_use]
-pub fn from_windows(registry: &WindowsRegistry) -> TextSettings {
+#[cfg(any(test, windows))]
+pub(crate) fn from_windows(registry: &WindowsRegistry) -> TextSettings {
     let smoothing = registry.font_smoothing.is_none_or(|value| value != 0);
     let cleartype = registry.smoothing_type.is_none_or(|value| value == 2);
     let tuner = registry.tuner;

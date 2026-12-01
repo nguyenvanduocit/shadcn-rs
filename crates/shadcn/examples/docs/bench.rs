@@ -36,7 +36,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gui::heap::Heap;
-use gui::inspect::{Footprint, FrameReport, Spread, Timings, bytes, ms};
+use gui::inspect::{Footprint, FrameReport, Spread, bytes, ms};
 use gui::instructions::Instructions;
 use gui::{Bounds, Scenario, ScenarioError};
 
@@ -210,6 +210,18 @@ impl Options {
     }
 }
 
+struct StageMedians {
+    build: Duration,
+    layout: Duration,
+    paint: Duration,
+}
+
+#[derive(Clone, Copy)]
+struct AllocationMedians {
+    allocations: usize,
+    allocated: u64,
+}
+
 /// One page measured.
 struct Bench {
     page: &'static str,
@@ -221,9 +233,9 @@ struct Bench {
     /// The round with the fewest instructions per frame: that many.
     instructions: Option<u64>,
     /// The steady frames' median per stage.
-    stages: Timings,
+    stages: StageMedians,
     /// The steady frames' median allocations and bytes allocated.
-    allocations: Option<Heap>,
+    allocations: Option<AllocationMedians>,
     /// The most allocations a steady frame's commit made (the compositor's
     /// compose and draw): 0, or the page FAILs (D070).
     commit: Option<u64>,
@@ -604,11 +616,9 @@ fn page(p: &'static Page, options: &Options) -> Result<Bench, ScenarioError> {
     let steady = rounds.concat();
 
     let heaps: Vec<Heap> = steady.iter().filter_map(|r| r.footprint.heap).collect();
-    let allocations = (!heaps.is_empty()).then(|| Heap {
+    let allocations = (!heaps.is_empty()).then(|| AllocationMedians {
         allocations: Spread::of(heaps.iter().map(|h| h.allocations)).p50,
         allocated: Spread::of(heaps.iter().map(|h| h.allocated)).p50,
-        live: 0,
-        peak: 0,
     });
     let raster = |f: &Footprint| i128::try_from(f.raster_bytes()).unwrap_or(i128::MAX);
     let heap_growth = |after: &Footprint, before: &Footprint| {
@@ -624,11 +634,10 @@ fn page(p: &'static Page, options: &Options) -> Result<Bench, ScenarioError> {
         steady: Spread::of(steady.iter().map(|r| r.timings.total())),
         best,
         instructions: per_frame.iter().copied().min(),
-        stages: Timings {
+        stages: StageMedians {
             build: median(&steady, |r| r.timings.build),
             layout: median(&steady, |r| r.timings.layout),
             paint: median(&steady, |r| r.timings.paint),
-            vsync: median(&steady, |r| r.timings.vsync),
         },
         allocations,
         commit: steady

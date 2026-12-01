@@ -15,6 +15,7 @@ pub struct PaginationCx<'a> {
     lay: &'a mut Lay<Row>,
 }
 
+/// Binds the page controls to a page number and reactive pagination options.
 pub fn pagination<M>(
     page: impl Into<Bind<usize>>,
     options: impl IntoValue<PaginationOptions, M>,
@@ -43,6 +44,7 @@ pub fn pagination<M>(
 }
 
 impl PaginationCx<'_> {
+    /// Inserts controls for the current visible page range.
     pub fn pages(&mut self) {
         let state = self.state;
         self.lay.each(
@@ -86,6 +88,7 @@ impl PaginationCx<'_> {
         );
     }
 
+    /// Inserts an ellipsis for omitted page links.
     pub fn ellipsis(&mut self) {
         self.lay.hug(ellipsis());
     }

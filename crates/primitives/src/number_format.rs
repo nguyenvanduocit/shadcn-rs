@@ -55,9 +55,13 @@ use writeable::Writeable;
 /// How the value is written (`format-options`, `Intl.NumberFormatOptions`,
 /// and the locale): plain en-US by default, grouped, at most three decimals.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct NumberFormat {
+    /// Selects the digits, separators and patterns used to format the value.
     pub locale: Locale,
+    /// Selects plain, percent, currency or unit formatting.
     pub style: NumberStyle,
+    /// Controls when the sign appears in the formatted text.
     pub sign: SignDisplay,
     /// Decimals always written (`minimumFractionDigits`); a currency's own
     /// count rules it.
@@ -67,10 +71,24 @@ pub struct NumberFormat {
     pub max_fraction: usize,
 }
 
+impl NumberFormat {
+    setters!(const
+        min_fraction: usize,
+        max_fraction: usize,
+    );
+    setters!(
+        locale: Locale,
+        style: NumberStyle,
+        sign: SignDisplay,
+    );
+}
+
 /// `style`: a plain number, a percentage, an amount of a currency, or a
 /// measure of a unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum NumberStyle {
+    /// Formats the numeric value without a currency, unit or percent suffix.
     Decimal,
     /// `percent`: the value times 100, in the locale's percent pattern.
     Percent,
@@ -78,14 +96,18 @@ pub enum NumberStyle {
     /// `accounting` writes a negative amount as the locale's accounting
     /// pattern does (`currencySign: 'accounting'`; en-US: parentheses).
     Currency {
+        /// ISO currency code displayed alongside the amount.
         code: &'static str,
+        /// Uses the locale's accounting pattern for negative amounts.
         accounting: bool,
     },
     /// `unit`: a CLDR unit (`"inch"`, `"kilometer"`, `"minute"`,
     /// `"liter"`, `"kilogram"`, `"square-meter"`…), its name as wide as
     /// `width` says (`unitDisplay`).
     Unit {
+        /// CLDR identifier for the unit displayed with the value.
         unit: &'static str,
+        /// Selects the localized width of the unit name.
         width: UnitWidth,
     },
 }
@@ -94,6 +116,7 @@ impl gui::engine::FreshValue for NumberStyle {}
 
 /// `unitDisplay`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum UnitWidth {
     /// `5 inches`.
     Long,
@@ -106,6 +129,7 @@ pub enum UnitWidth {
 
 /// `signDisplay`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum SignDisplay {
     /// A minus on negatives only.
     #[default]

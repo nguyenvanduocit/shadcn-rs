@@ -24,6 +24,7 @@ pub enum CalendarLocale {
 
 /// reka-ui's `weekdayFormat`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum WeekdayFormat {
     /// "S" (reka-ui's default).
     #[default]
@@ -37,7 +38,9 @@ pub enum WeekdayFormat {
 /// `Intl`'s `month: 'long'` or `'short'`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MonthWidth {
+    /// Uses the locale's full month name.
     Long,
+    /// Uses the locale's abbreviated month name.
     Short,
 }
 
@@ -280,7 +283,7 @@ impl CalendarLocale {
     #[must_use]
     pub fn month(self, system: CalendarSystem, date: CalendarDate, width: MonthWidth) -> &'static str {
         let f = system.fields(date);
-        let index = usize::from(f.month.saturating_sub(1));
+        let index = usize::from(f.month().saturating_sub(1));
         let from = |names: &[&'static str]| names.get(index).copied().unwrap_or_default();
         match (self, system) {
             (Self::FaIr, CalendarSystem::Persian) => from(&FA_PERSIAN),
@@ -320,8 +323,8 @@ impl CalendarLocale {
                     MonthWidth::Short => from(&EN_ISLAMIC_SHORT),
                 }
             }
-            (_, CalendarSystem::Hebrew) if system.months_in_year(f.year) == 13 => from(&EN_HEBREW),
-            (_, CalendarSystem::Hebrew) => match f.month {
+            (_, CalendarSystem::Hebrew) if system.months_in_year(f.year()) == 13 => from(&EN_HEBREW),
+            (_, CalendarSystem::Hebrew) => match f.month() {
                 6 => "Adar",
                 m if m > 6 => EN_HEBREW.get(usize::from(m)).copied().unwrap_or_default(),
                 _ => from(&EN_HEBREW),
@@ -365,7 +368,7 @@ impl CalendarLocale {
     pub fn day_label(self, system: CalendarSystem, date: CalendarDate) -> String {
         let weekday = self.weekday(date.weekday(), WeekdayFormat::Long);
         let month = self.month(system, date, MonthWidth::Long);
-        let day = self.number(i64::from(system.fields(date).day));
+        let day = self.number(i64::from(system.fields(date).day()));
         let year = self.year(system, date);
         match self {
             Self::EnUs => format!("{weekday}, {month} {day}, {year}"),
@@ -440,8 +443,11 @@ impl CalendarLocale {
 /// One of a date's three parts, as [`CalendarLocale::date_order`] orders them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DatePart {
+    /// Places the year in the localized date order.
     Year,
+    /// Places the month in the localized date order.
     Month,
+    /// Places the day in the localized date order.
     Day,
 }
 
@@ -452,23 +458,56 @@ pub enum DatePart {
 /// Chrome's date and time inputs are what the verdict compares against; the
 /// calendar's are reka's. An app gives its own for a language not here.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DateStrings {
     /// The calendar's own name, before its heading (reka's `calendarLabel`).
     pub calendar: String,
+    /// Accessible name for the backward paging control.
     pub previous_page: String,
+    /// Accessible name for the forward paging control.
     pub next_page: String,
+    /// Accessible name for the year segment.
     pub year: String,
+    /// Accessible name for the month segment.
     pub month: String,
+    /// Accessible name for the day segment.
     pub day: String,
+    /// Accessible name for the hour segment.
     pub hour: String,
+    /// Accessible name for the minute segment.
     pub minute: String,
+    /// Accessible name for the second segment.
     pub second: String,
+    /// Accessible name for the AM/PM segment.
     pub day_period: String,
     /// An empty segment's value.
     pub blank: String,
     /// A picker's trigger, as Chrome names its date input's button (reka's
     /// trigger has no name).
     pub show_picker: String,
+}
+
+impl Default for DateStrings {
+    fn default() -> Self {
+        CalendarLocale::default().strings()
+    }
+}
+
+impl DateStrings {
+    setters!(
+        calendar: String,
+        previous_page: String,
+        next_page: String,
+        year: String,
+        month: String,
+        day: String,
+        hour: String,
+        minute: String,
+        second: String,
+        day_period: String,
+        blank: String,
+        show_picker: String,
+    );
 }
 
 impl CalendarLocale {

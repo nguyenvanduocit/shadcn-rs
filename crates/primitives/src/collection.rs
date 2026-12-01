@@ -62,12 +62,25 @@ pub trait Items {
 /// it is matched by, and whether it is active (the selected tab, the checked
 /// radio: what entering its group focuses first).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Item<T> {
+    /// Application value associated with this registered item.
     pub value: T,
+    /// Target that receives focus when navigation reaches the item.
     pub focus: FocusHandle,
+    /// Determines whether navigation can use the item.
     pub availability: Availability,
+    /// Text used to match this item during typeahead.
     pub label: Rc<str>,
+    /// Gives this item priority when focus enters the group.
     pub active: bool,
+}
+
+impl<T> Item<T> {
+    setters!(
+        value: T,
+        focus: FocusHandle,
+    );
 }
 
 impl<T> Item<T> {
@@ -84,18 +97,21 @@ impl<T> Item<T> {
         }
     }
 
+    /// Sets the item's eligibility for navigation.
     #[must_use]
     pub fn availability(mut self, availability: Availability) -> Self {
         self.availability = availability;
         self
     }
 
+    /// Sets the searchable text used by typeahead.
     #[must_use]
     pub fn label(mut self, label: impl Into<Rc<str>>) -> Self {
         self.label = label.into();
         self
     }
 
+    /// Marks or clears this item's active state.
     #[must_use]
     pub fn active(mut self, active: bool) -> Self {
         self.active = active;
@@ -179,6 +195,7 @@ impl<T: 'static> Collection<T> {
         self.0.len()
     }
 
+    /// Returns true when the collection snapshot contains no items.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()

@@ -14,6 +14,7 @@ use crate::geometry::Bounds;
 /// [`crate::Deferred::placement`]; `gui` moves and scales a layer by it
 /// itself ([`crate::style::Origin::Anchor`], `Slide::FromAnchor`).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Placement {
     /// The side of the anchor it opened on, after flipping.
     pub side: Side,
@@ -33,6 +34,29 @@ pub struct Placement {
     /// being kept on screen: what an arrow is placed on (floating-ui's
     /// `rects.floating` and its coordinates).
     pub bounds: Bounds,
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl Placement {
+    /// Construct the measured placement supplied to a test layer.
+    #[must_use]
+    pub const fn for_test(
+        side: Side,
+        align: SideAlign,
+        available: (f32, f32),
+        anchor: Bounds,
+        origin: (f32, f32),
+        bounds: Bounds,
+    ) -> Self {
+        Self {
+            side,
+            align,
+            available,
+            anchor,
+            origin,
+            bounds,
+        }
+    }
 }
 
 /// Space kept between a placed layer and the window edge.

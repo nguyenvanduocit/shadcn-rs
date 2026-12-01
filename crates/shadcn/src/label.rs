@@ -41,6 +41,7 @@ impl Default for ControlLabel {
 }
 
 impl ControlLabel {
+    /// Creates paired node references for a label and its control.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -49,11 +50,13 @@ impl ControlLabel {
         }
     }
 
+    /// Associates the input with its accessible label.
     #[must_use]
     pub fn label(self, node: Div) -> Div {
         node.role(gui::Role::Label).node_ref(self.label).label_for(self.control)
     }
 
+    /// Associates this node with the paired label for accessible naming.
     #[must_use]
     pub fn control<K>(self, node: gui::element::Node<K>) -> gui::element::Node<K> {
         node.node_ref(self.control).labelled_by(self.label)

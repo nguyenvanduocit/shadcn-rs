@@ -199,6 +199,7 @@ pub trait Held<T>: 'static {
     /// The value, subscribing the reader.
     #[cfg_attr(debug_assertions, track_caller)]
     fn get(&self) -> T;
+    /// Read the current value without subscribing the caller to changes.
     fn get_untracked(&self) -> T;
     /// Write it; an equal value is no write (ADR-0025 §1).
     fn set(&self, value: T);
@@ -303,6 +304,7 @@ impl<T: Clone + PartialEq + 'static> Bound<T> {
         }
     }
 
+    /// Return the selected value without registering a reactive dependency.
     #[must_use]
     pub fn get_untracked(self) -> T
     where
@@ -434,6 +436,7 @@ where
 
 /// Where focus is while the list is used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum ListFocus {
     /// On the highlighted option (roving: Select, Listbox, Tree).
     #[default]
@@ -450,6 +453,7 @@ pub enum Pick {
     /// The answer with no caller asked (no veto set).
     #[default]
     Allow,
+    /// Veto the proposed choice and keep the existing selection.
     Refuse,
 }
 
@@ -480,10 +484,15 @@ impl ListKey {
 
 /// How a list navigates and chooses; set at its root.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ListConfig {
+    /// Select the navigation keys accepted by the list.
     pub keymap: Keymap,
+    /// How a choice modifies the existing selection.
     pub behavior: SelectionBehavior,
+    /// Whether focus follows the highlighted item or stays in a field naming that item.
     pub focus: ListFocus,
+    /// Reading direction used to interpret horizontal arrows.
     pub direction: ReadDirection,
     /// Whether the pointer moving over an option highlights it (reka's
     /// `highlightOnHover`: off in Listbox, on in Combobox and command).
@@ -492,6 +501,18 @@ pub struct ListConfig {
     /// list holding several (reka's Listbox does; its Select and Tree do
     /// not, so neither do ours).
     pub select_all: bool,
+}
+
+impl Default for ListConfig {
+    fn default() -> Self {
+        Self::LISTBOX
+    }
+}
+
+impl ListConfig {
+    setters!(const
+        keymap: Keymap,
+    );
 }
 
 impl ListConfig {
@@ -525,26 +546,31 @@ impl ListConfig {
         }
     }
 
+    /// Choose how activating a row updates the selection.
     #[must_use]
     pub const fn behavior(self, behavior: SelectionBehavior) -> Self {
         Self { behavior, ..self }
     }
 
+    /// Choose how the list represents keyboard focus.
     #[must_use]
     pub const fn focus(self, focus: ListFocus) -> Self {
         Self { focus, ..self }
     }
 
+    /// Set the reading direction used for horizontal navigation.
     #[must_use]
     pub const fn direction(self, direction: ReadDirection) -> Self {
         Self { direction, ..self }
     }
 
+    /// Enable or disable highlighting an item under the pointer.
     #[must_use]
     pub const fn hover(self, hover: bool) -> Self {
         Self { hover, ..self }
     }
 
+    /// Enable or disable the keyboard shortcut that selects all items.
     #[must_use]
     pub const fn select_all(self, select_all: bool) -> Self {
         Self { select_all, ..self }

@@ -250,8 +250,10 @@ fn check_keys(
 
 /// The display rows of a virtual list and their positions among accessible items.
 pub trait ListRows {
+    /// Number of display rows contributing to the virtual scroll range.
     fn row_count(&self) -> u64;
 
+    /// Number of logical items used for accessibility set size.
     fn item_count(&self) -> usize {
         usize::try_from(self.row_count()).unwrap_or(usize::MAX)
     }

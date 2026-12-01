@@ -94,13 +94,7 @@ struct Step {
 }
 
 fn since(before: StructureStats) -> StructureStats {
-    let now = structure_stats();
-    StructureStats {
-        commits: now.commits.saturating_sub(before.commits),
-        mounts: now.mounts.saturating_sub(before.mounts),
-        unmounts: now.unmounts.saturating_sub(before.unmounts),
-        moves: now.moves.saturating_sub(before.moves),
-    }
+    structure_stats().since(before)
 }
 
 #[expect(clippy::unwrap_used, reason = "a scenario that cannot run is a failed test")]

@@ -42,7 +42,7 @@ use crate::text::Glyphs;
 pub(super) const TILE: u32 = 256;
 const TILE_F: f64 = 256.0;
 const TILE_F32: f32 = 256.0;
-/// What a frame may spend rasterizing tiles, in [`Step::cost`] units
+/// What a frame may spend rasterizing tiles, in `Step::cost` units
 /// (eighths of a small path's job): on the stress `canvas` scene a raster
 /// frame's CPU p50 is 2.4 ms and its GPU p50 0.2 ms at this budget, where
 /// twice it gave 4 ms and a p95 past the 8.3 ms of a 120 Hz frame.

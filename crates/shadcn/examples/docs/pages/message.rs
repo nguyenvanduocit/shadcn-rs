@@ -22,10 +22,7 @@ fn column(gap: f32) -> Div {
 }
 
 fn said(p: MessageProps, variant: BubbleVariant, words: &str) -> shadcn::Bubble {
-    let b = BubbleProps {
-        variant,
-        align: p.align,
-    };
+    let b = BubbleProps::default().variant(variant).align(p.align);
     bubble(b, words.to_owned())
 }
 
@@ -36,11 +33,7 @@ fn face(initials: &str) -> shadcn::AvatarRoot {
 }
 
 fn turn(align: BubbleAlign, footer: bool, initials: &str, body: impl IntoElement) -> Div {
-    let p = MessageProps {
-        align,
-        footer,
-        ..MessageProps::default()
-    };
+    let p = MessageProps::default().align(align).footer(footer);
     message(p, |root| {
         root.avatar(|a| a.child(face(initials)))
             .content(|content| content.child(body))
@@ -48,11 +41,7 @@ fn turn(align: BubbleAlign, footer: bool, initials: &str, body: impl IntoElement
 }
 
 fn mine(footer: bool) -> MessageProps {
-    MessageProps {
-        align: End,
-        footer,
-        ..MessageProps::default()
-    }
+    MessageProps::default().align(End).footer(footer)
 }
 
 fn theirs() -> MessageProps {
@@ -171,18 +160,9 @@ impl Pattern {
     }
 
     fn view(&self) -> Div {
-        let ask = MessageProps {
-            align: End,
-            ..MessageProps::default()
-        };
-        let b = BubbleProps {
-            variant: BubbleVariant::Muted,
-            align: End,
-        };
-        let reply = MessageProps {
-            bubble: BubbleVariant::Ghost,
-            ..MessageProps::default()
-        };
+        let ask = MessageProps::default().align(End);
+        let b = BubbleProps::default().variant(BubbleVariant::Muted).align(End);
+        let reply = MessageProps::default().bubble(BubbleVariant::Ghost);
         let copied = self.copied;
         let (answer, feedback) = (self.copy_answer, self.feedback);
         let copy = move || gui::clipboard::write(REPLY.to_owned(), (), answer);

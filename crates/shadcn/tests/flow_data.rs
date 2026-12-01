@@ -318,11 +318,7 @@ fn a_mounted_panel_follows_its_new_minimum_and_maximum() -> Result<(), gui::Scen
         ("lower maximum", 0.0, 25.0, 100.0),
     ] {
         scene.act(name, || {
-            limits.set(shadcn::PanelConstraints {
-                min,
-                max: Some(max),
-                ..Default::default()
-            })
+            limits.set(shadcn::PanelConstraints::default().min(min).max(Some(max)))
         });
         scene.settle()?;
         let (after, measured) = panel(&scene)?;
@@ -408,10 +404,7 @@ fn style_defaults_resizable_fills_both_axes_and_respects_caller_size() -> Result
                 move || {
                     let group = shadcn::resizable_panel_group(
                         gui::Bind::default_value(vec![50.0, 50.0]),
-                        shadcn::ResizableOptions {
-                            orientation: axis,
-                            ..Default::default()
-                        },
+                        shadcn::ResizableOptions::default().orientation(axis),
                         move |cx| {
                             cx.group(
                                 |d| d.when(custom, |d| d.width(160.0).height(height)),

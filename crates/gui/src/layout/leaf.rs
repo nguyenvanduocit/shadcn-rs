@@ -17,9 +17,11 @@ use crate::text::{InlineSlot, Paragraph, Run, TextMetrics, TextSystem};
 /// nothing again.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Leaf {
+    /// Measure a paragraph using its shaped runs and inline objects.
     Text {
         /// Shared with the frame node that shows it.
         content: std::sync::Arc<str>,
+        /// Resolved font and paragraph settings used for measurement.
         text: ResolvedText,
         /// Paint taken out ([`Leaf::measuring_run`]); shared with the
         /// last leaf while they compare equal.
@@ -29,13 +31,17 @@ pub enum Leaf {
         /// each inline that took no space, which stays empty.
         objects: Vec<Object>,
     },
+    /// Size a replaced image from its intrinsic dimensions and constrained axes.
     Image(ImageMeasure),
+    /// Measure the current display text of an editable field.
     Input {
         /// What it shows, shared with its frame node
         /// ([`crate::edit::Shown`]): it measures again only when that
         /// changes, not as its caret moves.
         content: std::sync::Arc<str>,
+        /// Resolved font and paragraph settings used for measurement.
         text: ResolvedText,
+        /// Whether input can occupy multiple lines.
         multiline: bool,
     },
 }
@@ -135,9 +141,9 @@ impl Leaf {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Object {
     /// The byte offset of its [`crate::text::OBJECT`].
-    pub at: usize,
+    pub(crate) at: usize,
     /// It took space: it is the next of the layout node's children.
-    pub laid: bool,
+    pub(crate) laid: bool,
 }
 
 /// Names a child's box in a paragraph's lines: the child's index; an
@@ -172,17 +178,21 @@ pub fn slots<'a>(objects: &'a [Object], boxes: &'a [InlineBox]) -> impl Iterator
     })
 }
 
-/// What an image's box is sized from: its natural size, and which of its
-/// sides its style sets.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ImageMeasure {
-    pub natural: (f32, f32),
-    /// The style sets its width, height: a definite space on that axis is
-    /// that side's size.
-    pub sized: (bool, bool),
-    /// Its width or max-width is a percentage: it shrinks to any width, so
-    /// adds nothing to its parent's min-content width (css-sizing-3 §5.2.2).
-    pub compressible: bool,
+gui_api! {
+    internal
+    /// What an image's box is sized from: its natural size, and which of its
+    /// sides its style sets.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct ImageMeasure {
+        /// Intrinsic width and height used when resolving the image's aspect ratio.
+        pub natural: (f32, f32),
+        /// The style sets its width, height: a definite space on that axis is
+        /// that side's size.
+        pub sized: (bool, bool),
+        /// Its width or max-width is a percentage: it shrinks to any width, so
+        /// adds nothing to its parent's min-content width (css-sizing-3 §5.2.2).
+        pub compressible: bool,
+    }
 }
 
 impl ImageMeasure {

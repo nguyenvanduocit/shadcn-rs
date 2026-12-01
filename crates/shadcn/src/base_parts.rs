@@ -15,6 +15,7 @@ pub struct Parts<'scope, Kind> {
 }
 
 /// A part that accepts ordinary content.
+#[non_exhaustive]
 pub struct Content;
 
 pub(crate) fn build<K>(node: Div, kind: K, f: impl for<'s> FnOnce(Parts<'s, K>) -> Parts<'s, K>) -> Div {
@@ -27,21 +28,25 @@ pub(crate) fn build<K>(node: Div, kind: K, f: impl for<'s> FnOnce(Parts<'s, K>) 
 }
 
 impl<K> Parts<'_, K> {
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.node = self.node.child(child);
         self
     }
 
+    /// Appends the supplied children in iterator order.
     pub fn children<E: IntoElement>(mut self, children: impl IntoIterator<Item = E>) -> Self {
         self.node = self.node.children(children);
         self
     }
 
+    /// Sets the node name used by inspection and test queries.
     pub fn named(mut self, name: &'static str) -> Self {
         self.node = self.node.named(name);
         self
     }
 
+    /// Attaches a click handler to the underlying node.
     pub fn on_click(mut self, handler: impl Fn(&gui::ClickEvent) + 'static) -> Self {
         self.node = self.node.on_click(handler);
         self

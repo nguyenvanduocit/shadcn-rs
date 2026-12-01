@@ -19,6 +19,7 @@ pub struct Effect {
 }
 
 impl Effect {
+    /// Run the function under the current owner and subscribe it to the values it reads.
     #[track_caller]
     pub fn new(f: impl Fn() + 'static) -> Self {
         let created_at = Location::caller();

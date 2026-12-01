@@ -20,13 +20,20 @@ use gui::value::IntoValue;
 /// One `<option>` or `<optgroup>` of a native select.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NativeSelectEntry {
+    /// A selectable entry with a stored value and a displayed label.
     Option {
+        /// Value reported when the option is selected.
         value: String,
+        /// Display label for this select entry.
         label: String,
+        /// Prevents interaction while true.
         disabled: bool,
     },
+    /// Groups options under a common label.
     Group {
+        /// Display label for this select entry.
         label: String,
+        /// Entries displayed under this group label.
         options: Vec<NativeSelectEntry>,
     },
 }
@@ -147,6 +154,7 @@ impl NativeSelect {
         self
     }
 
+    /// Controls whether the user can interact with the control.
     #[must_use]
     pub fn disabled<M>(mut self, disabled: impl IntoValue<bool, M>) -> Self {
         self.disabled = Prop(disabled.into_value());
@@ -258,13 +266,14 @@ fn render(p: &NativeSelect) -> Div {
         .padding_right(move || design.select().native_end)
         .text_size(14.0)
         .line_height(20.0)
-        .shadow(Shadow {
-            x: 0.0,
-            y: 1.0,
-            blur: 2.0,
-            spread: 0.0,
-            color: Color::BLACK.opacity(0.05),
-        })
+        .shadow(
+            Shadow::default()
+                .x(0.0)
+                .y(1.0)
+                .blur(2.0)
+                .spread(0.0)
+                .color(Color::BLACK.opacity(0.05)),
+        )
         .align_items(Align::Center)
         .border_color(move || {
             let t = theme.colors();

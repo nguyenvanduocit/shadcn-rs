@@ -2417,7 +2417,7 @@ mod tests {
             scroller: None,
             wheel: false,
             target: crate::compositor::HitTarget {
-                key: crate::compositor::NodeKey(1),
+                key: crate::compositor::NodeKey::new(1),
                 owner: None,
             },
             cursor: None,
@@ -2512,7 +2512,7 @@ mod tests {
             scroller: None,
             wheel: false,
             target: crate::compositor::HitTarget {
-                key: crate::compositor::NodeKey(1),
+                key: crate::compositor::NodeKey::new(1),
                 owner: None,
             },
             cursor: None,

@@ -43,6 +43,7 @@ const MIN: usize = MAX / 2;
 
 /// What a run of items adds up to (a total height, a count of a kind).
 pub trait Summary: Clone + Default {
+    /// Append the summary of the next adjacent span to this one, preserving item order.
     fn add(&mut self, other: &Self);
 }
 
@@ -52,14 +53,18 @@ impl Summary for () {
 
 /// An item of the tree and what it adds to the summary.
 pub trait Item: Clone {
+    /// Aggregate stored for a subtree of these items.
     type Summary: Summary;
+    /// Compute this item's contribution to its subtree's aggregate.
     fn summary(&self) -> Self::Summary;
 }
 
 /// A node's totals: how many items, and their summary.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Totals<S> {
+pub(crate) struct Totals<S> {
+    /// Number of items represented by this aggregate.
     pub count: usize,
+    /// Aggregate of the items in tree order.
     pub summary: S,
 }
 
@@ -330,16 +335,19 @@ impl<T: Item> FromIterator<T> for SumTree<T> {
 }
 
 impl<T: Item> SumTree<T> {
+    /// Construct a tree with no items.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Number of items currently in the tree.
     #[must_use]
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
+    /// Whether the tree contains zero items.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -357,6 +365,7 @@ impl<T: Item> SumTree<T> {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
+    /// Borrow the item at zero-based index `i`, if it exists.
     #[must_use]
     pub fn get(&self, i: usize) -> Option<&T> {
         self.0.get(i)
@@ -370,6 +379,7 @@ impl<T: Item> SumTree<T> {
         }
     }
 
+    /// Append an item after the last and update the affected aggregates.
     pub fn push(&mut self, item: T) {
         self.insert(self.len(), item);
     }
@@ -500,12 +510,14 @@ impl<T: Item> SumTree<T> {
 
     /// The totals of items `0..i`, in O(log n).
     #[must_use]
+    #[cfg(test)]
     pub fn totals_before(&self, i: usize) -> Totals<T::Summary> {
         self.seek(|t| t.count <= i).1
     }
 
     /// Height of the tree: 0 for a single leaf.
     #[must_use]
+    #[cfg(test)]
     pub fn height(&self) -> usize {
         let mut h: usize = 0;
         let mut node: &Node<T> = &self.0;

@@ -87,10 +87,25 @@ pub const POSITIONER: Popper = Popper {
 
 /// A toast's name, to update or dismiss it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ToastId(pub u64);
+pub struct ToastId(u64);
+
+impl ToastId {
+    /// Identifies a notification by an application-provided number.
+    #[must_use]
+    pub const fn new(id: u64) -> Self {
+        Self(id)
+    }
+
+    /// Returns the numeric identifier.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
 
 /// How a toast is announced (reka's `type`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum Sensitivity {
     /// Read at once: the user's own action caused it.
     #[default]
@@ -102,16 +117,20 @@ pub enum Sensitivity {
 /// What a toast is about (reka's `status`, `data-status` for the look).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum ToastStatus {
+    /// Presents a notification without a result status.
     #[default]
     Plain,
     /// Waiting for a result: it stays until updated or dismissed.
     Loading,
+    /// Reports that an operation succeeded.
     Success,
+    /// Reports that an operation failed.
     Error,
 }
 
 /// How long a toast stays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum Lifetime {
     /// The toaster's duration ([`ToasterOptions::duration`]).
     #[default]
@@ -135,6 +154,7 @@ impl Spoken {
         (!text.trim().is_empty()).then_some(Self(text))
     }
 
+    /// Borrows the validated, nonblank announcement text.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -150,6 +170,7 @@ pub struct Announcement {
 }
 
 impl Announcement {
+    /// Begins an empty announcement to which text can be appended.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -217,6 +238,7 @@ impl Default for ToastAnchor {
 }
 
 impl ToastAnchor {
+    /// Creates an interaction target beside which a toast can be positioned.
     #[must_use]
     pub fn new() -> Self {
         Self(Interaction::new())
@@ -225,9 +247,13 @@ impl ToastAnchor {
 
 /// How a toast is shown, beside its content.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct ShowOptions {
+    /// Chooses immediate or idle-time screen reader delivery.
     pub sensitivity: Sensitivity,
+    /// Controls how long the notification stays visible.
     pub lifetime: Lifetime,
+    /// Describes the operation's current outcome or loading state.
     pub status: ToastStatus,
     /// Shown beside this anchor, not in the region.
     pub anchor: Option<ToastAnchor>,
@@ -235,12 +261,32 @@ pub struct ShowOptions {
     pub announcement: Announcement,
 }
 
+impl ShowOptions {
+    setters!(
+        sensitivity: Sensitivity,
+        lifetime: Lifetime,
+        status: ToastStatus,
+        anchor: Option<ToastAnchor>,
+        announcement: Announcement,
+    );
+}
+
 /// A key and the modifiers held with it (reka's `hotkey`: every one must
 /// be down; others may be too).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Hotkey {
+    /// Key that focuses the toast region with the configured modifiers.
     pub key: Key,
+    /// Modifiers required with the region's focus key.
     pub modifiers: Modifiers,
+}
+
+impl Hotkey {
+    setters!(
+        key: Key,
+        modifiers: Modifiers,
+    );
 }
 
 impl Default for Hotkey {
@@ -274,6 +320,7 @@ impl Hotkey {
 /// What a toaster's caller chooses (reka's `ToastProvider` and
 /// `ToastViewport` props).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ToasterOptions {
     /// How long a toast stays by default (`None`: until dismissed).
     pub duration: Option<Duration>,
@@ -291,6 +338,21 @@ pub struct ToasterOptions {
     pub veto_swipe: Option<Callback<ToastId, Dismiss>>,
     /// Read before each toast's announcement (reka: "Notification").
     pub label: Spoken,
+}
+
+impl ToasterOptions {
+    setters!(const
+        pause_on_hover: bool,
+        pause_on_window_blur: bool,
+    );
+    setters!(
+        duration: Option<Duration>,
+        limit: Option<usize>,
+        hotkey: Hotkey,
+        swipe: SwipeWay,
+        veto_swipe: Option<Callback<ToastId, Dismiss>>,
+        label: Spoken,
+    );
 }
 
 impl Default for ToasterOptions {
@@ -311,11 +373,17 @@ impl Default for ToasterOptions {
 /// One toast as the store holds it.
 #[derive(Clone, Debug)]
 pub struct Shown<T> {
+    /// Stable identifier for updating or dismissing this notification.
     pub id: ToastId,
+    /// Application payload rendered for this notification.
     pub content: T,
+    /// Determines the urgency of the screen reader announcement.
     pub sensitivity: Sensitivity,
+    /// Current outcome exposed to the toast presentation.
     pub status: ToastStatus,
+    /// Positioning target, or `None` to display in the toast region.
     pub anchor: Option<ToastAnchor>,
+    /// Text delivered to assistive technology for this notification.
     pub announcement: Announcement,
     /// How many times it was updated in place (reka's `updateKey`).
     pub updates: u64,
@@ -854,10 +922,15 @@ fn stop(running: Option<(TimerId, Duration)>) {
 
 /// The way a toast is swiped away.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum SwipeWay {
+    /// Accepts an upward swipe for dismissal.
     Up,
+    /// Accepts a downward swipe for dismissal.
     Down,
+    /// Accepts a leftward swipe for dismissal.
     Left,
+    /// Accepts a rightward swipe for dismissal.
     #[default]
     Right,
 }
@@ -938,11 +1011,7 @@ mod tests {
     use super::{Announcement, Hotkey, Spoken, SwipeStep, SwipeWay, ToastSwipe};
 
     fn press(key: Key, modifiers: Modifiers) -> KeyEvent {
-        KeyEvent {
-            key,
-            text: None,
-            modifiers,
-        }
+        KeyEvent::for_test(key, None, modifiers)
     }
 
     #[test]
@@ -950,17 +1019,14 @@ mod tests {
         let f8 = Hotkey::default();
         assert!(f8.matches(&press(Key::Named(NamedKey::F8), Modifiers::default())));
         assert!(!f8.matches(&press(Key::Named(NamedKey::F7), Modifiers::default())));
-        let alt = Modifiers {
-            alt: true,
-            ..Modifiers::default()
-        };
+        let alt = Modifiers::default().alt(true);
         let alt_t = Hotkey {
             key: Key::Character("t".into()),
             modifiers: alt,
         };
         assert!(alt_t.matches(&press(Key::Character("T".into()), alt)), "either case");
         assert!(
-            alt_t.matches(&press(Key::Character("t".into()), Modifiers { shift: true, ..alt })),
+            alt_t.matches(&press(Key::Character("t".into()), alt.shift(true))),
             "more modifiers held than asked"
         );
         assert!(

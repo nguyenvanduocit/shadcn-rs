@@ -19,7 +19,9 @@ use crate::theme::{ColorRole, Ink, RadiusStep, ShadowStep, StateTones, TextStep,
 
 /// A style.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Design {
+    /// Registry name identifying this design preset.
     pub name: &'static str,
     /// Control heights; icon-only sizes are squares of them.
     pub size: BySize<f32>,
@@ -27,11 +29,17 @@ pub struct Design {
     pub spacing: Spacing,
     /// Corners of roles several components share.
     pub corners: Corners,
+    /// Typography settings used by this preset.
     pub text: TextRoles,
+    /// Appearance of visible keyboard focus.
     pub focus: Focus,
+    /// Surface shadow and border treatments by elevation role.
     pub elevation: Elevation,
+    /// Defines the frame, fills and padding used by input fields.
     pub field: Field,
+    /// Padding and spacing rules for component layouts.
     pub density: Density,
+    /// Timing and transition policy for interactive surfaces.
     pub motion: Motion,
     /// Where styles pick other tones.
     pub colors: ColorUse,
@@ -39,23 +47,76 @@ pub struct Design {
     pub parts: Parts,
 }
 
+impl Default for Design {
+    fn default() -> Self {
+        crate::design::VEGA
+    }
+}
+
+impl Design {
+    setters!(
+        name: &'static str,
+        size: BySize<f32>,
+        spacing: Spacing,
+        corners: Corners,
+        text: TextRoles,
+        focus: Focus,
+        elevation: Elevation,
+        field: Field,
+        density: Density,
+        motion: Motion,
+        colors: ColorUse,
+        parts: Parts,
+    );
+}
+
 /// A control's size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum Size {
+    /// Uses the extra-small size from the component’s scale.
     Xs,
+    /// Uses the small size from the component’s scale.
     Sm,
+    /// Uses the standard control dimensions.
     #[default]
     Default,
+    /// Uses the large size from the component’s scale.
     Lg,
 }
 
 /// A value per control size.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct BySize<T> {
+    /// Value selected for the xs size.
     pub xs: T,
+    /// Value selected for the sm size.
     pub sm: T,
-    pub default: T,
+    /// Value selected for the default size.
+    pub default_size: T,
+    /// Value selected for the lg size.
     pub lg: T,
+}
+
+impl<T> BySize<T> {
+    /// Builds a scale from its four size-specific values.
+    #[must_use]
+    pub const fn new(xs: T, sm: T, default_size: T, lg: T) -> Self {
+        Self {
+            xs,
+            sm,
+            default_size,
+            lg,
+        }
+    }
+
+    setters!(
+        xs: T,
+        sm: T,
+        default_size: T,
+        lg: T,
+    );
 }
 
 impl<T: Copy> BySize<T> {
@@ -65,7 +126,7 @@ impl<T: Copy> BySize<T> {
         Self {
             xs: v,
             sm: v,
-            default: v,
+            default_size: v,
             lg: v,
         }
     }
@@ -76,7 +137,7 @@ impl<T: Copy> BySize<T> {
         match size {
             Size::Xs => self.xs,
             Size::Sm => self.sm,
-            Size::Default => self.default,
+            Size::Default => self.default_size,
             Size::Lg => self.lg,
         }
     }
@@ -84,6 +145,7 @@ impl<T: Copy> BySize<T> {
 
 /// Control padding and the glyphs beside it.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Spacing {
     /// Horizontal padding of a control.
     pub control_x: BySize<f32>,
@@ -95,11 +157,28 @@ pub struct Spacing {
     pub glyph: BySize<f32>,
 }
 
+impl Default for Spacing {
+    fn default() -> Self {
+        crate::design::VEGA.spacing
+    }
+}
+
+impl Spacing {
+    setters!(const
+        control_x: BySize<f32>,
+        beside_icon: BySize<f32>,
+        gap: BySize<f32>,
+        glyph: BySize<f32>,
+    );
+}
+
 /// A corner as a style writes it, resolved against the theme's radius ([`crate::theme::ThemeHandle::corner`]).
 /// A step on a short box can exceed half its height; `gui` shrinks overlapping radii as CSS does, so it draws a
 /// stadium.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Corner {
+    /// Leaves the corners square.
     None,
     /// `rounded-md`: a step of the theme's radius.
     Step(RadiusStep),
@@ -115,6 +194,7 @@ pub enum Corner {
 
 /// Corners of the roles several components share. A surface's own corner (card, alert…) is in its `parts`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Corners {
     /// Buttons, toggles, text in a button group, buttons in an input group.
     pub control: BySize<Corner>,
@@ -134,6 +214,25 @@ pub struct Corners {
     pub indicator: Corner,
 }
 
+impl Default for Corners {
+    fn default() -> Self {
+        crate::design::VEGA.corners
+    }
+}
+
+impl Corners {
+    setters!(const
+        control: BySize<Corner>,
+        control_in_group: BySize<Corner>,
+        field: Corner,
+        field_multiline: Corner,
+        item: Corner,
+        popup: Corner,
+        modal: Corner,
+        indicator: Corner,
+    );
+}
+
 impl Corners {
     /// Every role square: lyra's and sera's.
     pub const SQUARE: Self = Self {
@@ -150,13 +249,17 @@ impl Corners {
 
 /// A font size: a step of the theme's type scale, or pixels (`text-[0.625rem]`).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum TextSize {
+    /// Resolves the font size from the theme’s named type scale.
     Step(TextStep),
+    /// Uses the supplied font size in logical pixels.
     Px(f32),
 }
 
 /// A line height.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Leading {
     /// The size step's own (a size in pixels takes the normal leading, as text inheriting the body's does).
     Step,
@@ -168,39 +271,77 @@ pub enum Leading {
 
 /// Letter case.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Case {
+    /// Preserves the supplied capitalization.
     AsWritten,
+    /// Displays the text in uppercase.
     Upper,
 }
 
 /// Letter spacing, a step of the theme's tracking scale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Tracking {
+    /// Resolves letter spacing from the theme’s tighter tracking step.
     Tighter,
+    /// Resolves letter spacing from the theme’s tight tracking step.
     Tight,
+    /// Resolves letter spacing from the theme’s normal tracking step.
     Normal,
+    /// Resolves letter spacing from the theme’s wide tracking step.
     Wide,
+    /// Resolves letter spacing from the theme’s wider tracking step.
     Wider,
+    /// Resolves letter spacing from the theme’s widest tracking step.
     Widest,
 }
 
 /// Which of the theme's fonts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum FontRole {
+    /// Uses the theme’s body family.
     Sans,
+    /// Uses the theme’s heading family.
     Heading,
+    /// Uses the theme’s monospace family.
     Mono,
 }
 
 /// Text of one role.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TextRole {
+    /// Size used to lay out the text role.
     pub size: TextSize,
+    /// Rule for resolving the line height.
     pub leading: Leading,
+    /// Numeric font weight used when shaping text.
     pub weight: u16,
+    /// Transformation applied to the displayed letter case.
     pub case: Case,
+    /// Letter-spacing step used when shaping text.
     pub tracking: Tracking,
+    /// Selects the theme font family for this text role.
     pub font: FontRole,
+}
+
+impl Default for TextRole {
+    fn default() -> Self {
+        crate::design::VEGA.text.field
+    }
+}
+
+impl TextRole {
+    setters!(const
+        size: TextSize,
+        leading: Leading,
+        weight: u16,
+        case: Case,
+        tracking: Tracking,
+        font: FontRole,
+    );
 }
 
 impl TextRole {
@@ -220,6 +361,7 @@ impl TextRole {
 
 /// Text by role.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TextRoles {
     /// Control labels by size.
     pub control: BySize<TextRole>,
@@ -231,6 +373,7 @@ pub struct TextRoles {
     pub item: TextRole,
     /// Select, combobox, command and menubar items.
     pub list_item: TextRole,
+    /// Typography applied to text roles body content.
     pub body: TextRole,
     /// Muted descriptions.
     pub description: TextRole,
@@ -246,8 +389,32 @@ pub struct TextRoles {
     pub group_label: TextRole,
 }
 
+impl Default for TextRoles {
+    fn default() -> Self {
+        crate::design::VEGA.text
+    }
+}
+
+impl TextRoles {
+    setters!(const
+        control: BySize<TextRole>,
+        field: TextRole,
+        field_narrow: TextSize,
+        item: TextRole,
+        list_item: TextRole,
+        body: TextRole,
+        description: TextRole,
+        title: TextRole,
+        title_large: TextRole,
+        label: TextRole,
+        label_inline: TextRole,
+        group_label: TextRole,
+    );
+}
+
 /// How focus shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Focus {
     /// Ring width; the invalid ring has the same.
     pub ring: f32,
@@ -255,27 +422,80 @@ pub struct Focus {
     pub ring_alpha: f32,
 }
 
+impl Default for Focus {
+    fn default() -> Self {
+        crate::design::VEGA.focus
+    }
+}
+
+impl Focus {
+    setters!(const
+        ring: f32,
+        ring_alpha: f32,
+    );
+}
+
 /// How a surface stands off what is behind it.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Level {
+    /// Tone of the perimeter ring that defines the elevated surface.
     pub ring: Tone,
+    /// Shadow scale step painted beneath the surface.
     pub shadow: ShadowStep,
+}
+
+impl Default for Level {
+    fn default() -> Self {
+        crate::design::VEGA.elevation.card
+    }
+}
+
+impl Level {
+    setters!(const
+        ring: Tone,
+        shadow: ShadowStep,
+    );
 }
 
 /// Surfaces by role.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Elevation {
+    /// Ring tone and shadow step applied to card surfaces.
     pub card: Level,
+    /// Ring tone and shadow step applied to popup surfaces.
     pub popup: Level,
+    /// Ring tone and shadow step applied to submenu surfaces.
     pub submenu: Level,
+    /// Ring tone and shadow step applied to modal surfaces.
     pub modal: Level,
+    /// Shadow scale step painted beneath an open sheet.
     pub sheet: ShadowStep,
     /// Fields, outline buttons, toggles, checkbox, switch, menubar, OTP.
     pub control: ShadowStep,
 }
 
+impl Default for Elevation {
+    fn default() -> Self {
+        crate::design::VEGA.elevation
+    }
+}
+
+impl Elevation {
+    setters!(const
+        card: Level,
+        popup: Level,
+        submenu: Level,
+        modal: Level,
+        sheet: ShadowStep,
+        control: ShadowStep,
+    );
+}
+
 /// How a field is drawn. Underline fields show focus on their bottom border instead of a ring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum FieldKind {
     /// A border all round (`Field::fill` tints it, as maia's and mira's).
     Outline,
@@ -287,11 +507,15 @@ pub enum FieldKind {
 
 /// Fields.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Field {
+    /// Chooses an outline, filled box or underline for field controls.
     pub kind: FieldKind,
+    /// Scheme-dependent colour applied to the field fill.
     pub fill: Tone,
     /// Select's fill under the pointer.
     pub hover_fill: Tone,
+    /// Background tone used when interaction is disabled.
     pub disabled_fill: Tone,
     /// `[x, y]`.
     pub padding: [f32; 2],
@@ -301,15 +525,50 @@ pub struct Field {
     pub resizable: bool,
 }
 
+impl Default for Field {
+    fn default() -> Self {
+        crate::design::VEGA.field
+    }
+}
+
+impl Field {
+    setters!(const
+        kind: FieldKind,
+        fill: Tone,
+        hover_fill: Tone,
+        disabled_fill: Tone,
+        padding: [f32; 2],
+        multiline_padding: [f32; 2],
+        resizable: bool,
+    );
+}
+
 /// A container's padding and gap.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Pad {
+    /// Inset around the content in logical pixels.
     pub padding: f32,
+    /// Spacing between adjacent children in logical pixels.
     pub gap: f32,
+}
+
+impl Default for Pad {
+    fn default() -> Self {
+        crate::design::VEGA.density.card
+    }
+}
+
+impl Pad {
+    setters!(const
+        padding: f32,
+        gap: f32,
+    );
 }
 
 /// Menus.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct MenuDensity {
     /// Content padding.
     pub content: f32,
@@ -317,8 +576,22 @@ pub struct MenuDensity {
     pub item: [f32; 2],
 }
 
+impl Default for MenuDensity {
+    fn default() -> Self {
+        crate::design::VEGA.density.menu
+    }
+}
+
+impl MenuDensity {
+    setters!(const
+        content: f32,
+        item: [f32; 2],
+    );
+}
+
 /// Tables.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TableDensity {
     /// Cell padding.
     pub cell: f32,
@@ -326,28 +599,72 @@ pub struct TableDensity {
     pub item: [f32; 2],
 }
 
+impl Default for TableDensity {
+    fn default() -> Self {
+        crate::design::VEGA.density.table
+    }
+}
+
+impl TableDensity {
+    setters!(const
+        cell: f32,
+        item: [f32; 2],
+    );
+}
+
 /// Container spacing.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Density {
+    /// Padding and inter-child spacing for card content.
     pub card: Pad,
+    /// Padding and inter-child spacing for card small content.
     pub card_small: Pad,
     /// Dialog and alert dialog.
     pub dialog: Pad,
     /// `[x, y]`.
     pub alert: [f32; 2],
+    /// Padding and inter-child spacing for popover content.
     pub popover: Pad,
+    /// Content padding inside hover cards, in logical pixels.
     pub hover_card: f32,
     /// Sheet header and footer.
     pub sheet: f32,
+    /// Content padding around an empty state, in logical pixels.
     pub empty: f32,
     /// The gap of a field group.
     pub field_group: f32,
+    /// Sets padding around menu content and individual entries.
     pub menu: MenuDensity,
+    /// Sets table cell and item padding.
     pub table: TableDensity,
+}
+
+impl Default for Density {
+    fn default() -> Self {
+        crate::design::VEGA.density
+    }
+}
+
+impl Density {
+    setters!(const
+        card: Pad,
+        card_small: Pad,
+        dialog: Pad,
+        alert: [f32; 2],
+        popover: Pad,
+        hover_card: f32,
+        sheet: f32,
+        empty: f32,
+        field_group: f32,
+        menu: MenuDensity,
+        table: TableDensity,
+    );
 }
 
 /// What a field transitions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum FieldTransition {
     /// Every colour, no shadow: the ring shows at once.
     AllColors,
@@ -361,10 +678,28 @@ pub enum FieldTransition {
 
 /// State transitions.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Motion {
+    /// Time taken by the preset’s standard transition.
     pub duration: Duration,
+    /// Chooses which field colours and shadows animate between states.
     pub field: FieldTransition,
+    /// Animates the opacity of the drawer backdrop when enabled.
     pub drawer_overlay_fades: bool,
+}
+
+impl Default for Motion {
+    fn default() -> Self {
+        crate::design::VEGA.motion
+    }
+}
+
+impl Motion {
+    setters!(const
+        duration: Duration,
+        field: FieldTransition,
+        drawer_overlay_fades: bool,
+    );
 }
 
 impl Motion {
@@ -381,7 +716,9 @@ impl Motion {
 
 /// Which default buttons change on hover.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum HoverOn {
+    /// Applies hover styling to every item.
     All,
     /// Only links (`[a]:hover:`).
     LinksOnly,
@@ -389,49 +726,139 @@ pub enum HoverOn {
 
 /// What dims and blurs behind a modal.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Backdrop {
+    /// Scheme-dependent colour applied to the backdrop tint.
     pub tint: Tone,
     /// Blur radius in pixels; 0 blurs nothing.
     pub blur: f32,
 }
 
+impl Default for Backdrop {
+    fn default() -> Self {
+        crate::design::VEGA.colors.backdrop
+    }
+}
+
+impl Backdrop {
+    setters!(const
+        tint: Tone,
+        blur: f32,
+    );
+}
+
 /// Where styles pick other tones.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ColorUse {
     /// The fill of outline buttons by state.
     pub outline: StateTones,
+    /// Chooses whether default hover styling applies to links alone or every item.
     pub default_hover: HoverOn,
     /// Secondary buttons' fill under the pointer.
     pub secondary_hover: Tone,
+    /// Tint and blur used behind a modal surface.
     pub backdrop: Backdrop,
     /// Menu separators.
     pub separator: Tone,
     /// Unchecked checkbox and radio: their border (outline styles) or fill (filled ones).
     pub unchecked: Tone,
+    /// Track colour of an unchecked switch.
     pub switch_off: Tone,
+    /// Tone of the unfilled slider track.
     pub slider_track: Tone,
+    /// Scheme-dependent colour applied to the color use chip.
     pub chip: Tone,
     /// A chosen questionnaire choice, a checked field label.
     pub selected: Tone,
 }
 
+impl Default for ColorUse {
+    fn default() -> Self {
+        crate::design::VEGA.colors
+    }
+}
+
+impl ColorUse {
+    setters!(const
+        outline: StateTones,
+        default_hover: HoverOn,
+        secondary_hover: Tone,
+        backdrop: Backdrop,
+        separator: Tone,
+        unchecked: Tone,
+        switch_off: Tone,
+        slider_track: Tone,
+        chip: Tone,
+        selected: Tone,
+    );
+}
+
 /// The colours of one button variant.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ButtonColors {
+    /// Resolves button surface colours across interaction states.
     pub container: StateTones,
+    /// Resolves button text and icon colours across interaction states.
     pub content: StateTones,
+    /// Border colour for this button variant when focus is outside it.
     pub border: Tone,
+    /// Border colour applied while focus is inside.
     pub border_focused: Tone,
     /// The focus ring.
     pub ring: Tone,
 }
 
+impl ButtonColors {
+    /// Builds the value from its required fields.
+    #[must_use]
+    pub const fn new(
+        container: StateTones,
+        content: StateTones,
+        border: Tone,
+        border_focused: Tone,
+        ring: Tone,
+    ) -> Self {
+        Self {
+            container,
+            content,
+            border,
+            border_focused,
+            ring,
+        }
+    }
+    setters!(const
+        container: StateTones,
+        content: StateTones,
+        border: Tone,
+        border_focused: Tone,
+        ring: Tone,
+    );
+}
+
 /// The invalid state's colours: the same in all eight styles, so not a field of [`Design`]. Its ring width is
 /// [`Focus::ring`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Invalid {
+    /// Scheme-dependent colour applied to the invalid border.
     pub border: Tone,
+    /// Tone used to paint the focus indicator.
     pub ring: Tone,
+}
+
+impl Default for Invalid {
+    fn default() -> Self {
+        crate::design::INVALID
+    }
+}
+
+impl Invalid {
+    setters!(const
+        border: Tone,
+        ring: Tone,
+    );
 }
 
 /// `aria-invalid:border-destructive dark:aria-invalid:border-destructive/50`, and the ring `destructive/20`

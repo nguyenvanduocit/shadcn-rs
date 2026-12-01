@@ -43,19 +43,14 @@ fn time_form(
                 value,
                 move || {
                     let (availability, readonly) = usable.get();
-                    TimeFieldOptions {
-                        availability,
-                        readonly,
-                        hour_cycle: Some(HourCycle::H23),
-                        ..TimeFieldOptions::default()
-                    }
+                    TimeFieldOptions::default()
+                        .availability(availability)
+                        .readonly(readonly)
+                        .hour_cycle(Some(HourCycle::H23))
                 },
                 ReadDirection::fixed(Direction::Ltr),
             );
-            let checks = Checks {
-                on_blur: false,
-                on_change: OnChange::Keep,
-            };
+            let checks = Checks::new(false, OnChange::Keep);
             // The form reads the control's own availability: the two agree.
             let form = FormField::new(model, checks, |_: &Time| Vec::new())
                 .named("at")
@@ -113,7 +108,7 @@ fn a_form_reset_empties_a_partly_typed_time_field() {
     // A caller clearing the field clears it, whatever was typed.
     s.type_text("2");
     s.settle().expect("settled");
-    assert_eq!(field.value().hour, Some(2));
+    assert_eq!(field.value().hour(), Some(2));
     s.act("clear", || model.set(empty));
     s.settle().expect("settled");
     assert_eq!(field.value(), empty);
@@ -147,8 +142,8 @@ fn time_segments_are_spin_buttons_stepped_by_assistive_technology() {
     }));
     s.settle().expect("settled");
     assert!(out.handled_by.is_some(), "Increment reaches the segment");
-    assert_eq!(field.value().hour, Some(10), "Increment steps as ArrowUp does");
-    assert_eq!(model.get_untracked().hour, Some(10));
+    assert_eq!(field.value().hour(), Some(10), "Increment steps as ArrowUp does");
+    assert_eq!(model.get_untracked().hour(), Some(10));
 }
 
 #[test]
@@ -194,5 +189,5 @@ fn a_time_field_that_cannot_be_used_is_not_changed_and_its_form_agrees() {
     s.act("editable", || usable.set((Availability::Enabled, false)));
     s.settle().expect("settled");
     plain(&mut s, NamedKey::ArrowUp);
-    assert_eq!(model.get_untracked().hour, Some(10), "editable again, it steps");
+    assert_eq!(model.get_untracked().hour(), Some(10), "editable again, it steps");
 }

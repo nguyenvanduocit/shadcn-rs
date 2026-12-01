@@ -125,12 +125,14 @@ pub fn date_picker(model: impl Into<gui::Model<Option<crate::CalendarDate>>>) ->
     }
 }
 
+/// Configures a calendar presented from a date-entry trigger.
 pub struct DatePicker {
     model: gui::Model<Option<crate::CalendarDate>>,
     today: Option<Prop<crate::CalendarDate>>,
 }
 
 impl DatePicker {
+    /// Supplies the date the picker treats as today.
     #[must_use]
     pub fn today<M>(mut self, today: impl gui::value::IntoValue<crate::CalendarDate, M>) -> Self {
         self.today = Some(Prop(today.into_value()));

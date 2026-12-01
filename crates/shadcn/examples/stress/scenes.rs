@@ -2288,12 +2288,11 @@ fn canvas_100k() -> Render {
     );
     let camera = Signal::labeled(
         "canvas camera",
-        Camera {
-            center: (2000.0, 2000.0),
-            zoom: 0.25,
-            rotation: 0.0,
-            settled: true,
-        },
+        Camera::default()
+            .center((2000.0, 2000.0))
+            .zoom(0.25)
+            .rotation(0.0)
+            .settled(true),
     );
     Box::new(move || {
         let t = theme();

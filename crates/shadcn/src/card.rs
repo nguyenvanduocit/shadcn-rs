@@ -15,10 +15,7 @@ fn card_node() -> Div {
         .named("card")
         .background(t.bind_ink(Tone::role(ColorRole::Card)))
         .provide_content(move || {
-            let mut content = gui::style::ContentStyle {
-                color: Some(t.color(ColorRole::CardForeground)),
-                ..Default::default()
-            };
+            let mut content = gui::style::ContentStyle::default().color(Some(t.color(ColorRole::CardForeground)));
             if let Some(role) = d.card().body {
                 let text = t.text(role);
                 content.text.size = Some(text.size);
@@ -110,9 +107,11 @@ fn card_footer() -> Div {
 use crate::base_parts::{Content, Parts, build};
 
 /// The scope for the card builder.
+#[non_exhaustive]
 pub struct CardScope;
 
 /// The scope for the card header builder.
+#[non_exhaustive]
 pub struct CardHeaderScope;
 
 #[must_use]
@@ -134,6 +133,7 @@ pub struct CardSection<'s>(crate::part::Brand<'s>);
 pub type FilledCardSection<'s> = crate::part::ScopedPart<'s, CardScope>;
 
 impl<'s> CardSection<'s> {
+    /// Fills the supplied section container with children scoped to this card.
     pub fn fill(
         self,
         node: Div,
@@ -154,18 +154,22 @@ impl<'s> CardSection<'s> {
 }
 
 impl Parts<'_, CardScope> {
+    /// Appends a card section constructed in its own part scope.
     pub fn section(self, fill: impl for<'s> FnOnce(CardSection<'s>) -> FilledCardSection<'s>) -> Self {
         self.child(fill(CardSection(Default::default())).take())
     }
 
+    /// Appends the header with scoped slots for its title, description and action.
     pub fn header(self, parts: impl for<'s> FnOnce(Parts<'s, CardHeaderScope>) -> Parts<'s, CardHeaderScope>) -> Self {
         let node = card_header();
         self.child(build(node, CardHeaderScope, parts))
     }
+    /// Places body content inside the card’s padded content region.
     pub fn content(self, parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>) -> Self {
         let node = card_content();
         self.child(build(node, Content, parts))
     }
+    /// Adds the footer content below the main body.
     pub fn footer(self, parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>) -> Self {
         let node = card_footer();
         self.child(build(node, Content, parts))
@@ -173,16 +177,20 @@ impl Parts<'_, CardScope> {
 }
 
 impl Parts<'_, CardHeaderScope> {
+    /// Applies card-title styling to the supplied text node.
     pub fn title_text(self, title: gui::Text) -> Self {
         self.child(styled_title(title))
     }
 
+    /// Adds the title using the component’s heading treatment.
     pub fn title(self, value: impl Into<String>) -> Self {
         self.child(card_title(value))
     }
+    /// Supplies secondary text describing the component.
     pub fn description(self, value: impl Into<String>) -> Self {
         self.child(card_description(value))
     }
+    /// Places controls in the action slot of the card header.
     pub fn action(self, parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>) -> Self {
         let node = card_action();
         self.child(build(node, Content, parts))

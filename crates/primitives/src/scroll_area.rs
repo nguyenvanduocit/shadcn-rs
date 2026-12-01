@@ -157,11 +157,19 @@ pub const OVERSCAN: u16 = 12;
 /// What the caller decides of a virtualizer (reka's `estimateSize` and
 /// `overscan`).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct VirtualizerOptions {
     /// A row's height until it is measured, in pixels.
     pub estimate: f32,
     /// Rows built beyond each edge of the viewport, counted at the estimate.
     pub overscan: u16,
+}
+
+impl VirtualizerOptions {
+    setters!(const
+        estimate: f32,
+        overscan: u16,
+    );
 }
 
 impl Default for VirtualizerOptions {
@@ -175,21 +183,25 @@ impl Default for VirtualizerOptions {
 
 /// Which axes have a scrollbar, and so scroll.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Bars {
     /// Down only (shadcn's default).
     #[default]
     Vertical,
     /// Across only.
     Horizontal,
+    /// Provides scrollbars on both axes.
     Both,
 }
 
 impl Bars {
+    /// Returns whether the configuration includes a vertical bar.
     #[must_use]
     pub const fn vertical(self) -> bool {
         matches!(self, Self::Vertical | Self::Both)
     }
 
+    /// Returns whether the configuration includes a horizontal bar.
     #[must_use]
     pub const fn horizontal(self) -> bool {
         matches!(self, Self::Horizontal | Self::Both)
@@ -207,23 +219,39 @@ impl Bars {
 
 /// When the bars show (reka's `type`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Policy {
+    /// Keeps the bar visible regardless of overflow.
     Always,
+    /// Shows the bar whenever its axis overflows.
     Auto,
+    /// Shows the overflowing bar on hover and delays hiding on leave.
     #[default]
     Hover,
+    /// Reveals the overflowing bar during scrolling and delays hiding afterward.
     Scroll,
+    /// Briefly reveals an overflowing bar on pointer entry and also reveals it during scrolling.
     Glimpse,
 }
 
 /// What the caller decides of a scroll area, read when it is used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ScrollAreaOptions {
+    /// Determines when the scrollbars become visible.
     pub policy: Policy,
     /// How long a bar waits before it hides.
     pub hide_delay: Duration,
     /// The axes with a bar.
     pub bars: Bars,
+}
+
+impl ScrollAreaOptions {
+    setters!(const
+        policy: Policy,
+        hide_delay: Duration,
+        bars: Bars,
+    );
 }
 
 impl Default for ScrollAreaOptions {
@@ -237,7 +265,8 @@ impl Default for ScrollAreaOptions {
 }
 
 /// A thumb's place in its track, in pixels: what its node is bound to.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Thumb {
     /// Along the axis.
     pub length: f32,
@@ -851,7 +880,12 @@ impl ScrollArea {
     /// content fits.
     #[must_use]
     pub fn thumb(self, d: Div, axis: Axis) -> Element {
-        let at = move || self.thumb_at(axis).unwrap_or_default();
+        let at = move || {
+            self.thumb_at(axis).unwrap_or(Thumb {
+                length: 0.0,
+                offset: 0.0,
+            })
+        };
         let d = d.flex_shrink(0.0).aria_hidden(true);
         let d = match axis {
             Axis::Vertical => d

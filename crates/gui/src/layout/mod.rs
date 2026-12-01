@@ -12,7 +12,11 @@
 //! out afterwards, each on a layer of its own (a root of its own), placed
 //! against their anchor and kept inside the window.
 
+#[cfg(any(test, feature = "testing"))]
 pub mod boxstyle;
+#[cfg(not(any(test, feature = "testing")))]
+pub(crate) mod boxstyle;
+#[path = "engine/api.rs"]
 pub mod engine;
 mod leaf;
 
@@ -35,16 +39,32 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub use boxstyle::{BoxStyle, Len};
-pub use engine::{Asks, Schedule, Stats};
+#[cfg(any(test, feature = "testing"))]
+pub use boxstyle::BoxStyle;
+#[cfg(not(any(test, feature = "testing")))]
+pub(crate) use boxstyle::BoxStyle;
+pub use boxstyle::Len;
+#[cfg(any(test, feature = "testing"))]
+pub use engine::Schedule;
+#[cfg(not(any(test, feature = "testing")))]
+use engine::Schedule;
+pub use engine::{Asks, Stats};
 pub use lay::{Lay, Reverse, column, row, stack};
-pub use leaf::{ImageMeasure, Leaf};
+#[cfg(any(test, feature = "testing"))]
+pub use leaf::ImageMeasure;
+#[cfg(not(any(test, feature = "testing")))]
+pub(crate) use leaf::ImageMeasure;
+pub use leaf::Leaf;
 
 pub(crate) use attrs::{AttrBound, attr_def};
 pub(crate) use changes::{Changed, Changes, ReadAt, Since};
 pub(crate) use field::{FieldSettled, caret_reveal, field_reach, input_text};
 pub(crate) use frame::{Before, SpanTarget};
-pub use frame::{Behaviour, Content, Frame, FrameNode, Layer, Look, Moving, Scroll};
+pub use frame::{Behaviour, Content, Frame, FrameNode, Moving, Scroll};
+#[cfg(any(test, feature = "testing"))]
+pub use frame::{Layer, Look};
+#[cfg(not(any(test, feature = "testing")))]
+pub(crate) use frame::{Layer, Look};
 pub(crate) use state::{ByScroller, ScrollId};
 
 /// The deepest element tree `gui` takes: Chromium's HTML parser nests no
@@ -73,12 +93,17 @@ use binding::{DrawBinding, StyleBinding, TextBinding, Tracker};
 use place::Placed;
 
 /// A node of the retained tree.
+#[cfg(any(test, feature = "testing"))]
 pub type Node = engine::Node<BoxStyle, Leaf>;
+#[cfg(not(any(test, feature = "testing")))]
+pub(crate) type Node = engine::Node<BoxStyle, Leaf>;
 
 /// The interactive state a frame is built with.
 #[derive(Clone, Debug, Default)]
 pub struct UiState {
+    /// Nodes that receive hover styles in this frame.
     pub hovered: HashSet<NodeId>,
+    /// Nodes that receive pressed styles in this frame.
     pub active: HashSet<NodeId>,
     /// The offsets of the scroll containers without a handle, by identity
     /// ([`ScrollId`]), exactly ([`crate::compositor::motion`]).
@@ -86,6 +111,7 @@ pub struct UiState {
     /// How many times the UI set each of those offsets itself (its wheel),
     /// not taking in the compositor's scroll (ADR-0015).
     pub(crate) scroll_generation: ByScroller<u64>,
+    /// Focus identity used when resolving this frame's styles.
     pub focused: Option<FocusId>,
     /// Where the focused node lies (it and its ancestors, and its layer) in
     /// the frame the next is built over, found once from the focus owner
@@ -93,6 +119,7 @@ pub struct UiState {
     /// what `focus_within` is decided by, the same for a live pass and a
     /// cold one. Focus within a node is focus at or below it in the same layer.
     pub(crate) focus_at: Option<FocusAt>,
+    /// Whether the current focus owner receives focus-visible styling.
     pub focus_visible: bool,
     /// Device pixels per logical pixel: scroll offsets move content by
     /// whole device pixels (ADR-0020). Zero leaves them as they are.
@@ -660,6 +687,7 @@ impl Seen {
 /// Nodes each pass of the tree visited (ADR-0013: a pass walks only what
 /// leads to work): resolved again, frame nodes written, and visited at all.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Visits {
     /// Nodes patched: their style and content resolved again.
     pub resolved: u64,
@@ -688,6 +716,7 @@ impl std::fmt::Display for Visits {
 }
 
 impl Visits {
+    /// Accumulate another pass's visit counts, saturating each counter on overflow.
     pub fn add(&mut self, o: Self) {
         self.resolved = self.resolved.saturating_add(o.resolved);
         self.walked = self.walked.saturating_add(o.walked);
@@ -971,14 +1000,20 @@ impl LayoutTree {
             .collect()
     }
 
+    /// Create an empty layout tree using the schedule selected by the environment.
     #[must_use]
     pub fn new() -> Self {
-        Self::with_schedule(Schedule::from_env())
+        Self::from_schedule(Schedule::from_env())
     }
 
     /// A tree laid out as `schedule` says (the determinism checks).
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn with_schedule(schedule: Schedule) -> Self {
+        Self::from_schedule(schedule)
+    }
+
+    fn from_schedule(schedule: Schedule) -> Self {
         if schedule.parallel {
             leaf::warm_pool();
         }
@@ -1260,6 +1295,7 @@ impl LayoutTree {
         self.extras.len().saturating_sub(self.free.len())
     }
 
+    /// Whether there are zero layout nodes.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0

@@ -1,6 +1,6 @@
 //! Toggle group (`ui/toggle-group`): a row of toggles, one or many pressed.
 //!
-//! [`toggle_group`] (reka's `type="single"`) or [`toggle_group_multiple`]
+//! [`toggle_group`](fn@crate::toggle_group) (reka's `type="single"`) or [`toggle_group_multiple`]
 //! keeps which items are pressed: its own, from `default_value`, or the
 //! caller's through `.model(…)` (`v-model`); `on_change` hears each press.
 //! Its look (variant, size, spacing) and `disabled` go to every item, as
@@ -19,9 +19,11 @@ use primitives::toggle_group::ToggleGroup;
 use primitives::{Availability, use_direction};
 use std::rc::Rc;
 
+/// Selection model accepted by the toggle group for string-valued items.
 pub trait ToggleGroupModel: Pressing<String> + Default + std::fmt::Debug {}
 impl<M: Pressing<String> + Default + std::fmt::Debug> ToggleGroupModel for M {}
 
+/// Binds a collection of toggle buttons to a shared selection model.
 #[derive(Clone)]
 pub struct ToggleGroupRoot<M: ToggleGroupModel> {
     value: Bind<M>,
@@ -62,38 +64,47 @@ impl<M: ToggleGroupModel> ToggleGroupRoot<M> {
         }
     }
 
+    /// Binds the current value to a caller-supplied model.
     pub fn model(mut self, model: impl Into<Model<M>>) -> Self {
         self.value = self.value.with_model(model);
         self
     }
+    /// Sets the initial value for locally managed state.
     pub fn default_value(mut self, value: M) -> Self {
         self.value = self.value.with_default(value);
         self
     }
+    /// Calls the supplied callback with the updated value.
     pub fn on_change(mut self, f: impl Into<Callback<M>>) -> Self {
         self.value = self.value.on_change(f);
         self
     }
+    /// Selects the visual treatment inherited by the group’s items.
     pub fn variant<K>(mut self, value: impl IntoValue<ToggleVariant, K>) -> Self {
         self.variant = Prop(value.into_value());
         self
     }
+    /// Selects the control size inherited by the group’s items.
     pub fn size<K>(mut self, value: impl IntoValue<ToggleSize, K>) -> Self {
         self.size = Prop(value.into_value());
         self
     }
+    /// Sets the spacing between adjacent controls.
     pub fn spacing<K>(mut self, value: impl IntoValue<f32, K>) -> Self {
         self.spacing = Prop(value.into_value());
         self
     }
+    /// Controls whether the user can interact with the control.
     pub fn disabled<K>(mut self, value: impl IntoValue<bool, K>) -> Self {
         self.disabled = Prop(value.into_value());
         self
     }
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, item: ToggleGroupItem) -> Self {
         self.items.push(item);
         self
     }
+    /// Appends the supplied children in iterator order.
     pub fn children(mut self, items: impl IntoIterator<Item = ToggleGroupItem>) -> Self {
         self.items.extend(items);
         self
@@ -167,13 +178,12 @@ impl<M: ToggleGroupModel> IntoElement for ToggleGroupRoot<M> {
                     .gap(move || spacing.get() * 4.0)
                     .shadow(move || {
                         if joined() && outline() {
-                            Shadows::from([Shadow {
-                                x: 0.0,
-                                y: 1.0,
-                                blur: 2.0,
-                                spread: 0.0,
-                                color: Color::BLACK.opacity(0.05),
-                            }])
+                            Shadows::from([Shadow::default()
+                                .x(0.0)
+                                .y(1.0)
+                                .blur(2.0)
+                                .spread(0.0)
+                                .color(Color::BLACK.opacity(0.05))])
                         } else {
                             Shadows::new()
                         }
@@ -195,6 +205,7 @@ pub fn toggle_group_item<K>(value: impl IntoValue<String, K>) -> ToggleGroupItem
     }
 }
 
+/// Configures one selectable toggle within the group.
 #[derive(Clone)]
 pub struct ToggleGroupItem {
     value: Prop<String>,
@@ -205,18 +216,22 @@ pub struct ToggleGroupItem {
 }
 
 impl ToggleGroupItem {
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.children.push(child.into_element());
         self
     }
+    /// Controls whether the user can interact with the control.
     pub fn disabled<K>(mut self, value: impl IntoValue<bool, K>) -> Self {
         self.disabled = Prop(value.into_value());
         self
     }
+    /// Transforms the styled item node before mounting.
     pub fn class(mut self, f: impl Fn(Div) -> Div + 'static) -> Self {
         self.class = Some(Rc::new(f));
         self
     }
+    /// Attaches a click handler to the underlying node.
     pub fn on_click(mut self, f: impl Into<Callback<()>>) -> Self {
         self.on_click = Some(f.into());
         self

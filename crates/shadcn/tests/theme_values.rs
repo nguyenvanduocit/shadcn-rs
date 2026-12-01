@@ -102,11 +102,12 @@ fn accents_keep_upstreams_values_and_oddities() {
 
 #[test]
 fn bold_menu_accent_takes_primary_as_shadcn_vue_does() {
-    let t = Theme::new(BaseColor::Zinc).accent(Accent::Violet).menu(Menu {
-        accent: MenuAccent::Bold,
-        inverted: false,
-        translucent: false,
-    });
+    let t = Theme::new(BaseColor::Zinc).accent(Accent::Violet).menu(
+        Menu::default()
+            .accent(MenuAccent::Bold)
+            .inverted(false)
+            .translucent(false),
+    );
     for scheme in [Scheme::Light, Scheme::Dark] {
         let written = *t.colors.get(scheme);
         let read = t.clone().scheme(scheme).palette();
@@ -157,12 +158,12 @@ fn fonts_follow_upstreams_options() {
     let t = Theme::default();
     assert_eq!(t.fonts.sans, gui::style::FontFamily::INTER);
     assert_eq!(t.fonts.mono, gui::style::FontFamily::GEIST_MONO);
-    assert_eq!(t.fonts.heading(), t.fonts.sans);
+    assert_eq!(t.fonts.heading_family(), t.fonts.sans);
     let sera = Theme::new(BaseColor::Taupe)
         .font(Font::NotoSans)
         .heading(Font::PlayfairDisplay);
     assert_eq!(sera.fonts.sans.names, &["Noto Sans"]);
-    assert_eq!(sera.fonts.heading(), Font::PlayfairDisplay.family());
+    assert_eq!(sera.fonts.heading_family(), Font::PlayfairDisplay.family());
     // A heading equal to the body font is `inherit`.
     let same = Theme::default().font(Font::Figtree).heading(Font::Figtree);
     assert_eq!(same.fonts.heading, Heading::AsSans);
@@ -194,10 +195,9 @@ fn inks_resolve_against_the_palette_in_oklch() {
     assert_eq!(mixed, p.secondary.mix(p.foreground, 0.05));
     assert_eq!(Ink::Content.resolve(&p, content), content);
     assert_eq!(Ink::Clear.resolve(&p, content).alpha(), 0.0);
-    let tone = Tone {
-        light: Ink::Clear,
-        dark: Ink::Alpha(ColorRole::Input, 0.3),
-    };
+    let tone = Tone::default()
+        .light(Ink::Clear)
+        .dark(Ink::Alpha(ColorRole::Input, 0.3));
     assert_eq!(tone.get(Scheme::Light), Ink::Clear);
     assert_eq!(tone.get(Scheme::Dark), Ink::Alpha(ColorRole::Input, 0.3));
     let states = StateTones::hover(Tone::role(ColorRole::Secondary), Tone::role(ColorRole::Muted));
@@ -213,23 +213,17 @@ fn vega_is_a_complete_style() {
     assert_eq!(VEGA.corners.control.get(Size::Xs), Corner::Capped(RadiusStep::Md, 8.0));
     assert_eq!(VEGA.focus.ring, 3.0);
     // An app's style starts from vega and states what it changes.
-    let brand = shadcn::Design {
-        name: "brand",
-        corners: shadcn::design::Corners {
-            control: shadcn::design::BySize::all(Corner::Full),
-            ..VEGA.corners
-        },
-        ..VEGA
-    };
+    let brand = VEGA
+        .name("brand")
+        .corners(VEGA.corners.control(shadcn::design::BySize::all(Corner::Full)));
     assert_ne!(brand, VEGA);
     assert_eq!(brand.field, VEGA.field);
-    let role = TextRole {
-        size: TextSize::Px(10.0),
-        leading: Leading::Relaxed,
-        weight: 600,
-        case: Case::Upper,
-        tracking: Tracking::Widest,
-        font: FontRole::Mono,
-    };
+    let role = TextRole::default()
+        .size(TextSize::Px(10.0))
+        .leading(Leading::Relaxed)
+        .weight(600)
+        .case(Case::Upper)
+        .tracking(Tracking::Widest)
+        .font(FontRole::Mono);
     assert_ne!(role, TextRole::step(TextStep::Xs, 600));
 }

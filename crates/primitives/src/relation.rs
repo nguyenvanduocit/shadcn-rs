@@ -37,12 +37,34 @@ impl Points {
 /// setup, `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Linked {
-    pub trigger: NodeRef,
-    pub content: NodeRef,
-    pub points: Points,
+    /// Reference attached to the control that opens the content.
+    pub(crate) trigger: NodeRef,
+    /// Reference attached to the controlled content.
+    pub(crate) content: NodeRef,
+    /// Chooses the accessibility relation between the two nodes.
+    pub(crate) points: Points,
 }
 
 impl Linked {
+    /// Reference to the control that opens the content.
+    #[must_use]
+    pub const fn trigger_ref(self) -> NodeRef {
+        self.trigger
+    }
+
+    /// Reference to the controlled content.
+    #[must_use]
+    pub const fn content_ref(self) -> NodeRef {
+        self.content
+    }
+
+    /// Accessibility relation between the two nodes.
+    #[must_use]
+    pub const fn points(self) -> Points {
+        self.points
+    }
+
+    /// Allocates fresh references for both ends of the requested relation.
     #[must_use]
     pub fn new(points: Points) -> Self {
         Self {

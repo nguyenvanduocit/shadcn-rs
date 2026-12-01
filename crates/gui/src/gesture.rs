@@ -49,7 +49,8 @@ pub enum Phase {
 /// One contact's press being recognized: each pointer down owns its own
 /// (Chrome's per-pointer gesture detection).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Press {
+pub(crate) struct Press {
+    /// Kind of pointer that produced this sample.
     pub kind: PointerKind,
     /// Where it went down, window pixels.
     pub start: (f32, f32),
@@ -57,6 +58,7 @@ pub struct Press {
     pub at: (f32, f32),
     /// When it went down, on the frame clock.
     pub since: Duration,
+    /// Stage of the pointer interaction represented by this sample.
     pub phase: Phase,
     /// How long it is held to be long ([`LONG_PRESS`] unless the node
     /// below asks otherwise).
@@ -71,9 +73,19 @@ pub struct Press {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Gesture {
     /// Released as a tap, at its start.
-    Tap { x: f32, y: f32 },
+    Tap {
+        /// Horizontal position where the gesture began.
+        x: f32,
+        /// Vertical position where the gesture began.
+        y: f32,
+    },
     /// Held long enough, at its start.
-    LongPress { x: f32, y: f32 },
+    LongPress {
+        /// Horizontal position where the gesture began.
+        x: f32,
+        /// Vertical position where the gesture began.
+        y: f32,
+    },
     /// It began to pan: moves from here on scroll or drag.
     PanStart,
     /// Released after a pan or a long press: nothing more.

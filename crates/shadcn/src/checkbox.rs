@@ -38,7 +38,7 @@ pub fn checkbox() -> Checkbox {
     }
 }
 
-/// A [`checkbox`] being built.
+/// A [`checkbox()`] being built.
 #[derive(Clone)]
 pub struct Checkbox {
     checked: Bind<bool>,
@@ -88,6 +88,7 @@ impl Checkbox {
         self
     }
 
+    /// Controls whether the user can interact with the control.
     #[must_use]
     pub fn disabled<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.disabled = Prop(value.into_value());
@@ -181,13 +182,14 @@ fn look(state: gui::Computed<CheckedState>) -> Div {
         i.focus_visible()
             .then(|| Ring::new(3.0, t.color(ColorRole::Ring).opacity(0.5)))
     })
-    .shadow(Shadow {
-        x: 0.0,
-        y: 1.0,
-        blur: 2.0,
-        spread: 0.0,
-        color: gui::Color::BLACK.opacity(0.05),
-    })
+    .shadow(
+        Shadow::default()
+            .x(0.0)
+            .y(1.0)
+            .blur(2.0)
+            .spread(0.0)
+            .color(gui::Color::BLACK.opacity(0.05)),
+    )
     .dim_disabled(i, 0.5)
     .cursor_disabled(i)
 }

@@ -12,30 +12,24 @@ fn reader_keeps_position_while_reply_grows_then_returns_to_tail() -> Result<(), 
     let reply = Signal::new("hello".to_owned());
     let mut scene = Scenario::measuring(
         move || {
-            message_scroller_provider(
-                MessageScrollerProps {
-                    auto_scroll: true,
-                    ..Default::default()
-                },
-                move |state| {
-                    let list = state.viewport(
-                        (0..50).map(|i| i.to_string()).collect::<Vec<_>>(),
-                        |id: &String| (id.as_str(), false),
-                        move |i, id| {
-                            let props = BubbleProps::default();
-                            let body = if i.index_untracked() == 49 {
-                                text_bound(move || reply.get())
-                            } else {
-                                text_bound(move || id.get())
-                            };
-                            message(MessageProps::default(), |root| root.child(bubble(props, body)))
-                        },
-                    );
-                    message_scroller()
-                        .child(list)
-                        .child(state.button(MessageScrollerDirection::End))
-                },
-            )
+            message_scroller_provider(MessageScrollerProps::default().auto_scroll(true), move |state| {
+                let list = state.viewport(
+                    (0..50).map(|i| i.to_string()).collect::<Vec<_>>(),
+                    |id: &String| (id.as_str(), false),
+                    move |i, id| {
+                        let props = BubbleProps::default();
+                        let body = if i.index_untracked() == 49 {
+                            text_bound(move || reply.get())
+                        } else {
+                            text_bound(move || id.get())
+                        };
+                        message(MessageProps::default(), |root| root.child(bubble(props, body)))
+                    },
+                );
+                message_scroller()
+                    .child(list)
+                    .child(state.button(MessageScrollerDirection::End))
+            })
             .into_element()
         },
         320,
@@ -169,8 +163,11 @@ fn late_commands_after_removing_a_chat_and_questionnaire_are_inert() -> Result<(
         q.submit();
         q.reset();
         let s = scroller.get().expect("mounted thread");
-        assert_eq!(s.scrollable(), Default::default());
-        assert_eq!(s.visibility(), Default::default());
+        let scrollable = s.scrollable();
+        assert!(!scrollable.start && !scrollable.end);
+        let visibility = s.visibility();
+        assert_eq!(visibility.current_anchor, None);
+        assert_eq!(visibility.visible, 0..0);
         assert!(!s.scroll_to_start());
         assert!(!s.scroll_to_end());
         assert!(!s.scroll_to_message(0, Default::default()));

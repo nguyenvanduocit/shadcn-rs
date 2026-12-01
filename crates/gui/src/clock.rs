@@ -724,6 +724,7 @@ impl Vsync {
         Self::new(Duration::from_secs_f64(1.0 / hz))
     }
 
+    /// Current estimate of the time between display refreshes.
     #[must_use]
     pub fn interval(&self) -> Duration {
         self.interval
@@ -770,7 +771,7 @@ impl Vsync {
     /// what was fitted to acquires is dropped. A synthesized time is a
     /// timer's and sets nothing, so no timer wake can enter the phase
     /// through here. The interval it reports is taken when it is off by
-    /// more than [`CALLBACK_TOLERANCE`], within what the monitor reports as
+    /// more than `CALLBACK_TOLERANCE`, within what the monitor reports as
     /// a callback's is. The same tick given twice counts once.
     pub fn ticked(&mut self, tick: &gui_display::Tick) {
         let Some(at) = tick.target.of_the_display() else { return };
@@ -793,7 +794,7 @@ impl Vsync {
         self.told = Some((tick.output, tick.sequence, tick.seen));
     }
 
-    /// Whether the display itself said its phase within [`TICK_FRESH`] of
+    /// Whether the display itself said its phase within `TICK_FRESH` of
     /// `at` (its vsync source ticked, or a Wayland frame callback came): no
     /// acquire need block to sample it (ADR-0033).
     #[must_use]
@@ -827,7 +828,7 @@ impl Vsync {
     /// `chained` when the window presented in the refresh before (from the
     /// callback before this one): the gap between the two is then the
     /// output's refresh, and the shortest of the last few such gaps sets
-    /// the interval when it is off by more than [`CALLBACK_TOLERANCE`]
+    /// the interval when it is off by more than `CALLBACK_TOLERANCE`
     /// (Wayland tells no window its output's refresh rate otherwise).
     pub fn called_back(&mut self, at: Instant, chained: bool) {
         if chained

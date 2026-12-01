@@ -27,7 +27,7 @@ pub fn render() -> Render {
             Some("Suggestions"),
             SUGGESTIONS.iter().map(|e| {
                 if e.0 == "calculator" {
-                    CommandItem::disabled(e.0)
+                    CommandItem::new(e.0).disabled(true)
                 } else {
                     CommandItem::new(e.0)
                 }
@@ -42,20 +42,18 @@ pub fn render() -> Render {
         .border(1.0)
         .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
         .shadow([
-            Shadow {
-                x: 0.0,
-                y: 4.0,
-                blur: 6.0,
-                spread: -1.0,
-                color: gui::Color::BLACK.opacity(0.1),
-            },
-            Shadow {
-                x: 0.0,
-                y: 2.0,
-                blur: 4.0,
-                spread: -2.0,
-                color: gui::Color::BLACK.opacity(0.1),
-            },
+            Shadow::default()
+                .x(0.0)
+                .y(4.0)
+                .blur(6.0)
+                .spread(-1.0)
+                .color(gui::Color::BLACK.opacity(0.1)),
+            Shadow::default()
+                .x(0.0)
+                .y(2.0)
+                .blur(4.0)
+                .spread(-2.0)
+                .color(gui::Color::BLACK.opacity(0.1)),
         ])
         .min_width(450.0)
         .child(command_input("Type a command or search..."))

@@ -72,14 +72,19 @@ pub enum Entry {
 /// The four step buttons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Step {
+    /// Navigates to page one.
     First,
+    /// Steps back one page.
     Previous,
+    /// Advances one page.
     Next,
+    /// Navigates to the final page.
     Last,
 }
 
 /// What the caller decides of a pagination, read when it is used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PaginationOptions {
     /// How many items there are.
     pub total: usize,
@@ -89,9 +94,21 @@ pub struct PaginationOptions {
     pub siblings: usize,
     /// Always list the first and the last page, with ellipses between.
     pub show_edges: bool,
+    /// Controls whether paging controls accept interaction.
     pub availability: Availability,
     /// A page the caller writes out of range is corrected and told.
     pub clamp: bool,
+}
+
+impl PaginationOptions {
+    setters!(const
+        total: usize,
+        items_per_page: usize,
+        siblings: usize,
+        show_edges: bool,
+        availability: Availability,
+        clamp: bool,
+    );
 }
 
 impl Default for PaginationOptions {
@@ -124,15 +141,30 @@ impl PaginationOptions {
 /// What a screen reader is told the buttons are: reka's English strings by
 /// default.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct PaginationNames {
     /// The name of a page's button, from its number ("Page 3"): a closure,
     /// so it may read the app's locale or catalogue (tracked where a
     /// button is built).
     pub page: Rc<dyn Fn(usize) -> String>,
+    /// Accessible name for the first-page button.
     pub first: String,
+    /// Accessible name for the previous-page button.
     pub previous: String,
+    /// Accessible name for the next-page button.
     pub next: String,
+    /// Accessible name for the last-page button.
     pub last: String,
+}
+
+impl PaginationNames {
+    setters!(
+        page: Rc<dyn Fn(usize) -> String>,
+        first: String,
+        previous: String,
+        next: String,
+        last: String,
+    );
 }
 
 fn page_name(page: usize) -> String {
@@ -264,7 +296,7 @@ impl Pagination {
         me
     }
 
-    /// Tell a screen reader the buttons by `names` from now on.
+    /// Replace page-number labels and the names of the first, previous, next and last buttons.
     pub fn set_names(self, names: PaginationNames) {
         if self.state.is_alive() {
             self.state.update(|s| s.names = names);

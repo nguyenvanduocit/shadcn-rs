@@ -59,13 +59,47 @@ use crate::date::CalendarDate;
 use crate::direction::ReadDirection;
 
 /// A range of days: each end may be unset; with both, `start <= end`.
+///
+/// ```compile_fail,E0451
+/// use primitives::range_calendar::DateRange;
+/// let _ = DateRange { end: None, ..DateRange::default() };
+/// ```
+///
+/// ```compile_fail,E0616
+/// use primitives::range_calendar::DateRange;
+/// let mut entry = DateRange::default();
+/// entry.end = None;
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DateRange {
-    pub start: Option<CalendarDate>,
-    pub end: Option<CalendarDate>,
+    /// First selected date, or `None` before a start is chosen.
+    start: Option<CalendarDate>,
+    /// Last selected date, or `None` while the range is unfinished.
+    end: Option<CalendarDate>,
 }
 
 impl DateRange {
+    /// First selected date, or `None` before a start is chosen.
+    #[must_use]
+    pub const fn start(self) -> Option<CalendarDate> {
+        self.start
+    }
+
+    /// Last selected date, or `None` while the range is unfinished.
+    #[must_use]
+    pub const fn end(self) -> Option<CalendarDate> {
+        self.end
+    }
+
+    /// Preserves incomplete endpoints and rejects a completed range ending before it starts.
+    #[must_use]
+    pub fn new(start: Option<CalendarDate>, end: Option<CalendarDate>) -> Option<Self> {
+        if start.zip(end).is_some_and(|(a, b)| a > b) {
+            return None;
+        }
+        Some(Self { start, end })
+    }
+
     /// No day.
     pub const EMPTY: Self = Self { start: None, end: None };
 
@@ -116,13 +150,17 @@ impl DateRange {
 
 /// Which end of a range a press does not move by default (`fixedDate`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum RangeEnd {
+    /// Targets the beginning of the range.
     Start,
+    /// Targets the end of the range.
     End,
 }
 
 /// What a range calendar adds to [`CalendarOptions`].
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct RangeOptions {
     /// `allowNonContiguousRanges`: a range may hold unavailable days.
     pub non_contiguous: bool,
@@ -135,17 +173,33 @@ pub struct RangeOptions {
     pub is_highlightable: Option<Derive<CalendarDate, bool>>,
 }
 
+impl RangeOptions {
+    setters!(const
+        non_contiguous: bool,
+    );
+    setters!(
+        maximum_days: Option<u32>,
+        fixed: Option<RangeEnd>,
+        is_highlightable: Option<Derive<CalendarDate, bool>>,
+    );
+}
+
 /// How a day stands in the range, for its look: what reka's range cell
 /// trigger reads into its `data-*` attributes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RangeDay {
     /// In the range (`data-selected`, `aria-pressed`, `aria-selected`).
     pub selected: bool,
+    /// Marks the first date of the selection.
     pub start: bool,
+    /// Marks the final date of the selection.
     pub end: bool,
     /// In the preview (`data-highlighted`), and its ends.
     pub highlighted: bool,
+    /// Marks the first date of the preview range.
     pub highlight_start: bool,
+    /// Marks the final date of the preview range.
     pub highlight_end: bool,
 }
 
@@ -153,6 +207,7 @@ pub struct RangeDay {
 /// the part's bound model), the pointed day, the last day pressed and the
 /// last whole range. Made once in setup, `Copy`.
 pub struct RangeCalendar {
+    /// Drives month display, day navigation and focus for this range.
     pub grid: CalendarGrid,
     value: crate::listbox::Bound<DateRange>,
     calendar: Computed<CalendarOptions>,

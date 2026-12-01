@@ -41,6 +41,7 @@ pub(super) fn tokens(t: Palette<Color>) -> Vec<(String, Color)> {
         sidebar_ring,
         code,
         code_foreground,
+        ..
     } = t;
     let named = [
         ("background", background),
@@ -104,8 +105,9 @@ pub(super) fn oklch(c: Color) -> String {
             s.to_owned()
         }
     };
-    let alpha = if c.a < 0.999 {
-        format!(" / {}%", num(c.a * 100.0, 0))
+    let opacity = c.to_rgba()[3];
+    let alpha = if opacity < 0.999 {
+        format!(" / {}%", num(opacity * 100.0, 0))
     } else {
         String::new()
     };

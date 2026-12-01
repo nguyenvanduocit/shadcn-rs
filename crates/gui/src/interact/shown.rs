@@ -320,7 +320,7 @@ pub(super) fn shown_node(
     past_modal: bool,
 ) -> Option<usize> {
     if past_modal {
-        let blocker = NodeKey(0);
+        let blocker = NodeKey::new(0);
         let target = crate::clip::hit_in(presented, point, |t: HitTarget| {
             t.key != blocker && node_of(frame, t).is_some_and(|i| i >= floor)
         })?;

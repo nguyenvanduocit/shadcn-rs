@@ -44,7 +44,8 @@ const GRAPH_SLOW: u32 = 0x00fa_b387;
 const GRAPH_LATE: u32 = 0x00f3_8ba8;
 
 /// What the overlay shows for one frame.
-pub struct Overlay<'a> {
+pub(crate) struct Overlay<'a> {
+    /// Laid-out frame nodes available to the debug overlay.
     pub nodes: &'a [FrameNode],
     /// How this frame differs from the one before it.
     pub diff: &'a LayoutDiff,
@@ -103,7 +104,7 @@ fn stroke(target: &mut Target<'_>, b: Bounds, width: f32, color: Color) {
 }
 
 /// Record `overlay`, to paint on top of a frame `size` physical pixels at `scale`.
-pub fn record_overlay(size: (u32, u32), scale: f32, text: &mut TextSystem, overlay: &Overlay<'_>) -> Scene {
+pub(crate) fn record_overlay(size: (u32, u32), scale: f32, text: &mut TextSystem, overlay: &Overlay<'_>) -> Scene {
     let mut scene = Scene::new(size, scale, None);
     let viewport = scene.logical_size();
     let mut items = Vec::new();
@@ -172,7 +173,13 @@ pub fn record_overlay(size: (u32, u32), scale: f32, text: &mut TextSystem, overl
 /// under them a bar per frame in `times` (oldest first): green within a
 /// 60 Hz frame, orange within two, red past two, with a line at 16.7 ms
 /// (the frame HUD).
-pub fn record_hud(size: (u32, u32), scale: f32, text: &mut TextSystem, lines: &[String], times: &[Duration]) -> Scene {
+pub(crate) fn record_hud(
+    size: (u32, u32),
+    scale: f32,
+    text: &mut TextSystem,
+    lines: &[String],
+    times: &[Duration],
+) -> Scene {
     let mut scene = Scene::new(size, scale, None);
     let viewport = scene.logical_size();
     let mut items = Vec::new();

@@ -75,6 +75,7 @@ pub type Veto = Callback<DismissReason, Dismiss>;
 /// What a dialog's caller chooses (reka's `DialogRoot` and `DialogContent`
 /// props), read when the content renders and when a request arrives.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct DialogOptions {
     /// Trapped focus, an inert and hidden page (reka: `true`).
     pub modal: bool,
@@ -95,6 +96,19 @@ pub struct DialogOptions {
     pub described: bool,
 }
 
+impl DialogOptions {
+    setters!(const
+        modal: bool,
+        keep_mounted: bool,
+        open_auto_focus: bool,
+        close_auto_focus: bool,
+        described: bool,
+    );
+    setters!(
+        veto: Option<Veto>,
+    );
+}
+
 impl Default for DialogOptions {
     fn default() -> Self {
         Self {
@@ -111,9 +125,12 @@ impl Default for DialogOptions {
 /// What a modal's content lacks to be read as it should (reka's
 /// development warnings): no title names it, or no description describes
 /// it though its caller did not say it has none.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Missing {
+    /// Whether the rendered panel has a title to use as its accessible name.
     pub title: bool,
+    /// Whether the rendered panel has a description to reference.
     pub description: bool,
 }
 
@@ -506,7 +523,7 @@ impl Dialog {
             (true, ..) => AutoFocus::First,
         };
         let scope = FocusScope::new()
-            .trap(modal)
+            .trapped(modal)
             .auto_focus(auto_focus)
             .restore(o.close_auto_focus);
         Layer::new()
@@ -554,16 +571,13 @@ mod tests {
     use super::*;
 
     fn press(button: PointerButton, control: bool) -> DismissReason {
-        DismissReason::PointerOutside(PointerOutside {
-            x: 0.0,
-            y: 0.0,
-            kind: PointerKind::Mouse,
+        DismissReason::PointerOutside(PointerOutside::for_test(
+            0.0,
+            0.0,
+            PointerKind::Mouse,
             button,
-            modifiers: Modifiers {
-                control,
-                ..Modifiers::default()
-            },
-        })
+            Modifiers::default().control(control),
+        ))
     }
 
     #[test]

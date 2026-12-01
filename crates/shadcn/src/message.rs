@@ -13,6 +13,7 @@ use crate::theme::{ColorRole, use_theme};
 
 /// The alignment, footer spacing and bubble style shared by a message's parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct MessageProps {
     /// The sender's side: [`BubbleAlign::End`] for the user's own turns.
     pub align: BubbleAlign,
@@ -22,6 +23,14 @@ pub struct MessageProps {
     /// The variant of its bubbles: header and footer drop their inset beside
     /// a frameless [`BubbleVariant::Ghost`].
     pub bubble: BubbleVariant,
+}
+
+impl MessageProps {
+    setters!(const
+        align: BubbleAlign,
+        footer: bool,
+        bubble: BubbleVariant,
+    );
 }
 
 /// Build a turn with the parts that inherit its alignment and bubble style.
@@ -52,11 +61,13 @@ pub fn message(p: MessageProps, body: impl for<'s> FnOnce(Parts<'s, MessageProps
 pub struct MessageContent(MessageProps);
 
 impl Parts<'_, MessageProps> {
+    /// Places the supplied avatar content using the message’s alignment.
     pub fn avatar(self, fill: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>) -> Self {
         let avatar = avatar_node(self.kind);
         self.child(build(avatar, Content, fill))
     }
 
+    /// Places the supplied message parts in the body for this message variant.
     pub fn content(self, fill: impl for<'s> FnOnce(Parts<'s, MessageContent>) -> Parts<'s, MessageContent>) -> Self {
         let p = self.kind;
         self.child(build(content_node(p), MessageContent(p), fill))
@@ -64,11 +75,13 @@ impl Parts<'_, MessageProps> {
 }
 
 impl Parts<'_, MessageContent> {
+    /// Places supplied metadata in the message’s header region.
     pub fn header(self, fill: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>) -> Self {
         let header = header_node(self.kind.0);
         self.child(build(header, Content, fill))
     }
 
+    /// Adds the footer content below the main body.
     pub fn footer(self, fill: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>) -> Self {
         let footer = footer_node(self.kind.0);
         self.child(build(footer, Content, fill))

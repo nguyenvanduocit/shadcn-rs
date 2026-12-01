@@ -102,10 +102,14 @@ pub const STALE_SAMPLE: Duration = Duration::from_millis(80);
 /// The edge a drawer sits on, which is also the way it is swiped to close.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum SwipeDirection {
+    /// Swiping toward the top closes the drawer.
     Up,
+    /// Swiping toward the bottom closes the drawer.
     #[default]
     Down,
+    /// Swiping toward the left closes the drawer.
     Left,
+    /// Swiping toward the right closes the drawer.
     Right,
 }
 
@@ -152,6 +156,7 @@ impl SwipeDirection {
 
 /// A drawer's modality (reka's `modal`: `true`, `'trap-focus'`, `false`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum DrawerModal {
     /// Focus trapped, the page inert and hidden, an overlay.
     #[default]
@@ -172,17 +177,23 @@ impl gui::value::Convert<DrawerModal> for bool {
 /// its `click` and `cancel` are declared but never sent, and are left out).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChangeReason {
+    /// A swipe requested the change.
     Swipe,
+    /// The Escape key requested dismissal.
     EscapeKey,
+    /// A pointer press outside requested dismissal.
     OutsidePress,
     /// Focus went outside a drawer that is not `On`.
     FocusOutside,
+    /// Activation of the trigger requested the change.
     TriggerPress,
+    /// Activation of the close control requested dismissal.
     ClosePress,
 }
 
 /// Where focus goes as a drawer closes (reka's `finalFocus`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum FinalFocus {
     /// Its trigger (reka's default).
     #[default]
@@ -196,7 +207,9 @@ pub enum FinalFocus {
 /// What a drawer's caller chooses (reka's `DrawerRoot` and `DrawerContent`
 /// props).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct DrawerOptions {
+    /// Selects the drawer's focus and outside-interaction policy.
     pub modal: DrawerModal,
     /// The edge it sits on, the way it is swiped to close (reka's
     /// `swipeDirection`).
@@ -224,6 +237,23 @@ pub struct DrawerOptions {
     pub on_settled: Option<Callback<bool>>,
 }
 
+impl DrawerOptions {
+    setters!(const
+        keep_mounted: bool,
+        sequential_snap: bool,
+        overlay_nested: bool,
+    );
+    setters!(
+        modal: DrawerModal,
+        direction: SwipeDirection,
+        initial_focus: AutoFocus,
+        final_focus: FinalFocus,
+        snap_points: Vec<SnapPoint>,
+        veto: Option<Callback<(bool, ChangeReason), Dismiss>>,
+        on_settled: Option<Callback<bool>>,
+    );
+}
+
 impl Default for DrawerOptions {
     fn default() -> Self {
         Self {
@@ -243,6 +273,7 @@ impl Default for DrawerOptions {
 
 /// What a swipe did on a move.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SwipeMove {
     /// The content's offset from where it rests, damped against the edge.
     pub offset: (f32, f32),
@@ -439,6 +470,7 @@ pub fn release_scalar(direction: SwipeDirection, size: f32, along: f32, snap_off
 pub enum SnapPoint {
     /// 0 to 1: that share of the window's height; above 1: pixels.
     Number(f32),
+    /// Sets an absolute snap height in pixels.
     Px(f32),
     /// Times the root font size (16 px by default).
     Rem(f32),
@@ -446,7 +478,9 @@ pub enum SnapPoint {
 
 /// A snap point resolved against a drawer and a window.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Resolved {
+    /// Original snap specification that produced this height.
     pub point: SnapPoint,
     /// How tall the drawer is there.
     pub height: f32,
@@ -633,6 +667,7 @@ impl Default for DrawerProvider {
 }
 
 impl DrawerProvider {
+    /// Creates an empty registry for coordinating open drawers.
     #[must_use]
     #[track_caller]
     pub fn new() -> Self {
@@ -1269,7 +1304,7 @@ impl Drawer {
             DrawerModal::TrapFocus => (false, true, DismissPolicy::DEFAULT),
             DrawerModal::Off => (false, false, DismissPolicy::DEFAULT),
         };
-        let scope = FocusScope::new().trap(trapped).auto_focus(o.initial_focus);
+        let scope = FocusScope::new().trapped(trapped).auto_focus(o.initial_focus);
         let scope = match o.final_focus {
             FinalFocus::Trigger => scope.restore(true).return_to(self.trigger),
             FinalFocus::Node(h) => scope.restore(true).return_to(h),

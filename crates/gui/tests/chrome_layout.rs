@@ -746,10 +746,10 @@ fn read(e: roxmltree::Node<'_, '_>) -> Read {
 /// in its direction, its box style, an inline box in block flow at the
 /// start).
 fn engine_tree(r: &Read, enclosing: &ResolvedText, parent_block: bool) -> EngineNode {
-    let resolved = ResolvedText {
-        direction: r.style.direction.unwrap_or(enclosing.direction),
-        ..r.style.content_in(enclosing)
-    };
+    let resolved = r
+        .style
+        .content_in(enclosing)
+        .direction(r.style.direction.unwrap_or(enclosing.direction));
     let mut b = r.style.box_style(resolved.direction);
     if r.style.inline && parent_block && r.style.justify_self.is_none() {
         b.justify_self = Some(taffy::AlignItems::START);

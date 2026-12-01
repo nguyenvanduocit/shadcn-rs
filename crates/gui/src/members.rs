@@ -162,6 +162,7 @@ impl<T> Default for Members<T> {
 }
 
 impl<T> Members<T> {
+    /// Create an empty membership registry.
     #[must_use]
     pub fn new() -> Self {
         Self(Rc::new(Inner {

@@ -30,10 +30,7 @@ pub fn render() -> Render {
     let username_field = TextField::new("@peduarte");
     let link = TextField::new("https://ui.shadcn.com/docs/installation");
     // vee-validate checks on every change of the value and on blur.
-    let checks = Checks {
-        on_blur: true,
-        on_change: OnChange::Check,
-    };
+    let checks = Checks::new(true, OnChange::Check);
     let username = FormField::new(TextField::new(""), checks, |v: &String| username_errors(v));
     let docs = TextField::new("https://www.shadcn-vue.com/docs/installation");
     let labelled = |name: &str, f: &TextField| {
@@ -182,14 +179,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.click(x, y);
     s.type_text("x");
     s.press(NamedKey::Backspace, Modifiers::default());
-    s.shortcut(
-        'a',
-        Modifiers {
-            command: true,
-            control: true,
-            ..Modifiers::default()
-        },
-    );
+    s.shortcut('a', Modifiers::default().command(true).control(true));
     s.frame("read-only link selected, typing changed nothing")?;
     s.click_text("Close")?;
     s.frame("close button closed")?;

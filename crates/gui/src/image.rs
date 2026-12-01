@@ -94,11 +94,13 @@ impl Pixels {
         self
     }
 
+    /// Number of pixel columns in the image.
     #[must_use]
     pub fn width(&self) -> u32 {
         self.width
     }
 
+    /// Number of pixel rows in the image.
     #[must_use]
     pub fn height(&self) -> u32 {
         self.height
@@ -116,6 +118,7 @@ impl Pixels {
         &self.data
     }
 
+    /// Borrow the backing pixel bytes for in-place updates.
     pub fn data_mut(&mut self) -> &mut [u8] {
         &mut self.data
     }

@@ -90,16 +90,10 @@ impl Shimmer {
     /// `tw-shimmer`: the background's x position from 100% to 0% of the
     /// room it moves in, linear, forever unless `once`, backwards when `reverse`.
     fn sweep(&self) -> Animation {
-        let at = |at, x| Keyframe {
-            at,
-            pose: Pose {
-                background_x: Some(x),
-                ..Pose::default()
-            },
-        };
+        let at = |at, x| Keyframe::new(at, Pose::default().background_x(Some(x)));
         let sweep = Animation::new(vec![at(0.0, 1.0), at(1.0, 0.0)], self.duration, Easing::Linear);
         let sweep = if self.once { sweep } else { sweep.infinite() };
-        if self.reverse { sweep.reverse() } else { sweep }
+        if self.reverse { sweep.reverse(true) } else { sweep }
     }
 
     /// The background image this shimmer paints with, at rest (`background-position: 0 0`).
@@ -140,33 +134,32 @@ impl Shimmer {
             StopColor::Color,
         );
         let stop = |ink, at| Stop { color: ink, at };
-        BackgroundImage {
-            // The utility's two half-way stops are the OKLCH mix of their
-            // neighbours, which the OKLab interpolation between those yields.
-            gradient: LinearGradient {
-                angle: 90.0 + self.angle,
-                stops: [
-                    stop(StopColor::CURRENT, from_middle(-1.0)),
-                    stop(highlight, Calc::fraction(0.5)),
-                    stop(StopColor::CURRENT, from_middle(1.0)),
-                ]
-                .into(),
+        // The utility's two half-way stops are the OKLCH mix of their
+        // neighbours, which the OKLab interpolation between those yields.
+        BackgroundImage::new(LinearGradient::new(
+            90.0 + self.angle,
+            [
+                stop(StopColor::CURRENT, from_middle(-1.0)),
+                stop(highlight, Calc::fraction(0.5)),
+                stop(StopColor::CURRENT, from_middle(1.0)),
+            ]
+            .into(),
+        ))
+        .size([
+            Calc {
+                fraction: 2.0,
+                px: 2.0 * spread.px,
+                ch: 2.0 * spread.ch,
             },
-            size: [
-                Calc {
-                    fraction: 2.0,
-                    px: 2.0 * spread.px,
-                    ch: 2.0 * spread.ch,
-                },
-                Calc::fraction(1.0),
-            ],
-            position: [Calc::default(), Calc::default()],
-        }
+            Calc::fraction(1.0),
+        ])
+        .position([Calc::default(), Calc::default()])
     }
 }
 
 /// `.shimmer(…)` on any element: put it on the text node it sweeps.
 pub trait ShimmerExt: Styled {
+    /// Clips the themed gradient to the text and animates its sweep across the glyphs.
     #[must_use]
     fn shimmer(self, shimmer: Shimmer) -> Self {
         let theme = use_theme();

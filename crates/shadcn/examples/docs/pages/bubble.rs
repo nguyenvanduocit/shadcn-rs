@@ -22,7 +22,7 @@ fn column(gap: f32) -> Div {
 }
 
 fn said(variant: BubbleVariant, align: BubbleAlign, words: &str) -> shadcn::Bubble {
-    let p = BubbleProps { variant, align };
+    let p = BubbleProps::default().variant(variant).align(align);
     bubble(p, words.to_owned())
 }
 
@@ -62,10 +62,7 @@ fn collapsed(open: &Signal<bool>) -> Div {
             format!("{}...", REVIEW.chars().take(PREVIEW_LENGTH).collect::<String>())
         }
     };
-    let p = BubbleProps {
-        variant: V::Muted,
-        align: End,
-    };
+    let p = BubbleProps::default().variant(V::Muted).align(End);
     let toggle = move || {
         button(ButtonVariant::Link, ButtonSize::Default)
             .gap(4.0)
@@ -115,10 +112,7 @@ fn grouped() -> Div {
 }
 
 fn choices() -> Div {
-    let p = BubbleProps {
-        variant: V::Tinted,
-        align: End,
-    };
+    let p = BubbleProps::default().variant(V::Tinted).align(End);
     let choice = |words: &str, said: &'static str| {
         bubble_button(p, words.to_owned(), move |_| {
             toast(said);

@@ -22,6 +22,60 @@ fn height(s: &Scenario) -> f32 {
 }
 
 #[test]
+fn range_restyle_tracks_only_live_box_roots() -> Result<(), ScenarioError> {
+    let keys = Signal::new(vec![1_u8, 2]);
+    let open = Signal::new(true);
+    let size = Signal::new(14.0);
+    let mut s = scene(move || {
+        component(move || {
+            gui::component::each(
+                move || keys.get(),
+                |k| *k,
+                move |_| gui::component::show(move || open.get(), || div().named("row").height(3.0)),
+            )
+        })
+        .into_element()
+        .restyle(move |s| s.height(size.get()))
+    })?;
+    let rows = |s: &Scenario, expected: f32| {
+        s.last()
+            .nodes
+            .iter()
+            .filter(|n| n.name == Some("row"))
+            .map(|n| {
+                assert_eq!(n.bounds(gui::inspect::OUTSIDE).height, expected);
+                n.id
+            })
+            .collect::<Vec<_>>()
+    };
+    s.settle()?;
+    let old = rows(&s, 14.0);
+    assert_eq!(old.len(), 2);
+    s.act("replace second row", || keys.set(vec![1, 3, 4]));
+    s.settle()?;
+    let next = rows(&s, 14.0);
+    assert_eq!(next.len(), 3);
+    assert_eq!(next.first(), old.first());
+    assert!(!next.contains(old.last().expect("removed row")));
+    let before = gui::component::stats();
+    s.act("resize each box", || size.set(18.0));
+    assert_eq!(s.frame("resize")?.bindings, 3);
+    assert_eq!(rows(&s, 18.0), next);
+    let after = gui::component::stats();
+    assert_eq!((after.setups, after.unmounts), (before.setups, before.unmounts));
+    assert_eq!(s.frame("steady")?.bindings, 0);
+    s.act("hide nested controls", || open.set(false));
+    s.settle()?;
+    assert!(rows(&s, 18.0).is_empty());
+    s.act("resize with no boxes", || size.set(21.0));
+    assert_eq!(s.frame("empty range")?.bindings, 0);
+    s.act("show nested controls", || open.set(true));
+    s.settle()?;
+    assert_eq!(rows(&s, 21.0).len(), 3);
+    Ok(())
+}
+
+#[test]
 fn static_restyles_keep_no_trackers_and_changed_ops_can_subscribe() -> Result<(), ScenarioError> {
     let mode = Signal::new(0);
     let height = Signal::new(4.0);
@@ -271,6 +325,109 @@ fn panicking_replay_holds_the_last_style_then_recovers() -> Result<(), ScenarioE
     s.act("recover", || n.set(30.0));
     s.settle()?;
     assert_eq!(height(&s), 30.0);
+    Ok(())
+}
+
+#[global_allocator]
+static HEAP: gui::heap::Counting = gui::heap::COUNTING;
+
+#[test]
+#[ignore = "release measurement"]
+#[expect(clippy::print_stdout, reason = "score consumes the measure")]
+fn range_append_measure() -> Result<(), ScenarioError> {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let mut overhead = Vec::new();
+    let mut structure = Vec::new();
+    for n in [16_u32, 256, 1024] {
+        let scope = gui::Scope::detached();
+        let allocations = scope.run(|| {
+            let len = Signal::new(n);
+            let root = gui::component::Root::new(move || {
+                div().child(
+                    gui::component::each(move || (0..len.get()).collect::<Vec<_>>(), |i| *i, |_| div())
+                        .into_element()
+                        .restyle(|s| s.height(1.0)),
+                )
+            });
+            let _ = root.resolve();
+            len.set(n.saturating_add(1));
+            let before = gui::heap::thread().expect("counting allocator");
+            let mut rows = root.resolve();
+            let used = gui::heap::thread()
+                .expect("counting allocator")
+                .since(before)
+                .allocations;
+            assert_eq!(
+                rows.children_mut().expect("range").len(),
+                usize::try_from(n.saturating_add(1)).expect("fixture size")
+            );
+            used
+        });
+        scope.dispose();
+        structure.push(allocations);
+        let mut control_alloc = 0;
+        for styled in [false, true] {
+            let len = Signal::new(n);
+            let height = Signal::new(1.0);
+            let calls = Rc::new(Cell::new(0_u32));
+            let counter = calls.clone();
+            let mut scene = scene(move || {
+                let rows = gui::component::each(
+                    move || (0..len.get()).collect::<Vec<_>>(),
+                    |i| *i,
+                    |_| div().height(1.0),
+                )
+                .into_element();
+                if styled {
+                    let counter = counter.clone();
+                    rows.restyle(move |s| {
+                        counter.set(counter.get().saturating_add(1));
+                        s.height(height.get())
+                    })
+                } else {
+                    rows
+                }
+            })?;
+            scene.settle()?;
+            let before = gui::component::stats();
+            let old_calls = calls.get();
+            scene.act("append one row", || len.set(n.saturating_add(1)));
+            let frame = scene.frame("append")?;
+            let alloc = frame.footprint.thread.expect("counting allocator").allocations;
+            let after = gui::component::stats();
+            let setups = after.setups.saturating_sub(before.setups);
+            let unmounts = after.unmounts.saturating_sub(before.unmounts);
+            assert!(setups <= 1);
+            assert_eq!(unmounts, 0);
+            assert!(frame.bindings <= 1);
+            if styled {
+                assert_eq!(calls.get().saturating_sub(old_calls), 1);
+                let extra = alloc.saturating_sub(control_alloc);
+                overhead.push(extra);
+                println!(
+                    "RESTYLE-MEASURE range/append_{n}: setups {setups} unmounts {unmounts} bindings {} alloc {extra} range_alloc {allocations} styled_frame_alloc {alloc} plain_frame_alloc {control_alloc}",
+                    frame.bindings
+                );
+            } else {
+                control_alloc = alloc;
+            }
+            let settled = calls.get();
+            assert_eq!(scene.frame("steady")?.bindings, 0);
+            assert_eq!(calls.get(), settled);
+        }
+    }
+    assert_eq!(
+        structure.iter().min(),
+        structure.iter().max(),
+        "range expansion allocations: {structure:?}"
+    );
+    let low = overhead.iter().min().copied().expect("measured sizes");
+    let high = overhead.iter().max().copied().expect("measured sizes");
+    assert!(
+        high <= 6 && high.saturating_sub(low) <= 2,
+        "restyle allocation overhead grew: {overhead:?}"
+    );
     Ok(())
 }
 

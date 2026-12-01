@@ -16,13 +16,17 @@ const BLOCK_POINTS: u32 = 4096;
 
 /// Dots of `radius` (logical pixels) at source 0's points, in `color`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ScatterParams {
+pub(crate) struct ScatterParams {
+    /// Map the point series into the visible plot bounds.
     pub view: MarkView,
+    /// Fill colour for each displayed point.
     pub color: Color,
+    /// Dot radius in logical pixels.
     pub radius: f32,
 }
 
 impl ScatterParams {
+    /// Pack the projection and dot style for the scatter renderer.
     #[must_use]
     pub fn words(&self) -> Words {
         let mut w = [0; 64];
@@ -34,6 +38,7 @@ impl ScatterParams {
         w
     }
 
+    /// Read scatter settings from their packed parameter block.
     #[must_use]
     pub fn from_words(w: &Words) -> Self {
         let at = |i: usize| w.get(i).copied().unwrap_or(0);
@@ -45,6 +50,7 @@ impl ScatterParams {
     }
 }
 
+/// Draw a dot at each visible sample of the first series.
 pub struct Scatter {
     reduce: ComputeId,
     scan: ComputeId,

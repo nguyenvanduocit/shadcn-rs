@@ -627,10 +627,7 @@ fn record_digests<C: Fn() -> gui::Element + Clone + 'static>(
         .join(format!("field-replay-{tag}-{}", std::process::id()));
     let app = gui::offscreen(
         setup,
-        gui::RunOptions {
-            field: Some(gui::field::FieldConfig::new(&dir, gui::field::app!())),
-            ..Default::default()
-        },
+        gui::RunOptions::default().field(Some(gui::field::FieldConfig::new(&dir, gui::field::app!()))),
         (100, 100),
         1.0,
         Duration::from_millis(16),
@@ -920,10 +917,7 @@ fn a_recorded_click_reproduces_ten_times() {
                 page()
             }
         },
-        gui::RunOptions {
-            field: Some(gui::field::FieldConfig::new(&dir, gui::field::app!())),
-            ..Default::default()
-        },
+        gui::RunOptions::default().field(Some(gui::field::FieldConfig::new(&dir, gui::field::app!()))),
         (100, 100),
         1.0,
         Duration::from_millis(16),

@@ -81,9 +81,9 @@ pub fn render() -> Render {
     let gradient = move || {
         let muted = t.color(shadcn::theme::ColorRole::Muted).opacity(0.5);
         let background = t.color(shadcn::theme::ColorRole::Background);
-        LinearGradient {
-            angle: 180.0,
-            stops: [
+        LinearGradient::new(
+            180.0,
+            [
                 Stop {
                     color: StopColor::Color(muted),
                     at: Calc::fraction(0.3),
@@ -94,7 +94,7 @@ pub fn render() -> Render {
                 },
             ]
             .into(),
-        }
+        )
     };
     let notifications = shadcn::empty(|empty| {
         empty

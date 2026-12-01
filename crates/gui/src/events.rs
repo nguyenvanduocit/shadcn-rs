@@ -6,15 +6,30 @@ use crate::geometry::Bounds;
 
 /// Modifier keys held during an event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct Modifiers {
+    /// Whether Shift was held for this event.
     pub shift: bool,
+    /// Whether Control was held for this event.
     pub control: bool,
+    /// Whether Alt or Option was held for this event.
     pub alt: bool,
     /// ⌘ on macOS, the Windows key elsewhere.
     pub command: bool,
 }
 
 impl Modifiers {
+    gui_api!(
+        /// Set whether Shift is held.
+        shift: bool => [const],
+        /// Set whether Control is held.
+        control: bool => [const],
+        /// Set whether Alt or Option is held.
+        alt: bool => [const],
+        /// Set whether the platform command key is held.
+        command: bool => [const],
+    );
+
     /// The platform's shortcut modifier: ⌘ on macOS, Ctrl elsewhere.
     #[must_use]
     pub fn primary(&self) -> bool {
@@ -39,20 +54,28 @@ impl Modifiers {
 
 /// A press or click of the primary button.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ClickEvent {
+    /// Horizontal position in window pixels.
     pub x: f32,
+    /// Vertical position in window pixels.
     pub y: f32,
     /// The box of the node whose handler runs.
     pub bounds: Bounds,
+    /// Modifier keys held when the event arrived.
     pub modifiers: Modifiers,
 }
 
 /// The pointer moving over a node: where (window pixels, as a click's) and
 /// the node's box.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct PointerEvent {
+    /// Horizontal position in window pixels.
     pub x: f32,
+    /// Vertical position in window pixels.
     pub y: f32,
+    /// Window bounds of the receiving node.
     pub bounds: Bounds,
 }
 
@@ -74,18 +97,26 @@ pub(crate) enum HoverEvent {
 /// The wheel (or a trackpad's scroll) over a node: where the pointer is
 /// (window pixels), how far (pixels, down and right positive), the node's box.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct WheelEvent {
+    /// Horizontal position in window pixels.
     pub x: f32,
+    /// Vertical position in window pixels.
     pub y: f32,
+    /// Horizontal scroll in pixels, positive to the right.
     pub dx: f32,
+    /// Vertical scroll in pixels, positive downward.
     pub dy: f32,
+    /// Window bounds of the receiving node.
     pub bounds: Bounds,
 }
 
 /// Where a drag is: it starts, moves, and then ends or is cancelled, once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragPhase {
+    /// The pointer begins dragging the captured node.
     Start,
+    /// The captured pointer moved while held.
     Move,
     /// The button or the finger was released: the drag does what it was for.
     End,
@@ -108,17 +139,23 @@ impl DragPhase {
 /// or one touch or pen contact (the id its [`TouchEvent`]s carry).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PointerId {
+    /// The window's mouse pointer.
     Mouse,
+    /// Touch or pen contact with the supplied platform identifier.
     Contact(u64),
 }
 
 /// The pointer pressed on a node and moving until release.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct DragEvent {
+    /// Horizontal position in window pixels.
     pub x: f32,
+    /// Vertical position in window pixels.
     pub y: f32,
     /// The box of the dragged node, as of the last frame.
     pub bounds: Bounds,
+    /// Current stage of the captured drag.
     pub phase: DragPhase,
     /// Which pointer drags: a node is captured by one pointer at a time,
     /// from its `Start` to its `End` or `Cancel` (another pointer pressing
@@ -160,8 +197,11 @@ impl CaptureGroup {
 /// Where a finger or a pen is in its contact with the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TouchPhase {
+    /// The contact first touched the screen.
     Started,
+    /// An existing contact changed position.
     Moved,
+    /// The contact lifted normally.
     Ended,
     /// The platform took it away (a system gesture began).
     Cancelled,
@@ -170,20 +210,29 @@ pub enum TouchPhase {
 /// A finger or a pen on the screen (winit's `Touch`): which contact, what
 /// it is, where (window pixels).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TouchEvent {
+    /// Identifier shared by events from the same contact.
     pub id: u64,
+    /// Device responsible for the contact.
     pub kind: crate::layer::PointerKind,
+    /// Current stage of this touch sequence.
     pub phase: TouchPhase,
+    /// Horizontal position in window pixels.
     pub x: f32,
+    /// Vertical position in window pixels.
     pub y: f32,
 }
 
 /// A key press.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct KeyEvent {
+    /// Logical key reported by the platform.
     pub key: Key,
     /// The text the key types, if any.
     pub text: Option<String>,
+    /// Modifier keys held when the event arrived.
     pub modifiers: Modifiers,
 }
 
@@ -197,7 +246,23 @@ pub enum ImeEvent {
     Commit(String),
 }
 
+#[cfg(any(test, feature = "testing"))]
+impl TouchEvent {
+    /// Construct a touch sample for input replay in tests.
+    #[must_use]
+    pub const fn for_test(id: u64, kind: crate::layer::PointerKind, phase: TouchPhase, x: f32, y: f32) -> Self {
+        Self { id, kind, phase, x, y }
+    }
+}
+
 impl KeyEvent {
+    /// Construct a logical key press for input replay in tests.
+    #[cfg(any(test, feature = "testing"))]
+    #[must_use]
+    pub fn for_test(key: Key, text: Option<String>, modifiers: Modifiers) -> Self {
+        Self { key, text, modifiers }
+    }
+
     /// Whether this is the named key `k`.
     #[must_use]
     pub fn is(&self, k: NamedKey) -> bool {

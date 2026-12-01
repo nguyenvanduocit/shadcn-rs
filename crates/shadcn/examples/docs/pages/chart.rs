@@ -23,24 +23,23 @@ const MONTHS: [(f32, &str, &str, f32, f32); 6] = [
 fn rows(desktop_first: bool) -> Vec<ChartRow> {
     MONTHS
         .iter()
-        .map(|(x, tick, label, desktop, mobile)| ChartRow {
-            x: *x,
-            tick: (*tick).to_owned(),
-            label: (*label).to_owned(),
-            values: if desktop_first {
-                vec![*desktop, *mobile]
-            } else {
-                vec![*mobile, *desktop]
-            },
+        .map(|(x, tick, label, desktop, mobile)| {
+            ChartRow::new(
+                *x,
+                (*tick).to_owned(),
+                (*label).to_owned(),
+                if desktop_first {
+                    vec![*desktop, *mobile]
+                } else {
+                    vec![*mobile, *desktop]
+                },
+            )
         })
         .collect()
 }
 
 fn series(label: &str, color: gui::Color) -> ChartSeries {
-    ChartSeries {
-        label: label.to_owned(),
-        color,
-    }
+    ChartSeries::new(label.to_owned(), color)
 }
 
 /// Resolve the configured series' palette tokens when a mounted plot reads its data.
@@ -66,7 +65,7 @@ fn themed_artwork<const N: usize>(
         move || {
             roles.map(|role| {
                 let c = theme.color(role);
-                [c.r, c.g, c.b, c.a].map(f32::to_bits)
+                c.to_rgba().map(f32::to_bits)
             })
         },
         move |colors| {
@@ -113,12 +112,12 @@ fn chart_card(title: &str, description: &str, chart: impl IntoElement, footer: &
 pub fn render() -> Render {
     let stacked = rows(false);
     let grouped = rows(true);
-    let visitors = ChartRow {
-        x: 0.0,
-        tick: String::new(),
-        label: "Visitors".to_owned(),
-        values: vec![275.0, 200.0, 187.0, 173.0, 90.0],
-    };
+    let visitors = ChartRow::new(
+        0.0,
+        String::new(),
+        "Visitors".to_owned(),
+        vec![275.0, 200.0, 187.0, 173.0, 90.0],
+    );
     let t = shadcn::use_theme();
     let [c1, c2, c3, c4, c5] = t.colors().chart;
     let desktop_mobile = [series("Desktop", c1), series("Mobile", c2)];
@@ -131,14 +130,13 @@ pub fn render() -> Render {
         series("Edge", c4),
         series("Other", c5),
     ];
-    let xy = |mark, config: &[ChartSeries], rows: &[ChartRow], indicator, hide_label| ChartXy {
-        mark,
-        config: config.to_vec(),
-        rows: rows.to_vec(),
-
-        axes: true,
-        y_ticks: Some(3.0),
-        crosshair: Some(ChartCrosshair { indicator, hide_label }),
+    let xy = |mark, config: &[ChartSeries], rows: &[ChartRow], indicator, hide_label| {
+        ChartXy::new(mark, config.to_vec(), rows.to_vec())
+            .axes(true)
+            .y_ticks(Some(3.0))
+            .crosshair(Some(
+                ChartCrosshair::default().indicator(indicator).hide_label(hide_label),
+            ))
     };
     let area_chart = xy(ChartMark::Area, &mobile_desktop, &stacked, ChartIndicator::Dot, false);
     let bar_chart = xy(
@@ -207,12 +205,7 @@ pub fn render() -> Render {
                                 "January - June 2024",
                                 chart_container(|lay| {
                                     lay.hug(themed_artwork(browser_labels, browser_roles, move |config| {
-                                        chart_pie(&ChartPie {
-                                            config,
-                                            row: &pie_row,
-                                            size: 200.0,
-                                            arc_width: Some(30.0),
-                                        })
+                                        chart_pie(&ChartPie::new(config, &pie_row, 200.0).arc_width(Some(30.0)))
                                     }));
                                     lay.hug(themed_artwork(browser_labels, browser_roles, chart_legend_content));
                                     lay.hug(
@@ -243,28 +236,26 @@ fn demos() -> gui::Div {
         series("Mobile", gui::Color::hex(0x60_a5_fa)),
     ];
     // `bar-padding="0.1" group-padding="0"`, with or without the axes and the crosshair.
-    let full = |axes, crosshair: bool| ChartXy {
-        mark: ChartMark::Bar {
-            group_padding: 0.0,
-            bar_padding: 0.1,
-        },
-        config: fixed.to_vec(),
-        rows: months.clone(),
-
-        axes,
-        y_ticks: None,
-        crosshair: crosshair.then(ChartCrosshair::default),
+    let full = |axes, crosshair: bool| {
+        ChartXy::new(
+            ChartMark::Bar {
+                group_padding: 0.0,
+                bar_padding: 0.1,
+            },
+            fixed.to_vec(),
+            months.clone(),
+        )
+        .axes(axes)
+        .y_ticks(None)
+        .crosshair(crosshair.then(ChartCrosshair::default))
     };
     // `VisGroupedBar`'s defaults: `group-padding` 0.05, `bar-padding` 0.
-    let in_card = ChartXy {
-        mark: ChartMark::Bar {
+    let in_card = full(true, true)
+        .mark(ChartMark::Bar {
             group_padding: 0.05,
             bar_padding: 0.0,
-        },
-        config: themed.to_vec(),
-
-        ..full(true, true)
-    };
+        })
+        .config(themed.to_vec());
     let plain = full(false, false);
     let axes = full(true, false);
     let tooltip = full(true, true);

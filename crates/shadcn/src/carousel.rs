@@ -2,7 +2,7 @@
 //! time, moved with the previous and next buttons, the arrow keys or autoplay.
 //!
 //! The behaviour is `primitives::carousel` (shadcn-vue's Carousel over
-//! Embla): [`carousel`] keeps the snap shown, its own or the caller's
+//! Embla): [`carousel`](fn@crate::carousel) keeps the snap shown, its own or the caller's
 //! through `.model(…)` (Embla's `selectedScrollSnap`, which shadcn-vue's API
 //! demo reads); its slides join it as they are laid out, so it counts them
 //! as Embla does once mounted; the keys, the rotation and the semantics are
@@ -32,15 +32,30 @@ use crate::form::Prop;
 use crate::part::{Brand, ScopedPart};
 use crate::separator::Orientation;
 
+/// Duration in seconds of the eased transition to a carousel snap.
 pub const SLIDE_SECONDS: f32 = 0.4;
 
 /// Live presentation and rotation settings for a carousel.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CarouselProps {
+    /// Axis used to lay out the carousel.
     pub orientation: Orientation,
+    /// Fraction of the viewport allocated to each slide.
     pub basis: f32,
+    /// Interval between automatic advances, when enabled.
     pub autoplay: Option<Duration>,
+    /// Stops automatic advancement when the pointer enters.
     pub stop_on_mouse_enter: bool,
+}
+
+impl CarouselProps {
+    setters!(const
+        orientation: Orientation,
+        basis: f32,
+        autoplay: Option<Duration>,
+        stop_on_mouse_enter: bool,
+    );
 }
 
 impl Default for CarouselProps {
@@ -56,31 +71,39 @@ impl Default for CarouselProps {
 
 impl CarouselProps {
     fn rotation(self) -> Option<Rotation> {
-        self.autoplay.map(|delay| Rotation {
-            pace: Pace::Step {
-                delay,
-                stop_on_last: false,
-            },
-            pause_on_hover: self.stop_on_mouse_enter,
-            stop_on_interaction: false,
+        self.autoplay.map(|delay| {
+            Rotation::default()
+                .pace(Pace::Step {
+                    delay,
+                    stop_on_last: false,
+                })
+                .pause_on_hover(self.stop_on_mouse_enter)
+                .stop_on_interaction(false)
         })
     }
 }
 
+/// Returns the number of snap positions for the slide count and basis.
 pub fn carousel_snaps(count: usize, basis: f32) -> usize {
     primitives::carousel::snaps(count, basis)
 }
 
+/// Brands children accepted by the carousel scope.
 pub enum CarouselParent {}
+/// Brands children accepted by the carousel track scope.
 pub enum CarouselTrackParent {}
+/// A child accepted only by the matching carousel scope.
 pub type CarouselPart<'s> = ScopedPart<'s, CarouselParent>;
+/// A child accepted only by the matching carousel track scope.
 pub type CarouselSlide<'s> = ScopedPart<'s, CarouselTrackParent>;
 
+/// Creates parts tied to one carousel instance.
 pub struct CarouselCx<'s> {
     carousel: Carousel,
     brand: Brand<'s>,
 }
 
+/// Creates parts tied to one carousel track instance.
 pub struct CarouselTrackCx<'s> {
     carousel: Carousel,
     brand: Brand<'s>,
@@ -101,16 +124,14 @@ pub fn carousel<M>(
             once::use_model(index),
             move || {
                 let p = props.get();
-                CarouselOptions {
-                    orientation: match p.orientation {
+                CarouselOptions::default()
+                    .orientation(match p.orientation {
                         Orientation::Horizontal => Axis::Horizontal,
                         Orientation::Vertical => Axis::Vertical,
-                    },
-                    per_view: p.basis,
-                    at_end: Availability::Disabled,
-                    duration: Duration::from_secs_f32(SLIDE_SECONDS),
-                    ..CarouselOptions::default()
-                }
+                    })
+                    .per_view(p.basis)
+                    .at_end(Availability::Disabled)
+                    .duration(Duration::from_secs_f32(SLIDE_SECONDS))
             },
             gui::untracked(rotation),
             primitives::use_direction(None),
@@ -124,6 +145,7 @@ pub fn carousel<M>(
 }
 
 impl<'s> CarouselCx<'s> {
+    /// Collects the scoped carousel parts in a focusable root.
     pub fn region(&self, style: impl FnOnce(Div) -> Div, parts: impl IntoIterator<Item = CarouselPart<'s>>) -> Div {
         self.carousel.root(
             style(div().named("carousel").position(Position::Relative))
@@ -184,9 +206,11 @@ impl<'s> CarouselCx<'s> {
         ScopedPart::new(carousel.content(div().named("carousel-content").overflow(Overflow::Hidden).child(track)))
     }
 
+    /// Builds a control that moves to the previous snap position.
     pub fn previous(&self) -> CarouselPart<'s> {
         self.arrow(false)
     }
+    /// Builds a control that advances to the next snap position.
     pub fn next(&self) -> CarouselPart<'s> {
         self.arrow(true)
     }
@@ -242,6 +266,7 @@ impl<'s> CarouselCx<'s> {
 }
 
 impl<'s> CarouselTrackCx<'s> {
+    /// Configures a slide whose size follows the track orientation and slide basis.
     pub fn item(&self, build: impl FnOnce(Div) -> Div) -> CarouselSlide<'s> {
         let carousel = self.carousel;
         let vertical = move || carousel.options().orientation == Axis::Vertical;

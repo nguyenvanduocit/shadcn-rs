@@ -30,18 +30,33 @@ pub use spec::{SpecError, ThemeSpec};
 
 /// A theme: every token a component reads.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Theme {
+    /// Selects the palette used to resolve semantic colour tokens.
     pub scheme: Scheme,
     /// The light and dark palettes, as the base colour and accent write them; [`Menu::accent`] applies when read.
     pub colors: Palettes,
     /// `--radius` in logical pixels; the steps are fractions and multiples of it ([`RadiusStep`]).
     pub radius: f32,
+    /// Resolves body, heading and monospace family choices.
     pub fonts: Fonts,
+    /// Supplies font sizes, line heights and letter spacing.
     pub type_scale: TypeScale,
+    /// Resolves named elevation steps to shadow layers.
     pub shadows: ShadowScale,
+    /// Configures palette overrides and translucent menu surfaces.
     pub menu: Menu,
     /// The icon library, one of those this build carries (each a cargo feature).
     pub icons: IconSet,
+}
+
+impl Theme {
+    setters!(
+        colors: Palettes,
+        fonts: Fonts,
+        type_scale: TypeScale,
+        shadows: ShadowScale,
+    );
 }
 
 impl Theme {

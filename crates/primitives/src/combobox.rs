@@ -80,6 +80,7 @@ use crate::selection::SelectionBehavior;
 /// A combobox's behaviour options; reka's defaults (`ComboboxRoot.vue:116-125`,
 /// `ComboboxInput.vue:31-34`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ComboboxConfig {
     /// Put the field's text back to the value's as the list closes.
     pub reset_on_close: bool,
@@ -95,6 +96,17 @@ pub struct ComboboxConfig {
     pub focus_on_open: bool,
 }
 
+impl ComboboxConfig {
+    setters!(const
+        reset_on_close: bool,
+        reset_on_select: bool,
+        open_on_focus: bool,
+        open_on_click: bool,
+        cancel_clears_value: bool,
+        focus_on_open: bool,
+    );
+}
+
 impl Default for ComboboxConfig {
     fn default() -> Self {
         Self::REKA
@@ -102,6 +114,7 @@ impl Default for ComboboxConfig {
 }
 
 impl ComboboxConfig {
+    /// Resets the search on close and selection, and moves focus on open.
     pub const REKA: Self = Self {
         reset_on_close: true,
         reset_on_select: true,

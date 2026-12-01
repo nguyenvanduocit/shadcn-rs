@@ -33,13 +33,13 @@
 //! `static` that is neither registered, immutable nor listed with its
 //! reason.
 //!
-//! [`ColdFrame`] enters every registered piece by moves of data alone, and
+//! `ColdFrame` enters every registered piece by moves of data alone, and
 //! refuses to open while a use of one is under way. As it ends, it drops
 //! everything the frame made while the frame is still open, each drop
 //! under its own catch, and only then puts the live state back by moves,
 //! so a value whose `Drop` panics or reaches engine state reaches the
 //! frame's, and leaves the live state whole; the panic goes on after
-//! ([`ColdFrame::teardown`], ADR-0028).
+//! (`ColdFrame::teardown`, ADR-0028).
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -61,8 +61,10 @@ pub use world_cell::{WorldCell, WorldRefCell};
 
 #[cfg(all(test, debug_assertions))]
 pub(crate) use frame::ColdFrame;
+#[cfg(all(debug_assertions, any(test, feature = "testing")))]
+pub(crate) use frame::in_cold_frame;
 #[cfg(debug_assertions)]
-pub(crate) use frame::{Ended, fork, in_cold_frame, quarantined};
+pub(crate) use frame::{Ended, fork, quarantined};
 pub use frame_report::{CheckReport, Mismatch};
 mod frame_report;
 pub use log_key::{LogCell, LogKey, LogMut};
@@ -72,16 +74,20 @@ pub use release::shutdown;
 #[cfg(test)]
 pub(crate) use release::{pending as releases_pending, run_releases, when_live};
 mod turn;
+#[cfg(all(debug_assertions, not(any(test, feature = "testing"))))]
+pub(crate) use turn::GateFault;
 #[cfg(debug_assertions)]
 pub(crate) use turn::injected;
+#[cfg(any(test, feature = "testing"))]
+pub use turn::stored_kinds;
 pub(crate) use turn::{
     Admission, Commit, Entering, Failed, Gather, Hold, Kept, Owned, Stored, ThisTurn, admit, attempt, call_out_of,
     commit, commit_here, contained, dispatching, drop_quietly, go_on, hold, in_commit, in_turn, raise, ruled, said_of,
     stored_kind, turn, turn_own,
 };
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, any(test, feature = "testing")))]
 pub use turn::{GateFault, held_asks, inject};
-pub use turn::{HeldAs, Site, Turn, call_out, stored_kinds};
+pub use turn::{HeldAs, Site, Turn, call_out};
 
 /// What a cold frame does to one piece of state: `enter` gives what to put
 /// back; `drain` takes what the frame made out of the piece while the frame
@@ -466,7 +472,7 @@ impl<T: 'static> EngineKey<T> {
     }
 
     /// A Shared piece ([`engine_local!`]): neither entered nor put back by
-    /// a fork, and never made by one ([`EngineKey::stand_in`]).
+    /// a fork, and never made by one (`EngineKey::stand_in`).
     #[must_use]
     pub const fn shared(init: fn() -> T) -> Self {
         Self {
@@ -1870,7 +1876,7 @@ fork_keys!(
 /// A map a cold frame forks by an overlay of its writes (F1 review 13):
 /// while a fork runs, every write goes to the overlay and every read looks
 /// there first, so the live map is never written and the fork costs the
-/// keys written ([`fork_work`]). The overlay is moved out whole by the
+/// keys written (`fork_work`). The overlay is moved out whole by the
 /// fork's drain and dropped in its drain loop, and the rollback is moves
 /// alone: no key is hashed, compared, cloned or dropped once the fork has
 /// closed (a key's `Hash`, `Eq`, `Clone` and `Drop` are user code). As a
@@ -2081,7 +2087,7 @@ impl<K: ForkKey, V: ForkValue> Logged for ForkMap<K, V> {
     /// back, and the overlay is gone (empty: the drain loop took it).
     ///
     /// A map with no overlay is not the one the check began: it was put in
-    /// its place inside `gui` ([`LogMut::engine_mut`]; no key outside lets
+    /// its place inside `gui` (`LogMut::engine_mut`; no key outside lets
     /// it be moved, S7), so the check faults (S2).
     fn rollback(&mut self) {
         #[cfg(debug_assertions)]
@@ -2240,12 +2246,12 @@ struct ForkPart<T> {
 /// The state of `Copy` handles (rule 4 of ADR-0028: a handle is an id; its
 /// state is registered), as a `[Fork(log)]` piece. A fork never writes a
 /// live entry: its first write of one makes a copy of its own, which it
-/// reads and writes from then on ([`ForkPart`]), so a fork costs the
+/// reads and writes from then on (`ForkPart`), so a fork costs the
 /// handles it wrote, not those the thread holds, and the rollback is
 /// dropping what the fork has. An entry is cloned whole once per fork: a
 /// handle's state holds no collection that grows with the data but behind
 /// a persistent structure, whose clone is O(1) and whose writes copy only
-/// what they change (a list's heights, [`crate::sum_tree`]; a memo's map).
+/// what they change (a list's heights, the sum tree; a memo's map).
 pub struct ForkSlab<T: ForkValue> {
     slots: Vec<SlabSlot<T>>,
     free: Vec<u32>,
@@ -2955,7 +2961,7 @@ pub(crate) fn exhausted_ids() -> ! {
 /// handle, a sender or a sweep reads to keep the fork's effects inside it.
 /// Always `false` while the fork is built in debug builds only (F2).
 /// Never read by a Shared init: its value would differ in a fork and live
-/// ([`no_forked_read`]); the engine's own allocation paths read
+/// (`no_forked_read`); the engine's own allocation paths read
 /// `reactive::is_cold`.
 #[must_use]
 pub fn forking() -> bool {
@@ -3538,8 +3544,8 @@ pub(crate) fn allocating<R>(f: impl FnOnce() -> R) -> R {
 /// no scope and tracked by nothing (what first touched it is not what it
 /// lives as long as), and as one step, all of what it made undone if it
 /// panics. Live outside a fork; in one, it makes the fork's stand-in, never
-/// the piece ([`EngineKey::stand_in`]): a fork never runs live code
-/// (ADR-0028). It reads no state a fork changes ([`no_forked_read`]).
+/// the piece (`EngineKey::stand_in`): a fork never runs live code
+/// (ADR-0028). It reads no state a fork changes (`no_forked_read`).
 pub fn shared_init<R>(name: &'static str, f: impl FnOnce() -> R) -> R {
     // The engine's own steps around the init (no owner, its allocations
     // recorded, undone if it panics) are outside the piece's making, and
@@ -3801,7 +3807,7 @@ mod tests {
             let page = series.snapshot().pages().next().map_or(0, |(p, ..)| p.seq);
             let mut scene = crate::scene::Scene::new((1, 1), 1.0, None);
             scene.push(Vec::new());
-            let chunk = scene.chunks.first().map_or(0, |c| c.id.0);
+            let chunk = scene.chunks.first().map_or(0, |c| c.id.get());
             let grid = crate::chunk::GridSnapshot::new(1, 1, vec![0.0]).data().id;
             let readback = crate::engine::owned(crate::chunk::readback).to().id();
             let text = crate::edit::TextEdit::new("").revision();

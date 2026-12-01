@@ -24,6 +24,7 @@ use std::panic::Location;
 
 /// A part found outside the root it needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MissingRoot {
     /// The part, as its public constructor is named.
     pub part: &'static str,

@@ -36,10 +36,7 @@ fn a_live_session_records_redacted_boundary_values() {
                 div().size(100.0).into_element()
             }
         },
-        gui::RunOptions {
-            field: Some(config),
-            ..gui::RunOptions::default()
-        },
+        gui::RunOptions::default().field(Some(config)),
         (100, 100),
         1.0,
         Duration::from_millis(16),
@@ -49,10 +46,9 @@ fn a_live_session_records_redacted_boundary_values() {
     gui::random::seed(137);
     let redacted = "秘密🙂Éβ９";
     use gui::compositor::input_log::Told;
-    app.send(Event::Told(Told::Chrome(gui::window::Chrome {
-        title: redacted.to_owned(),
-        ..gui::window::Chrome::default()
-    })));
+    app.send(Event::Told(Told::Chrome(gui::window::Chrome::for_test(
+        redacted.to_owned(),
+    ))));
     app.send(Event::Act(accesskit::ActionRequest {
         action: accesskit::Action::SetValue,
         target_tree: accesskit::TreeId::ROOT,
@@ -68,10 +64,9 @@ fn a_live_session_records_redacted_boundary_values() {
             text: Some(secret.clone()),
             repeat: false,
         });
-        app.send(Event::Preedit(gui::edit::Preedit {
-            cursor: Some((6, 10)),
-            text: secret.clone(),
-        }));
+        app.send(Event::Preedit(
+            gui::edit::Preedit::default().cursor(Some((6, 10))).text(secret.clone()),
+        ));
         app.send(Event::Key {
             key: gui::Key::Dead(Some('β')),
             text: None,
@@ -233,10 +228,7 @@ fn repeated_layout_script_has_the_same_digest() {
                         .into_element()
                 }
             },
-            gui::RunOptions {
-                field: Some(FieldConfig::new(dir, gui::field::app!())),
-                ..gui::RunOptions::default()
-            },
+            gui::RunOptions::default().field(Some(FieldConfig::new(dir, gui::field::app!()))),
             (100, 100),
             1.0,
             Duration::from_millis(16),
@@ -284,10 +276,7 @@ fn queued_input_follows_the_focus_settings_read() {
             blocked.recv_timeout(Duration::from_secs(10)).expect("release UI");
             || div().size(100.0).into_element()
         },
-        gui::RunOptions {
-            field: Some(FieldConfig::new(&dir, gui::field::app!())),
-            ..Default::default()
-        },
+        gui::RunOptions::default().field(Some(FieldConfig::new(&dir, gui::field::app!()))),
         (100, 100),
         1.0,
         Duration::from_millis(16),
@@ -349,10 +338,7 @@ fn ordinary_pointer_bursts_do_not_report_slow_input() {
     let dir = directory().with_extension("hops");
     let mut app = gui::offscreen(
         || || div().size(100.0).into_element(),
-        gui::RunOptions {
-            field: Some(FieldConfig::new(&dir, gui::field::app!())),
-            ..Default::default()
-        },
+        gui::RunOptions::default().field(Some(FieldConfig::new(&dir, gui::field::app!()))),
         (100, 100),
         1.0,
         Duration::from_millis(16),

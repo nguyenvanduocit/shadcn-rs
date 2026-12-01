@@ -7,84 +7,208 @@ use crate::theme::Tone;
 
 /// Per-component values.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Parts {
+    /// Divider spacing and optional frames for expanded sections.
     pub accordion: AccordionParts,
+    /// Alert frame, accent stripe and title typography.
     pub alert: AlertParts,
+    /// Corner treatment for the attachment surface.
     pub attachment: Corner,
+    /// Label typography and dimensions for boxed and text-only badges.
     pub badge: BadgeParts,
+    /// Corner treatment for the bubble surface.
     pub bubble: Corner,
     /// Calendar padding.
     pub calendar: f32,
+    /// Title and body typography, header spacing and footer frame.
     pub card: CardParts,
     /// A label that is a card around a field (`cn-field-label` holding a `field`).
     pub choice_card: ChoiceCardParts,
+    /// Corner treatment for the chart tooltip surface.
     pub chart_tooltip: Corner,
     /// Checkbox and radio.
     pub check: CheckParts,
     /// The close button of dialog and sheet.
     pub close: CloseParts,
+    /// Frame radius, content insets and title glyph sizes.
     pub code_block: CodeBlockParts,
+    /// Corner treatment for command entries inside and outside dialogs.
     pub command: CommandParts,
+    /// Footer layout and alert-dialog media dimensions.
     pub dialog: DialogParts,
+    /// Panel frame and drag-handle height.
     pub drawer: DrawerParts,
+    /// Frame radius and media dimensions for the empty state.
     pub empty: EmptyParts,
     /// Between a field content's title and description (`cn-field-content`'s `gap-*`).
     pub field_content: f32,
+    /// Width and corner radius of the floating preview.
     pub hover_card: OverlayParts,
+    /// Insets and control dimensions for grouped input adornments.
     pub input_group: InputGroupParts,
     /// The `Item` component.
     pub item: Corner,
+    /// Dimensions, corners and text size of a keycap.
     pub kbd: KbdParts,
+    /// Menu frame and minimum width.
     pub menu: MenuParts,
+    /// Height of the top-level menu strip.
     pub menubar: MenubarParts,
+    /// Slot grouping and separator glyph size for one-time codes.
     pub otp: OtpParts,
+    /// Width and corner radius of the anchored surface.
     pub popover: OverlayParts,
     /// Progress height.
     pub progress: f32,
     /// A questionnaire choice.
     pub questionnaire: Corner,
+    /// Trigger and native-select padding and chevron placement.
     pub select: SelectParts,
+    /// Navigation corner scale and menu button dimensions.
     pub sidebar: SidebarParts,
+    /// Track, thumb and hit-target dimensions.
     pub slider: SliderParts,
+    /// Track and thumb dimensions for both switch sizes.
     pub switch: SwitchParts,
+    /// Height of the table header row.
     pub table: TableParts,
+    /// Tab-list height and trigger corners.
     pub tabs: TabsParts,
+    /// Corner treatment for the toast surface.
     pub toast: Corner,
+    /// Corner treatment for both the floating tip and its arrow.
     pub tooltip: TooltipParts,
+}
+
+impl Default for Parts {
+    fn default() -> Self {
+        crate::design::VEGA.parts
+    }
+}
+
+impl Parts {
+    setters!(const
+        accordion: AccordionParts,
+        alert: AlertParts,
+        attachment: Corner,
+        badge: BadgeParts,
+        bubble: Corner,
+        calendar: f32,
+        card: CardParts,
+        choice_card: ChoiceCardParts,
+        chart_tooltip: Corner,
+        check: CheckParts,
+        close: CloseParts,
+        code_block: CodeBlockParts,
+        command: CommandParts,
+        dialog: DialogParts,
+        drawer: DrawerParts,
+        empty: EmptyParts,
+        field_content: f32,
+        hover_card: OverlayParts,
+        input_group: InputGroupParts,
+        item: Corner,
+        kbd: KbdParts,
+        menu: MenuParts,
+        menubar: MenubarParts,
+        otp: OtpParts,
+        popover: OverlayParts,
+        progress: f32,
+        questionnaire: Corner,
+        select: SelectParts,
+        sidebar: SidebarParts,
+        slider: SliderParts,
+        switch: SwitchParts,
+        table: TableParts,
+        tabs: TabsParts,
+        toast: Corner,
+        tooltip: TooltipParts,
+    );
 }
 
 /// How an accordion is framed.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum AccordionFrame {
     /// A list with dividers; the trigger's vertical padding.
-    Divided { trigger_y: f32 },
+    Divided {
+        /// Vertical padding inside each section trigger, in logical pixels.
+        trigger_y: f32,
+    },
     /// A bordered box: its corner, the trigger's padding, the open item's fill.
-    Boxed { corner: Corner, padding: f32, open: Tone },
+    Boxed {
+        /// Corner treatment for the panel frame.
+        corner: Corner,
+        /// Inset between the frame and its content, in logical pixels.
+        padding: f32,
+        /// Surface tone used while the section is open.
+        open: Tone,
+    },
 }
 
+/// Divider spacing and optional frames for expanded sections.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct AccordionParts {
+    /// Selects divided rows or individually boxed sections.
     pub frame: AccordionFrame,
+}
+
+impl Default for AccordionParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.accordion
+    }
+}
+
+impl AccordionParts {
+    setters!(const
+        frame: AccordionFrame,
+    );
 }
 
 /// How an alert is drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum AlertKind {
     /// A bordered box.
     Plain,
     /// Square, with an accent bar of this width on its start edge (sera).
-    AccentBar { width: f32 },
+    AccentBar {
+        /// Width of the accent stripe in logical pixels.
+        width: f32,
+    },
 }
 
+/// Alert frame, accent stripe and title typography.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct AlertParts {
+    /// Corner treatment for the alert.
     pub corner: Corner,
+    /// Chooses the alert frame, including the optional leading accent stripe.
     pub kind: AlertKind,
+    /// Typography applied to alert title content.
     pub title: TextRole,
+}
+
+impl Default for AlertParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.alert
+    }
+}
+
+impl AlertParts {
+    setters!(const
+        corner: Corner,
+        kind: AlertKind,
+        title: TextRole,
+    );
 }
 
 /// How a badge is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum BadgeKind {
     /// A filled, bordered chip.
     Box,
@@ -92,18 +216,43 @@ pub enum BadgeKind {
     Text,
 }
 
+/// Label typography and dimensions for boxed and text-only badges.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct BadgeParts {
+    /// Corner treatment for the badge.
     pub corner: Corner,
+    /// Selects a boxed chip or text-only label.
     pub kind: BadgeKind,
+    /// Height of the styled part in logical pixels.
     pub height: f32,
+    /// Horizontal padding on each side, in logical pixels.
     pub padding_x: f32,
+    /// Typography applied to badge text content.
     pub text: TextRole,
+}
+
+impl Default for BadgeParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.badge
+    }
+}
+
+impl BadgeParts {
+    setters!(const
+        corner: Corner,
+        kind: BadgeKind,
+        height: f32,
+        padding_x: f32,
+        text: TextRole,
+    );
 }
 
 /// A footer of a card or dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Footer {
+    /// Keeps the footer within the content padding without a separating rule.
     Plain,
     /// A bar reaching the edges: a top border and a muted fill (nova).
     Bar,
@@ -111,18 +260,41 @@ pub enum Footer {
     Line,
 }
 
+/// Title and body typography, header spacing and footer frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CardParts {
+    /// Corner treatment for the card.
     pub corner: Corner,
     /// The text the card sets for what it holds (`cn-card`'s `text-sm`), or none: it inherits.
     pub body: Option<TextRole>,
+    /// Typography applied to card title content.
     pub title: TextRole,
     /// Between the header's title and description (`cn-card-header`'s `gap-*`).
     pub header_gap: f32,
+    /// Selects the frame and spacing treatment for the card’s footer.
     pub footer: Footer,
 }
 
+impl Default for CardParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.card
+    }
+}
+
+impl CardParts {
+    setters!(const
+        corner: Corner,
+        body: Option<TextRole>,
+        title: TextRole,
+        header_gap: f32,
+        footer: Footer,
+    );
+}
+
+/// Padding and selected border tone for a card containing a choice control.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ChoiceCardParts {
     /// Around the field inside (`*:data-[slot=field]:p-*`).
     pub padding: f32,
@@ -130,8 +302,24 @@ pub struct ChoiceCardParts {
     pub checked_border: Tone,
 }
 
+impl Default for ChoiceCardParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.choice_card
+    }
+}
+
+impl ChoiceCardParts {
+    setters!(const
+        padding: f32,
+        checked_border: Tone,
+    );
+}
+
+/// Geometry for checkboxes and the selected radio indicator.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CheckParts {
+    /// Size used to lay out the check.
     pub size: f32,
     /// The checkbox's corner (a radio is round in every style).
     pub corner: Corner,
@@ -141,8 +329,24 @@ pub struct CheckParts {
     pub radio_checked: RadioChecked,
 }
 
+impl Default for CheckParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.check
+    }
+}
+
+impl CheckParts {
+    setters!(const
+        size: f32,
+        corner: Corner,
+        filled: bool,
+        radio_checked: RadioChecked,
+    );
+}
+
 /// How a checked radio shows it.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum RadioChecked {
     /// The ring stays; a `primary` dot of this diameter sits inside (lucide's circle at `size-2`).
     Dot(f32),
@@ -151,7 +355,9 @@ pub enum RadioChecked {
     Filled(f32),
 }
 
+/// Placement and fill of dialog and sheet close buttons.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CloseParts {
     /// Offset from the dialog's top and end edges.
     pub dialog: f32,
@@ -161,62 +367,193 @@ pub struct CloseParts {
     pub filled: bool,
 }
 
+impl Default for CloseParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.close
+    }
+}
+
+impl CloseParts {
+    setters!(const
+        dialog: f32,
+        sheet: f32,
+        filled: bool,
+    );
+}
+
+/// Corner treatment for command entries inside and outside dialogs.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CommandParts {
+    /// Corner treatment for the item surface.
     pub item: Corner,
+    /// Corner treatment for the item in dialog surface.
     pub item_in_dialog: Corner,
 }
 
+impl Default for CommandParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.command
+    }
+}
+
+impl CommandParts {
+    setters!(const
+        item: Corner,
+        item_in_dialog: Corner,
+    );
+}
+
+/// Footer layout and alert-dialog media dimensions.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct DialogParts {
+    /// Selects the frame and spacing treatment for the dialog’s action row.
     pub footer: Footer,
     /// The alert dialog's media box and its glyph.
     pub alert_media: f32,
+    /// Size of the alert-dialog media glyph in logical pixels.
     pub alert_glyph: f32,
+}
+
+impl Default for DialogParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.dialog
+    }
+}
+
+impl DialogParts {
+    setters!(const
+        footer: Footer,
+        alert_media: f32,
+        alert_glyph: f32,
+    );
 }
 
 /// How a drawer sits.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum DrawerFrame {
     /// On the edge: a border and corners on its inner side.
-    Edge { corner: Corner },
+    Edge {
+        /// Corner treatment for the panel frame.
+        corner: Corner,
+    },
     /// Floating: a panel inset from the edge, with its own corner and padding.
-    Floating { inset: f32, corner: Corner, padding: f32 },
+    Floating {
+        /// Distance from the viewport edge in logical pixels.
+        inset: f32,
+        /// Corner treatment for the panel frame.
+        corner: Corner,
+        /// Inset between the frame and its content, in logical pixels.
+        padding: f32,
+    },
 }
 
+/// Panel frame and drag-handle height.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct DrawerParts {
+    /// Chooses an edge-attached or inset floating drawer.
     pub frame: DrawerFrame,
     /// The handle's height.
     pub handle: f32,
 }
 
+impl Default for DrawerParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.drawer
+    }
+}
+
+impl DrawerParts {
+    setters!(const
+        frame: DrawerFrame,
+        handle: f32,
+    );
+}
+
+/// Frame radius and media dimensions for the empty state.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct EmptyParts {
+    /// Corner treatment for the empty.
     pub corner: Corner,
     /// The icon media box and its glyph.
     pub media: f32,
+    /// Size of the media icon in logical pixels.
     pub glyph: f32,
+}
+
+impl Default for EmptyParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.empty
+    }
+}
+
+impl EmptyParts {
+    setters!(const
+        corner: Corner,
+        media: f32,
+        glyph: f32,
+    );
 }
 
 /// A floating surface's own corner and width.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct OverlayParts {
+    /// Corner treatment for the overlay.
     pub corner: Corner,
+    /// Width of the styled part in logical pixels.
     pub width: f32,
+}
+
+impl Default for OverlayParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.hover_card
+    }
+}
+
+impl OverlayParts {
+    setters!(const
+        corner: Corner,
+        width: f32,
+    );
 }
 
 /// A control's box at one size: height, inline padding, gap and corner.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ControlBox {
+    /// Height of the styled part in logical pixels.
     pub height: f32,
+    /// Horizontal padding on each side, in logical pixels.
     pub padding_x: f32,
+    /// Spacing between adjacent children in logical pixels.
     pub gap: f32,
+    /// Corner treatment for the control box.
     pub corner: Corner,
+}
+
+impl Default for ControlBox {
+    fn default() -> Self {
+        crate::design::VEGA.parts.input_group.button_xs
+    }
+}
+
+impl ControlBox {
+    setters!(const
+        height: f32,
+        padding_x: f32,
+        gap: f32,
+        corner: Corner,
+    );
 }
 
 /// Input group: its addon button by size (`cn-input-group-button-size-*` over the button's own).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct InputGroupParts {
     /// `size="xs"`; `icon-xs` is a square of its height, with its corner.
     pub button_xs: ControlBox,
@@ -233,14 +570,37 @@ pub struct InputGroupParts {
     pub inline_x: f32,
     /// An inline addon's outer margin when it holds a button (`has-[>button]:-ml-1`), and a kbd.
     pub pull_button: f32,
+    /// Amount by which the keyboard hint is pulled toward the group edge.
     pub pull_kbd: f32,
     /// A one-line control's padding on the side of an inline addon (`[&>input]:pl-1.5`).
     pub control_beside: f32,
 }
 
+impl Default for InputGroupParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.input_group
+    }
+}
+
+impl InputGroupParts {
+    setters!(const
+        button_xs: ControlBox,
+        button_sm: Option<ControlBox>,
+        block_x: f32,
+        block_y: f32,
+        textarea_y: f32,
+        inline_x: f32,
+        pull_button: f32,
+        pull_kbd: f32,
+        control_beside: f32,
+    );
+}
+
 /// Code block: its corner, and the inset of its header, code and footer from its edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CodeBlockParts {
+    /// Corner treatment for the code block.
     pub corner: Corner,
     /// `px-4 py-4`, the header's `px-4 pt-4` and the footer's `px-4 pb-4`.
     pub inset: f32,
@@ -252,16 +612,54 @@ pub struct CodeBlockParts {
     pub title_glyph_small: f32,
 }
 
+impl Default for CodeBlockParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.code_block
+    }
+}
+
+impl CodeBlockParts {
+    setters!(const
+        corner: Corner,
+        inset: f32,
+        inset_small: f32,
+        title_glyph: f32,
+        title_glyph_small: f32,
+    );
+}
+
+/// Dimensions, corners and text size of a keycap.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct KbdParts {
+    /// Corner treatment for the kbd.
     pub corner: Corner,
+    /// Height of the styled part in logical pixels.
     pub height: f32,
+    /// Horizontal padding on each side, in logical pixels.
     pub padding_x: f32,
+    /// Typography settings used by this preset.
     pub text: TextSize,
+}
+
+impl Default for KbdParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.kbd
+    }
+}
+
+impl KbdParts {
+    setters!(const
+        corner: Corner,
+        height: f32,
+        padding_x: f32,
+        text: TextSize,
+    );
 }
 
 /// How menu content holds its items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum MenuFrame {
     /// With padding around the items.
     Padded,
@@ -269,43 +667,100 @@ pub enum MenuFrame {
     Flush,
 }
 
+/// Menu frame and minimum width.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct MenuParts {
+    /// Chooses whether entries sit flush against the menu edges.
     pub frame: MenuFrame,
+    /// Minimum surface width in logical pixels.
     pub min_width: f32,
 }
 
+impl Default for MenuParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.menu
+    }
+}
+
+impl MenuParts {
+    setters!(const
+        frame: MenuFrame,
+        min_width: f32,
+    );
+}
+
+/// Height of the top-level menu strip.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct MenubarParts {
+    /// Height of the styled part in logical pixels.
     pub height: f32,
+}
+
+impl Default for MenubarParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.menubar
+    }
+}
+
+impl MenubarParts {
+    setters!(const
+        height: f32,
+    );
 }
 
 /// How OTP slots sit.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum OtpSlots {
     /// Joined, sharing borders.
     Joined,
     /// Apart, with a gap.
-    Separate { gap: f32 },
+    Separate {
+        /// Space between neighbouring slots in logical pixels.
+        gap: f32,
+    },
 }
 
+/// Slot grouping and separator glyph size for one-time codes.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct OtpParts {
+    /// Chooses whether code slots share borders or have gaps between them.
     pub slots: OtpSlots,
     /// The separator's icon (`cn-input-otp-separator`'s svg `size-*`; lucide's own 24 when it has none).
     pub separator_glyph: f32,
 }
 
+impl Default for OtpParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.otp
+    }
+}
+
+impl OtpParts {
+    setters!(const
+        slots: OtpSlots,
+        separator_glyph: f32,
+    );
+}
+
 /// The select trigger's horizontal padding.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum SelectPadding {
     /// A field's.
     AsField,
+    /// Sets the trigger padding directly in logical pixels.
     Px(f32),
 }
 
+/// Trigger and native-select padding and chevron placement.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SelectParts {
+    /// Chooses field-derived or fixed horizontal padding for the trigger.
     pub trigger_x: SelectPadding,
     /// The trigger's end padding, before its chevron (`cn-select-trigger`'s `pr-*`).
     pub trigger_end: f32,
@@ -315,6 +770,22 @@ pub struct SelectParts {
     pub native_icon_end: f32,
     /// The native select's chevron opacity (`opacity-50` in some styles, none in others).
     pub native_icon_opacity: f32,
+}
+
+impl Default for SelectParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.select
+    }
+}
+
+impl SelectParts {
+    setters!(const
+        trigger_x: SelectPadding,
+        trigger_end: f32,
+        native_end: f32,
+        native_icon_end: f32,
+        native_icon_opacity: f32,
+    );
 }
 
 impl SelectParts {
@@ -328,15 +799,35 @@ impl SelectParts {
     }
 }
 
+/// Navigation corner scale and menu button dimensions.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SidebarParts {
     /// The theme radius inside the sidebar's header and content, as a factor (1.4 is `--radius-xl`; 0 squares it).
     pub radius_scale: f32,
+    /// Default height of the sidebar menu control in logical pixels.
     pub menu_button: f32,
+    /// Corner treatment for the menu button corner surface.
     pub menu_button_corner: Corner,
 }
 
+impl Default for SidebarParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.sidebar
+    }
+}
+
+impl SidebarParts {
+    setters!(const
+        radius_scale: f32,
+        menu_button: f32,
+        menu_button_corner: Corner,
+    );
+}
+
+/// Track, thumb and hit-target dimensions.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SliderParts {
     /// Track thickness.
     pub track: f32,
@@ -348,32 +839,118 @@ pub struct SliderParts {
     pub hit_slop: f32,
 }
 
+impl Default for SliderParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.slider
+    }
+}
+
+impl SliderParts {
+    setters!(const
+        track: f32,
+        thumb: [f32; 2],
+        thumb_ring: f32,
+        hit_slop: f32,
+    );
+}
+
+/// Track and thumb dimensions for both switch sizes.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SwitchParts {
     /// Track `[width, height]`, default and small.
     pub track: [f32; 2],
+    /// Width and height of the small switch track in logical pixels.
     pub track_small: [f32; 2],
     /// Thumb `[width, height]`, default and small.
     pub thumb: [f32; 2],
+    /// Dimensions of the small switch thumb in logical pixels.
     pub thumb_small: [f32; 2],
+    /// Width of the switch border in logical pixels.
     pub border: f32,
+    /// Corner treatment for the switch.
     pub corner: Corner,
 }
 
+impl Default for SwitchParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.switch
+    }
+}
+
+impl SwitchParts {
+    setters!(const
+        track: [f32; 2],
+        track_small: [f32; 2],
+        thumb: [f32; 2],
+        thumb_small: [f32; 2],
+        border: f32,
+        corner: Corner,
+    );
+}
+
+/// Height of the table header row.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TableParts {
     /// Head row height.
     pub head: f32,
 }
 
+impl Default for TableParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.table
+    }
+}
+
+impl TableParts {
+    setters!(const
+        head: f32,
+    );
+}
+
+/// Tab-list height and trigger corners.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TabsParts {
+    /// Height of the tab list in logical pixels.
     pub list_height: f32,
+    /// Corner treatment for the trigger surface.
     pub trigger: Corner,
 }
 
+impl Default for TabsParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.tabs
+    }
+}
+
+impl TabsParts {
+    setters!(const
+        list_height: f32,
+        trigger: Corner,
+    );
+}
+
+/// Corner treatment for both the floating tip and its arrow.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TooltipParts {
+    /// Corner treatment for the tooltip.
     pub corner: Corner,
+    /// Corner treatment for the arrow surface.
     pub arrow: Corner,
+}
+
+impl Default for TooltipParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.tooltip
+    }
+}
+
+impl TooltipParts {
+    setters!(const
+        corner: Corner,
+        arrow: Corner,
+    );
 }

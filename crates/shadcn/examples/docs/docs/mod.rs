@@ -257,37 +257,34 @@ impl Docs {
         let home = self.nav.clone();
         let brand = sidebar_menu().child(
             cx.menu_item().child(
-                cx.menu_button(SidebarMenuButtonProps {
-                    size: SidebarMenuButtonSize::Lg,
-                    ..SidebarMenuButtonProps::default()
-                })
-                .on_click(move |_| home.go(Route::Introduction))
-                .child(
-                    div()
-                        .size(32.0)
-                        .flex_shrink(0.0)
-                        .display(Display::Flex)
-                        .align_items(Align::Center)
-                        .justify_content(Justify::Center)
-                        .radius(10.0)
-                        .background(move || t.color(shadcn::theme::ColorRole::SidebarPrimary))
-                        .text_color(move || t.color(shadcn::theme::ColorRole::SidebarPrimaryForeground))
-                        .child(icon(Icon::Layers)),
-                )
-                .child(
-                    div()
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .min_width(0.0)
-                        .line_height(LineHeight::Relative(1.25))
-                        .child(text("shadcn-rs").font_weight(600))
-                        .child(
-                            text(format!("Docs · {} components", self.catalog.components.len()))
-                                .text_size(12.0)
-                                .line_height(16.0)
-                                .text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground)),
-                        ),
-                ),
+                cx.menu_button(SidebarMenuButtonProps::default().size(SidebarMenuButtonSize::Lg))
+                    .on_click(move |_| home.go(Route::Introduction))
+                    .child(
+                        div()
+                            .size(32.0)
+                            .flex_shrink(0.0)
+                            .display(Display::Flex)
+                            .align_items(Align::Center)
+                            .justify_content(Justify::Center)
+                            .radius(10.0)
+                            .background(move || t.color(shadcn::theme::ColorRole::SidebarPrimary))
+                            .text_color(move || t.color(shadcn::theme::ColorRole::SidebarPrimaryForeground))
+                            .child(icon(Icon::Layers)),
+                    )
+                    .child(
+                        div()
+                            .display(Display::Flex)
+                            .flex_direction(FlexDirection::Column)
+                            .min_width(0.0)
+                            .line_height(LineHeight::Relative(1.25))
+                            .child(text("shadcn-rs").font_weight(600))
+                            .child(
+                                text(format!("Docs · {} components", self.catalog.components.len()))
+                                    .text_size(12.0)
+                                    .line_height(16.0)
+                                    .text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground)),
+                            ),
+                    ),
             ),
         );
         cx.panel(|d| {
@@ -464,10 +461,7 @@ impl Docs {
 /// `setup` runs first on the UI thread, where the app's state lives
 /// (ADR-0015), to provide what the docs read (the theme).
 pub fn run(debug: gui::DebugTools, setup: impl FnOnce() + Send + 'static) -> ! {
-    let options = RunOptions {
-        debug,
-        ..RunOptions::default()
-    };
+    let options = RunOptions::default().debug(debug);
     gui::run(
         "shadcn-rs docs",
         move || {
@@ -490,11 +484,9 @@ pub fn app() -> Box<dyn Fn() -> Element> {
 
 /// The platform's shortcut modifier held alone.
 fn primary() -> Modifiers {
-    Modifiers {
-        command: cfg!(target_os = "macos"),
-        control: !cfg!(target_os = "macos"),
-        ..Modifiers::default()
-    }
+    Modifiers::default()
+        .command(cfg!(target_os = "macos"))
+        .control(!cfg!(target_os = "macos"))
 }
 
 /// Click the centre of the first node in the last frame that `pick` takes.

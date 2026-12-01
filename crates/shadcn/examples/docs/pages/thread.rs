@@ -11,7 +11,7 @@ use gui::prelude::*;
 use gui::{Div, Element, Signal, div, text};
 use shadcn::{
     BubbleAlign, BubbleProps, BubbleVariant, ButtonSize, ButtonVariant, CodeBlockContentProps, CodeBlockProps,
-    CodeBlockSize, MessageProps, bubble, button, code_block, code_block_lines, message,
+    CodeBlockSize, MessageProps, bubble, button, code_block, message,
 };
 
 /// One step of a script: wait `ms`, then act.
@@ -191,14 +191,10 @@ pub fn user_turn(words: &str) -> Div {
 }
 
 pub fn user_turn_text(words: gui::Text) -> Div {
-    let p = MessageProps {
-        align: BubbleAlign::End,
-        ..MessageProps::default()
-    };
-    let b = BubbleProps {
-        variant: BubbleVariant::Muted,
-        align: BubbleAlign::End,
-    };
+    let p = MessageProps::default().align(BubbleAlign::End);
+    let b = BubbleProps::default()
+        .variant(BubbleVariant::Muted)
+        .align(BubbleAlign::End);
     message(p, |root| root.content(|content| content.child(bubble(b, words))))
 }
 
@@ -216,17 +212,9 @@ pub fn said_bound(read: impl Fn() -> String + Clone + 'static) -> Element {
 
 /// A command's output: `<CodeBlock size="sm"><CodeBlockContent wrap class="max-h-64">`.
 pub fn output(code: &str) -> Div {
-    let p = CodeBlockProps {
-        size: CodeBlockSize::Sm,
-        ..CodeBlockProps::default()
-    };
-    let c = CodeBlockContentProps {
-        wrap: true,
-        ..CodeBlockContentProps::default()
-    };
-    code_block(p, c, code_block_lines(code))
-        .content_style(|c| c.max_height(256.0))
-        .build()
+    let p = CodeBlockProps::default().size(CodeBlockSize::Sm);
+    let c = CodeBlockContentProps::default().wrap(true);
+    code_block(p, c, code).content_style(|c| c.max_height(256.0)).build()
 }
 
 /// The outline button under the thread (`mt-auto self-start`), hidden while

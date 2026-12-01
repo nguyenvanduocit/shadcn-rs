@@ -22,34 +22,61 @@ pub const SIDEBAR_WIDTH_ICON: f32 = 48.0;
 /// With ⌘ or Ctrl, toggles the sidebar.
 const SHORTCUT: &str = "b";
 
+/// Selects the window edge occupied by the sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum SidebarSide {
+    /// Places the surface along the left edge.
     #[default]
     Left,
+    /// Places the surface along the right edge.
     Right,
 }
 
+/// Selects the visual treatment applied to the sidebar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum SidebarVariant {
+    /// Lays out the navigation as an edge panel.
     #[default]
     Sidebar,
+    /// Insets the navigation panel from the window edges.
     Floating,
+    /// Uses the inset layout for the adjacent content.
     Inset,
 }
 
+/// Chooses how the sidebar presents its collapsed state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum SidebarCollapsible {
+    /// Moves the panel offscreen when collapsed.
     #[default]
     Offcanvas,
+    /// Collapses the panel to an icon-only rail.
     Icon,
+    /// Keeps the panel expanded.
     None,
 }
 
+/// Configures the sidebar’s placement, appearance and collapse behavior.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SidebarProps {
+    /// Window edge occupied by the navigation panel.
     pub side: SidebarSide,
+    /// Visual treatment applied to the sidebar.
     pub variant: SidebarVariant,
+    /// Presentation to use when the panel collapses.
     pub collapsible: SidebarCollapsible,
+}
+
+impl SidebarProps {
+    setters!(const
+        side: SidebarSide,
+        variant: SidebarVariant,
+        collapsible: SidebarCollapsible,
+    );
 }
 
 #[derive(Clone, Copy)]
@@ -79,15 +106,19 @@ impl SidebarState {
     }
 }
 
+/// Brands children accepted by the sidebar scope.
 pub enum SidebarParent {}
+/// A child accepted only by the matching sidebar scope.
 pub type SidebarPart<'s> = ScopedPart<'s, SidebarParent>;
 
+/// Creates parts tied to one sidebar instance.
 #[derive(Clone, Copy)]
 pub struct SidebarCx<'s> {
     state: SidebarState,
     brand: Brand<'s>,
 }
 
+/// Shares the open state and sidebar options with the parts created by the layout builder.
 pub fn sidebar_provider<M>(
     open: impl Into<Bind<bool>>,
     props: impl IntoValue<SidebarProps, M>,
@@ -114,13 +145,7 @@ fn is_shortcut(e: &KeyEvent) -> bool {
 
 /// A 1px outline drawn as a shadow (`shadow-[0_0_0_1px_<color>]`).
 fn outline(color: gui::Color) -> Shadow {
-    Shadow {
-        x: 0.0,
-        y: 0.0,
-        blur: 0.0,
-        spread: 1.0,
-        color,
-    }
+    Shadow::default().x(0.0).y(0.0).blur(0.0).spread(1.0).color(color)
 }
 
 fn ring_on<S: Styled>(mut el: S, i: Interaction) -> S {
@@ -137,20 +162,18 @@ fn ring_on<S: Styled>(mut el: S, i: Interaction) -> S {
 fn panel_shadow(on: bool) -> Shadows {
     if on {
         [
-            Shadow {
-                x: 0.0,
-                y: 1.0,
-                blur: 3.0,
-                spread: 0.0,
-                color: Color::BLACK.opacity(0.1),
-            },
-            Shadow {
-                x: 0.0,
-                y: 1.0,
-                blur: 2.0,
-                spread: -1.0,
-                color: Color::BLACK.opacity(0.1),
-            },
+            Shadow::default()
+                .x(0.0)
+                .y(1.0)
+                .blur(3.0)
+                .spread(0.0)
+                .color(Color::BLACK.opacity(0.1)),
+            Shadow::default()
+                .x(0.0)
+                .y(1.0)
+                .blur(2.0)
+                .spread(-1.0)
+                .color(Color::BLACK.opacity(0.1)),
         ]
         .into()
     } else {
@@ -159,6 +182,7 @@ fn panel_shadow(on: bool) -> Shadows {
 }
 
 impl<'s> SidebarCx<'s> {
+    /// Places the scoped sidebar and inset content in the styled layout root.
     pub fn layout(self, style: impl FnOnce(Div) -> Div, parts: impl IntoIterator<Item = SidebarPart<'s>>) -> Div {
         let state = self.state;
         let t = use_theme();
@@ -187,6 +211,7 @@ impl<'s> SidebarCx<'s> {
         })
         .children(parts.into_iter().map(ScopedPart::take))
     }
+    /// Places the navigation surface at the configured edge using the sidebar fill and border tokens.
     pub fn panel(self, build: impl FnOnce(Div) -> Div) -> SidebarPart<'s> {
         let sb = self.state;
         let t = use_theme();
@@ -250,6 +275,7 @@ impl<'s> SidebarCx<'s> {
                 .child(container),
         )
     }
+    /// Places application content beside the sidebar on the theme’s background surface.
     pub fn inset(self, build: impl FnOnce(Div) -> Div) -> SidebarPart<'s> {
         let sb = self.state;
         let t = use_theme();
@@ -276,6 +302,7 @@ impl<'s> SidebarCx<'s> {
                 .shadow(move || panel_shadow(inset())),
         ))
     }
+    /// Builds a control that toggles the sidebar’s expanded state.
     pub fn trigger(self) -> Div {
         let sb = self.state;
         button(ButtonVariant::Ghost, ButtonSize::IconSm)
@@ -284,6 +311,7 @@ impl<'s> SidebarCx<'s> {
             .into_div()
             .on_click(move |_| sb.toggle())
     }
+    /// Adds a clickable edge that toggles the panel and highlights its border on hover.
     pub fn rail(self) -> Div {
         let sb = self.state;
         let t = use_theme();
@@ -313,6 +341,7 @@ impl<'s> SidebarCx<'s> {
             .on_click(move |_| sb.toggle())
             .child(line)
     }
+    /// Creates the scrolling region between the header and footer.
     pub fn content(self) -> Div {
         let sb = self.state;
         div()
@@ -325,6 +354,7 @@ impl<'s> SidebarCx<'s> {
             .overflow_x(Overflow::Hidden)
             .overflow_y(move || if sb.icons() { Overflow::Hidden } else { Overflow::Scroll })
     }
+    /// Builds the sidebar group label. Reads `SidebarForeground` from the theme.
     pub fn group_label(self) -> Div {
         let sb = self.state;
         let t = use_theme();
@@ -348,6 +378,7 @@ impl<'s> SidebarCx<'s> {
             .opacity(move || if sb.icons() { 0.0 } else { 1.0 })
             .pass_through_all(move || sb.icons())
     }
+    /// Builds the sidebar group action. Reads `SidebarAccent`, `SidebarAccentForeground`, `SidebarForeground` from the theme.
     pub fn group_action(self) -> Div {
         let sb = self.state;
         let t = use_theme();
@@ -377,6 +408,7 @@ impl<'s> SidebarCx<'s> {
                 )
             })
     }
+    /// Groups nested navigation entries alongside a rule in the sidebar border colour.
     pub fn menu_sub(self) -> Div {
         let sb = self.state;
         let t = use_theme();
@@ -394,6 +426,7 @@ impl<'s> SidebarCx<'s> {
             .padding_x(10.0)
             .padding_y(2.0)
     }
+    /// Starts a menu entry that can include a button, action and badge.
     pub fn menu_item(self) -> SidebarMenuItem {
         let i = Interaction::new();
         SidebarMenuItem {
@@ -405,10 +438,12 @@ impl<'s> SidebarCx<'s> {
             state: self.state,
         }
     }
+    /// Creates a navigation control whose size, variant and active state follow the supplied props.
     pub fn menu_button<M>(self, props: impl IntoValue<SidebarMenuButtonProps, M>) -> SidebarMenuButton {
         menu_button(Some(self.state), props.into_value())
     }
 }
+/// Creates a container for content above the sidebar’s scrolling region.
 #[must_use]
 pub fn sidebar_header() -> Div {
     div()
@@ -419,6 +454,7 @@ pub fn sidebar_header() -> Div {
         .padding(8.0)
 }
 
+/// Creates a container for content below the sidebar’s scrolling region.
 #[must_use]
 pub fn sidebar_footer() -> Div {
     div()
@@ -429,6 +465,7 @@ pub fn sidebar_footer() -> Div {
         .padding(8.0)
 }
 
+/// Draws a dividing line between sidebar regions in the sidebar border colour.
 #[must_use]
 pub fn sidebar_separator() -> Div {
     let t = use_theme();
@@ -452,6 +489,7 @@ pub fn sidebar_input(field: &TextField) -> crate::input::Input {
         .shadow(Shadows::new())
 }
 
+/// Starts a section for related navigation entries and their group label.
 #[must_use]
 pub fn sidebar_group() -> Div {
     div()
@@ -464,6 +502,7 @@ pub fn sidebar_group() -> Div {
         .padding(8.0)
 }
 
+/// Creates the body underneath a sidebar group label.
 #[must_use]
 pub fn sidebar_group_content() -> Div {
     div()
@@ -473,6 +512,7 @@ pub fn sidebar_group_content() -> Div {
         .line_height(20.0)
 }
 
+/// Creates a vertical list for sidebar navigation entries.
 #[must_use]
 pub fn sidebar_menu() -> Div {
     div()
@@ -484,18 +524,27 @@ pub fn sidebar_menu() -> Div {
         .gap(4.0)
 }
 
+/// Selects the visual treatment applied to the sidebar menu button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum SidebarMenuButtonVariant {
+    /// Uses the preset’s standard sidebar menu button treatment.
     #[default]
     Default,
+    /// Draws an outlined surface.
     Outline,
 }
 
+/// Selects the dimensions used to lay out the sidebar menu button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum SidebarMenuButtonSize {
+    /// Uses the standard control dimensions.
     #[default]
     Default,
+    /// Uses the small size from the component’s scale.
     Sm,
+    /// Uses the large size from the component’s scale.
     Lg,
 }
 
@@ -512,15 +561,29 @@ impl SidebarMenuButtonSize {
 
 /// The props of [`sidebar_menu_button`] beyond its item.
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub struct SidebarMenuButtonProps {
+    /// Visual treatment applied to the sidebar menu button.
     pub variant: SidebarMenuButtonVariant,
+    /// Size used to lay out the sidebar menu button.
     pub size: SidebarMenuButtonSize,
+    /// Optional binding for the highlighted navigation state.
     pub active: Option<gui::value::Value<bool>>,
     /// Shown to the right while the sidebar is collapsed and the pointer is on the item.
     pub tooltip: Option<String>,
 }
 
 impl SidebarMenuButtonProps {
+    setters!(
+        variant: SidebarMenuButtonVariant,
+        size: SidebarMenuButtonSize,
+        active: Option<gui::value::Value<bool>>,
+        tooltip: Option<String>,
+    );
+}
+
+impl SidebarMenuButtonProps {
+    /// Controls the active appearance of the sidebar menu entry.
     #[must_use]
     pub fn is_active<M>(mut self, value: impl gui::value::IntoValue<bool, M>) -> Self {
         self.active = Some(value.into_value());
@@ -528,16 +591,19 @@ impl SidebarMenuButtonProps {
     }
 }
 
+/// Groups a sidebar entry with optional auxiliary actions and a badge.
 pub struct SidebarMenuItem {
     root: Div,
     item: Interaction,
     state: SidebarState,
 }
 impl SidebarMenuItem {
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, node: impl IntoElement) -> Self {
         self.root = self.root.child(node);
         self
     }
+    /// Builds the sidebar action around the supplied content. Reads `SidebarAccent`, `SidebarAccentForeground`, `SidebarForeground` from the theme.
     pub fn action<S, H>(
         self,
         size: impl IntoValue<SidebarMenuButtonSize, S>,
@@ -579,6 +645,7 @@ impl SidebarMenuItem {
                 .child(content),
         )
     }
+    /// Builds the sidebar badge around the supplied content. Reads `SidebarAccentForeground`, `SidebarForeground` from the theme.
     pub fn badge<S>(self, size: impl IntoValue<SidebarMenuButtonSize, S>, content: impl IntoElement) -> Self {
         let size = Prop(size.into_value());
         let sb = self.state;
@@ -619,20 +686,24 @@ impl IntoElement for SidebarMenuItem {
     }
 }
 
+/// A styled navigation control that accepts content and click handling.
 pub struct SidebarMenuButton {
     root: Div,
     tooltip: Option<Prop<SidebarMenuButtonProps>>,
     state: Option<SidebarState>,
 }
 impl SidebarMenuButton {
+    /// Sets the node name used by inspection and test queries.
     pub fn named(mut self, name: &'static str) -> Self {
         self.root = self.root.named(name);
         self
     }
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, node: impl IntoElement) -> Self {
         self.root = self.root.child(node);
         self
     }
+    /// Attaches a click handler to the underlying node.
     pub fn on_click(mut self, f: impl Fn(&gui::ClickEvent) + 'static) -> Self {
         self.root = self.root.on_click(f);
         self
@@ -664,6 +735,7 @@ impl IntoElement for SidebarMenuButton {
         .into_element()
     }
 }
+/// Creates a navigation control whose size, variant and active state follow the supplied props.
 pub fn sidebar_menu_button<M>(props: impl IntoValue<SidebarMenuButtonProps, M>) -> SidebarMenuButton {
     menu_button(None, props.into_value())
 }
@@ -803,18 +875,24 @@ fn skeleton_width(id: &str) -> f32 {
     (50.0 + f32::from(step)) / 100.0
 }
 
+/// Creates a nested entry beneath a sidebar navigation item.
 #[must_use]
 pub fn sidebar_menu_sub_item() -> Div {
     div().named("sidebar-menu-sub-item").position(Position::Relative)
 }
 
+/// Selects the dimensions used to lay out the sidebar menu sub button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum SidebarMenuSubButtonSize {
+    /// Uses the small size from the component’s scale.
     Sm,
+    /// Uses the medium size from the component’s scale.
     #[default]
     Md,
 }
 
+/// Builds the sidebar menu sub button from the supplied value. Reads `SidebarAccent`, `SidebarAccentForeground`, `SidebarForeground` from the theme.
 pub fn sidebar_menu_sub_button<S, A>(
     size: impl IntoValue<SidebarMenuSubButtonSize, S>,
     active: impl IntoValue<bool, A>,

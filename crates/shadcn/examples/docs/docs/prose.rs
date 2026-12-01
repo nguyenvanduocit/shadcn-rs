@@ -6,8 +6,7 @@ use gui::prelude::*;
 use gui::{Div, Element, Text, Track, div, span, text};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use shadcn::{
-    CodeBlockContentProps, CodeBlockProps, code_block, highlighted_lines, table, table_body, table_head, table_header,
-    table_row,
+    CodeBlockContentProps, CodeBlockProps, code_block, table, table_body, table_head, table_header, table_row,
 };
 
 /// A page's title: `scroll-m-20 text-3xl font-semibold tracking-tight`.
@@ -78,7 +77,9 @@ fn code_span(s: &str) -> gui::Span {
 /// A block of code in `language`, as the docs show one.
 pub fn code(source: &str, language: &str) -> Div {
     let p = CodeBlockProps::default();
-    code_block(p, CodeBlockContentProps::default(), highlighted_lines(source, language)).build()
+    code_block(p, CodeBlockContentProps::default(), source)
+        .language(language)
+        .build()
 }
 
 /// One run of inline Markdown.

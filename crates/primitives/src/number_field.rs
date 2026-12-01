@@ -135,18 +135,31 @@ pub fn snap_to_step(v: f64, min: Option<f64>, max: Option<f64>, step: f64) -> f6
 /// Which way a step goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StepDirection {
+    /// Steps the value toward the upper bound.
     Up,
+    /// Steps the value toward the lower bound.
     Down,
 }
 
 /// What a screen reader is told of the buttons: reka's English names by
 /// default (`NumberFieldIncrement.vue:35`, `NumberFieldDecrement.vue:35`).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct NumberNames {
+    /// Accessible name for the increment button.
     pub increase: String,
+    /// Accessible name for the decrement button.
     pub decrease: String,
     /// What the input's role is called (`aria-roledescription`).
     pub field: String,
+}
+
+impl NumberNames {
+    setters!(
+        increase: String,
+        decrease: String,
+        field: String,
+    );
 }
 
 impl Default for NumberNames {
@@ -161,6 +174,7 @@ impl Default for NumberNames {
 
 /// What the wheel over the focused input does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum WheelSteps {
     /// It scrolls past the field.
     Off,
@@ -194,9 +208,13 @@ pub const TOUCH_TOLERANCE: f32 = gui::gesture::SLOP;
 
 /// A number field's settings (reka's props; defaults as reka's).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct NumberConfig {
+    /// Inclusive lower bound, or `None` for no minimum.
     pub min: Option<f64>,
+    /// Inclusive upper bound, or `None` for no maximum.
     pub max: Option<f64>,
+    /// Amount used for one ordinary increment or decrement.
     pub step: f64,
     /// Values snap to the step's grid (`stepSnapping`, on).
     pub snap: bool,
@@ -211,9 +229,31 @@ pub struct NumberConfig {
     /// What the wheel does on the focused input (`disableWheelChange`,
     /// `invertWheelChange`; down steps up by default).
     pub wheel: WheelSteps,
+    /// Determines how the field displays and parses its value.
     pub format: NumberFormat,
+    /// Controls whether the field accepts interaction.
     pub availability: Availability,
+    /// Prevents user edits while exposing the current value.
     pub read_only: bool,
+}
+
+impl NumberConfig {
+    setters!(const
+        step: f64,
+        snap: bool,
+        allow_out_of_range: bool,
+        keep_unparsable: bool,
+        focus_on_change: bool,
+        read_only: bool,
+    );
+    setters!(
+        min: Option<f64>,
+        max: Option<f64>,
+        start: Option<f64>,
+        wheel: WheelSteps,
+        format: NumberFormat,
+        availability: Availability,
+    );
 }
 
 impl Default for NumberConfig {
@@ -428,7 +468,7 @@ impl NumberField {
         self.config.set(config);
     }
 
-    /// Name the buttons by `names` from now on.
+    /// Replace the increment and decrement button names and the input's role description.
     pub fn set_names(self, names: NumberNames) {
         self.names.set(names);
     }
@@ -582,12 +622,11 @@ impl NumberField {
             .aria_value_range(move || {
                 let c = self.config.get();
                 let now = self.value.get();
-                ValueRange {
-                    now: (!now.is_nan()).then_some(now),
-                    min: c.min.unwrap_or(f64::NEG_INFINITY),
-                    max: c.max.unwrap_or(f64::INFINITY),
-                    text: None,
-                }
+                ValueRange::default()
+                    .now((!now.is_nan()).then_some(now))
+                    .min(c.min.unwrap_or(f64::NEG_INFINITY))
+                    .max(c.max.unwrap_or(f64::INFINITY))
+                    .text(None)
             })
             .disabled(move || self.config.with(|c| c.availability == Availability::Disabled))
             .unavailable(move || self.config.with(|c| c.availability == Availability::Unavailable))

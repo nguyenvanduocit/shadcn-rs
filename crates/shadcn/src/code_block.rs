@@ -5,11 +5,13 @@
 //! Vue's `group-data-[size|variant]/code-block` and `has-[…]` selectors
 //! become [`CodeBlockProps`], which every part takes. Each line is one
 //! paragraph of tokens, coloured as Vue's `CodeBlockToken` paints Shiki's
-//! (see [`highlighted_lines`]).
+//! in both colour schemes.
 
 mod highlighter;
 
-pub use highlighter::{HighlightedToken, TokenColors, highlight_code, highlighted_lines};
+use highlighter::HighlightedToken;
+use highlighter::{End, Tokenizer};
+use std::rc::Rc;
 
 use std::time::Duration;
 
@@ -22,29 +24,53 @@ use crate::button::{ButtonSize, ButtonVariant, button};
 use crate::design::use_design;
 use crate::theme::{ColorRole, Scheme, ThemeHandle, use_theme};
 
+/// Controls the border and foreground treatment of the code block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum CodeBlockVariant {
+    /// Use the ordinary border and foreground colours.
     #[default]
     Default,
     /// Error output: red border and text.
     Destructive,
 }
 
+/// Controls the code font size, line height and insets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum CodeBlockSize {
+    /// Use the standard text size and spacing.
     #[default]
     Default,
+    /// Use compact text and spacing for dense panels.
     Sm,
 }
 
 /// What a code block's parts read from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct CodeBlockProps {
+    /// Visual treatment applied to the block and its parts.
     pub variant: CodeBlockVariant,
+    /// Size shared by the code, header and footer.
     pub size: CodeBlockSize,
 }
 
 impl CodeBlockProps {
+    /// Choose the border and foreground treatment for the block.
+    #[must_use]
+    pub const fn variant(mut self, variant: CodeBlockVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+
+    /// Choose the typography and spacing shared by the block's parts.
+    #[must_use]
+    pub const fn size(mut self, size: CodeBlockSize) -> Self {
+        self.size = size;
+        self
+    }
+
     fn sm(self) -> bool {
         self.size == CodeBlockSize::Sm
     }
@@ -66,22 +92,31 @@ impl CodeBlockProps {
 pub struct CodeBlock<'a> {
     props: CodeBlockProps,
     root: Div,
-    body: Div,
+    source: Value<String>,
+    content: CodeBlockContentProps,
+    language: String,
+    mark: Option<Marker>,
     body_styles: Vec<Box<dyn FnOnce(Div) -> Div + 'a>>,
     header: Option<Div>,
     footer: Option<Div>,
     floating: Option<Div>,
 }
 
-pub fn code_block<'a>(
+type Marker = Rc<dyn Fn(usize, &str) -> CodeBlockLineVariant>;
+
+/// Display a fixed or changing source string. Editing a line preserves its mounted paragraph.
+pub fn code_block<'a, M>(
     props: CodeBlockProps,
     content: CodeBlockContentProps,
-    lines: impl IntoIterator<Item = CodeBlockLine>,
+    code: impl IntoValue<String, M>,
 ) -> CodeBlock<'a> {
     CodeBlock {
         props,
         root: block_node(props),
-        body: code_block_content(props, content, lines),
+        source: code.into_value(),
+        content,
+        language: String::new(),
+        mark: None,
         body_styles: Vec::new(),
         header: None,
         footer: None,
@@ -90,6 +125,19 @@ pub fn code_block<'a>(
 }
 
 impl<'a> CodeBlock<'a> {
+    /// Select a syntax grammar for the lifetime of the block. An unknown language displays plain text.
+    pub fn language(mut self, language: impl Into<String>) -> Self {
+        self.language = language.into();
+        self
+    }
+
+    /// Select each line's band from its zero-based index and current source text.
+    pub fn mark(mut self, f: impl Fn(usize, &str) -> CodeBlockLineVariant + 'static) -> Self {
+        self.mark = Some(Rc::new(f));
+        self
+    }
+
+    /// Place a title, optional icon and ordered actions above the code.
     pub fn header(
         mut self,
         glyph: Option<Icon>,
@@ -112,6 +160,7 @@ impl<'a> CodeBlock<'a> {
         self
     }
 
+    /// Add a footer using the scoped content builder.
     pub fn footer(
         mut self,
         fill: impl for<'s> FnOnce(
@@ -139,9 +188,9 @@ impl<'a> CodeBlock<'a> {
         self
     }
 
+    /// Assemble the header, scrollable code and footer in reading order.
     pub fn build(self) -> Div {
-        let body = self
-            .body
+        let body = code_block_content(self.props, self.content, self.source, self.language, self.mark)
             .when(self.header.is_some(), |b| {
                 b.padding_top(if self.props.sm() { 6.0 } else { 8.0 })
             })
@@ -361,7 +410,9 @@ impl FloatingCodeActions {
 
 /// How a line is marked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum CodeBlockLineVariant {
+    /// Leave the line's background and gutter unmarked.
     #[default]
     Default,
     /// A `+` in the gutter on a muted band.
@@ -372,57 +423,39 @@ pub enum CodeBlockLineVariant {
     Highlighted,
 }
 
-/// One line of code, its tokens, and how it is marked.
-#[derive(Clone, Debug, PartialEq, Default)]
-pub struct CodeBlockLine {
-    pub tokens: Vec<HighlightedToken>,
-    pub variant: CodeBlockLineVariant,
-}
-
-impl CodeBlockLine {
-    /// A line of plain text, in the block's text colour.
-    #[must_use]
-    pub fn new(text: impl Into<String>, variant: CodeBlockLineVariant) -> Self {
-        let content = text.into();
-        let tokens = if content.is_empty() {
-            Vec::new()
-        } else {
-            vec![HighlightedToken { content, colors: None }]
-        };
-        Self { tokens, variant }
-    }
-
-    /// A line of highlighted `tokens`.
-    #[must_use]
-    pub fn tokens(tokens: Vec<HighlightedToken>, variant: CodeBlockLineVariant) -> Self {
-        Self { tokens, variant }
-    }
-
-    /// The line's text.
-    #[must_use]
-    pub fn text(&self) -> String {
-        self.tokens.iter().map(|t| t.content.as_str()).collect()
-    }
-}
-
-/// `code` as plain lines; a trailing newline does not make an empty last line.
-#[must_use]
-pub fn code_block_lines(code: &str) -> Vec<CodeBlockLine> {
-    code.strip_suffix('\n')
-        .unwrap_or(code)
-        .split('\n')
-        .map(|l| CodeBlockLine::new(l, CodeBlockLineVariant::Default))
-        .collect()
-}
-
 /// How the code is laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CodeBlockContentProps {
     /// Wrap long lines instead of scrolling sideways.
     pub wrap: bool,
+    /// Show the source line number in a separate gutter.
     pub line_numbers: bool,
     /// The number of the first line.
     pub start_line: usize,
+}
+
+impl CodeBlockContentProps {
+    /// Wrap long lines within the available width.
+    #[must_use]
+    pub const fn wrap(mut self, wrap: bool) -> Self {
+        self.wrap = wrap;
+        self
+    }
+
+    /// Show a numbered gutter alongside the source.
+    #[must_use]
+    pub const fn line_numbers(mut self, line_numbers: bool) -> Self {
+        self.line_numbers = line_numbers;
+        self
+    }
+
+    /// Use this number for the first line in the gutter.
+    #[must_use]
+    pub const fn start_line(mut self, start_line: usize) -> Self {
+        self.start_line = start_line;
+        self
+    }
 }
 
 impl Default for CodeBlockContentProps {
@@ -441,19 +474,54 @@ impl Default for CodeBlockContentProps {
 fn code_block_content(
     p: CodeBlockProps,
     c: CodeBlockContentProps,
-    lines: impl IntoIterator<Item = CodeBlockLine>,
+    source: Value<String>,
+    language: String,
+    mark: Option<Marker>,
 ) -> Div {
     let t = use_theme();
     let design = use_design();
     let pad = move || p.inset(design);
-    let columns = if c.line_numbers {
-        vec![Track::Auto, Track::Fr(1.0)]
-    } else {
-        vec![Track::Fr(1.0)]
-    };
-    let cells = lines.into_iter().enumerate().flat_map(|(i, line)| {
-        let number = c.line_numbers.then(|| c.start_line.saturating_add(i));
-        line_cells(t, pad, c.wrap, number, line)
+    let lines = gui::component::once::component(move || {
+        let owner = gui::Scope::new();
+        let store = gui::engine::WorldRefCell::new(
+            "code block lines",
+            LineStore {
+                tokenizer: Tokenizer::new(&language),
+                lines: Vec::new(),
+            },
+        );
+        let rows = Signal::new(Vec::new());
+        #[cfg(feature = "testing")]
+        let measured = Signal::labeled("code block lines retokenized", 0_usize);
+        gui::Effect::new(move || {
+            let code = match &source {
+                Value::Fixed(s) => std::borrow::Cow::Borrowed(s.as_str()),
+                Value::Bound(read) => std::borrow::Cow::Owned(read()),
+            };
+            let count = owner.run(|| store.with_mut(|store| store.update(&code, rows)));
+            #[cfg(feature = "testing")]
+            measured.set(count);
+            #[cfg(not(feature = "testing"))]
+            let _ = count;
+        });
+        let digits = c.line_numbers.then(|| {
+            gui::Computed::new(move || {
+                rows.with(|rows| {
+                    c.start_line
+                        .saturating_add(rows.len().saturating_sub(1))
+                        .to_string()
+                        .len()
+                })
+            })
+        });
+        gui::component::each(
+            move || rows.get(),
+            |(i, _)| *i,
+            move |row| {
+                let (i, data) = row.item_untracked();
+                line_view(t, pad, c, i, data, mark.clone(), digits)
+            },
+        )
     });
     div()
         .named("code-block-content")
@@ -475,100 +543,153 @@ fn code_block_content(
         .when(c.wrap, |d| {
             d.overflow_y(Overflow::Scroll)
                 .overflow_x(Overflow::Hidden)
-                .mask(ScrollFade {
-                    axis: Axis::Vertical,
-                    start: true,
-                    end: true,
-                    size: None,
-                })
+                .mask(ScrollFade::new(Axis::Vertical))
         })
         .when(!c.wrap, |d| {
-            d.overflow(Overflow::Scroll).mask(ScrollFade {
-                axis: Axis::Horizontal,
-                start: true,
-                end: true,
-                size: None,
-            })
+            d.overflow(Overflow::Scroll).mask(ScrollFade::new(Axis::Horizontal))
         })
         .child(
             div()
                 .named("code-block-code")
-                .display(Display::Grid)
-                .grid_columns(columns)
+                .display(Display::Flex)
+                .flex_direction(FlexDirection::Column)
                 .align_content(Justify::Start)
                 .min_width(0.0)
-                .children(cells),
+                .child(lines),
         )
 }
 
-/// A line's grid cells: its number (when numbered) and its text, each
-/// carrying the line's band so the band runs edge to edge (Vue's
-/// `-mx-3 px-3` line on a subgrid).
-fn line_cells(
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LineData {
+    text: Signal<Rc<str>>,
+    tokens: Signal<Rc<Vec<HighlightedToken>>>,
+}
+
+struct Line {
+    text: Rc<str>,
+    end: End,
+    data: LineData,
+}
+
+struct LineStore {
+    tokenizer: Tokenizer,
+    lines: Vec<Line>,
+}
+
+impl LineStore {
+    fn update(&mut self, code: &str, rows: Signal<Vec<(usize, LineData)>>) -> usize {
+        let previous_len = self.lines.len();
+        let mut count = 0_usize;
+        let mut propagated = false;
+        let mut len = 0;
+        for (i, text) in code.strip_suffix('\n').unwrap_or(code).split('\n').enumerate() {
+            let text = text.strip_suffix('\r').unwrap_or(text);
+            len = i.saturating_add(1);
+            if !propagated && self.lines.get(i).is_some_and(|line| line.text.as_ref() == text) {
+                continue;
+            }
+            let previous = i.checked_sub(1).and_then(|j| self.lines.get(j)).map(|line| &line.end);
+            let (end, tokens) = self.tokenizer.line(text, previous.unwrap_or(&End::default()), i == 0);
+            count = count.saturating_add(1);
+            if let Some(line) = self.lines.get_mut(i) {
+                propagated = end != line.end;
+                line.end = end;
+                if line.text.as_ref() != text {
+                    line.text = Rc::from(text);
+                    line.data.text.set(Rc::clone(&line.text));
+                }
+                line.data.tokens.set(Rc::new(tokens));
+            } else {
+                let text: Rc<str> = Rc::from(text);
+                let data = LineData {
+                    text: Signal::new(Rc::clone(&text)),
+                    tokens: Signal::new(Rc::new(tokens)),
+                };
+                self.lines.push(Line { text, end, data });
+            }
+        }
+        if previous_len != len {
+            for line in self.lines.drain(len..) {
+                line.data.text.dispose();
+                line.data.tokens.dispose();
+            }
+            rows.set(self.lines.iter().enumerate().map(|(i, line)| (i, line.data)).collect());
+        }
+        count
+    }
+}
+
+fn line_view(
     t: ThemeHandle,
     pad: impl Fn() -> f32 + Copy + 'static,
-    wrap: bool,
-    number: Option<usize>,
-    line: CodeBlockLine,
-) -> Vec<Div> {
-    let band = move || match line.variant {
-        CodeBlockLineVariant::Default => None,
-        CodeBlockLineVariant::Added | CodeBlockLineVariant::Highlighted => Some(t.color(ColorRole::Muted)),
-        CodeBlockLineVariant::Removed => Some(t.color(ColorRole::Destructive).opacity(0.1)),
-    };
-    let sign = match line.variant {
-        CodeBlockLineVariant::Added => Some(("+", ColorRole::MutedForeground)),
-        CodeBlockLineVariant::Removed => Some(("\u{2212}", ColorRole::Destructive)),
-        CodeBlockLineVariant::Default | CodeBlockLineVariant::Highlighted => None,
-    };
-    let cell = || {
-        div()
-            .position(Position::Relative)
-            .min_width(0.0)
-            .when(line.variant != CodeBlockLineVariant::Default, |d| d.background(band))
-    };
-    let gutter = |d: Div| {
-        d.when_some(sign, |d, (s, color)| {
-            d.child(
-                text(s)
-                    .position(Position::Absolute)
-                    .top(0.0)
-                    .left(4.0)
-                    .text_color(move || t.color(color)),
-            )
+    c: CodeBlockContentProps,
+    index: usize,
+    data: LineData,
+    mark: Option<Marker>,
+    digits: Option<gui::Computed<usize>>,
+) -> Div {
+    let code = gui::text_spans(move || {
+        data.tokens.with(|tokens| {
+            if tokens.iter().all(|tk| tk.content.is_empty()) {
+                return vec![span(" ")];
+            }
+            tokens
+                .iter()
+                .map(|tk| {
+                    span(tk.content.clone()).when_some(tk.colors, |s, colors| {
+                        s.text_color(if t.scheme() == Scheme::Dark {
+                            colors.dark
+                        } else {
+                            colors.light
+                        })
+                    })
+                })
+                .collect()
         })
-    };
-    // An empty line still holds a line's height.
-    let empty = line.tokens.iter().all(|tk| tk.content.is_empty());
-    let code = text(if empty { " " } else { "" })
-        .spans(line.tokens.into_iter().map(|tk| {
-            span(tk.content).when_some(tk.colors, |s, c| {
-                s.text_color(move || if t.scheme() == Scheme::Dark { c.dark } else { c.light })
+    })
+    .when(!c.wrap, |e| e.nowrap(true));
+    let mut line = div()
+        .named("code-block-line")
+        .position(Position::Relative)
+        .min_width(0.0)
+        .margin_x(move || -pad())
+        .padding_x(pad);
+    if let Some(mark) = mark {
+        let variant = gui::Computed::new(move || data.text.with(|s| mark(index, s)));
+        line = line
+            .background(move || match variant.get() {
+                CodeBlockLineVariant::Default => None,
+                CodeBlockLineVariant::Added | CodeBlockLineVariant::Highlighted => Some(t.color(ColorRole::Muted)),
+                CodeBlockLineVariant::Removed => Some(t.color(ColorRole::Destructive).opacity(0.1)),
             })
-        }))
-        .when(!wrap, |e| e.nowrap(true));
-    match number {
-        // The number is Vue's `before:min-w-6 before:text-end`, the column gap
-        // its `gap-x-3`: the minimum holds the number, not the band's padding.
-        Some(n) => vec![
-            gutter(
-                cell()
-                    .margin_left(move || -pad())
-                    .padding_left(pad)
-                    .padding_right(12.0)
-                    .text_color(move || t.color(ColorRole::MutedForeground))
-                    .child(
-                        div()
-                            .display(Display::Flex)
-                            .justify_content(Justify::End)
-                            .min_width(24.0)
-                            .child(text(n.to_string())),
-                    ),
-            ),
-            cell().margin_right(move || -pad()).padding_right(pad).child(code),
-        ],
-        None => vec![gutter(cell().margin_x(move || -pad()).padding_x(pad).child(code))],
+            .child(
+                gui::text_spans(move || match variant.get() {
+                    CodeBlockLineVariant::Added => vec![span("+").text_color(t.color(ColorRole::MutedForeground))],
+                    CodeBlockLineVariant::Removed => vec![span("−").text_color(t.color(ColorRole::Destructive))],
+                    _ => Vec::new(),
+                })
+                .position(Position::Absolute)
+                .top(0.0)
+                .left(4.0),
+            );
     }
+    if let Some(digits) = digits {
+        let number = c.start_line.saturating_add(index);
+        line = line
+            .display(Display::Grid)
+            .grid_columns(vec![Track::Auto, Track::Fr(1.0)])
+            .child(
+                div()
+                    .min_width(24.0)
+                    .margin_right(12.0)
+                    .text_align(TextAlign::End)
+                    .text_color(move || t.color(ColorRole::MutedForeground))
+                    .child(gui::text_bound(move || {
+                        format!("{number: >width$}", width = digits.get())
+                    })),
+            );
+    }
+    line.child(code)
 }
 
 /// The row under the code (a caption, a "show more").

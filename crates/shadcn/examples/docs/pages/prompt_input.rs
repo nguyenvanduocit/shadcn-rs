@@ -119,10 +119,7 @@ impl Composer {
     /// Keep the file row and the editor mounted while attachments change.
     fn attachments(&self) -> shadcn::InputGroupAddon {
         let files = self.files;
-        let props = AttachmentProps {
-            size: AttachmentSize::Sm,
-            ..AttachmentProps::default()
-        };
+        let props = AttachmentProps::default().size(AttachmentSize::Sm);
         input_group_addon(InputGroupAlign::BlockStart)
             .flex_wrap(true)
             .display(move || {
@@ -229,13 +226,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     let (x, y) = s.locate("Ask the agent to change your code...")?;
     s.click(x, y);
     s.type_text("Fix the tests");
-    s.press(
-        NamedKey::Enter,
-        Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        },
-    );
+    s.press(NamedKey::Enter, Modifiers::default().shift(true));
     s.type_text("please");
     s.frame("two lines typed")?;
     s.press(NamedKey::Enter, Modifiers::default());

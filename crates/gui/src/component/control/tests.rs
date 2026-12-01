@@ -1001,7 +1001,7 @@ fn a_component_range_places_absolute_children_against_its_parent() {
 }
 
 #[test]
-fn restyling_a_range_root_reports_its_component_name() {
+fn restyling_a_range_root_keeps_the_component_output() {
     use crate::styled::Styled;
     let root = owned_root(|| {
         div()
@@ -1013,17 +1013,40 @@ fn restyling_a_range_root_reports_its_component_name() {
             )
             .into_element()
     });
-    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| root.resolve()));
-    let message = failed.err().and_then(|p| p.downcast::<String>().ok());
-    assert!(message.is_some_and(|s| s.contains("range-owner") && s.contains("restyle")));
+    assert_eq!(texts(&root.resolve()), ["inner"]);
 }
 
 #[test]
-fn a_bad_range_restyle_leaves_its_live_sibling_alone() {
+fn a_bare_control_passes_restyle_to_its_rows() {
+    use crate::styled::Styled;
+    for seed in crate::testing::seeds(12, &[0, 1, 2]) {
+        let mounts = Rc::new(Cell::new(0));
+        let count = Rc::clone(&mounts);
+        let kind = seed % 3;
+        let root = owned_root(move || {
+            let count = Rc::clone(&count);
+            let make = move || {
+                bump(&count);
+                text("row")
+            };
+            let control = match kind {
+                0 => show(|| true, make).into_element(),
+                1 => each(|| vec![1], |v| *v, move |_| make()).into_element(),
+                _ => dynamic_view(|| 1, move |_| make()).into_element(),
+            };
+            div().child(control.restyle(|style| style.width(24.0))).into_element()
+        });
+        assert_eq!(texts(&root.resolve()), ["row"]);
+        assert_eq!(mounts.get(), 1);
+    }
+}
+
+#[test]
+fn a_range_restyle_leaves_its_live_sibling_alone() {
     use crate::styled::Styled;
     for seed in crate::testing::seeds(4, &[]) {
         let mut rng = crate::testing::Rng::new(seed);
-        let bad_first = rng.below(2) == 0;
+        let range_first = rng.below(2) == 0;
         let wrapper = rng.below(2) == 0;
         let open = Signal::new(false);
         let mounts = Rc::new(Cell::new(0));
@@ -1034,10 +1057,10 @@ fn a_bad_range_restyle_leaves_its_live_sibling_alone() {
                     bump(&count);
                     text("sibling")
                 });
-                let bad = show(
+                let range = show(
                     move || open.get(),
                     move || {
-                        let node = crate::component(|| show(|| true, || text("invalid")))
+                        let node = crate::component(|| show(|| true, || text("row")))
                             .named("range-owner")
                             .into_element()
                             .restyle(|s| s.width(24.0));
@@ -1048,10 +1071,10 @@ fn a_bad_range_restyle_leaves_its_live_sibling_alone() {
                         }
                     },
                 );
-                if bad_first {
-                    div().child(bad).child(sibling)
+                if range_first {
+                    div().child(range).child(sibling)
                 } else {
-                    div().child(sibling).child(bad)
+                    div().child(sibling).child(range)
                 }
             },
             200,
@@ -1061,15 +1084,9 @@ fn a_bad_range_restyle_leaves_its_live_sibling_alone() {
         .expect("scenario");
         s.frame("before").expect("mount");
         s.act("open", || open.set(true));
-        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.frame("open")));
-        let message = panic
-            .err()
-            .and_then(|p| p.downcast::<String>().ok())
-            .expect("named fault");
-        assert!(message.contains("range-owner") && message.contains("restyle"));
-        s.frame("after fault").expect("next frame");
+        s.frame("open").expect("restyled range");
         assert!(s.locate("sibling").is_ok(), "seed {seed}");
-        assert!(s.locate("invalid").is_err());
+        assert!(s.locate("row").is_ok(), "seed {seed}");
         assert_eq!(mounts.get(), 1, "seed {seed}");
     }
 }

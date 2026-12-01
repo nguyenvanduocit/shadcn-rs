@@ -35,10 +35,7 @@ fn file(card: shadcn::Attachment, icon: Option<Icon>, name: &str, meta: Option<&
 }
 
 fn with_state(state: AttachmentState) -> AttachmentProps {
-    AttachmentProps {
-        state,
-        ..AttachmentProps::default()
-    }
+    AttachmentProps::default().state(state)
 }
 
 pub fn render() -> Render {
@@ -54,10 +51,7 @@ pub fn render() -> Render {
     .map(|(name, meta, id)| (name, meta, photo(id)));
     let opened = Signal::labeled("opened", 0_u32);
     let plain = AttachmentProps::default();
-    let vertical = AttachmentProps {
-        orientation: AttachmentOrientation::Vertical,
-        ..plain
-    };
+    let vertical = plain.orientation(AttachmentOrientation::Vertical);
     let uploading = with_state(AttachmentState::Uploading);
     let o = opened;
     let trigger = demo(
@@ -150,7 +144,7 @@ pub fn render() -> Render {
     let sizes = demo(
         "AttachmentSizesDemo.vue",
         column(12.0).children(sizes.map(|(size, name, meta)| {
-            let p = AttachmentProps { size, ..plain };
+            let p = plain.size(size);
             file(attachment(p), Some(Icon::FileText), name, meta, &[])
         })),
     );

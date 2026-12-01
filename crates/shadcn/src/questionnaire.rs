@@ -4,7 +4,7 @@
 //!
 //! Vue registers items and answers as they mount; here the questions are
 //! declared up front ([`QuestionnaireItem`], Vue's `items` prop) and their
-//! answers live in the [`questionnaire`] instance, which its parts read (a
+//! answers live in the [`questionnaire`](fn@crate::questionnaire) instance, which its parts read (a
 //! [`Questionnaire`] is what they and its callbacks see). The open question
 //! is its own or the caller's (`v-model:item`). The rules (status,
 //! validity, what is submitted) are pure functions on [`ItemAnswer`].
@@ -31,6 +31,7 @@ use crate::theme::{ColorRole, theme};
 
 /// Which keys pick a choice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum QuestionnaireShortcuts {
     /// A to Z.
     Letters,
@@ -58,8 +59,11 @@ impl QuestionnaireShortcuts {
 /// One question: its name (what the answer is submitted under), its choice
 /// values in order, and how it is answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct QuestionnaireItem {
+    /// Stable question identifier used by answers and navigation.
     pub name: String,
+    /// Choice labels in their display order.
     pub choices: Vec<String>,
     /// Must be answered before moving on; cannot be skipped.
     pub required: bool,
@@ -76,6 +80,17 @@ pub struct QuestionnaireItem {
 }
 
 impl QuestionnaireItem {
+    setters!(const
+        input: bool,
+    );
+    setters!(
+        name: String,
+        choices: Vec<String>,
+    );
+}
+
+impl QuestionnaireItem {
+    /// Define a question with a stable name and a list of offered answers.
     #[must_use]
     pub fn new(name: impl Into<String>, choices: &[&str]) -> Self {
         Self {
@@ -90,24 +105,31 @@ impl QuestionnaireItem {
         }
     }
 
+    /// Require an answer before the question can be completed.
     #[must_use]
-    pub fn required(self) -> Self {
-        Self { required: true, ..self }
+    pub const fn required(mut self, required: bool) -> Self {
+        self.required = required;
+        self
     }
 
+    /// Permit selecting more than one offered answer.
     #[must_use]
-    pub fn multiple(self) -> Self {
-        Self { multiple: true, ..self }
+    pub const fn multiple(mut self, multiple: bool) -> Self {
+        self.multiple = multiple;
+        self
     }
 
+    /// Allow a free-text answer alongside the listed choices.
     #[must_use]
     pub fn with_input(self) -> Self {
         Self { input: true, ..self }
     }
 
+    /// Exclude this question from interaction.
     #[must_use]
-    pub fn disabled(self) -> Self {
-        Self { disabled: true, ..self }
+    pub const fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// Check `values` from the start (`default-checked` on those choices).
@@ -133,16 +155,22 @@ impl QuestionnaireItem {
 /// Where a question stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuestionnaireStatus {
+    /// The question has no recorded answer or skip.
     Unanswered,
+    /// The question has a recorded answer.
     Answered,
+    /// The user explicitly skipped this question.
     Skipped,
 }
 
 /// A question's answer as submitted: its checked choice values, then the
 /// typed answer when it counts.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct QuestionnaireAnswer {
+    /// Name of the question this answer belongs to.
     pub name: String,
+    /// Chosen or entered answer values for that question.
     pub values: Vec<String>,
 }
 
@@ -265,14 +293,43 @@ impl ItemAnswer {
 /// `v-model:item` (one [`Bind`]), `shortcuts`, `@submit`, `@reset` and each
 /// choice's `@change`.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct QuestionnaireProps {
-    items: Vec<QuestionnaireItem>,
+    /// Questions in presentation order.
+    pub items: Vec<QuestionnaireItem>,
     /// The open question's name: `default-item`, or `v-model:item`.
-    item: Bind<String>,
-    shortcuts: Option<gui::Derive<(), Option<QuestionnaireShortcuts>>>,
-    on_submit: Option<Callback<(Questionnaire, Vec<QuestionnaireAnswer>)>>,
-    on_change: Option<Callback<(Questionnaire, String, String)>>,
-    on_reset: Option<Callback<Questionnaire>>,
+    pub item: Bind<String>,
+    /// Keyboard shortcuts for this questionnaire.
+    pub shortcuts: Option<gui::Derive<(), Option<QuestionnaireShortcuts>>>,
+    /// Called with the completed answers.
+    pub on_submit: Option<Callback<(Questionnaire, Vec<QuestionnaireAnswer>)>>,
+    /// Called when a question changes.
+    pub on_change: Option<Callback<(Questionnaire, String, String)>>,
+    /// Called after resetting the answers.
+    pub on_reset: Option<Callback<Questionnaire>>,
+}
+
+impl QuestionnaireProps {
+    /// Creates the configuration for the supplied items.
+    #[must_use]
+    pub fn new(items: Vec<QuestionnaireItem>) -> Self {
+        Self {
+            items,
+            item: Bind::default_value(String::new()),
+            shortcuts: None,
+            on_submit: None,
+            on_change: None,
+            on_reset: None,
+        }
+    }
+    setters!(
+        items: Vec<QuestionnaireItem>,
+        item: Bind<String>,
+        shortcuts: Option<gui::Derive<(), Option<QuestionnaireShortcuts>>>,
+        on_submit: Option<Callback<(Questionnaire, Vec<QuestionnaireAnswer>)>>,
+        on_change: Option<Callback<(Questionnaire, String, String)>>,
+        on_reset: Option<Callback<Questionnaire>>,
+    );
 }
 
 /// A questionnaire's state and commands, as its parts (and its callbacks)
@@ -452,6 +509,7 @@ impl Questionnaire {
         }
     }
 
+    /// Look up a question's answer state by name, returning `None` for an unknown question.
     #[must_use]
     pub fn status(&self, name: &str) -> Option<QuestionnaireStatus> {
         let i = self.index(name)?;
@@ -705,14 +763,7 @@ const PROGRESS_MIN_WIDTH: f32 = 108.406;
 /// keys. `items` are its questions in order (Vue's `items`).
 #[must_use]
 pub fn questionnaire(items: Vec<QuestionnaireItem>) -> QuestionnaireRoot {
-    let props = QuestionnaireProps {
-        items,
-        item: Bind::default_value(String::new()),
-        shortcuts: None,
-        on_submit: None,
-        on_change: None,
-        on_reset: None,
-    };
+    let props = QuestionnaireProps::new(items);
     let root = div()
         .named("questionnaire")
         .display(Display::Flex)
@@ -723,6 +774,7 @@ pub fn questionnaire(items: Vec<QuestionnaireItem>) -> QuestionnaireRoot {
     QuestionnaireRoot { props, root }
 }
 
+/// Owns the answers and the currently active question for its child parts.
 #[derive(Clone)]
 pub struct QuestionnaireRoot {
     props: QuestionnaireProps,
@@ -816,16 +868,19 @@ impl<T: Styled> Styled for QuestionnaireNode<'_, T> {
 }
 
 impl<'s> QuestionnaireNode<'s> {
+    /// Append a typed child from the same questionnaire scope.
     pub fn child<T: IntoElement>(self, child: QuestionnaireNode<'s, T>) -> Self {
         Self::new(self.node.child(child.node))
     }
 
+    /// Append typed children in their display order.
     pub fn children<T: IntoElement>(self, children: impl IntoIterator<Item = QuestionnaireNode<'s, T>>) -> Self {
         Self::new(self.node.children(children.into_iter().map(|c| c.node)))
     }
 }
 
 impl<'s> QuestionnaireNode<'s, QuestionnaireRoot> {
+    /// Append a typed child from the same questionnaire scope.
     pub fn child<T: IntoElement>(self, child: QuestionnaireNode<'s, T>) -> Self {
         Self::new(self.node.child(child.node))
     }
@@ -839,6 +894,7 @@ impl QuestionnaireRoot {
     ) -> Self {
         body(QuestionnaireNode::new(self), QuestionnaireParts(Default::default())).node
     }
+    /// Append content within the root's questionnaire context.
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.root = self.root.child(child);
         self
@@ -865,8 +921,7 @@ impl QuestionnaireRoot {
     /// The open question's name as the caller shows it (`:item`): a move to
     /// another question only calls [`Self::on_item_change`].
     #[must_use]
-    pub fn item_value(self, name: &str) -> Self {
-        let name = name.to_owned();
+    pub fn item_value<M>(self, name: impl gui::value::IntoValue<String, M>) -> Self {
         self.with_props(|p| p.item = p.item.clone().with_value(name))
     }
 
@@ -914,9 +969,11 @@ impl QuestionnaireRoot {
 /// Where the questionnaire stands, for a progress of one's own (the
 /// progress slot's props).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct QuestionnaireProgressState {
     /// The open question's place, from 1.
     pub current: usize,
+    /// Number of questions represented by this progress update.
     pub total: usize,
 }
 
@@ -980,16 +1037,19 @@ impl<'c> QuestionnaireCardSection<'_, 'c> {
 }
 
 impl<'s, K> QuestionnaireCardPart<'s, '_, K> {
+    /// Append a typed child from the same questionnaire scope.
     pub fn child<T: IntoElement>(self, child: QuestionnaireNode<'s, T>) -> Self {
         Self::new(self.node.child(child.node))
     }
 
+    /// Append arbitrary visible content inside the scoped part.
     pub fn content_child(self, child: impl IntoElement) -> Self {
         Self::new(self.node.child(child))
     }
 }
 
 impl<'s> QuestionnaireCardPart<'s, '_, crate::CardScope> {
+    /// Build a section using the current questionnaire's part constructors.
     pub fn section(
         self,
         f: impl for<'c> FnOnce(QuestionnaireCardSection<'s, 'c>) -> crate::FilledCardSection<'c>,
@@ -1001,6 +1061,7 @@ impl<'s> QuestionnaireCardPart<'s, '_, crate::CardScope> {
             })
         }))
     }
+    /// Build the header for this question section.
     pub fn header(
         self,
         f: impl for<'p> FnOnce(
@@ -1009,6 +1070,7 @@ impl<'s> QuestionnaireCardPart<'s, '_, crate::CardScope> {
     ) -> Self {
         Self::new(self.node.header(|p| f(QuestionnaireNode::new(p)).node))
     }
+    /// Build the main content for this question section.
     pub fn content(
         self,
         f: impl for<'p> FnOnce(
@@ -1017,6 +1079,7 @@ impl<'s> QuestionnaireCardPart<'s, '_, crate::CardScope> {
     ) -> Self {
         Self::new(self.node.content(|p| f(QuestionnaireNode::new(p)).node))
     }
+    /// Build the footer for this question section.
     pub fn footer(
         self,
         f: impl for<'p> FnOnce(
@@ -1028,9 +1091,11 @@ impl<'s> QuestionnaireCardPart<'s, '_, crate::CardScope> {
 }
 
 impl<'s> QuestionnaireCardPart<'s, '_, crate::CardHeaderScope> {
+    /// Set the explanatory text shown in this header.
     pub fn description(self, description: impl Into<String>) -> Self {
         Self::new(self.node.description(description))
     }
+    /// Build the action placed beside the question header.
     pub fn action(
         self,
         f: impl for<'p> FnOnce(
@@ -1162,13 +1227,14 @@ fn choice(q: &Questionnaire, name: &str, p: &QuestionnaireChoiceProps) -> Div {
                 .border(1.0)
                 .border_color(move || t.color(ColorRole::Input))
                 .background(move || t.color(ColorRole::Background))
-                .shadow(Shadow {
-                    x: 0.0,
-                    y: 1.0,
-                    blur: 2.0,
-                    spread: 0.0,
-                    color: Color::BLACK.opacity(0.05),
-                })
+                .shadow(
+                    Shadow::default()
+                        .x(0.0)
+                        .y(1.0)
+                        .blur(2.0)
+                        .spread(0.0)
+                        .color(Color::BLACK.opacity(0.05)),
+                )
                 .font_family(FontFamily::GEIST_MONO)
                 .font_weight(500)
                 .text_size(10.0)
@@ -1194,13 +1260,14 @@ fn choice(q: &Questionnaire, name: &str, p: &QuestionnaireChoiceProps) -> Div {
         .padding_y(14.0)
         .radius(8.0)
         .border(1.0)
-        .shadow(Shadow {
-            x: 0.0,
-            y: 1.0,
-            blur: 2.0,
-            spread: 0.0,
-            color: Color::BLACK.opacity(0.05),
-        })
+        .shadow(
+            Shadow::default()
+                .x(0.0)
+                .y(1.0)
+                .blur(2.0)
+                .spread(0.0)
+                .color(Color::BLACK.opacity(0.05)),
+        )
         .text_size(14.0)
         .line_height(20.0)
         .text_align(TextAlign::Left)
@@ -1272,6 +1339,7 @@ pub struct QuestionnaireInputProps {
 pub struct QuestionnaireInput(QuestionnaireInputProps);
 
 impl QuestionnaireInput {
+    /// Set the hint shown while the question's input is empty.
     #[must_use]
     pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
         self.0.placeholder = Some(placeholder.into());
@@ -1594,6 +1662,7 @@ impl<'s> QuestionnaireParts<'s> {
 ///     root
 /// });
 /// ```
+#[non_exhaustive]
 pub struct QuestionnaireActions;
 
 impl crate::base_parts::Parts<'_, QuestionnaireActions> {
@@ -1656,6 +1725,7 @@ impl<'s> QuestionParts<'s> {
         QuestionnaireParts(self.0).progress()
     }
 
+    /// Build the progress display from the questionnaire's current progress state.
     pub fn progress_with(
         &self,
         content: impl Fn(QuestionnaireProgressState) -> Element + 'static,
@@ -1757,7 +1827,34 @@ impl<'s> QuestionParts<'s> {
     }
 }
 impl QuestionnaireNode<'_, QuestionnaireInput> {
+    /// Set the hint shown when the answer input has no value.
     pub fn placeholder(self, words: impl Into<String>) -> Self {
         Self::new(self.node.placeholder(words))
+    }
+}
+
+#[cfg(test)]
+mod getter_tests {
+    use super::*;
+    #[test]
+    fn getter_wrapper_tracks_current_question_and_only_requests_changes() {
+        let owner = gui::Scope::new();
+        owner.run(|| {
+            let selected = gui::Signal::new(String::new());
+            let requested = gui::Signal::new(String::new());
+            let root = questionnaire(Vec::new())
+                .item_value(move || selected.get())
+                .on_item_change(move |name| requested.set(name));
+            let model = gui::component::once::use_model(root.props.item);
+            for seed in gui::testing::seeds(16, &[0, 1]) {
+                let name = seed.to_string();
+                selected.set(name.clone());
+                assert_eq!(model.get().as_ref(), Some(&name));
+                model.set("next".to_owned());
+                assert_eq!(requested.get(), "next");
+                assert_eq!(model.get(), Some(name));
+            }
+        });
+        owner.dispose();
     }
 }

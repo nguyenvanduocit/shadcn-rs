@@ -6,8 +6,8 @@
 //! The pyramid lets a pixel column's M4 (Jugel et al.: its first, last,
 //! least and greatest point) be read in `O(64 · log₆₄ n)`, so what a frame
 //! costs follows the plot's width, not the point count. The GPU keeps the
-//! same pages and pyramid ([`super::store`]) and computes the same M4
-//! (`m4.wgsl`); [`m4`] here is its reference, equal to it bit for bit: a
+//! same pages and pyramid (`super::store`) and computes the same M4
+//! (`m4.wgsl`); the test implementation `m4` is its reference, equal to it bit for bit: a
 //! column's points are chosen by index and by an order key of y's bits
 //! ([`key`]), never by arithmetic, and ties go to the earliest point.
 //!
@@ -55,12 +55,18 @@ pub fn valid(y: f32) -> bool {
 /// valid point. Indices are the page's own in a pyramid node, the
 /// snapshot's in a [`Summary`] of a range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Node {
+pub(crate) struct Node {
+    /// Order-preserving key for the smallest valid sample.
     pub min: u32,
+    /// Order-preserving key for the largest valid sample.
     pub max: u32,
+    /// Earliest index attaining the minimum.
     pub imin: u32,
+    /// Earliest index attaining the maximum.
     pub imax: u32,
+    /// Index of the first valid sample.
     pub first: u32,
+    /// Index of the last valid sample.
     pub last: u32,
 }
 
@@ -128,6 +134,7 @@ impl Node {
         }
     }
 
+    /// Pack the extrema and their indices in the six-word GPU layout.
     #[must_use]
     pub fn words(&self) -> [u32; 6] {
         [self.min, self.max, self.imin, self.imax, self.first, self.last]
@@ -136,8 +143,10 @@ impl Node {
 
 /// One page of points and its pyramid.
 #[derive(Debug, Default)]
-pub struct PageData {
+pub(crate) struct PageData {
+    /// Horizontal coordinates in series order.
     pub x: Vec<i64>,
+    /// Vertical samples corresponding one-to-one with the x coordinates.
     pub y: Vec<f32>,
     /// y's low part (`y_true - y`), for a series made precise.
     pub lo: Option<Vec<f32>>,
@@ -199,7 +208,7 @@ impl PageData {
 
     /// Points `lo..hi` (the page's) summed up, in order.
     #[must_use]
-    pub fn fold(&self, lo: usize, hi: usize) -> Node {
+    pub(crate) fn fold(&self, lo: usize, hi: usize) -> Node {
         let (mut l, mut r) = (lo, hi.min(self.len()));
         let (mut left, mut right) = (Node::EMPTY, Node::EMPTY);
         let mut level = 0_usize;
@@ -220,12 +229,6 @@ impl PageData {
             level = level.saturating_add(1);
         }
         left.then(right)
-    }
-
-    /// The first point at or after `x`, from 0 to the page's length.
-    #[must_use]
-    pub fn lower_bound(&self, x: i64) -> usize {
-        self.x.partition_point(|v| *v < x)
     }
 }
 
@@ -258,6 +261,7 @@ impl PageData {
 pub struct Page {
     /// Its identity, for the GPU's copy.
     pub seq: u64,
+    /// Position of the page's first point in the series.
     pub start: u64,
     data: RwLock<PageData>,
 }
@@ -409,11 +413,12 @@ impl<'a> Run<'a> {
 }
 
 /// What a range of a snapshot holds (indices the snapshot's).
-pub type Summary = Node;
+pub(crate) type Summary = Node;
 
 /// The four points M4 keeps of a pixel column, in index order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Column {
+pub(crate) struct Column {
+    /// Number of occupied entries in the four-point column.
     pub count: u32,
     /// Snapshot indices.
     pub idx: [u32; 4],
@@ -425,9 +430,12 @@ pub struct Column {
 /// x in `bounds[c] .. bounds[c + 1]`; `before` and `after` are the points
 /// just outside them, which a line runs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Columns {
+pub(crate) struct Columns {
+    /// Boundaries defining the half-open x interval assigned to each pixel column.
     pub bounds: Vec<i64>,
+    /// Index of the adjacent point before the first column, when present.
     pub before: Option<u32>,
+    /// Index of the adjacent point after the last column, when present.
     pub after: Option<u32>,
 }
 
@@ -444,16 +452,19 @@ impl SeriesSnapshot {
         }))
     }
 
+    /// Identity shared by snapshots of the same series.
     #[must_use]
     pub fn id(&self) -> u64 {
         self.0.id
     }
 
+    /// Revision of the series when this snapshot was captured.
     #[must_use]
     pub fn version(&self) -> u64 {
         self.0.version
     }
 
+    /// Generation used to distinguish incompatible series contents.
     #[must_use]
     pub fn generation(&self) -> u64 {
         self.0.generation
@@ -465,6 +476,7 @@ impl SeriesSnapshot {
         u32::try_from(self.0.len).unwrap_or(u32::MAX)
     }
 
+    /// Whether the snapshot contains no points.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.len == 0
@@ -476,6 +488,7 @@ impl SeriesSnapshot {
         self.0.start
     }
 
+    /// Whether the captured series requests precise rendering.
     #[must_use]
     pub fn precise(&self) -> bool {
         self.0.precise
@@ -527,7 +540,7 @@ impl SeriesSnapshot {
 
     /// Points `lo..hi` summed up.
     #[must_use]
-    pub fn fold(&self, lo: u32, hi: u32) -> Summary {
+    pub(crate) fn fold(&self, lo: u32, hi: u32) -> Summary {
         let mut acc = Node::EMPTY;
         for (p, n, at) in self.pages() {
             let end = at.saturating_add(u32::try_from(n).unwrap_or(NONE));
@@ -637,7 +650,7 @@ impl SeriesSnapshot {
     /// to `x1`, the view's left edge `frac` of a pixel right of the first
     /// column's: column `c` is device pixel `c`.
     #[must_use]
-    pub fn columns(&self, x0: i64, x1: i64, width: f32, frac: f32) -> Columns {
+    pub(crate) fn columns(&self, x0: i64, x1: i64, width: f32, frac: f32) -> Columns {
         let bounds = column_bounds(x0, x1, width, frac);
         let first = bounds.first().copied().unwrap_or(x0);
         let last = bounds.last().copied().unwrap_or(x1);
@@ -649,6 +662,14 @@ impl SeriesSnapshot {
             after: (hi < self.len()).then_some(hi),
         }
     }
+}
+
+/// Whole device column and fractional phase of a view’s left edge. Split the
+/// device coordinate before translating it into a texture: adding a whole pixel
+/// to an f32 can otherwise round away a fraction that changes a domain boundary.
+pub(crate) fn column_origin(device_x: f32) -> (f32, f32) {
+    let first = device_x.floor();
+    (first, device_x - first)
 }
 
 /// Column `c`'s first x for each `c` up to the column count, which is the
@@ -707,7 +728,8 @@ fn f64_to_i128(v: f64) -> i128 {
 /// M4 of `columns` (the CPU reference of the `m4_*.wgsl` passes): the
 /// point before the view, the `bounds.len() - 1` columns, the point after.
 #[must_use]
-pub fn m4(s: &SeriesSnapshot, columns: &Columns) -> Vec<Column> {
+#[cfg(test)]
+pub(crate) fn m4(s: &SeriesSnapshot, columns: &Columns) -> Vec<Column> {
     let single = |i: Option<u32>| i.map_or(Column::default(), |i| column(s, s.fold(i, i.saturating_add(1))));
     let mut out = vec![single(columns.before)];
     out.extend(columns.bounds.windows(2).map(|w| match *w {
@@ -724,7 +746,7 @@ pub fn m4(s: &SeriesSnapshot, columns: &Columns) -> Vec<Column> {
 /// A range's summary as M4's points: first, least and greatest in index
 /// order, last, each once.
 #[must_use]
-pub fn column(s: &SeriesSnapshot, sum: Summary) -> Column {
+pub(crate) fn column(s: &SeriesSnapshot, sum: Summary) -> Column {
     let mut c = Column::default();
     if sum.first == NONE {
         return c;
@@ -794,11 +816,13 @@ impl SeriesState {
         }
     }
 
+    /// Identity shared by snapshots of the same series.
     #[must_use]
     pub fn id(&self) -> u64 {
         self.id
     }
 
+    /// Number of points currently retained by the series.
     #[must_use]
     pub fn len(&self) -> u64 {
         self.pages
@@ -807,6 +831,7 @@ impl SeriesState {
             .sum()
     }
 
+    /// Whether the series currently retains no points.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -891,6 +916,7 @@ impl SeriesState {
         self.append(xs, ys);
     }
 
+    /// Capture a stable view of the current pages and their lengths.
     #[must_use]
     pub fn snapshot(&self) -> SeriesSnapshot {
         SeriesSnapshot::new(self)

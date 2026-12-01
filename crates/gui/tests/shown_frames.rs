@@ -522,10 +522,7 @@ fn a_press_queued_under_a_composing_frame_puts_the_caret_where_it_showed() {
     s.act("compose at start", || {
         f.edit.update(|e| {
             e.place(0, false);
-            e.compose(gui::Preedit {
-                text: "WWWWWW".into(),
-                cursor: None,
-            });
+            e.compose(gui::Preedit::default().text("WWWWWW".into()).cursor(None));
         });
     });
     s.frame("preedit").expect("frame");

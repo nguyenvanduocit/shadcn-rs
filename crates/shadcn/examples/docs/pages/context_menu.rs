@@ -29,16 +29,7 @@ pub fn render() -> Render {
     let content = context_menu_content()
         .width(208.0)
         .child(item("Back", MenuItem::INSET).child(context_menu_shortcut("⌘[")))
-        .child(
-            item(
-                "Forward",
-                MenuItem {
-                    inset: true,
-                    ..MenuItem::DISABLED
-                },
-            )
-            .child(context_menu_shortcut("⌘]")),
-        )
+        .child(item("Forward", MenuItem::DISABLED.inset(true)).child(context_menu_shortcut("⌘]")))
         .child(item("Reload", MenuItem::INSET).child(context_menu_shortcut("⌘R")))
         .child(
             context_menu_sub()

@@ -6,12 +6,18 @@ use gui::{Color, Div, Properties, div};
 use crate::design::{BadgeKind, use_design};
 use crate::theme::{ColorRole, use_theme};
 
+/// Selects the badge colours for the active design’s boxed or text treatment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum BadgeVariant {
+    /// Uses primary colours, with primary foreground on a boxed badge.
     #[default]
     Default,
+    /// Uses secondary colours when boxed and foreground text otherwise.
     Secondary,
+    /// Uses destructive text with a scheme-dependent tint when boxed.
     Destructive,
+    /// Uses foreground text and adds a border to boxed badges.
     Outline,
 }
 

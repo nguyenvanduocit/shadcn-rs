@@ -395,12 +395,7 @@ impl Suggestions {
                     .child(
                         div()
                             .display(Display::Flex)
-                            .mask(ScrollFade {
-                                axis: Axis::Horizontal,
-                                start: true,
-                                end: true,
-                                size: None,
-                            })
+                            .mask(ScrollFade::new(Axis::Horizontal).start(true).end(true).size(None))
                             .gap(8.0)
                             .overflow_x(Overflow::Scroll)
                             .overflow_y(Overflow::Hidden)
@@ -955,14 +950,10 @@ impl Agent {
 
     fn turn(&self, turn: &Turn) -> Div {
         if turn.user {
-            let p = MessageProps {
-                align: BubbleAlign::End,
-                ..MessageProps::default()
-            };
-            let b = BubbleProps {
-                variant: BubbleVariant::Muted,
-                align: BubbleAlign::End,
-            };
+            let p = MessageProps::default().align(BubbleAlign::End);
+            let b = BubbleProps::default()
+                .variant(BubbleVariant::Muted)
+                .align(BubbleAlign::End);
             return message(p, |root| root.content(|content| content.child(bubble(b, turn.text()))));
         }
         let parts = turn.parts;

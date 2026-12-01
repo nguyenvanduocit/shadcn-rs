@@ -4,9 +4,8 @@
 use gui::prelude::*;
 use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon, text};
 use shadcn::{
-    BadgeVariant, CodeBlockContentProps, CodeBlockProps, CodeBlockSize, TraceStatus, badge, code_block,
-    code_block_lines, spinner, trace, trace_action, trace_collapsible, trace_description, trace_end_icon, trace_icon,
-    trace_line, trace_title,
+    BadgeVariant, CodeBlockContentProps, CodeBlockProps, CodeBlockSize, TraceStatus, badge, code_block, spinner, trace,
+    trace_action, trace_collapsible, trace_description, trace_end_icon, trace_icon, trace_line, trace_title,
 };
 
 use super::thread::{Follow, Script, Step, after, assistant_turn, replay, stream, thread, user_turn, wait};
@@ -197,17 +196,9 @@ impl Research {
     fn output(self) -> Div {
         match self {
             Self::ReadBuildLog { log, .. } => {
-                let p = CodeBlockProps {
-                    size: CodeBlockSize::Sm,
-                    ..CodeBlockProps::default()
-                };
-                let c = CodeBlockContentProps {
-                    wrap: true,
-                    ..CodeBlockContentProps::default()
-                };
-                code_block(p, c, code_block_lines(log))
-                    .content_style(|c| c.max_height(256.0))
-                    .build()
+                let p = CodeBlockProps::default().size(CodeBlockSize::Sm);
+                let c = CodeBlockContentProps::default().wrap(true);
+                code_block(p, c, log).content_style(|c| c.max_height(256.0)).build()
             }
             Self::SearchWeb { results, .. } => trace().children(results.iter().map(|title| {
                 trace_action(

@@ -64,17 +64,17 @@ fn actions<'s>(form: QuestionnaireParts<'s>, submit: &str) -> QuestionnaireNode<
 }
 
 fn item(name: &str, choices: &[&str]) -> QuestionnaireItem {
-    QuestionnaireItem::new(name, choices).required()
+    QuestionnaireItem::new(name, choices).required(true)
 }
 
 fn the_demo(saved: &Signal<String>) -> QuestionnaireRoot {
     let s = *saved;
     questionnaire(vec![
         QuestionnaireItem::new("direction", &["tool-calls", "approvals", "handoffs"])
-            .required()
+            .required(true)
             .with_input(),
-        QuestionnaireItem::new("signals", &["progress", "decisions", "risks", "next-step"]).multiple(),
-        QuestionnaireItem::new("timing", &["now", "next-cycle", "backlog"]).required(),
+        QuestionnaireItem::new("signals", &["progress", "decisions", "risks", "next-step"]).multiple(true),
+        QuestionnaireItem::new("timing", &["now", "next-cycle", "backlog"]).required(true),
     ])
     .default_item("direction")
     .shortcuts(Some(QuestionnaireShortcuts::Letters))
@@ -302,7 +302,7 @@ fn card_demo(root: QuestionnaireRoot) -> QuestionnaireRoot {
 fn conditional() -> QuestionnaireRoot {
     questionnaire(vec![
         item("runtime", &["local", "cloud"]).checked(&["local"]),
-        item("environment", &["preview", "staging", "isolated"]).disabled(),
+        item("environment", &["preview", "staging", "isolated"]).disabled(true),
         item("approval", &["writes", "commands", "sensitive"]),
     ])
     .default_item("runtime")
@@ -573,7 +573,7 @@ fn freeform_demo(root: QuestionnaireRoot) -> QuestionnaireRoot {
 
 fn multiple() -> QuestionnaireRoot {
     questionnaire(vec![
-        item("context", &["source", "tests", "docs", "history"]).multiple(),
+        item("context", &["source", "tests", "docs", "history"]).multiple(true),
     ])
     .shortcuts(Some(QuestionnaireShortcuts::Letters))
     .on_submit(move |(_, a): (Questionnaire, Vec<QuestionnaireAnswer>)| {
@@ -760,7 +760,7 @@ fn resume() -> QuestionnaireRoot {
     questionnaire(vec![
         item("change", &["incremental", "cutover"]).checked(&["incremental"]),
         item("verification", &["tests", "typecheck", "manual"])
-            .multiple()
+            .multiple(true)
             .checked(&["tests", "typecheck"]),
         QuestionnaireItem::new("notes", &[]).default_value("Keep the existing public API stable."),
     ])

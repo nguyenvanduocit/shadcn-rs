@@ -368,21 +368,11 @@ fn fixture() -> (Scenario, Cx) {
 }
 
 fn key(k: NamedKey) -> Input {
-    Input::Key(KeyEvent {
-        key: Key::Named(k),
-        text: None,
-        modifiers: Modifiers::default(),
-    })
+    Input::Key(KeyEvent::for_test(Key::Named(k), None, Modifiers::default()))
 }
 
 fn touch(phase: TouchPhase, x: f32, y: f32) -> Input {
-    Input::Touch(TouchEvent {
-        id: 1,
-        kind: PointerKind::Touch,
-        phase,
-        x,
-        y,
-    })
+    Input::Touch(TouchEvent::for_test(1, PointerKind::Touch, phase, x, y))
 }
 
 fn act_on(s: &mut Scenario, action: accesskit::Action, label: &str) {
@@ -435,10 +425,9 @@ fn inputs(s: &mut Scenario) {
     act_on(s, accesskit::Action::Focus, "B");
     for input in [
         key(NamedKey::ArrowDown),
-        Input::Ime(ImeEvent::Preedit(Preedit {
-            text: "a".to_owned(),
-            cursor: Some((1, 1)),
-        })),
+        Input::Ime(ImeEvent::Preedit(
+            Preedit::default().text("a".to_owned()).cursor(Some((1, 1))),
+        )),
         Input::Ime(ImeEvent::Commit("ab".to_owned())),
         key(NamedKey::Escape),
     ] {

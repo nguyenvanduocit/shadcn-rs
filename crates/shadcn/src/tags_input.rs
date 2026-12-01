@@ -19,6 +19,7 @@ pub use primitives::tags_input::Delimiter;
 use primitives::tags_input::{TagsConfig, TagsInput};
 use std::rc::Rc;
 
+/// Configures the committed tag list, draft text and gestures that turn text into tags.
 #[derive(Clone)]
 pub struct TagsInputRoot {
     tags: Bind<Vec<String>>,
@@ -56,13 +57,14 @@ pub fn tags_input(field: TagsInputInput) -> TagsInputRoot {
         .padding_y(4.0)
         .text_size(14.0)
         .line_height(20.0)
-        .shadow(Shadow {
-            x: 0.0,
-            y: 1.0,
-            blur: 2.0,
-            spread: 0.0,
-            color: Color::BLACK.opacity(0.05),
-        })
+        .shadow(
+            Shadow::default()
+                .x(0.0)
+                .y(1.0)
+                .blur(2.0)
+                .spread(0.0)
+                .color(Color::BLACK.opacity(0.05)),
+        )
         .cursor(Cursor::Text);
 
     TagsInputRoot {
@@ -96,62 +98,77 @@ impl Styled for TagsInputRoot {
     }
 }
 impl TagsInputRoot {
+    /// Binds the current value to a caller-supplied model.
     pub fn model(mut self, model: impl Into<Model<Vec<String>>>) -> Self {
         self.tags = self.tags.with_model(model);
         self
     }
+    /// Sets the initial value for locally managed state.
     pub fn default_value<S: Into<String>>(mut self, values: impl IntoIterator<Item = S>) -> Self {
         self.tags = self.tags.with_default(values.into_iter().map(Into::into).collect());
         self
     }
+    /// Calls the supplied callback with the updated value.
     pub fn on_change(mut self, callback: impl Into<gui::Callback<Vec<String>>>) -> Self {
         self.tags = self.tags.on_change(callback);
         self
     }
+    /// Binds the unfinished text separately from the committed tag list.
     pub fn text(mut self, text: impl Into<Model<String>>) -> Self {
         self.text = self.text.with_model(text);
         self
     }
+    /// Places the supplied element after the tag entry.
     pub fn suffix(mut self, suffix: impl IntoElement) -> Self {
         self.suffix = Some(suffix.into_element());
         self
     }
+    /// Supplies the view used to render each tag.
     pub fn items(mut self, view: impl Fn(TagParts) -> Div + 'static) -> Self {
         self.item = Rc::new(view);
         self
     }
+    /// Marks the input as invalid when the supplied value is true.
     pub fn invalid<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.invalid = Prop(value.into_value());
         self
     }
+    /// Controls whether the user can interact with the control.
     pub fn disabled<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.disabled = Prop(value.into_value());
         self
     }
+    /// Selects the separator used to split entered text into tags.
     pub fn delimiter<M>(mut self, value: impl IntoValue<Delimiter, M>) -> Self {
         self.delimiter = Prop(value.into_value());
         self
     }
+    /// Limits the number of accepted tags.
     pub fn max<M>(mut self, value: impl IntoValue<usize, M>) -> Self {
         self.max = Prop(value.into_value());
         self
     }
+    /// Controls whether pressing Enter commits the current text as a tag.
     pub fn add_on_enter<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.add_on_enter = Prop(value.into_value());
         self
     }
+    /// Controls whether pressing Tab commits the current text as a tag.
     pub fn add_on_tab<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.add_on_tab = Prop(value.into_value());
         self
     }
+    /// Controls whether pasted text is committed as tags.
     pub fn add_on_paste<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.add_on_paste = Prop(value.into_value());
         self
     }
+    /// Controls whether leaving the input commits its text as a tag.
     pub fn add_on_blur<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.add_on_blur = Prop(value.into_value());
         self
     }
+    /// Controls whether an existing tag value can be added again.
     pub fn duplicate<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.duplicate = Prop(value.into_value());
         self
@@ -164,14 +181,15 @@ impl IntoElement for TagsInputRoot {
             let text = once::use_model(self.text);
             let field = TextField::new(text.get_untracked().unwrap_or_default());
             crate::form::bind_field(field, text);
-            let config = move || TagsConfig {
-                delimiter: self.delimiter.get(),
-                max: self.max.get(),
-                add_on_enter: self.add_on_enter.get(),
-                add_on_tab: self.add_on_tab.get(),
-                add_on_paste: self.add_on_paste.get(),
-                add_on_blur: self.add_on_blur.get(),
-                duplicates: self.duplicate.get(),
+            let config = move || {
+                TagsConfig::default()
+                    .delimiter(self.delimiter.get())
+                    .max(self.max.get())
+                    .add_on_enter(self.add_on_enter.get())
+                    .add_on_tab(self.add_on_tab.get())
+                    .add_on_paste(self.add_on_paste.get())
+                    .add_on_blur(self.add_on_blur.get())
+                    .duplicates(self.duplicate.get())
             };
             let tags = TagsInput::strings(
                 Bound::new(once::use_model(self.tags)),
@@ -248,6 +266,7 @@ impl IntoElement for TagsInputRoot {
     }
 }
 
+/// Provides the label and removal control for one tag.
 #[derive(Clone, Copy)]
 pub struct TagParts {
     tags: TagsInput<String>,
@@ -255,6 +274,7 @@ pub struct TagParts {
 }
 
 impl TagParts {
+    /// Displays the value of this tag in its label.
     pub fn text(self) -> Div {
         div()
             .named("tags-input-item-text")
@@ -265,6 +285,7 @@ impl TagParts {
             .radius(6.0)
             .child(self.row.key().0)
     }
+    /// Builds a control that removes this tag.
     pub fn delete(self) -> Div {
         let root = div()
             .named("tags-input-item-delete")
@@ -282,12 +303,14 @@ impl TagParts {
 
 type KeyHandler = gui::Callback<KeyEvent, bool>;
 
+/// Configures text entry and key handling for the unfinished tag.
 #[derive(Clone)]
 pub struct TagsInputInput {
     placeholder: Prop<String>,
     keys: Option<Prop<KeyHandler>>,
 }
 
+/// Creates the text entry used to compose new tags.
 pub fn tags_input_input() -> TagsInputInput {
     TagsInputInput {
         placeholder: Prop::fixed(String::new()),
@@ -295,14 +318,17 @@ pub fn tags_input_input() -> TagsInputInput {
     }
 }
 impl TagsInputInput {
+    /// Sets the hint displayed while the input is empty.
     pub fn placeholder<M>(mut self, value: impl IntoValue<String, M>) -> Self {
         self.placeholder = Prop(value.into_value());
         self
     }
+    /// Installs a handler for key-down events on the text entry.
     pub fn on_key_down(mut self, f: impl Into<KeyHandler>) -> Self {
         self.keys = Some(Prop::fixed(f.into()));
         self
     }
+    /// Binds the key-down handler used by the text entry.
     pub fn key_handler<M>(mut self, handler: impl IntoValue<KeyHandler, M>) -> Self {
         self.keys = Some(Prop(handler.into_value()));
         self

@@ -353,10 +353,7 @@ fn accordion_with_a_section_open_from_the_start() {
     let s = mounted(|| {
         accordion(
             gui::Bind::default_value(Some("item-1".to_owned())),
-            AccordionOptions {
-                collapsible: true,
-                ..Default::default()
-            },
+            AccordionOptions::default().collapsible(true),
             |root| {
                 vec![
                     root.item(SectionItem::new("item-1".to_owned()), |item| {
@@ -492,12 +489,7 @@ fn pagination_at_a_page_from_the_start() {
     let s = mounted(|| {
         pagination(
             gui::Bind::default_value(10),
-            PaginationOptions {
-                total: 200,
-                items_per_page: 10,
-                siblings: 1,
-                ..Default::default()
-            },
+            PaginationOptions::default().total(200).items_per_page(10).siblings(1),
             |p| {
                 p.previous();
                 p.pages();
@@ -527,10 +519,7 @@ fn range_calendar_with_a_range_chosen_from_the_start() {
     let s = mounted(move || {
         range_calendar()
             .today(today)
-            .default_value(DateRange {
-                start: Some(today),
-                end: Some(today),
-            })
+            .default_value(DateRange::between(today, today))
             .into_element()
     });
     let days = selected_days(&s);

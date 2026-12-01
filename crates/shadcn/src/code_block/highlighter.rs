@@ -3,14 +3,14 @@
 //! `github-dark` colours, from irosashi, a Rust port of Shiki's TextMate
 //! engine whose tokens are byte-identical to it (ADR-0002).
 
-use gui::engine::WorldRefCell;
-use std::collections::{BTreeMap, HashMap};
-use std::rc::Rc;
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
 
-use gui::{Color, provide, use_context};
-use irosashi::{CodeToTokensOptions, Highlighter, HighlighterBuilder};
-
-use super::{CodeBlockLine, CodeBlockLineVariant};
+use gui::Color;
+#[cfg(test)]
+use irosashi::CodeToTokensOptions;
+use irosashi::{Highlighter, HighlighterBuilder, Session, StateStack, Theme, TokenizeOptions};
 
 mod ansi;
 #[cfg(test)]
@@ -18,14 +18,14 @@ mod tests;
 
 /// One token of a highlighted line: its text and its colour in each theme.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TokenColors {
+pub(super) struct TokenColors {
     pub light: Color,
     pub dark: Color,
 }
 
 /// A run of a code line in one colour; no colour takes the block's text colour.
 #[derive(Clone, Debug, PartialEq)]
-pub struct HighlightedToken {
+pub(super) struct HighlightedToken {
     pub content: String,
     pub colors: Option<TokenColors>,
 }
@@ -80,34 +80,87 @@ fn grammar(language: &str) -> Option<&'static str> {
     listed.map(|l| if l == "bash" { "shellscript" } else { l })
 }
 
-/// Highlighted results kept between frames, so a render does not tokenize
-/// code it already has; cleared when it grows past this many.
-const KEPT: usize = 256;
-
-type Lines = Rc<Vec<Vec<HighlightedToken>>>;
-
-/// The app's highlighter: one per thread, made the first time code is
-/// highlighted (Vue's module-level `getHighlighter`), compiling each grammar
-/// the first time it is used.
-#[derive(Clone)]
-struct Highlighting(Rc<State>);
-
-struct State {
-    highlighter: Option<Highlighter>,
-    /// The world's that made it: a check reads what the live app kept and
-    /// keeps nothing of its own in it (ADR-0034, S7).
-    kept: WorldRefCell<HashMap<(String, &'static str), Lines>>,
+/// Load the bundled grammars and themes once. Each block opens its own session over
+/// that registry and keeps its line states locally. Sibling mounts share compiled regexes.
+fn highlighting() -> Option<&'static Highlighter> {
+    static ASSETS: OnceLock<Option<Highlighter>> = OnceLock::new();
+    ASSETS.get_or_init(build_highlighter).as_ref()
 }
 
-fn highlighting() -> Highlighting {
-    use_context::<Highlighting>().unwrap_or_else(|| {
-        let h = Highlighting(Rc::new(State {
-            highlighter: build_highlighter(),
-            kept: WorldRefCell::new("the code block's highlighted lines", HashMap::new()),
-        }));
-        provide(h.clone());
-        h
-    })
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct End {
+    grammar: Option<StateStack>,
+    sgr: ansi::Sgr,
+}
+
+pub(super) struct Tokenizer(Option<Mode>);
+
+enum Mode {
+    Grammar(Box<Session>, Arc<Theme>, Arc<Theme>),
+    Ansi(Box<(ansi::Palette, ansi::Palette)>),
+}
+
+impl Tokenizer {
+    pub(super) fn new(language: &str) -> Self {
+        Self(grammar(language).and_then(|name| {
+            let h = highlighting()?;
+            if name == "ansi" {
+                Some(Mode::Ansi(Box::new((
+                    ansi::Palette::of(h, "github-light")?,
+                    ansi::Palette::of(h, "github-dark")?,
+                ))))
+            } else {
+                Some(Mode::Grammar(
+                    Box::new(h.session(name).ok()?),
+                    h.registry().theme("github-light").ok()?,
+                    h.registry().theme("github-dark").ok()?,
+                ))
+            }
+        }))
+    }
+
+    pub(super) fn line(&mut self, line: &str, before: &End, first: bool) -> (End, Vec<HighlightedToken>) {
+        let mut end = before.clone();
+        let tokens = match &mut self.0 {
+            Some(Mode::Grammar(session, light, dark)) => {
+                let initial;
+                let state = match &before.grammar {
+                    Some(state) => state,
+                    None => {
+                        initial = session.initial_state();
+                        &initial
+                    }
+                };
+                let result = session.tokenize_line(line, state, first, TokenizeOptions::default());
+                end.grammar = Some(result.state);
+                result
+                    .tokens
+                    .iter()
+                    .map(|token| {
+                        let mut color = |theme: &Arc<Theme>| {
+                            let id = session
+                                .style(theme, token.scopes)
+                                .color
+                                .unwrap_or_else(|| theme.default_foreground_id());
+                            parse_hex(theme.color(id))
+                        };
+                        HighlightedToken {
+                            content: token.text(line).to_owned(),
+                            colors: color(light)
+                                .zip(color(dark))
+                                .map(|(light, dark)| TokenColors { light, dark }),
+                        }
+                    })
+                    .collect()
+            }
+            Some(Mode::Ansi(palettes)) => ansi::tokenize_line(&palettes.0, &palettes.1, &mut end.sgr, line),
+            None => vec![HighlightedToken {
+                content: line.to_owned(),
+                colors: None,
+            }],
+        };
+        (end, tokens)
+    }
 }
 
 /// The grammars and themes the code block uses, as irosashi's files (vendored in `assets/irosashi/`, see its
@@ -143,34 +196,7 @@ fn build_highlighter() -> Option<Highlighter> {
     Some(highlighter)
 }
 
-/// `code`'s lines as tokens in `language`, or `None` for a language the code
-/// block does not list (Vue's `highlightCode`).
-#[must_use]
-pub fn highlight_code(code: &str, language: &str) -> Option<Vec<Vec<HighlightedToken>>> {
-    let grammar = grammar(language)?;
-    let h = highlighting();
-    let key = (code.to_owned(), grammar);
-    if let Some(lines) = h.0.kept.with(|kept| kept.get(&key).map(|l| l.as_ref().clone())) {
-        return Some(lines);
-    }
-    let highlighter = h.0.highlighter.as_ref()?;
-    let lines = Rc::new(if grammar == "ansi" {
-        ansi::tokenize(highlighter, code)?
-    } else {
-        tokenize(highlighter, code, grammar)?
-    });
-    if !h.0.kept.is_here() {
-        return Some(lines.as_ref().clone());
-    }
-    h.0.kept.with_mut(|kept| {
-        if kept.len() >= KEPT {
-            kept.clear();
-        }
-        kept.insert(key, Rc::clone(&lines));
-    });
-    Some(lines.as_ref().clone())
-}
-
+#[cfg(test)]
 fn tokenize(highlighter: &Highlighter, code: &str, grammar: &str) -> Option<Vec<Vec<HighlightedToken>>> {
     let themes = BTreeMap::from([
         ("light".to_owned(), "github-light".to_owned()),
@@ -226,19 +252,4 @@ pub(super) fn parse_hex(hex: &str) -> Option<Color> {
     }
     .to_be_bytes();
     Some(Color::hex(u32::from_be_bytes([0, r, g, b])).opacity(f32::from(a) / 255.0))
-}
-
-/// `code` as a code block's lines (Vue's `useHighlightedCode`): highlighted in
-/// `language`, or plain when the code block does not list it. A trailing
-/// newline makes no empty last line.
-#[must_use]
-pub fn highlighted_lines(code: &str, language: &str) -> Vec<CodeBlockLine> {
-    let code = code.strip_suffix('\n').unwrap_or(code);
-    match highlight_code(code, language) {
-        Some(lines) => lines
-            .into_iter()
-            .map(|tokens| CodeBlockLine::tokens(tokens, CodeBlockLineVariant::Default))
-            .collect(),
-        None => super::code_block_lines(code),
-    }
 }

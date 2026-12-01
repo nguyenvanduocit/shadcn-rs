@@ -1,4 +1,4 @@
-//! Typed containers on the element path (ADR-0027): [`row`], [`column`] and
+//! Typed containers on the element path (ADR-0027): [`row`], [`column()`] and
 //! [`stack`] build a box whose children are added through slots, and the
 //! layout pass lays it out by `engine::typed` alone (no CSS, no fallback).
 //!
@@ -16,7 +16,7 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use super::engine::typed::{Column as ColumnKind, Row as RowKind, Stack as StackKind};
-use super::engine::{self, Child, Item, LineKind, Slot, Typed};
+use super::engine::{self, Child, Item, Slot, Typed};
 use crate::component::Row;
 use crate::element::{Div, Element, IntoElement, div};
 
@@ -72,6 +72,7 @@ pub fn stack(build: impl FnOnce(&mut Lay<StackKind>)) -> Div {
 
 /// `row(…).reverse()`: a row or column placing its children from the other end.
 pub trait Reverse {
+    /// Reverse the order in which the container places its children.
     #[must_use]
     fn reverse(self) -> Self;
 }

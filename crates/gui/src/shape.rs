@@ -32,7 +32,12 @@ pub enum Shape {
     Stadium,
     /// Corners of these radii, each the superellipse of CSS's
     /// `corner-shape: superellipse(k)` (`k` 1 is round, 2 `squircle`).
-    Superellipse { radii: Corners, k: f32 },
+    Superellipse {
+        /// Extent of the curved portion at each corner.
+        radii: Corners,
+        /// Curvature parameter controlling the superellipse profile.
+        k: f32,
+    },
 }
 
 impl Corners {
@@ -304,13 +309,33 @@ fn corner_inside(u: f32, v: f32, k: f32) -> bool {
 /// following its shape (research §7.2): what a stylesheet reaches with
 /// `::before` and `::after`, as typed values.
 #[derive(Clone, Debug, PartialEq, Default)]
+#[non_exhaustive]
 pub struct Decoration {
     /// Where the background, colour and image, shows (`background-clip`).
     pub background_clip: crate::style::BackgroundClip,
+    /// Optional strip along one edge of the node.
     pub edge_bar: Option<EdgeBar>,
+    /// Optional inset surface painted inside the node's bounds.
     pub inset: Option<InsetLayer>,
+    /// Optional border painted over the node and its children.
     pub overlay: Option<OverlayBorder>,
+    /// Optional treatment of pixels behind the node.
     pub backdrop: Option<Backdrop>,
+}
+
+impl Decoration {
+    gui_api!(
+        /// Set [`background_clip`](Self::background_clip).
+        background_clip: crate::style::BackgroundClip => [const],
+        /// Set [`edge_bar`](Self::edge_bar).
+        edge_bar: Option<EdgeBar> => [const],
+        /// Set [`inset`](Self::inset).
+        inset: Option<InsetLayer> => [],
+        /// Set [`overlay`](Self::overlay).
+        overlay: Option<OverlayBorder> => [const],
+        /// Set [`backdrop`](Self::backdrop).
+        backdrop: Option<Backdrop> => [const],
+    );
 }
 
 /// A bar along one side of the border box, over the border, its full
@@ -318,10 +343,31 @@ pub struct Decoration {
 /// after:-left-px after:w-0.5`). Painted with the node's own box, above
 /// its border; the node's padding keeps its content off it.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct EdgeBar {
+    /// Edge that carries the coloured strip.
     pub side: crate::element::Side,
+    /// Strip thickness in logical pixels.
     pub width: f32,
+    /// Colour used to fill the strip.
     pub color: crate::Color,
+}
+
+impl EdgeBar {
+    /// Draw a strip along the supplied edge.
+    #[must_use]
+    pub const fn new(side: crate::element::Side, width: f32, color: crate::Color) -> Self {
+        Self { side, width, color }
+    }
+
+    gui_api!(
+        /// Set [`side`](Self::side).
+        side: crate::element::Side => [const],
+        /// Set [`width`](Self::width).
+        width: f32 => [const],
+        /// Set [`color`](Self::color).
+        color: crate::Color => [const],
+    );
 }
 
 /// A box inside the padding box, `inset` in from it (as an absolute
@@ -330,30 +376,70 @@ pub struct EdgeBar {
 /// panel: `before:absolute before:inset-2 before:-z-10
 /// before:rounded-4xl before:border before:bg-popover before:shadow-xl`).
 /// Its shape is resolved against its own box.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
+#[non_exhaustive]
 pub struct InsetLayer {
+    /// Distances from the node's edges to the inset surface.
     pub inset: Edges<f32>,
+    /// Outline resolved against the inset surface's own bounds.
     pub shape: Shape,
+    /// Fill of the inset surface when present.
     pub background: Option<crate::Color>,
+    /// Thickness of the inset surface's border in logical pixels.
     pub border: f32,
+    /// Colour used to draw the inset border.
     pub border_color: Option<crate::Color>,
+    /// Shadows cast by the inset surface.
     pub shadows: crate::style::Shadows,
+}
+
+impl InsetLayer {
+    gui_api!(
+        /// Set [`inset`](Self::inset).
+        inset: Edges<f32> => [const],
+        /// Set [`shape`](Self::shape).
+        shape: Shape => [const],
+        /// Set [`background`](Self::background).
+        background: Option<crate::Color> => [const],
+        /// Set [`border`](Self::border).
+        border: f32 => [const],
+        /// Set [`border_color`](Self::border_color).
+        border_color: Option<crate::Color> => [const],
+        /// Set [`shadows`](Self::shadows).
+        shadows: crate::style::Shadows => [],
+    );
 }
 
 /// A border painted over the node's content and children, along its
 /// padding box's edge and inner corners, blended with what lies below (an avatar's
 /// `after:absolute after:inset-0 after:border after:mix-blend-darken`, so
 /// the line darkens a light photo's edge and vanishes on a dark one).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[non_exhaustive]
 pub struct OverlayBorder {
+    /// Width of the overlaid border in logical pixels.
     pub width: f32,
+    /// Source colour for blending the border with the content underneath.
     pub color: crate::Color,
+    /// How the border colour combines with the underlying pixels.
     pub blend: Blend,
+}
+
+impl OverlayBorder {
+    gui_api!(
+        /// Set [`width`](Self::width).
+        width: f32 => [const],
+        /// Set [`color`](Self::color).
+        color: crate::Color => [const],
+        /// Set [`blend`](Self::blend).
+        blend: Blend => [const],
+    );
 }
 
 /// How a colour combines with what lies below (CSS `mix-blend-mode`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Blend {
+    /// Composite the source normally over the background.
     #[default]
     Normal,
     /// The darker of the two, per channel.
@@ -366,6 +452,7 @@ pub enum Blend {
 /// shape and under its background (CSS `backdrop-filter: blur() saturate()`;
 /// a translucent menu's `before:backdrop-blur-2xl before:backdrop-saturate-150`).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Backdrop {
     /// The Gaussian's standard deviation in pixels (`blur(40px)`), 0 for none.
     pub blur: f32,
@@ -374,9 +461,18 @@ pub struct Backdrop {
 }
 
 impl Backdrop {
+    gui_api!(
+        /// Set [`blur`](Self::blur).
+        blur: f32 => [const],
+        /// Set [`saturate`](Self::saturate).
+        saturate: f32 => [const],
+    );
+}
+
+impl Backdrop {
     /// `backdrop-filter: blur(px)`.
     #[must_use]
-    pub const fn blur(px: f32) -> Self {
+    pub const fn new(px: f32) -> Self {
         Self {
             blur: px,
             saturate: 1.0,

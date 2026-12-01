@@ -105,6 +105,7 @@ impl<T: Clone + PartialEq + 'static> OpenSections<T> for UseModel<Vec<T>> {
 
 /// What the caller decides of an accordion, read when it is used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AccordionOptions {
     /// Every section cannot be used.
     pub availability: Availability,
@@ -114,6 +115,15 @@ pub struct AccordionOptions {
     pub collapsible: bool,
     /// Closed sections' content stays mounted, hidden and inert.
     pub keep_mounted: bool,
+}
+
+impl AccordionOptions {
+    setters!(const
+        availability: Availability,
+        orientation: Axis,
+        collapsible: bool,
+        keep_mounted: bool,
+    );
 }
 
 impl Default for AccordionOptions {
@@ -286,6 +296,7 @@ impl<T: Clone + PartialEq + 'static> Accordion<T> {
 
 /// What a section is given (reka's `AccordionItem` props).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SectionItem<T> {
     /// The value it opens as.
     pub value: T,
@@ -294,6 +305,16 @@ pub struct SectionItem<T> {
     /// Its own choice of keeping its content mounted while closed, over the
     /// accordion's (`Accordion/AccordionItem.vue:46-51`, `:123`).
     pub keep_mounted: Option<bool>,
+}
+
+impl<T> SectionItem<T> {
+    setters!(const
+        keep_mounted: Option<bool>,
+    );
+    setters!(
+        value: T,
+        availability: Availability,
+    );
 }
 
 impl<T> SectionItem<T> {

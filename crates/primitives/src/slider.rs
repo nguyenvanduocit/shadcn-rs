@@ -70,15 +70,31 @@ use crate::listbox::{Bound, Held};
 /// A slider's numbers and the way it runs (reka's `min`, `max`, `step`,
 /// `minStepsBetweenThumbs`, `orientation`, `inverted`).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct SliderConfig {
+    /// Lowest value on the track.
     pub min: f64,
+    /// Highest value on the track.
     pub max: f64,
+    /// Value interval between neighbouring stops.
     pub step: f64,
     /// How many steps apart neighbouring thumbs stay at least.
     pub min_steps_between: u32,
+    /// Axis along which the thumbs move.
     pub orientation: Axis,
     /// Runs from the other end.
     pub inverted: bool,
+}
+
+impl SliderConfig {
+    setters!(const
+        min: f64,
+        max: f64,
+        step: f64,
+        min_steps_between: u32,
+        orientation: Axis,
+        inverted: bool,
+    );
 }
 
 impl Default for SliderConfig {
@@ -98,9 +114,13 @@ impl Default for SliderConfig {
 /// Where a slider's minimum is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Slide {
+    /// Values increase from left to right.
     FromLeft,
+    /// Values increase from right to left.
     FromRight,
+    /// Values increase from bottom to top.
     FromBottom,
+    /// Values increase from top to bottom.
     FromTop,
 }
 
@@ -149,11 +169,22 @@ impl Slide {
 /// What a screen reader names the thumbs by when their label does not:
 /// reka's English strings by default (`utils.ts:35-44`).
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct SliderNames {
+    /// Accessible name of the lower thumb in a two-thumb slider.
     pub minimum: String,
+    /// Accessible name of the upper thumb in a two-thumb slider.
     pub maximum: String,
     /// Thumb `i` (from 1) of `n`, when there are more than two.
     pub value_of: fn(usize, usize) -> String,
+}
+
+impl SliderNames {
+    setters!(
+        minimum: String,
+        maximum: String,
+        value_of: fn(usize, usize) -> String,
+    );
 }
 
 impl PartialEq for SliderNames {
@@ -415,6 +446,7 @@ impl Slider {
         self.config.set(config);
     }
 
+    /// Updates whether the slider accepts interaction.
     pub fn set_availability(self, availability: Availability) {
         self.availability.set(availability);
     }
@@ -432,7 +464,7 @@ impl Slider {
         self.on_commit.update(|c| *c = Some(f));
     }
 
-    /// Name the thumbs by `names` from now on.
+    /// Change the labels used to distinguish the slider thumbs for assistive technology.
     pub fn set_names(self, names: SliderNames) {
         self.names.set(names);
     }
@@ -503,6 +535,7 @@ impl Slider {
     /// How many thumbs the slider keeps a focus for: those it has (each
     /// let go as its thumb goes).
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn kept_thumbs(self) -> usize {
         self.focus.len()
     }
@@ -634,12 +667,11 @@ impl Slider {
             .role(Role::Slider)
             .aria_value_range(move || {
                 let c = self.config.get();
-                ValueRange {
-                    now: self.values.with(|v| v.get(i).copied()),
-                    min: c.min,
-                    max: c.max,
-                    text: None,
-                }
+                ValueRange::default()
+                    .now(self.values.with(|v| v.get(i).copied()))
+                    .min(c.min)
+                    .max(c.max)
+                    .text(None)
             })
             .aria_orientation(move || self.config.get().orientation)
             .track_focus(self.focus_of(i));
@@ -650,7 +682,8 @@ impl Slider {
     }
 }
 
-/// A slider's values as a form sends them: one number per value, under
+/// A slider's values in thumb index order, preserving the supplied model.
+/// Form submission sends one number per value under
 /// `name[i]` (reka's twin per thumb, `Slider.test.ts:496-499`).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct SliderValues(pub Vec<f64>);
@@ -739,14 +772,7 @@ mod tests {
     fn the_back_keys_follow_where_the_slider_starts() {
         use NamedKey::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, End, Home, PageDown, PageUp};
         let c = config(0.0, 100.0, 1.0);
-        let key = |k, shift| KeyEvent {
-            key: Key::Named(k),
-            text: None,
-            modifiers: Modifiers {
-                shift,
-                ..Modifiers::default()
-            },
-        };
+        let key = |k, shift| KeyEvent::for_test(Key::Named(k), None, Modifiers::default().shift(shift));
         let ltr = Slide::of(Axis::Horizontal, false, Direction::Ltr);
         let rtl = Slide::of(Axis::Horizontal, false, Direction::Rtl);
         let top = Slide::of(Axis::Vertical, true, Direction::Ltr);

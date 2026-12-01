@@ -1230,6 +1230,7 @@ pub enum AutoFocus {
 /// Scopes stack in opening order (the layers' order); only the top one acts, so a scope opened
 /// above another, trapped or not, pauses it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FocusScope {
     /// Focus cannot leave: a press, Tab or code moving it out is undone
     /// (to the node inside that had it last).
@@ -1262,18 +1263,9 @@ impl FocusScope {
         }
     }
 
-    /// Trapped and cycling, as a modal dialog keeps focus.
-    #[must_use]
-    pub const fn trapped() -> Self {
-        Self {
-            trapped: true,
-            ..Self::new()
-        }
-    }
-
     /// Choose whether focus may leave this scope while it is active.
     #[must_use]
-    pub const fn trap(self, trapped: bool) -> Self {
+    pub const fn trapped(self, trapped: bool) -> Self {
         Self { trapped, ..self }
     }
 

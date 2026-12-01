@@ -19,6 +19,7 @@ pub use primitives::pin_input::PinKind;
 use primitives::pin_input::{PinConfig, PinInput};
 use primitives::{Availability, use_direction};
 
+/// Binds the PIN slots to a sequence of optional characters and configures masking.
 #[derive(Clone)]
 pub struct PinInputRoot {
     value: Bind<Vec<Option<String>>>,
@@ -29,6 +30,7 @@ pub struct PinInputRoot {
     mask: Prop<bool>,
 }
 
+/// Starts a PIN editor whose value records each slot separately.
 #[must_use]
 pub fn pin_input() -> PinInputRoot {
     PinInputRoot {
@@ -42,34 +44,42 @@ pub fn pin_input() -> PinInputRoot {
 }
 
 impl PinInputRoot {
+    /// Binds the current value to a caller-supplied model.
     pub fn model(mut self, model: impl Into<Model<Vec<Option<String>>>>) -> Self {
         self.value = self.value.with_model(model);
         self
     }
+    /// Sets the initial value for locally managed state.
     pub fn default_value(mut self, value: Vec<Option<String>>) -> Self {
         self.value = self.value.with_default(value);
         self
     }
+    /// Calls the supplied callback with the updated value.
     pub fn on_change(mut self, f: impl Into<gui::Callback<Vec<Option<String>>>>) -> Self {
         self.value = self.value.on_change(f);
         self
     }
+    /// Controls whether the user can interact with the control.
     pub fn disabled<K>(mut self, v: impl IntoValue<bool, K>) -> Self {
         self.disabled = Prop(v.into_value());
         self
     }
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, part: impl Into<crate::input_otp::CodePart<PinInput>>) -> Self {
         self.parts.push(part.into());
         self
     }
+    /// Selects which input characters the slots accept.
     pub fn kind<K>(mut self, v: impl IntoValue<PinKind, K>) -> Self {
         self.kind = Prop(v.into_value());
         self
     }
+    /// Enables one-time-code input semantics.
     pub fn otp<K>(mut self, v: impl IntoValue<bool, K>) -> Self {
         self.otp = Prop(v.into_value());
         self
     }
+    /// Controls whether entered characters are obscured.
     pub fn mask<K>(mut self, v: impl IntoValue<bool, K>) -> Self {
         self.mask = Prop(v.into_value());
         self
@@ -79,11 +89,12 @@ impl PinInputRoot {
 impl IntoElement for PinInputRoot {
     fn into_element(self) -> gui::Element {
         gui::component::once::component(move || {
-            let config = move || PinConfig {
-                kind: self.kind.get(),
-                otp: self.otp.get(),
-                mask: self.mask.get(),
-                availability: Availability::from_disabled(self.disabled.get()),
+            let config = move || {
+                PinConfig::default()
+                    .kind(self.kind.get())
+                    .otp(self.otp.get())
+                    .mask(self.mask.get())
+                    .availability(Availability::from_disabled(self.disabled.get()))
             };
             let control = PinInput::new(
                 gui::component::once::use_model(self.value),
@@ -106,6 +117,7 @@ impl IntoElement for PinInputRoot {
     }
 }
 
+/// Creates a PIN cell bound to one position in the input model.
 pub fn pin_input_slot(index: usize) -> CodeSlot<PinInput> {
     CodeSlot::new(index)
 }
@@ -130,6 +142,7 @@ fn pin_slot(pin: PinInput, slot: CodeSlot<PinInput>) -> Div {
     pin.slot_bound(root, i, focus, move || pin.config().availability)
 }
 
+/// Places a minus glyph between adjacent PIN slot groups.
 pub fn pin_input_separator() -> CodePart<PinInput> {
     CodePart::Separator(div().named("pin-input-separator").child(icon(Icon::Minus).size(24.0)))
 }

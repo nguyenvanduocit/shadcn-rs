@@ -26,6 +26,8 @@ irosashi = { version = "0.3.1", default-features = false }
 dhat = { version = "0.3", optional = true }
 
 [features]
+# Per-block highlighting counters for the headless work harness.
+testing = []
 default = ["lucide"]
 dhat-heap = ["dep:dhat"]
 # The icon libraries `Theme.icons` selects from (`shadcn::icons`), as shadcn-vue's icon loader lists them. Each carries
@@ -42,6 +44,8 @@ name = "docs"
 test = true
 
 [dev-dependencies]
+shadcn = { path = ".", features = ["testing"] }
+gui = { path = "../gui", features = ["testing"] }
 trybuild = "1"
 # The stress example's `--a11y` feeds each update to the tree a platform
 # adapter keeps, to time what a screen reader's side spends on it (ADR-0021).

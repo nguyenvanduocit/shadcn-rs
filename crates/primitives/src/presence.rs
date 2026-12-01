@@ -26,9 +26,9 @@
 //! `Entered`). reka's documented quirks are not kept: `Exiting` is told
 //! whether or not the exit animation's name differs from the entry's.
 
+use gui::Div;
 use gui::Stage;
 use gui::prelude::*;
-use gui::{Div, Element};
 
 /// Where a part is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -58,16 +58,6 @@ impl Presence {
     #[must_use]
     pub const fn is_open(self) -> bool {
         matches!(self, Self::Open)
-    }
-
-    /// `d` as this presence makes it.
-    #[must_use]
-    pub fn render(self, d: Div) -> Element {
-        match self {
-            Self::Open => d.into_element(),
-            Self::Kept => d.invisible(true).inert(true).into_element(),
-            Self::Gone => Element::Empty,
-        }
     }
 }
 
@@ -142,15 +132,6 @@ impl Present {
             move || self.presence.is_alive() && self.presence.get() != Presence::Gone,
             move || node.clone(),
         )
-    }
-
-    /// `d` as `presence` (the value [`Present::new`] reads, now) makes it
-    /// ([`Presence::render`]), its node reporting its stages. A kept part's
-    /// node is laid out while hidden; what it reports then is not a stage
-    /// of the part.
-    #[must_use]
-    pub fn render(self, presence: Presence, d: Div) -> Element {
-        presence.render(self.report(d))
     }
 
     fn report(self, d: Div) -> Div {

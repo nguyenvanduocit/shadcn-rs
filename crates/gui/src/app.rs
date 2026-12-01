@@ -40,6 +40,7 @@ use crate::window::{self, Chrome, Input, Wake, WindowAction, WindowHandler};
 
 /// What the debug tools do while the app runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DebugTools {
     /// Record signal writes and reads per frame and print every frame that
     /// changed something to stderr.
@@ -55,6 +56,19 @@ pub struct DebugTools {
     /// `--attach`) inspects and drives the running app. Setting
     /// `GUI_DEVTOOLS=1` (or a socket path) in the environment does the same.
     pub attach: bool,
+}
+
+impl DebugTools {
+    gui_api!(
+        /// Set [`log`](Self::log).
+        log: bool => [const],
+        /// Set [`overlay`](Self::overlay).
+        overlay: bool => [const],
+        /// Set [`hud`](Self::hud).
+        hud: bool => [const],
+        /// Set [`attach`](Self::attach).
+        attach: bool => [const],
+    );
 }
 
 /// What hover is a function of: where the pointer is (logical, `None`
@@ -699,7 +713,7 @@ impl Pipeline {
     /// handlers see every wheel the render thread took before it, and none
     /// after.
     ///
-    /// Input from a frame no longer kept ([`Shown::Gone`]) cannot know
+    /// Input from a frame no longer kept (`Shown::Gone`) cannot know
     /// what it was over: it is never taken for a hit on nothing (a press
     /// there would dismiss what opened since). A press, a wheel or a touch
     /// that starts is dropped; a move only has hover worked out again in
@@ -1737,6 +1751,7 @@ fn merge(scene: Option<Scene>, over: Option<&Scene>) -> Option<Scene> {
 
 /// How the app runs in its window.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RunOptions {
     /// Debug tools used while this window runs.
     pub debug: DebugTools,
@@ -1745,6 +1760,17 @@ pub struct RunOptions {
     pub reduced_motion: bool,
     /// Local field recording, with user content redacted by default.
     pub field: Option<crate::field::FieldConfig>,
+}
+
+impl RunOptions {
+    gui_api!(
+        /// Set [`debug`](Self::debug).
+        debug: DebugTools => [const],
+        /// Set [`reduced_motion`](Self::reduced_motion).
+        reduced_motion: bool => [const],
+        /// Set [`field`](Self::field).
+        field: Option<crate::field::FieldConfig> => [],
+    );
 }
 
 /// The live window: a pipeline plus the debug switches.

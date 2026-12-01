@@ -76,8 +76,11 @@ pub(crate) fn copied<T: for<'a> From<&'a str>>(text: &str) -> T {
 /// a caret moved or a field scrolled copies and compares none of it.
 #[derive(Clone, Debug, Eq, Default)]
 pub struct Shown {
+    /// Displayed text including the current composition or password masking.
     pub text: std::sync::Arc<str>,
+    /// Byte offset of the caret in the displayed text.
     pub caret: usize,
+    /// Byte offset of the selection's fixed endpoint in the displayed text.
     pub anchor: usize,
     /// What its text was made from.
     source: Source,
@@ -118,8 +121,11 @@ pub enum Offsets {
     /// `replaced` bytes of the value's selection there: inside it is where
     /// it starts, past it is past the selection.
     Composed {
+        /// Byte position where the composition begins in the committed value.
         start: usize,
+        /// Length in bytes of the displayed composition.
         shown: usize,
+        /// Number of committed bytes replaced by the composition.
         replaced: usize,
     },
 }
@@ -181,6 +187,7 @@ impl Shown {
         (self.caret.min(self.anchor), self.caret.max(self.anchor))
     }
 
+    /// Whether the selection spans any text.
     #[must_use]
     pub fn has_selection(&self) -> bool {
         self.caret != self.anchor
@@ -215,13 +222,25 @@ fn reuse(last: Option<&Shown>, source: Source) -> Option<std::sync::Arc<str>> {
 /// kana before conversion): shown at the caret, underlined, and part of the
 /// value only once the input method commits it, as a browser's composition.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct Preedit {
+    /// Uncommitted text currently supplied by the input method.
     pub text: String,
     /// The input method's caret in `text`, a byte range; `None` hides it.
     pub cursor: Option<(usize, usize)>,
 }
 
+impl Preedit {
+    gui_api!(
+        /// Set [`text`](Self::text).
+        text: String => [],
+        /// Set [`cursor`](Self::cursor).
+        cursor: Option<(usize, usize)> => [const],
+    );
+}
+
 impl TextEdit {
+    /// Start editing the supplied value with a collapsed selection at its end.
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
         let text = text.into();
@@ -289,11 +308,13 @@ impl TextEdit {
         (self.caret.min(self.anchor), self.caret.max(self.anchor))
     }
 
+    /// Whether the selection spans any text.
     #[must_use]
     pub fn has_selection(&self) -> bool {
         self.caret != self.anchor
     }
 
+    /// Borrow the selected range in reading order.
     #[must_use]
     pub fn selected_text(&self) -> &str {
         let (a, b) = self.selection();
@@ -337,6 +358,7 @@ impl TextEdit {
         }
     }
 
+    /// Extend the selection to cover the whole value.
     pub fn select_all(&mut self) {
         self.anchor = 0;
         self.caret = self.text.len();
@@ -468,7 +490,7 @@ impl TextEdit {
 }
 
 /// The state behind one text input: its edit, its focus, and how it
-/// scrolls ([`FieldView`]), as Compose's `TextFieldState` holds its
+/// scrolls (`FieldView`), as Compose's `TextFieldState` holds its
 /// scroll: living as long as the handle (its signals' scope). One field
 /// shows it at a time (its focus, its input method and its caret are one
 /// node's): two views of one text are two `TextField`s bound to the same
@@ -481,7 +503,9 @@ impl TextEdit {
 /// caret and the selection too; reading it is reading all of them.
 #[derive(Clone, Copy, PartialEq)]
 pub struct TextField {
+    /// Reactive editing state shared by the view and its controller.
     pub edit: Signal<TextEdit>,
+    /// Handle used to focus this field.
     pub focus: FocusHandle,
     pub(crate) view: Signal<FieldView>,
     /// The value's revision ([`TextEdit::revision`]): what reads the value
@@ -490,6 +514,7 @@ pub struct TextField {
 }
 
 impl TextField {
+    /// Create a field and focus handle for the supplied starting text.
     #[must_use]
     pub fn new(text: impl Into<String>) -> Self {
         let edit = Signal::new(TextEdit::new(text));

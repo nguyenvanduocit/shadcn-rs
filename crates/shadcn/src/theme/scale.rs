@@ -6,8 +6,10 @@ use gui::style::{FontFamily, GenericFamily, Shadow, Shadows};
 /// Light or dark: which [`super::Palette`] of a theme is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Scheme {
+    /// Selects the light palette.
     #[default]
     Light,
+    /// Selects the dark palette.
     Dark,
 }
 
@@ -21,6 +23,7 @@ impl Scheme {
         }
     }
 
+    /// Returns true when the dark palette is selected.
     #[must_use]
     pub const fn is_dark(self) -> bool {
         matches!(self, Self::Dark)
@@ -29,10 +32,12 @@ impl Scheme {
 
 /// The radius options of shadcn's theme picker (shadcn-vue `registry/config.ts:63-69`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum Radius {
     /// The base colour's own `--radius`: 0.625rem for all seven.
     #[default]
     Default,
+    /// Sets the base corner radius to zero.
     None,
     /// 0.45rem.
     Small,
@@ -63,6 +68,7 @@ impl Radius {
 
 /// A step of the radius scale, as shadcn's `@theme inline` derives it from `--radius`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum RadiusStep {
     /// `--radius-sm`, × 0.6.
     Sm,
@@ -104,15 +110,18 @@ impl RadiusStep {
 
 /// How a heading's family is chosen (shadcn's `fontHeading`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum Heading {
     /// `inherit`: the sans family.
     #[default]
     AsSans,
+    /// Uses the supplied family for heading text.
     Family(FontFamily),
 }
 
 /// The theme's fonts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Fonts {
     /// The body font, `--font-sans` (shadcn's `font`).
     pub sans: FontFamily,
@@ -121,6 +130,14 @@ pub struct Fonts {
     /// `--font-mono`. shadcn has no mono option (Tailwind's stack stands); Geist Mono, as the verdict's harness
     /// sets it (`crates/shadcn/verdict/style.css`).
     pub mono: FontFamily,
+}
+
+impl Fonts {
+    setters!(const
+        heading: Heading,
+        sans: FontFamily,
+        mono: FontFamily,
+    );
 }
 
 impl Default for Fonts {
@@ -136,7 +153,7 @@ impl Default for Fonts {
 impl Fonts {
     /// The heading's family.
     #[must_use]
-    pub const fn heading(&self) -> FontFamily {
+    pub const fn heading_family(&self) -> FontFamily {
         match self.heading {
             Heading::AsSans => self.sans,
             Heading::Family(f) => f,
@@ -148,30 +165,55 @@ impl Fonts {
 /// family, not fontsource's `… Variable` alias of the CLI's list. Inter and Geist Mono are the ones `gui` bundles; an
 /// app that picks another registers its files with `gui`'s fonts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Font {
+    /// Requests Geist with a sans-serif fallback.
     GeistSans,
+    /// Uses the bundled Inter family.
     Inter,
+    /// Requests Noto Sans with a sans-serif fallback.
     NotoSans,
+    /// Requests Nunito Sans with a sans-serif fallback.
     NunitoSans,
+    /// Requests Figtree with a sans-serif fallback.
     Figtree,
+    /// Requests Roboto with a sans-serif fallback.
     Roboto,
+    /// Requests Raleway with a sans-serif fallback.
     Raleway,
+    /// Requests DM Sans with a sans-serif fallback.
     DmSans,
+    /// Requests Public Sans with a sans-serif fallback.
     PublicSans,
+    /// Requests Outfit with a sans-serif fallback.
     Outfit,
+    /// Requests Oxanium with a sans-serif fallback.
     Oxanium,
+    /// Requests Manrope with a sans-serif fallback.
     Manrope,
+    /// Requests Space Grotesk with a sans-serif fallback.
     SpaceGrotesk,
+    /// Requests Montserrat with a sans-serif fallback.
     Montserrat,
+    /// Requests IBM Plex Sans with a sans-serif fallback.
     IbmPlexSans,
+    /// Requests Source Sans 3 with a sans-serif fallback.
     SourceSans3,
+    /// Requests Instrument Sans with a sans-serif fallback.
     InstrumentSans,
+    /// Requests JetBrains Mono with a monospace fallback.
     JetbrainsMono,
+    /// Uses the bundled Geist Mono family.
     GeistMono,
+    /// Requests Noto Serif with a serif fallback.
     NotoSerif,
+    /// Requests Roboto Slab with a serif fallback.
     RobotoSlab,
+    /// Requests Merriweather with a serif fallback.
     Merriweather,
+    /// Requests Lora with a serif fallback.
     Lora,
+    /// Requests Playfair Display with a serif fallback.
     PlayfairDisplay,
 }
 
@@ -180,6 +222,7 @@ const fn family(names: &'static [&'static str], generic: GenericFamily) -> FontF
 }
 
 impl Font {
+    /// All font choices in theme-picker order.
     pub const ALL: [Self; 24] = [
         Self::GeistSans,
         Self::Inter,
@@ -273,27 +316,57 @@ impl Font {
 
 /// A step of the type scale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum TextStep {
+    /// Selects the xs type step (12 px text on a 16 px line in the default scale).
     Xs,
+    /// Selects the sm type step (14 px text on a 20 px line in the default scale).
     Sm,
+    /// Selects the base type step (16 px text on a 24 px line in the default scale).
     Base,
+    /// Selects the lg type step (18 px text on a 28 px line in the default scale).
     Lg,
+    /// Selects the xl type step (20 px text on a 28 px line in the default scale).
     Xl,
+    /// Selects the xl2 type step (24 px text on a 32 px line in the default scale).
     Xl2,
+    /// Selects the xl3 type step (30 px text on a 36 px line in the default scale).
     Xl3,
+    /// Selects the xl4 type step (36 px text on a 40 px line in the default scale).
     Xl4,
+    /// Selects the xl5 type step (48 px text on a 48 px line in the default scale).
     Xl5,
+    /// Selects the xl6 type step (60 px text on a 60 px line in the default scale).
     Xl6,
+    /// Selects the xl7 type step (72 px text on a 72 px line in the default scale).
     Xl7,
+    /// Selects the xl8 type step (96 px text on a 96 px line in the default scale).
     Xl8,
+    /// Selects the xl9 type step (128 px text on a 128 px line in the default scale).
     Xl9,
 }
 
 /// A font size and its line height, in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TypeStep {
+    /// Font size in logical pixels.
     pub size: f32,
+    /// Line height in logical pixels.
     pub line_height: f32,
+}
+
+impl Default for TypeStep {
+    fn default() -> Self {
+        TypeScale::default().base
+    }
+}
+
+impl TypeStep {
+    setters!(const
+        size: f32,
+        line_height: f32,
+    );
 }
 
 const fn step(size_rem: f32, line_height_rem: f32) -> TypeStep {
@@ -305,43 +378,125 @@ const fn step(size_rem: f32, line_height_rem: f32) -> TypeStep {
 
 /// Letter spacing steps, in em.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TrackingScale {
+    /// Letter spacing in em, -0.05 by default.
     pub tighter: f32,
+    /// Letter spacing in em, -0.025 by default.
     pub tight: f32,
+    /// Letter spacing in em, 0.0 by default.
     pub normal: f32,
+    /// Letter spacing in em, 0.025 by default.
     pub wide: f32,
+    /// Letter spacing in em, 0.05 by default.
     pub wider: f32,
+    /// Letter spacing in em, 0.1 by default.
     pub widest: f32,
+}
+
+impl Default for TrackingScale {
+    fn default() -> Self {
+        TypeScale::default().tracking
+    }
+}
+
+impl TrackingScale {
+    setters!(const
+        tighter: f32,
+        tight: f32,
+        normal: f32,
+        wide: f32,
+        wider: f32,
+        widest: f32,
+    );
 }
 
 /// Line-height steps, as multiples of the font size.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct LeadingScale {
+    /// Line height as a multiple of font size, 1.25 by default.
     pub tight: f32,
+    /// Line height as a multiple of font size, 1.375 by default.
     pub snug: f32,
+    /// Line height as a multiple of font size, 1.5 by default.
     pub normal: f32,
+    /// Line height as a multiple of font size, 1.625 by default.
     pub relaxed: f32,
+    /// Line height as a multiple of font size, 2.0 by default.
     pub loose: f32,
+}
+
+impl Default for LeadingScale {
+    fn default() -> Self {
+        TypeScale::default().leading
+    }
+}
+
+impl LeadingScale {
+    setters!(const
+        tight: f32,
+        snug: f32,
+        normal: f32,
+        relaxed: f32,
+        loose: f32,
+    );
 }
 
 /// The type scale: Tailwind's (`theme.css`), which no shadcn theme changes.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct TypeScale {
+    /// Selects the xs type step (12 px text on a 16 px line in the default scale).
     pub xs: TypeStep,
+    /// Selects the sm type step (14 px text on a 20 px line in the default scale).
     pub sm: TypeStep,
+    /// Selects the base type step (16 px text on a 24 px line in the default scale).
     pub base: TypeStep,
+    /// Selects the lg type step (18 px text on a 28 px line in the default scale).
     pub lg: TypeStep,
+    /// Selects the xl type step (20 px text on a 28 px line in the default scale).
     pub xl: TypeStep,
+    /// Selects the xl2 type step (24 px text on a 32 px line in the default scale).
     pub xl2: TypeStep,
+    /// Selects the xl3 type step (30 px text on a 36 px line in the default scale).
     pub xl3: TypeStep,
+    /// Selects the xl4 type step (36 px text on a 40 px line in the default scale).
     pub xl4: TypeStep,
+    /// Selects the xl5 type step (48 px text on a 48 px line in the default scale).
     pub xl5: TypeStep,
+    /// Selects the xl6 type step (60 px text on a 60 px line in the default scale).
     pub xl6: TypeStep,
+    /// Selects the xl7 type step (72 px text on a 72 px line in the default scale).
     pub xl7: TypeStep,
+    /// Selects the xl8 type step (96 px text on a 96 px line in the default scale).
     pub xl8: TypeStep,
+    /// Selects the xl9 type step (128 px text on a 128 px line in the default scale).
     pub xl9: TypeStep,
+    /// Letter-spacing adjustments in em.
     pub tracking: TrackingScale,
+    /// Line-height multipliers relative to the font size.
     pub leading: LeadingScale,
+}
+
+impl TypeScale {
+    setters!(const
+        xs: TypeStep,
+        sm: TypeStep,
+        base: TypeStep,
+        lg: TypeStep,
+        xl: TypeStep,
+        xl2: TypeStep,
+        xl3: TypeStep,
+        xl4: TypeStep,
+        xl5: TypeStep,
+        xl6: TypeStep,
+        xl7: TypeStep,
+        xl8: TypeStep,
+        xl9: TypeStep,
+        tracking: TrackingScale,
+        leading: LeadingScale,
+    );
 }
 
 impl TypeScale {
@@ -406,44 +561,71 @@ impl Default for TypeScale {
 
 /// A step of the shadow scale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ShadowStep {
+    /// Paints no shadow layers.
     None,
+    /// Selects the `shadow-2xs` layers. One 1 px-offset contact shadow at 5% black in the default scale.
     Xs2,
+    /// Selects the `shadow-xs` layers. One 2 px-blur shadow at 5% black in the default scale.
     Xs,
+    /// Selects the `shadow-sm` layers. Two low-elevation layers with 3 px and 2 px blur in the default scale.
     Sm,
+    /// Selects the `shadow-md` layers. Two medium-elevation layers with 6 px and 4 px blur in the default scale.
     Md,
+    /// Selects the `shadow-lg` layers. Two raised layers with 15 px and 6 px blur in the default scale.
     Lg,
+    /// Selects the `shadow-xl` layers. Two high-elevation layers with 25 px and 10 px blur in the default scale.
     Xl,
+    /// Selects the `shadow-2xl` layers. One 50 px-blur layer at 25% black in the default scale.
     Xl2,
 }
 
 /// The box-shadow scale: Tailwind's (`theme.css`), which no shadcn theme changes. Each layer is black with alpha, in
 /// both schemes.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ShadowScale {
+    /// Selects the `shadow-2xs` layers. One 1 px-offset contact shadow at 5% black in the default scale.
     pub xs2: Shadows,
+    /// Selects the `shadow-xs` layers. One 2 px-blur shadow at 5% black in the default scale.
     pub xs: Shadows,
+    /// Selects the `shadow-sm` layers. Two low-elevation layers with 3 px and 2 px blur in the default scale.
     pub sm: Shadows,
+    /// Selects the `shadow-md` layers. Two medium-elevation layers with 6 px and 4 px blur in the default scale.
     pub md: Shadows,
+    /// Selects the `shadow-lg` layers. Two raised layers with 15 px and 6 px blur in the default scale.
     pub lg: Shadows,
+    /// Selects the `shadow-xl` layers. Two high-elevation layers with 25 px and 10 px blur in the default scale.
     pub xl: Shadows,
+    /// Selects the `shadow-2xl` layers. One 50 px-blur layer at 25% black in the default scale.
     pub xl2: Shadows,
+}
+
+impl ShadowScale {
+    setters!(
+        xs2: Shadows,
+        xs: Shadows,
+        sm: Shadows,
+        md: Shadows,
+        lg: Shadows,
+        xl: Shadows,
+        xl2: Shadows,
+    );
 }
 
 /// A black layer `(x, y, blur, spread)` at `alpha`.
 const fn layer(x: f32, y: f32, blur: f32, spread: f32, alpha: f32) -> Shadow {
-    Shadow {
-        x,
-        y,
-        blur,
-        spread,
-        color: Color {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            a: alpha,
-        },
-    }
+    Shadow::new(Color {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: alpha,
+    })
+    .x(x)
+    .y(y)
+    .blur(blur)
+    .spread(spread)
 }
 
 impl ShadowScale {
@@ -485,6 +667,7 @@ impl Default for ShadowScale {
 
 /// shadcn's `menuAccent`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum MenuAccent {
     /// The palette as it is.
     #[default]
@@ -495,7 +678,9 @@ pub enum MenuAccent {
 
 /// shadcn's menu options. `menuColor`'s four values are the two independent flags.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub struct Menu {
+    /// Controls whether accent surfaces use the theme’s primary colours.
     pub accent: MenuAccent,
     /// Menu content shows the dark scheme to its subtree in both app schemes, as upstream's `.dark` on
     /// `cn-menu-target` does: it provides `with_theme(|t| t.scheme = Scheme::Dark, …)`.
@@ -503,4 +688,12 @@ pub struct Menu {
     /// Menu content paints a translucent popover over a blurred backdrop, and its items a translucent highlight
     /// (`.cn-menu-translucent`, the same in all eight styles, so written once in the menu components).
     pub translucent: bool,
+}
+
+impl Menu {
+    setters!(const
+        accent: MenuAccent,
+        inverted: bool,
+        translucent: bool,
+    );
 }

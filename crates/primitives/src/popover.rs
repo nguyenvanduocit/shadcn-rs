@@ -43,6 +43,7 @@ use crate::relation::{Linked, Points};
 /// What a popover's caller chooses (reka's `PopoverRoot` and
 /// `PopoverContent` props).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct PopoverOptions {
     /// Trapped focus, an inert and hidden page (reka: `false`).
     pub modal: bool,
@@ -56,6 +57,18 @@ pub struct PopoverOptions {
     pub close_auto_focus: bool,
     /// Asked before any close a user asks for.
     pub veto: Option<Veto>,
+}
+
+impl PopoverOptions {
+    setters!(const
+        modal: bool,
+        keep_mounted: bool,
+        open_auto_focus: bool,
+        close_auto_focus: bool,
+    );
+    setters!(
+        veto: Option<Veto>,
+    );
 }
 
 impl Default for PopoverOptions {
@@ -172,6 +185,7 @@ impl Popover {
         self.open.get().unwrap_or(false)
     }
 
+    /// Writes the requested open state to the popover model.
     pub fn set_open(self, open: bool) {
         self.open.set(open);
     }
@@ -231,7 +245,7 @@ impl Popover {
             AutoFocus::Keep
         };
         let scope = FocusScope::new()
-            .trap(o.modal)
+            .trapped(o.modal)
             .auto_focus(auto_focus)
             .restore(o.close_auto_focus)
             .return_to(self.trigger);

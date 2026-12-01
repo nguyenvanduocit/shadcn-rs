@@ -9,7 +9,7 @@
 //! are built, so a palette of a million items opens and filters as one of
 //! ten does.
 //!
-//! The parts nest as in Vue: [`command`] keeps the search (its own, or the
+//! The parts nest as in Vue: [`command`](fn@crate::command) keeps the search (its own, or the
 //! caller's, `search`) and the highlight (and the value picked last,
 //! `model`); its [`command_input`] and [`command_list`] read them.
 
@@ -81,9 +81,19 @@ impl CommandContext {
 /// What [`command`] is given: the value picked last (reka's `modelValue`),
 /// and its search (`filterState.search`, `v-model:search`).
 #[derive(Clone, PartialEq)]
+#[non_exhaustive]
 pub struct CommandProps {
-    value: Bind<String>,
-    search: Bind<String>,
+    /// Binding for the selected command.
+    pub value: Bind<String>,
+    /// Binding for the search query.
+    pub search: Bind<String>,
+}
+
+impl CommandProps {
+    setters!(
+        value: Bind<String>,
+        search: Bind<String>,
+    );
 }
 
 impl Default for CommandProps {
@@ -99,6 +109,7 @@ impl Default for CommandProps {
     }
 }
 
+/// Collects search input, groups and entries for a command palette.
 #[derive(Clone)]
 pub struct CommandRoot {
     props: CommandProps,
@@ -113,6 +124,7 @@ impl Styled for CommandRoot {
 }
 
 impl CommandRoot {
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.root = self.root.child(child);
         self
@@ -135,7 +147,7 @@ impl CommandRoot {
     /// The search, kept by the caller (`v-model:search`): what its
     /// [`command_input`] shows and what filters the list. A field outside
     /// the command that binds the same model filters it too (a listbox's
-    /// filter: a tags input's [`text`](crate::tags_input)).
+    /// filter: a tags input's [`text`](crate::tags_input::TagsInputRoot::text)).
     #[must_use]
     pub fn search(mut self, search: impl Into<Model<String>>) -> Self {
         self.props.search = self.props.search.with_model(search);
@@ -388,7 +400,7 @@ impl CommandList {
         );
         let on = gui::Computed::new(move || {
             let f = flat.get();
-            let data = &*f.0;
+            let data = f.rows();
             cmd.highlighted_in(data)
                 .and_then(|i| data.item(i).map(|n| n.value.clone()))
         });
@@ -398,7 +410,7 @@ impl CommandList {
             gui::component::dynamic_view(
                 move || {
                     let i = usize::try_from(row.index()).unwrap_or(usize::MAX);
-                    let record = flat.with(|f| f.0.rows.get(i).copied());
+                    let record = flat.with(|f| f.rows().rows.get(i).copied());
                     let content = props.with(|p| match record {
                         Some(Row::Item { section, item, .. }) => p
                             .sections
@@ -413,7 +425,7 @@ impl CommandList {
                         }),
                         _ => None,
                     });
-                    let set = flat.with(|f| f.0.item_position(i).map(|p| (p, f.0.item_count())));
+                    let set = flat.with(|f| f.rows().item_position(i).map(|p| (p, f.rows().item_count())));
                     (record, set, content)
                 },
                 move |(record, set, _)| {
@@ -438,7 +450,7 @@ impl CommandList {
         let body = virtual_each_in(
             &state,
             model.clone(),
-            move |i| flat.with(|f| f.0.key(usize::try_from(i).unwrap_or(usize::MAX))),
+            move |i| flat.with(|f| f.rows().key(usize::try_from(i).unwrap_or(usize::MAX))),
             view,
             |viewport| viewport.overflow_x(Overflow::Hidden),
         )
@@ -449,7 +461,12 @@ impl CommandList {
         // as the search or the highlight changes them.
         let tail_model = model;
         let tail = gui::component::dynamic_view(
-            move || (flat.with(|f| f.0.tail.clone()), props.with(|p| Arc::clone(&p.footer))),
+            move || {
+                (
+                    flat.with(|f| f.rows().tail.clone()),
+                    props.with(|p| Arc::clone(&p.footer)),
+                )
+            },
             move |(tail, _): &(Vec<Row>, Arc<Vec<CommandSection>>)| {
                 let (footer, row) = props.with_untracked(|p| (Arc::clone(&p.footer), Rc::clone(&p.row)));
                 let look = Rows {
@@ -660,7 +677,7 @@ mod tests {
         let sections = vec![
             CommandSection::group(
                 Some("Letters"),
-                [CommandItem::new("alpha"), CommandItem::disabled("beta")],
+                [CommandItem::new("alpha"), CommandItem::new("beta").disabled(true)],
             ),
             CommandSection::Separator,
             CommandSection::group(
@@ -694,11 +711,7 @@ mod tests {
     }
 
     fn press(s: &mut Scenario, cmd: &CommandContext, key: NamedKey) {
-        let ev = KeyEvent {
-            key: gui::Key::Named(key),
-            text: None,
-            modifiers: Modifiers::default(),
-        };
+        let ev = KeyEvent::for_test(gui::Key::Named(key), None, Modifiers::default());
         s.act("key", || {
             cmd.cmd.key(&ev);
         });

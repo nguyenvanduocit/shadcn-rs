@@ -70,8 +70,7 @@ fn refused(what: &str) -> ! {
     )
 }
 
-/// A [`Cell`] of the world that made it: written in that world alone (the
-/// [module](self)'s rule). For state a component's setup makes and its
+/// A [`Cell`] of the world that made it: written in that world alone. For state a component's setup makes and its
 /// handlers write, which a check must never write live.
 ///
 /// ```
@@ -174,8 +173,7 @@ impl<T: Copy + fmt::Debug> fmt::Debug for WorldCell<T> {
     }
 }
 
-/// A [`RefCell`] of the world that made it: written in that world alone
-/// (the [module](self)'s rule).
+/// A [`RefCell`] of the world that made it: written in that world alone.
 pub struct WorldRefCell<T> {
     world: u64,
     what: &'static str,

@@ -79,7 +79,7 @@ impl Sums {
     }
 }
 
-/// What a pull handed the UI ([`Outbox::pull`]): what the compositor moved
+/// What a pull handed the UI (`Outbox::pull`): what the compositor moved
 /// each container by since the last pull, in one order whatever the map's,
 /// and the pull's number, which a commit names to say its bases hold it
 /// and every pull before ([`super::Commit::taken`]). Attached to the input

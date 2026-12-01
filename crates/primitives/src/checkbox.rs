@@ -57,8 +57,10 @@ use gui::component::once::UseModel;
 /// What a checkbox shows: reka's `boolean | 'indeterminate'`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum CheckedState {
+    /// Exposes a false checked state to assistive technology.
     #[default]
     Unchecked,
+    /// Exposes a true checked state to assistive technology.
     Checked,
     /// Some of what it stands for is checked (a "select all" over a part).
     Indeterminate,
@@ -233,7 +235,9 @@ pub fn parent_toggled<T: Clone + PartialEq>(
 /// The parent has a key of its own, so no two items share one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Member<T> {
+    /// Identifies the checkbox that controls the whole group.
     Parent,
+    /// Identifies the individual checkbox for this value.
     Box(T),
 }
 

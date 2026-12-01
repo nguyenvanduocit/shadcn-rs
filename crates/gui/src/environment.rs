@@ -3,7 +3,7 @@
 //! its size, and whether the user asked for reduced motion
 //! (`prefers-reduced-motion`). A carousel pauses its rotation by them.
 //! A window's size and visibility are its own (the current window's,
-//! [`crate::focus::window_signals`]); reduced motion is the user's, one
+//! `crate::focus::window_signals`); reduced motion is the user's, one
 //! for the app. The engine owns them: each is written in a commit step
 //! (`engine::commit`), never by hand, and a step is part of a turn
 //! (`engine::Turn`): the platform's writes go through its window's turn

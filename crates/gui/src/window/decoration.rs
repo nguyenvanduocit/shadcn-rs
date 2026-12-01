@@ -63,29 +63,54 @@ pub const DRAG_THRESHOLD: f32 = 8.0;
 
 /// The window's decorations as the platform thread finds them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Chrome {
     /// The window draws its own decorations: the compositor left them to it.
     pub client: bool,
+    /// Caption used in the client-drawn title bar.
     pub title: String,
+    /// Whether the platform currently has the window maximized.
     pub maximized: bool,
+    /// Whether the window covers the fullscreen surface.
     pub fullscreen: bool,
     /// The window has the keyboard focus (GTK's backdrop state when not).
     pub active: bool,
     /// The window's theme is dark.
     pub dark: bool,
+    /// Whether the platform permits resizing this window.
     pub resizable: bool,
+}
+
+impl Chrome {
+    /// Platform snapshot with the given caption for window-event fixtures.
+    #[cfg(any(test, feature = "testing"))]
+    #[must_use]
+    pub fn for_test(title: String) -> Self {
+        Self {
+            title,
+            ..Self::default()
+        }
+    }
 }
 
 /// An edge or corner of the window, which resizes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
+    /// Drag the top edge vertically.
     North,
+    /// Resize from the top-right corner.
     NorthEast,
+    /// Drag the right edge horizontally.
     East,
+    /// Resize from the bottom-right corner.
     SouthEast,
+    /// Drag the bottom edge vertically.
     South,
+    /// Resize from the bottom-left corner.
     SouthWest,
+    /// Drag the left edge horizontally.
     West,
+    /// Resize from the top-left corner.
     NorthWest,
 }
 
@@ -128,13 +153,17 @@ pub enum WindowAction {
     Move,
     /// The compositor resizes the window from this edge (`xdg_toplevel.resize`).
     Resize(Edge),
+    /// Ask the platform to minimize this window.
     Minimize,
     /// Maximize the window, or restore it when maximized.
     ToggleMaximize,
+    /// Ask the platform to close this window.
     Close,
     /// The compositor's window menu, at this point of the window.
     Menu {
+        /// Horizontal position of the menu request in window coordinates.
         x: f32,
+        /// Vertical position of the menu request in window coordinates.
         y: f32,
     },
 }

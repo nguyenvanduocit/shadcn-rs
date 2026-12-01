@@ -54,6 +54,7 @@ impl Default for Typeahead {
 }
 
 impl Typeahead {
+    /// Creates an empty typeahead search with its own input buffer.
     #[must_use]
     #[track_caller]
     pub fn new() -> Self {
@@ -267,20 +268,13 @@ mod tests {
 
     #[test]
     fn search_keys_are_printable_and_unmodified() {
-        let ev = |t: &str, m: Modifiers| KeyEvent {
-            key: Key::Character(t.into()),
-            text: Some(t.to_owned()),
-            modifiers: m,
-        };
+        let ev = |t: &str, m: Modifiers| KeyEvent::for_test(Key::Character(t.into()), Some(t.to_owned()), m);
         let none = Modifiers::default();
         assert_eq!(typed(&ev("a", none), false), Some("a"));
         assert_eq!(typed(&ev("é", none), false), Some("é"));
         assert_eq!(typed(&ev(" ", none), false), None, "Space activates");
         assert_eq!(typed(&ev(" ", none), true), Some(" "), "Space searches mid-search");
-        let control = Modifiers {
-            control: true,
-            ..Modifiers::default()
-        };
+        let control = Modifiers::default().control(true);
         assert_eq!(typed(&ev("a", control), false), None);
         assert_eq!(typed(&ev("\u{7f}", none), false), None);
         assert_eq!(typed(&ev("ab", none), false), None);

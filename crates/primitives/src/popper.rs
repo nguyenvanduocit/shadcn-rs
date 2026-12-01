@@ -41,6 +41,7 @@ pub const fn over(part: NodeRef, anchor_part: NodeRef, direction: Direction, min
 
 /// Where a floating part asks to go, with reka's defaults.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Popper {
     /// The preferred side (reka: bottom).
     pub side: Side,
@@ -64,6 +65,7 @@ pub struct Popper {
 
 /// Where the arrow goes on a placed part (floating-ui's `arrow` data).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ArrowPlace {
     /// The part's edge it stands on: the one facing the anchor, opposite
     /// the side the part opened on. Its base lies on that edge and its tip
@@ -96,45 +98,49 @@ impl Popper {
         hide_shifted_arrow: true,
     };
 
+    /// Chooses which side of the anchor to try first.
     #[must_use]
     pub const fn side(self, side: Side) -> Self {
         Self { side, ..self }
     }
 
+    /// Sets the gap in pixels between anchor and popup, excluding the arrow.
     #[must_use]
     pub const fn side_offset(self, side_offset: f32) -> Self {
         Self { side_offset, ..self }
     }
 
+    /// Aligns the popup along the chosen side of the anchor.
     #[must_use]
     pub const fn align(self, align: SideAlign) -> Self {
         Self { align, ..self }
     }
 
-    /// With reka's arrow.
+    /// Sets the arrow width and height in pixels, or disables it with `None`.
     #[must_use]
-    pub const fn arrow(self) -> Self {
-        Self {
-            arrow: Some(ARROW),
-            ..self
-        }
+    pub const fn arrow(self, arrow: Option<(f32, f32)>) -> Self {
+        Self { arrow, ..self }
     }
 
+    /// Uses the anchor width as a minimum popup width when enabled.
     #[must_use]
     pub const fn match_width(self, match_width: bool) -> Self {
         Self { match_width, ..self }
     }
 
+    /// Limits height to the available space on the chosen side when enabled.
     #[must_use]
     pub const fn fit_height(self, fit_height: bool) -> Self {
         Self { fit_height, ..self }
     }
 
+    /// Sets the minimum distance in pixels from the arrow to a popup corner.
     #[must_use]
     pub const fn arrow_padding(self, arrow_padding: f32) -> Self {
         Self { arrow_padding, ..self }
     }
 
+    /// Hides the arrow when it cannot point to the anchor centre if enabled.
     #[must_use]
     pub const fn hide_shifted_arrow(self, hide_shifted_arrow: bool) -> Self {
         Self {
@@ -246,19 +252,19 @@ mod tests {
 
     /// A 100 × 40 part below a 40 px wide anchor at x 100, its left at `x`.
     fn below(x: f32, align: SideAlign) -> Placement {
-        Placement {
-            side: Side::Bottom,
+        Placement::for_test(
+            Side::Bottom,
             align,
-            available: (800.0, 400.0),
-            anchor: bounds(100.0, 10.0, 40.0, 20.0),
-            origin: (0.0, 0.0),
-            bounds: bounds(x, 35.0, 100.0, 40.0),
-        }
+            (800.0, 400.0),
+            bounds(100.0, 10.0, 40.0, 20.0),
+            (0.0, 0.0),
+            bounds(x, 35.0, 100.0, 40.0),
+        )
     }
 
     #[test]
     fn the_arrow_points_at_the_anchors_centre_or_hides() {
-        let p = Popper::DEFAULT.arrow();
+        let p = Popper::DEFAULT.arrow(Some(super::ARROW));
         // Centred: the anchor's centre (120) is the part's (70 + 50).
         assert_eq!(
             p.arrow_at(&below(70.0, SideAlign::Center)),
@@ -296,7 +302,7 @@ mod tests {
 
     #[test]
     fn the_transform_origin_is_the_arrow_tip_or_the_aligned_edge() {
-        let p = Popper::DEFAULT.arrow();
+        let p = Popper::DEFAULT.arrow(Some(super::ARROW));
         assert_eq!(
             p.transform_origin(&below(70.0, SideAlign::Center), Direction::Ltr),
             (50.0, -5.0),
@@ -336,7 +342,10 @@ mod tests {
                 fit_height: false,
             }
         );
-        let p = Popper::DEFAULT.side(Side::Top).side_offset(4.0).arrow();
+        let p = Popper::DEFAULT
+            .side(Side::Top)
+            .side_offset(4.0)
+            .arrow(Some(super::ARROW));
         assert!((p.gap() - 9.0).abs() < f32::EPSILON, "4 px plus the 5 px arrow");
     }
 }

@@ -38,7 +38,9 @@ pub enum ThreadType {
 
 /// What a thread asked for and what it got.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Applied {
+    /// Thread priority class requested from the platform.
     pub asked: ThreadType,
     /// The OS's answer: the class or priority it runs at, or why it kept the one it had.
     pub got: String,

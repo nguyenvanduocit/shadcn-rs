@@ -356,11 +356,7 @@ fn keydown_cannot_edit_a_locked_removed_or_newly_focused_field() {
             .expect("scenario");
             s.settle().expect("mount");
             s.act("focus", || original.focus.focus());
-            let key = gui::KeyEvent {
-                key: gui::Key::Character("x".into()),
-                text: Some("x".into()),
-                modifiers: Default::default(),
-            };
+            let key = gui::KeyEvent::for_test(gui::Key::Character("x".into()), Some("x".into()), Default::default());
             s.send(if repeat {
                 gui::window::Input::KeyRepeat(key)
             } else {

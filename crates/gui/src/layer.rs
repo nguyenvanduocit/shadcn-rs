@@ -33,17 +33,24 @@ use crate::layout::Frame;
 /// What a pointer is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PointerKind {
+    /// Pointer controlled by a mouse.
     Mouse,
+    /// Pointer controlled by a pen tip.
     Pen,
+    /// Direct touch contact.
     Touch,
 }
 
 /// Which button a press is of; a touch or a pen's tip is `Primary`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PointerButton {
+    /// Button used for ordinary activation.
     Primary,
+    /// Button used for a context menu.
     Secondary,
+    /// Auxiliary middle button.
     Middle,
+    /// Platform-specific additional button number.
     Other(u16),
 }
 
@@ -51,12 +58,33 @@ pub enum PointerButton {
 /// which modifiers. A mouse or pen press counts as it goes down, on any
 /// button; a touch counts once it is a tap ([`crate::gesture`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct PointerOutside {
+    /// Horizontal press position in window coordinates.
     pub x: f32,
+    /// Vertical press position in window coordinates.
     pub y: f32,
+    /// Device that produced the outside press.
     pub kind: PointerKind,
+    /// Button that was pressed outside the layer.
     pub button: PointerButton,
+    /// Modifiers held at the time of the press.
     pub modifiers: Modifiers,
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl PointerOutside {
+    /// Construct an outside press for testing a layer's dismiss handler.
+    #[must_use]
+    pub const fn for_test(x: f32, y: f32, kind: PointerKind, button: PointerButton, modifiers: Modifiers) -> Self {
+        Self {
+            x,
+            y,
+            kind,
+            button,
+            modifiers,
+        }
+    }
 }
 
 /// Why the engine asks a layer to close.
@@ -88,10 +116,15 @@ pub enum Dismiss {
 
 /// Which requests a layer takes; the others are never made to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DismissPolicy {
+    /// Whether Escape requests dismissal.
     pub escape: bool,
+    /// Whether pressing outside the layer requests dismissal.
     pub pointer_outside: bool,
+    /// Whether moving keyboard focus outside requests dismissal.
     pub focus_outside: bool,
+    /// Whether scrolling an ancestor of the anchor requests dismissal.
     pub scroll: bool,
 }
 
@@ -111,11 +144,13 @@ impl DismissPolicy {
         scroll: false,
     };
 
+    /// Whether Escape requests dismissal.
     #[must_use]
     pub const fn escape(self, on: bool) -> Self {
         Self { escape: on, ..self }
     }
 
+    /// Whether pressing outside the layer requests dismissal.
     #[must_use]
     pub const fn pointer_outside(self, on: bool) -> Self {
         Self {
@@ -124,6 +159,7 @@ impl DismissPolicy {
         }
     }
 
+    /// Whether moving keyboard focus outside requests dismissal.
     #[must_use]
     pub const fn focus_outside(self, on: bool) -> Self {
         Self {
@@ -132,6 +168,7 @@ impl DismissPolicy {
         }
     }
 
+    /// Whether scrolling requests dismissal.
     #[must_use]
     pub const fn scroll(self, on: bool) -> Self {
         Self { scroll: on, ..self }
@@ -202,6 +239,7 @@ impl Layer {
         Self { modal, ..self }
     }
 
+    /// Set which events can request dismissal of this layer.
     #[must_use]
     pub fn dismiss(self, policy: DismissPolicy) -> Self {
         Self { policy, ..self }
@@ -265,16 +303,19 @@ impl Layer {
         }
     }
 
+    /// Whether the layer blocks interaction below it.
     #[must_use]
     pub fn is_modal(&self) -> bool {
         self.modal
     }
 
+    /// Return the configured dismissal rules.
     #[must_use]
     pub fn policy(&self) -> DismissPolicy {
         self.policy
     }
 
+    /// Return the focus management rules, when this layer has a scope.
     #[must_use]
     pub fn scope(&self) -> Option<FocusScope> {
         self.scope
@@ -312,6 +353,7 @@ impl Default for LayerHandle {
 }
 
 impl LayerHandle {
+    /// Allocate a distinct identity for tracking one layer across frames.
     #[must_use]
     pub fn new() -> Self {
         Self(crate::engine::unique_id(&NEXT_HANDLE))

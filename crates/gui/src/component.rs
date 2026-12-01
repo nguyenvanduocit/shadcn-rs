@@ -39,6 +39,7 @@ pub struct Callback<A: 'static, R: 'static = ()> {
 }
 
 impl<A: 'static, R: 'static> Callback<A, R> {
+    /// Wrap a callback so its clones invoke the same function.
     pub fn new(f: impl Fn(A) -> R + 'static) -> Self {
         crate::engine::stored_kind(crate::engine::Site::Callback);
         Self {
@@ -150,7 +151,21 @@ impl<A: 'static, R: 'static, F: Fn(A) -> R + 'static> From<F> for Derive<A, R> {
 }
 
 /// An immutable shared value whose equality compares its `Rc` pointers.
-pub struct Shared<T: ?Sized>(pub Rc<T>);
+pub struct Shared<T: ?Sized>(Rc<T>);
+
+impl<T: ?Sized> Shared<T> {
+    /// Share an existing allocation using its pointer identity.
+    #[must_use]
+    pub fn from_rc(value: Rc<T>) -> Self {
+        Self(value)
+    }
+
+    /// Borrow the shared allocation.
+    #[must_use]
+    pub fn as_rc(&self) -> &Rc<T> {
+        &self.0
+    }
+}
 
 impl<T: ?Sized> Clone for Shared<T> {
     fn clone(&self) -> Self {
@@ -172,6 +187,7 @@ impl<T: ?Sized> std::ops::Deref for Shared<T> {
 }
 
 impl<T> Shared<T> {
+    /// Share this value with pointer identity across clones.
     pub fn new(value: T) -> Self {
         Self(Rc::new(value))
     }
@@ -249,11 +265,13 @@ impl<T: Clone + PartialEq + 'static> Model<T> {
         self.signal.get()
     }
 
+    /// Borrow the current value and track this read in the active observer.
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         self.signal.with(f)
     }
 
+    /// Clone the current value without subscribing the active observer.
     #[must_use]
     pub fn get_untracked(&self) -> T {
         self.signal.get_untracked()
@@ -270,6 +288,7 @@ impl<T: Clone + PartialEq + 'static> Model<T> {
         }
     }
 
+    /// Mutate the model through its shared signal and notify its change listener.
     pub fn update(&self, f: impl FnOnce(&mut T)) {
         let mut v = self.get_untracked();
         f(&mut v);
@@ -592,10 +611,8 @@ struct Instance {
     output: Option<Element>,
     /// In the order they were placed: torn down the last first.
     children: Children,
-    /// Its output as its parent's fallthrough styled it: the output it was
-    /// made from, the fallthrough, and the result, so a clean instance
-    /// gives back the same styled node.
-    styled: Option<(Element, Fallthrough, Element)>,
+    /// Applied once to a concrete output or inherited by its root placeholder.
+    fallthrough: Option<Fallthrough>,
     context: Context,
     mounted: Vec<Box<dyn FnOnce()>>,
     /// The mounted declaration, held weakly so the structure referee can
@@ -650,7 +667,7 @@ impl Instance {
             raw: self.raw.clone(),
             output: self.output.clone(),
             children: self.children.clone(),
-            styled: self.styled.clone(),
+            fallthrough: self.fallthrough.clone(),
             context: Rc::clone(&self.context),
             mounted: Vec::new(),
             met: self.met.clone(),
@@ -880,9 +897,12 @@ fn opaque(id: Id, fault: Fault) -> bool {
 }
 
 /// Counts since the thread started (devtools, tests, benches).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Stats {
+    /// Number of component setups recorded on this thread.
     pub setups: u64,
+    /// Number of component unmounts recorded on this thread.
     pub unmounts: u64,
 }
 
@@ -1146,7 +1166,7 @@ fn apply_marks() {
 /// tears down the partial instance and leaves its slot empty. A failure at
 /// the application body tears down the root so the next resolve can remount it.
 /// The registry holds this handle's current mount and teardown state
-/// ([`ROOTS`], ADR-0034 S1).
+/// (`ROOTS`, ADR-0034 S1).
 pub struct Root {
     life: Rc<Life>,
     element: Element,
@@ -1177,7 +1197,7 @@ crate::engine::engine_local! {
 impl Root {
     /// A root that mounts `body` once, owned by what runs now: the
     /// scope running, else the window whose code runs. Its tree unmounts
-    /// as the first of that owner and its last handle ends ([`Life`],
+    /// as the first of that owner and its last handle ends (`Life`,
     /// ADR-0034 S4), so a handle something else pins (a value a runaway
     /// check set aside) never keeps it mounted past its owner. One a check
     /// makes is the check's own.
@@ -1240,7 +1260,7 @@ impl Root {
     /// output with every placeholder replaced.
     ///
     /// In a turn, a panic of user code is held by the instance it failed
-    /// at ([`contain`], ADR-0015, the turn rule): the rest of the tree
+    /// at (`contain`, ADR-0015, the turn rule): the rest of the tree
     /// resolves as it would, and nothing unwinds here. What does (outside
     /// a turn, any panic; in one, the engine's own) poisons the root
     /// ([`Root`]). In a turn, its panic goes to the arbiter and the tree
@@ -1625,7 +1645,7 @@ fn create(placement: Option<(Id, u64)>, scope: Scope, name: &'static str, tracke
             raw: None,
             output: None,
             children: Children::default(),
-            styled: None,
+            fallthrough: None,
             context,
             mounted: Vec::new(),
             met: std::rc::Weak::new(),
@@ -1652,15 +1672,20 @@ fn create(placement: Option<(Id, u64)>, scope: Scope, name: &'static str, tracke
 }
 
 /// Mount a child from `mount` under `parent`, at `slot` among its children.
-fn mount_child(parent: Id, slot: InstanceKey, body: &dyn Fn() -> Element, name: &'static str) -> Id {
+fn mount_child(parent: Id, slot: InstanceKey, body: &dyn Fn() -> Element, c: &Rc<ComponentElement>) -> Id {
+    let name = c.name;
     let scope = with_tree(|t| t.get(parent).map(|p| p.scope));
     let scope = scope.map_or_else(Scope::detached, |s| s.run(Scope::new));
     // Setup runs as the instance, so `provide`, hooks and context find it;
     // it is pushed before it exists and filled in after.
     let id = create(Some((parent, slot.path)), scope, name, false);
+    let modifier = output_modifier(parent, c);
     // Register the child before invoking its body so teardown reaches even
     // a partially mounted instance.
     with_tree(|t| {
+        if let Some(i) = t.get_mut(id) {
+            i.fallthrough = modifier;
+        }
         if let Some(p) = t.get_mut(parent) {
             p.children.insert(slot, id);
         }
@@ -1677,9 +1702,14 @@ fn mount_child(parent: Id, slot: InstanceKey, body: &dyn Fn() -> Element, name: 
 
 /// Retain the output built in the instance scope. Only structure sources
 /// have a tracker. A cold traversal reads the same mounted description.
-fn install(id: Id, raw: Element) {
+fn install(id: Id, mut raw: Element) {
     with_tree(|t| {
         let Some(i) = t.get_mut(id) else { return };
+        if let Some(f) = &i.fallthrough
+            && let Some(common) = raw.common_mut()
+        {
+            common.bindings.restyle(Rc::clone(f));
+        }
         let owner = i.scope.id().owner_id();
         i.raw = Some(mark_root(
             &mut i.marked,
@@ -2154,7 +2184,7 @@ fn resolve_element(
                         return Some(Element::Empty);
                     }
                     let Mount::Body(body) = &c.mount else { return None };
-                    let made = crate::engine::attempt(|| mount_child(parent, slot, &**body, c.name));
+                    let made = crate::engine::attempt(|| mount_child(parent, slot, &**body, c));
                     let child = match made {
                         Ok(child) => child,
                         Err(failed) => {
@@ -2208,25 +2238,7 @@ fn resolve_element(
             apply_marks();
             let out = resolve(child, splice);
             *range = with_tree(|t| t.get(child).and_then(|i| i.range.clone()));
-            if range.is_some() && c.fallthrough.is_some() {
-                let failure = crate::engine::Failed::fault(format!(
-                    "gui: restyle requires a box root; component `{}` returned a range",
-                    c.name
-                ));
-                contain(failure, parent, Fault::Setup(slot));
-                *range = None;
-                seen.remove(&slot);
-                // A newly mounted child is absent from the old children that resolve tears down.
-                if !before.contains_key(&slot) {
-                    with_tree(|t| t.get_mut(parent).and_then(|p| p.children.remove(&slot)));
-                    unmount(child);
-                }
-                return Some(Element::Empty);
-            }
-            Some(match &c.fallthrough {
-                Some(f) => fall_through(child, out, f),
-                None => out,
-            })
+            Some(out)
         }
         // A box's children and a paragraph's atomic inlines alike.
         // A control node among a box's children gives its rows in its
@@ -2343,11 +2355,13 @@ fn expand_control(
             // while its commit is pending), and a write to its source
             // means a commit is pending.
             scope.control();
+            let modifier = output_modifier(parent, c);
             with_tree(|t| {
                 if let Some(i) = t.get_mut(child) {
                     if let Some(node) = i.node {
                         node.structure(scope);
                     }
+                    i.fallthrough = modifier;
                     i.control = Some(desc.fresh());
                     i.met = Rc::downgrade(c);
                 }
@@ -2512,28 +2526,20 @@ fn marked(mut raw: Element, mark @ (key, place, slot): RootMark, owner: crate::r
     raw
 }
 
-/// Instance `id`'s output `out` with its parent's fallthrough `f` on its
-/// root, the same node as last time when neither changed.
-fn fall_through(id: Id, out: Element, f: &Fallthrough) -> Element {
-    let cached = with_tree(|t| {
-        t.get(id).and_then(|i| {
-            i.styled
-                .as_ref()
-                .filter(|(from, by, _)| from.ptr_eq(&out) && Rc::ptr_eq(by, f))
-                .map(|(_, _, styled)| styled.clone())
-        })
-    });
-    if let Some(styled) = cached {
-        return styled;
-    }
-    let by = Rc::clone(f);
-    let styled = out.clone().restyle(move |s| by(s));
-    with_tree(|t| {
-        if let Some(i) = t.get_mut(id) {
-            i.styled = Some((out, Rc::clone(f), styled.clone()));
+/// A parent forwards its modifier only through its direct output. Once a
+/// box or a layer intervenes its children have their own style boundary.
+fn output_modifier(parent: Id, c: &Rc<ComponentElement>) -> Option<Fallthrough> {
+    let outer = with_tree(|t| {
+        let instance = t.get(parent)?;
+        match instance.raw.as_ref()? {
+            Element::Instance(root) if Rc::ptr_eq(root, c) => instance.fallthrough.clone(),
+            _ => None,
         }
     });
-    styled
+    match (c.fallthrough.clone(), outer) {
+        (Some(inner), Some(outer)) => Some(Rc::new(move |s| outer(inner(s)))),
+        (inner, outer) => inner.or(outer),
+    }
 }
 
 /// A child's step in a path: its key when it has one, else its position.
@@ -2848,8 +2854,11 @@ pub fn use_context<T: Clone + 'static>() -> Option<T> {
 
 /// One instance as the devtools show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct InstanceInfo {
+    /// Component name shown in the inspection tree.
     pub name: &'static str,
+    /// Nesting depth relative to the inspected root.
     pub depth: u32,
     /// The source dependencies of a structure control in this instance.
     pub reads: Vec<SignalRef>,

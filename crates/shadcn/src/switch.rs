@@ -74,6 +74,7 @@ impl Switch {
         self
     }
 
+    /// Controls whether the user can interact with the control.
     #[must_use]
     pub fn disabled<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.disabled = Prop(value.into_value());
@@ -154,13 +155,14 @@ fn look(on: gui::Computed<bool>) -> Div {
         .radius(9999.0)
         .border(1.0)
         .border_color(Color::TRANSPARENT)
-        .shadow(Shadow {
-            x: 0.0,
-            y: 1.0,
-            blur: 2.0,
-            spread: 0.0,
-            color: Color::BLACK.opacity(0.05),
-        })
+        .shadow(
+            Shadow::default()
+                .x(0.0)
+                .y(1.0)
+                .blur(2.0)
+                .spread(0.0)
+                .color(Color::BLACK.opacity(0.05)),
+        )
         .background(track)
         .transition(Properties::ALL)
         .border_color(move || {

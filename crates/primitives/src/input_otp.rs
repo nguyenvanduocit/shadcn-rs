@@ -39,12 +39,16 @@ use crate::listbox::{Bound, Held};
 
 /// Which characters a code takes (vue-input-otp's `REGEXP_ONLY_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum OtpPattern {
     /// Any printable character.
     #[default]
     Any,
+    /// Accepts one ASCII decimal digit per slot.
     Digits,
+    /// Accepts one ASCII letter per slot.
     Chars,
+    /// Accepts one ASCII letter or decimal digit per slot.
     DigitsAndChars,
 }
 
@@ -64,14 +68,26 @@ impl OtpPattern {
 
 /// A code's settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct OtpConfig {
     /// How many characters the code has (`maxlength`).
     pub max_length: usize,
+    /// Filters each incoming grapheme before it joins the code.
     pub pattern: OtpPattern,
+    /// Controls whether the code accepts user input.
     pub availability: Availability,
     /// The label naming it (its [`Label::control`]); none, it is named by
     /// [`OtpNames`].
     pub label: Option<Label>,
+}
+
+impl OtpConfig {
+    setters!(const
+        max_length: usize,
+        pattern: OtpPattern,
+        availability: Availability,
+        label: Option<Label>,
+    );
 }
 
 impl Default for OtpConfig {
@@ -88,8 +104,16 @@ impl Default for OtpConfig {
 
 /// What a screen reader is told the control is when no label names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct OtpNames {
+    /// Accessible name used when no label is attached.
     pub control: String,
+}
+
+impl OtpNames {
+    setters!(
+        control: String,
+    );
 }
 
 impl Default for OtpNames {
@@ -187,6 +211,7 @@ impl Otp {
         self.config.set(config);
     }
 
+    /// Set the accessible name the code input uses when it has no associated label.
     pub fn set_names(self, names: OtpNames) {
         self.names.set(names);
     }

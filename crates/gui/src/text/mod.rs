@@ -1,6 +1,6 @@
 //! Text (ADR-0019): shaped and broken into lines by Parley, fonts found and
 //! fallen back between by fontique, glyphs rasterized by `gui` itself
-//! ([`fonts`], [`raster`]) with Chrome's parameters for the OS ([`gamma`],
+//! (`fonts`, `raster`) with Chrome's parameters for the OS ([`gamma`],
 //! [`settings`]). Inter (sans, variable in `opsz` and `wght`) and Geist Mono
 //! are embedded so text looks the same on every machine.
 //!
@@ -33,7 +33,8 @@ use parley::{
 
 pub use self::access::TextRun;
 pub(crate) use self::fonts::CURVE_EM;
-pub use self::fonts::{Coverage, GlyphContent, GlyphImage, GlyphKey, Glyphs};
+pub use self::fonts::GlyphKey;
+pub use self::fonts::{Coverage, GlyphContent, Glyphs};
 use self::fonts::{Fonts, InkKey};
 pub(crate) use self::fonts::{MONO, SANS};
 use self::gamma::{GammaParams, MaskGamma};
@@ -59,25 +60,28 @@ const PROBE: &str = "x";
 /// U+FFFC OBJECT REPLACEMENT CHARACTER: the text an inline box stands on.
 pub const OBJECT: char = '\u{FFFC}';
 
-/// Bytes of a paragraph in an inline style of their own (`<a>`, `<code>`,
-/// `<strong>`, a Shiki token).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Run {
-    /// The bytes of the paragraph's content this run covers.
-    pub range: Range<usize>,
-    /// The paragraph's text style with the run's own applied on top
-    /// ([`Run::style_in`]). Its line height is not used: a run takes the
-    /// paragraph's lines. Its `underline` and `line_through` are only what
-    /// the run itself declares: the paragraph's are drawn under every run
-    /// anyway (CSS's propagation, which a run cannot undo).
-    pub text: ResolvedText,
-    /// Painted behind the run's glyphs, over the font's height.
-    pub background: Option<Color>,
-    /// Corner radius of that background.
-    pub radius: f32,
-    /// Left and right add space in the line before and after the run; top
-    /// and bottom only grow its background, as CSS pads an inline box.
-    pub padding: Edges<f32>,
+gui_api! {
+    internal
+    /// Bytes of a paragraph in an inline style of their own (`<a>`, `<code>`,
+    /// `<strong>`, a Shiki token).
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Run {
+        /// The bytes of the paragraph's content this run covers.
+        pub range: Range<usize>,
+        /// The paragraph's text style with the run's own applied on top
+        /// ([`Run::style_in`]). Its line height is not used: a run takes the
+        /// paragraph's lines. Its `underline` and `line_through` are only what
+        /// the run itself declares: the paragraph's are drawn under every run
+        /// anyway (CSS's propagation, which a run cannot undo).
+        pub text: ResolvedText,
+        /// Painted behind the run's glyphs, over the font's height.
+        pub background: Option<Color>,
+        /// Corner radius of that background.
+        pub radius: f32,
+        /// Left and right add space in the line before and after the run; top
+        /// and bottom only grow its background, as CSS pads an inline box.
+        pub padding: Edges<f32>,
+    }
 }
 
 impl Run {
@@ -98,31 +102,42 @@ impl Run {
     }
 }
 
-/// Where an inline box ([`InlineSlot`]) sits, relative to the text box,
-/// and whether it shows: a line clamp or an ellipsis can hide it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PlacedBox {
-    pub id: u64,
-    pub bounds: Bounds,
-    pub shown: bool,
+gui_api! {
+    internal
+    /// Where an inline box ([`InlineSlot`]) sits, relative to the text box,
+    /// and whether it shows: a line clamp or an ellipsis can hide it.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct PlacedBox {
+        /// Identity supplied in the matching inline slot.
+        pub id: u64,
+        /// Positioned rectangle relative to the text box.
+        pub bounds: Bounds,
+        /// Whether the box remains visible after wrapping, ellipsis and clamping.
+        pub shown: bool,
+    }
 }
 
-/// A box laid out in a line as a glyph is (an icon, a chip, a button): it
-/// takes its width in the line, wraps with the words around it, and sits
-/// on the baseline by its own (CSS `vertical-align: baseline` of an atomic
-/// inline), the line growing to hold it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct InlineSlot {
-    /// The byte offset in the content of the [`OBJECT`] character it
-    /// stands on (one box to each); a box anywhere else is not placed.
-    pub at: usize,
-    pub width: f32,
-    pub height: f32,
-    /// Its baseline below its top; none puts its bottom edge on the line's
-    /// baseline (an `inline-block` with no line box in it).
-    pub baseline: Option<f32>,
-    /// Names it in [`TextSystem::placed_inline_boxes`].
-    pub id: u64,
+gui_api! {
+    internal
+    /// A box laid out in a line as a glyph is (an icon, a chip, a button): it
+    /// takes its width in the line, wraps with the words around it, and sits
+    /// on the baseline by its own (CSS `vertical-align: baseline` of an atomic
+    /// inline), the line growing to hold it.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct InlineSlot {
+        /// The byte offset in the content of the [`OBJECT`] character it
+        /// stands on (one box to each); a box anywhere else is not placed.
+        pub at: usize,
+        /// Advance occupied by this atomic inline in the line.
+        pub width: f32,
+        /// Vertical extent contributed by this inline.
+        pub height: f32,
+        /// Its baseline below its top; none puts its bottom edge on the line's
+        /// baseline (an `inline-block` with no line box in it).
+        pub baseline: Option<f32>,
+        /// Names it in [`TextSystem::placed_inline_boxes`].
+        pub id: u64,
+    }
 }
 
 /// `content` as a reader or a copy has it: without the [`OBJECT`]s its
@@ -136,17 +151,24 @@ pub fn readable(content: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// What text shapes and draws: `content`, with `runs` (sorted, not
-/// overlapping, on char boundaries) styled on their own, and `boxes` (sorted
-/// by offset) placed in its lines; the rest takes the paragraph's style.
-#[derive(Clone, Copy, Debug)]
-pub struct Paragraph<'a> {
-    pub content: &'a str,
-    pub runs: &'a [Run],
-    pub boxes: &'a [InlineSlot],
+gui_api! {
+    internal
+    /// What text shapes and draws: `content`, with `runs` (sorted, not
+    /// overlapping, on char boundaries) styled on their own, and `boxes` (sorted
+    /// by offset) placed in its lines; the rest takes the paragraph's style.
+    #[derive(Clone, Copy, Debug)]
+    pub struct Paragraph<'a> {
+        /// UTF-8 text to shape as a paragraph.
+        pub content: &'a str,
+        /// Style runs over byte ranges of the paragraph.
+        pub runs: &'a [Run],
+        /// Atomic inlines placed at object replacement characters.
+        pub boxes: &'a [InlineSlot],
+    }
 }
 
 impl<'a> Paragraph<'a> {
+    /// Describe a paragraph with styled runs and no atomic inlines.
     #[must_use]
     pub fn new(content: &'a str, runs: &'a [Run]) -> Self {
         Self {
@@ -169,12 +191,18 @@ impl<'a> From<&'a String> for Paragraph<'a> {
     }
 }
 
-/// Where a caret sits: its top-left and height, relative to the text box.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Caret {
-    pub x: f32,
-    pub y: f32,
-    pub height: f32,
+gui_api! {
+    internal
+    /// Where a caret sits: its top-left and height, relative to the text box.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Caret {
+        /// Horizontal caret position relative to the text box.
+        pub x: f32,
+        /// Top of the caret relative to the text box.
+        pub y: f32,
+        /// Vertical extent of the caret in logical pixels.
+        pub height: f32,
+    }
 }
 
 /// A move of a caret through text, as the keys of a text field make it.
@@ -183,17 +211,21 @@ pub enum Step {
     /// One grapheme cluster left or right on screen (the arrow keys), across
     /// a change of direction as the eye reads it.
     Left,
+    /// Move one visual grapheme cluster to the right.
     Right,
     /// To the start of the word left of the caret, or past the end of the
     /// word right of it (Alt or Ctrl with an arrow).
     WordLeft,
+    /// Move past the word to the right.
     WordRight,
     /// To the start or end of the caret's line as it wraps (Home, End,
     /// Cmd with an arrow on macOS).
     LineStart,
+    /// Move to the end of the current wrapped line.
     LineEnd,
     /// A line up or down, keeping the caret's horizontal position.
     Up,
+    /// Move down a line while preserving horizontal caret position.
     Down,
     /// Where Backspace deletes back to: the character before the caret, or
     /// the whole cluster for an emoji or a line break (as `PlainEditor`).
@@ -400,15 +432,22 @@ impl Lines {
     }
 }
 
-/// What a paragraph takes ([`TextSystem::metrics`]): its width and height,
-/// and its first and last baselines below its top; none when it has no
-/// line box (no text and no inline box).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TextMetrics {
-    pub width: f32,
-    pub height: f32,
-    pub first_baseline: Option<f32>,
-    pub last_baseline: Option<f32>,
+gui_api! {
+    internal
+    /// What a paragraph takes ([`TextSystem::metrics`]): its width and height,
+    /// and its first and last baselines below its top; none when it has no
+    /// line box (no text and no inline box).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct TextMetrics {
+        /// Width of the measured text in logical pixels.
+        pub width: f32,
+        /// Height occupied by the measured lines.
+        pub height: f32,
+        /// First baseline below the top of the text box, if present.
+        pub first_baseline: Option<f32>,
+        /// Last baseline below the top of the text box, if present.
+        pub last_baseline: Option<f32>,
+    }
 }
 
 impl TextMetrics {
@@ -706,6 +745,7 @@ fn padding_of(id: u64) -> Option<u32> {
 }
 
 impl TextSystem {
+    /// Create a text system with its own shaping and layout caches.
     #[must_use]
     pub fn new() -> Self {
         let settings = settings::read_with_override();
@@ -2085,7 +2125,7 @@ impl TextSystem {
         });
     }
 
-    /// Where `p`'s inline boxes ([`Paragraph::boxes`]) sit, relative to
+    /// Where `p`'s inline boxes (`Paragraph::boxes`) sit, relative to
     /// the text box, and whether each shows: one on a line a clamp hides,
     /// or that a cut drops on the last line (its place taken by the
     /// ellipsis, or past it), does not (css-overflow-3 §5.1 hides what the
@@ -2341,7 +2381,7 @@ impl TextSystem {
     /// glyphs go straight into the target's items, and what it works in
     /// (the pieces, a line's runs, the glyphs an underline skips, the
     /// gaps, the lines and backgrounds held until the glyphs are down) is
-    /// scratch the system keeps ([`DrawScratch`]).
+    /// scratch the system keeps (`DrawScratch`).
     pub fn draw<'p>(
         &mut self,
         target: &mut Target<'_>,
@@ -4336,20 +4376,24 @@ fn balance(layout: &mut Layout<u32>, width: f32, most: usize, broken: &mut u64) 
     fit
 }
 
-/// Where a frame's primitives are recorded: the scene's items, its scale
-/// and the clip that applies.
-pub struct Target<'a> {
-    pub items: &'a mut Vec<Item>,
-    /// Physical pixels per logical pixel.
-    pub scale: f32,
-    /// The physical size painted.
-    pub size: (u32, u32),
-    /// What is recorded at all, in the target's space (Chromium's cull
-    /// rect): text lines outside it are left out.
-    pub cull: Option<Bounds>,
-    /// Whether box edges snap to device pixels: only where the transform to
-    /// the screen keeps the pixel grid (ADR-0020).
-    pub snap: bool,
+gui_api! {
+    internal
+    /// Where a frame's primitives are recorded: the scene's items, its scale
+    /// and the clip that applies.
+    pub struct Target<'a> {
+        /// Display list to which painted text primitives are appended.
+        pub items: &'a mut Vec<Item>,
+        /// Physical pixels per logical pixel.
+        pub scale: f32,
+        /// The physical size painted.
+        pub size: (u32, u32),
+        /// What is recorded at all, in the target's space (Chromium's cull
+        /// rect): text lines outside it are left out.
+        pub cull: Option<Bounds>,
+        /// Whether box edges snap to device pixels: only where the transform to
+        /// the screen keeps the pixel grid (ADR-0020).
+        pub snap: bool,
+    }
 }
 
 impl Target<'_> {

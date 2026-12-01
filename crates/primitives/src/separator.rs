@@ -17,10 +17,19 @@ use gui::{Axis, Div, Role};
 
 /// What a separator is to assistive technology.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Separator {
+    /// Axis along which the separator runs.
     pub orientation: Axis,
     /// Shown only, not read (shadcn's default).
     pub decorative: bool,
+}
+
+impl Separator {
+    setters!(const
+        orientation: Axis,
+        decorative: bool,
+    );
 }
 
 impl Separator {
@@ -30,6 +39,7 @@ impl Separator {
         decorative: true,
     };
 
+    /// Chooses the axis and whether assistive technology should ignore the separator.
     #[must_use]
     pub const fn new(orientation: Axis, decorative: bool) -> Self {
         Self {

@@ -37,6 +37,7 @@ macro_rules! groups {
         impl DesignHandle {
             $(
                 $(#[$doc])*
+                /// Reads the current component settings from the active design.
                 #[must_use]
                 pub fn $name(self) -> $ty {
                     self.groups().$name.get()

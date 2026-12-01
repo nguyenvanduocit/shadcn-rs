@@ -117,6 +117,7 @@ pub(crate) struct PanelStyle {
     pub(crate) look: ModalLook,
 }
 
+/// Accumulates the title, body and actions for one modal instance.
 pub struct ModalPanel<'s, Kind> {
     panel: Panel,
     brand: Brand<'s>,
@@ -128,8 +129,10 @@ impl<K> Styled for ModalPanel<'_, K> {
         self.panel.surface.style_and_bindings()
     }
 }
+/// Scopes footer actions to the kind of modal that owns them.
 pub struct ModalFooter<K>(PhantomData<K>);
 impl<K> Parts<'_, ModalFooter<K>> {
+    /// Adds a control that dismisses the enclosing panel.
     pub fn close(self, close: impl Into<Div>) -> Self {
         let button = close.into();
         self.child(gui::component::once::component(move || {
@@ -141,10 +144,12 @@ impl<K> Parts<'_, ModalFooter<K>> {
     }
 }
 impl<K> ModalPanel<'_, K> {
+    /// Adds the supplied child at this position in the component.
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.panel.body.push(child.into_element());
         self
     }
+    /// Supplies secondary text describing the component.
     pub fn description(mut self, label: impl Into<ModalTitle>) -> Self {
         let t = use_theme();
         self.panel.description = Some(
@@ -158,24 +163,29 @@ impl<K> ModalPanel<'_, K> {
         );
         self
     }
+    /// Adds the footer content below the main body.
     pub fn footer(mut self, f: impl for<'s> FnOnce(Parts<'s, ModalFooter<K>>) -> Parts<'s, ModalFooter<K>>) -> Self {
         self.panel
             .body
             .push(build(self.panel.footer.clone(), ModalFooter(PhantomData), f).into_element());
         self
     }
+    /// Visually hides the panel header.
     pub fn hidden_header(mut self) -> Self {
         self.panel.hidden_header = true;
         self
     }
+    /// Applies the supplied text transformation to the panel title.
     pub fn title_style(mut self, f: impl FnOnce(Text) -> Text) -> Self {
         self.panel.title = f(self.panel.title);
         self
     }
+    /// Sets the node name used by inspection and test queries.
     pub fn named(mut self, name: &'static str) -> Self {
         self.panel.surface = self.panel.surface.named(name);
         self
     }
+    /// Wraps the panel body in the supplied container.
     pub fn inner(mut self, wrapper: Div) -> Self {
         self.panel.inner = Some(wrapper);
         self
@@ -183,12 +193,14 @@ impl<K> ModalPanel<'_, K> {
 }
 
 impl ModalPanel<'_, DialogProps> {
+    /// Controls whether the panel includes its built-in close button.
     pub fn close_button(mut self, shown: bool) -> Self {
         self.panel.look.close_button = shown;
         self
     }
 }
 impl ModalPanel<'_, crate::sheet::SheetSide> {
+    /// Controls whether the panel includes its built-in close button.
     pub fn close_button(mut self, shown: bool) -> Self {
         self.panel.look.close_button = shown;
         self
@@ -197,6 +209,7 @@ impl ModalPanel<'_, crate::sheet::SheetSide> {
 
 type MountModal<P> = fn(P, Bind<bool>, bool) -> (Modal, Value<bool>);
 
+/// Connects a titled panel and optional trigger to the modal’s open state.
 pub struct ModalRoot<P> {
     pub(crate) props: P,
     open: Bind<bool>,
@@ -213,22 +226,27 @@ impl<P> Styled for ModalRoot<P> {
     }
 }
 impl<P> ModalRoot<P> {
+    /// Connects the supplied trigger to the component’s interaction state.
     pub fn trigger(mut self, trigger: impl Into<Div>) -> Self {
         self.trigger = Some(trigger.into());
         self
     }
+    /// Shows the supplied trigger while the predicate is true.
     pub fn trigger_when(mut self, shown: impl Fn() -> bool + 'static, trigger: impl Into<Div>) -> Self {
         self.trigger_when = Some(Rc::new(shown));
         self.trigger(trigger)
     }
+    /// Binds whether the panel is open to the supplied model.
     pub fn open(mut self, open: impl Into<Model<bool>>) -> Self {
         self.open = self.open.with_model(open);
         self
     }
+    /// Sets the initial open state for an uncontrolled panel.
     pub fn default_open(mut self, open: bool) -> Self {
         self.open = self.open.with_default(open);
         self
     }
+    /// Reports the updated open state to the supplied callback.
     pub fn on_open_change(mut self, f: impl Into<gui::Callback<bool>>) -> Self {
         self.open = self.open.on_change(f);
         self
@@ -313,10 +331,21 @@ pub(crate) fn modal_root<K, P>(
     }
 }
 
+/// Controls modality and dismissal of the dialog.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct DialogProps {
-    pub(crate) modal: Value<bool>,
-    pub(crate) veto: Option<Veto>,
+    /// Modality policy for the open panel.
+    pub modal: Value<bool>,
+    /// Callback consulted before dismissal.
+    pub veto: Option<Veto>,
+}
+
+impl DialogProps {
+    setters!(
+        modal: Value<bool>,
+        veto: Option<Veto>,
+    );
 }
 impl Default for DialogProps {
     fn default() -> Self {
@@ -336,15 +365,16 @@ pub(crate) fn read_policy<T: Copy>(policy: &Value<T>) -> T {
 
 pub(crate) fn mount_dialog(props: DialogProps, open: Bind<bool>, described: bool) -> (Modal, Value<bool>) {
     let overlay = props.modal.clone();
-    let dialog = Dialog::new(gui::component::once::use_model(open), move || DialogOptions {
-        modal: read_policy(&props.modal),
-        veto: props.veto.clone(),
-        described,
-        ..Default::default()
+    let dialog = Dialog::new(gui::component::once::use_model(open), move || {
+        DialogOptions::default()
+            .modal(read_policy(&props.modal))
+            .veto(props.veto.clone())
+            .described(described)
     });
     (Modal::Dialog(dialog), overlay)
 }
 
+/// Creates a titled dialog whose panel is assembled from scoped parts.
 pub fn dialog(
     title: impl Into<ModalTitle>,
     make: impl for<'s> FnOnce(ModalPanel<'s, DialogProps>) -> ModalPanel<'s, DialogProps>,
@@ -374,10 +404,12 @@ pub fn dialog(
     )
 }
 impl ModalRoot<DialogProps> {
+    /// Controls whether the open panel restricts interaction with the rest of the app.
     pub fn modal<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.props.modal = value.into_value();
         self
     }
+    /// Installs a callback that can veto dismissal.
     pub fn on_dismiss(mut self, f: impl Into<Veto>) -> Self {
         self.props.veto = Some(f.into());
         self
@@ -398,7 +430,7 @@ pub(crate) fn dialog_overlay() -> Div {
             .background(move || t.ink(design.colors().backdrop.tint))
             .backdrop(move || {
                 let blur = design.colors().backdrop.blur;
-                (blur > 0.0).then(|| gui::Backdrop::blur(blur))
+                (blur > 0.0).then(|| gui::Backdrop::new(blur))
             }),
     )
 }

@@ -5,10 +5,9 @@ use std::time::Duration;
 use gui::prelude::*;
 use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon, text};
 use shadcn::{
-    BadgeVariant, ButtonSize, ButtonVariant, CodeBlockContentProps, CodeBlockLine, CodeBlockLineVariant,
-    CodeBlockProps, CodeBlockSize, CodeBlockVariant, SheetSide, TraceStatus, badge, button, code_block,
-    code_block_lines, dialog, sheet, spinner, trace, trace_action, trace_collapsible, trace_description,
-    trace_end_icon, trace_icon, trace_line, trace_title,
+    BadgeVariant, ButtonSize, ButtonVariant, CodeBlockContentProps, CodeBlockLineVariant, CodeBlockProps,
+    CodeBlockSize, CodeBlockVariant, SheetSide, TraceStatus, badge, button, code_block, dialog, sheet, spinner, trace,
+    trace_action, trace_collapsible, trace_description, trace_end_icon, trace_icon, trace_line, trace_title,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -19,17 +18,9 @@ fn step(status: Option<TraceStatus>, glyph: impl IntoElement, title: &str) -> Di
 
 /// A command's output: `<CodeBlock size="sm" :variant><CodeBlockContent wrap class="max-h-64">`.
 fn output(code: &str, variant: CodeBlockVariant) -> Div {
-    let p = CodeBlockProps {
-        size: CodeBlockSize::Sm,
-        variant,
-    };
-    let c = CodeBlockContentProps {
-        wrap: true,
-        ..CodeBlockContentProps::default()
-    };
-    code_block(p, c, code_block_lines(code))
-        .content_style(|c| c.max_height(256.0))
-        .build()
+    let p = CodeBlockProps::default().size(CodeBlockSize::Sm).variant(variant);
+    let c = CodeBlockContentProps::default().wrap(true);
+    code_block(p, c, code).content_style(|c| c.max_height(256.0)).build()
 }
 
 fn ran(open: &Signal<bool>, title: &str, code: &str) -> Element {
@@ -238,22 +229,26 @@ const CHANGED: [Changed; 2] = [
 ];
 
 /// A diff as code block lines: `+` added, `-` removed, the hunk header as is.
-fn diff_lines(diff: &str) -> Vec<CodeBlockLine> {
-    diff.split('\n')
-        .map(|l| {
-            if l.starts_with("@@") {
-                // Vue also mutes the hunk header (`text-muted-foreground` on
-                // its line); `CodeBlockLine` takes no class of its own here.
-                return CodeBlockLine::new(l, CodeBlockLineVariant::Default);
+fn diff_block(p: CodeBlockProps, diff: &'static str) -> shadcn::CodeBlock<'static> {
+    let lines: Vec<_> = diff.lines().collect();
+    let source = lines
+        .iter()
+        .map(|line| {
+            if line.starts_with("@@") {
+                *line
+            } else {
+                line.get(1..).unwrap_or_default()
             }
-            let variant = match l.chars().next() {
-                Some('+') => CodeBlockLineVariant::Added,
-                Some('-') => CodeBlockLineVariant::Removed,
-                _ => CodeBlockLineVariant::Default,
-            };
-            CodeBlockLine::new(l.get(1..).unwrap_or_default(), variant)
         })
-        .collect()
+        .collect::<Vec<_>>()
+        .join("\n");
+    code_block(p, CodeBlockContentProps::default(), source).mark(move |index, _| {
+        match lines.get(index).and_then(|line| line.chars().next()) {
+            Some('+') => CodeBlockLineVariant::Added,
+            Some('-') => CodeBlockLineVariant::Removed,
+            _ => CodeBlockLineVariant::Default,
+        }
+    })
 }
 
 /// `TraceCommitDemo.vue`: a commit that opens to the files it changed, each
@@ -271,7 +266,7 @@ fn commit(open: &Signal<bool>) -> Div {
                 .title_style(|t| t.font_family(FontFamily::GEIST_MONO))
                 .description(format!("{} additions, {} deletions", f.additions, f.deletions))
                 .child(
-                    code_block(p, CodeBlockContentProps::default(), diff_lines(f.diff))
+                    diff_block(p, f.diff)
                         .margin_x(24.0)
                         .margin_bottom(24.0)
                         .width(Length::Auto)

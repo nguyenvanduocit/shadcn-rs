@@ -16,10 +16,13 @@ use gui::{Computed, Div, Element, div, text_bound};
 use primitives::range_calendar::RangeCalendar;
 pub use primitives::range_calendar::{DateRange, RangeDay, RangeEnd, RangeOptions};
 
+/// Carries the selection rules specific to date ranges.
 #[derive(Clone)]
 pub struct RangeCalendarSettings(Prop<RangeOptions>);
+/// A calendar configured for range selection.
 pub type RangeCalendarPicker = CalendarRoot<DateRange, RangeCalendarSettings>;
 
+/// Starts a date picker whose selection consists of two range endpoints.
 pub fn range_calendar() -> RangeCalendarPicker {
     CalendarRoot::new(
         "range-calendar",
@@ -27,18 +30,22 @@ pub fn range_calendar() -> RangeCalendarPicker {
     )
 }
 impl RangeCalendarPicker {
+    /// Configures how the picker accepts range endpoints.
     pub fn range_options<M>(mut self, v: impl IntoValue<RangeOptions, M>) -> Self {
         self.kind.0 = Prop(v.into_value());
         self
     }
+    /// Controls whether a range may span unavailable dates.
     pub fn allow_non_contiguous_ranges<M>(mut self, value: impl IntoValue<bool, M>) -> Self {
         self.kind.0 = update(self.kind.0, Prop(value.into_value()), |o, v| o.non_contiguous = v);
         self
     }
+    /// Limits the number of days in a selected range.
     pub fn maximum_days<M>(mut self, v: impl IntoValue<u32, M>) -> Self {
         self.kind.0 = update(self.kind.0, Prop(v.into_value()), |o, v| o.maximum_days = Some(v));
         self
     }
+    /// Chooses which endpoint stays fixed when editing a range.
     pub fn fixed_date<M>(mut self, v: impl IntoValue<RangeEnd, M>) -> Self {
         self.kind.0 = update(self.kind.0, Prop(v.into_value()), |o, v| o.fixed = Some(v));
         self
@@ -95,6 +102,7 @@ impl IntoElement for RangeCalendarPicker {
     }
 }
 
+/// Creates the navigation header for a date-range grid.
 pub fn range_calendar_header() -> Div {
     div()
         .named("range-calendar-header")
@@ -106,6 +114,7 @@ pub fn range_calendar_header() -> Div {
         .width(pct(100.0))
 }
 
+/// Displays the supplied month heading above a date-range grid.
 #[must_use]
 pub fn range_calendar_heading<M>(heading: impl IntoValue<String, M>) -> impl IntoElement {
     let heading = Prop(heading.into_value());
@@ -116,6 +125,7 @@ pub fn range_calendar_heading<M>(heading: impl IntoValue<String, M>) -> impl Int
         .font_weight(500)
 }
 
+/// Fills selected dates with the accent colour and rounds the supplied range edges.
 pub fn range_calendar_cell<S, L, R>(
     selected: impl IntoValue<bool, S>,
     left: impl IntoValue<bool, L>,

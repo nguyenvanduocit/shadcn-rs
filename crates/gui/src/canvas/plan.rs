@@ -207,6 +207,7 @@ impl Run {
     /// An object too small to draw over `r` (x, y, width, height): its
     /// area in each pixel it covers, weighted by its alpha, into the dust.
     fn dust(&mut self, r: [f32; 4], color: Color) {
+        let color = color.normalized();
         let Some([x0, y0, x1, y1]) = self.cut_mark(r) else {
             return;
         };

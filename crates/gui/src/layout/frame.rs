@@ -15,46 +15,59 @@ use crate::text::{InlineSlot, Run};
 
 use super::Changes;
 
-/// How a node's box is painted.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Look {
-    pub background: Option<Color>,
-    pub border: Edges<f32>,
-    pub border_color: Option<Color>,
-    /// Its shape as asked; paint resolves its radii against the box it
-    /// paints (`Shape::used`).
-    pub shape: crate::shape::Shape,
-    pub shadows: crate::style::Shadows,
-    pub ring: Option<Ring>,
-    pub decoration: crate::shape::Decoration,
-    /// How far past its border box it takes the pointer.
-    pub hit_slop: Edges<f32>,
-    /// Its own opacity (CSS `opacity`): below 1 it and its children paint
-    /// aside as one group, composited at it, so an ancestor's is not theirs.
-    pub opacity: f32,
-    /// It paints nothing and takes no pointer: it or an ancestor is
-    /// `invisible` or dormant, or an inline its paragraph's clamp hides.
-    pub invisible: bool,
-    /// Of those, dormancy alone ([`crate::Div::dormant`]) hides it: it is
-    /// still a member of its lists ([`Frame::navigable`]).
-    pub dormant: bool,
-    pub effects: Effects,
-    /// The scale and turn its painting takes, with its children's.
-    pub transform: Painted,
-    /// The content provided to the node that its effects resolve against
-    /// (`currentColor`, the `ch` unit); without effects, its shape alone
-    /// (no colour).
-    pub text: ResolvedText,
+gui_api! {
+    internal
+    /// How a node's box is painted.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Look {
+        /// Solid colour behind this node's content.
+        pub background: Option<Color>,
+        /// Used border thickness on each physical edge.
+        pub border: Edges<f32>,
+        /// Colour of the node's border, when painted.
+        pub border_color: Option<Color>,
+        /// Its shape as asked; paint resolves its radii against the box it
+        /// paints (`Shape::used`).
+        pub shape: crate::shape::Shape,
+        /// Shadows painted around the resolved outline.
+        pub shadows: crate::style::Shadows,
+        /// Optional outline drawn at its configured offset.
+        pub ring: Option<Ring>,
+        /// Additional edge, inset, border and backdrop painting.
+        pub decoration: crate::shape::Decoration,
+        /// How far past its border box it takes the pointer.
+        pub hit_slop: Edges<f32>,
+        /// Its own opacity (CSS `opacity`): below 1 it and its children paint
+        /// aside as one group, composited at it, so an ancestor's is not theirs.
+        pub opacity: f32,
+        /// It paints nothing and takes no pointer: it or an ancestor is
+        /// `invisible` or dormant, or an inline its paragraph's clamp hides.
+        pub invisible: bool,
+        /// Of those, dormancy alone ([`crate::Div::dormant`]) hides it: it is
+        /// still a member of its lists ([`Frame::navigable`]).
+        pub dormant: bool,
+        /// Gradient, mask and filter operations for this node.
+        pub effects: Effects,
+        /// The scale and turn its painting takes, with its children's.
+        pub transform: Painted,
+        /// The content provided to the node that its effects resolve against
+        /// (`currentColor`, the `ch` unit); without effects, its shape alone
+        /// (no colour).
+        pub text: ResolvedText,
+    }
 }
 
 /// What a node draws inside its box.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Content {
+    /// No independent content to draw inside this box.
     None,
+    /// A shaped paragraph and its resolved typography.
     Text {
         /// Shared with the layout tree (and the leaf the layout pool
         /// measures), as `runs` is, so writing the node anew copies neither.
         content: Arc<str>,
+        /// Typography used to shape and position the displayed text.
         text: ResolvedText,
         /// Parts of `content` styled on their own; empty when it has one style.
         runs: Rc<[Run]>,
@@ -64,30 +77,46 @@ pub enum Content {
         /// gives `content` without them.
         boxes: Vec<InlineSlot>,
     },
+    /// Rasterized vector icon.
     Icon {
+        /// Icon glyph selected for this node.
         icon: Icon,
+        /// Resolved tint applied to the icon.
         color: Color,
+        /// Stroke thickness requested for the icon.
         stroke_width: f32,
     },
+    /// Vector paths painted in declaration order.
     Figures(Vec<crate::figure::Figure>),
     /// A picture laid into the content box when painted.
     Drawn(crate::chunk::Drawing),
+    /// Image clipped to the node's corners.
     Image {
+        /// Source pixels to draw into the content box.
         source: crate::image::ImageSource,
+        /// Resolved image clipping radii.
         radius: Corners,
     },
+    /// Text field contents and presentation state.
     Input {
         /// What the input shows: its value with any composition in it,
         /// its text shared with its leaf ([`crate::edit::Shown`]).
         edit: crate::edit::Shown,
         /// The byte range of `edit.text` an input method is composing.
         preedit: Option<(usize, usize)>,
+        /// Text displayed when the input has no value.
         placeholder: String,
+        /// Tint used for placeholder text.
         placeholder_color: Color,
+        /// Highlight colour for the selected range.
         selection_color: Color,
+        /// Typography used to shape and position the displayed text.
         text: ResolvedText,
+        /// Whether the field owns keyboard focus in this frame.
         focused: bool,
+        /// Whether the field supports multiple lines.
         multiline: bool,
+        /// Input mode advertised for the focused field.
         mode: InputMode,
     },
 }
@@ -95,7 +124,7 @@ pub enum Content {
 /// Scroll state of a scroll container.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scroll {
-    /// The offset as laid out and drawn: [`Self::pos`] in pixels.
+    /// The offset as laid out and drawn: `Self::pos` in pixels.
     pub offset: (f32, f32),
     /// What the offset moves its children by, in whole device pixels
     /// (ADR-0020): their paint space is the container's, this applied as a
@@ -110,7 +139,7 @@ pub struct Scroll {
     pub(crate) end: crate::compositor::motion::Exact,
     /// Colour of the scrollbar thumb: the container's text colour, faded.
     pub thumb: Color,
-    /// How many times the UI jumped the offset ([`crate::scroll::Move`]):
+    /// How many times the UI jumped the offset (`crate::scroll::Move`):
     /// another in a commit stops what the compositor moves by itself there
     /// (a fling), never the reader's input (ADR-0032, I4).
     pub generation: u64,
@@ -121,8 +150,11 @@ pub struct Scroll {
 /// the space above it, the side its layer opened on).
 #[derive(Clone, Debug)]
 pub struct Moving {
+    /// Time functions sampled to animate this node.
     pub curves: std::sync::Arc<crate::motion::Curves>,
+    /// Transform to which the sampled motion is applied.
     pub transform: crate::style::Transform,
+    /// Accumulated displacement inherited from the space above the node.
     pub above: (f32, f32),
     pub(crate) opened: Option<crate::placement::Placement>,
 }
@@ -137,7 +169,7 @@ impl PartialEq for Moving {
 }
 
 /// One laid-out node. Its geometry (its boxes, offset, clip and scroll)
-/// is layout's to write and read only through a [`Sight`].
+/// is layout's to write and read only through a `Sight`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrameNode {
     /// Who it is across frames (ADR-0026, "Node identity").
@@ -145,6 +177,7 @@ pub struct FrameNode {
     /// Its last step in the tree: its key, or its place among its
     /// siblings. Its whole path is derived ([`Frame::path_of`]).
     pub seg: PathSeg,
+    /// Optional static name assigned by the application for inspection.
     pub name: Option<&'static str>,
     /// The border box in window pixels: `space` moved by `offset`.
     pub(in crate::layout) bounds: Bounds,
@@ -176,7 +209,9 @@ pub struct FrameNode {
     pub layer: usize,
     /// The parent within the same layer.
     pub parent: Option<usize>,
+    /// Resolved box painting for this frame.
     pub look: Look,
+    /// What is painted in the box's content area.
     pub content: Content,
     pub(in crate::layout) scroll: Option<Scroll>,
 }
@@ -222,43 +257,43 @@ sights!(
 );
 
 impl FrameNode {
-    /// The border box in window pixels ([`Sight`]).
+    /// The border box in window pixels (`Sight`).
     #[must_use]
     pub fn bounds(&self, _: impl Sight) -> Bounds {
         self.bounds
     }
 
-    /// The box inside padding and border ([`Sight`]).
+    /// The box inside padding and border (`Sight`).
     #[must_use]
     pub fn content_box(&self, _: impl Sight) -> Bounds {
         self.content_box
     }
 
-    /// The border box in the node's paint space ([`Sight`]).
+    /// The border box in the node's paint space (`Sight`).
     #[must_use]
     pub fn space(&self, _: impl Sight) -> Bounds {
         self.space
     }
 
-    /// The content box in the paint space ([`Sight`]).
+    /// The content box in the paint space (`Sight`).
     #[must_use]
     pub fn space_content(&self, _: impl Sight) -> Bounds {
         self.space_content
     }
 
-    /// What takes the paint space to the window ([`Sight`]).
+    /// What takes the paint space to the window (`Sight`).
     #[must_use]
     pub fn offset(&self, _: impl Sight) -> (f32, f32) {
         self.offset
     }
 
-    /// What it may paint into, when an ancestor clips ([`Sight`]).
+    /// What it may paint into, when an ancestor clips (`Sight`).
     #[must_use]
     pub fn clip(&self, _: impl Sight) -> Option<Bounds> {
         self.clip
     }
 
-    /// Its scroll, as a scroll container ([`Sight`]).
+    /// Its scroll, as a scroll container (`Sight`).
     #[must_use]
     pub fn scroll(&self, _: impl Sight) -> Option<Scroll> {
         self.scroll
@@ -377,31 +412,38 @@ impl Behaviour {
     }
 }
 
-/// A layer: its root node and the box it was placed against.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Layer {
-    pub root: usize,
-    /// The node it was declared in (its anchor): what its root's derived
-    /// path ([`Frame::path_of`]) and "is below" ([`Frame::up`]) continue
-    /// from.
-    pub owner: Option<usize>,
-    pub anchor: Option<Bounds>,
-    /// The live invoker whose subtree its Tab stops follow
-    /// ([`crate::Deferred::tab_after`]).
-    pub tab_after: Option<crate::NodeRef>,
+gui_api! {
+    internal
+    /// A layer: its root node and the box it was placed against.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Layer {
+        /// Index of the layer's root in the frame node table.
+        pub root: usize,
+        /// The node it was declared in (its anchor): what its root's derived
+        /// path ([`Frame::path_of`]) and "is below" ([`Frame::up`]) continue
+        /// from.
+        pub owner: Option<usize>,
+        /// Window-space rectangle used to position the layer, if anchored.
+        pub anchor: Option<Bounds>,
+        /// The live invoker whose subtree its Tab stops follow
+        /// ([`crate::Deferred::tab_after`]).
+        pub tab_after: Option<crate::NodeRef>,
+    }
 }
 
 /// A whole laid-out frame, in paint order: the main tree depth-first, then
 /// each layer. Kept across passes by the layout tree, which writes in place
-/// the nodes that changed and says which in [`Frame::changes`] (ADR-0013).
+/// the nodes that changed and says which in `Frame::changes` (ADR-0013).
 #[derive(Clone, Default)]
 pub struct Frame {
     pub(super) refs: FrameRefs,
     pub(crate) row_roles: foldhash::HashMap<NodeId, crate::access::RowRole>,
     pub(crate) row_faults: foldhash::HashMap<NodeId, crate::access::RowFault>,
+    /// Laid-out nodes indexed by frame-local indices.
     pub nodes: Vec<FrameNode>,
     /// Shared with the layout tree, which keeps each node's.
     pub(crate) behaviour: Vec<Rc<Behaviour>>,
+    /// Layers presented above the main tree in stacking order.
     pub layers: Vec<Layer>,
     pub(in crate::layout) viewport: Bounds,
     /// The device pixels to the logical one it was laid out at
@@ -553,7 +595,7 @@ impl Frame {
     pub(crate) fn ref_index(&self, name: crate::NodeRef) -> Option<usize> {
         self.refs.carriers.get(&name)?.first().copied()
     }
-    /// The window's box it was laid out in ([`Sight`]).
+    /// The window's box it was laid out in (`Sight`).
     #[must_use]
     pub fn viewport(&self, _: impl Sight) -> Bounds {
         self.viewport

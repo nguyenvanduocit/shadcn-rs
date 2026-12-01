@@ -7,10 +7,13 @@ use primitives::separator::Separator;
 
 use crate::theme::{ColorRole, Tone, use_theme};
 
+/// Chooses which axis the dividing line spans.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Orientation {
+    /// Uses the horizontal axis for layout.
     #[default]
     Horizontal,
+    /// Uses the vertical axis for layout.
     Vertical,
 }
 
@@ -25,6 +28,7 @@ impl Orientation {
     }
 }
 
+/// Draws a horizontal or vertical rule using the theme’s border colour.
 #[must_use]
 pub fn separator(orientation: Orientation) -> Div {
     let t = use_theme();

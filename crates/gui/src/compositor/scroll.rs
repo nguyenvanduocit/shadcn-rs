@@ -89,7 +89,7 @@ pub(super) fn visits() -> u64 {
 type Owed = Exact;
 
 /// Where the gesture's events, summed, put the content: the samples a
-/// prediction is made from. Exactly ([`super::motion`]).
+/// prediction is made from. Exactly (`super::motion`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScrollPredictor {
     /// (nanoseconds on the frame clock, the gesture's total so far).
@@ -183,6 +183,7 @@ impl ScrollPredictor {
 
     /// The gesture's speed at its end, pixels a second, from its last events.
     #[must_use]
+    #[cfg(any(test, feature = "testing"))]
     pub fn velocity(&self) -> (f32, f32) {
         let n = self.samples.len();
         let (Some(&(t0, p0)), Some(&(t1, p1))) = (self.samples.get(n.saturating_sub(3)), self.samples.last()) else {
@@ -279,10 +280,10 @@ impl Fling {
     }
 
     /// How far it has carried the content by `at`, exactly
-    /// ([`super::motion`]): a function of time alone, computed in `f64` and
+    /// (`super::motion`): a function of time alone, computed in `f64` and
     /// rounded to a unit, so the fling handed to another compositor
     /// ([`super::Accepted`]) carries the content the same way on. It ends
-    /// where it stops moving ([`Self::lasts`]), whenever the frame that
+    /// where it stops moving (`Self::lasts`), whenever the frame that
     /// finds it stopped comes: where it ends is no frame's to decide.
     #[must_use]
     pub fn at(&self, at: impl Moment) -> Exact {

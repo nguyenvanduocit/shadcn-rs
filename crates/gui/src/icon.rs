@@ -1,5 +1,5 @@
 //! Lucide icons (ISC licence), embedded as SVG and read once into paths
-//! ([`crate::svg`]), and icons whose SVG a design system supplies
+//! (`crate::svg`), and icons whose SVG a design system supplies
 //! ([`SvgIcon`]). The renderer rasterizes an icon on the GPU, once per
 //! device size and stroke width, into the coverage atlas and tints it in
 //! the shader; a scaled or turned icon is drawn as its paths (ADR-0017).
@@ -14,7 +14,7 @@ macro_rules! icons {
         /// supplies as SVG.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum Icon {
-            $($variant,)*
+            $(#[doc = concat!("Draw the embedded Lucide `", $file, "` glyph.")] $variant,)*
             /// An icon read from SVG its owner supplies (`shadcn`'s icon
             /// libraries), drawn like the embedded ones.
             Svg(&'static SvgIcon),
@@ -182,7 +182,7 @@ icons! {
     X => "x",
 }
 
-/// An icon whose SVG its owner supplies, in the subset [`crate::svg`] reads.
+/// An icon whose SVG its owner supplies, in the subset `crate::svg` reads.
 /// It lives in a `static`, and is read into paths once, the first time it is
 /// drawn. Two are the same icon when they are the same `static`.
 pub struct SvgIcon {

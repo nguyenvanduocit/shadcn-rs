@@ -39,16 +39,48 @@ fn day(y: i32, m: u8, d: u8) -> CalendarDate {
     CalendarDate::new(y, m, d).expect("a real day")
 }
 
+#[test]
+fn checked_date_values_preserve_only_representable_segments_and_endpoints() {
+    use primitives::date::SystemDate;
+    let system = CalendarSystem::Gregorian;
+    let leap = day(2024, 2, 29);
+    assert_eq!(SystemDate::new(system, 2024, 2, 29), Some(system.fields(leap)));
+    for (year, month, day) in [(2023, 2, 29), (2024, 0, 1), (2024, 2, 0), (10000, 1, 1)] {
+        assert!(SystemDate::new(system, year, month, day).is_none());
+    }
+    assert!(Time::new(Precision::Hour, Some(1), Some(59), Some(59)).is_none());
+    assert!(Time::new(Precision::Second, Some(23), Some(59), Some(60)).is_none());
+    assert_eq!(
+        Time::new(Precision::Minute, Some(23), None, None)
+            .expect("partial")
+            .hour(),
+        Some(23)
+    );
+    assert!(DateEntry::new(system, Precision::Minute, Some(leap), Some(99), Some(0), None).is_none());
+    assert!(DateEntry::new(system, Precision::Day, Some(leap), Some(0), None, None).is_none());
+    assert_eq!(
+        DateEntry::of(system, Precision::Day, leap)
+            .with_time(Some(1), Some(2), Some(3))
+            .hour(),
+        None
+    );
+    let later = day(2024, 3, 1);
+    assert!(DateRange::new(Some(later), Some(leap)).is_none());
+    assert_eq!(DateRange::new(None, Some(leap)).expect("end only").end(), Some(leap));
+    let entry = DateRangeEntry {
+        start: DateEntry::of(system, Precision::Day, later),
+        end: DateEntry::of(system, Precision::Day, leap),
+    };
+    assert_eq!(entry.range(), DateRange::between(leap, later));
+    assert!(DateFieldOptions::default().range_invalid(entry));
+}
+
 fn ltr() -> ReadDirection {
     ReadDirection::fixed(Direction::Ltr)
 }
 
 fn named(k: NamedKey, modifiers: Modifiers) -> KeyEvent {
-    KeyEvent {
-        key: Key::Named(k),
-        text: None,
-        modifiers,
-    }
+    KeyEvent::for_test(Key::Named(k), None, modifiers)
 }
 
 fn plain(k: NamedKey) -> KeyEvent {
@@ -56,29 +88,16 @@ fn plain(k: NamedKey) -> KeyEvent {
 }
 
 fn shift(k: NamedKey) -> KeyEvent {
-    named(
-        k,
-        Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        },
-    )
+    named(k, Modifiers::default().shift(true))
 }
 
 fn typed(c: char) -> KeyEvent {
     let t = c.to_string();
-    KeyEvent {
-        key: Key::Character(t.as_str().into()),
-        text: Some(t),
-        modifiers: Modifiers::default(),
-    }
+    KeyEvent::for_test(Key::Character(t.as_str().into()), Some(t), Modifiers::default())
 }
 
 fn options(today: CalendarDate) -> CalendarOptions {
-    CalendarOptions {
-        today,
-        ..CalendarOptions::default()
-    }
+    CalendarOptions::default().today(today)
 }
 
 type Single = Calendar<Option<CalendarDate>>;
@@ -150,11 +169,9 @@ fn home_end_and_the_page_keys_keep_the_day_or_the_months_last() {
 
 #[test]
 fn an_arrow_past_the_bounds_stays_and_the_page_keys_are_held_to_them() {
-    let o = CalendarOptions {
-        min: Some(day(2024, 1, 5)),
-        max: Some(day(2024, 1, 25)),
-        ..options(day(2024, 1, 10))
-    };
+    let o = options(day(2024, 1, 10))
+        .min(Some(day(2024, 1, 5)))
+        .max(Some(day(2024, 1, 25)));
     let c = single(Some(day(2024, 1, 6)), o, ltr());
     key_at(c.grid, &plain(NamedKey::ArrowUp));
     assert_eq!(anchor(c.grid), day(2024, 1, 6), "6 − 7 is before min: stays, not held");
@@ -170,19 +187,15 @@ fn an_arrow_past_the_bounds_stays_and_the_page_keys_are_held_to_them() {
 fn arrows_skip_blocked_days_and_stop_on_unavailable_ones() {
     let blocked = day(2024, 1, 3);
     let booked = day(2024, 1, 11);
-    let o = CalendarOptions {
-        is_blocked: Some(Derive::new(move |d| d == blocked)),
-        is_unavailable: Some(Derive::new(move |d| d == booked)),
-        ..options(day(2024, 1, 10))
-    };
+    let o = options(day(2024, 1, 10))
+        .is_blocked(Some(Derive::new(move |d| d == blocked)))
+        .is_unavailable(Some(Derive::new(move |d| d == booked)));
     let c = single(Some(day(2024, 1, 10)), o, ltr());
     key_at(c.grid, &plain(NamedKey::ArrowUp));
     assert_eq!(anchor(c.grid), day(2023, 12, 27), "3 January blocked: on by a week");
-    let o = CalendarOptions {
-        is_blocked: Some(Derive::new(move |d| d == blocked)),
-        is_unavailable: Some(Derive::new(move |d| d == booked)),
-        ..options(day(2024, 1, 10))
-    };
+    let o = options(day(2024, 1, 10))
+        .is_blocked(Some(Derive::new(move |d| d == blocked)))
+        .is_unavailable(Some(Derive::new(move |d| d == booked)));
     let c = single(Some(day(2024, 1, 10)), o, ltr());
     key_at(c.grid, &plain(NamedKey::ArrowRight));
     assert_eq!(anchor(c.grid), booked, "an arrow stops on an unavailable day");
@@ -195,20 +208,14 @@ fn arrows_skip_blocked_days_and_stop_on_unavailable_ones() {
 #[test]
 fn the_page_keys_look_on_at_most_24_days() {
     // February blocked: PageDown lands on 10 February and looks on to 1 March.
-    let o = CalendarOptions {
-        is_blocked: Some(Derive::new(|d: CalendarDate| d.month() == 2)),
-        ..options(day(2024, 1, 10))
-    };
+    let o = options(day(2024, 1, 10)).is_blocked(Some(Derive::new(|d: CalendarDate| d.month() == 2)));
     let c = single(Some(day(2024, 1, 10)), o, ltr());
     key_at(c.grid, &plain(NamedKey::PageDown));
     assert_eq!(anchor(c.grid), day(2024, 3, 1));
     // Blocked to 10 March: it gives up 24 days on, on 5 March.
-    let o = CalendarOptions {
-        is_blocked: Some(Derive::new(|d: CalendarDate| {
-            d.month() == 2 || (d.month() == 3 && d.day() <= 10)
-        })),
-        ..options(day(2024, 1, 10))
-    };
+    let o = options(day(2024, 1, 10)).is_blocked(Some(Derive::new(|d: CalendarDate| {
+        d.month() == 2 || (d.month() == 3 && d.day() <= 10)
+    })));
     let c = single(Some(day(2024, 1, 10)), o, ltr());
     key_at(c.grid, &plain(NamedKey::PageDown));
     assert_eq!(anchor(c.grid), day(2024, 3, 5), "10 February + 24 days");
@@ -222,10 +229,7 @@ fn enter_and_space_pick_and_pick_again_clears_unless_kept() {
     assert_eq!(gui::untracked(|| c.value()), Some(day(2024, 1, 10)));
     c.pick(day(2024, 1, 10));
     assert_eq!(gui::untracked(|| c.value()), None, "the picked day again clears it");
-    let ctrl = Modifiers {
-        control: true,
-        ..Modifiers::default()
-    };
+    let ctrl = Modifiers::default().control(true);
     assert_eq!(
         key_at(c.grid, &named(NamedKey::Enter, ctrl)),
         CellKey::Ignored,
@@ -233,10 +237,7 @@ fn enter_and_space_pick_and_pick_again_clears_unless_kept() {
     );
     let kept = single(
         Some(day(2024, 1, 10)),
-        CalendarOptions {
-            prevent_deselect: true,
-            ..options(day(2024, 1, 10))
-        },
+        options(day(2024, 1, 10)).prevent_deselect(true),
         ltr(),
     );
     kept.pick(day(2024, 1, 10));
@@ -268,24 +269,14 @@ fn many_days_go_in_the_order_picked_and_none_left_is_empty() {
 
 #[test]
 fn readonly_and_disabled_calendars() {
-    let ro = single(
-        None,
-        CalendarOptions {
-            readonly: true,
-            ..options(day(2024, 1, 10))
-        },
-        ltr(),
-    );
+    let ro = single(None, options(day(2024, 1, 10)).readonly(true), ltr());
     key_at(ro.grid, &plain(NamedKey::ArrowRight));
     assert_eq!(anchor(ro.grid), day(2024, 1, 11), "read-only keeps the keys");
     ro.pick(day(2024, 1, 11));
     assert_eq!(gui::untracked(|| ro.value()), None, "and picks nothing");
     let off = single(
         None,
-        CalendarOptions {
-            availability: Availability::Disabled,
-            ..options(day(2024, 1, 10))
-        },
+        options(day(2024, 1, 10)).availability(Availability::Disabled),
         ltr(),
     );
     let d = gui::untracked(|| off.grid.day(day(2024, 1, 10), day(2024, 1, 1)));
@@ -314,10 +305,7 @@ fn a_caller_value_is_shown_as_it_is() {
     }
     let props = Signal::new(Some(day(2024, 1, 3)));
     let model = Caller(props);
-    let o = CalendarOptions {
-        min: Some(day(2024, 1, 5)),
-        ..options(day(2024, 1, 10))
-    };
+    let o = options(day(2024, 1, 10)).min(Some(day(2024, 1, 5)));
     let c = Calendar::new(model, move || o.clone(), None, ltr());
     assert!(gui::untracked(|| c.invalid()), "before min: kept, and invalid");
     c.pick(day(2024, 1, 8));
@@ -332,10 +320,7 @@ fn a_caller_value_is_shown_as_it_is() {
 fn the_tab_stop_is_the_anchor_or_the_first_usable_day_from_min() {
     // The anchor before min in min's month: reka skips the whole month and
     // loses the stop; here the stop is min.
-    let o = CalendarOptions {
-        min: Some(day(2024, 1, 20)),
-        ..options(day(2024, 1, 10))
-    };
+    let o = options(day(2024, 1, 10)).min(Some(day(2024, 1, 20)));
     let c = single(None, o, ltr());
     let jan = day(2024, 1, 1);
     let stops: Vec<CalendarDate> = (1..=31)
@@ -382,10 +367,7 @@ fn a_range_over_a_blocked_day_takes_a_second_press_and_escape_puts_back_the_last
     let model = gui::component::once::use_model(
         Bind::default().with_default(DateRange::between(day(2024, 1, 1), day(2024, 1, 2))),
     );
-    let o = CalendarOptions {
-        is_blocked: Some(Derive::new(move |d| d == blocked)),
-        ..options(day(2024, 1, 10))
-    };
+    let o = options(day(2024, 1, 10)).is_blocked(Some(Derive::new(move |d| d == blocked)));
     let r = RangeCalendar::new(model, move || o.clone(), RangeOptions::default, None, ltr());
     let press = |d: u8| {
         r.point(Some(day(2024, 1, d)));
@@ -419,11 +401,11 @@ fn a_range_preview_is_drawn_again_when_a_day_inside_it_is_closed_since() {
     let blocked = Signal::new(None::<u8>);
     let unavailable = Signal::new(None::<u8>);
     let model = gui::component::once::use_model(Bind::default().with_default(DateRange::EMPTY));
-    let o = CalendarOptions {
-        is_blocked: Some(Derive::new(move |d: CalendarDate| blocked.get() == Some(d.day()))),
-        is_unavailable: Some(Derive::new(move |d: CalendarDate| unavailable.get() == Some(d.day()))),
-        ..options(day(2024, 1, 10))
-    };
+    let o = options(day(2024, 1, 10))
+        .is_blocked(Some(Derive::new(move |d: CalendarDate| blocked.get() == Some(d.day()))))
+        .is_unavailable(Some(Derive::new(move |d: CalendarDate| {
+            unavailable.get() == Some(d.day())
+        })));
     let r = RangeCalendar::new(model, move || o.clone(), RangeOptions::default, None, ltr());
     r.point(Some(day(2024, 1, 4)));
     r.press(day(2024, 1, 4));
@@ -442,10 +424,7 @@ fn a_range_preview_is_drawn_again_when_a_day_inside_it_is_closed_since() {
 fn maximum_days_and_a_fixed_start() {
     let model = gui::component::once::use_model(Bind::default().with_default(DateRange::EMPTY));
     let o = options(day(2024, 1, 10));
-    let rule = RangeOptions {
-        maximum_days: Some(3),
-        ..RangeOptions::default()
-    };
+    let rule = RangeOptions::default().maximum_days(Some(3));
     let r = RangeCalendar::new(model, move || o.clone(), move || rule.clone(), None, ltr());
     r.press(day(2024, 1, 10));
     assert!(
@@ -465,10 +444,7 @@ fn maximum_days_and_a_fixed_start() {
         Bind::default().with_default(DateRange::between(day(2024, 1, 10), day(2024, 1, 12))),
     );
     let o = options(day(2024, 1, 10));
-    let fixed = RangeOptions {
-        fixed: Some(RangeEnd::Start),
-        ..RangeOptions::default()
-    };
+    let fixed = RangeOptions::default().fixed(Some(RangeEnd::Start));
     let r = RangeCalendar::new(model, move || o.clone(), move || fixed.clone(), None, ltr());
     r.press(day(2024, 1, 15));
     assert_eq!(
@@ -493,19 +469,12 @@ fn field(entry: DateEntry, o: DateFieldOptions) -> Field {
 fn type_in(f: Field, s: Segment, text: &str) {
     f.key(
         s,
-        &KeyEvent {
-            key: Key::Character(text.into()),
-            text: Some(text.to_owned()),
-            modifiers: Modifiers::default(),
-        },
+        &KeyEvent::for_test(Key::Character(text.into()), Some(text.to_owned()), Modifiers::default()),
     );
 }
 
 fn en() -> DateFieldOptions {
-    DateFieldOptions {
-        anchor: day(2026, 11, 22),
-        ..DateFieldOptions::default()
-    }
+    DateFieldOptions::default().anchor(day(2026, 11, 22))
 }
 
 #[test]
@@ -518,9 +487,9 @@ fn a_date_is_typed_segment_by_segment_in_the_locales_order() {
     type_in(f, Segment::Month, "1");
     type_in(f, Segment::Month, "3");
     let v = gui::untracked(|| f.value());
-    assert_eq!(v.month, Some(12), "13 is held to 12, as Chrome holds it");
+    assert_eq!(v.month(), Some(12), "13 is held to 12, as Chrome holds it");
     type_in(f, Segment::Day, "0");
-    assert_eq!(gui::untracked(|| f.value()).day, None, "a leading 0 waits, empty");
+    assert_eq!(gui::untracked(|| f.value()).day(), None, "a leading 0 waits, empty");
     type_in(f, Segment::Day, "5");
     type_in(f, Segment::Year, "2026");
     let v = gui::untracked(|| f.value());
@@ -529,7 +498,7 @@ fn a_date_is_typed_segment_by_segment_in_the_locales_order() {
     f.key(Segment::Day, &plain(NamedKey::Backspace));
     let v = gui::untracked(|| f.value());
     assert_eq!(
-        (v.month, v.day, v.year),
+        (v.month(), v.day(), v.year()),
         (Some(12), None, Some(2026)),
         "Backspace empties one segment"
     );
@@ -537,10 +506,7 @@ fn a_date_is_typed_segment_by_segment_in_the_locales_order() {
 
     let vi = field(
         DateEntry::empty(CalendarSystem::Gregorian, Precision::Day),
-        DateFieldOptions {
-            locale: CalendarLocale::Vi,
-            ..en()
-        },
+        en().locale(CalendarLocale::Vi),
     );
     assert_eq!(
         gui::untracked(|| vi.segments()),
@@ -556,10 +522,7 @@ fn the_29th_of_february_types_before_its_year() {
     // the anchor's year (a common year here) and refuses 29.
     let f = field(
         DateEntry::empty(CalendarSystem::Gregorian, Precision::Day),
-        DateFieldOptions {
-            anchor: day(2026, 1, 1),
-            ..en()
-        },
+        en().anchor(day(2026, 1, 1)),
     );
     type_in(f, Segment::Month, "2");
     type_in(f, Segment::Day, "29");
@@ -579,14 +542,18 @@ fn arrows_step_and_wrap_and_an_empty_year_starts_at_the_anchors() {
         en(),
     );
     f.key(Segment::Month, &plain(NamedKey::ArrowUp));
-    assert_eq!(gui::untracked(|| f.value()).month, Some(1), "12 wraps to 1");
+    assert_eq!(gui::untracked(|| f.value()).month(), Some(1), "12 wraps to 1");
     f.key(Segment::Day, &plain(NamedKey::ArrowUp));
-    assert_eq!(gui::untracked(|| f.value()).day, Some(1), "31 wraps to 1");
+    assert_eq!(gui::untracked(|| f.value()).day(), Some(1), "31 wraps to 1");
     let f = field(DateEntry::empty(CalendarSystem::Gregorian, Precision::Day), en());
     f.key(Segment::Year, &plain(NamedKey::ArrowDown));
-    assert_eq!(gui::untracked(|| f.value()).year, Some(2026));
+    assert_eq!(gui::untracked(|| f.value()).year(), Some(2026));
     f.key(Segment::Month, &plain(NamedKey::ArrowDown));
-    assert_eq!(gui::untracked(|| f.value()).month, Some(12), "empty, down: the highest");
+    assert_eq!(
+        gui::untracked(|| f.value()).month(),
+        Some(12),
+        "empty, down: the highest"
+    );
 }
 
 #[test]
@@ -603,26 +570,27 @@ fn a_twelve_hour_clock_types_one_to_twelve_and_keeps_the_period() {
     );
     f.key(Segment::DayPeriod, &typed('p'));
     type_in(f, Segment::Hour, "0");
-    assert_eq!(gui::untracked(|| f.value()).hour, None, "0 is below 1: waits");
+    assert_eq!(gui::untracked(|| f.value()).hour(), None, "0 is below 1: waits");
     type_in(f, Segment::Hour, "3");
-    assert_eq!(gui::untracked(|| f.value()).hour, Some(15), "3 PM");
+    assert_eq!(gui::untracked(|| f.value()).hour(), Some(15), "3 PM");
     type_in(f, Segment::Minute, "7");
-    assert_eq!(gui::untracked(|| f.value()).minute, Some(7));
+    assert_eq!(gui::untracked(|| f.value()).minute(), Some(7));
     assert_eq!(gui::untracked(|| f.text(Segment::Hour)), "03");
     assert_eq!(gui::untracked(|| f.text(Segment::DayPeriod)), "PM");
     f.key(Segment::DayPeriod, &plain(NamedKey::ArrowUp));
-    assert_eq!(gui::untracked(|| f.value()).hour, Some(3), "the other half of the day");
+    assert_eq!(
+        gui::untracked(|| f.value()).hour(),
+        Some(3),
+        "the other half of the day"
+    );
     assert_eq!(gui::untracked(|| f.value()).iso(), "2026-01-01T03:07");
     let h23 = field(
         DateEntry::of(CalendarSystem::Gregorian, Precision::Hour, day(2026, 1, 1)),
-        DateFieldOptions {
-            hour_cycle: Some(HourCycle::H23),
-            ..en()
-        },
+        en().hour_cycle(Some(HourCycle::H23)),
     );
     type_in(h23, Segment::Hour, "25");
     assert_eq!(
-        gui::untracked(|| h23.value()).hour,
+        gui::untracked(|| h23.value()).hour(),
         Some(23),
         "25 is held to 23, never 24"
     );
@@ -632,7 +600,7 @@ fn a_twelve_hour_clock_types_one_to_twelve_and_keeps_the_period() {
 fn persian_digits_type_as_latin_ones() {
     let f = field(DateEntry::empty(CalendarSystem::Gregorian, Precision::Day), en());
     type_in(f, Segment::Month, "۰۴");
-    assert_eq!(gui::untracked(|| f.value()).month, Some(4));
+    assert_eq!(gui::untracked(|| f.value()).month(), Some(4));
 }
 
 fn field_parts(
@@ -790,10 +758,10 @@ fn a_calendar_in_a_window_one_tab_stop_and_what_a_screen_reader_is_told() {
             let value = gui::component::once::use_model(Bind::default_value(Some(day(2024, 2, 9))));
             let c = Calendar::new(
                 value,
-                move || CalendarOptions {
-                    is_blocked: Some(Derive::new(move |d| d == blocked)),
-                    is_unavailable: Some(Derive::new(|d: CalendarDate| d.day() == 15)),
-                    ..options(day(2024, 2, 1))
+                move || {
+                    options(day(2024, 2, 1))
+                        .is_blocked(Some(Derive::new(move |d| d == blocked)))
+                        .is_unavailable(Some(Derive::new(|d: CalendarDate| d.day() == 15)))
                 },
                 None,
                 ltr(),
@@ -849,13 +817,7 @@ fn a_calendar_in_a_window_one_tab_stop_and_what_a_screen_reader_is_told() {
     s.press(NamedKey::Tab, Modifiers::default());
     s.settle().expect("settled");
     assert!(!s.read(|| c.grid.focus_handle().is_focused()));
-    s.press(
-        NamedKey::Tab,
-        Modifiers {
-            shift: true,
-            ..Modifiers::default()
-        },
-    );
+    s.press(NamedKey::Tab, Modifiers::default().shift(true));
     s.settle().expect("settled");
     assert!(s.read(|| c.grid.focus_handle().is_focused()));
     assert_eq!(anchor(c.grid), day(2024, 2, 16));
@@ -871,9 +833,9 @@ fn a_calendars_is_date_disabled_that_reads_a_signal_renders_the_day_again() {
             let value = gui::component::once::use_model(Bind::default_value(Some(day(2024, 2, 9))));
             let c = Calendar::new(
                 value,
-                move || CalendarOptions {
-                    is_blocked: Some(Derive::new(move |d: CalendarDate| d.day() == closed.get())),
-                    ..options(day(2024, 2, 1))
+                move || {
+                    options(day(2024, 2, 1))
+                        .is_blocked(Some(Derive::new(move |d: CalendarDate| d.day() == closed.get())))
                 },
                 None,
                 ltr(),
@@ -930,7 +892,7 @@ fn a_date_field_in_a_window_and_what_a_screen_reader_is_told() {
     s.settle().expect("settled");
     let v = gui::untracked(|| f.value());
     assert_eq!(
-        (v.month, v.day, v.year, v.hour, v.minute),
+        (v.month(), v.day(), v.year(), v.hour(), v.minute()),
         (Some(3), Some(31), Some(3333), Some(3), Some(3))
     );
     let mut ts = gui::text::TextSystem::new();
@@ -979,18 +941,18 @@ fn a_picker_joins_the_field_and_the_calendar_over_one_value() {
     date.set(Some(day(2024, 1, 9)));
     let v = gui::untracked(|| p.value());
     assert_eq!(
-        (v.date(), v.hour, v.minute),
+        (v.date(), v.hour(), v.minute()),
         (Some(day(2024, 1, 9)), Some(9), Some(30)),
         "a pick keeps the time"
     );
     assert!(!open.get_untracked(), "and, closing on select, closes");
     date.set(None);
     let v = gui::untracked(|| p.value());
-    assert_eq!((v.date(), v.hour), (None, None), "cleared, the time goes too");
+    assert_eq!((v.date(), v.hour()), (None, None), "cleared, the time goes too");
     date.set(Some(day(2024, 1, 2)));
     let v = gui::untracked(|| p.value());
     assert_eq!(
-        (v.hour, v.minute),
+        (v.hour(), v.minute()),
         (Some(0), Some(0)),
         "the next pick starts at midnight"
     );
@@ -1059,14 +1021,12 @@ fn home_and_end_held_to_a_bound_probe_inward() {
     // min is Friday 5 January 2024 and unavailable: Home from Saturday the
     // 6th is held to it, and probes on to the 6th (reka passes the outward
     // sign and turns it inward at the bound).
-    let o = CalendarOptions {
-        min: Some(day(2024, 1, 5)),
-        max: Some(day(2024, 1, 10)),
-        is_unavailable: Some(Derive::new(|d: CalendarDate| {
+    let o = options(day(2024, 1, 6))
+        .min(Some(day(2024, 1, 5)))
+        .max(Some(day(2024, 1, 10)))
+        .is_unavailable(Some(Derive::new(|d: CalendarDate| {
             d == day(2024, 1, 5) || d == day(2024, 1, 10)
-        })),
-        ..options(day(2024, 1, 6))
-    };
+        })));
     let c = single(None, o.clone(), ltr());
     c.grid.set_anchor(day(2024, 1, 6));
     key_at(c.grid, &plain(NamedKey::Home));
@@ -1077,21 +1037,16 @@ fn home_and_end_held_to_a_bound_probe_inward() {
     key_at(c.grid, &plain(NamedKey::End));
     assert_eq!(anchor(c.grid), day(2024, 1, 9), "held to max, then back off it");
     // Blocked at the bound alike.
-    let o = CalendarOptions {
-        is_unavailable: None,
-        is_blocked: Some(Derive::new(|d: CalendarDate| d == day(2024, 1, 5))),
-        ..o
-    };
+    let o = o
+        .is_unavailable(None)
+        .is_blocked(Some(Derive::new(|d: CalendarDate| d == day(2024, 1, 5))));
     let c = single(None, o, ltr());
     c.grid.set_anchor(day(2024, 1, 6));
     key_at(c.grid, &plain(NamedKey::Home));
     assert_eq!(anchor(c.grid), day(2024, 1, 6));
     // Unbounded, Home from Wednesday the 10th on a blocked Sunday 7th looks
     // back toward the day, staying in the week.
-    let o = CalendarOptions {
-        is_blocked: Some(Derive::new(|d: CalendarDate| d == day(2024, 1, 7))),
-        ..options(day(2024, 1, 10))
-    };
+    let o = options(day(2024, 1, 10)).is_blocked(Some(Derive::new(|d: CalendarDate| d == day(2024, 1, 7))));
     let c = single(Some(day(2024, 1, 10)), o, ltr());
     key_at(c.grid, &plain(NamedKey::Home));
     assert_eq!(anchor(c.grid), day(2024, 1, 8));
@@ -1102,11 +1057,9 @@ fn a_page_function_turns_the_view_and_places_the_anchor_as_reka_tests_it() {
     let years = |n: i32| Derive::new(move |d: CalendarDate| d.add_months(i64::from(n) * 12));
     // The root's function: ten years on from January 1980; the anchor goes
     // to the month's first and the year's first month.
-    let o = CalendarOptions {
-        next_page: Some(years(10)),
-        prev_page: Some(years(-10)),
-        ..options(day(1980, 1, 20))
-    };
+    let o = options(day(1980, 1, 20))
+        .next_page(Some(years(10)))
+        .prev_page(Some(years(-10)));
     let c = single(Some(day(1980, 1, 20)), o, ltr());
     c.grid.page(1);
     assert_eq!(gui::untracked(|| c.grid.heading()), "January 1990");
@@ -1123,17 +1076,11 @@ fn a_page_function_turns_the_view_and_places_the_anchor_as_reka_tests_it() {
     assert_eq!(anchor(c.grid), day(1981, 3, 20));
     // Next by a year is blocked when a year on, on its first month's first,
     // passes max (`handleNextDisabled`).
-    let o = CalendarOptions {
-        max: Some(day(1980, 12, 31)),
-        ..options(day(1980, 3, 20))
-    };
+    let o = options(day(1980, 3, 20)).max(Some(day(1980, 12, 31)));
     let c = single(Some(day(1980, 3, 20)), o, ltr());
     assert!(!gui::untracked(|| c.grid.can_page_by(1, Some(&one))));
     assert!(gui::untracked(|| c.grid.can_page(1)), "a month is still allowed");
-    let o = CalendarOptions {
-        max: Some(day(1981, 1, 1)),
-        ..options(day(1980, 3, 20))
-    };
+    let o = options(day(1980, 3, 20)).max(Some(day(1981, 1, 1)));
     let c = single(Some(day(1980, 3, 20)), o, ltr());
     assert!(
         gui::untracked(|| c.grid.can_page_by(1, Some(&one))),
@@ -1147,10 +1094,7 @@ fn a_new_locale_or_system_keeps_the_anchor() {
     let model = gui::component::once::use_model(Bind::default_value(Some(day(2024, 5, 9))));
     let c: Single = Calendar::new(
         model,
-        move || CalendarOptions {
-            locale: locale.get(),
-            ..options(day(2026, 11, 22))
-        },
+        move || options(day(2026, 11, 22)).locale(locale.get()),
         None,
         ltr(),
     );
@@ -1185,10 +1129,7 @@ fn a_time_field_and_a_read_only_invalid_date_field_as_a_screen_reader_hears_them
                 let value = once::use_model(Bind::default_value(Time::parse("07:05")));
                 time_look(TimeField::new(
                     value,
-                    || TimeFieldOptions {
-                        min: Some(Time::parse("09:00")),
-                        ..TimeFieldOptions::default()
-                    },
+                    || TimeFieldOptions::default().min(Some(Time::parse("09:00"))),
                     ltr(),
                 ))
             }))
@@ -1200,11 +1141,7 @@ fn a_time_field_and_a_read_only_invalid_date_field_as_a_screen_reader_hears_them
                 )));
                 field_look(DateField::new(
                     value,
-                    || DateFieldOptions {
-                        readonly: true,
-                        min: Some(day(2024, 2, 1)),
-                        ..en()
-                    },
+                    || en().readonly(true).min(Some(day(2024, 2, 1))),
                     ltr(),
                 ))
             }))
@@ -1329,10 +1266,7 @@ fn a_range_picker_runs_its_arrows_through_both_fields_to_the_trigger() {
         assert_eq!(s.read(|| p.end.edge(true).map(|h| h.is_focused())), Some(true));
         // A new locale reorders the segments; the chain follows.
         s.act("vi", || {
-            options.set(DateFieldOptions {
-                locale: CalendarLocale::Vi,
-                ..en()
-            });
+            options.set(en().locale(CalendarLocale::Vi));
         });
         s.settle().expect("settled");
         s.act("start's last", || {
@@ -1354,12 +1288,11 @@ fn a_range_picker_closes_once_whole_and_reports_its_value_and_validity() {
     let value = Signal::new(range_entry(None, None));
     let open = Signal::new(true);
     let unavailable = day(2024, 2, 14);
-    let options = Signal::new(DateFieldOptions {
-        min: Some(day(2024, 2, 2)),
-        max: Some(day(2024, 2, 20)),
-        is_unavailable: Some(Derive::new(move |d| d == unavailable)),
-        ..en()
-    });
+    let options = Signal::new(
+        en().min(Some(day(2024, 2, 2)))
+            .max(Some(day(2024, 2, 20)))
+            .is_unavailable(Some(Derive::new(move |d| d == unavailable))),
+    );
     let (mut s, p, _) = range_picker(value, open, options, Direction::Ltr);
     let range = p.range();
     s.act("start", || range.set(DateRange::started(day(2024, 2, 5))));

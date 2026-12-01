@@ -21,12 +21,7 @@ pub fn render() -> Render {
                     .gap(24.0)
                     .child(pagination(
                         Model::bind(shown),
-                        PaginationOptions {
-                            total: 30,
-                            items_per_page: 10,
-                            siblings: 1,
-                            ..Default::default()
-                        },
+                        PaginationOptions::default().total(30).items_per_page(10).siblings(1),
                         |p| {
                             p.previous();
                             p.pages();
@@ -39,13 +34,11 @@ pub fn render() -> Render {
                 "20 pages, edges shown",
                 pagination(
                     gui::Bind::default_value(10),
-                    PaginationOptions {
-                        total: 200,
-                        items_per_page: 10,
-                        siblings: 1,
-                        show_edges: true,
-                        ..Default::default()
-                    },
+                    PaginationOptions::default()
+                        .total(200)
+                        .items_per_page(10)
+                        .siblings(1)
+                        .show_edges(true),
                     |p| {
                         p.first();
                         p.previous();

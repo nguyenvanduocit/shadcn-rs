@@ -150,3 +150,11 @@ Each class names the question to ask and where it bit us.
     green with the change, red without it.
     *TOAST-ALLOC r1 (Codex, Claude): a 2,650 Burst 30 ceiling also accepted the pre-change 2,641; r2 set 2,150,
     green at 2,146 and red at 2,626 with the old announcer restored.*
+29. **A shared resource provided inside its consumer's own scope.** Is a lazily built shared resource (a cache,
+    grammar set, font or atlas) owned by something that outlives every consumer? Or does it land in the first
+    consumer's private scope, where siblings can't see it, so that each one rebuilds it? Warm the resource, mount
+    one consumer and then N siblings, and measure the extra cost per sibling. The owner must outlive the
+    siblings, and per-consumer state must stay independent when one sibling changes or unmounts.
+    *API r1 (Claude): each CodeBlock built its own 22 grammars in its own setup scope, about 126k allocations
+    and 39 MB per block; r2 moved them to a process-wide immutable `OnceLock`, and 20 blocks dropped from 2.7M
+    to 181k allocations.*

@@ -653,14 +653,7 @@ fn main() {
                     let render: std::rc::Rc<dyn Fn() -> Element> = (sc.render)().into();
                     move || render()
                 },
-                gui::RunOptions {
-                    debug: gui::DebugTools {
-                        hud: true,
-                        attach: true,
-                        ..gui::DebugTools::default()
-                    },
-                    ..gui::RunOptions::default()
-                },
+                gui::RunOptions::default().debug(gui::DebugTools::default().hud(true).attach(true)),
             ),
             Some(Err(e)) => Err(e),
             None => Err("--window needs a scene".to_owned()),

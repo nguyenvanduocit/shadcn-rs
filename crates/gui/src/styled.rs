@@ -48,6 +48,7 @@ macro_rules! props {
     ($($(#[$doc:meta])* $name:ident: $ty:ty [$($field:ident),+] => |$s:ident, $v:ident| $body:expr;)*) => {
         $(
             $(#[$doc])*
+            #[doc = concat!("Set `", stringify!($name), "` on this element. A bound value follows changes to its source.")]
             #[must_use]
             #[track_caller]
             fn $name<M>(mut self, value: impl IntoValue<$ty, M>) -> Self {

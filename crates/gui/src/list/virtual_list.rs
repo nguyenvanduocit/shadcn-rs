@@ -90,6 +90,7 @@ const PLACED: f32 = 0.01;
 /// viewport's). `key` is the row's key, so the anchor follows its row when
 /// rows are inserted or removed before it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Anchor {
     /// Index of the row anchoring the viewport.
     pub row: u64,
@@ -97,6 +98,17 @@ pub struct Anchor {
     pub key: Option<ElementKey>,
     /// Pixels from the row's top to the viewport's top, negative when the row starts below it.
     pub offset: f32,
+}
+
+impl Anchor {
+    gui_api!(
+        /// Set [`row`](Self::row).
+        row: u64 => [const],
+        /// Set [`key`](Self::key).
+        key: Option<ElementKey> => [],
+        /// Set [`offset`](Self::offset).
+        offset: f32 => [const],
+    );
 }
 
 /// The rows built: `first..last`, and how far the viewport's top lies
@@ -235,6 +247,7 @@ fn resize(ext: &mut ExtentTree, rows: u64) {
 
 /// One row built, as last laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct RowLayout {
     /// Index of the laid-out row.
     pub row: u64,
@@ -246,7 +259,8 @@ pub struct RowLayout {
 
 /// A list as last laid out, once its window is settled: what its owner's
 /// hook ([`ListState::on_layout`]) reads.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct ListLayout {
     /// The viewport's width and height.
     pub width: f32,

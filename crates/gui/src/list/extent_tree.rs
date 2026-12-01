@@ -1,4 +1,4 @@
-//! Row heights of a virtual list (ADR-0014): a B+ tree ([`SumTree`]) of runs
+//! Row heights of a virtual list (ADR-0014): a B+ tree (`SumTree`) of runs
 //! of rows that share a height, heights in 1/64 px (Blink's `LayoutUnit`),
 //! sums in `u64`. Offset to row, row to offset, a height set and a splice
 //! are O(log n); a list of ten million rows none of which was measured is
@@ -149,6 +149,7 @@ impl ExtentTree {
         self.totals().rows
     }
 
+    /// Whether the tree contains zero row extents.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0

@@ -346,8 +346,12 @@ def main(argv: list[str]) -> int:
         print("  " + w)
     print("  release   " + "  ".join(f"{'✓' if ok else '·'} {name.split()[0]}" for name, ok, _ in readiness(row)))
     if "--release" in argv:
+        comparison = subprocess.run([sys.executable, ROOT / "tools/public_api.py"], cwd=ROOT)
+        print(f"    {'PASS' if comparison.returncode == 0 else 'FAIL'}  R8 public API snapshots")
         for name, ok, why in readiness(row):
             print(f"    {'PASS' if ok else 'open'}  {name}: {why}")
+        if comparison.returncode:
+            return 1
 
     if "--write" in argv:
         head = list(row)

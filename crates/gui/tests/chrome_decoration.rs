@@ -117,10 +117,7 @@ fn sheet() -> gui::Div {
             abs(m.at.0, m.at.1, m.size.0, m.size.1)
                 .shape(Shape::Rounded(Corners::all(8.0)))
                 .background(m.background)
-                .backdrop(Some(Backdrop {
-                    blur: 40.0,
-                    saturate: 1.5,
-                })),
+                .backdrop(Some(Backdrop::new(40.0).saturate(1.5))),
         );
     }
     for (i, a) in avatars().into_iter().enumerate() {
@@ -129,11 +126,7 @@ fn sheet() -> gui::Div {
             .child(
                 abs(a.at.0, a.at.1, 48.0, 48.0)
                     .shape(Shape::Stadium)
-                    .overlay_border(OverlayBorder {
-                        width: 1.0,
-                        color: a.border,
-                        blend: a.blend,
-                    })
+                    .overlay_border(OverlayBorder::default().width(1.0).color(a.border).blend(a.blend))
                     .child(image(photo.clone()).width(48.0).height(48.0).shape(Shape::Stadium)),
             );
     }
