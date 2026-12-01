@@ -47,18 +47,29 @@ where
 ///   `on_change`: a caller that refuses keeps what is shown;
 /// - kept from a default: reads and writes its own value.
 pub struct UseModel<T: 'static> {
-    shown: Signal<T>,
+    shown: Shown<T>,
     write: Signal<Writes<T>>,
     caller: bool,
 }
+
+enum Shown<T: 'static> {
+    Signal(Signal<T>),
+    Getter(Signal<super::BindGetter<T>>),
+}
+
+impl<T> Clone for Shown<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Shown<T> {}
 
 /// What a write goes to beside the shown value.
 #[derive(Clone)]
 struct Writes<T: 'static> {
     model: Option<Model<T>>,
     on_change: Option<Callback<T>>,
-    /// The value is the caller's plain value: a write only tells.
-    told_only: bool,
 }
 
 impl<T: 'static> Clone for UseModel<T> {
@@ -71,7 +82,11 @@ impl<T: 'static> Copy for UseModel<T> {}
 
 impl<T: 'static> PartialEq for UseModel<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.shown == other.shown
+        match (self.shown, other.shown) {
+            (Shown::Signal(a), Shown::Signal(b)) => a == b,
+            (Shown::Getter(a), Shown::Getter(b)) => a == b,
+            _ => false,
+        }
     }
 }
 
@@ -86,25 +101,26 @@ impl<T: 'static> fmt::Debug for UseModel<T> {
 #[track_caller]
 pub fn use_model<T: Clone + PartialEq + 'static>(bind: Bind<T>) -> UseModel<T> {
     let Bind { source, on_change } = bind;
-    let (shown, model, told_only, caller) = match source {
-        Source::Model(m) => (m.signal(), Some(m), false, true),
-        Source::Value(v) => (Signal::new(v), None, true, true),
-        Source::Default(v) => (Signal::new(v), None, false, false),
+    let (shown, model, caller) = match source {
+        Source::Model(m) => (Shown::Signal(m.signal()), Some(m), true),
+        Source::Value(v) => (Shown::Signal(Signal::new(v)), None, true),
+        Source::Getter(f) => (Shown::Getter(Signal::new(f)), None, true),
+        Source::Default(v) => (Shown::Signal(Signal::new(v)), None, false),
     };
     UseModel {
         shown,
-        write: Signal::new(Writes {
-            model,
-            on_change,
-            told_only,
-        }),
+        write: Signal::new(Writes { model, on_change }),
         caller,
     }
 }
 
 impl<T: Clone + PartialEq + 'static> UseModel<T> {
     fn is_alive(&self) -> bool {
-        self.write.is_alive() && self.shown.is_alive()
+        self.write.is_alive()
+            && match self.shown {
+                Shown::Signal(s) => s.is_alive(),
+                Shown::Getter(s) => s.is_alive(),
+            }
     }
 
     /// The value, tracked, or none after the binding or source was disposed.
@@ -116,12 +132,23 @@ impl<T: Clone + PartialEq + 'static> UseModel<T> {
     /// The value, untracked, or none after disposal.
     #[must_use]
     pub fn get_untracked(&self) -> Option<T> {
-        self.is_alive().then(|| self.shown.get_untracked())
+        crate::reactive::untracked(|| self.get())
     }
 
     /// Borrow the live value, tracked, or skip the call after disposal.
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
-        self.is_alive().then(|| self.shown.with(f))
+        if !self.is_alive() {
+            return None;
+        }
+        match self.shown {
+            Shown::Signal(s) => Some(s.with(f)),
+            Shown::Getter(s) => {
+                // Release the arena borrow before calling a getter that can unmount us.
+                let getter = s.get_untracked();
+                let value = getter.read();
+                self.is_alive().then(|| f(&value))
+            }
+        }
     }
 
     /// Whether the caller keeps the value (a model or a plain value).
@@ -135,16 +162,16 @@ impl<T: Clone + PartialEq + 'static> UseModel<T> {
     /// called (ADR-0026), so a callback that panics leaves the model
     /// written. A bind shown as a value is only told.
     pub fn set(&self, value: T) {
-        if !self.is_alive() || self.shown.with_untracked(|v| *v == value) {
+        if crate::reactive::untracked(|| self.with(|v| *v == value)) != Some(false) || !self.is_alive() {
             return;
         }
-        let (model, on_change, told_only) = self
-            .write
-            .with_untracked(|w| (w.model.clone(), w.on_change.clone(), w.told_only));
-        match model {
-            Some(m) => m.set(value.clone()),
-            None if !told_only => self.shown.set(value.clone()),
-            None => {}
+        let Writes { model, on_change } = self.write.get_untracked();
+        if let Some(m) = model {
+            m.set(value.clone());
+        } else if !self.caller
+            && let Shown::Signal(s) = self.shown
+        {
+            s.set(value.clone());
         }
         if self.write.is_alive()
             && let Some(f) = on_change
@@ -209,6 +236,48 @@ mod tests {
         s.act("parent again", || tick.set(1));
         s.settle().expect("settled");
         assert_eq!(runs.get(), 1);
+    }
+
+    #[test]
+    fn two_updates_in_one_turn_read_the_latest_caller_value() {
+        let caller = Signal::new(10_i32);
+        let scope = crate::reactive::Scope::new();
+        let model = scope.run(|| use_model(Bind::<i32>::value(move || caller.get()).on_change(move |v| caller.set(v))));
+        let mut s = scenario(|| div().into_element());
+        s.act("increment twice", || {
+            model.update(|v| *v += 1);
+            model.update(|v| *v += 1);
+        });
+        assert_eq!(caller.get(), 12);
+        scope.dispose();
+    }
+
+    #[test]
+    fn equal_write_rejects_a_getter_that_writes_live_state() {
+        let scope = crate::reactive::Scope::new();
+        scope.run(|| {
+            let elsewhere = Signal::new(0);
+            let impure = Signal::new(true);
+            let model = use_model(Bind::<i32>::value(move || {
+                let local = Signal::new(0);
+                local.set(4);
+                if impure.get() {
+                    elsewhere.set(9);
+                }
+                local.get()
+            }));
+            let fault = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| model.set(4)));
+            assert_eq!(elsewhere.get(), 0, "equal write changed live state");
+            let fault = fault.expect_err("getter write must fault");
+            assert!(
+                fault
+                    .downcast_ref::<String>()
+                    .is_some_and(|s| s.contains("Bind::value getter"))
+            );
+            impure.set(false);
+            assert_eq!(model.get(), Some(4));
+        });
+        scope.dispose();
     }
 
     /// The three forms of a bind, fixed at the call: a refused write to a

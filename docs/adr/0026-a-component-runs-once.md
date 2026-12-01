@@ -208,6 +208,7 @@ are kept in signals.
 - `Bind::value` takes a closure, not a plain value. A plain value could only change by rendering the parent again.
 - `use_model(bind) -> UseModel<T>`. The props signal, the `pick` function and the type parameter `P` go (also from
   `primitives::Tabs<P, T>`).
+- A write's base is the binding's current value (D148).
 - One equality rule stays: a write equal to the current value is a no-op in every form.
 - Two rules of ADR-0025 item 1 end, because a bind can no longer be replaced after the call: "a later caller value
   pushes into an uncontrolled instance" and "a model bound later is written too".

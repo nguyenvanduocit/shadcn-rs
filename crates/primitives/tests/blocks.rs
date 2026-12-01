@@ -413,7 +413,7 @@ fn controlled_and_uncontrolled_with_one_equality_rule_and_a_fixed_owner() {
     assert_eq!(*heard.borrow(), ["b"]);
 
     heard.borrow_mut().clear();
-    let (mut s, value) = probe(Bind::value("x".into()).on_change(hear()));
+    let (mut s, value) = probe(Bind::value("x".to_owned()).on_change(hear()));
     assert!(value.is_controlled());
     s.act("request y", || value.set("y".into()));
     s.settle().expect("settled");

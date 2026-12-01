@@ -75,6 +75,7 @@ pub(crate) use effect::on_release;
 pub use effect::{Effect, on_cleanup, watch};
 #[cfg(all(debug_assertions, test))]
 pub(crate) use runtime::arena;
+pub(crate) use runtime::bind_getter;
 #[cfg(all(debug_assertions, test))]
 pub(crate) use runtime::cold_steps;
 #[cfg(debug_assertions)]

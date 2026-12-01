@@ -1714,7 +1714,10 @@ fn a_screen_reader_is_told_a_radio_group() {
 #[test]
 fn a_screen_reader_is_told_a_toggle_group() {
     let tree = told(|| {
-        let group = ToggleGroup::new(gui::component::once::use_model(Bind::value(vec!["b"])), Direction::Ltr);
+        let group = ToggleGroup::new(
+            gui::component::once::use_model(Bind::<Vec<_>>::value(vec!["b"])),
+            Direction::Ltr,
+        );
         let f = [FocusHandle::new(), FocusHandle::new()];
         move || {
             group

@@ -32,6 +32,133 @@ fn random_trees_edited_by_seed_equal_a_cold_build_every_frame() {
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
 }
 
+#[test]
+fn callback_bind_edits_match_a_cold_counter() {
+    use gui::prelude::*;
+    run_seeded(SEEDS, &[], |seed| {
+        let mut rng = Rng::new(seed);
+        check_getter_write_paths(&mut rng);
+        for model_first in [false, true] {
+            sibling_proposals_follow_the_live_value(model_first, &mut rng);
+        }
+        let value = Signal::new(20_u64);
+        let mut s = Scenario::measuring(
+            move || {
+                gui::component::once::component(move || {
+                    let model = gui::component::once::use_model(gui::Bind::<u64>::value(move || value.get()));
+                    gui::text_bound(move || format!("n {:?}", model.get()))
+                })
+                .into_element()
+            },
+            200,
+            80,
+            1.0,
+        )
+        .expect("scenario");
+        s.check_cold(true);
+        s.settle().expect("initial frame");
+        for _ in 0..12 {
+            let expected = rng.next_u64();
+            s.act("caller changes value", || value.set(expected));
+            let frame = s.frame("caller change").expect("matches cold rebuild");
+            assert!(frame.rendered.is_empty());
+            let wanted = format!("n Some({expected})");
+            assert!(
+                s.last().nodes.iter().any(|node| matches!(&node.content,
+                gui::layout::Content::Text { content, .. } if content.as_ref() == wanted)),
+                "seed {seed}: expected {wanted}"
+            );
+        }
+    });
+}
+
+fn check_getter_write_paths(rng: &mut Rng) {
+    let scope = gui::reactive::Scope::new();
+    scope.run(|| {
+        let shared = Signal::new(0_u64);
+        let attempt = Signal::new(false);
+        let model = gui::component::once::use_model(gui::Bind::<u64>::value(move || {
+            if attempt.get() {
+                shared.update(|n| *n = n.saturating_add(1));
+            }
+            shared.get()
+        }));
+        for _ in 0..6 {
+            let expected = rng.next_u64() >> 1;
+            shared.set(expected);
+            attempt.set(true);
+            let path = rng.next_u64() % 4;
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match path {
+                0 => {
+                    let _read = model.get();
+                }
+                1 => {
+                    let _read = model.get_untracked();
+                }
+                2 => model.set(expected),
+                _ => model.update(|v| *v = v.saturating_add(1)),
+            }));
+            assert!(result.is_err());
+            assert_eq!(shared.get(), expected);
+            attempt.set(false);
+            assert_eq!(model.get(), Some(expected));
+        }
+    });
+    scope.dispose();
+}
+
+fn sibling_proposals_follow_the_live_value(model_first: bool, rng: &mut Rng) {
+    use gui::component::once;
+    use gui::prelude::*;
+
+    let caller = Signal::new(10_i32);
+    let proposal = Signal::new(0);
+    let step = Signal::new(0);
+    let counter = move |bind| {
+        once::component(move || {
+            let model = once::use_model(bind);
+            gui::watch(
+                move || step.get(),
+                move |delta, _| model.update(|value: &mut i32| *value = value.saturating_add(*delta)),
+            );
+            gui::text_bound(move || format!("{:?}", model.get()))
+        })
+    };
+    let mut s = Scenario::measuring(
+        move || {
+            let direct = counter(gui::Bind::model(caller));
+            let controlled = counter(
+                gui::Bind::<i32>::value(move || caller.get().saturating_mul(2)).on_change(move |v| proposal.set(v)),
+            );
+            if model_first {
+                gui::div().child(direct).child(controlled).into_element()
+            } else {
+                gui::div().child(controlled).child(direct).into_element()
+            }
+        },
+        200,
+        80,
+        1.0,
+    )
+    .expect("scenario");
+    s.check_cold(true);
+    s.settle().expect("mount both counters");
+    let mut expected = 10_i32;
+    for start in [1_i32, 11, 21, 31] {
+        let delta = start.saturating_add(i32::from(rng.next_u64().to_le_bytes()[0] % 10));
+        let base = if model_first {
+            expected.saturating_add(delta)
+        } else {
+            expected
+        };
+        s.act("both sibling watches update", || step.set(delta));
+        s.frame("siblings").expect("matches cold build");
+        expected = expected.saturating_add(delta);
+        assert_eq!(caller.get(), expected);
+        assert_eq!(proposal.get(), base.saturating_mul(2).saturating_add(delta));
+    }
+}
+
 fn edit_random_trees() {
     run_seeded(SEEDS, &[], |seed| {
         let tree = Signal::new(RandomTree::new(seed, 160, Topology::of_seed(seed)));

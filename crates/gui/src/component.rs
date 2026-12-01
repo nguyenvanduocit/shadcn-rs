@@ -386,10 +386,29 @@ pub struct Bind<T: 'static> {
     on_change: Option<Callback<T>>,
 }
 
+#[derive(Clone)]
+struct BindGetter<T>(Rc<dyn Fn() -> T>);
+
+impl<T> BindGetter<T> {
+    fn read(&self) -> T {
+        crate::reactive::bind_getter(|| (self.0)())
+    }
+}
+
 enum Source<T: 'static> {
     Model(Model<T>),
     Value(T),
+    Getter(BindGetter<T>),
     Default(T),
+}
+
+impl<T> Source<T> {
+    fn from_value(value: crate::value::Value<T>) -> Self {
+        match value {
+            crate::value::Value::Fixed(v) => Self::Value(v),
+            crate::value::Value::Bound(f) => Self::Getter(BindGetter(f)),
+        }
+    }
 }
 
 impl<T: Clone + 'static> Clone for Bind<T> {
@@ -398,6 +417,7 @@ impl<T: Clone + 'static> Clone for Bind<T> {
             source: match &self.source {
                 Source::Model(m) => Source::Model(m.clone()),
                 Source::Value(v) => Source::Value(v.clone()),
+                Source::Getter(f) => Source::Getter(f.clone()),
                 Source::Default(v) => Source::Default(v.clone()),
             },
             on_change: self.on_change.clone(),
@@ -409,6 +429,7 @@ impl<T: PartialEq + 'static> PartialEq for Bind<T> {
     fn eq(&self, other: &Self) -> bool {
         match (&self.source, &other.source) {
             (Source::Model(a), Source::Model(b)) => a == b,
+            (Source::Getter(a), Source::Getter(b)) => Rc::ptr_eq(&a.0, &b.0),
             (Source::Value(a), Source::Value(b)) | (Source::Default(a), Source::Default(b)) => a == b,
             _ => false,
         }
@@ -419,7 +440,7 @@ impl<T: 'static> fmt::Debug for Bind<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self.source {
             Source::Model(_) => "Bind::Model",
-            Source::Value(_) => "Bind::Value",
+            Source::Value(_) | Source::Getter(_) => "Bind::Value",
             Source::Default(_) => "Bind::Default",
         })
     }
@@ -467,9 +488,9 @@ impl<T: 'static> Bind<T> {
     /// Shown as `value`, which the caller keeps: a write only calls
     /// `on_change`.
     #[must_use]
-    pub fn value(value: T) -> Self {
+    pub fn value<M>(value: impl crate::value::IntoValue<T, M>) -> Self {
         Self {
-            source: Source::Value(value),
+            source: Source::from_value(value.into_value()),
             on_change: None,
         }
     }
@@ -485,9 +506,9 @@ impl<T: 'static> Bind<T> {
 
     /// This bind, shown as `value` instead.
     #[must_use]
-    pub fn with_value(self, value: T) -> Self {
+    pub fn with_value<M>(self, value: impl crate::value::IntoValue<T, M>) -> Self {
         Self {
-            source: Source::Value(value),
+            source: Source::from_value(value.into_value()),
             ..self
         }
     }
@@ -516,7 +537,7 @@ impl<T: 'static> Bind<T> {
     pub fn as_value(&self) -> Option<&T> {
         match &self.source {
             Source::Value(v) => Some(v),
-            Source::Model(_) | Source::Default(_) => None,
+            Source::Model(_) | Source::Getter(_) | Source::Default(_) => None,
         }
     }
 
@@ -573,6 +594,7 @@ pub fn use_model<P: 'static, T: Clone + PartialEq + 'static>(
     let (first, caller) = props.with_untracked(|p| match &pick(p).source {
         Source::Model(m) => (m.get_untracked(), true),
         Source::Value(v) => (v.clone(), true),
+        Source::Getter(f) => (crate::reactive::untracked(|| f.read()), true),
         Source::Default(v) => (v.clone(), false),
     });
     let local = Signal::new(first);
@@ -582,6 +604,7 @@ pub fn use_model<P: 'static, T: Clone + PartialEq + 'static>(
                 props.with(|p| match &pick(p).source {
                     Source::Model(m) => Some(m.get()),
                     Source::Value(v) => Some(v.clone()),
+                    Source::Getter(f) => Some(f.read()),
                     Source::Default(_) => None,
                 })
             },
@@ -612,6 +635,7 @@ impl<P: 'static, T: Clone + PartialEq + 'static> UseModel<P, T> {
         self.props.with(|p| match &(self.pick)(p).source {
             Source::Model(m) => m.get(),
             Source::Value(v) | Source::Default(v) => v.clone(),
+            Source::Getter(f) => f.read(),
         })
     }
 
@@ -636,6 +660,7 @@ impl<P: 'static, T: Clone + PartialEq + 'static> UseModel<P, T> {
         self.props.with(|p| match &(self.pick)(p).source {
             Source::Model(m) => m.with(f),
             Source::Value(v) | Source::Default(v) => f(v),
+            Source::Getter(get) => f(&get.read()),
         })
     }
 
@@ -652,7 +677,7 @@ impl<P: 'static, T: Clone + PartialEq + 'static> UseModel<P, T> {
             let b = (self.pick)(p);
             let model = match &b.source {
                 Source::Model(m) => Some(m.clone()),
-                Source::Value(_) | Source::Default(_) => None,
+                Source::Value(_) | Source::Getter(_) | Source::Default(_) => None,
             };
             (model, b.on_change.clone())
         });

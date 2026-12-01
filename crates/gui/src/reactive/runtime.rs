@@ -213,8 +213,7 @@ pub(crate) struct Node {
     read_phases: u8,
     /// The render ([`Runtime::rendering`]) it was made in, `0` for none: a
     /// render may write what it made itself, and nothing else.
-    #[cfg(debug_assertions)]
-    born_in: u32,
+    born_in: u64,
 }
 
 impl Node {
@@ -242,7 +241,6 @@ impl Node {
             woken_by: NONE,
             read_frame: 0,
             read_phases: 0,
-            #[cfg(debug_assertions)]
             born_in: 0,
         }
     }
@@ -508,10 +506,8 @@ pub(crate) struct Runtime {
     /// computed's getter: its number (from 1, one per run) and what runs. A
     /// render is pure and a getter too, so neither writes a live signal but
     /// those it made itself.
-    #[cfg(debug_assertions)]
-    rendering: Option<(u32, Pure)>,
-    #[cfg(debug_assertions)]
-    renders_run: u32,
+    rendering: Option<(u64, Pure)>,
+    renders_run: u64,
     /// Renders and setups running ([`rendering`]): an effect made in one
     /// waits in `deferred` for it to return (Vue's pre-flush watchers).
     in_render: u32,
@@ -553,11 +549,13 @@ pub(crate) struct Runtime {
 
 /// What runs that must write nothing live: a component's render or setup
 /// (its name), or a computed's getter.
-#[cfg(debug_assertions)]
 #[derive(Clone, Copy)]
 enum Pure {
+    #[cfg(debug_assertions)]
     Render(&'static str),
+    #[cfg(debug_assertions)]
     Getter,
+    BindGetter,
 }
 
 crate::engine::engine_local! {
@@ -810,7 +808,6 @@ impl Runtime {
     pub(crate) fn alloc(&mut self, kind: Kind, flags: u8, created_at: &'static Location<'static>) -> NodeId {
         let node = Node::new(kind, flags, created_at);
         let id = self.alloc_slot(node);
-        #[cfg(debug_assertions)]
         if let Some((run, _)) = self.rendering
             && let Some(n) = self.node_mut(id.index)
         {
@@ -1823,7 +1820,6 @@ impl Runtime {
     /// A render wrote signal `i`: a bug unless the render made it (a render
     /// is pure, as in Compose and Flutter; its writes belong in an effect,
     /// a layout hook or a handler). Allocates nothing unless it fails.
-    #[cfg(debug_assertions)]
     fn check_render_write(&self, i: usize) {
         let Some((run, pure)) = self.rendering else {
             return;
@@ -1831,6 +1827,13 @@ impl Runtime {
         let Some(n) = self.node(i) else { return };
         let own = n.born_in == run;
         match pure {
+            Pure::BindGetter => assert!(
+                own,
+                "Bind::value getter wrote live state: {} (made at {})",
+                self.signal_ref(i),
+                n.created_at,
+            ),
+            #[cfg(debug_assertions)]
             Pure::Render(component) => assert!(
                 own,
                 "a render wrote live state, which a render must not: {} (made at {}) written by the render of \
@@ -1838,6 +1841,7 @@ impl Runtime {
                 self.signal_ref(i),
                 n.created_at,
             ),
+            #[cfg(debug_assertions)]
             Pure::Getter => assert!(
                 own,
                 "a computed's getter wrote live state, which a getter must not: {} (made at {}); a getter \
@@ -2011,10 +2015,8 @@ pub(crate) fn update_computed(i: usize) -> bool {
         return false;
     };
     let _guard = guard;
-    let _pure = Marked::enter(
-        #[cfg(debug_assertions)]
-        Some(Pure::Getter),
-    );
+    #[cfg(debug_assertions)]
+    let _pure = Marked::enter(Some(Pure::Getter));
     // Cleanups of the last run go before the new one starts.
     settle();
     update()
@@ -2052,27 +2054,26 @@ fn run_effect_body(i: usize) {
     run();
 }
 
-/// What must write nothing live (`Some`), or nothing (`None`: the effects
-/// a render queued, flushed), set while a guard lives. Nothing in a
-/// release build.
-struct Marked(#[cfg(debug_assertions)] Option<(u32, Pure)>);
+/// The enclosing write restriction, restored on return or unwind.
+struct Marked(Option<(u64, Pure)>);
 
 impl Marked {
-    fn enter(#[cfg(debug_assertions)] pure: Option<Pure>) -> Self {
-        #[cfg(debug_assertions)]
-        return Self(with(|rt| {
-            let next = pure.map(|p| {
-                rt.renders_run = rt.renders_run.wrapping_add(1).max(1);
-                (rt.renders_run, p)
-            });
-            std::mem::replace(&mut rt.rendering, next)
-        }));
-        #[cfg(not(debug_assertions))]
-        Self()
+    fn enter(pure: Option<Pure>) -> Self {
+        Self(with(|rt| {
+            let outer = rt.rendering;
+            // A nested render or effect flush cannot lift a getter's write restriction.
+            if !matches!(outer, Some((_, Pure::BindGetter))) || matches!(pure, Some(Pure::BindGetter)) {
+                rt.rendering = pure.map(|p| {
+                    assert!(rt.renders_run < u64::MAX, "reactive read-only scope IDs exhausted");
+                    rt.renders_run = rt.renders_run.saturating_add(1);
+                    (rt.renders_run, p)
+                });
+            }
+            outer
+        }))
     }
 }
 
-#[cfg(debug_assertions)]
 impl Drop for Marked {
     fn drop(&mut self) {
         let outer = self.0;
@@ -2080,13 +2081,16 @@ impl Drop for Marked {
     }
 }
 
-/// Before signal `i` is written: a render or getter writing what it did not
-/// make panics (a debug build), and leaves the signal as it was.
+/// Reject writes to existing signals from a bind getter, and in debug
+/// builds from a render or computed getter, before the signal changes.
 pub(crate) fn check_write(i: usize) {
-    #[cfg(debug_assertions)]
     with(|rt| rt.check_render_write(i));
-    #[cfg(not(debug_assertions))]
-    let _ = i;
+}
+
+/// Run a bind getter in the current reader, permitting writes only to signals it creates.
+pub(crate) fn bind_getter<R>(f: impl FnOnce() -> R) -> R {
+    let _marked = Marked::enter(Some(Pure::BindGetter));
+    f()
 }
 
 /// The first run of new effect `id`: now, or once the render or setup making
@@ -2703,13 +2707,11 @@ pub(crate) fn rendering<R>(name: &'static str, f: impl FnOnce() -> R) -> R {
         rt.in_render = rt.in_render.saturating_add(1);
         Leave(rt.deferred.len())
     });
-    // Marked for the render only (it has a `Drop` in debug builds only).
+    // Debug render checks end before effects flush.
     let out = {
         let _field = crate::field::context(crate::engine::Site::Render, None, Some(name));
-        let _marked = Marked::enter(
-            #[cfg(debug_assertions)]
-            Some(Pure::Render(name)),
-        );
+        #[cfg(debug_assertions)]
+        let _marked = Marked::enter(Some(Pure::Render(name)));
         // User code runs: no check opens inside it (ADR-0035, D4).
         crate::engine::lend(f)
     };
@@ -2737,10 +2739,8 @@ fn flush_deferred(mark: usize) {
         }
     }
     let _outer = with(|rt| Outer(std::mem::take(&mut rt.in_render)));
-    let _effects = Marked::enter(
-        #[cfg(debug_assertions)]
-        None,
-    );
+    #[cfg(debug_assertions)]
+    let _effects = Marked::enter(None);
     let settles = with(|rt| rt.settles);
     // Every one runs, though one panics: the first panic goes on once all
     // have (a panic leaves nothing queued behind it).
@@ -2859,8 +2859,8 @@ struct Aside {
     phase: Phase,
     settles: bool,
     late: Vec<LateWrite>,
-    rendering: Option<(u32, Pure)>,
-    renders_run: u32,
+    rendering: Option<(u64, Pure)>,
+    renders_run: u64,
     in_render: u32,
     deferred: Vec<NodeId>,
     /// Freezing and parking (D037): a fork's are its own.

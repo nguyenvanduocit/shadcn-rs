@@ -29,6 +29,99 @@ fn a_root_with_no_owner_is_refused() {
     assert!(said.contains("no scope running"), "{said}");
 }
 
+#[test]
+fn callback_bind_follows_caller_and_ignores_expired_writes() {
+    let parent = Scope::new();
+    parent.run(|| {
+        let source = Signal::new(20);
+        let calls = Signal::new(0);
+        let child = Scope::new();
+        let model =
+            child.run(|| once::use_model(Bind::<i32>::value(move || source.get()).on_change(move |v| calls.set(v))));
+        model.set(99);
+        assert_eq!(calls.get(), 99);
+        assert_eq!(model.get(), Some(20));
+        source.set(22);
+        assert_eq!(model.get(), Some(22));
+        child.dispose();
+        source.set(23);
+        model.set(100);
+        assert_eq!(model.get(), None);
+        assert_eq!(calls.get(), 99);
+    });
+    parent.dispose();
+}
+
+#[test]
+fn callback_getter_recovers_after_unwind() {
+    let scope = Scope::new();
+    scope.run(|| {
+        let fail = Signal::new(false);
+        let model = once::use_model(Bind::<i32>::default_value(0).with_value(move || {
+            assert!(!fail.get(), "getter failed");
+            7
+        }));
+        fail.set(true);
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| model.get())).is_err());
+        fail.set(false);
+        assert_eq!(model.get(), Some(7));
+    });
+    scope.dispose();
+}
+
+#[test]
+fn callback_bind_disposed_during_getter_skips_reader_and_callback() {
+    let owner = Scope::new();
+    owner.run(|| {
+        let remove = Signal::new(false);
+        let child = Scope::new();
+        let model = child.run(|| {
+            once::use_model(
+                Bind::<i32>::value(move || {
+                    if remove.get() {
+                        child.dispose();
+                    }
+                    3
+                })
+                .on_change(|_| panic!("late callback")),
+            )
+        });
+        remove.set(true);
+        assert_eq!(model.with(|_| panic!("expired reader")), None::<()>);
+        model.set(4);
+    });
+    owner.dispose();
+}
+
+#[test]
+fn callback_bind_changes_one_text_in_place() {
+    let source = Signal::new(20);
+    let mut s = crate::Scenario::measuring(
+        move || {
+            once::component(move || {
+                let model = once::use_model(Bind::<i32>::value(move || source.get()));
+                div()
+                    .child(crate::text_bound(move || format!("n {:?}", model.get())))
+                    .child(crate::text_bound(|| "sibling".to_owned()))
+            })
+            .into_element()
+        },
+        160,
+        80,
+        1.0,
+    )
+    .expect("scenario");
+    s.check_cold(true);
+    s.settle().expect("initial frame");
+    s.act("caller changes", || source.set(22));
+    let frame = s.frame("change").expect("matches cold rebuild");
+    assert!(frame.rendered.is_empty());
+    assert_eq!(frame.bindings, 1);
+    assert!(s.last().nodes.iter().any(|n| matches!(&n.content,
+        crate::layout::Content::Text { content, .. } if content.as_ref() == "n Some(22)")));
+    assert_eq!(s.frame("unchanged").expect("steady").bindings, 0);
+}
+
 fn counter() -> Rc<Cell<u32>> {
     Rc::new(Cell::new(0))
 }
