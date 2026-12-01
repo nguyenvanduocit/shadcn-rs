@@ -167,6 +167,9 @@ impl Drop for OriginGuard {
 }
 
 fn published<R>(read: impl FnOnce(&Origins) -> R) -> Option<R> {
+    if !crate::engine::field_world_is_live() {
+        return None;
+    }
     PUBLISHER
         .try_initialized(|slot| slot.borrow().as_deref().map(read))
         .flatten()
@@ -1130,6 +1133,30 @@ mod tests {
 
     use super::*;
     use crate::{Signal, div, prelude::*};
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn cold_phase_preserves_live_replay_progress() {
+        let playback = execute(
+            "gui-input-log 3\nwindow 100 100 1\n",
+            || || div().into_element(),
+            RunOptions::default(),
+            None,
+            || {
+                let origin = origins().expect("active replay");
+                let observed = || origin.progress.lock().expect("replay progress").phase;
+                phase(WatchPhase::Setup);
+                assert_eq!(observed(), WatchPhase::Setup);
+                {
+                    let _cold = crate::engine::ColdFrame::begin();
+                    phase(WatchPhase::Line);
+                }
+                assert_eq!(observed(), WatchPhase::Setup);
+                phase(WatchPhase::Engine);
+            },
+        );
+        assert_eq!(playback.outcome, Replayed::Clean);
+    }
 
     #[test]
     fn engine_start_stall_is_not_a_hang() {
