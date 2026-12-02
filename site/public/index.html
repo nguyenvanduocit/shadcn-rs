@@ -61,15 +61,15 @@
     <section class="page-header">
       <div class="container-wrapper">
         <div class="container header-stack">
-          <a class="badge" href="/docs/decisions/0011">
+          <a class="badge" href="https://github.com/nguyenvanduocit/shadcn-rs/releases/tag/v0.2.0">
             <span class="new-dot" title="New"></span>
-            Now painted on the GPU: 0.47 ms a frame
+            v0.2: components run once, layout in one pass
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
           </a>
           <h1>shadcn/ui as a Native Desktop GUI in Rust</h1>
           <p class="description">Every component of shadcn-vue's new-york-v4 registry, ported to Rust on a small GUI framework of its own.
-            The same look and behaviour, painted on the GPU into a native window, without a browser. 389 demos scored against
-            shadcn-vue: 99 / 100. Open Source. Open Code.</p>
+            The same look and behaviour, painted on the GPU into a native window, without a browser. A component sets up once,
+            and a changed signal updates one phase of one node. 389 demos scored against shadcn-vue: 99 / 100. Open Source. Open Code.</p>
           <div class="page-actions">
             <a class="btn btn-primary btn-sm btn-31" href="/docs/installation">
               Get Started
@@ -122,6 +122,22 @@
         </section>
       </div>
     </div>
+
+    <section class="container-wrapper why">
+      <div class="container">
+        <h2>Why it is different</h2>
+        <div class="why-grid">
+          <div class="why-card"><h3>Components run once</h3><p>Setup runs a single time. A signal read invalidates one phase (build, layout, paint or composite) of one node. There is no virtual DOM and no diff.</p></div>
+          <div class="why-card"><h3>Layout in one pass</h3><p><code>row</code>, <code>column</code> and <code>stack</code> take children through typed <code>Lay</code> slots, with at most two measures and one layout per node. CSS is used only where an item needs it.</p></div>
+          <div class="why-card"><h3>Million-row lists</h3><p>The list window mounts only the rows in view. Scrolling does not remount, and no work runs per row.</p></div>
+          <div class="why-card"><h3>Idle means zero</h3><p>A steady frame runs no bindings and redraws nothing. Measured counts per interaction are gated, so they cannot rise.</p></div>
+          <div class="why-card"><h3>Deterministic replay</h3><p>Time and randomness go through <code>gui::clock</code> and <code>gui::random</code>. Record a session with <code>GUI_FIELD</code> and replay it exactly with <code>GUI_REPLAY</code>.</p></div>
+          <div class="why-card"><h3>Checked against a cold rebuild</h3><p>Every scenario step can be compared with a full rebuild (<code>GUI_COLD_CHECK=1</code>). Seeded generators make random edits in each engine area.</p></div>
+          <div class="why-card"><h3>Safe by default</h3><p>No crate has unsafe code except the one OS display crate. Library code cannot panic. Wrong app code (a panic, re-entry, disposal mid-flight) leaves the engine correct.</p></div>
+          <div class="why-card"><h3>Three crates, one direction</h3><p><code>shadcn</code> (styled, eight styles) → <code>primitives</code> (behaviour, focus, a11y) → <code>gui</code> (engine: signals, layout, text, a11y, GPU).</p></div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <footer class="site-footer">

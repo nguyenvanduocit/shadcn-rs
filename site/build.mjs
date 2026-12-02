@@ -469,38 +469,45 @@ ${section("README.md", "Using it")}
 ## Your first window
 
 \`\`\`rust
+use gui::component::once;
 use gui::prelude::*;
-use gui::{RunOptions, Signal, div};
-use shadcn::*;
+use gui::{Element, RunOptions, Signal};
+use shadcn::theme::ThemeSpec;
+use shadcn::{VEGA, card, install, label, switch};
 
 fn main() {
-    install(Theme::default(), VEGA);
-    let airplane = Signal::new(false);
-    gui::run(
-        "Settings",
-        move || {
-            card()
-                .max_w_px(384.0)
-                .child(card_header().child(card_title("Network")))
-                .child(
-                    card_content().child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(2.0)
-                            .child(switch(&airplane))
-                            .child(label("Airplane Mode")),
-                    ),
-                )
-                .into_element()
-        },
-        RunOptions::default(),
-    )
+    gui::run("Settings", || settings, RunOptions::default())
+}
+
+fn settings() -> Element {
+    once::component(|| {
+        install(ThemeSpec::default().theme(), VEGA);
+        let airplane = Signal::new(false);
+        card(|card| {
+            card.max_width(384.0)
+                .header(|header| header.title("Network"))
+                .content(|content| {
+                    content.child(
+                        gui::row(|lay| {
+                            lay.hug(switch().model(airplane));
+                            lay.hug(label("Airplane Mode"));
+                        })
+                        .align_items(Align::Center)
+                        .gap(8.0),
+                    )
+                })
+        })
+        .into_element()
+    })
+    .named("settings")
+    .into_element()
 }
 \`\`\`
 
-State lives in \`Signal\`s you create once; the closure rebuilds the element tree from them each frame. Each component
-is a function returning a \`gui\` element, styled after it as Vue's \`class\` prop is: see [Porting](/docs/porting).
+A component's body runs once. It creates its \`Signal\`s and builds its tree a single time. A value that changes
+reaches the one node that reads it through a binding, and nothing is rebuilt. A card's parts (\`header\`, \`content\`,
+\`footer\`) can only be placed in the slots the card hands over. \`row\`, \`column\` and \`stack\` lay out their children
+through typed \`Lay\` slots. See [Porting](/docs/porting) for how a component is built.
 
 ## Checking it
 

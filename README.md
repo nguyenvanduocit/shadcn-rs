@@ -2,8 +2,10 @@
 
 [shadcn/ui](https://ui.shadcn.com) as a native desktop GUI in Rust, on a small GUI framework of its own.
 
-- **`crates/gui`**: the framework. A retained element tree rebuilt from signals each frame, laid out by
-  [Taffy](https://github.com/DioxusLabs/taffy) with Tailwind-named styles, text shaped by
+- **`crates/gui`**: the framework. A component's setup runs once. A signal read while building, laying out,
+  painting or compositing a node invalidates only that phase of that node. `row`, `column` and `stack` lay out in one
+  pass through typed `Lay` slots. CSS layout through [Taffy](https://github.com/DioxusLabs/taffy) is used only where an
+  item needs it. Text is shaped by
   [Parley](https://github.com/linebender/parley) and rasterized by its own code (skrifa outlines, Chrome's hinting and
   gamma) to match Chrome's, recorded as a scene of primitives and drawn
   on the GPU by [wgpu](https://github.com/gfx-rs/wgpu) (as GPUI draws: signed-distance quads, analytic shadows, glyph
@@ -11,8 +13,16 @@
   CPU renderer.
   CSS transitions and keyframes, gradients, masks and filters, right-to-left text, Lucide icons, and a headless
   `Scenario` that drives an app by script and writes each frame as a PNG and a report.
+- **`crates/primitives`**: behaviour without styling: keyboard, focus, layers, and controlled or uncontrolled state.
 - **`crates/shadcn`**: every component of shadcn-vue's `new-york-v4` registry ported to `gui`, with the same look
-  and behaviour, and its docs as a desktop app.
+  and behaviour, eight styles read from a typed `Design`, and its docs as a desktop app.
+- **`crates/gui-display`**: the one crate allowed to hold unsafe code, at the OS display boundary. Every other crate
+  forbids it.
+
+Dependencies go one way: `shadcn` → `primitives` → `gui`. The list window mounts only the rows in view, so a million-row
+list costs what a screenful does. A steady frame runs no bindings. Time and randomness go through `gui::clock` and
+`gui::random`, so a recorded session (`GUI_FIELD`) replays exactly (`GUI_REPLAY`). Release notes:
+[0.2](docs/release-notes-0.2.md).
 
 ```sh
 cargo run --release -p shadcn --example docs     # the docs and every component, in a window
@@ -44,8 +54,8 @@ The crates are not on crates.io yet. Depend on them from Git, pinned to a releas
 
 ```toml
 [dependencies]
-gui = { git = "https://github.com/nguyenvanduocit/shadcn-rs", tag = "v0.1.0" }
-shadcn = { git = "https://github.com/nguyenvanduocit/shadcn-rs", tag = "v0.1.0" }
+gui = { git = "https://github.com/nguyenvanduocit/shadcn-rs", tag = "v0.2.0" }
+shadcn = { git = "https://github.com/nguyenvanduocit/shadcn-rs", tag = "v0.2.0" }
 ```
 
 Rust 1.99.1, pinned by `rust-toolchain.toml`. Built and judged on macOS (Metal); Linux (Vulkan or GL) and Windows

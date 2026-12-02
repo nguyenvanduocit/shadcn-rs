@@ -280,7 +280,13 @@ kbd kbd, .kbd-group kbd {
 .docs-title h1 { font-size: 1.875rem; line-height: 2.25rem; font-weight: 600; letter-spacing: -0.025em; max-width: none; scroll-margin-top: 6rem; }
 .docs-nav { display: flex; align-items: center; gap: 0.5rem; margin-left: 1rem; }
 .docs-description { color: var(--muted-foreground); font-size: 16px; text-wrap: balance; }
-.docs-description code, .prose :not(pre) > code, .stat-label code {
+.why { padding-block: 3rem 4rem; }
+.why h2 { font-size: 1.5rem; font-weight: 600; letter-spacing: -0.025em; margin-bottom: 1.5rem; }
+.why-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
+.why-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); padding: 1.25rem; }
+.why-card h3 { font-size: 1rem; font-weight: 600; margin-bottom: 0.5rem; }
+.why-card p { font-size: 0.875rem; line-height: 1.4rem; color: var(--muted-foreground); }
+.docs-description code, .prose :not(pre) > code, .stat-label code, .why-card code {
   position: relative; border-radius: calc(var(--radius) - 2px); background: var(--muted); padding: 0.2rem 0.3rem;
   font-family: "Geist Mono", ui-monospace, monospace; font-size: 0.8rem; color: var(--foreground);
 }

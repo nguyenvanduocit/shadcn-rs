@@ -1251,7 +1251,7 @@ dependencies = [
 
 [[package]]
 name = "gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -1296,7 +1296,7 @@ dependencies = [
 
 [[package]]
 name = "gui-display"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
@@ -1312,7 +1312,7 @@ dependencies = [
 
 [[package]]
 name = "gui-tls"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "guillotiere"
@@ -2884,7 +2884,7 @@ checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
 
 [[package]]
 name = "primitives"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accesskit",
  "fixed_decimal",
@@ -3275,7 +3275,7 @@ dependencies = [
 
 [[package]]
 name = "shadcn"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
