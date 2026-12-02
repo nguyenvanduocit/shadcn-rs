@@ -61,8 +61,8 @@ The crates are not on crates.io yet. Depend on them from Git, pinned to a releas
 
 ```toml
 [dependencies]
-gui = { git = "https://github.com/nguyenvanduocit/shadcn-rs", tag = "v0.2.0" }
-shadcn = { git = "https://github.com/nguyenvanduocit/shadcn-rs", tag = "v0.2.0" }
+gui = { git = "https://github.com/nguyenvanduocit/shadcn-rs", tag = "v0.2.1" }
+shadcn = { git = "https://github.com/nguyenvanduocit/shadcn-rs", tag = "v0.2.1" }
 ```
 
 Rust 1.99.1, pinned by `rust-toolchain.toml`. Built and judged on macOS (Metal); Linux (Vulkan or GL) and Windows

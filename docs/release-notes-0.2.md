@@ -1,5 +1,22 @@
 # shadcn-rs 0.2 release notes
 
+## 0.2.1
+
+This release changes documentation only. The code is the same as `v0.2.0`.
+
+- **Vega, not new-york-v4.** Vega is the style and the reference (ADR-0022). The README, the shadcn crate's
+  README, the site and the component pages' source links now say so. Only `VEGA` ships so far. `Design` holds every
+  value that the eight shadcn styles need.
+- **The porting guide describes the run-once engine.** It covers run-once bodies, bindings,
+  `show`/`each`/`dynamic_view`, `Theme` and `Design` read inside bindings, typed layout, typed parts, and
+  `gui::clock`/`gui::random`. It no longer describes the deleted render path.
+- **The examples compile against the current API.** This covers the first-window example on the Installation page and
+  the token example on the Theming page.
+- **Proving and checking.** The README names the cold check (`GUI_COLD_CHECK=1`), the release scoreboard
+  (`tools/score.py --release`) and `tools/check.sh`.
+
+## 0.2.0
+
 `v0.2.0` is the first tag that meets the [release standard](release-standard.md) (R1–R8, checked by
 `tools/score.py --release`). It follows `v0.1.0`, which tagged the GPU painter on 2026-11-20. This tag holds 124 commits after that one.
 The earlier notes are in [release-notes-0.1.md](release-notes-0.1.md).
@@ -67,8 +84,8 @@ fails the gate unless the snapshot is updated on purpose.
 
 ```toml
 [dependencies]
-gui = { git = "https://github.com/nguyenvanduocit/shadcn-rs", tag = "v0.2.0" }
-shadcn = { git = "https://github.com/nguyenvanduocit/shadcn-rs", tag = "v0.2.0" }
+gui = { git = "https://github.com/nguyenvanduocit/shadcn-rs", tag = "v0.2.1" }
+shadcn = { git = "https://github.com/nguyenvanduocit/shadcn-rs", tag = "v0.2.1" }
 ```
 
 The toolchain is Rust 1.99.1, pinned by `rust-toolchain.toml`.
