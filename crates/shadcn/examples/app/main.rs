@@ -1,12 +1,8 @@
 //! The MVP sample app (APP): a real app built from shadcn components only,
 //! on the run-once model (ADR-0026, ADR-0037).
 //!
-//! A sidebar layout with three pages: a dashboard (cards, a chart, tabs and
-//! a context menu), a form (every control a sign-up form needs, validated on
-//! submit) and a data page (a table over 100,000 rows with sort, filter and a
-//! row dialog). The header has the account dropdown menu and the search
-//! button; ⌘K (Ctrl+K off macOS) opens the command palette, whose commands
-//! navigate and raise toasts.
+//! Acme has eight pages for customer operations, finance and workspace administration.
+//! The header opens account actions, notifications and a searchable command palette.
 //!
 //! `cargo run -p shadcn --example app` opens the window; `-- --smoke` builds
 //! the app headless, walks every page for a few frames and exits 0.
@@ -20,9 +16,11 @@ mod dashboard;
 mod data;
 mod form;
 mod palette;
+mod record;
 mod shell;
 #[cfg(test)]
 mod tests;
+mod workplace;
 
 use std::process::ExitCode;
 
@@ -63,6 +61,10 @@ fn smoke() -> Result<(), ScenarioError> {
     step(&mut s, "filter: a name")?;
     s.wheel(4000.0);
     step(&mut s, "scroll")?;
+    for title in ["Inbox", "Assistant", "Analytics", "Settings", "Onboarding"] {
+        s.click_text(title)?;
+        step(&mut s, title)?;
+    }
     s.click_text("Dashboard")?;
     step(&mut s, "open the dashboard")?;
     // What the frame report does not time: the data page's own work, done
@@ -101,6 +103,15 @@ fn main() -> ExitCode {
             }
             Err(e) => {
                 eprintln!("app: smoke failed: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if std::env::args().skip(1).any(|a| a == "--record") {
+        return match record::record() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("app: record failed: {e}");
                 ExitCode::FAILURE
             }
         };

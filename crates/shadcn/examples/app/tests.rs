@@ -853,3 +853,126 @@ fn data_row_opens_a_dialog_that_closes() {
     click_named(&mut s, "dialog-close");
     assert!(!shows(&s, "Customer #5"), "Close closes it");
 }
+
+#[test]
+fn triage_and_reply() {
+    let mut s = scenario();
+    go(&mut s, Route::Inbox);
+    click_text(&mut s, "Priority");
+    assert!(!shows(&s, "Welcome packet"));
+    click_text(&mut s, "Release window");
+    click_named(&mut s, "input-group-control");
+    type_text(&mut s, "Confirmed");
+    click_text(&mut s, "Send reply");
+    assert!(shows(&s, "You replied · Confirmed"));
+}
+
+#[test]
+fn stream_finance_summary() {
+    let mut s = scenario();
+    go(&mut s, Route::Assistant);
+    click_text(&mut s, "Generate summary");
+    assert!(shows(&s, "Reading the ledger…"));
+    s.wait(Duration::from_secs(1));
+    settle(&mut s);
+    assert!(shows(&s, "Revenue closed at $7,200 in June."));
+    s.wait(Duration::from_secs(4));
+    settle(&mut s);
+    assert!(shows_part(&s, "monthly breakdown below."));
+    assert!(!shows(&s, "Reading the ledger…"));
+}
+
+#[test]
+fn change_telemetry_window() {
+    let mut s = scenario();
+    go(&mut s, Route::Analytics);
+    click_text(&mut s, "Zoom in");
+    click_text(&mut s, "Next interval");
+    assert!(shows(&s, "Requests 250001 through 500000"));
+    click_text(&mut s, "Full series");
+    assert!(shows(&s, "Requests 1 through 1000000"));
+}
+
+#[test]
+fn pair_device_and_revoke() {
+    let mut s = scenario();
+    go(&mut s, Route::Settings);
+    click_named(&mut s, "dark-switch");
+    click_named(&mut s, "input-otp-slot");
+    type_text(&mut s, "832451");
+    assert!(shows(&s, "Device paired"));
+    click_text(&mut s, "Revoke pairing");
+    click_text(&mut s, "Revoke");
+    assert!(shows(&s, "Enter the six-digit pairing code"));
+}
+
+#[test]
+fn walk_launch_plan() {
+    let mut s = scenario();
+    go(&mut s, Route::Onboarding);
+    click_named(&mut s, "carousel-next");
+    assert!(shows(&s, "Step 2 of 3"));
+    click_named(&mut s, "carousel-next");
+    assert!(shows(&s, "Step 3 of 3"));
+}
+
+#[test]
+fn round_trip_preserves_the_displayed_palette() {
+    let mut s = scenario();
+    go(&mut s, Route::Settings);
+    let (x, y) = s.locate("Neutral").expect("initial theme");
+    s.click(x, y);
+    key(&mut s, NamedKey::ArrowDown);
+    assert!(shows(&s, "Ocean blue"));
+    go(&mut s, Route::Inbox);
+    go(&mut s, Route::Settings);
+    assert!(
+        shows(&s, "Ocean blue"),
+        "returning to Settings must show the active palette"
+    );
+}
+
+#[test]
+fn recorded_chart_ticks_fit_in_the_viewport() {
+    let mut s = scenario();
+    go(&mut s, Route::Analytics);
+    let check = |s: &Scenario, labels: [&str; 2]| {
+        let page = bounds_of(s, "page");
+        for label in labels {
+            let tick = gui::inspect::find_text(&s.last().nodes, label)
+                .expect("request tick")
+                .bounds(OUTSIDE);
+            assert!(
+                tick.y >= page.y && tick.y + tick.height <= page.y + page.height,
+                "tick {label} at {tick:?} outside page {page:?}"
+            );
+        }
+    };
+    check(&s, ["0k", "800k"]);
+    click_text(&mut s, "Zoom in");
+    click_text(&mut s, "Next interval");
+    check(&s, ["250k", "450k"]);
+}
+
+#[test]
+fn carousel_controls_flank_the_visible_card_in_both_schemes() {
+    let mut s = scenario();
+    for dark in [false, true] {
+        if dark {
+            go(&mut s, Route::Settings);
+            click_named(&mut s, "dark-switch");
+        }
+        go(&mut s, Route::Onboarding);
+        let card = bounds_of(&s, "card");
+        let previous = bounds_of(&s, "carousel-previous");
+        let next = bounds_of(&s, "carousel-next");
+        assert!(previous.x + previous.width / 2.0 <= card.x && next.x + next.width / 2.0 >= card.x + card.width);
+        for control in [previous, next] {
+            let y = control.y + control.height / 2.0;
+            assert!(
+                (card.y..=card.y + card.height).contains(&y),
+                "control {control:?} outside card {card:?}"
+            );
+        }
+    }
+}

@@ -238,3 +238,57 @@ The normal form uses the date picker's current-date default. The November select
 | `cargo run --locked -p shadcn --example app -- --smoke` | Headless walk completed, exit 0 |
 | `python3 tools/score.py --measure` | 69 cases, zero regressions, zero failed commands |
 | `tools/check.sh` | PASS, including the workspace build, fmt, clippy, dependency bans and scoreboard |
+
+## APP-SHOW
+
+Acme's grouped sidebar and command palette reach eight product pages. The shell uses sidebar, breadcrumb, separator, buttons, kbd, dropdown menu, command dialog and toaster. Notifications open in a right-hand sheet with six activity items and pagination.
+
+| Page | Workflow and components |
+|---|---|
+| Dashboard | Revenue and account activity in cards, bar chart, tabs, context menu and badges. |
+| Form | Member registration with form, field, label, input, textarea, select, combobox, radio group, checkbox, switch, slider and the popover/calendar date picker. |
+| Data | Filter and sort 100,000 customers in a windowed table, then open a row's dialog. |
+| Inbox | Resizable mail panes, toggle-group filter, scroll area, avatar, badge, keyboard navigation and kbd, sender hover card, and a reply textarea in an input group with a tooltip on Send. |
+| Assistant | Attached ledger, message scroller, messages and bubbles. The replay clock schedules four installments. Spinner, shimmer and skeleton indicate work. A JSON code block shows the result. |
+| Analytics | Area and line charts over one million synthetic request durations. Button group selects a window and the menubar changes the mark. The app computes 1,000 peak buckets on mount and displays the maximum of each plotted interval. Native series navigation and display-rate performance remain open. |
+| Settings | Light/dark switch and neutral/ocean native select update the shared theme. OTP slots and stepper track pairing. An accordion holds a number field, tags input, digest toggle and range calendar. Revocation requires an alert dialog. |
+| Onboarding | Aspect-ratio carousel and progress track the launch steps. An alert identifies the owner's permissions, a questionnaire sets the report audience, and an empty state explains where reports will appear. |
+
+**Components left out.** Accordion covers disclosure, sheet covers the side panel, input OTP covers code entry, and the sidebar and palette cover navigation. These flows do not also instantiate collapsible, drawer, pin input, or navigation menu. The short finance reply has no tool execution trace or timeline markers, so trace and marker are also unused as standalone components.
+
+**Filed with the guard.** The APP-SHOW rows in `docs/issues.tsv` cover the missing chart-series viewport (app-side peak aggregation and interval selection in `workplace.rs`) and the grouped command list's `decorative-row-with-position` diagnostic (`palette.rs:64`, reproduced by the recorder). Both are assigned to POST-RELEASE.
+
+**Verification commands.** From the repository root:
+
+```sh
+df -h /Volumes/Build
+cargo test --locked -p shadcn --example app
+GUI_COLD_CHECK=1 cargo test --locked -p shadcn --example app
+cargo run --release --locked -p shadcn --example app -- --smoke
+python3 tools/score.py --measure
+tools/check.sh
+cargo run --release --locked -p shadcn --example app -- --record \
+  | ffmpeg -f rawvideo -pix_fmt rgba -s 1920x1200 -r 30 -i - -c:v libx264 -pix_fmt yuv420p -crf 18 target/app-video/app.mp4
+```
+
+During development, the telemetry scenario caught controls falling below the plot. Moving them above the plot made them reachable. The streaming scenario also caught a stale item read as the reply appeared. The row now binds its structure to its current item. The first measurement found 1,017 navigation bindings against a ceiling of 969. Giving each route's active state an equality cutoff reduced that count to 963.
+
+**Final run.** Both test modes passed 23 tests, including the original 18. The separate measure test ran under the scoreboard. Smoke visited all eight pages, the 69 measure cases passed with zero regressions, and `tools/check.sh` passed. The recorder and encoder exited 0. `ffprobe` reported 5,534 H.264 frames at 1920×1200 and 30 fps, lasting 3:04.47 in `target/app-video/app.mp4`.
+
+**Still inspection.** Used ffmpeg's `select`, `scale` and `tile` filters on the final encoded video. `target/app-video/app-show-stills.jpg` samples all eight pages and the notification sheet. `target/app-video/app-show-detail.jpg` shows the palette shortcut at 0:31, completed pairing in dark Ocean blue at 2:39.5, and the last carousel panel at 3:00.3. The captions are legible over the sidebar, the pages contain their expected content, and the samples are free of debug overlays.
+
+### Round 2
+
+Three regression tests reproduced the review findings against the round-one app. The other 23 tests passed in that run.
+
+| Finding | Fix and regression evidence |
+|---|---|
+| Settings showed Neutral after returning from Inbox with Ocean blue active. | The selector reads the shell's installed palette on mount and as it changes. The round-trip scenario selects Ocean blue, visits Inbox, returns to Settings and reads the displayed option. |
+| The request axis fell below the viewport. | The chart retains its responsive width and caps its height at 320 logical pixels. The old first tick began at y=895 in an 800-pixel window. The scenario checks both ends of the labelled range on the full series and on the second zoomed interval. |
+| Carousel arrows sat below the slide card. | The card fills the aspect-ratio frame and centers its header. The original arrow center was at y=300 while the card ended at y=252. The scenario checks that the arrow centers flank the card horizontally and fall within its vertical bounds in light and dark mode. |
+
+Filed POST-RELEASE issue 261 for the missing pointer option picker in native select. The recorder focuses the control with the pointer and uses ArrowDown to change the theme.
+
+Round-two verification ran the commands above. The app tests passed 26 plain and 26 cold. Smoke visited all eight routes, all 69 measure cases passed with zero regressions, and `tools/check.sh` passed. The release recorder and ffmpeg both exited 0. The replacement `target/app-video/app.mp4` contains 5,534 frames at 1920×1200 and 30 fps (3:04.47).
+
+Inspected the refreshed `app-show-stills.jpg` contact sheet from the encoded video, including all eight pages, the shortcut and the notification sheet. The refreshed `app-show-detail.jpg` shows the full chart baseline with ticks 0k–800k at 2:00.7, the zoomed baseline with ticks 250k–450k at 2:11.3, and both arrows centered beside the dark slide card at 3:00.3.

@@ -9,8 +9,7 @@ use shadcn::{
     ButtonSize, ButtonVariant, MenuItem, Orientation, SidebarCx, SidebarMenuButtonProps, SidebarMenuButtonSize,
     SidebarPart, SidebarProps, VEGA, breadcrumb, breadcrumb_page, button, dropdown_menu, dropdown_menu_content,
     dropdown_menu_item, dropdown_menu_label, dropdown_menu_separator, dropdown_menu_trigger, install, kbd, kbd_group,
-    separator, sidebar_group, sidebar_group_content, sidebar_header, sidebar_menu, sidebar_provider, theme, toast,
-    toaster,
+    separator, sidebar_group, sidebar_group_content, sidebar_header, sidebar_menu, sidebar_provider, toast, toaster,
 };
 
 use crate::{dashboard, data, form, palette};
@@ -21,16 +20,35 @@ pub enum Route {
     Dashboard,
     Form,
     Data,
+    Inbox,
+    Assistant,
+    Analytics,
+    Settings,
+    Onboarding,
 }
 
 impl Route {
-    pub const ALL: [Self; 3] = [Self::Dashboard, Self::Form, Self::Data];
+    pub const ALL: [Self; 8] = [
+        Self::Dashboard,
+        Self::Form,
+        Self::Data,
+        Self::Inbox,
+        Self::Assistant,
+        Self::Analytics,
+        Self::Settings,
+        Self::Onboarding,
+    ];
 
     pub const fn title(self) -> &'static str {
         match self {
             Self::Dashboard => "Dashboard",
             Self::Form => "Form",
             Self::Data => "Data",
+            Self::Inbox => "Inbox",
+            Self::Assistant => "Assistant",
+            Self::Analytics => "Analytics",
+            Self::Settings => "Settings",
+            Self::Onboarding => "Onboarding",
         }
     }
 
@@ -40,6 +58,11 @@ impl Route {
             Self::Dashboard => "nav-dashboard",
             Self::Form => "nav-form",
             Self::Data => "nav-data",
+            Self::Inbox => "nav-inbox",
+            Self::Assistant => "nav-assistant",
+            Self::Analytics => "nav-analytics",
+            Self::Settings => "nav-settings",
+            Self::Onboarding => "nav-onboarding",
         }
     }
 
@@ -48,6 +71,11 @@ impl Route {
             Self::Dashboard => Icon::House,
             Self::Form => Icon::FilePen,
             Self::Data => Icon::Table,
+            Self::Inbox => Icon::Inbox,
+            Self::Assistant => Icon::Sparkles,
+            Self::Analytics => Icon::Layers,
+            Self::Settings => Icon::User,
+            Self::Onboarding => Icon::FileText,
         }
     }
 }
@@ -93,12 +121,12 @@ fn body(rows: u32) -> Element {
         route: Signal::labeled("route", Route::Dashboard),
         palette: Signal::labeled("palette open", false),
     };
-    let t = theme();
+    let t = shadcn::use_theme();
     div()
         .named("app")
         .size(pct(100.0))
-        .background(t.background)
-        .text_color(t.foreground)
+        .background(move || t.colors().background)
+        .text_color(move || t.colors().foreground)
         .on_key_down(move |e| {
             let hit = is_palette_key(e);
             if hit {
@@ -140,13 +168,18 @@ fn page(route: Route, rows: u32) -> Element {
         Route::Dashboard => once::component(dashboard::body).into_element(),
         Route::Form => once::component(form::body).into_element(),
         Route::Data => once::component(move || data::body(rows)).into_element(),
+        Route::Inbox => once::component(crate::workplace::inbox).into_element(),
+        Route::Assistant => once::component(crate::workplace::assistant).into_element(),
+        Route::Analytics => once::component(crate::workplace::analytics).into_element(),
+        Route::Settings => once::component(crate::workplace::settings).into_element(),
+        Route::Onboarding => once::component(crate::workplace::onboarding).into_element(),
     }
 }
 
 /// A page's frame: its title over `content`, filling the page area and
 /// scrolling when taller.
 pub fn frame(title: &str, description: &str, content: impl IntoElement) -> Div {
-    let t = theme();
+    let t = shadcn::use_theme();
     div()
         .position(Position::Absolute)
         .inset(0.0)
@@ -168,13 +201,13 @@ pub fn frame(title: &str, description: &str, content: impl IntoElement) -> Div {
                         .font_weight(600)
                         .tracking(-0.025),
                 )
-                .child(text(description).text_color(t.muted_foreground)),
+                .child(text(description).text_color(move || t.colors().muted_foreground)),
         )
         .child(content)
 }
 
 fn side<'s>(cx: SidebarCx<'s>, nav: Nav) -> SidebarPart<'s> {
-    let t = theme();
+    let t = shadcn::use_theme();
     let brand = sidebar_menu().child(
         cx.menu_item().child(
             cx.menu_button(SidebarMenuButtonProps::default().size(SidebarMenuButtonSize::Lg))
@@ -186,8 +219,8 @@ fn side<'s>(cx: SidebarCx<'s>, nav: Nav) -> SidebarPart<'s> {
                         .align_items(Align::Center)
                         .justify_content(Justify::Center)
                         .radius(8.0)
-                        .background(t.sidebar_primary)
-                        .text_color(t.sidebar_primary_foreground)
+                        .background(move || t.colors().sidebar_primary)
+                        .text_color(move || t.colors().sidebar_primary_foreground)
                         .child(icon(Icon::Layers)),
                 )
                 .child(
@@ -199,27 +232,35 @@ fn side<'s>(cx: SidebarCx<'s>, nav: Nav) -> SidebarPart<'s> {
                             text("shadcn-rs sample")
                                 .text_size(12.0)
                                 .line_height(16.0)
-                                .text_color(t.muted_foreground),
+                                .text_color(move || t.colors().muted_foreground),
                         ),
                 ),
         ),
     );
-    let menu = menu(cx, nav);
+    let workspace = menu(cx, nav, &Route::ALL[..6]);
+    let administration = menu(cx, nav, &Route::ALL[6..]);
     cx.panel(|d| {
         d.child(sidebar_header().child(brand)).child(
-            cx.content().child(
-                sidebar_group()
-                    .child(cx.group_label().child("Application"))
-                    .child(sidebar_group_content().child(menu)),
-            ),
+            cx.content()
+                .child(
+                    sidebar_group()
+                        .child(cx.group_label().child("Application"))
+                        .child(sidebar_group_content().child(workspace)),
+                )
+                .child(
+                    sidebar_group()
+                        .child(cx.group_label().child("Administration"))
+                        .child(sidebar_group_content().child(administration)),
+                ),
         )
     })
 }
 
-fn menu(cx: SidebarCx<'_>, nav: Nav) -> Div {
-    sidebar_menu().children(Route::ALL.map(|route| {
+fn menu(cx: SidebarCx<'_>, nav: Nav, routes: &[Route]) -> Div {
+    sidebar_menu().children(routes.iter().copied().map(|route| {
+        let active = gui::Computed::new(move || nav.route.get() == route);
         cx.menu_item().child(
-            cx.menu_button(SidebarMenuButtonProps::default().is_active(move || nav.route.get() == route))
+            cx.menu_button(SidebarMenuButtonProps::default().is_active(move || active.get()))
                 .named(route.id())
                 .on_click(move |_| nav.go(route))
                 .child(icon(route.icon()))
@@ -229,7 +270,7 @@ fn menu(cx: SidebarCx<'_>, nav: Nav) -> Div {
 }
 
 fn header(cx: SidebarCx<'_>, nav: Nav) -> Div {
-    let t = theme();
+    let t = shadcn::use_theme();
     let crumb = breadcrumb_page(move || nav.route.get().title());
     let crumbs = breadcrumb(move |cx| {
         cx.list()
@@ -242,7 +283,7 @@ fn header(cx: SidebarCx<'_>, nav: Nav) -> Div {
         .width(240.0)
         .justify_content(Justify::Start)
         .font_weight(400)
-        .text_color(t.muted_foreground)
+        .text_color(move || t.colors().muted_foreground)
         .on_click(move |_| nav.palette.set(true))
         .child(icon(Icon::Search))
         .child(text("Search..."))
@@ -261,7 +302,7 @@ fn header(cx: SidebarCx<'_>, nav: Nav) -> Div {
         .flex_shrink(0.0)
         .padding_x(16.0)
         .border_bottom(1.0)
-        .border_color(t.border)
+        .border_color(move || t.colors().border)
         .child(cx.trigger().margin_left(-4.0))
         .child(separator(Orientation::Vertical).height(16.0).margin_right(8.0))
         .child(crumbs)
@@ -271,6 +312,12 @@ fn header(cx: SidebarCx<'_>, nav: Nav) -> Div {
                 .display(Display::Flex)
                 .align_items(Align::Center)
                 .gap(8.0)
+                .child(
+                    shadcn::sheet(shadcn::SheetSide::Right, "Notifications", |p| {
+                        p.description("Recent activity by department").child(notifications())
+                    })
+                    .trigger(button(ButtonVariant::Ghost, ButtonSize::Sm).child("Notifications")),
+                )
                 .child(search)
                 .child(account(nav)),
         )
@@ -317,4 +364,38 @@ fn account(nav: Nav) -> impl IntoElement {
                         .child("Log out"),
                 ),
         )
+}
+
+fn notifications() -> Div {
+    use shadcn::{ItemSize, ItemVariant, PaginationOptions, item, pagination};
+    const UPDATES: [(&str, &str); 6] = [
+        ("June revenue report is ready", "Finance · 2 hours ago"),
+        ("Release window confirmed", "Operations · 3 hours ago"),
+        ("Partner packet received", "Customer success · Yesterday"),
+        ("Invoice 1042 settled", "Billing · Yesterday"),
+        ("Three workspace invitations accepted", "People · Monday"),
+        ("May ledger archived", "Finance · Monday"),
+    ];
+    let page = Signal::new(1usize);
+    let rows = dynamic_view(
+        move || page.get(),
+        |p| {
+            div().children(UPDATES.iter().skip(p.saturating_sub(1).saturating_mul(2)).take(2).map(
+                |&(title, detail)| {
+                    item(ItemVariant::Default, ItemSize::Sm, |i| {
+                        i.content(|c| c.title(title).description(detail))
+                    })
+                },
+            ))
+        },
+    );
+    div().padding(16.0).child(rows).child(pagination(
+        page,
+        PaginationOptions::default().total(6).items_per_page(2),
+        |p| {
+            p.previous();
+            p.pages();
+            p.next();
+        },
+    ))
 }

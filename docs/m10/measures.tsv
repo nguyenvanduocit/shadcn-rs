@@ -30820,3 +30820,1271 @@ date	commit	case	key	value	note
 2026-12-02 17:30	f56323b9	app/steady	unmounts	0	
 2026-12-02 17:30	f56323b9	app/steady	bindings	0	
 2026-12-02 17:30	f56323b9	app/steady	alloc	14	
+2026-12-02 17:58	ea891b8f	slice/options mount n=1000	alloc	100586	
+2026-12-02 17:58	ea891b8f	slice/options mount n=1000	bytes	6.79459e+07	
+2026-12-02 17:58	ea891b8f	slice/options mount n=1000	frame_alloc	100413	
+2026-12-02 17:58	ea891b8f	slice/options mount n=1000	bindings	4002	
+2026-12-02 17:58	ea891b8f	slice/options mount n=1000	instr	5.04958e+08	
+2026-12-02 17:58	ea891b8f	slice/options mount n=1000	setups	0	
+2026-12-02 17:58	ea891b8f	slice/options mount n=1000	unmounts	0	
+2026-12-02 17:58	ea891b8f	slice/options mount n=10000	alloc	992198	
+2026-12-02 17:58	ea891b8f	slice/options mount n=10000	bytes	6.70459e+08	
+2026-12-02 17:58	ea891b8f	slice/options mount n=10000	frame_alloc	992026	
+2026-12-02 17:58	ea891b8f	slice/options mount n=10000	bindings	40002	
+2026-12-02 17:58	ea891b8f	slice/options mount n=10000	instr	4.92069e+09	
+2026-12-02 17:58	ea891b8f	slice/options mount n=10000	setups	0	
+2026-12-02 17:58	ea891b8f	slice/options mount n=10000	unmounts	0	
+2026-12-02 17:58	ea891b8f	slice/select close n=10	alloc	372	
+2026-12-02 17:58	ea891b8f	slice/select close n=10	bytes	157191	
+2026-12-02 17:58	ea891b8f	slice/select close n=10	frame_alloc	214	
+2026-12-02 17:58	ea891b8f	slice/select close n=10	bindings	23	
+2026-12-02 17:58	ea891b8f	slice/select close n=10	instr	2.36719e+06	
+2026-12-02 17:58	ea891b8f	slice/select close n=10	setups	0	
+2026-12-02 17:58	ea891b8f	slice/select close n=10	unmounts	0	
+2026-12-02 17:58	ea891b8f	slice/select open n=1000	alloc	31780	
+2026-12-02 17:58	ea891b8f	slice/select open n=1000	bytes	2.52908e+07	
+2026-12-02 17:58	ea891b8f	slice/select open n=1000	frame_alloc	29943	
+2026-12-02 17:58	ea891b8f	slice/select open n=1000	bindings	2003	
+2026-12-02 17:58	ea891b8f	slice/select open n=1000	instr	2.07841e+08	
+2026-12-02 17:58	ea891b8f	slice/select open n=1000	setups	0	
+2026-12-02 17:58	ea891b8f	slice/select open n=1000	unmounts	0	
+2026-12-02 17:58	ea891b8f	slice/select close n=1000	alloc	14603	
+2026-12-02 17:58	ea891b8f	slice/select close n=1000	bytes	1.51902e+07	
+2026-12-02 17:58	ea891b8f	slice/select close n=1000	frame_alloc	14428	
+2026-12-02 17:58	ea891b8f	slice/select close n=1000	bindings	2003	
+2026-12-02 17:58	ea891b8f	slice/select close n=1000	instr	1.55863e+08	
+2026-12-02 17:58	ea891b8f	slice/select close n=1000	setups	0	
+2026-12-02 17:58	ea891b8f	slice/select close n=1000	unmounts	1	
+2026-12-02 17:58	ea891b8f	slice/tab change not kept n=5	alloc	355	
+2026-12-02 17:58	ea891b8f	slice/tab change not kept n=5	bytes	133612	
+2026-12-02 17:58	ea891b8f	slice/tab change not kept n=5	frame_alloc	167	
+2026-12-02 17:58	ea891b8f	slice/tab change not kept n=5	bindings	8	
+2026-12-02 17:58	ea891b8f	slice/tab change not kept n=5	instr	1.84352e+06	
+2026-12-02 17:58	ea891b8f	slice/tab change not kept n=5	setups	0	
+2026-12-02 17:58	ea891b8f	slice/tab change not kept n=5	unmounts	1	
+2026-12-02 17:58	ea891b8f	slice/tab change kept n=500	alloc	1300	
+2026-12-02 17:58	ea891b8f	slice/tab change kept n=500	bytes	830144	
+2026-12-02 17:58	ea891b8f	slice/tab change kept n=500	frame_alloc	1089	
+2026-12-02 17:58	ea891b8f	slice/tab change kept n=500	bindings	12	
+2026-12-02 17:58	ea891b8f	slice/tab change kept n=500	instr	1.85401e+07	
+2026-12-02 17:58	ea891b8f	slice/tab change kept n=500	setups	0	
+2026-12-02 17:58	ea891b8f	slice/tab change kept n=500	unmounts	0	
+2026-12-02 17:58	ea891b8f	slice/tab change not kept n=500	alloc	1393	
+2026-12-02 17:58	ea891b8f	slice/tab change not kept n=500	bytes	2.55706e+06	
+2026-12-02 17:58	ea891b8f	slice/tab change not kept n=500	frame_alloc	1179	
+2026-12-02 17:58	ea891b8f	slice/tab change not kept n=500	bindings	8	
+2026-12-02 17:58	ea891b8f	slice/tab change not kept n=500	instr	2.46315e+07	
+2026-12-02 17:58	ea891b8f	slice/tab change not kept n=500	setups	0	
+2026-12-02 17:58	ea891b8f	slice/tab change not kept n=500	unmounts	1	
+2026-12-02 17:58	ea891b8f	layout/hoisted shrink n=100	layout_calls	4	
+2026-12-02 17:58	ea891b8f	layout/hoisted shrink n=100	layout_misses	2	
+2026-12-02 17:58	ea891b8f	layout/hoisted shrink n=100	overflow_walk	2	
+2026-12-02 17:58	ea891b8f	layout/hoisted shrink n=100	layout_scan	8	
+2026-12-02 17:58	ea891b8f	layout/hoisted shrink n=100	alloc	7	
+2026-12-02 17:58	ea891b8f	layout/hoisted shrink n=1000	layout_calls	4	
+2026-12-02 17:58	ea891b8f	layout/hoisted shrink n=1000	layout_misses	2	
+2026-12-02 17:58	ea891b8f	layout/hoisted shrink n=1000	overflow_walk	2	
+2026-12-02 17:58	ea891b8f	layout/hoisted shrink n=1000	layout_scan	8	
+2026-12-02 17:58	ea891b8f	layout/hoisted shrink n=1000	alloc	7	
+2026-12-02 17:58	ea891b8f	layout/hoisted shrink n=10000	layout_calls	4	
+2026-12-02 17:58	ea891b8f	layout/hoisted shrink n=10000	layout_misses	2	
+2026-12-02 17:58	ea891b8f	layout/hoisted shrink n=10000	overflow_walk	2	
+2026-12-02 17:58	ea891b8f	layout/hoisted shrink n=10000	layout_scan	8	
+2026-12-02 17:58	ea891b8f	layout/hoisted shrink n=10000	alloc	7	
+2026-12-02 17:58	ea891b8f	layout/adorned same-width n=100	layout_calls	2	
+2026-12-02 17:58	ea891b8f	layout/adorned same-width n=100	layout_misses	1	
+2026-12-02 17:58	ea891b8f	layout/adorned same-width n=100	overflow_walk	0	
+2026-12-02 17:58	ea891b8f	layout/adorned same-width n=100	layout_scan	8	
+2026-12-02 17:58	ea891b8f	layout/adorned same-width n=100	alloc	4	
+2026-12-02 17:58	ea891b8f	layout/adorned same-width n=1000	layout_calls	2	
+2026-12-02 17:58	ea891b8f	layout/adorned same-width n=1000	layout_misses	1	
+2026-12-02 17:58	ea891b8f	layout/adorned same-width n=1000	overflow_walk	0	
+2026-12-02 17:58	ea891b8f	layout/adorned same-width n=1000	layout_scan	8	
+2026-12-02 17:58	ea891b8f	layout/adorned same-width n=1000	alloc	4	
+2026-12-02 17:58	ea891b8f	layout/adorned same-width n=10000	layout_calls	2	
+2026-12-02 17:58	ea891b8f	layout/adorned same-width n=10000	layout_misses	1	
+2026-12-02 17:58	ea891b8f	layout/adorned same-width n=10000	overflow_walk	0	
+2026-12-02 17:58	ea891b8f	layout/adorned same-width n=10000	layout_scan	8	
+2026-12-02 17:58	ea891b8f	layout/adorned same-width n=10000	alloc	4	
+2026-12-02 17:58	ea891b8f	layout/adorned in-box n=100	layout_calls	2	
+2026-12-02 17:58	ea891b8f	layout/adorned in-box n=100	layout_misses	1	
+2026-12-02 17:58	ea891b8f	layout/adorned in-box n=100	overflow_walk	0	
+2026-12-02 17:58	ea891b8f	layout/adorned in-box n=100	layout_scan	8	
+2026-12-02 17:58	ea891b8f	layout/adorned in-box n=100	alloc	4	
+2026-12-02 17:58	ea891b8f	layout/adorned in-box n=1000	layout_calls	2	
+2026-12-02 17:58	ea891b8f	layout/adorned in-box n=1000	layout_misses	1	
+2026-12-02 17:58	ea891b8f	layout/adorned in-box n=1000	overflow_walk	0	
+2026-12-02 17:58	ea891b8f	layout/adorned in-box n=1000	layout_scan	8	
+2026-12-02 17:58	ea891b8f	layout/adorned in-box n=1000	alloc	4	
+2026-12-02 17:58	ea891b8f	layout/adorned in-box n=10000	layout_calls	2	
+2026-12-02 17:58	ea891b8f	layout/adorned in-box n=10000	layout_misses	1	
+2026-12-02 17:58	ea891b8f	layout/adorned in-box n=10000	overflow_walk	0	
+2026-12-02 17:58	ea891b8f	layout/adorned in-box n=10000	layout_scan	8	
+2026-12-02 17:58	ea891b8f	layout/adorned in-box n=10000	alloc	4	
+2026-12-02 17:58	ea891b8f	layout/initial containing block rename n=100	layout_calls	1	
+2026-12-02 17:58	ea891b8f	layout/initial containing block rename n=100	layout_misses	1	
+2026-12-02 17:58	ea891b8f	layout/initial containing block rename n=100	overflow_walk	0	
+2026-12-02 17:58	ea891b8f	layout/initial containing block rename n=100	layout_scan	4	
+2026-12-02 17:58	ea891b8f	layout/initial containing block rename n=100	alloc	2	
+2026-12-02 17:58	ea891b8f	layout/initial containing block rename n=1000	layout_calls	1	
+2026-12-02 17:58	ea891b8f	layout/initial containing block rename n=1000	layout_misses	1	
+2026-12-02 17:58	ea891b8f	layout/initial containing block rename n=1000	overflow_walk	0	
+2026-12-02 17:58	ea891b8f	layout/initial containing block rename n=1000	layout_scan	4	
+2026-12-02 17:58	ea891b8f	layout/initial containing block rename n=1000	alloc	2	
+2026-12-02 17:58	ea891b8f	layout/initial containing block rename n=10000	layout_calls	1	
+2026-12-02 17:58	ea891b8f	layout/initial containing block rename n=10000	layout_misses	1	
+2026-12-02 17:58	ea891b8f	layout/initial containing block rename n=10000	overflow_walk	0	
+2026-12-02 17:58	ea891b8f	layout/initial containing block rename n=10000	layout_scan	4	
+2026-12-02 17:58	ea891b8f	layout/initial containing block rename n=10000	alloc	2	
+2026-12-02 17:58	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=100	layout_calls	2	
+2026-12-02 17:58	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=100	layout_misses	1	
+2026-12-02 17:58	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=100	overflow_walk	1	
+2026-12-02 17:58	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=100	layout_scan	4	
+2026-12-02 17:58	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=1000	layout_calls	2	
+2026-12-02 17:58	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=1000	layout_misses	1	
+2026-12-02 17:58	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=1000	overflow_walk	1	
+2026-12-02 17:58	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=1000	layout_scan	4	
+2026-12-02 17:58	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=10000	layout_calls	2	
+2026-12-02 17:58	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=10000	layout_misses	1	
+2026-12-02 17:58	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=10000	overflow_walk	1	
+2026-12-02 17:58	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=10000	layout_scan	4	
+2026-12-02 17:58	ea891b8f	layout/in-box rename n=100	layout_calls	4	
+2026-12-02 17:58	ea891b8f	layout/in-box rename n=100	layout_misses	2	
+2026-12-02 17:58	ea891b8f	layout/in-box rename n=100	overflow_walk	0	
+2026-12-02 17:58	ea891b8f	layout/in-box rename n=100	layout_scan	4	
+2026-12-02 17:58	ea891b8f	layout/in-box rename n=100	alloc	5	
+2026-12-02 17:58	ea891b8f	layout/in-box rename n=1000	layout_calls	4	
+2026-12-02 17:58	ea891b8f	layout/in-box rename n=1000	layout_misses	2	
+2026-12-02 17:58	ea891b8f	layout/in-box rename n=1000	overflow_walk	0	
+2026-12-02 17:58	ea891b8f	layout/in-box rename n=1000	layout_scan	4	
+2026-12-02 17:58	ea891b8f	layout/in-box rename n=1000	alloc	5	
+2026-12-02 17:58	ea891b8f	layout/in-box rename n=10000	layout_calls	4	
+2026-12-02 17:58	ea891b8f	layout/in-box rename n=10000	layout_misses	2	
+2026-12-02 17:58	ea891b8f	layout/in-box rename n=10000	overflow_walk	0	
+2026-12-02 17:58	ea891b8f	layout/in-box rename n=10000	layout_scan	4	
+2026-12-02 17:58	ea891b8f	layout/in-box rename n=10000	alloc	5	
+2026-12-02 17:58	ea891b8f	layout/escaping shrink n=100	layout_calls	4	
+2026-12-02 17:58	ea891b8f	layout/escaping shrink n=100	layout_misses	2	
+2026-12-02 17:58	ea891b8f	layout/escaping shrink n=100	overflow_walk	1	
+2026-12-02 17:58	ea891b8f	layout/escaping shrink n=100	layout_scan	4	
+2026-12-02 17:58	ea891b8f	layout/escaping shrink n=100	alloc	3	
+2026-12-02 17:58	ea891b8f	layout/escaping shrink n=1000	layout_calls	4	
+2026-12-02 17:58	ea891b8f	layout/escaping shrink n=1000	layout_misses	2	
+2026-12-02 17:58	ea891b8f	layout/escaping shrink n=1000	overflow_walk	1	
+2026-12-02 17:58	ea891b8f	layout/escaping shrink n=1000	layout_scan	4	
+2026-12-02 17:58	ea891b8f	layout/escaping shrink n=1000	alloc	3	
+2026-12-02 17:58	ea891b8f	layout/escaping shrink n=10000	layout_calls	4	
+2026-12-02 17:58	ea891b8f	layout/escaping shrink n=10000	layout_misses	2	
+2026-12-02 17:58	ea891b8f	layout/escaping shrink n=10000	overflow_walk	1	
+2026-12-02 17:58	ea891b8f	layout/escaping shrink n=10000	layout_scan	4	
+2026-12-02 17:58	ea891b8f	layout/escaping shrink n=10000	alloc	3	
+2026-12-02 17:58	ea891b8f	layout/same-width rename n=100	layout_calls	2	
+2026-12-02 17:58	ea891b8f	layout/same-width rename n=100	layout_misses	1	
+2026-12-02 17:58	ea891b8f	layout/same-width rename n=100	overflow_walk	0	
+2026-12-02 17:58	ea891b8f	layout/same-width rename n=100	layout_scan	4	
+2026-12-02 17:58	ea891b8f	layout/same-width rename n=100	alloc	2	
+2026-12-02 17:58	ea891b8f	layout/same-width rename n=1000	layout_calls	2	
+2026-12-02 17:58	ea891b8f	layout/same-width rename n=1000	layout_misses	1	
+2026-12-02 17:58	ea891b8f	layout/same-width rename n=1000	overflow_walk	0	
+2026-12-02 17:58	ea891b8f	layout/same-width rename n=1000	layout_scan	4	
+2026-12-02 17:58	ea891b8f	layout/same-width rename n=1000	alloc	2	
+2026-12-02 17:58	ea891b8f	layout/same-width rename n=10000	layout_calls	2	
+2026-12-02 17:58	ea891b8f	layout/same-width rename n=10000	layout_misses	1	
+2026-12-02 17:58	ea891b8f	layout/same-width rename n=10000	overflow_walk	0	
+2026-12-02 17:58	ea891b8f	layout/same-width rename n=10000	layout_scan	4	
+2026-12-02 17:58	ea891b8f	layout/same-width rename n=10000	alloc	2	
+2026-12-02 17:58	ea891b8f	base/scheme-switch	setups	0	
+2026-12-02 17:58	ea891b8f	base/scheme-switch	unmounts	0	
+2026-12-02 17:58	ea891b8f	base/scheme-switch	bindings	9	
+2026-12-02 17:58	ea891b8f	relocate/four-flips	setups	0	
+2026-12-02 17:58	ea891b8f	relocate/four-flips	unmounts	0	
+2026-12-02 17:58	ea891b8f	relocate/four-flips	bindings	4	
+2026-12-02 17:58	ea891b8f	relocate/sibling-writes	lift_writes	2	
+2026-12-02 17:58	ea891b8f	relocate/sibling-writes	dock_writes	2	
+2026-12-02 17:58	ea891b8f	overlay/dialog-open	setups	0	
+2026-12-02 17:58	ea891b8f	overlay/dialog-open	unmounts	0	
+2026-12-02 17:58	ea891b8f	overlay/dialog-open	bindings	13	
+2026-12-02 17:58	ea891b8f	overlay/dialog-open	frame_setups	0	
+2026-12-02 17:58	ea891b8f	overlay/dialog-close	setups	0	
+2026-12-02 17:58	ea891b8f	overlay/dialog-close	unmounts	1	
+2026-12-02 17:58	ea891b8f	overlay/dialog-close	bindings	0	
+2026-12-02 17:58	ea891b8f	overlay/dialog-close	frame_setups	0	
+2026-12-02 17:58	ea891b8f	overlay/tooltip-open	setups	0	
+2026-12-02 17:58	ea891b8f	overlay/tooltip-open	unmounts	0	
+2026-12-02 17:58	ea891b8f	overlay/tooltip-open	bindings	4	
+2026-12-02 17:58	ea891b8f	overlay/tooltip-open	frame_setups	0	
+2026-12-02 17:58	ea891b8f	overlay/tooltip-close	setups	0	
+2026-12-02 17:58	ea891b8f	overlay/tooltip-close	unmounts	3	
+2026-12-02 17:58	ea891b8f	overlay/tooltip-close	bindings	1	
+2026-12-02 17:58	ea891b8f	overlay/tooltip-close	frame_setups	0	
+2026-12-02 17:58	ea891b8f	overlay/toast-open	setups	0	
+2026-12-02 17:58	ea891b8f	overlay/toast-open	unmounts	0	
+2026-12-02 17:58	ea891b8f	overlay/toast-open	bindings	11	
+2026-12-02 17:58	ea891b8f	overlay/toast-open	frame_setups	0	
+2026-12-02 17:58	ea891b8f	overlay/toast-close	setups	0	
+2026-12-02 17:58	ea891b8f	overlay/toast-close	unmounts	5	
+2026-12-02 17:58	ea891b8f	overlay/toast-close	bindings	0	
+2026-12-02 17:58	ea891b8f	overlay/toast-close	frame_setups	0	
+2026-12-02 17:58	ea891b8f	layer_policy/four-flips	setups	0	
+2026-12-02 17:58	ea891b8f	layer_policy/four-flips	unmounts	0	
+2026-12-02 17:58	ea891b8f	layer_policy/four-flips	bindings	4	
+2026-12-02 17:58	ea891b8f	menu/open	setups	0	
+2026-12-02 17:58	ea891b8f	menu/open	unmounts	0	
+2026-12-02 17:58	ea891b8f	menu/open	bindings	22	
+2026-12-02 17:58	ea891b8f	menu/highlight	setups	0	
+2026-12-02 17:58	ea891b8f	menu/highlight	unmounts	0	
+2026-12-02 17:58	ea891b8f	menu/highlight	bindings	4	
+2026-12-02 17:58	ea891b8f	menu/submenu	setups	0	
+2026-12-02 17:58	ea891b8f	menu/submenu	unmounts	0	
+2026-12-02 17:58	ea891b8f	menu/submenu	bindings	22	
+2026-12-02 17:58	ea891b8f	data/accordion	setups	0	
+2026-12-02 17:58	ea891b8f	data/accordion	unmounts	0	
+2026-12-02 17:58	ea891b8f	data/accordion	bindings	3	
+2026-12-02 17:58	ea891b8f	data/accordion	key_reads	0	
+2026-12-02 17:58	ea891b8f	data/scroll	setups	0	
+2026-12-02 17:58	ea891b8f	data/scroll	unmounts	0	
+2026-12-02 17:58	ea891b8f	data/scroll	bindings	3	
+2026-12-02 17:58	ea891b8f	data/scroll	key_reads	38	
+2026-12-02 17:58	ea891b8f	data/type	setups	0	
+2026-12-02 17:58	ea891b8f	data/type	unmounts	0	
+2026-12-02 17:58	ea891b8f	data/type	bindings	0	
+2026-12-02 17:58	ea891b8f	data/type	key_reads	0	
+2026-12-02 17:58	ea891b8f	data/sort	setups	0	
+2026-12-02 17:58	ea891b8f	data/sort	unmounts	39	
+2026-12-02 17:58	ea891b8f	data/sort	bindings	152	
+2026-12-02 17:58	ea891b8f	data/sort	key_reads	1066	
+2026-12-02 17:58	ea891b8f	form/combobox-highlight	setups	0	
+2026-12-02 17:58	ea891b8f	form/combobox-highlight	unmounts	0	
+2026-12-02 17:58	ea891b8f	form/combobox-highlight	bindings	5	
+2026-12-02 17:58	ea891b8f	form/type	setups	0	
+2026-12-02 17:58	ea891b8f	form/type	unmounts	0	
+2026-12-02 17:58	ea891b8f	form/type	bindings	0	
+2026-12-02 17:58	ea891b8f	form/toggle	setups	0	
+2026-12-02 17:58	ea891b8f	form/toggle	unmounts	0	
+2026-12-02 17:58	ea891b8f	form/toggle	bindings	4	
+2026-12-02 17:58	ea891b8f	text_input_mode/lock-0	setups	0	
+2026-12-02 17:58	ea891b8f	text_input_mode/lock-0	unmounts	0	
+2026-12-02 17:58	ea891b8f	text_input_mode/lock-0	bindings	1	
+2026-12-02 17:58	ea891b8f	text_input_mode/lock-1000	setups	0	
+2026-12-02 17:58	ea891b8f	text_input_mode/lock-1000	unmounts	0	
+2026-12-02 17:58	ea891b8f	text_input_mode/lock-1000	bindings	1	
+2026-12-02 17:58	ea891b8f	restyle/toggle	setups	0	
+2026-12-02 17:58	ea891b8f	restyle/toggle	unmounts	0	
+2026-12-02 17:58	ea891b8f	restyle/toggle	bindings	1	
+2026-12-02 17:58	ea891b8f	content/point	setups	0	
+2026-12-02 17:58	ea891b8f	content/point	unmounts	0	
+2026-12-02 17:58	ea891b8f	content/point	bindings	1	
+2026-12-02 17:58	ea891b8f	code/code/append_chunk	setups	0	
+2026-12-02 17:58	ea891b8f	code/code/append_chunk	unmounts	0	
+2026-12-02 17:58	ea891b8f	code/code/append_chunk	bindings	1	
+2026-12-02 17:58	ea891b8f	code/code/append_chunk	retokenized_lines	1	
+2026-12-02 17:58	ea891b8f	code/code/append_chunk	shaped_lines	1	
+2026-12-02 17:58	ea891b8f	code/code/new_line_chunk	setups	0	
+2026-12-02 17:58	ea891b8f	code/code/new_line_chunk	unmounts	0	
+2026-12-02 17:58	ea891b8f	code/code/new_line_chunk	bindings	3	
+2026-12-02 17:58	ea891b8f	code/code/new_line_chunk	retokenized_lines	1	
+2026-12-02 17:58	ea891b8f	code/code/new_line_chunk	shaped_lines	1	
+2026-12-02 17:58	ea891b8f	code/code/edit_middle	setups	0	
+2026-12-02 17:58	ea891b8f	code/code/edit_middle	unmounts	0	
+2026-12-02 17:58	ea891b8f	code/code/edit_middle	bindings	1	
+2026-12-02 17:58	ea891b8f	code/code/edit_middle	retokenized_lines	1	
+2026-12-02 17:58	ea891b8f	code/code/edit_middle	shaped_lines	1	
+2026-12-02 17:58	ea891b8f	content/stream	setups	0	
+2026-12-02 17:58	ea891b8f	content/stream	unmounts	0	
+2026-12-02 17:58	ea891b8f	content/stream	bindings	1	
+2026-12-02 17:58	ea891b8f	restyle/range/append_16	setups	0	
+2026-12-02 17:58	ea891b8f	restyle/range/append_16	unmounts	0	
+2026-12-02 17:58	ea891b8f	restyle/range/append_16	bindings	0	
+2026-12-02 17:58	ea891b8f	restyle/range/append_16	alloc	4	
+2026-12-02 17:58	ea891b8f	restyle/range/append_16	range_alloc	34	
+2026-12-02 17:58	ea891b8f	restyle/range/append_16	styled_frame_alloc	107	
+2026-12-02 17:58	ea891b8f	restyle/range/append_16	plain_frame_alloc	103	
+2026-12-02 17:58	ea891b8f	restyle/range/append_256	setups	0	
+2026-12-02 17:58	ea891b8f	restyle/range/append_256	unmounts	0	
+2026-12-02 17:58	ea891b8f	restyle/range/append_256	bindings	0	
+2026-12-02 17:58	ea891b8f	restyle/range/append_256	alloc	6	
+2026-12-02 17:58	ea891b8f	restyle/range/append_256	range_alloc	34	
+2026-12-02 17:58	ea891b8f	restyle/range/append_256	styled_frame_alloc	123	
+2026-12-02 17:58	ea891b8f	restyle/range/append_256	plain_frame_alloc	117	
+2026-12-02 17:58	ea891b8f	restyle/range/append_1024	setups	0	
+2026-12-02 17:58	ea891b8f	restyle/range/append_1024	unmounts	0	
+2026-12-02 17:58	ea891b8f	restyle/range/append_1024	bindings	0	
+2026-12-02 17:58	ea891b8f	restyle/range/append_1024	alloc	6	
+2026-12-02 17:58	ea891b8f	restyle/range/append_1024	range_alloc	34	
+2026-12-02 17:58	ea891b8f	restyle/range/append_1024	styled_frame_alloc	131	
+2026-12-02 17:58	ea891b8f	restyle/range/append_1024	plain_frame_alloc	125	
+2026-12-02 17:58	ea891b8f	app/navigate	setups	20	
+2026-12-02 17:58	ea891b8f	app/navigate	unmounts	116	
+2026-12-02 17:58	ea891b8f	app/navigate	bindings	1017	
+2026-12-02 17:58	ea891b8f	app/navigate	alloc	1.12367e+06	
+2026-12-02 17:58	ea891b8f	app/type	setups	0	
+2026-12-02 17:58	ea891b8f	app/type	unmounts	0	
+2026-12-02 17:58	ea891b8f	app/type	bindings	0	
+2026-12-02 17:58	ea891b8f	app/type	alloc	264	
+2026-12-02 17:58	ea891b8f	app/sort	setups	0	
+2026-12-02 17:58	ea891b8f	app/sort	unmounts	33	
+2026-12-02 17:58	ea891b8f	app/sort	bindings	472	
+2026-12-02 17:58	ea891b8f	app/sort	alloc	13611	
+2026-12-02 17:58	ea891b8f	app/filter	setups	0	
+2026-12-02 17:58	ea891b8f	app/filter	unmounts	99	
+2026-12-02 17:58	ea891b8f	app/filter	bindings	1392	
+2026-12-02 17:58	ea891b8f	app/filter	alloc	27557	
+2026-12-02 17:58	ea891b8f	app/dialog	setups	1	
+2026-12-02 17:58	ea891b8f	app/dialog	unmounts	2	
+2026-12-02 17:58	ea891b8f	app/dialog	bindings	35	
+2026-12-02 17:58	ea891b8f	app/dialog	alloc	3876	
+2026-12-02 17:58	ea891b8f	app/steady	setups	0	
+2026-12-02 17:58	ea891b8f	app/steady	unmounts	0	
+2026-12-02 17:58	ea891b8f	app/steady	bindings	0	
+2026-12-02 17:58	ea891b8f	app/steady	alloc	14	
+2026-12-02 18:02	ea891b8f	slice/options mount n=1000	alloc	100586	
+2026-12-02 18:02	ea891b8f	slice/options mount n=1000	bytes	6.79459e+07	
+2026-12-02 18:02	ea891b8f	slice/options mount n=1000	frame_alloc	100413	
+2026-12-02 18:02	ea891b8f	slice/options mount n=1000	bindings	4002	
+2026-12-02 18:02	ea891b8f	slice/options mount n=1000	instr	5.06629e+08	
+2026-12-02 18:02	ea891b8f	slice/options mount n=1000	setups	0	
+2026-12-02 18:02	ea891b8f	slice/options mount n=1000	unmounts	0	
+2026-12-02 18:02	ea891b8f	slice/options mount n=10000	alloc	992198	
+2026-12-02 18:02	ea891b8f	slice/options mount n=10000	bytes	6.70459e+08	
+2026-12-02 18:02	ea891b8f	slice/options mount n=10000	frame_alloc	992026	
+2026-12-02 18:02	ea891b8f	slice/options mount n=10000	bindings	40002	
+2026-12-02 18:02	ea891b8f	slice/options mount n=10000	instr	4.80256e+09	
+2026-12-02 18:02	ea891b8f	slice/options mount n=10000	setups	0	
+2026-12-02 18:02	ea891b8f	slice/options mount n=10000	unmounts	0	
+2026-12-02 18:02	ea891b8f	slice/select close n=10	alloc	372	
+2026-12-02 18:02	ea891b8f	slice/select close n=10	bytes	157191	
+2026-12-02 18:02	ea891b8f	slice/select close n=10	frame_alloc	214	
+2026-12-02 18:02	ea891b8f	slice/select close n=10	bindings	23	
+2026-12-02 18:02	ea891b8f	slice/select close n=10	instr	2.37423e+06	
+2026-12-02 18:02	ea891b8f	slice/select close n=10	setups	0	
+2026-12-02 18:02	ea891b8f	slice/select close n=10	unmounts	0	
+2026-12-02 18:02	ea891b8f	slice/select open n=1000	alloc	31780	
+2026-12-02 18:02	ea891b8f	slice/select open n=1000	bytes	2.52908e+07	
+2026-12-02 18:02	ea891b8f	slice/select open n=1000	frame_alloc	29943	
+2026-12-02 18:02	ea891b8f	slice/select open n=1000	bindings	2003	
+2026-12-02 18:02	ea891b8f	slice/select open n=1000	instr	2.07814e+08	
+2026-12-02 18:02	ea891b8f	slice/select open n=1000	setups	0	
+2026-12-02 18:02	ea891b8f	slice/select open n=1000	unmounts	0	
+2026-12-02 18:02	ea891b8f	slice/select close n=1000	alloc	14601	
+2026-12-02 18:02	ea891b8f	slice/select close n=1000	bytes	1.51901e+07	
+2026-12-02 18:02	ea891b8f	slice/select close n=1000	frame_alloc	14428	
+2026-12-02 18:02	ea891b8f	slice/select close n=1000	bindings	2003	
+2026-12-02 18:02	ea891b8f	slice/select close n=1000	instr	1.56157e+08	
+2026-12-02 18:02	ea891b8f	slice/select close n=1000	setups	0	
+2026-12-02 18:02	ea891b8f	slice/select close n=1000	unmounts	1	
+2026-12-02 18:02	ea891b8f	slice/tab change not kept n=5	alloc	346	
+2026-12-02 18:02	ea891b8f	slice/tab change not kept n=5	bytes	133259	
+2026-12-02 18:02	ea891b8f	slice/tab change not kept n=5	frame_alloc	167	
+2026-12-02 18:02	ea891b8f	slice/tab change not kept n=5	bindings	8	
+2026-12-02 18:02	ea891b8f	slice/tab change not kept n=5	instr	1.63614e+06	
+2026-12-02 18:02	ea891b8f	slice/tab change not kept n=5	setups	0	
+2026-12-02 18:02	ea891b8f	slice/tab change not kept n=5	unmounts	1	
+2026-12-02 18:02	ea891b8f	slice/tab change kept n=500	alloc	1304	
+2026-12-02 18:02	ea891b8f	slice/tab change kept n=500	bytes	830881	
+2026-12-02 18:02	ea891b8f	slice/tab change kept n=500	frame_alloc	1089	
+2026-12-02 18:02	ea891b8f	slice/tab change kept n=500	bindings	12	
+2026-12-02 18:02	ea891b8f	slice/tab change kept n=500	instr	1.86369e+07	
+2026-12-02 18:02	ea891b8f	slice/tab change kept n=500	setups	0	
+2026-12-02 18:02	ea891b8f	slice/tab change kept n=500	unmounts	0	
+2026-12-02 18:02	ea891b8f	slice/tab change not kept n=500	alloc	1391	
+2026-12-02 18:02	ea891b8f	slice/tab change not kept n=500	bytes	2.5568e+06	
+2026-12-02 18:02	ea891b8f	slice/tab change not kept n=500	frame_alloc	1179	
+2026-12-02 18:02	ea891b8f	slice/tab change not kept n=500	bindings	8	
+2026-12-02 18:02	ea891b8f	slice/tab change not kept n=500	instr	2.46316e+07	
+2026-12-02 18:02	ea891b8f	slice/tab change not kept n=500	setups	0	
+2026-12-02 18:02	ea891b8f	slice/tab change not kept n=500	unmounts	1	
+2026-12-02 18:02	ea891b8f	layout/hoisted shrink n=100	layout_calls	4	
+2026-12-02 18:02	ea891b8f	layout/hoisted shrink n=100	layout_misses	2	
+2026-12-02 18:02	ea891b8f	layout/hoisted shrink n=100	overflow_walk	2	
+2026-12-02 18:02	ea891b8f	layout/hoisted shrink n=100	layout_scan	8	
+2026-12-02 18:02	ea891b8f	layout/hoisted shrink n=100	alloc	7	
+2026-12-02 18:02	ea891b8f	layout/hoisted shrink n=1000	layout_calls	4	
+2026-12-02 18:02	ea891b8f	layout/hoisted shrink n=1000	layout_misses	2	
+2026-12-02 18:02	ea891b8f	layout/hoisted shrink n=1000	overflow_walk	2	
+2026-12-02 18:02	ea891b8f	layout/hoisted shrink n=1000	layout_scan	8	
+2026-12-02 18:02	ea891b8f	layout/hoisted shrink n=1000	alloc	7	
+2026-12-02 18:02	ea891b8f	layout/hoisted shrink n=10000	layout_calls	4	
+2026-12-02 18:02	ea891b8f	layout/hoisted shrink n=10000	layout_misses	2	
+2026-12-02 18:02	ea891b8f	layout/hoisted shrink n=10000	overflow_walk	2	
+2026-12-02 18:02	ea891b8f	layout/hoisted shrink n=10000	layout_scan	8	
+2026-12-02 18:02	ea891b8f	layout/hoisted shrink n=10000	alloc	7	
+2026-12-02 18:02	ea891b8f	layout/adorned same-width n=100	layout_calls	2	
+2026-12-02 18:02	ea891b8f	layout/adorned same-width n=100	layout_misses	1	
+2026-12-02 18:02	ea891b8f	layout/adorned same-width n=100	overflow_walk	0	
+2026-12-02 18:02	ea891b8f	layout/adorned same-width n=100	layout_scan	8	
+2026-12-02 18:02	ea891b8f	layout/adorned same-width n=100	alloc	4	
+2026-12-02 18:02	ea891b8f	layout/adorned same-width n=1000	layout_calls	2	
+2026-12-02 18:02	ea891b8f	layout/adorned same-width n=1000	layout_misses	1	
+2026-12-02 18:02	ea891b8f	layout/adorned same-width n=1000	overflow_walk	0	
+2026-12-02 18:02	ea891b8f	layout/adorned same-width n=1000	layout_scan	8	
+2026-12-02 18:02	ea891b8f	layout/adorned same-width n=1000	alloc	4	
+2026-12-02 18:02	ea891b8f	layout/adorned same-width n=10000	layout_calls	2	
+2026-12-02 18:02	ea891b8f	layout/adorned same-width n=10000	layout_misses	1	
+2026-12-02 18:02	ea891b8f	layout/adorned same-width n=10000	overflow_walk	0	
+2026-12-02 18:02	ea891b8f	layout/adorned same-width n=10000	layout_scan	8	
+2026-12-02 18:02	ea891b8f	layout/adorned same-width n=10000	alloc	4	
+2026-12-02 18:02	ea891b8f	layout/adorned in-box n=100	layout_calls	2	
+2026-12-02 18:02	ea891b8f	layout/adorned in-box n=100	layout_misses	1	
+2026-12-02 18:02	ea891b8f	layout/adorned in-box n=100	overflow_walk	0	
+2026-12-02 18:02	ea891b8f	layout/adorned in-box n=100	layout_scan	8	
+2026-12-02 18:02	ea891b8f	layout/adorned in-box n=100	alloc	4	
+2026-12-02 18:02	ea891b8f	layout/adorned in-box n=1000	layout_calls	2	
+2026-12-02 18:02	ea891b8f	layout/adorned in-box n=1000	layout_misses	1	
+2026-12-02 18:02	ea891b8f	layout/adorned in-box n=1000	overflow_walk	0	
+2026-12-02 18:02	ea891b8f	layout/adorned in-box n=1000	layout_scan	8	
+2026-12-02 18:02	ea891b8f	layout/adorned in-box n=1000	alloc	4	
+2026-12-02 18:02	ea891b8f	layout/adorned in-box n=10000	layout_calls	2	
+2026-12-02 18:02	ea891b8f	layout/adorned in-box n=10000	layout_misses	1	
+2026-12-02 18:02	ea891b8f	layout/adorned in-box n=10000	overflow_walk	0	
+2026-12-02 18:02	ea891b8f	layout/adorned in-box n=10000	layout_scan	8	
+2026-12-02 18:02	ea891b8f	layout/adorned in-box n=10000	alloc	4	
+2026-12-02 18:02	ea891b8f	layout/initial containing block rename n=100	layout_calls	1	
+2026-12-02 18:02	ea891b8f	layout/initial containing block rename n=100	layout_misses	1	
+2026-12-02 18:02	ea891b8f	layout/initial containing block rename n=100	overflow_walk	0	
+2026-12-02 18:02	ea891b8f	layout/initial containing block rename n=100	layout_scan	4	
+2026-12-02 18:02	ea891b8f	layout/initial containing block rename n=100	alloc	2	
+2026-12-02 18:02	ea891b8f	layout/initial containing block rename n=1000	layout_calls	1	
+2026-12-02 18:02	ea891b8f	layout/initial containing block rename n=1000	layout_misses	1	
+2026-12-02 18:02	ea891b8f	layout/initial containing block rename n=1000	overflow_walk	0	
+2026-12-02 18:02	ea891b8f	layout/initial containing block rename n=1000	layout_scan	4	
+2026-12-02 18:02	ea891b8f	layout/initial containing block rename n=1000	alloc	2	
+2026-12-02 18:02	ea891b8f	layout/initial containing block rename n=10000	layout_calls	1	
+2026-12-02 18:02	ea891b8f	layout/initial containing block rename n=10000	layout_misses	1	
+2026-12-02 18:02	ea891b8f	layout/initial containing block rename n=10000	overflow_walk	0	
+2026-12-02 18:02	ea891b8f	layout/initial containing block rename n=10000	layout_scan	4	
+2026-12-02 18:02	ea891b8f	layout/initial containing block rename n=10000	alloc	2	
+2026-12-02 18:02	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=100	layout_calls	2	
+2026-12-02 18:02	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=100	layout_misses	1	
+2026-12-02 18:02	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=100	overflow_walk	1	
+2026-12-02 18:02	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=100	layout_scan	4	
+2026-12-02 18:02	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=1000	layout_calls	2	
+2026-12-02 18:02	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=1000	layout_misses	1	
+2026-12-02 18:02	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=1000	overflow_walk	1	
+2026-12-02 18:02	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=1000	layout_scan	4	
+2026-12-02 18:02	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=10000	layout_calls	2	
+2026-12-02 18:02	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=10000	layout_misses	1	
+2026-12-02 18:02	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=10000	overflow_walk	1	
+2026-12-02 18:02	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=10000	layout_scan	4	
+2026-12-02 18:02	ea891b8f	layout/in-box rename n=100	layout_calls	4	
+2026-12-02 18:02	ea891b8f	layout/in-box rename n=100	layout_misses	2	
+2026-12-02 18:02	ea891b8f	layout/in-box rename n=100	overflow_walk	0	
+2026-12-02 18:02	ea891b8f	layout/in-box rename n=100	layout_scan	4	
+2026-12-02 18:02	ea891b8f	layout/in-box rename n=100	alloc	5	
+2026-12-02 18:02	ea891b8f	layout/in-box rename n=1000	layout_calls	4	
+2026-12-02 18:02	ea891b8f	layout/in-box rename n=1000	layout_misses	2	
+2026-12-02 18:02	ea891b8f	layout/in-box rename n=1000	overflow_walk	0	
+2026-12-02 18:02	ea891b8f	layout/in-box rename n=1000	layout_scan	4	
+2026-12-02 18:02	ea891b8f	layout/in-box rename n=1000	alloc	5	
+2026-12-02 18:02	ea891b8f	layout/in-box rename n=10000	layout_calls	4	
+2026-12-02 18:02	ea891b8f	layout/in-box rename n=10000	layout_misses	2	
+2026-12-02 18:02	ea891b8f	layout/in-box rename n=10000	overflow_walk	0	
+2026-12-02 18:02	ea891b8f	layout/in-box rename n=10000	layout_scan	4	
+2026-12-02 18:02	ea891b8f	layout/in-box rename n=10000	alloc	5	
+2026-12-02 18:02	ea891b8f	layout/escaping shrink n=100	layout_calls	4	
+2026-12-02 18:02	ea891b8f	layout/escaping shrink n=100	layout_misses	2	
+2026-12-02 18:02	ea891b8f	layout/escaping shrink n=100	overflow_walk	1	
+2026-12-02 18:02	ea891b8f	layout/escaping shrink n=100	layout_scan	4	
+2026-12-02 18:02	ea891b8f	layout/escaping shrink n=100	alloc	3	
+2026-12-02 18:02	ea891b8f	layout/escaping shrink n=1000	layout_calls	4	
+2026-12-02 18:02	ea891b8f	layout/escaping shrink n=1000	layout_misses	2	
+2026-12-02 18:02	ea891b8f	layout/escaping shrink n=1000	overflow_walk	1	
+2026-12-02 18:02	ea891b8f	layout/escaping shrink n=1000	layout_scan	4	
+2026-12-02 18:02	ea891b8f	layout/escaping shrink n=1000	alloc	3	
+2026-12-02 18:02	ea891b8f	layout/escaping shrink n=10000	layout_calls	4	
+2026-12-02 18:02	ea891b8f	layout/escaping shrink n=10000	layout_misses	2	
+2026-12-02 18:02	ea891b8f	layout/escaping shrink n=10000	overflow_walk	1	
+2026-12-02 18:02	ea891b8f	layout/escaping shrink n=10000	layout_scan	4	
+2026-12-02 18:02	ea891b8f	layout/escaping shrink n=10000	alloc	3	
+2026-12-02 18:02	ea891b8f	layout/same-width rename n=100	layout_calls	2	
+2026-12-02 18:02	ea891b8f	layout/same-width rename n=100	layout_misses	1	
+2026-12-02 18:02	ea891b8f	layout/same-width rename n=100	overflow_walk	0	
+2026-12-02 18:02	ea891b8f	layout/same-width rename n=100	layout_scan	4	
+2026-12-02 18:02	ea891b8f	layout/same-width rename n=100	alloc	2	
+2026-12-02 18:02	ea891b8f	layout/same-width rename n=1000	layout_calls	2	
+2026-12-02 18:02	ea891b8f	layout/same-width rename n=1000	layout_misses	1	
+2026-12-02 18:02	ea891b8f	layout/same-width rename n=1000	overflow_walk	0	
+2026-12-02 18:02	ea891b8f	layout/same-width rename n=1000	layout_scan	4	
+2026-12-02 18:02	ea891b8f	layout/same-width rename n=1000	alloc	2	
+2026-12-02 18:02	ea891b8f	layout/same-width rename n=10000	layout_calls	2	
+2026-12-02 18:02	ea891b8f	layout/same-width rename n=10000	layout_misses	1	
+2026-12-02 18:02	ea891b8f	layout/same-width rename n=10000	overflow_walk	0	
+2026-12-02 18:02	ea891b8f	layout/same-width rename n=10000	layout_scan	4	
+2026-12-02 18:02	ea891b8f	layout/same-width rename n=10000	alloc	2	
+2026-12-02 18:02	ea891b8f	base/scheme-switch	setups	0	
+2026-12-02 18:02	ea891b8f	base/scheme-switch	unmounts	0	
+2026-12-02 18:02	ea891b8f	base/scheme-switch	bindings	9	
+2026-12-02 18:02	ea891b8f	relocate/four-flips	setups	0	
+2026-12-02 18:02	ea891b8f	relocate/four-flips	unmounts	0	
+2026-12-02 18:02	ea891b8f	relocate/four-flips	bindings	4	
+2026-12-02 18:02	ea891b8f	relocate/sibling-writes	lift_writes	2	
+2026-12-02 18:02	ea891b8f	relocate/sibling-writes	dock_writes	2	
+2026-12-02 18:02	ea891b8f	overlay/dialog-open	setups	0	
+2026-12-02 18:02	ea891b8f	overlay/dialog-open	unmounts	0	
+2026-12-02 18:02	ea891b8f	overlay/dialog-open	bindings	13	
+2026-12-02 18:02	ea891b8f	overlay/dialog-open	frame_setups	0	
+2026-12-02 18:02	ea891b8f	overlay/dialog-close	setups	0	
+2026-12-02 18:02	ea891b8f	overlay/dialog-close	unmounts	1	
+2026-12-02 18:02	ea891b8f	overlay/dialog-close	bindings	0	
+2026-12-02 18:02	ea891b8f	overlay/dialog-close	frame_setups	0	
+2026-12-02 18:02	ea891b8f	overlay/tooltip-open	setups	0	
+2026-12-02 18:02	ea891b8f	overlay/tooltip-open	unmounts	0	
+2026-12-02 18:02	ea891b8f	overlay/tooltip-open	bindings	4	
+2026-12-02 18:02	ea891b8f	overlay/tooltip-open	frame_setups	0	
+2026-12-02 18:02	ea891b8f	overlay/tooltip-close	setups	0	
+2026-12-02 18:02	ea891b8f	overlay/tooltip-close	unmounts	3	
+2026-12-02 18:02	ea891b8f	overlay/tooltip-close	bindings	1	
+2026-12-02 18:02	ea891b8f	overlay/tooltip-close	frame_setups	0	
+2026-12-02 18:02	ea891b8f	overlay/toast-open	setups	0	
+2026-12-02 18:02	ea891b8f	overlay/toast-open	unmounts	0	
+2026-12-02 18:02	ea891b8f	overlay/toast-open	bindings	11	
+2026-12-02 18:02	ea891b8f	overlay/toast-open	frame_setups	0	
+2026-12-02 18:02	ea891b8f	overlay/toast-close	setups	0	
+2026-12-02 18:02	ea891b8f	overlay/toast-close	unmounts	5	
+2026-12-02 18:02	ea891b8f	overlay/toast-close	bindings	0	
+2026-12-02 18:02	ea891b8f	overlay/toast-close	frame_setups	0	
+2026-12-02 18:02	ea891b8f	layer_policy/four-flips	setups	0	
+2026-12-02 18:02	ea891b8f	layer_policy/four-flips	unmounts	0	
+2026-12-02 18:02	ea891b8f	layer_policy/four-flips	bindings	4	
+2026-12-02 18:02	ea891b8f	menu/open	setups	0	
+2026-12-02 18:02	ea891b8f	menu/open	unmounts	0	
+2026-12-02 18:02	ea891b8f	menu/open	bindings	22	
+2026-12-02 18:02	ea891b8f	menu/highlight	setups	0	
+2026-12-02 18:02	ea891b8f	menu/highlight	unmounts	0	
+2026-12-02 18:02	ea891b8f	menu/highlight	bindings	4	
+2026-12-02 18:02	ea891b8f	menu/submenu	setups	0	
+2026-12-02 18:02	ea891b8f	menu/submenu	unmounts	0	
+2026-12-02 18:02	ea891b8f	menu/submenu	bindings	22	
+2026-12-02 18:02	ea891b8f	data/accordion	setups	0	
+2026-12-02 18:02	ea891b8f	data/accordion	unmounts	0	
+2026-12-02 18:02	ea891b8f	data/accordion	bindings	3	
+2026-12-02 18:02	ea891b8f	data/accordion	key_reads	0	
+2026-12-02 18:02	ea891b8f	data/scroll	setups	0	
+2026-12-02 18:02	ea891b8f	data/scroll	unmounts	0	
+2026-12-02 18:02	ea891b8f	data/scroll	bindings	3	
+2026-12-02 18:02	ea891b8f	data/scroll	key_reads	38	
+2026-12-02 18:02	ea891b8f	data/type	setups	0	
+2026-12-02 18:02	ea891b8f	data/type	unmounts	0	
+2026-12-02 18:02	ea891b8f	data/type	bindings	0	
+2026-12-02 18:02	ea891b8f	data/type	key_reads	0	
+2026-12-02 18:02	ea891b8f	data/sort	setups	0	
+2026-12-02 18:02	ea891b8f	data/sort	unmounts	39	
+2026-12-02 18:02	ea891b8f	data/sort	bindings	152	
+2026-12-02 18:02	ea891b8f	data/sort	key_reads	1066	
+2026-12-02 18:02	ea891b8f	form/combobox-highlight	setups	0	
+2026-12-02 18:02	ea891b8f	form/combobox-highlight	unmounts	0	
+2026-12-02 18:02	ea891b8f	form/combobox-highlight	bindings	5	
+2026-12-02 18:02	ea891b8f	form/type	setups	0	
+2026-12-02 18:02	ea891b8f	form/type	unmounts	0	
+2026-12-02 18:02	ea891b8f	form/type	bindings	0	
+2026-12-02 18:02	ea891b8f	form/toggle	setups	0	
+2026-12-02 18:02	ea891b8f	form/toggle	unmounts	0	
+2026-12-02 18:02	ea891b8f	form/toggle	bindings	4	
+2026-12-02 18:02	ea891b8f	text_input_mode/lock-0	setups	0	
+2026-12-02 18:02	ea891b8f	text_input_mode/lock-0	unmounts	0	
+2026-12-02 18:02	ea891b8f	text_input_mode/lock-0	bindings	1	
+2026-12-02 18:02	ea891b8f	text_input_mode/lock-1000	setups	0	
+2026-12-02 18:02	ea891b8f	text_input_mode/lock-1000	unmounts	0	
+2026-12-02 18:02	ea891b8f	text_input_mode/lock-1000	bindings	1	
+2026-12-02 18:02	ea891b8f	restyle/toggle	setups	0	
+2026-12-02 18:02	ea891b8f	restyle/toggle	unmounts	0	
+2026-12-02 18:02	ea891b8f	restyle/toggle	bindings	1	
+2026-12-02 18:02	ea891b8f	content/point	setups	0	
+2026-12-02 18:02	ea891b8f	content/point	unmounts	0	
+2026-12-02 18:02	ea891b8f	content/point	bindings	1	
+2026-12-02 18:02	ea891b8f	code/code/append_chunk	setups	0	
+2026-12-02 18:02	ea891b8f	code/code/append_chunk	unmounts	0	
+2026-12-02 18:02	ea891b8f	code/code/append_chunk	bindings	1	
+2026-12-02 18:02	ea891b8f	code/code/append_chunk	retokenized_lines	1	
+2026-12-02 18:02	ea891b8f	code/code/append_chunk	shaped_lines	1	
+2026-12-02 18:02	ea891b8f	code/code/new_line_chunk	setups	0	
+2026-12-02 18:02	ea891b8f	code/code/new_line_chunk	unmounts	0	
+2026-12-02 18:02	ea891b8f	code/code/new_line_chunk	bindings	3	
+2026-12-02 18:02	ea891b8f	code/code/new_line_chunk	retokenized_lines	1	
+2026-12-02 18:02	ea891b8f	code/code/new_line_chunk	shaped_lines	1	
+2026-12-02 18:02	ea891b8f	code/code/edit_middle	setups	0	
+2026-12-02 18:02	ea891b8f	code/code/edit_middle	unmounts	0	
+2026-12-02 18:02	ea891b8f	code/code/edit_middle	bindings	1	
+2026-12-02 18:02	ea891b8f	code/code/edit_middle	retokenized_lines	1	
+2026-12-02 18:02	ea891b8f	code/code/edit_middle	shaped_lines	1	
+2026-12-02 18:02	ea891b8f	content/stream	setups	0	
+2026-12-02 18:02	ea891b8f	content/stream	unmounts	0	
+2026-12-02 18:02	ea891b8f	content/stream	bindings	1	
+2026-12-02 18:02	ea891b8f	restyle/range/append_16	setups	0	
+2026-12-02 18:02	ea891b8f	restyle/range/append_16	unmounts	0	
+2026-12-02 18:02	ea891b8f	restyle/range/append_16	bindings	0	
+2026-12-02 18:02	ea891b8f	restyle/range/append_16	alloc	4	
+2026-12-02 18:02	ea891b8f	restyle/range/append_16	range_alloc	34	
+2026-12-02 18:02	ea891b8f	restyle/range/append_16	styled_frame_alloc	107	
+2026-12-02 18:02	ea891b8f	restyle/range/append_16	plain_frame_alloc	103	
+2026-12-02 18:02	ea891b8f	restyle/range/append_256	setups	0	
+2026-12-02 18:02	ea891b8f	restyle/range/append_256	unmounts	0	
+2026-12-02 18:02	ea891b8f	restyle/range/append_256	bindings	0	
+2026-12-02 18:02	ea891b8f	restyle/range/append_256	alloc	6	
+2026-12-02 18:02	ea891b8f	restyle/range/append_256	range_alloc	34	
+2026-12-02 18:02	ea891b8f	restyle/range/append_256	styled_frame_alloc	123	
+2026-12-02 18:02	ea891b8f	restyle/range/append_256	plain_frame_alloc	117	
+2026-12-02 18:02	ea891b8f	restyle/range/append_1024	setups	0	
+2026-12-02 18:02	ea891b8f	restyle/range/append_1024	unmounts	0	
+2026-12-02 18:02	ea891b8f	restyle/range/append_1024	bindings	0	
+2026-12-02 18:02	ea891b8f	restyle/range/append_1024	alloc	6	
+2026-12-02 18:02	ea891b8f	restyle/range/append_1024	range_alloc	34	
+2026-12-02 18:02	ea891b8f	restyle/range/append_1024	styled_frame_alloc	131	
+2026-12-02 18:02	ea891b8f	restyle/range/append_1024	plain_frame_alloc	125	
+2026-12-02 18:02	ea891b8f	app/navigate	setups	20	
+2026-12-02 18:02	ea891b8f	app/navigate	unmounts	116	
+2026-12-02 18:02	ea891b8f	app/navigate	bindings	963	
+2026-12-02 18:02	ea891b8f	app/navigate	alloc	1.12367e+06	
+2026-12-02 18:02	ea891b8f	app/type	setups	0	
+2026-12-02 18:02	ea891b8f	app/type	unmounts	0	
+2026-12-02 18:02	ea891b8f	app/type	bindings	0	
+2026-12-02 18:02	ea891b8f	app/type	alloc	264	
+2026-12-02 18:02	ea891b8f	app/sort	setups	0	
+2026-12-02 18:02	ea891b8f	app/sort	unmounts	33	
+2026-12-02 18:02	ea891b8f	app/sort	bindings	472	
+2026-12-02 18:02	ea891b8f	app/sort	alloc	13612	
+2026-12-02 18:02	ea891b8f	app/filter	setups	0	
+2026-12-02 18:02	ea891b8f	app/filter	unmounts	99	
+2026-12-02 18:02	ea891b8f	app/filter	bindings	1392	
+2026-12-02 18:02	ea891b8f	app/filter	alloc	27564	
+2026-12-02 18:02	ea891b8f	app/dialog	setups	1	
+2026-12-02 18:02	ea891b8f	app/dialog	unmounts	2	
+2026-12-02 18:02	ea891b8f	app/dialog	bindings	35	
+2026-12-02 18:02	ea891b8f	app/dialog	alloc	3876	
+2026-12-02 18:02	ea891b8f	app/steady	setups	0	
+2026-12-02 18:02	ea891b8f	app/steady	unmounts	0	
+2026-12-02 18:02	ea891b8f	app/steady	bindings	0	
+2026-12-02 18:02	ea891b8f	app/steady	alloc	14	
+2026-12-02 18:05	ea891b8f	slice/options mount n=1000	alloc	100586	
+2026-12-02 18:05	ea891b8f	slice/options mount n=1000	bytes	6.79459e+07	
+2026-12-02 18:05	ea891b8f	slice/options mount n=1000	frame_alloc	100413	
+2026-12-02 18:05	ea891b8f	slice/options mount n=1000	bindings	4002	
+2026-12-02 18:05	ea891b8f	slice/options mount n=1000	instr	5.01566e+08	
+2026-12-02 18:05	ea891b8f	slice/options mount n=1000	setups	0	
+2026-12-02 18:05	ea891b8f	slice/options mount n=1000	unmounts	0	
+2026-12-02 18:05	ea891b8f	slice/options mount n=10000	alloc	992198	
+2026-12-02 18:05	ea891b8f	slice/options mount n=10000	bytes	6.70459e+08	
+2026-12-02 18:05	ea891b8f	slice/options mount n=10000	frame_alloc	992026	
+2026-12-02 18:05	ea891b8f	slice/options mount n=10000	bindings	40002	
+2026-12-02 18:05	ea891b8f	slice/options mount n=10000	instr	4.96566e+09	
+2026-12-02 18:05	ea891b8f	slice/options mount n=10000	setups	0	
+2026-12-02 18:05	ea891b8f	slice/options mount n=10000	unmounts	0	
+2026-12-02 18:05	ea891b8f	slice/select close n=10	alloc	372	
+2026-12-02 18:05	ea891b8f	slice/select close n=10	bytes	157191	
+2026-12-02 18:05	ea891b8f	slice/select close n=10	frame_alloc	214	
+2026-12-02 18:05	ea891b8f	slice/select close n=10	bindings	23	
+2026-12-02 18:05	ea891b8f	slice/select close n=10	instr	2.37545e+06	
+2026-12-02 18:05	ea891b8f	slice/select close n=10	setups	0	
+2026-12-02 18:05	ea891b8f	slice/select close n=10	unmounts	0	
+2026-12-02 18:05	ea891b8f	slice/select open n=1000	alloc	31781	
+2026-12-02 18:05	ea891b8f	slice/select open n=1000	bytes	2.52908e+07	
+2026-12-02 18:05	ea891b8f	slice/select open n=1000	frame_alloc	29943	
+2026-12-02 18:05	ea891b8f	slice/select open n=1000	bindings	2003	
+2026-12-02 18:05	ea891b8f	slice/select open n=1000	instr	2.07353e+08	
+2026-12-02 18:05	ea891b8f	slice/select open n=1000	setups	0	
+2026-12-02 18:05	ea891b8f	slice/select open n=1000	unmounts	0	
+2026-12-02 18:05	ea891b8f	slice/select close n=1000	alloc	14603	
+2026-12-02 18:05	ea891b8f	slice/select close n=1000	bytes	1.51902e+07	
+2026-12-02 18:05	ea891b8f	slice/select close n=1000	frame_alloc	14428	
+2026-12-02 18:05	ea891b8f	slice/select close n=1000	bindings	2003	
+2026-12-02 18:05	ea891b8f	slice/select close n=1000	instr	1.54394e+08	
+2026-12-02 18:05	ea891b8f	slice/select close n=1000	setups	0	
+2026-12-02 18:05	ea891b8f	slice/select close n=1000	unmounts	1	
+2026-12-02 18:05	ea891b8f	slice/tab change not kept n=5	alloc	346	
+2026-12-02 18:05	ea891b8f	slice/tab change not kept n=5	bytes	133259	
+2026-12-02 18:05	ea891b8f	slice/tab change not kept n=5	frame_alloc	167	
+2026-12-02 18:05	ea891b8f	slice/tab change not kept n=5	bindings	8	
+2026-12-02 18:05	ea891b8f	slice/tab change not kept n=5	instr	1.61072e+06	
+2026-12-02 18:05	ea891b8f	slice/tab change not kept n=5	setups	0	
+2026-12-02 18:05	ea891b8f	slice/tab change not kept n=5	unmounts	1	
+2026-12-02 18:05	ea891b8f	slice/tab change kept n=500	alloc	1304	
+2026-12-02 18:05	ea891b8f	slice/tab change kept n=500	bytes	830881	
+2026-12-02 18:05	ea891b8f	slice/tab change kept n=500	frame_alloc	1089	
+2026-12-02 18:05	ea891b8f	slice/tab change kept n=500	bindings	12	
+2026-12-02 18:05	ea891b8f	slice/tab change kept n=500	instr	1.86215e+07	
+2026-12-02 18:05	ea891b8f	slice/tab change kept n=500	setups	0	
+2026-12-02 18:05	ea891b8f	slice/tab change kept n=500	unmounts	0	
+2026-12-02 18:05	ea891b8f	slice/tab change not kept n=500	alloc	1395	
+2026-12-02 18:05	ea891b8f	slice/tab change not kept n=500	bytes	2.55706e+06	
+2026-12-02 18:05	ea891b8f	slice/tab change not kept n=500	frame_alloc	1179	
+2026-12-02 18:05	ea891b8f	slice/tab change not kept n=500	bindings	8	
+2026-12-02 18:05	ea891b8f	slice/tab change not kept n=500	instr	2.46829e+07	
+2026-12-02 18:05	ea891b8f	slice/tab change not kept n=500	setups	0	
+2026-12-02 18:05	ea891b8f	slice/tab change not kept n=500	unmounts	1	
+2026-12-02 18:05	ea891b8f	layout/hoisted shrink n=100	layout_calls	4	
+2026-12-02 18:05	ea891b8f	layout/hoisted shrink n=100	layout_misses	2	
+2026-12-02 18:05	ea891b8f	layout/hoisted shrink n=100	overflow_walk	2	
+2026-12-02 18:05	ea891b8f	layout/hoisted shrink n=100	layout_scan	8	
+2026-12-02 18:05	ea891b8f	layout/hoisted shrink n=100	alloc	7	
+2026-12-02 18:05	ea891b8f	layout/hoisted shrink n=1000	layout_calls	4	
+2026-12-02 18:05	ea891b8f	layout/hoisted shrink n=1000	layout_misses	2	
+2026-12-02 18:05	ea891b8f	layout/hoisted shrink n=1000	overflow_walk	2	
+2026-12-02 18:05	ea891b8f	layout/hoisted shrink n=1000	layout_scan	8	
+2026-12-02 18:05	ea891b8f	layout/hoisted shrink n=1000	alloc	7	
+2026-12-02 18:05	ea891b8f	layout/hoisted shrink n=10000	layout_calls	4	
+2026-12-02 18:05	ea891b8f	layout/hoisted shrink n=10000	layout_misses	2	
+2026-12-02 18:05	ea891b8f	layout/hoisted shrink n=10000	overflow_walk	2	
+2026-12-02 18:05	ea891b8f	layout/hoisted shrink n=10000	layout_scan	8	
+2026-12-02 18:05	ea891b8f	layout/hoisted shrink n=10000	alloc	7	
+2026-12-02 18:05	ea891b8f	layout/adorned same-width n=100	layout_calls	2	
+2026-12-02 18:05	ea891b8f	layout/adorned same-width n=100	layout_misses	1	
+2026-12-02 18:05	ea891b8f	layout/adorned same-width n=100	overflow_walk	0	
+2026-12-02 18:05	ea891b8f	layout/adorned same-width n=100	layout_scan	8	
+2026-12-02 18:05	ea891b8f	layout/adorned same-width n=100	alloc	4	
+2026-12-02 18:05	ea891b8f	layout/adorned same-width n=1000	layout_calls	2	
+2026-12-02 18:05	ea891b8f	layout/adorned same-width n=1000	layout_misses	1	
+2026-12-02 18:05	ea891b8f	layout/adorned same-width n=1000	overflow_walk	0	
+2026-12-02 18:05	ea891b8f	layout/adorned same-width n=1000	layout_scan	8	
+2026-12-02 18:05	ea891b8f	layout/adorned same-width n=1000	alloc	4	
+2026-12-02 18:05	ea891b8f	layout/adorned same-width n=10000	layout_calls	2	
+2026-12-02 18:05	ea891b8f	layout/adorned same-width n=10000	layout_misses	1	
+2026-12-02 18:05	ea891b8f	layout/adorned same-width n=10000	overflow_walk	0	
+2026-12-02 18:05	ea891b8f	layout/adorned same-width n=10000	layout_scan	8	
+2026-12-02 18:05	ea891b8f	layout/adorned same-width n=10000	alloc	4	
+2026-12-02 18:05	ea891b8f	layout/adorned in-box n=100	layout_calls	2	
+2026-12-02 18:05	ea891b8f	layout/adorned in-box n=100	layout_misses	1	
+2026-12-02 18:05	ea891b8f	layout/adorned in-box n=100	overflow_walk	0	
+2026-12-02 18:05	ea891b8f	layout/adorned in-box n=100	layout_scan	8	
+2026-12-02 18:05	ea891b8f	layout/adorned in-box n=100	alloc	4	
+2026-12-02 18:05	ea891b8f	layout/adorned in-box n=1000	layout_calls	2	
+2026-12-02 18:05	ea891b8f	layout/adorned in-box n=1000	layout_misses	1	
+2026-12-02 18:05	ea891b8f	layout/adorned in-box n=1000	overflow_walk	0	
+2026-12-02 18:05	ea891b8f	layout/adorned in-box n=1000	layout_scan	8	
+2026-12-02 18:05	ea891b8f	layout/adorned in-box n=1000	alloc	4	
+2026-12-02 18:05	ea891b8f	layout/adorned in-box n=10000	layout_calls	2	
+2026-12-02 18:05	ea891b8f	layout/adorned in-box n=10000	layout_misses	1	
+2026-12-02 18:05	ea891b8f	layout/adorned in-box n=10000	overflow_walk	0	
+2026-12-02 18:05	ea891b8f	layout/adorned in-box n=10000	layout_scan	8	
+2026-12-02 18:05	ea891b8f	layout/adorned in-box n=10000	alloc	4	
+2026-12-02 18:05	ea891b8f	layout/initial containing block rename n=100	layout_calls	1	
+2026-12-02 18:05	ea891b8f	layout/initial containing block rename n=100	layout_misses	1	
+2026-12-02 18:05	ea891b8f	layout/initial containing block rename n=100	overflow_walk	0	
+2026-12-02 18:05	ea891b8f	layout/initial containing block rename n=100	layout_scan	4	
+2026-12-02 18:05	ea891b8f	layout/initial containing block rename n=100	alloc	2	
+2026-12-02 18:05	ea891b8f	layout/initial containing block rename n=1000	layout_calls	1	
+2026-12-02 18:05	ea891b8f	layout/initial containing block rename n=1000	layout_misses	1	
+2026-12-02 18:05	ea891b8f	layout/initial containing block rename n=1000	overflow_walk	0	
+2026-12-02 18:05	ea891b8f	layout/initial containing block rename n=1000	layout_scan	4	
+2026-12-02 18:05	ea891b8f	layout/initial containing block rename n=1000	alloc	2	
+2026-12-02 18:05	ea891b8f	layout/initial containing block rename n=10000	layout_calls	1	
+2026-12-02 18:05	ea891b8f	layout/initial containing block rename n=10000	layout_misses	1	
+2026-12-02 18:05	ea891b8f	layout/initial containing block rename n=10000	overflow_walk	0	
+2026-12-02 18:05	ea891b8f	layout/initial containing block rename n=10000	layout_scan	4	
+2026-12-02 18:05	ea891b8f	layout/initial containing block rename n=10000	alloc	2	
+2026-12-02 18:05	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=100	layout_calls	2	
+2026-12-02 18:05	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=100	layout_misses	1	
+2026-12-02 18:05	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=100	overflow_walk	1	
+2026-12-02 18:05	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=100	layout_scan	4	
+2026-12-02 18:05	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=1000	layout_calls	2	
+2026-12-02 18:05	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=1000	layout_misses	1	
+2026-12-02 18:05	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=1000	overflow_walk	1	
+2026-12-02 18:05	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=1000	layout_scan	4	
+2026-12-02 18:05	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=10000	layout_calls	2	
+2026-12-02 18:05	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=10000	layout_misses	1	
+2026-12-02 18:05	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=10000	overflow_walk	1	
+2026-12-02 18:05	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=10000	layout_scan	4	
+2026-12-02 18:05	ea891b8f	layout/in-box rename n=100	layout_calls	4	
+2026-12-02 18:05	ea891b8f	layout/in-box rename n=100	layout_misses	2	
+2026-12-02 18:05	ea891b8f	layout/in-box rename n=100	overflow_walk	0	
+2026-12-02 18:05	ea891b8f	layout/in-box rename n=100	layout_scan	4	
+2026-12-02 18:05	ea891b8f	layout/in-box rename n=100	alloc	5	
+2026-12-02 18:05	ea891b8f	layout/in-box rename n=1000	layout_calls	4	
+2026-12-02 18:05	ea891b8f	layout/in-box rename n=1000	layout_misses	2	
+2026-12-02 18:05	ea891b8f	layout/in-box rename n=1000	overflow_walk	0	
+2026-12-02 18:05	ea891b8f	layout/in-box rename n=1000	layout_scan	4	
+2026-12-02 18:05	ea891b8f	layout/in-box rename n=1000	alloc	5	
+2026-12-02 18:05	ea891b8f	layout/in-box rename n=10000	layout_calls	4	
+2026-12-02 18:05	ea891b8f	layout/in-box rename n=10000	layout_misses	2	
+2026-12-02 18:05	ea891b8f	layout/in-box rename n=10000	overflow_walk	0	
+2026-12-02 18:05	ea891b8f	layout/in-box rename n=10000	layout_scan	4	
+2026-12-02 18:05	ea891b8f	layout/in-box rename n=10000	alloc	5	
+2026-12-02 18:05	ea891b8f	layout/escaping shrink n=100	layout_calls	4	
+2026-12-02 18:05	ea891b8f	layout/escaping shrink n=100	layout_misses	2	
+2026-12-02 18:05	ea891b8f	layout/escaping shrink n=100	overflow_walk	1	
+2026-12-02 18:05	ea891b8f	layout/escaping shrink n=100	layout_scan	4	
+2026-12-02 18:05	ea891b8f	layout/escaping shrink n=100	alloc	3	
+2026-12-02 18:05	ea891b8f	layout/escaping shrink n=1000	layout_calls	4	
+2026-12-02 18:05	ea891b8f	layout/escaping shrink n=1000	layout_misses	2	
+2026-12-02 18:05	ea891b8f	layout/escaping shrink n=1000	overflow_walk	1	
+2026-12-02 18:05	ea891b8f	layout/escaping shrink n=1000	layout_scan	4	
+2026-12-02 18:05	ea891b8f	layout/escaping shrink n=1000	alloc	3	
+2026-12-02 18:05	ea891b8f	layout/escaping shrink n=10000	layout_calls	4	
+2026-12-02 18:05	ea891b8f	layout/escaping shrink n=10000	layout_misses	2	
+2026-12-02 18:05	ea891b8f	layout/escaping shrink n=10000	overflow_walk	1	
+2026-12-02 18:05	ea891b8f	layout/escaping shrink n=10000	layout_scan	4	
+2026-12-02 18:05	ea891b8f	layout/escaping shrink n=10000	alloc	3	
+2026-12-02 18:05	ea891b8f	layout/same-width rename n=100	layout_calls	2	
+2026-12-02 18:05	ea891b8f	layout/same-width rename n=100	layout_misses	1	
+2026-12-02 18:05	ea891b8f	layout/same-width rename n=100	overflow_walk	0	
+2026-12-02 18:05	ea891b8f	layout/same-width rename n=100	layout_scan	4	
+2026-12-02 18:05	ea891b8f	layout/same-width rename n=100	alloc	2	
+2026-12-02 18:05	ea891b8f	layout/same-width rename n=1000	layout_calls	2	
+2026-12-02 18:05	ea891b8f	layout/same-width rename n=1000	layout_misses	1	
+2026-12-02 18:05	ea891b8f	layout/same-width rename n=1000	overflow_walk	0	
+2026-12-02 18:05	ea891b8f	layout/same-width rename n=1000	layout_scan	4	
+2026-12-02 18:05	ea891b8f	layout/same-width rename n=1000	alloc	2	
+2026-12-02 18:05	ea891b8f	layout/same-width rename n=10000	layout_calls	2	
+2026-12-02 18:05	ea891b8f	layout/same-width rename n=10000	layout_misses	1	
+2026-12-02 18:05	ea891b8f	layout/same-width rename n=10000	overflow_walk	0	
+2026-12-02 18:05	ea891b8f	layout/same-width rename n=10000	layout_scan	4	
+2026-12-02 18:05	ea891b8f	layout/same-width rename n=10000	alloc	2	
+2026-12-02 18:05	ea891b8f	base/scheme-switch	setups	0	
+2026-12-02 18:05	ea891b8f	base/scheme-switch	unmounts	0	
+2026-12-02 18:05	ea891b8f	base/scheme-switch	bindings	9	
+2026-12-02 18:05	ea891b8f	relocate/four-flips	setups	0	
+2026-12-02 18:05	ea891b8f	relocate/four-flips	unmounts	0	
+2026-12-02 18:05	ea891b8f	relocate/four-flips	bindings	4	
+2026-12-02 18:05	ea891b8f	relocate/sibling-writes	lift_writes	2	
+2026-12-02 18:05	ea891b8f	relocate/sibling-writes	dock_writes	2	
+2026-12-02 18:05	ea891b8f	overlay/dialog-open	setups	0	
+2026-12-02 18:05	ea891b8f	overlay/dialog-open	unmounts	0	
+2026-12-02 18:05	ea891b8f	overlay/dialog-open	bindings	13	
+2026-12-02 18:05	ea891b8f	overlay/dialog-open	frame_setups	0	
+2026-12-02 18:05	ea891b8f	overlay/dialog-close	setups	0	
+2026-12-02 18:05	ea891b8f	overlay/dialog-close	unmounts	1	
+2026-12-02 18:05	ea891b8f	overlay/dialog-close	bindings	0	
+2026-12-02 18:05	ea891b8f	overlay/dialog-close	frame_setups	0	
+2026-12-02 18:05	ea891b8f	overlay/tooltip-open	setups	0	
+2026-12-02 18:05	ea891b8f	overlay/tooltip-open	unmounts	0	
+2026-12-02 18:05	ea891b8f	overlay/tooltip-open	bindings	4	
+2026-12-02 18:05	ea891b8f	overlay/tooltip-open	frame_setups	0	
+2026-12-02 18:05	ea891b8f	overlay/tooltip-close	setups	0	
+2026-12-02 18:05	ea891b8f	overlay/tooltip-close	unmounts	3	
+2026-12-02 18:05	ea891b8f	overlay/tooltip-close	bindings	1	
+2026-12-02 18:05	ea891b8f	overlay/tooltip-close	frame_setups	0	
+2026-12-02 18:05	ea891b8f	overlay/toast-open	setups	0	
+2026-12-02 18:05	ea891b8f	overlay/toast-open	unmounts	0	
+2026-12-02 18:05	ea891b8f	overlay/toast-open	bindings	11	
+2026-12-02 18:05	ea891b8f	overlay/toast-open	frame_setups	0	
+2026-12-02 18:05	ea891b8f	overlay/toast-close	setups	0	
+2026-12-02 18:05	ea891b8f	overlay/toast-close	unmounts	5	
+2026-12-02 18:05	ea891b8f	overlay/toast-close	bindings	0	
+2026-12-02 18:05	ea891b8f	overlay/toast-close	frame_setups	0	
+2026-12-02 18:05	ea891b8f	layer_policy/four-flips	setups	0	
+2026-12-02 18:05	ea891b8f	layer_policy/four-flips	unmounts	0	
+2026-12-02 18:05	ea891b8f	layer_policy/four-flips	bindings	4	
+2026-12-02 18:05	ea891b8f	menu/open	setups	0	
+2026-12-02 18:05	ea891b8f	menu/open	unmounts	0	
+2026-12-02 18:05	ea891b8f	menu/open	bindings	22	
+2026-12-02 18:05	ea891b8f	menu/highlight	setups	0	
+2026-12-02 18:05	ea891b8f	menu/highlight	unmounts	0	
+2026-12-02 18:05	ea891b8f	menu/highlight	bindings	4	
+2026-12-02 18:05	ea891b8f	menu/submenu	setups	0	
+2026-12-02 18:05	ea891b8f	menu/submenu	unmounts	0	
+2026-12-02 18:05	ea891b8f	menu/submenu	bindings	22	
+2026-12-02 18:05	ea891b8f	data/accordion	setups	0	
+2026-12-02 18:05	ea891b8f	data/accordion	unmounts	0	
+2026-12-02 18:05	ea891b8f	data/accordion	bindings	3	
+2026-12-02 18:05	ea891b8f	data/accordion	key_reads	0	
+2026-12-02 18:05	ea891b8f	data/scroll	setups	0	
+2026-12-02 18:05	ea891b8f	data/scroll	unmounts	0	
+2026-12-02 18:05	ea891b8f	data/scroll	bindings	3	
+2026-12-02 18:05	ea891b8f	data/scroll	key_reads	38	
+2026-12-02 18:05	ea891b8f	data/type	setups	0	
+2026-12-02 18:05	ea891b8f	data/type	unmounts	0	
+2026-12-02 18:05	ea891b8f	data/type	bindings	0	
+2026-12-02 18:05	ea891b8f	data/type	key_reads	0	
+2026-12-02 18:05	ea891b8f	data/sort	setups	0	
+2026-12-02 18:05	ea891b8f	data/sort	unmounts	39	
+2026-12-02 18:05	ea891b8f	data/sort	bindings	152	
+2026-12-02 18:05	ea891b8f	data/sort	key_reads	1066	
+2026-12-02 18:05	ea891b8f	form/combobox-highlight	setups	0	
+2026-12-02 18:05	ea891b8f	form/combobox-highlight	unmounts	0	
+2026-12-02 18:05	ea891b8f	form/combobox-highlight	bindings	5	
+2026-12-02 18:05	ea891b8f	form/type	setups	0	
+2026-12-02 18:05	ea891b8f	form/type	unmounts	0	
+2026-12-02 18:05	ea891b8f	form/type	bindings	0	
+2026-12-02 18:05	ea891b8f	form/toggle	setups	0	
+2026-12-02 18:05	ea891b8f	form/toggle	unmounts	0	
+2026-12-02 18:05	ea891b8f	form/toggle	bindings	4	
+2026-12-02 18:05	ea891b8f	text_input_mode/lock-0	setups	0	
+2026-12-02 18:05	ea891b8f	text_input_mode/lock-0	unmounts	0	
+2026-12-02 18:05	ea891b8f	text_input_mode/lock-0	bindings	1	
+2026-12-02 18:05	ea891b8f	text_input_mode/lock-1000	setups	0	
+2026-12-02 18:05	ea891b8f	text_input_mode/lock-1000	unmounts	0	
+2026-12-02 18:05	ea891b8f	text_input_mode/lock-1000	bindings	1	
+2026-12-02 18:05	ea891b8f	restyle/toggle	setups	0	
+2026-12-02 18:05	ea891b8f	restyle/toggle	unmounts	0	
+2026-12-02 18:05	ea891b8f	restyle/toggle	bindings	1	
+2026-12-02 18:05	ea891b8f	content/point	setups	0	
+2026-12-02 18:05	ea891b8f	content/point	unmounts	0	
+2026-12-02 18:05	ea891b8f	content/point	bindings	1	
+2026-12-02 18:05	ea891b8f	code/code/append_chunk	setups	0	
+2026-12-02 18:05	ea891b8f	code/code/append_chunk	unmounts	0	
+2026-12-02 18:05	ea891b8f	code/code/append_chunk	bindings	1	
+2026-12-02 18:05	ea891b8f	code/code/append_chunk	retokenized_lines	1	
+2026-12-02 18:05	ea891b8f	code/code/append_chunk	shaped_lines	1	
+2026-12-02 18:05	ea891b8f	code/code/new_line_chunk	setups	0	
+2026-12-02 18:05	ea891b8f	code/code/new_line_chunk	unmounts	0	
+2026-12-02 18:05	ea891b8f	code/code/new_line_chunk	bindings	3	
+2026-12-02 18:05	ea891b8f	code/code/new_line_chunk	retokenized_lines	1	
+2026-12-02 18:05	ea891b8f	code/code/new_line_chunk	shaped_lines	1	
+2026-12-02 18:05	ea891b8f	code/code/edit_middle	setups	0	
+2026-12-02 18:05	ea891b8f	code/code/edit_middle	unmounts	0	
+2026-12-02 18:05	ea891b8f	code/code/edit_middle	bindings	1	
+2026-12-02 18:05	ea891b8f	code/code/edit_middle	retokenized_lines	1	
+2026-12-02 18:05	ea891b8f	code/code/edit_middle	shaped_lines	1	
+2026-12-02 18:05	ea891b8f	content/stream	setups	0	
+2026-12-02 18:05	ea891b8f	content/stream	unmounts	0	
+2026-12-02 18:05	ea891b8f	content/stream	bindings	1	
+2026-12-02 18:05	ea891b8f	restyle/range/append_16	setups	0	
+2026-12-02 18:05	ea891b8f	restyle/range/append_16	unmounts	0	
+2026-12-02 18:05	ea891b8f	restyle/range/append_16	bindings	0	
+2026-12-02 18:05	ea891b8f	restyle/range/append_16	alloc	4	
+2026-12-02 18:05	ea891b8f	restyle/range/append_16	range_alloc	34	
+2026-12-02 18:05	ea891b8f	restyle/range/append_16	styled_frame_alloc	107	
+2026-12-02 18:05	ea891b8f	restyle/range/append_16	plain_frame_alloc	103	
+2026-12-02 18:05	ea891b8f	restyle/range/append_256	setups	0	
+2026-12-02 18:05	ea891b8f	restyle/range/append_256	unmounts	0	
+2026-12-02 18:05	ea891b8f	restyle/range/append_256	bindings	0	
+2026-12-02 18:05	ea891b8f	restyle/range/append_256	alloc	6	
+2026-12-02 18:05	ea891b8f	restyle/range/append_256	range_alloc	34	
+2026-12-02 18:05	ea891b8f	restyle/range/append_256	styled_frame_alloc	123	
+2026-12-02 18:05	ea891b8f	restyle/range/append_256	plain_frame_alloc	117	
+2026-12-02 18:05	ea891b8f	restyle/range/append_1024	setups	0	
+2026-12-02 18:05	ea891b8f	restyle/range/append_1024	unmounts	0	
+2026-12-02 18:05	ea891b8f	restyle/range/append_1024	bindings	0	
+2026-12-02 18:05	ea891b8f	restyle/range/append_1024	alloc	6	
+2026-12-02 18:05	ea891b8f	restyle/range/append_1024	range_alloc	34	
+2026-12-02 18:05	ea891b8f	restyle/range/append_1024	styled_frame_alloc	131	
+2026-12-02 18:05	ea891b8f	restyle/range/append_1024	plain_frame_alloc	125	
+2026-12-02 18:05	ea891b8f	app/navigate	setups	20	
+2026-12-02 18:05	ea891b8f	app/navigate	unmounts	116	
+2026-12-02 18:05	ea891b8f	app/navigate	bindings	963	
+2026-12-02 18:05	ea891b8f	app/navigate	alloc	1.12367e+06	
+2026-12-02 18:05	ea891b8f	app/type	setups	0	
+2026-12-02 18:05	ea891b8f	app/type	unmounts	0	
+2026-12-02 18:05	ea891b8f	app/type	bindings	0	
+2026-12-02 18:05	ea891b8f	app/type	alloc	264	
+2026-12-02 18:05	ea891b8f	app/sort	setups	0	
+2026-12-02 18:05	ea891b8f	app/sort	unmounts	33	
+2026-12-02 18:05	ea891b8f	app/sort	bindings	472	
+2026-12-02 18:05	ea891b8f	app/sort	alloc	13611	
+2026-12-02 18:05	ea891b8f	app/filter	setups	0	
+2026-12-02 18:05	ea891b8f	app/filter	unmounts	99	
+2026-12-02 18:05	ea891b8f	app/filter	bindings	1392	
+2026-12-02 18:05	ea891b8f	app/filter	alloc	27563	
+2026-12-02 18:05	ea891b8f	app/dialog	setups	1	
+2026-12-02 18:05	ea891b8f	app/dialog	unmounts	2	
+2026-12-02 18:05	ea891b8f	app/dialog	bindings	35	
+2026-12-02 18:05	ea891b8f	app/dialog	alloc	3872	
+2026-12-02 18:05	ea891b8f	app/steady	setups	0	
+2026-12-02 18:05	ea891b8f	app/steady	unmounts	0	
+2026-12-02 18:05	ea891b8f	app/steady	bindings	0	
+2026-12-02 18:05	ea891b8f	app/steady	alloc	14	
+2026-12-02 18:15	ea891b8f	slice/options mount n=1000	alloc	100586	
+2026-12-02 18:15	ea891b8f	slice/options mount n=1000	bytes	6.79459e+07	
+2026-12-02 18:15	ea891b8f	slice/options mount n=1000	frame_alloc	100413	
+2026-12-02 18:15	ea891b8f	slice/options mount n=1000	bindings	4002	
+2026-12-02 18:15	ea891b8f	slice/options mount n=1000	instr	4.99312e+08	
+2026-12-02 18:15	ea891b8f	slice/options mount n=1000	setups	0	
+2026-12-02 18:15	ea891b8f	slice/options mount n=1000	unmounts	0	
+2026-12-02 18:15	ea891b8f	slice/options mount n=10000	alloc	992198	
+2026-12-02 18:15	ea891b8f	slice/options mount n=10000	bytes	6.70459e+08	
+2026-12-02 18:15	ea891b8f	slice/options mount n=10000	frame_alloc	992026	
+2026-12-02 18:15	ea891b8f	slice/options mount n=10000	bindings	40002	
+2026-12-02 18:15	ea891b8f	slice/options mount n=10000	instr	4.95374e+09	
+2026-12-02 18:15	ea891b8f	slice/options mount n=10000	setups	0	
+2026-12-02 18:15	ea891b8f	slice/options mount n=10000	unmounts	0	
+2026-12-02 18:15	ea891b8f	slice/select close n=10	alloc	372	
+2026-12-02 18:15	ea891b8f	slice/select close n=10	bytes	157191	
+2026-12-02 18:15	ea891b8f	slice/select close n=10	frame_alloc	214	
+2026-12-02 18:15	ea891b8f	slice/select close n=10	bindings	23	
+2026-12-02 18:15	ea891b8f	slice/select close n=10	instr	2.3743e+06	
+2026-12-02 18:15	ea891b8f	slice/select close n=10	setups	0	
+2026-12-02 18:15	ea891b8f	slice/select close n=10	unmounts	0	
+2026-12-02 18:15	ea891b8f	slice/select open n=1000	alloc	31779	
+2026-12-02 18:15	ea891b8f	slice/select open n=1000	bytes	2.52908e+07	
+2026-12-02 18:15	ea891b8f	slice/select open n=1000	frame_alloc	29943	
+2026-12-02 18:15	ea891b8f	slice/select open n=1000	bindings	2003	
+2026-12-02 18:15	ea891b8f	slice/select open n=1000	instr	2.07769e+08	
+2026-12-02 18:15	ea891b8f	slice/select open n=1000	setups	0	
+2026-12-02 18:15	ea891b8f	slice/select open n=1000	unmounts	0	
+2026-12-02 18:15	ea891b8f	slice/select close n=1000	alloc	14601	
+2026-12-02 18:15	ea891b8f	slice/select close n=1000	bytes	1.51901e+07	
+2026-12-02 18:15	ea891b8f	slice/select close n=1000	frame_alloc	14428	
+2026-12-02 18:15	ea891b8f	slice/select close n=1000	bindings	2003	
+2026-12-02 18:15	ea891b8f	slice/select close n=1000	instr	1.55802e+08	
+2026-12-02 18:15	ea891b8f	slice/select close n=1000	setups	0	
+2026-12-02 18:15	ea891b8f	slice/select close n=1000	unmounts	1	
+2026-12-02 18:15	ea891b8f	slice/tab change not kept n=5	alloc	355	
+2026-12-02 18:15	ea891b8f	slice/tab change not kept n=5	bytes	133612	
+2026-12-02 18:15	ea891b8f	slice/tab change not kept n=5	frame_alloc	167	
+2026-12-02 18:15	ea891b8f	slice/tab change not kept n=5	bindings	8	
+2026-12-02 18:15	ea891b8f	slice/tab change not kept n=5	instr	1.6947e+06	
+2026-12-02 18:15	ea891b8f	slice/tab change not kept n=5	setups	0	
+2026-12-02 18:15	ea891b8f	slice/tab change not kept n=5	unmounts	1	
+2026-12-02 18:15	ea891b8f	slice/tab change kept n=500	alloc	1300	
+2026-12-02 18:15	ea891b8f	slice/tab change kept n=500	bytes	830144	
+2026-12-02 18:15	ea891b8f	slice/tab change kept n=500	frame_alloc	1089	
+2026-12-02 18:15	ea891b8f	slice/tab change kept n=500	bindings	12	
+2026-12-02 18:15	ea891b8f	slice/tab change kept n=500	instr	1.85327e+07	
+2026-12-02 18:15	ea891b8f	slice/tab change kept n=500	setups	0	
+2026-12-02 18:15	ea891b8f	slice/tab change kept n=500	unmounts	0	
+2026-12-02 18:15	ea891b8f	slice/tab change not kept n=500	alloc	1395	
+2026-12-02 18:15	ea891b8f	slice/tab change not kept n=500	bytes	2.55706e+06	
+2026-12-02 18:15	ea891b8f	slice/tab change not kept n=500	frame_alloc	1179	
+2026-12-02 18:15	ea891b8f	slice/tab change not kept n=500	bindings	8	
+2026-12-02 18:15	ea891b8f	slice/tab change not kept n=500	instr	2.47764e+07	
+2026-12-02 18:15	ea891b8f	slice/tab change not kept n=500	setups	0	
+2026-12-02 18:15	ea891b8f	slice/tab change not kept n=500	unmounts	1	
+2026-12-02 18:15	ea891b8f	layout/hoisted shrink n=100	layout_calls	4	
+2026-12-02 18:15	ea891b8f	layout/hoisted shrink n=100	layout_misses	2	
+2026-12-02 18:15	ea891b8f	layout/hoisted shrink n=100	overflow_walk	2	
+2026-12-02 18:15	ea891b8f	layout/hoisted shrink n=100	layout_scan	8	
+2026-12-02 18:15	ea891b8f	layout/hoisted shrink n=100	alloc	7	
+2026-12-02 18:15	ea891b8f	layout/hoisted shrink n=1000	layout_calls	4	
+2026-12-02 18:15	ea891b8f	layout/hoisted shrink n=1000	layout_misses	2	
+2026-12-02 18:15	ea891b8f	layout/hoisted shrink n=1000	overflow_walk	2	
+2026-12-02 18:15	ea891b8f	layout/hoisted shrink n=1000	layout_scan	8	
+2026-12-02 18:15	ea891b8f	layout/hoisted shrink n=1000	alloc	7	
+2026-12-02 18:15	ea891b8f	layout/hoisted shrink n=10000	layout_calls	4	
+2026-12-02 18:15	ea891b8f	layout/hoisted shrink n=10000	layout_misses	2	
+2026-12-02 18:15	ea891b8f	layout/hoisted shrink n=10000	overflow_walk	2	
+2026-12-02 18:15	ea891b8f	layout/hoisted shrink n=10000	layout_scan	8	
+2026-12-02 18:15	ea891b8f	layout/hoisted shrink n=10000	alloc	7	
+2026-12-02 18:15	ea891b8f	layout/adorned same-width n=100	layout_calls	2	
+2026-12-02 18:15	ea891b8f	layout/adorned same-width n=100	layout_misses	1	
+2026-12-02 18:15	ea891b8f	layout/adorned same-width n=100	overflow_walk	0	
+2026-12-02 18:15	ea891b8f	layout/adorned same-width n=100	layout_scan	8	
+2026-12-02 18:15	ea891b8f	layout/adorned same-width n=100	alloc	4	
+2026-12-02 18:15	ea891b8f	layout/adorned same-width n=1000	layout_calls	2	
+2026-12-02 18:15	ea891b8f	layout/adorned same-width n=1000	layout_misses	1	
+2026-12-02 18:15	ea891b8f	layout/adorned same-width n=1000	overflow_walk	0	
+2026-12-02 18:15	ea891b8f	layout/adorned same-width n=1000	layout_scan	8	
+2026-12-02 18:15	ea891b8f	layout/adorned same-width n=1000	alloc	4	
+2026-12-02 18:15	ea891b8f	layout/adorned same-width n=10000	layout_calls	2	
+2026-12-02 18:15	ea891b8f	layout/adorned same-width n=10000	layout_misses	1	
+2026-12-02 18:15	ea891b8f	layout/adorned same-width n=10000	overflow_walk	0	
+2026-12-02 18:15	ea891b8f	layout/adorned same-width n=10000	layout_scan	8	
+2026-12-02 18:15	ea891b8f	layout/adorned same-width n=10000	alloc	4	
+2026-12-02 18:15	ea891b8f	layout/adorned in-box n=100	layout_calls	2	
+2026-12-02 18:15	ea891b8f	layout/adorned in-box n=100	layout_misses	1	
+2026-12-02 18:15	ea891b8f	layout/adorned in-box n=100	overflow_walk	0	
+2026-12-02 18:15	ea891b8f	layout/adorned in-box n=100	layout_scan	8	
+2026-12-02 18:15	ea891b8f	layout/adorned in-box n=100	alloc	4	
+2026-12-02 18:15	ea891b8f	layout/adorned in-box n=1000	layout_calls	2	
+2026-12-02 18:15	ea891b8f	layout/adorned in-box n=1000	layout_misses	1	
+2026-12-02 18:15	ea891b8f	layout/adorned in-box n=1000	overflow_walk	0	
+2026-12-02 18:15	ea891b8f	layout/adorned in-box n=1000	layout_scan	8	
+2026-12-02 18:15	ea891b8f	layout/adorned in-box n=1000	alloc	4	
+2026-12-02 18:15	ea891b8f	layout/adorned in-box n=10000	layout_calls	2	
+2026-12-02 18:15	ea891b8f	layout/adorned in-box n=10000	layout_misses	1	
+2026-12-02 18:15	ea891b8f	layout/adorned in-box n=10000	overflow_walk	0	
+2026-12-02 18:15	ea891b8f	layout/adorned in-box n=10000	layout_scan	8	
+2026-12-02 18:15	ea891b8f	layout/adorned in-box n=10000	alloc	4	
+2026-12-02 18:15	ea891b8f	layout/initial containing block rename n=100	layout_calls	1	
+2026-12-02 18:15	ea891b8f	layout/initial containing block rename n=100	layout_misses	1	
+2026-12-02 18:15	ea891b8f	layout/initial containing block rename n=100	overflow_walk	0	
+2026-12-02 18:15	ea891b8f	layout/initial containing block rename n=100	layout_scan	4	
+2026-12-02 18:15	ea891b8f	layout/initial containing block rename n=100	alloc	2	
+2026-12-02 18:15	ea891b8f	layout/initial containing block rename n=1000	layout_calls	1	
+2026-12-02 18:15	ea891b8f	layout/initial containing block rename n=1000	layout_misses	1	
+2026-12-02 18:15	ea891b8f	layout/initial containing block rename n=1000	overflow_walk	0	
+2026-12-02 18:15	ea891b8f	layout/initial containing block rename n=1000	layout_scan	4	
+2026-12-02 18:15	ea891b8f	layout/initial containing block rename n=1000	alloc	2	
+2026-12-02 18:15	ea891b8f	layout/initial containing block rename n=10000	layout_calls	1	
+2026-12-02 18:15	ea891b8f	layout/initial containing block rename n=10000	layout_misses	1	
+2026-12-02 18:15	ea891b8f	layout/initial containing block rename n=10000	overflow_walk	0	
+2026-12-02 18:15	ea891b8f	layout/initial containing block rename n=10000	layout_scan	4	
+2026-12-02 18:15	ea891b8f	layout/initial containing block rename n=10000	alloc	2	
+2026-12-02 18:15	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=100	layout_calls	2	
+2026-12-02 18:15	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=100	layout_misses	1	
+2026-12-02 18:15	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=100	overflow_walk	1	
+2026-12-02 18:15	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=100	layout_scan	4	
+2026-12-02 18:15	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=1000	layout_calls	2	
+2026-12-02 18:15	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=1000	layout_misses	1	
+2026-12-02 18:15	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=1000	overflow_walk	1	
+2026-12-02 18:15	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=1000	layout_scan	4	
+2026-12-02 18:15	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=10000	layout_calls	2	
+2026-12-02 18:15	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=10000	layout_misses	1	
+2026-12-02 18:15	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=10000	overflow_walk	1	
+2026-12-02 18:15	ea891b8f	layout/positioned leaf shrink among unrelated siblings n=10000	layout_scan	4	
+2026-12-02 18:15	ea891b8f	layout/in-box rename n=100	layout_calls	4	
+2026-12-02 18:15	ea891b8f	layout/in-box rename n=100	layout_misses	2	
+2026-12-02 18:15	ea891b8f	layout/in-box rename n=100	overflow_walk	0	
+2026-12-02 18:15	ea891b8f	layout/in-box rename n=100	layout_scan	4	
+2026-12-02 18:15	ea891b8f	layout/in-box rename n=100	alloc	5	
+2026-12-02 18:15	ea891b8f	layout/in-box rename n=1000	layout_calls	4	
+2026-12-02 18:15	ea891b8f	layout/in-box rename n=1000	layout_misses	2	
+2026-12-02 18:15	ea891b8f	layout/in-box rename n=1000	overflow_walk	0	
+2026-12-02 18:15	ea891b8f	layout/in-box rename n=1000	layout_scan	4	
+2026-12-02 18:15	ea891b8f	layout/in-box rename n=1000	alloc	5	
+2026-12-02 18:15	ea891b8f	layout/in-box rename n=10000	layout_calls	4	
+2026-12-02 18:15	ea891b8f	layout/in-box rename n=10000	layout_misses	2	
+2026-12-02 18:15	ea891b8f	layout/in-box rename n=10000	overflow_walk	0	
+2026-12-02 18:15	ea891b8f	layout/in-box rename n=10000	layout_scan	4	
+2026-12-02 18:15	ea891b8f	layout/in-box rename n=10000	alloc	5	
+2026-12-02 18:15	ea891b8f	layout/escaping shrink n=100	layout_calls	4	
+2026-12-02 18:15	ea891b8f	layout/escaping shrink n=100	layout_misses	2	
+2026-12-02 18:15	ea891b8f	layout/escaping shrink n=100	overflow_walk	1	
+2026-12-02 18:15	ea891b8f	layout/escaping shrink n=100	layout_scan	4	
+2026-12-02 18:15	ea891b8f	layout/escaping shrink n=100	alloc	3	
+2026-12-02 18:15	ea891b8f	layout/escaping shrink n=1000	layout_calls	4	
+2026-12-02 18:15	ea891b8f	layout/escaping shrink n=1000	layout_misses	2	
+2026-12-02 18:15	ea891b8f	layout/escaping shrink n=1000	overflow_walk	1	
+2026-12-02 18:15	ea891b8f	layout/escaping shrink n=1000	layout_scan	4	
+2026-12-02 18:15	ea891b8f	layout/escaping shrink n=1000	alloc	3	
+2026-12-02 18:15	ea891b8f	layout/escaping shrink n=10000	layout_calls	4	
+2026-12-02 18:15	ea891b8f	layout/escaping shrink n=10000	layout_misses	2	
+2026-12-02 18:15	ea891b8f	layout/escaping shrink n=10000	overflow_walk	1	
+2026-12-02 18:15	ea891b8f	layout/escaping shrink n=10000	layout_scan	4	
+2026-12-02 18:15	ea891b8f	layout/escaping shrink n=10000	alloc	3	
+2026-12-02 18:15	ea891b8f	layout/same-width rename n=100	layout_calls	2	
+2026-12-02 18:15	ea891b8f	layout/same-width rename n=100	layout_misses	1	
+2026-12-02 18:15	ea891b8f	layout/same-width rename n=100	overflow_walk	0	
+2026-12-02 18:15	ea891b8f	layout/same-width rename n=100	layout_scan	4	
+2026-12-02 18:15	ea891b8f	layout/same-width rename n=100	alloc	2	
+2026-12-02 18:15	ea891b8f	layout/same-width rename n=1000	layout_calls	2	
+2026-12-02 18:15	ea891b8f	layout/same-width rename n=1000	layout_misses	1	
+2026-12-02 18:15	ea891b8f	layout/same-width rename n=1000	overflow_walk	0	
+2026-12-02 18:15	ea891b8f	layout/same-width rename n=1000	layout_scan	4	
+2026-12-02 18:15	ea891b8f	layout/same-width rename n=1000	alloc	2	
+2026-12-02 18:15	ea891b8f	layout/same-width rename n=10000	layout_calls	2	
+2026-12-02 18:15	ea891b8f	layout/same-width rename n=10000	layout_misses	1	
+2026-12-02 18:15	ea891b8f	layout/same-width rename n=10000	overflow_walk	0	
+2026-12-02 18:15	ea891b8f	layout/same-width rename n=10000	layout_scan	4	
+2026-12-02 18:15	ea891b8f	layout/same-width rename n=10000	alloc	2	
+2026-12-02 18:15	ea891b8f	base/scheme-switch	setups	0	
+2026-12-02 18:15	ea891b8f	base/scheme-switch	unmounts	0	
+2026-12-02 18:15	ea891b8f	base/scheme-switch	bindings	9	
+2026-12-02 18:15	ea891b8f	relocate/four-flips	setups	0	
+2026-12-02 18:15	ea891b8f	relocate/four-flips	unmounts	0	
+2026-12-02 18:15	ea891b8f	relocate/four-flips	bindings	4	
+2026-12-02 18:15	ea891b8f	relocate/sibling-writes	lift_writes	2	
+2026-12-02 18:15	ea891b8f	relocate/sibling-writes	dock_writes	2	
+2026-12-02 18:15	ea891b8f	overlay/dialog-open	setups	0	
+2026-12-02 18:15	ea891b8f	overlay/dialog-open	unmounts	0	
+2026-12-02 18:15	ea891b8f	overlay/dialog-open	bindings	13	
+2026-12-02 18:15	ea891b8f	overlay/dialog-open	frame_setups	0	
+2026-12-02 18:15	ea891b8f	overlay/dialog-close	setups	0	
+2026-12-02 18:15	ea891b8f	overlay/dialog-close	unmounts	1	
+2026-12-02 18:15	ea891b8f	overlay/dialog-close	bindings	0	
+2026-12-02 18:15	ea891b8f	overlay/dialog-close	frame_setups	0	
+2026-12-02 18:15	ea891b8f	overlay/tooltip-open	setups	0	
+2026-12-02 18:15	ea891b8f	overlay/tooltip-open	unmounts	0	
+2026-12-02 18:15	ea891b8f	overlay/tooltip-open	bindings	4	
+2026-12-02 18:15	ea891b8f	overlay/tooltip-open	frame_setups	0	
+2026-12-02 18:15	ea891b8f	overlay/tooltip-close	setups	0	
+2026-12-02 18:15	ea891b8f	overlay/tooltip-close	unmounts	3	
+2026-12-02 18:15	ea891b8f	overlay/tooltip-close	bindings	1	
+2026-12-02 18:15	ea891b8f	overlay/tooltip-close	frame_setups	0	
+2026-12-02 18:15	ea891b8f	overlay/toast-open	setups	0	
+2026-12-02 18:15	ea891b8f	overlay/toast-open	unmounts	0	
+2026-12-02 18:15	ea891b8f	overlay/toast-open	bindings	11	
+2026-12-02 18:15	ea891b8f	overlay/toast-open	frame_setups	0	
+2026-12-02 18:15	ea891b8f	overlay/toast-close	setups	0	
+2026-12-02 18:15	ea891b8f	overlay/toast-close	unmounts	5	
+2026-12-02 18:15	ea891b8f	overlay/toast-close	bindings	0	
+2026-12-02 18:15	ea891b8f	overlay/toast-close	frame_setups	0	
+2026-12-02 18:15	ea891b8f	layer_policy/four-flips	setups	0	
+2026-12-02 18:15	ea891b8f	layer_policy/four-flips	unmounts	0	
+2026-12-02 18:15	ea891b8f	layer_policy/four-flips	bindings	4	
+2026-12-02 18:15	ea891b8f	menu/open	setups	0	
+2026-12-02 18:15	ea891b8f	menu/open	unmounts	0	
+2026-12-02 18:15	ea891b8f	menu/open	bindings	22	
+2026-12-02 18:15	ea891b8f	menu/highlight	setups	0	
+2026-12-02 18:15	ea891b8f	menu/highlight	unmounts	0	
+2026-12-02 18:15	ea891b8f	menu/highlight	bindings	4	
+2026-12-02 18:15	ea891b8f	menu/submenu	setups	0	
+2026-12-02 18:15	ea891b8f	menu/submenu	unmounts	0	
+2026-12-02 18:15	ea891b8f	menu/submenu	bindings	22	
+2026-12-02 18:15	ea891b8f	data/accordion	setups	0	
+2026-12-02 18:15	ea891b8f	data/accordion	unmounts	0	
+2026-12-02 18:15	ea891b8f	data/accordion	bindings	3	
+2026-12-02 18:15	ea891b8f	data/accordion	key_reads	0	
+2026-12-02 18:15	ea891b8f	data/scroll	setups	0	
+2026-12-02 18:15	ea891b8f	data/scroll	unmounts	0	
+2026-12-02 18:15	ea891b8f	data/scroll	bindings	3	
+2026-12-02 18:15	ea891b8f	data/scroll	key_reads	38	
+2026-12-02 18:15	ea891b8f	data/type	setups	0	
+2026-12-02 18:15	ea891b8f	data/type	unmounts	0	
+2026-12-02 18:15	ea891b8f	data/type	bindings	0	
+2026-12-02 18:15	ea891b8f	data/type	key_reads	0	
+2026-12-02 18:15	ea891b8f	data/sort	setups	0	
+2026-12-02 18:15	ea891b8f	data/sort	unmounts	39	
+2026-12-02 18:15	ea891b8f	data/sort	bindings	152	
+2026-12-02 18:15	ea891b8f	data/sort	key_reads	1066	
+2026-12-02 18:15	ea891b8f	form/combobox-highlight	setups	0	
+2026-12-02 18:15	ea891b8f	form/combobox-highlight	unmounts	0	
+2026-12-02 18:15	ea891b8f	form/combobox-highlight	bindings	5	
+2026-12-02 18:15	ea891b8f	form/type	setups	0	
+2026-12-02 18:15	ea891b8f	form/type	unmounts	0	
+2026-12-02 18:15	ea891b8f	form/type	bindings	0	
+2026-12-02 18:15	ea891b8f	form/toggle	setups	0	
+2026-12-02 18:15	ea891b8f	form/toggle	unmounts	0	
+2026-12-02 18:15	ea891b8f	form/toggle	bindings	4	
+2026-12-02 18:15	ea891b8f	text_input_mode/lock-0	setups	0	
+2026-12-02 18:15	ea891b8f	text_input_mode/lock-0	unmounts	0	
+2026-12-02 18:15	ea891b8f	text_input_mode/lock-0	bindings	1	
+2026-12-02 18:15	ea891b8f	text_input_mode/lock-1000	setups	0	
+2026-12-02 18:15	ea891b8f	text_input_mode/lock-1000	unmounts	0	
+2026-12-02 18:15	ea891b8f	text_input_mode/lock-1000	bindings	1	
+2026-12-02 18:15	ea891b8f	restyle/toggle	setups	0	
+2026-12-02 18:15	ea891b8f	restyle/toggle	unmounts	0	
+2026-12-02 18:15	ea891b8f	restyle/toggle	bindings	1	
+2026-12-02 18:15	ea891b8f	content/point	setups	0	
+2026-12-02 18:15	ea891b8f	content/point	unmounts	0	
+2026-12-02 18:15	ea891b8f	content/point	bindings	1	
+2026-12-02 18:15	ea891b8f	code/code/append_chunk	setups	0	
+2026-12-02 18:15	ea891b8f	code/code/append_chunk	unmounts	0	
+2026-12-02 18:15	ea891b8f	code/code/append_chunk	bindings	1	
+2026-12-02 18:15	ea891b8f	code/code/append_chunk	retokenized_lines	1	
+2026-12-02 18:15	ea891b8f	code/code/append_chunk	shaped_lines	1	
+2026-12-02 18:15	ea891b8f	code/code/new_line_chunk	setups	0	
+2026-12-02 18:15	ea891b8f	code/code/new_line_chunk	unmounts	0	
+2026-12-02 18:15	ea891b8f	code/code/new_line_chunk	bindings	3	
+2026-12-02 18:15	ea891b8f	code/code/new_line_chunk	retokenized_lines	1	
+2026-12-02 18:15	ea891b8f	code/code/new_line_chunk	shaped_lines	1	
+2026-12-02 18:15	ea891b8f	code/code/edit_middle	setups	0	
+2026-12-02 18:15	ea891b8f	code/code/edit_middle	unmounts	0	
+2026-12-02 18:15	ea891b8f	code/code/edit_middle	bindings	1	
+2026-12-02 18:15	ea891b8f	code/code/edit_middle	retokenized_lines	1	
+2026-12-02 18:15	ea891b8f	code/code/edit_middle	shaped_lines	1	
+2026-12-02 18:15	ea891b8f	content/stream	setups	0	
+2026-12-02 18:15	ea891b8f	content/stream	unmounts	0	
+2026-12-02 18:15	ea891b8f	content/stream	bindings	1	
+2026-12-02 18:15	ea891b8f	restyle/range/append_16	setups	0	
+2026-12-02 18:15	ea891b8f	restyle/range/append_16	unmounts	0	
+2026-12-02 18:15	ea891b8f	restyle/range/append_16	bindings	0	
+2026-12-02 18:15	ea891b8f	restyle/range/append_16	alloc	4	
+2026-12-02 18:15	ea891b8f	restyle/range/append_16	range_alloc	34	
+2026-12-02 18:15	ea891b8f	restyle/range/append_16	styled_frame_alloc	107	
+2026-12-02 18:15	ea891b8f	restyle/range/append_16	plain_frame_alloc	103	
+2026-12-02 18:15	ea891b8f	restyle/range/append_256	setups	0	
+2026-12-02 18:15	ea891b8f	restyle/range/append_256	unmounts	0	
+2026-12-02 18:15	ea891b8f	restyle/range/append_256	bindings	0	
+2026-12-02 18:15	ea891b8f	restyle/range/append_256	alloc	6	
+2026-12-02 18:15	ea891b8f	restyle/range/append_256	range_alloc	34	
+2026-12-02 18:15	ea891b8f	restyle/range/append_256	styled_frame_alloc	123	
+2026-12-02 18:15	ea891b8f	restyle/range/append_256	plain_frame_alloc	117	
+2026-12-02 18:15	ea891b8f	restyle/range/append_1024	setups	0	
+2026-12-02 18:15	ea891b8f	restyle/range/append_1024	unmounts	0	
+2026-12-02 18:15	ea891b8f	restyle/range/append_1024	bindings	0	
+2026-12-02 18:15	ea891b8f	restyle/range/append_1024	alloc	6	
+2026-12-02 18:15	ea891b8f	restyle/range/append_1024	range_alloc	34	
+2026-12-02 18:15	ea891b8f	restyle/range/append_1024	styled_frame_alloc	131	
+2026-12-02 18:15	ea891b8f	restyle/range/append_1024	plain_frame_alloc	125	
+2026-12-02 18:15	ea891b8f	app/navigate	setups	20	
+2026-12-02 18:15	ea891b8f	app/navigate	unmounts	116	
+2026-12-02 18:15	ea891b8f	app/navigate	bindings	963	
+2026-12-02 18:15	ea891b8f	app/navigate	alloc	1.12367e+06	
+2026-12-02 18:15	ea891b8f	app/type	setups	0	
+2026-12-02 18:15	ea891b8f	app/type	unmounts	0	
+2026-12-02 18:15	ea891b8f	app/type	bindings	0	
+2026-12-02 18:15	ea891b8f	app/type	alloc	264	
+2026-12-02 18:15	ea891b8f	app/sort	setups	0	
+2026-12-02 18:15	ea891b8f	app/sort	unmounts	33	
+2026-12-02 18:15	ea891b8f	app/sort	bindings	472	
+2026-12-02 18:15	ea891b8f	app/sort	alloc	13611	
+2026-12-02 18:15	ea891b8f	app/filter	setups	0	
+2026-12-02 18:15	ea891b8f	app/filter	unmounts	99	
+2026-12-02 18:15	ea891b8f	app/filter	bindings	1392	
+2026-12-02 18:15	ea891b8f	app/filter	alloc	27562	
+2026-12-02 18:15	ea891b8f	app/dialog	setups	1	
+2026-12-02 18:15	ea891b8f	app/dialog	unmounts	2	
+2026-12-02 18:15	ea891b8f	app/dialog	bindings	35	
+2026-12-02 18:15	ea891b8f	app/dialog	alloc	3878	
+2026-12-02 18:15	ea891b8f	app/steady	setups	0	
+2026-12-02 18:15	ea891b8f	app/steady	unmounts	0	
+2026-12-02 18:15	ea891b8f	app/steady	bindings	0	
+2026-12-02 18:15	ea891b8f	app/steady	alloc	14	
