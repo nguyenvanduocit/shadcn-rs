@@ -7,13 +7,25 @@
 
 mod handle;
 mod parts;
-mod vega;
+// Declaring a preset here exports its complete Design and exercises it on a mounted component.
+macro_rules! presets {
+    ($($module:ident::$preset:ident),+ $(,)?) => {
+        $(
+            mod $module;
+            pub use $module::$preset;
+        )+
+
+        #[cfg(test)]
+        const BUILT_PRESETS: &[(&str, Design)] = &[$((stringify!($module), $preset)),+];
+    };
+}
+
+presets!(vega::VEGA);
 
 use std::time::Duration;
 
 pub use handle::{DesignHandle, use_design, with_design};
 pub use parts::*;
-pub use vega::VEGA;
 
 use crate::theme::{ColorRole, Ink, RadiusStep, ShadowStep, StateTones, TextStep, Tone};
 
@@ -896,6 +908,226 @@ impl ButtonColors {
             Some(self.ring)
         } else {
             None
+        }
+    }
+}
+
+#[cfg(test)]
+mod preset_tests {
+    use super::*;
+    use gui::prelude::*;
+
+    #[test]
+    fn rectangular_slider_thumb_follows_its_track() {
+        use crate::Orientation::{Horizontal, Vertical};
+        for axis in [Horizontal, Vertical] {
+            let mut scene = gui::Scenario::measuring(
+                move || {
+                    gui::div()
+                        .child(crate::slider(axis).default_value(vec![25.0]))
+                        .into_element()
+                },
+                320,
+                240,
+                1.0,
+            )
+            .expect("slider scene");
+            scene.settle().expect("mounted");
+            let counts = gui::component::stats();
+            scene.act("rectangular thumb", || {
+                use_design().update(|d| {
+                    d.parts.slider.track = 8.0;
+                    d.parts.slider.thumb = [24.0, 16.0];
+                })
+            });
+            scene.settle().expect("resized");
+            assert_eq!(gui::component::stats(), counts);
+            let bounds = |name| {
+                scene
+                    .last()
+                    .nodes
+                    .iter()
+                    .find(|node| node.name == Some(name))
+                    .expect("slider part")
+                    .bounds(gui::inspect::OUTSIDE)
+            };
+            let thumb = bounds("slider-thumb");
+            let rail = bounds("slider-track");
+            match axis {
+                Horizontal => {
+                    assert_eq!((thumb.width, thumb.height), (24.0, 16.0));
+                    assert_eq!(thumb.x, rail.x + (rail.width - 24.0) * 0.25);
+                    assert_eq!(thumb.y + 8.0, rail.y + rail.height / 2.0);
+                }
+                Vertical => {
+                    assert_eq!((thumb.width, thumb.height), (16.0, 24.0));
+                    assert_eq!(thumb.y, rail.y + (rail.height - 24.0) * 0.75);
+                    assert_eq!(thumb.x + 8.0, rail.x + rail.width / 2.0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_design_text_role_updates_the_shaped_labels_tracking() {
+        use crate::*;
+        let mut scene =
+            gui::Scenario::measuring(
+                || {
+                    gui::div()
+                        .child(navigation_menu_trigger_style(false).child("Navigation label text"))
+                        .child(navigation_menu().child(
+                            navigation_menu_list().child(
+                                navigation_menu_item("owned").child(navigation_menu_trigger("Navigation trigger")),
+                            ),
+                        ))
+                        .child(menubar().child(menubar_menu().child(menubar_trigger("Menubar label"))))
+                        .child(button(ButtonVariant::Default, ButtonSize::Default).child("Button label"))
+                        .child(badge(BadgeVariant::Default).child("Badge label"))
+                        .child(alert(AlertVariant::Default, None, |a| a.title("Alert title")))
+                        .child(card(|c| {
+                            c.header(|h| h.title("Card title")).content(|p| p.child("Card body"))
+                        }))
+                        .child(empty(|e| e.header(|h| h.title("Empty title"))))
+                        .into_element()
+                },
+                640,
+                720,
+                1.0,
+            )
+            .expect("text role scene");
+        scene.settle().expect("mounted");
+        let width = |s: &gui::Scenario| {
+            s.last().nodes.iter()
+            .find(|n| matches!(&n.content, gui::layout::Content::Text { content, .. } if content.as_ref() == "Navigation label text"))
+            .expect("navigation label").bounds(gui::inspect::OUTSIDE).width
+        };
+        let design = use_design();
+        let custom = TextRole {
+            size: TextSize::Px(19.0),
+            leading: Leading::Relaxed,
+            font: FontRole::Mono,
+            weight: 700,
+            tracking: Tracking::Widest,
+            case: Case::Upper,
+        };
+        for (name, preset) in BUILT_PRESETS {
+            scene.act(*name, || design.set(preset.clone()));
+            scene.settle().expect("preset");
+            let counts = gui::component::stats();
+            scene.act("custom text roles", || {
+                design.update(|d| {
+                    for role in [
+                        &mut d.parts.nav.trigger_text,
+                        &mut d.parts.menubar.trigger_text,
+                        &mut d.text.control.default_size,
+                        &mut d.parts.badge.text,
+                        &mut d.parts.alert.title,
+                        &mut d.parts.card.title,
+                        d.parts.card.body.get_or_insert_default(),
+                        &mut d.parts.empty.title,
+                    ] {
+                        *role = custom;
+                    }
+                })
+            });
+            scene.settle().expect("restyled");
+            let expected = use_theme().text(custom);
+            for label in [
+                "Navigation label text",
+                "NAVIGATION TRIGGER",
+                "MENUBAR LABEL",
+                "Button label",
+                "Badge label",
+                "ALERT TITLE",
+                "CARD TITLE",
+                "Card body",
+                "EMPTY TITLE",
+            ] {
+                let actual = scene
+                    .last()
+                    .nodes
+                    .iter()
+                    .find_map(|n| match &n.content {
+                        gui::layout::Content::Text { content, text, .. } if content.eq_ignore_ascii_case(label) => {
+                            Some((content.as_ref(), text))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing shaped label {label}"));
+                let (content, text) = actual;
+                if label == label.to_uppercase() {
+                    assert_eq!(content, label);
+                }
+                assert_eq!(
+                    (text.size, text.line_height, text.weight, text.tracking, text.family),
+                    (
+                        expected.size,
+                        expected.line_height,
+                        expected.weight,
+                        expected.tracking,
+                        expected.family
+                    ),
+                    "{name} {label}"
+                );
+            }
+            let wide = width(&scene);
+            scene.act("normal tracking", || {
+                design.update(|d| d.parts.nav.trigger_text.tracking = Tracking::Normal)
+            });
+            scene.settle().expect("reshaped navigation label");
+            assert!(width(&scene) < wide);
+            assert_eq!(counts, gui::component::stats());
+        }
+    }
+
+    #[test]
+    fn every_preset_resizes_a_mounted_toggle_without_remounting() {
+        let mut scene = gui::Scenario::measuring(
+            || {
+                gui::div()
+                    .child(crate::toggle(crate::ToggleVariant::Default, crate::ToggleSize::Default))
+                    .into_element()
+            },
+            240,
+            100,
+            1.0,
+        )
+        .expect("toggle scene");
+        scene.settle().expect("initial mount");
+        let design = use_design();
+        let mounted = |scene: &gui::Scenario| {
+            let node = scene
+                .last()
+                .nodes
+                .iter()
+                .find(|n| n.name == Some("toggle"))
+                .expect("mounted toggle");
+            let bounds = node.bounds(gui::inspect::OUTSIDE);
+            (node.id, bounds.width, bounds.height)
+        };
+        let id = mounted(&scene).0;
+        for (name, preset) in BUILT_PRESETS {
+            assert_eq!(preset.name, *name);
+            let height = preset.size.default_size;
+            scene.act("distinct control size", || {
+                design.update(|d| {
+                    d.size.default_size = height + 8.0;
+                    d.parts.toggle_padding.default_size = 64.0;
+                })
+            });
+            scene.settle().expect("custom size");
+            let (custom_id, custom_width, custom_height) = mounted(&scene);
+            assert_eq!((custom_id, custom_height), (id, height + 8.0));
+            assert!(custom_width >= 128.0);
+            let before = gui::component::stats();
+            scene.act(*name, || design.set(preset.clone()));
+            scene.settle().expect("preset switch");
+            assert_eq!(before, gui::component::stats());
+            let (next_id, next_width, next_height) = mounted(&scene);
+            assert_eq!((next_id, next_height), (id, height));
+            assert!(next_width < custom_width);
+            assert_eq!(&design.get(), preset);
         }
     }
 }

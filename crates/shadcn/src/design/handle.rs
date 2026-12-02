@@ -83,6 +83,8 @@ groups! {
     kbd: KbdParts = parts.kbd;
     menu: MenuParts = parts.menu;
     menubar: MenubarParts = parts.menubar;
+    nav: super::NavParts = parts.nav;
+    toggle_padding: BySize<f32> = parts.toggle_padding;
     otp: OtpParts = parts.otp;
     popover: OverlayParts = parts.popover;
     progress: f32 = parts.progress;

@@ -360,7 +360,14 @@ fn code_block_actions() -> Div {
 /// keep a ghost button's hover fill and focus ring.
 #[must_use]
 fn code_block_floating_actions(p: CodeBlockProps, buttons: impl IntoIterator<Item = impl IntoElement>) -> Div {
-    let inset = if p.sm() { 6.0 } else { 8.0 };
+    let design = use_design();
+    let inset = move || {
+        if p.sm() {
+            design.code_block().action_inset_small
+        } else {
+            design.code_block().action_inset
+        }
+    };
     div()
         .named("code-block-actions")
         .position(Position::Absolute)

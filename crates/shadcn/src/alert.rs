@@ -2,7 +2,7 @@
 //! description, in two variants.
 
 use gui::prelude::*;
-use gui::{Div, Icon, Text, Track, div, icon, text};
+use gui::{Div, Icon, Text, Track, div, icon};
 
 use crate::theme::{ColorRole, Tone, use_theme};
 
@@ -66,15 +66,13 @@ fn alert_node(variant: AlertVariant, icon_name: Option<Icon>) -> Div {
 fn alert_title(title: impl Into<String>) -> Text {
     let theme = use_theme();
     let design = crate::use_design();
-    let role = move || theme.text(design.alert().title);
+    let role = move || design.alert().title;
     // `cn-alert-title`: `font-medium` only, no `tracking-tight`, `line-clamp-1` or
     // `min-h-4` (style-vega.css:57-59).
-    text(title)
+    crate::theme::handle::role_label(title, role)
+        .provide_content(theme.bind_text(role))
         .named("alert-title")
         .grid_column_start(2)
-        .font_weight(move || role().weight)
-        .text_size(move || role().size)
-        .line_height(move || role().line_height)
 }
 
 /// The description under the title; pass the alert's `variant`, whose colour

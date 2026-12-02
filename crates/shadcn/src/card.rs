@@ -17,9 +17,7 @@ fn card_node() -> Div {
         .provide_content(move || {
             let mut content = gui::style::ContentStyle::default().color(Some(t.color(ColorRole::CardForeground)));
             if let Some(role) = d.card().body {
-                let text = t.text(role);
-                content.text.size = Some(text.size);
-                content.text.line_height = Some(LineHeight::Px(text.line_height));
+                t.text(role).apply_to(&mut content.text);
             }
             content
         })
@@ -49,18 +47,20 @@ fn card_header() -> Div {
 
 #[must_use]
 fn card_title(title: impl Into<String>) -> impl IntoElement {
-    styled_title(text(title))
+    let design = use_design();
+    styled_title(crate::theme::handle::role_label(title, move || design.card().title))
 }
 
-fn styled_title(title: gui::Text) -> gui::Text {
+fn styled_title(title: gui::Text) -> gui::Element {
     let (theme, design) = (use_theme(), use_design());
-    let role = move || theme.text(design.card().title);
     title
         .named("card-title")
-        .text_size(move || role().size)
-        .line_height(move || role().line_height)
-        .font_weight(move || role().weight)
         .grid_column_start(1)
+        .into_element()
+        .restyle(move |mut s| {
+            theme.text(design.card().title).apply_to(&mut s.content.text);
+            s
+        })
 }
 
 #[must_use]

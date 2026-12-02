@@ -10,9 +10,9 @@ use super::{
     CheckParts, ChoiceCardParts, CloseParts, CodeBlockParts, ColorUse, CommandParts, ControlBox, Corner, Corners,
     Density, Design, DialogParts, DrawerFrame, DrawerParts, Elevation, EmptyParts, Field, FieldKind, FieldTransition,
     Focus, Footer, HoverOn, InputGroupParts, KbdParts, Leading, Level, MenuDensity, MenuFrame, MenuParts, MenubarParts,
-    Motion, OtpParts, OtpSlots, OverlayParts, Pad, Parts, RadioChecked, SelectPadding, SelectParts, SidebarParts,
-    SliderParts, Spacing, SwitchParts, TableDensity, TableParts, TabsParts, TextRole, TextRoles, TextSize,
-    TooltipParts,
+    Motion, NavParts, OtpParts, OtpSlots, OverlayParts, Pad, Parts, RadioChecked, SelectPadding, SelectParts,
+    SidebarParts, SliderParts, Spacing, SwitchParts, TableDensity, TableParts, TabsParts, TextRole, TextRoles,
+    TextSize, TooltipParts,
 };
 use crate::theme::ColorRole::{Border, Foreground, Input, Muted, Primary, Secondary};
 use crate::theme::RadiusStep::{Lg, Md, Sm, Xl, Xl2, Xl4};
@@ -272,6 +272,8 @@ pub const VEGA: Design = Design {
         },
         // `cn-code-block-content`: `px-4 py-4`, `size=sm`: `px-3 py-3`.
         code_block: CodeBlockParts {
+            action_inset: 8.0,
+            action_inset_small: 6.0,
             corner: Corner::Step(Lg),
             inset: 16.0,
             inset_small: 12.0,
@@ -284,6 +286,9 @@ pub const VEGA: Design = Design {
             item_in_dialog: Corner::Step(Lg),
         },
         dialog: DialogParts {
+            max_width: 512.0,
+            alert_max_width: 512.0,
+            alert_gap: 16.0,
             footer: Footer::Plain,
             alert_media: 64.0,
             alert_glyph: 32.0,
@@ -295,6 +300,14 @@ pub const VEGA: Design = Design {
             handle: 6.0,
         },
         empty: EmptyParts {
+            media_corner: Corner::Step(Lg),
+            header_gap: 8.0,
+            content_gap: 16.0,
+            title: TextRole {
+                tracking: super::Tracking::Tight,
+                ..TextRole::step(TextStep::Lg, MEDIUM)
+            },
+            description_top: 0.0,
             corner: Corner::Step(Lg),
             media: 40.0,
             glyph: 24.0,
@@ -338,7 +351,21 @@ pub const VEGA: Design = Design {
             frame: MenuFrame::Padded,
             min_width: 128.0,
         },
-        menubar: MenubarParts { height: 36.0 },
+        menubar: MenubarParts {
+            height: 36.0,
+            trigger_text: TextRole::step(TextStep::Sm, MEDIUM),
+            trigger_padding: [8.0, 4.0],
+            trigger_corner: Corner::Step(Sm),
+        },
+        nav: NavParts {
+            trigger_padding: [16.0, 8.0],
+            trigger_text: TextRole::step(TextStep::Sm, MEDIUM),
+            viewport: Corner::Step(Lg),
+            padding: 8.0,
+            padding_right: 10.0,
+            shadow: ShadowStep::Sm,
+        },
+        toggle_padding: BySize::all(10.0),
         otp: OtpParts {
             slots: OtpSlots::Joined,
             // `cn-input-otp-separator`: `[&_svg:not([class*=size-])]:size-4`.
@@ -359,17 +386,26 @@ pub const VEGA: Design = Design {
             native_icon_opacity: 1.0,
         },
         sidebar: SidebarParts {
+            focus_ring: 2.0,
+            adornment_top: [4.0, 6.0, 10.0],
             radius_scale: 1.0,
             menu_button: 32.0,
             menu_button_corner: Corner::Step(Md),
         },
         slider: SliderParts {
+            thumb_fill: Tone::of(Ink::Fixed(Color::WHITE)),
+            thumb_border: Tone::role(Primary),
+            thumb_border_width: 1.0,
+            thumb_shadow: ShadowStep::Sm,
             track: 6.0,
             thumb: [16.0, 16.0],
             thumb_ring: 4.0,
             hit_slop: 0.0,
         },
         switch: SwitchParts {
+            thumb_shadow: ShadowStep::None,
+            checked_offset: -2.0,
+            unchecked_offset: 0.0,
             track: [32.0, 18.4],
             track_small: [24.0, 14.0],
             thumb: [16.0, 16.0],
@@ -379,11 +415,15 @@ pub const VEGA: Design = Design {
         },
         table: TableParts { head: 40.0 },
         tabs: TabsParts {
+            list_corner: Corner::Step(Lg),
+            list_padding: 3.0,
+            active_shadow: ShadowStep::Sm,
             list_height: 36.0,
             trigger: Corner::Step(Md),
         },
         toast: Corner::Step(Xl2),
         tooltip: TooltipParts {
+            side_shift: 0.0,
             corner: Corner::Step(Md),
             arrow: Corner::Px(2.0),
         },

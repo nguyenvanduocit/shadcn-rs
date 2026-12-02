@@ -488,25 +488,32 @@ pub(crate) fn modal_layer_with(
 }
 
 /// The close button in a modal's top-right corner: an X at 70% opacity.
-fn corner_close(dialog: Dialog) -> Div {
+fn corner_close(dialog: Dialog) -> Element {
+    let design = crate::use_design();
     let t = use_theme();
     let i = Interaction::new();
-    dialog.close(
-        div()
-            .named("dialog-close")
-            .interaction(i)
-            .position(Position::Absolute)
-            .top(16.0)
-            .right(16.0)
-            .radius(2.0)
-            .opacity(move || if i.hovered() || i.focused() { 1.0 } else { 0.7 })
-            .transition(Properties::OPACITY)
-            .cursor(Cursor::Pointer)
-            .focusable()
-            .ring(move || i.focused().then(|| Ring::new(2.0, t.color(ColorRole::Ring))))
-            .aria_label("Close")
-            .child(icon(Icon::X)),
-    )
+    dialog
+        .close(
+            div()
+                .named("dialog-close")
+                .interaction(i)
+                .position(Position::Absolute)
+                .radius(2.0)
+                .transition(Properties::OPACITY)
+                .cursor(Cursor::Pointer)
+                .focusable()
+                .aria_label("Close")
+                .child(icon(Icon::X)),
+        )
+        .into_element()
+        .restyle(move |s| {
+            let close = design.close();
+            s.top(close.dialog)
+                .right(close.dialog)
+                .background(close.filled.then(|| t.color(ColorRole::Secondary)))
+                .opacity(if i.hovered() || i.focused() { 1.0 } else { 0.7 })
+                .ring(i.focused().then(|| Ring::new(2.0, t.color(ColorRole::Ring))))
+        })
 }
 
 /// The box of a centred modal (dialog, alert dialog), fading and zooming in
@@ -531,9 +538,9 @@ pub(crate) fn centred_surface() -> Div {
         .radius(move || t.corner(design.corners().modal))
         .border(1.0)
         .border_color(t.bind_ink(crate::theme::Tone::role(ColorRole::Border)))
-        .padding(24.0)
+        .padding(move || design.density().dialog.padding)
         .shadow(move || t.shadow(design.elevation().modal.shadow))
-        .max_width(512.0)
+        .max_width(move || design.dialog().max_width)
 }
 
 #[must_use]

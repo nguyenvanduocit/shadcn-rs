@@ -349,6 +349,15 @@ impl ThemeHandle {
         }
     }
 
+    /// Provide a role on a fresh node, before the component adds colour, wrapping or icon size.
+    pub(crate) fn bind_text(self, role: impl Fn() -> TextRole + 'static) -> impl Fn() -> gui::style::ContentStyle {
+        move || {
+            let mut content = gui::style::ContentStyle::default();
+            self.text(role()).apply_to(&mut content.text);
+            content
+        }
+    }
+
     /// The layers of the shadow step `step`; none for [`ShadowStep::None`], without reading the scale.
     #[must_use]
     pub fn shadow(self, step: ShadowStep) -> Shadows {
@@ -397,6 +406,25 @@ pub struct TextStyle {
     pub family: FontFamily,
     /// Whether text should be displayed in uppercase.
     pub uppercase: bool,
+}
+
+impl TextStyle {
+    pub(crate) fn apply_to(self, text: &mut gui::style::TextStyle) {
+        text.size = Some(self.size);
+        text.line_height = Some(gui::style::LineHeight::Px(self.line_height));
+        text.weight = Some(self.weight);
+        text.tracking = Some(self.tracking);
+        text.family = Some(self.family);
+    }
+}
+
+/// Apply the role's case to a component-owned label at its text leaf.
+pub(crate) fn role_label(label: impl Into<String>, role: impl Fn() -> TextRole + 'static) -> gui::Text {
+    let label = label.into();
+    gui::text_bound(move || match role().case {
+        Case::AsWritten => label.clone(),
+        Case::Upper => label.to_uppercase(),
+    })
 }
 
 /// The painted palette of a scheme and whether it is dark, as a render reads it ([`super::theme`]): token by name

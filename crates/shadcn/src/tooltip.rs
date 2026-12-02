@@ -4,11 +4,10 @@
 //!
 //! The root owns its trigger and floating content. The provider supplies the delay.
 
-use std::f32::consts::FRAC_1_SQRT_2;
 use std::time::Duration;
 
 use gui::prelude::*;
-use gui::{Bind, Color, Div, Element, Model, Path, PathBuilder, Side, SideAlign, div, figures, provide, px};
+use gui::{Bind, Div, Element, Model, Side, SideAlign, div, provide, px};
 use primitives::popper::Popper;
 use primitives::presence::Presence;
 use primitives::tooltip::{Tooltip, TooltipOptions, TooltipOverrides, TooltipProvider};
@@ -213,15 +212,10 @@ impl IntoElement for TooltipRoot {
                                 let Some(placement) = tip.placement() else {
                                     return Vec::new();
                                 };
-                                let ink = theme.color(ColorRole::Foreground);
-                                vec![(placement.side, ink.to_rgba().map(f32::to_bits))]
+                                vec![placement.side]
                             },
-                            |(side, ink)| (std::mem::discriminant(side), *ink),
-                            |row| {
-                                let (side, bits) = row.item_untracked();
-                                let [r, g, b, a] = bits.map(f32::from_bits);
-                                tooltip_arrow(side, Color { r, g, b, a })
-                            },
+                            std::mem::discriminant,
+                            |row| tooltip_arrow(row.item_untracked()),
                         ));
                     tip.floating(surface, &at)
                 },
@@ -235,46 +229,28 @@ impl IntoElement for TooltipRoot {
 /// translate-y-[calc(-50%_-_2px)]`): a 10px square turned to a diamond whose
 /// centre sits 2px inside the edge facing the trigger, so half a diamond
 /// points out of the tooltip.
-fn tooltip_arrow(side: Side, color: Color) -> gui::Figures {
-    const SQUARE: f32 = 10.0;
-    const RADIUS: f32 = 2.0;
+fn tooltip_arrow(side: Side) -> Element {
+    const SIDE: f32 = 10.0;
+    const HALF: f32 = SIDE / 2.0;
     const INSET: f32 = 2.0;
-    let half_diagonal = SQUARE * FRAC_1_SQRT_2;
-    let box_size = half_diagonal * 2.0;
-    let out = px(INSET - half_diagonal);
-    // Back by half its box, to centre it on the edge.
-    let shift = half_diagonal;
-    let arrow = figures(vec![diamond(SQUARE / 2.0, RADIUS, half_diagonal).fill(color)])
+    let design = crate::use_design();
+    let theme = use_theme();
+    let arrow = div()
         .named("tooltip-arrow")
         .pass_through()
         .position(Position::Absolute)
-        .size(box_size);
+        .size(SIDE)
+        .rotate(45.0);
+    let horizontal = move || px(INSET - HALF - design.tooltip().side_shift);
     match side {
-        Side::Top => arrow.bottom(out).left(pct(50.0)).margin_left(-shift),
-        Side::Bottom => arrow.top(out).left(pct(50.0)).margin_left(-shift),
-        Side::Left => arrow.right(out).top(pct(50.0)).margin_top(-shift),
-        Side::Right => arrow.left(out).top(pct(50.0)).margin_top(-shift),
+        Side::Top => arrow.bottom(px(INSET - HALF)).left(pct(50.0)).margin_left(-HALF),
+        Side::Bottom => arrow.top(px(INSET - HALF)).left(pct(50.0)).margin_left(-HALF),
+        Side::Left => arrow.right(horizontal).top(pct(50.0)).margin_top(-HALF),
+        Side::Right => arrow.left(horizontal).top(pct(50.0)).margin_top(-HALF),
     }
-}
-
-/// A square of half-side `h` with corners rounded by `r`, turned 45° and
-/// centred at `(c, c)`.
-fn diamond(h: f32, r: f32, c: f32) -> PathBuilder {
-    let turn = |x: f32, y: f32| ((x - y).mul_add(FRAC_1_SQRT_2, c), (x + y).mul_add(FRAC_1_SQRT_2, c));
-    // Each corner: where its rounding starts, the corner itself, where it ends.
-    let corners = [
-        ((h - r, -h), (h, -h), (h, r - h)),
-        ((h, h - r), (h, h), (h - r, h)),
-        ((r - h, h), (-h, h), (-h, h - r)),
-        ((-h, r - h), (-h, -h), (r - h, -h)),
-    ];
-    let (sx, sy) = turn(r - h, -h);
-    let mut shape = Path::builder().move_to(sx, sy);
-    for (start, corner, end) in corners {
-        let (ax, ay) = turn(start.0, start.1);
-        let (cx, cy) = turn(corner.0, corner.1);
-        let (ex, ey) = turn(end.0, end.1);
-        shape = shape.line_to(ax, ay).quad_to(cx, cy, ex, ey);
-    }
-    shape.close()
+    .into_element()
+    .restyle(move |s| {
+        s.radius(theme.corner(design.tooltip().arrow))
+            .background(theme.color(ColorRole::Foreground))
+    })
 }

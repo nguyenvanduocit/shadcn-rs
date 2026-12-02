@@ -211,6 +211,7 @@
 #[non_exhaustive] pub struct shadcn::design::MenuParts
 #[non_exhaustive] pub struct shadcn::design::MenubarParts
 #[non_exhaustive] pub struct shadcn::design::Motion
+#[non_exhaustive] pub struct shadcn::design::NavParts
 #[non_exhaustive] pub struct shadcn::design::OtpParts
 #[non_exhaustive] pub struct shadcn::design::OverlayParts
 #[non_exhaustive] pub struct shadcn::design::Pad
@@ -1193,6 +1194,7 @@ impl core::clone::Clone for shadcn::design::MenuFrame
 impl core::clone::Clone for shadcn::design::MenuParts
 impl core::clone::Clone for shadcn::design::MenubarParts
 impl core::clone::Clone for shadcn::design::Motion
+impl core::clone::Clone for shadcn::design::NavParts
 impl core::clone::Clone for shadcn::design::OtpParts
 impl core::clone::Clone for shadcn::design::OtpSlots
 impl core::clone::Clone for shadcn::design::OverlayParts
@@ -1431,6 +1433,7 @@ impl core::clone::TrivialClone for shadcn::design::MenuFrame
 impl core::clone::TrivialClone for shadcn::design::MenuParts
 impl core::clone::TrivialClone for shadcn::design::MenubarParts
 impl core::clone::TrivialClone for shadcn::design::Motion
+impl core::clone::TrivialClone for shadcn::design::NavParts
 impl core::clone::TrivialClone for shadcn::design::OtpParts
 impl core::clone::TrivialClone for shadcn::design::OtpSlots
 impl core::clone::TrivialClone for shadcn::design::OverlayParts
@@ -1845,6 +1848,7 @@ impl core::cmp::PartialEq for shadcn::design::MenuFrame
 impl core::cmp::PartialEq for shadcn::design::MenuParts
 impl core::cmp::PartialEq for shadcn::design::MenubarParts
 impl core::cmp::PartialEq for shadcn::design::Motion
+impl core::cmp::PartialEq for shadcn::design::NavParts
 impl core::cmp::PartialEq for shadcn::design::OtpParts
 impl core::cmp::PartialEq for shadcn::design::OtpSlots
 impl core::cmp::PartialEq for shadcn::design::OverlayParts
@@ -2087,6 +2091,7 @@ impl core::default::Default for shadcn::design::MenuDensity
 impl core::default::Default for shadcn::design::MenuParts
 impl core::default::Default for shadcn::design::MenubarParts
 impl core::default::Default for shadcn::design::Motion
+impl core::default::Default for shadcn::design::NavParts
 impl core::default::Default for shadcn::design::OtpParts
 impl core::default::Default for shadcn::design::OverlayParts
 impl core::default::Default for shadcn::design::Pad
@@ -2334,6 +2339,7 @@ impl core::fmt::Debug for shadcn::design::MenuFrame
 impl core::fmt::Debug for shadcn::design::MenuParts
 impl core::fmt::Debug for shadcn::design::MenubarParts
 impl core::fmt::Debug for shadcn::design::Motion
+impl core::fmt::Debug for shadcn::design::NavParts
 impl core::fmt::Debug for shadcn::design::OtpParts
 impl core::fmt::Debug for shadcn::design::OtpSlots
 impl core::fmt::Debug for shadcn::design::OverlayParts
@@ -2605,6 +2611,7 @@ impl core::marker::Copy for shadcn::design::MenuFrame
 impl core::marker::Copy for shadcn::design::MenuParts
 impl core::marker::Copy for shadcn::design::MenubarParts
 impl core::marker::Copy for shadcn::design::Motion
+impl core::marker::Copy for shadcn::design::NavParts
 impl core::marker::Copy for shadcn::design::OtpParts
 impl core::marker::Copy for shadcn::design::OtpSlots
 impl core::marker::Copy for shadcn::design::OverlayParts
@@ -3058,6 +3065,7 @@ impl core::marker::Freeze for shadcn::design::MenuFrame
 impl core::marker::Freeze for shadcn::design::MenuParts
 impl core::marker::Freeze for shadcn::design::MenubarParts
 impl core::marker::Freeze for shadcn::design::Motion
+impl core::marker::Freeze for shadcn::design::NavParts
 impl core::marker::Freeze for shadcn::design::OtpParts
 impl core::marker::Freeze for shadcn::design::OtpSlots
 impl core::marker::Freeze for shadcn::design::OverlayParts
@@ -3357,6 +3365,7 @@ impl core::marker::Send for shadcn::design::MenuFrame
 impl core::marker::Send for shadcn::design::MenuParts
 impl core::marker::Send for shadcn::design::MenubarParts
 impl core::marker::Send for shadcn::design::Motion
+impl core::marker::Send for shadcn::design::NavParts
 impl core::marker::Send for shadcn::design::OtpParts
 impl core::marker::Send for shadcn::design::OtpSlots
 impl core::marker::Send for shadcn::design::OverlayParts
@@ -3611,6 +3620,7 @@ impl core::marker::StructuralPartialEq for shadcn::design::MenuFrame
 impl core::marker::StructuralPartialEq for shadcn::design::MenuParts
 impl core::marker::StructuralPartialEq for shadcn::design::MenubarParts
 impl core::marker::StructuralPartialEq for shadcn::design::Motion
+impl core::marker::StructuralPartialEq for shadcn::design::NavParts
 impl core::marker::StructuralPartialEq for shadcn::design::OtpParts
 impl core::marker::StructuralPartialEq for shadcn::design::OtpSlots
 impl core::marker::StructuralPartialEq for shadcn::design::OverlayParts
@@ -3910,6 +3920,7 @@ impl core::marker::Sync for shadcn::design::MenuFrame
 impl core::marker::Sync for shadcn::design::MenuParts
 impl core::marker::Sync for shadcn::design::MenubarParts
 impl core::marker::Sync for shadcn::design::Motion
+impl core::marker::Sync for shadcn::design::NavParts
 impl core::marker::Sync for shadcn::design::OtpParts
 impl core::marker::Sync for shadcn::design::OtpSlots
 impl core::marker::Sync for shadcn::design::OverlayParts
@@ -4367,6 +4378,7 @@ impl core::marker::Unpin for shadcn::design::MenuFrame
 impl core::marker::Unpin for shadcn::design::MenuParts
 impl core::marker::Unpin for shadcn::design::MenubarParts
 impl core::marker::Unpin for shadcn::design::Motion
+impl core::marker::Unpin for shadcn::design::NavParts
 impl core::marker::Unpin for shadcn::design::OtpParts
 impl core::marker::Unpin for shadcn::design::OtpSlots
 impl core::marker::Unpin for shadcn::design::OverlayParts
@@ -4824,6 +4836,7 @@ impl core::marker::UnsafeUnpin for shadcn::design::MenuFrame
 impl core::marker::UnsafeUnpin for shadcn::design::MenuParts
 impl core::marker::UnsafeUnpin for shadcn::design::MenubarParts
 impl core::marker::UnsafeUnpin for shadcn::design::Motion
+impl core::marker::UnsafeUnpin for shadcn::design::NavParts
 impl core::marker::UnsafeUnpin for shadcn::design::OtpParts
 impl core::marker::UnsafeUnpin for shadcn::design::OtpSlots
 impl core::marker::UnsafeUnpin for shadcn::design::OverlayParts
@@ -5133,6 +5146,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::MenuFrame
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::MenuParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::MenubarParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::Motion
+impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::NavParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::OtpParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::OtpSlots
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::OverlayParts
@@ -5440,6 +5454,7 @@ impl core::panic::unwind_safe::UnwindSafe for shadcn::design::MenuFrame
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::MenuParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::MenubarParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::Motion
+impl core::panic::unwind_safe::UnwindSafe for shadcn::design::NavParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::OtpParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::OtpSlots
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::OverlayParts
@@ -5989,6 +6004,7 @@ impl shadcn::design::MenuDensity
 impl shadcn::design::MenuParts
 impl shadcn::design::MenubarParts
 impl shadcn::design::Motion
+impl shadcn::design::NavParts
 impl shadcn::design::OtpParts
 impl shadcn::design::OverlayParts
 impl shadcn::design::Pad
@@ -7423,6 +7439,8 @@ pub const fn shadcn::design::ChoiceCardParts::padding(self, f32) -> Self
 pub const fn shadcn::design::CloseParts::dialog(self, f32) -> Self
 pub const fn shadcn::design::CloseParts::filled(self, bool) -> Self
 pub const fn shadcn::design::CloseParts::sheet(self, f32) -> Self
+pub const fn shadcn::design::CodeBlockParts::action_inset(self, f32) -> Self
+pub const fn shadcn::design::CodeBlockParts::action_inset_small(self, f32) -> Self
 pub const fn shadcn::design::CodeBlockParts::corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::CodeBlockParts::inset(self, f32) -> Self
 pub const fn shadcn::design::CodeBlockParts::inset_small(self, f32) -> Self
@@ -7463,9 +7481,12 @@ pub const fn shadcn::design::Density::menu(self, shadcn::design::MenuDensity) ->
 pub const fn shadcn::design::Density::popover(self, shadcn::design::Pad) -> Self
 pub const fn shadcn::design::Density::sheet(self, f32) -> Self
 pub const fn shadcn::design::Density::table(self, shadcn::design::TableDensity) -> Self
+pub const fn shadcn::design::DialogParts::alert_gap(self, f32) -> Self
 pub const fn shadcn::design::DialogParts::alert_glyph(self, f32) -> Self
+pub const fn shadcn::design::DialogParts::alert_max_width(self, f32) -> Self
 pub const fn shadcn::design::DialogParts::alert_media(self, f32) -> Self
 pub const fn shadcn::design::DialogParts::footer(self, shadcn::design::Footer) -> Self
+pub const fn shadcn::design::DialogParts::max_width(self, f32) -> Self
 pub const fn shadcn::design::DrawerParts::frame(self, shadcn::design::DrawerFrame) -> Self
 pub const fn shadcn::design::DrawerParts::handle(self, f32) -> Self
 pub const fn shadcn::design::Elevation::card(self, shadcn::design::Level) -> Self
@@ -7474,9 +7495,14 @@ pub const fn shadcn::design::Elevation::modal(self, shadcn::design::Level) -> Se
 pub const fn shadcn::design::Elevation::popup(self, shadcn::design::Level) -> Self
 pub const fn shadcn::design::Elevation::sheet(self, shadcn::theme::ShadowStep) -> Self
 pub const fn shadcn::design::Elevation::submenu(self, shadcn::design::Level) -> Self
+pub const fn shadcn::design::EmptyParts::content_gap(self, f32) -> Self
 pub const fn shadcn::design::EmptyParts::corner(self, shadcn::design::Corner) -> Self
+pub const fn shadcn::design::EmptyParts::description_top(self, f32) -> Self
 pub const fn shadcn::design::EmptyParts::glyph(self, f32) -> Self
+pub const fn shadcn::design::EmptyParts::header_gap(self, f32) -> Self
 pub const fn shadcn::design::EmptyParts::media(self, f32) -> Self
+pub const fn shadcn::design::EmptyParts::media_corner(self, shadcn::design::Corner) -> Self
+pub const fn shadcn::design::EmptyParts::title(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::Field::disabled_fill(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::Field::fill(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::Field::hover_fill(self, shadcn::theme::Tone) -> Self
@@ -7508,9 +7534,18 @@ pub const fn shadcn::design::MenuDensity::item(self, [f32; 2]) -> Self
 pub const fn shadcn::design::MenuParts::frame(self, shadcn::design::MenuFrame) -> Self
 pub const fn shadcn::design::MenuParts::min_width(self, f32) -> Self
 pub const fn shadcn::design::MenubarParts::height(self, f32) -> Self
+pub const fn shadcn::design::MenubarParts::trigger_corner(self, shadcn::design::Corner) -> Self
+pub const fn shadcn::design::MenubarParts::trigger_padding(self, [f32; 2]) -> Self
+pub const fn shadcn::design::MenubarParts::trigger_text(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::Motion::drawer_overlay_fades(self, bool) -> Self
 pub const fn shadcn::design::Motion::duration(self, core::time::Duration) -> Self
 pub const fn shadcn::design::Motion::field(self, shadcn::design::FieldTransition) -> Self
+pub const fn shadcn::design::NavParts::padding(self, f32) -> Self
+pub const fn shadcn::design::NavParts::padding_right(self, f32) -> Self
+pub const fn shadcn::design::NavParts::shadow(self, shadcn::theme::ShadowStep) -> Self
+pub const fn shadcn::design::NavParts::trigger_padding(self, [f32; 2]) -> Self
+pub const fn shadcn::design::NavParts::trigger_text(self, shadcn::design::TextRole) -> Self
+pub const fn shadcn::design::NavParts::viewport(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::OtpParts::separator_glyph(self, f32) -> Self
 pub const fn shadcn::design::OtpParts::slots(self, shadcn::design::OtpSlots) -> Self
 pub const fn shadcn::design::OverlayParts::corner(self, shadcn::design::Corner) -> Self
@@ -7540,6 +7575,7 @@ pub const fn shadcn::design::Parts::item(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::Parts::kbd(self, shadcn::design::KbdParts) -> Self
 pub const fn shadcn::design::Parts::menu(self, shadcn::design::MenuParts) -> Self
 pub const fn shadcn::design::Parts::menubar(self, shadcn::design::MenubarParts) -> Self
+pub const fn shadcn::design::Parts::nav(self, shadcn::design::NavParts) -> Self
 pub const fn shadcn::design::Parts::otp(self, shadcn::design::OtpParts) -> Self
 pub const fn shadcn::design::Parts::popover(self, shadcn::design::OverlayParts) -> Self
 pub const fn shadcn::design::Parts::progress(self, f32) -> Self
@@ -7551,33 +7587,46 @@ pub const fn shadcn::design::Parts::switch(self, shadcn::design::SwitchParts) ->
 pub const fn shadcn::design::Parts::table(self, shadcn::design::TableParts) -> Self
 pub const fn shadcn::design::Parts::tabs(self, shadcn::design::TabsParts) -> Self
 pub const fn shadcn::design::Parts::toast(self, shadcn::design::Corner) -> Self
+pub const fn shadcn::design::Parts::toggle_padding(self, shadcn::design::BySize<f32>) -> Self
 pub const fn shadcn::design::Parts::tooltip(self, shadcn::design::TooltipParts) -> Self
 pub const fn shadcn::design::SelectParts::native_end(self, f32) -> Self
 pub const fn shadcn::design::SelectParts::native_icon_end(self, f32) -> Self
 pub const fn shadcn::design::SelectParts::native_icon_opacity(self, f32) -> Self
 pub const fn shadcn::design::SelectParts::trigger_end(self, f32) -> Self
 pub const fn shadcn::design::SelectParts::trigger_x(self, shadcn::design::SelectPadding) -> Self
+pub const fn shadcn::design::SidebarParts::adornment_top(self, [f32; 3]) -> Self
+pub const fn shadcn::design::SidebarParts::focus_ring(self, f32) -> Self
 pub const fn shadcn::design::SidebarParts::menu_button(self, f32) -> Self
 pub const fn shadcn::design::SidebarParts::menu_button_corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::SidebarParts::radius_scale(self, f32) -> Self
 pub const fn shadcn::design::SliderParts::hit_slop(self, f32) -> Self
 pub const fn shadcn::design::SliderParts::thumb(self, [f32; 2]) -> Self
+pub const fn shadcn::design::SliderParts::thumb_border(self, shadcn::theme::Tone) -> Self
+pub const fn shadcn::design::SliderParts::thumb_border_width(self, f32) -> Self
+pub const fn shadcn::design::SliderParts::thumb_fill(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::SliderParts::thumb_ring(self, f32) -> Self
+pub const fn shadcn::design::SliderParts::thumb_shadow(self, shadcn::theme::ShadowStep) -> Self
 pub const fn shadcn::design::SliderParts::track(self, f32) -> Self
 pub const fn shadcn::design::Spacing::beside_icon(self, shadcn::design::BySize<f32>) -> Self
 pub const fn shadcn::design::Spacing::control_x(self, shadcn::design::BySize<f32>) -> Self
 pub const fn shadcn::design::Spacing::gap(self, shadcn::design::BySize<f32>) -> Self
 pub const fn shadcn::design::Spacing::glyph(self, shadcn::design::BySize<f32>) -> Self
 pub const fn shadcn::design::SwitchParts::border(self, f32) -> Self
+pub const fn shadcn::design::SwitchParts::checked_offset(self, f32) -> Self
 pub const fn shadcn::design::SwitchParts::corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::SwitchParts::thumb(self, [f32; 2]) -> Self
+pub const fn shadcn::design::SwitchParts::thumb_shadow(self, shadcn::theme::ShadowStep) -> Self
 pub const fn shadcn::design::SwitchParts::thumb_small(self, [f32; 2]) -> Self
 pub const fn shadcn::design::SwitchParts::track(self, [f32; 2]) -> Self
 pub const fn shadcn::design::SwitchParts::track_small(self, [f32; 2]) -> Self
+pub const fn shadcn::design::SwitchParts::unchecked_offset(self, f32) -> Self
 pub const fn shadcn::design::TableDensity::cell(self, f32) -> Self
 pub const fn shadcn::design::TableDensity::item(self, [f32; 2]) -> Self
 pub const fn shadcn::design::TableParts::head(self, f32) -> Self
+pub const fn shadcn::design::TabsParts::active_shadow(self, shadcn::theme::ShadowStep) -> Self
+pub const fn shadcn::design::TabsParts::list_corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::TabsParts::list_height(self, f32) -> Self
+pub const fn shadcn::design::TabsParts::list_padding(self, f32) -> Self
 pub const fn shadcn::design::TabsParts::trigger(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::TextRole::case(self, shadcn::design::Case) -> Self
 pub const fn shadcn::design::TextRole::font(self, shadcn::design::FontRole) -> Self
@@ -7600,6 +7649,7 @@ pub const fn shadcn::design::TextRoles::title(self, shadcn::design::TextRole) ->
 pub const fn shadcn::design::TextRoles::title_large(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::TooltipParts::arrow(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::TooltipParts::corner(self, shadcn::design::Corner) -> Self
+pub const fn shadcn::design::TooltipParts::side_shift(self, f32) -> Self
 pub const fn shadcn::icons::IconRole::directional(self) -> bool
 pub const fn shadcn::icons::IconRole::directional(self) -> bool
 pub const fn shadcn::icons::IconSet::name(self) -> &'static str
@@ -8540,6 +8590,8 @@ pub fn shadcn::DesignHandle::motion(self) -> shadcn::design::Motion
 pub fn shadcn::DesignHandle::motion(self) -> shadcn::design::Motion
 pub fn shadcn::DesignHandle::name(self) -> &'static str
 pub fn shadcn::DesignHandle::name(self) -> &'static str
+pub fn shadcn::DesignHandle::nav(self) -> shadcn::design::NavParts
+pub fn shadcn::DesignHandle::nav(self) -> shadcn::design::NavParts
 pub fn shadcn::DesignHandle::otp(self) -> shadcn::design::OtpParts
 pub fn shadcn::DesignHandle::otp(self) -> shadcn::design::OtpParts
 pub fn shadcn::DesignHandle::popover(self) -> shadcn::design::OverlayParts
@@ -8570,6 +8622,8 @@ pub fn shadcn::DesignHandle::text(self) -> shadcn::design::TextRoles
 pub fn shadcn::DesignHandle::text(self) -> shadcn::design::TextRoles
 pub fn shadcn::DesignHandle::toast(self) -> shadcn::design::Corner
 pub fn shadcn::DesignHandle::toast(self) -> shadcn::design::Corner
+pub fn shadcn::DesignHandle::toggle_padding(self) -> shadcn::design::BySize<f32>
+pub fn shadcn::DesignHandle::toggle_padding(self) -> shadcn::design::BySize<f32>
 pub fn shadcn::DesignHandle::tooltip(self) -> shadcn::design::TooltipParts
 pub fn shadcn::DesignHandle::tooltip(self) -> shadcn::design::TooltipParts
 pub fn shadcn::DesignHandle::update(self, impl core::ops::function::FnOnce(&mut shadcn::design::Design))
@@ -10763,6 +10817,10 @@ pub fn shadcn::design::Motion::clone(&self) -> shadcn::design::Motion
 pub fn shadcn::design::Motion::default() -> Self
 pub fn shadcn::design::Motion::eq(&self, &shadcn::design::Motion) -> bool
 pub fn shadcn::design::Motion::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn shadcn::design::NavParts::clone(&self) -> shadcn::design::NavParts
+pub fn shadcn::design::NavParts::default() -> Self
+pub fn shadcn::design::NavParts::eq(&self, &shadcn::design::NavParts) -> bool
+pub fn shadcn::design::NavParts::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn shadcn::design::OtpParts::clone(&self) -> shadcn::design::OtpParts
 pub fn shadcn::design::OtpParts::default() -> Self
 pub fn shadcn::design::OtpParts::eq(&self, &shadcn::design::OtpParts) -> bool
@@ -12012,6 +12070,8 @@ pub shadcn::design::ChoiceCardParts::padding: f32
 pub shadcn::design::CloseParts::dialog: f32
 pub shadcn::design::CloseParts::filled: bool
 pub shadcn::design::CloseParts::sheet: f32
+pub shadcn::design::CodeBlockParts::action_inset: f32
+pub shadcn::design::CodeBlockParts::action_inset_small: f32
 pub shadcn::design::CodeBlockParts::corner: shadcn::design::Corner
 pub shadcn::design::CodeBlockParts::inset: f32
 pub shadcn::design::CodeBlockParts::inset_small: f32
@@ -12070,9 +12130,12 @@ pub shadcn::design::Design::parts: shadcn::design::Parts
 pub shadcn::design::Design::size: shadcn::design::BySize<f32>
 pub shadcn::design::Design::spacing: shadcn::design::Spacing
 pub shadcn::design::Design::text: shadcn::design::TextRoles
+pub shadcn::design::DialogParts::alert_gap: f32
 pub shadcn::design::DialogParts::alert_glyph: f32
+pub shadcn::design::DialogParts::alert_max_width: f32
 pub shadcn::design::DialogParts::alert_media: f32
 pub shadcn::design::DialogParts::footer: shadcn::design::Footer
+pub shadcn::design::DialogParts::max_width: f32
 pub shadcn::design::DrawerFrame::Edge
 pub shadcn::design::DrawerFrame::Edge::corner: shadcn::design::Corner
 pub shadcn::design::DrawerFrame::Floating
@@ -12087,9 +12150,14 @@ pub shadcn::design::Elevation::modal: shadcn::design::Level
 pub shadcn::design::Elevation::popup: shadcn::design::Level
 pub shadcn::design::Elevation::sheet: shadcn::theme::ShadowStep
 pub shadcn::design::Elevation::submenu: shadcn::design::Level
+pub shadcn::design::EmptyParts::content_gap: f32
 pub shadcn::design::EmptyParts::corner: shadcn::design::Corner
+pub shadcn::design::EmptyParts::description_top: f32
 pub shadcn::design::EmptyParts::glyph: f32
+pub shadcn::design::EmptyParts::header_gap: f32
 pub shadcn::design::EmptyParts::media: f32
+pub shadcn::design::EmptyParts::media_corner: shadcn::design::Corner
+pub shadcn::design::EmptyParts::title: shadcn::design::TextRole
 pub shadcn::design::Field::disabled_fill: shadcn::theme::Tone
 pub shadcn::design::Field::fill: shadcn::theme::Tone
 pub shadcn::design::Field::hover_fill: shadcn::theme::Tone
@@ -12141,9 +12209,18 @@ pub shadcn::design::MenuFrame::Padded
 pub shadcn::design::MenuParts::frame: shadcn::design::MenuFrame
 pub shadcn::design::MenuParts::min_width: f32
 pub shadcn::design::MenubarParts::height: f32
+pub shadcn::design::MenubarParts::trigger_corner: shadcn::design::Corner
+pub shadcn::design::MenubarParts::trigger_padding: [f32; 2]
+pub shadcn::design::MenubarParts::trigger_text: shadcn::design::TextRole
 pub shadcn::design::Motion::drawer_overlay_fades: bool
 pub shadcn::design::Motion::duration: core::time::Duration
 pub shadcn::design::Motion::field: shadcn::design::FieldTransition
+pub shadcn::design::NavParts::padding: f32
+pub shadcn::design::NavParts::padding_right: f32
+pub shadcn::design::NavParts::shadow: shadcn::theme::ShadowStep
+pub shadcn::design::NavParts::trigger_padding: [f32; 2]
+pub shadcn::design::NavParts::trigger_text: shadcn::design::TextRole
+pub shadcn::design::NavParts::viewport: shadcn::design::Corner
 pub shadcn::design::OtpParts::separator_glyph: f32
 pub shadcn::design::OtpParts::slots: shadcn::design::OtpSlots
 pub shadcn::design::OtpSlots::Joined
@@ -12176,6 +12253,7 @@ pub shadcn::design::Parts::item: shadcn::design::Corner
 pub shadcn::design::Parts::kbd: shadcn::design::KbdParts
 pub shadcn::design::Parts::menu: shadcn::design::MenuParts
 pub shadcn::design::Parts::menubar: shadcn::design::MenubarParts
+pub shadcn::design::Parts::nav: shadcn::design::NavParts
 pub shadcn::design::Parts::otp: shadcn::design::OtpParts
 pub shadcn::design::Parts::popover: shadcn::design::OverlayParts
 pub shadcn::design::Parts::progress: f32
@@ -12187,6 +12265,7 @@ pub shadcn::design::Parts::switch: shadcn::design::SwitchParts
 pub shadcn::design::Parts::table: shadcn::design::TableParts
 pub shadcn::design::Parts::tabs: shadcn::design::TabsParts
 pub shadcn::design::Parts::toast: shadcn::design::Corner
+pub shadcn::design::Parts::toggle_padding: shadcn::design::BySize<f32>
 pub shadcn::design::Parts::tooltip: shadcn::design::TooltipParts
 pub shadcn::design::RadioChecked::Dot(f32)
 pub shadcn::design::RadioChecked::Filled(f32)
@@ -12197,6 +12276,8 @@ pub shadcn::design::SelectParts::native_icon_end: f32
 pub shadcn::design::SelectParts::native_icon_opacity: f32
 pub shadcn::design::SelectParts::trigger_end: f32
 pub shadcn::design::SelectParts::trigger_x: shadcn::design::SelectPadding
+pub shadcn::design::SidebarParts::adornment_top: [f32; 3]
+pub shadcn::design::SidebarParts::focus_ring: f32
 pub shadcn::design::SidebarParts::menu_button: f32
 pub shadcn::design::SidebarParts::menu_button_corner: shadcn::design::Corner
 pub shadcn::design::SidebarParts::radius_scale: f32
@@ -12206,22 +12287,32 @@ pub shadcn::design::Size::Sm
 pub shadcn::design::Size::Xs
 pub shadcn::design::SliderParts::hit_slop: f32
 pub shadcn::design::SliderParts::thumb: [f32; 2]
+pub shadcn::design::SliderParts::thumb_border: shadcn::theme::Tone
+pub shadcn::design::SliderParts::thumb_border_width: f32
+pub shadcn::design::SliderParts::thumb_fill: shadcn::theme::Tone
 pub shadcn::design::SliderParts::thumb_ring: f32
+pub shadcn::design::SliderParts::thumb_shadow: shadcn::theme::ShadowStep
 pub shadcn::design::SliderParts::track: f32
 pub shadcn::design::Spacing::beside_icon: shadcn::design::BySize<f32>
 pub shadcn::design::Spacing::control_x: shadcn::design::BySize<f32>
 pub shadcn::design::Spacing::gap: shadcn::design::BySize<f32>
 pub shadcn::design::Spacing::glyph: shadcn::design::BySize<f32>
 pub shadcn::design::SwitchParts::border: f32
+pub shadcn::design::SwitchParts::checked_offset: f32
 pub shadcn::design::SwitchParts::corner: shadcn::design::Corner
 pub shadcn::design::SwitchParts::thumb: [f32; 2]
+pub shadcn::design::SwitchParts::thumb_shadow: shadcn::theme::ShadowStep
 pub shadcn::design::SwitchParts::thumb_small: [f32; 2]
 pub shadcn::design::SwitchParts::track: [f32; 2]
 pub shadcn::design::SwitchParts::track_small: [f32; 2]
+pub shadcn::design::SwitchParts::unchecked_offset: f32
 pub shadcn::design::TableDensity::cell: f32
 pub shadcn::design::TableDensity::item: [f32; 2]
 pub shadcn::design::TableParts::head: f32
+pub shadcn::design::TabsParts::active_shadow: shadcn::theme::ShadowStep
+pub shadcn::design::TabsParts::list_corner: shadcn::design::Corner
 pub shadcn::design::TabsParts::list_height: f32
+pub shadcn::design::TabsParts::list_padding: f32
 pub shadcn::design::TabsParts::trigger: shadcn::design::Corner
 pub shadcn::design::TextRole::case: shadcn::design::Case
 pub shadcn::design::TextRole::font: shadcn::design::FontRole
@@ -12245,6 +12336,7 @@ pub shadcn::design::TextSize::Px(f32)
 pub shadcn::design::TextSize::Step(shadcn::theme::TextStep)
 pub shadcn::design::TooltipParts::arrow: shadcn::design::Corner
 pub shadcn::design::TooltipParts::corner: shadcn::design::Corner
+pub shadcn::design::TooltipParts::side_shift: f32
 pub shadcn::design::Tracking::Normal
 pub shadcn::design::Tracking::Tight
 pub shadcn::design::Tracking::Tighter
@@ -13292,6 +13384,7 @@ shape struct shadcn::design::MenuDensity non_exhaustive
 shape struct shadcn::design::MenuParts non_exhaustive
 shape struct shadcn::design::MenubarParts non_exhaustive
 shape struct shadcn::design::Motion non_exhaustive
+shape struct shadcn::design::NavParts non_exhaustive
 shape struct shadcn::design::OtpParts non_exhaustive
 shape struct shadcn::design::OverlayParts non_exhaustive
 shape struct shadcn::design::Pad non_exhaustive

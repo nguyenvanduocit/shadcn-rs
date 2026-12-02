@@ -149,11 +149,12 @@ fn outline(color: gui::Color) -> Shadow {
 }
 
 fn ring_on<S: Styled>(mut el: S, i: Interaction) -> S {
+    let design = crate::use_design();
     let base = el.style_mut().ring;
     let t = use_theme();
     el.ring(move || {
         if i.focus_visible() {
-            Some(Ring::new(2.0, t.color(ColorRole::SidebarRing)))
+            Some(Ring::new(design.sidebar().focus_ring, t.color(ColorRole::SidebarRing)))
         } else {
             base
         }
@@ -550,11 +551,11 @@ pub enum SidebarMenuButtonSize {
 
 impl SidebarMenuButtonSize {
     /// How far below the item's top its action and badge sit, in pixels (`top-1` … `top-2.5`).
-    fn inner_top(self) -> f32 {
+    fn inner_top(self, offsets: [f32; 3]) -> f32 {
         match self {
-            Self::Sm => 4.0,
-            Self::Default => 6.0,
-            Self::Lg => 10.0,
+            Self::Sm => offsets[0],
+            Self::Default => offsets[1],
+            Self::Lg => offsets[2],
         }
     }
 }
@@ -610,6 +611,7 @@ impl SidebarMenuItem {
         hover: impl IntoValue<bool, H>,
         content: impl IntoElement,
     ) -> Self {
+        let design = crate::use_design();
         let size = Prop(size.into_value());
         let hover = Prop(hover.into_value());
         let t = use_theme();
@@ -620,7 +622,7 @@ impl SidebarMenuItem {
                 .named("sidebar-menu-action")
                 .transition(Properties::TRANSFORM)
                 .position(Position::Absolute)
-                .top(move || size.get().inner_top())
+                .top(move || size.get().inner_top(design.sidebar().adornment_top))
                 .right(4.0)
                 .display(move || if sb.icons() { Display::None } else { Display::Flex })
                 .size(20.0)
@@ -647,6 +649,7 @@ impl SidebarMenuItem {
     }
     /// Builds the sidebar badge around the supplied content. Reads `SidebarAccentForeground`, `SidebarForeground` from the theme.
     pub fn badge<S>(self, size: impl IntoValue<SidebarMenuButtonSize, S>, content: impl IntoElement) -> Self {
+        let design = crate::use_design();
         let size = Prop(size.into_value());
         let sb = self.state;
         let i = self.item;
@@ -656,7 +659,7 @@ impl SidebarMenuItem {
                 .named("sidebar-menu-badge")
                 .pass_through()
                 .position(Position::Absolute)
-                .top(move || size.get().inner_top())
+                .top(move || size.get().inner_top(design.sidebar().adornment_top))
                 .right(4.0)
                 .display(move || if sb.icons() { Display::None } else { Display::Flex })
                 .height(20.0)

@@ -27,8 +27,8 @@ pub fn badge(variant: BadgeVariant) -> Div {
     let t = use_theme();
     let design = use_design();
     let boxed = move || design.badge().kind == BadgeKind::Box;
-    let role = move || t.text(design.badge().text);
     let d = div()
+        .provide_content(t.bind_text(move || design.badge().text))
         .named("badge")
         .transition(Properties::COLOR | Properties::SHADOW)
         .display(Display::Flex)
@@ -45,9 +45,6 @@ pub fn badge(variant: BadgeVariant) -> Div {
             }
         })
         .padding_x(move || if boxed() { design.badge().padding_x } else { 0.0 })
-        .text_size(move || role().size)
-        .line_height(move || role().line_height)
-        .font_weight(move || role().weight)
         .nowrap(true)
         .flex_shrink(0.0)
         .icon_size(12.0)

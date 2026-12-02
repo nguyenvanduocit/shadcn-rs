@@ -11,13 +11,11 @@ use crate::theme::{ColorRole, Tone, use_theme};
 pub fn kbd() -> Div {
     let t = use_theme();
     let design = crate::use_design();
-    let role = move || {
-        t.text(crate::design::TextRole {
+    div()
+        .provide_content(t.bind_text(move || crate::design::TextRole {
             size: design.kbd().text,
             ..crate::design::TextRole::step(crate::theme::TextStep::Xs, 500)
-        })
-    };
-    div()
+        }))
         .named("kbd")
         .background(t.bind_ink(Tone::role(ColorRole::Muted)))
         .text_color(t.bind_ink(Tone::role(ColorRole::MutedForeground)))
@@ -31,10 +29,6 @@ pub fn kbd() -> Div {
         .gap(4.0)
         .radius(move || t.corner(design.kbd().corner))
         .padding_x(move || design.kbd().padding_x)
-        .font_family(move || role().family)
-        .text_size(move || role().size)
-        .line_height(move || role().line_height)
-        .font_weight(500)
 }
 
 /// Keys pressed together.

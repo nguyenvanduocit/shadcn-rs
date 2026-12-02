@@ -126,12 +126,13 @@ impl IntoElement for Switch {
 /// The track and thumb, on or off.
 fn look(on: gui::Computed<bool>) -> Div {
     let theme = use_theme();
+    let design = crate::use_design();
     let track = move || {
         let t = theme.colors();
-        match (on.get(), t.dark) {
-            (true, _) => t.primary,
-            (false, false) => t.input,
-            (false, true) => t.input.opacity(0.8),
+        if on.get() {
+            t.primary
+        } else {
+            theme.ink(design.colors().switch_off)
         }
     };
     let thumb = move || {
@@ -148,21 +149,14 @@ fn look(on: gui::Computed<bool>) -> Div {
         .interaction(i)
         .display(Display::Flex)
         .inline(true)
-        .height(18.4)
-        .width(32.0)
+        .height(move || design.switch().track[1])
+        .width(move || design.switch().track[0])
         .flex_shrink(0.0)
         .align_items(Align::Center)
-        .radius(9999.0)
-        .border(1.0)
+        .radius(move || theme.corner(design.switch().corner))
+        .border(move || design.switch().border)
         .border_color(Color::TRANSPARENT)
-        .shadow(
-            Shadow::default()
-                .x(0.0)
-                .y(1.0)
-                .blur(2.0)
-                .spread(0.0)
-                .color(Color::BLACK.opacity(0.05)),
-        )
+        .shadow(move || theme.shadow(design.elevation().control))
         .background(track)
         .transition(Properties::ALL)
         .border_color(move || {
@@ -173,8 +167,12 @@ fn look(on: gui::Computed<bool>) -> Div {
             }
         })
         .ring(move || {
-            i.focus_visible()
-                .then(|| Ring::new(3.0, theme.colors().ring.opacity(0.5)))
+            i.focus_visible().then(|| {
+                Ring::new(
+                    design.focus().ring,
+                    theme.colors().ring.opacity(design.focus().ring_alpha),
+                )
+            })
         })
         .dim_disabled(i, 0.5)
         .cursor_disabled(i)
@@ -182,21 +180,25 @@ fn look(on: gui::Computed<bool>) -> Div {
             part::thumb(div())
                 .named("switch-thumb")
                 .display(Display::Block)
-                .size(16.0)
-                .radius(9999.0)
-                .background(thumb)
                 .transition(Properties::TRANSFORM)
-                // `translate-x-[calc(100%-2px)]`: the thumb's width less 2px.
-                .translate_x(move || {
-                    if on.get() {
+                .into_element()
+                .restyle(move |s| {
+                    let parts = design.switch();
+                    let travel = if on.get() {
                         Calc {
                             fraction: 1.0,
-                            px: -2.0,
+                            px: parts.checked_offset,
                             ch: 0.0,
                         }
                     } else {
-                        Calc::fraction(0.0)
-                    }
+                        Calc::px(parts.unchecked_offset)
+                    };
+                    s.width(parts.thumb[0])
+                        .height(parts.thumb[1])
+                        .radius(theme.corner(parts.corner))
+                        .shadow(theme.shadow(parts.thumb_shadow))
+                        .background(thumb())
+                        .translate_x(travel)
                 }),
         )
 }

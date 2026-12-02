@@ -2,7 +2,7 @@
 //! that differ between styles (research §3.8.2, §3.8.9, §3.8.10). A component's port adds the fields it needs, to
 //! every style at once.
 
-use super::{Corner, TextRole, TextSize};
+use super::{BySize, Corner, TextRole, TextSize};
 use crate::theme::Tone;
 
 /// Per-component values.
@@ -55,6 +55,10 @@ pub struct Parts {
     pub menu: MenuParts,
     /// Height of the top-level menu strip.
     pub menubar: MenubarParts,
+    /// Geometry and elevation of navigation panels.
+    pub nav: NavParts,
+    /// Horizontal padding of toggles by size.
+    pub toggle_padding: BySize<f32>,
     /// Slot grouping and separator glyph size for one-time codes.
     pub otp: OtpParts,
     /// Width and corner radius of the anchored surface.
@@ -112,6 +116,8 @@ impl Parts {
         kbd: KbdParts,
         menu: MenuParts,
         menubar: MenubarParts,
+        nav: NavParts,
+        toggle_padding: BySize<f32>,
         otp: OtpParts,
         popover: OverlayParts,
         progress: f32,
@@ -408,6 +414,12 @@ impl CommandParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct DialogParts {
+    /// Maximum width of a dialog.
+    pub max_width: f32,
+    /// Maximum width of an alert dialog.
+    pub alert_max_width: f32,
+    /// Gap between alert dialog sections.
+    pub alert_gap: f32,
     /// Selects the frame and spacing treatment for the dialog’s action row.
     pub footer: Footer,
     /// The alert dialog's media box and its glyph.
@@ -424,6 +436,9 @@ impl Default for DialogParts {
 
 impl DialogParts {
     setters!(const
+        max_width: f32,
+        alert_max_width: f32,
+        alert_gap: f32,
         footer: Footer,
         alert_media: f32,
         alert_glyph: f32,
@@ -477,6 +492,16 @@ impl DrawerParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct EmptyParts {
+    /// Radius of the icon tile.
+    pub media_corner: Corner,
+    /// Space between header children.
+    pub header_gap: f32,
+    /// Space between actions.
+    pub content_gap: f32,
+    /// Title typography.
+    pub title: TextRole,
+    /// Space above the description.
+    pub description_top: f32,
     /// Corner treatment for the empty.
     pub corner: Corner,
     /// The icon media box and its glyph.
@@ -493,6 +518,11 @@ impl Default for EmptyParts {
 
 impl EmptyParts {
     setters!(const
+        media_corner: Corner,
+        header_gap: f32,
+        content_gap: f32,
+        title: TextRole,
+        description_top: f32,
         corner: Corner,
         media: f32,
         glyph: f32,
@@ -600,6 +630,10 @@ impl InputGroupParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct CodeBlockParts {
+    /// Top and end inset of floating actions.
+    pub action_inset: f32,
+    /// Floating action inset in a small block.
+    pub action_inset_small: f32,
     /// Corner treatment for the code block.
     pub corner: Corner,
     /// `px-4 py-4`, the header's `px-4 pt-4` and the footer's `px-4 pb-4`.
@@ -620,6 +654,8 @@ impl Default for CodeBlockParts {
 
 impl CodeBlockParts {
     setters!(const
+        action_inset: f32,
+        action_inset_small: f32,
         corner: Corner,
         inset: f32,
         inset_small: f32,
@@ -694,6 +730,12 @@ impl MenuParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct MenubarParts {
+    /// Typography of a top-level trigger.
+    pub trigger_text: TextRole,
+    /// Horizontal and vertical insets of a trigger.
+    pub trigger_padding: [f32; 2],
+    /// Top-level trigger corner.
+    pub trigger_corner: Corner,
     /// Height of the styled part in logical pixels.
     pub height: f32,
 }
@@ -706,6 +748,9 @@ impl Default for MenubarParts {
 
 impl MenubarParts {
     setters!(const
+        trigger_text: TextRole,
+        trigger_padding: [f32; 2],
+        trigger_corner: Corner,
         height: f32,
     );
 }
@@ -803,6 +848,10 @@ impl SelectParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SidebarParts {
+    /// Width of the sidebar focus ring.
+    pub focus_ring: f32,
+    /// Action and badge top offsets for small, default and large buttons.
+    pub adornment_top: [f32; 3],
     /// The theme radius inside the sidebar's header and content, as a factor (1.4 is `--radius-xl`; 0 squares it).
     pub radius_scale: f32,
     /// Default height of the sidebar menu control in logical pixels.
@@ -819,6 +868,8 @@ impl Default for SidebarParts {
 
 impl SidebarParts {
     setters!(const
+        focus_ring: f32,
+        adornment_top: [f32; 3],
         radius_scale: f32,
         menu_button: f32,
         menu_button_corner: Corner,
@@ -829,9 +880,17 @@ impl SidebarParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SliderParts {
+    /// Thumb background.
+    pub thumb_fill: Tone,
+    /// Thumb outline colour.
+    pub thumb_border: Tone,
+    /// Width of the thumb outline.
+    pub thumb_border_width: f32,
+    /// Shadow cast by the thumb.
+    pub thumb_shadow: crate::theme::ShadowStep,
     /// Track thickness.
     pub track: f32,
-    /// Thumb `[width, height]`.
+    /// Thumb dimensions along and across the track, in logical pixels.
     pub thumb: [f32; 2],
     /// The thumb's ring on hover and focus.
     pub thumb_ring: f32,
@@ -847,6 +906,10 @@ impl Default for SliderParts {
 
 impl SliderParts {
     setters!(const
+        thumb_fill: Tone,
+        thumb_border: Tone,
+        thumb_border_width: f32,
+        thumb_shadow: crate::theme::ShadowStep,
         track: f32,
         thumb: [f32; 2],
         thumb_ring: f32,
@@ -858,6 +921,12 @@ impl SliderParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SwitchParts {
+    /// Shadow cast by the thumb.
+    pub thumb_shadow: crate::theme::ShadowStep,
+    /// Checked translation in addition to one thumb width.
+    pub checked_offset: f32,
+    /// Translation of the unchecked thumb.
+    pub unchecked_offset: f32,
     /// Track `[width, height]`, default and small.
     pub track: [f32; 2],
     /// Width and height of the small switch track in logical pixels.
@@ -880,6 +949,9 @@ impl Default for SwitchParts {
 
 impl SwitchParts {
     setters!(const
+        thumb_shadow: crate::theme::ShadowStep,
+        checked_offset: f32,
+        unchecked_offset: f32,
         track: [f32; 2],
         track_small: [f32; 2],
         thumb: [f32; 2],
@@ -909,10 +981,51 @@ impl TableParts {
     );
 }
 
+/// Navigation panel defaults.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct NavParts {
+    /// Horizontal and vertical insets of the trigger.
+    pub trigger_padding: [f32; 2],
+    /// Navigation trigger label.
+    pub trigger_text: TextRole,
+    /// Radius of the shared viewport.
+    pub viewport: Corner,
+    /// Space around the content.
+    pub padding: f32,
+    /// Space at the right edge of the content.
+    pub padding_right: f32,
+    /// Shadow below a panel.
+    pub shadow: crate::theme::ShadowStep,
+}
+
+impl Default for NavParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.nav
+    }
+}
+
+impl NavParts {
+    setters!(const
+        trigger_padding: [f32; 2],
+        trigger_text: TextRole,
+        viewport: Corner,
+        padding: f32,
+        padding_right: f32,
+        shadow: crate::theme::ShadowStep,
+    );
+}
+
 /// Tab-list height and trigger corners.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TabsParts {
+    /// Horizontal list corner.
+    pub list_corner: Corner,
+    /// Inset around the triggers.
+    pub list_padding: f32,
+    /// Shadow under the selected trigger.
+    pub active_shadow: crate::theme::ShadowStep,
     /// Height of the tab list in logical pixels.
     pub list_height: f32,
     /// Corner treatment for the trigger surface.
@@ -927,6 +1040,9 @@ impl Default for TabsParts {
 
 impl TabsParts {
     setters!(const
+        list_corner: Corner,
+        list_padding: f32,
+        active_shadow: crate::theme::ShadowStep,
         list_height: f32,
         trigger: Corner,
     );
@@ -936,6 +1052,8 @@ impl TabsParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TooltipParts {
+    /// Extra horizontal displacement of the arrow on side placements.
+    pub side_shift: f32,
     /// Corner treatment for the tooltip.
     pub corner: Corner,
     /// Corner treatment for the arrow surface.
@@ -950,6 +1068,7 @@ impl Default for TooltipParts {
 
 impl TooltipParts {
     setters!(const
+        side_shift: f32,
         corner: Corner,
         arrow: Corner,
     );

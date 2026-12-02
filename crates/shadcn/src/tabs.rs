@@ -318,24 +318,6 @@ impl<'s, T: 'static> Styled for TabsTrigger<'s, T> {
     }
 }
 
-/// The active trigger's shadow (`data-[state=active]:shadow-sm`).
-fn active_shadow() -> Shadows {
-    Shadows::from([
-        Shadow::default()
-            .x(0.0)
-            .y(1.0)
-            .blur(3.0)
-            .spread(0.0)
-            .color(Color::BLACK.opacity(0.1)),
-        Shadow::default()
-            .x(0.0)
-            .y(1.0)
-            .blur(2.0)
-            .spread(-1.0)
-            .color(Color::BLACK.opacity(0.1)),
-    ])
-}
-
 impl<'s, T: Clone + Eq + Hash + 'static> TabsTrigger<'s, T> {
     fn build(self) -> Element {
         let Self {
@@ -367,6 +349,7 @@ fn place_trigger(full_width: bool, row: &mut gui::layout::lay::Lay<gui::layout::
 }
 
 fn list_box(full_width: bool, root: Div) -> Div {
+    let design = crate::use_design();
     let th = use_theme();
     root.named("tabs-list")
         .background(move || th.color(ColorRole::Muted))
@@ -374,15 +357,16 @@ fn list_box(full_width: bool, root: Div) -> Div {
         .display(Display::Flex)
         .inline(true)
         .align_self(if full_width { Align::Stretch } else { Align::Start })
-        .height(36.0)
+        .height(move || design.tabs().list_height)
         .align_items(Align::Center)
         .justify_content(Justify::Center)
-        .radius(10.0)
-        .padding(3.0)
+        .radius(move || th.corner(design.tabs().list_corner))
+        .padding(move || design.tabs().list_padding)
 }
 
 fn trigger_look(root: Div, selected: gui::Computed<bool>) -> Div {
     let th = use_theme();
+    let design = crate::use_design();
     let sel = move || selected.get();
     let (a, b, c, d) = (sel, sel, sel, sel);
     let dark = move || th.colors().dark;
@@ -390,12 +374,15 @@ fn trigger_look(root: Div, selected: gui::Computed<bool>) -> Div {
         .display(Display::Flex)
         .inline(true)
         // `h-[calc(100%-1px)]` of the list's 30px inside its 3px padding.
-        .height(29.0)
+        .height(move || {
+            let tabs = design.tabs();
+            tabs.list_height - 2.0 * tabs.list_padding - 1.0
+        })
         .flex(Flex::grow(1.0))
         .align_items(Align::Center)
         .justify_content(Justify::Center)
         .gap(6.0)
-        .radius(8.0)
+        .radius(move || th.corner(design.tabs().trigger))
         .border(1.0)
         .padding_x(8.0)
         .padding_y(4.0)
@@ -416,7 +403,13 @@ fn trigger_look(root: Div, selected: gui::Computed<bool>) -> Div {
             (false, _) => Color::TRANSPARENT,
         })
         // Over the border the active tab has (`dark:data-[state=active]:border-input`).
-        .shadow(move || if d() { active_shadow() } else { Shadows::default() })
+        .shadow(move || {
+            if d() {
+                th.shadow(design.tabs().active_shadow)
+            } else {
+                Shadows::default()
+            }
+        })
         .with_interaction(|d, i| {
             d.dim_disabled(i, 0.5).bound_focus_ring(i, move || {
                 if dark() && c() {

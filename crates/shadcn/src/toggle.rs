@@ -144,11 +144,13 @@ pub fn toggle_variants<V, S, O>(
     let variant = Prop(variant.into_value());
     let outline = gui::Computed::new(move || variant.get() == ToggleVariant::Outline);
     let size = Prop(size.into_value());
-    let side = gui::Computed::new(move || match size.get() {
-        ToggleSize::Sm => 32.0,
-        ToggleSize::Default => 36.0,
-        ToggleSize::Lg => 40.0,
+    let design = crate::use_design();
+    let size = gui::Computed::new(move || match size.get() {
+        ToggleSize::Sm => crate::design::Size::Sm,
+        ToggleSize::Default => crate::design::Size::Default,
+        ToggleSize::Lg => crate::design::Size::Lg,
     });
+    let side = gui::Computed::new(move || design.size().get(size.get()));
     let on = Prop(on.into_value());
     let on = gui::Computed::new(move || on.get());
     let t = use_theme();
@@ -163,7 +165,7 @@ pub fn toggle_variants<V, S, O>(
         .justify_content(Justify::Center)
         // vega `cn-toggle`: `gap-1 rounded-md` (style-vega.css:1254).
         .gap(4.0)
-        .radius(8.0)
+        .radius(move || t.corner(design.corners().control.get(size.get())))
         .text_size(14.0)
         .line_height(20.0)
         .font_weight(500)
@@ -182,7 +184,7 @@ pub fn toggle_variants<V, S, O>(
         })
         .shadow(move || {
             if outline.get() {
-                t.shadow(crate::theme::ShadowStep::Xs)
+                t.shadow(design.elevation().control)
             } else {
                 Default::default()
             }
@@ -215,5 +217,5 @@ pub fn toggle_variants<V, S, O>(
     // Vega cn-toggle-size-* uses px-2.5 at every size.
     d.height(move || side.get())
         .min_width(move || side.get())
-        .padding_x(10.0)
+        .padding_x(move || design.toggle_padding().get(size.get()))
 }

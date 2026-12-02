@@ -59,6 +59,7 @@ pub fn button<M>(variant: impl gui::value::IntoValue<ButtonVariant, M>, size: Bu
     // `border border-transparent bg-clip-padding`: every variant keeps a 1 px border, only outline paints it,
     // and the fill stays inside it. The same in every style.
     let base = div()
+        .provide_content(th.bind_text(move || d.text().control.get(step)))
         .named("button")
         .interaction(i)
         .transition(Properties::ALL)
@@ -383,13 +384,9 @@ impl ButtonPaint {
 fn sized(d: Div, size: ButtonSize, th: ThemeHandle, design: DesignHandle) -> Div {
     let (step, square) = metric(size);
     let spacing = move || design.spacing();
-    let text = move || th.text(design.text().control.get(step));
     let d = d
         .radius(move || th.corner(design.corners().control.get(step)))
         .gap(move || spacing().gap.get(step))
-        .text_size(move || text().size)
-        .line_height(move || text().line_height)
-        .font_weight(move || text().weight)
         .icon_size(move || spacing().glyph.get(step));
     let height = move || design.size().get(step);
     if square {

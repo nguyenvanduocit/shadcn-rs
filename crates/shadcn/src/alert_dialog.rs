@@ -28,12 +28,16 @@ pub fn alert_dialog(
     title: impl Into<ModalTitle>,
     make: impl for<'s> FnOnce(ModalPanel<'s, AlertDialogProps>) -> ModalPanel<'s, AlertDialogProps>,
 ) -> ModalRoot<AlertDialogProps> {
+    let design = crate::use_design();
     modal_root(
         "alert-dialog",
         AlertDialogProps::default(),
         mount,
         PanelStyle {
-            surface: centred_surface().named("alert-dialog-content"),
+            surface: centred_surface()
+                .named("alert-dialog-content")
+                .max_width(move || design.dialog().alert_max_width)
+                .gap(move || design.dialog().alert_gap),
             header: |column| dialog_header(column).named("alert-dialog-header"),
             footer: dialog_footer().named("alert-dialog-footer"),
             title: |t| {

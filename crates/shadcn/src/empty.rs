@@ -34,13 +34,14 @@ fn empty_node() -> Div {
 
 #[must_use]
 fn empty_header(parts: impl for<'s> FnOnce(EmptyHeader<'s>) -> EmptyHeader<'s>) -> Div {
+    let design = use_design();
     gui::column(|lay| {
         let _ = parts(EmptyHeader { lay });
     })
     .named("empty-header")
     .max_width(384.0)
     .align_items(Align::Center)
-    .gap(8.0)
+    .gap(move || design.empty().header_gap)
     .text_align(TextAlign::Center)
 }
 
@@ -74,7 +75,7 @@ fn empty_media(variant: EmptyMediaVariant) -> Div {
             .background(t.bind_ink(Tone::role(ColorRole::Muted)))
             .text_color(t.bind_ink(Tone::role(ColorRole::Foreground)))
             .size(move || design.empty().media)
-            .radius(move || t.corner(design.empty().corner)),
+            .radius(move || t.corner(design.empty().media_corner)),
     }
 }
 
@@ -88,19 +89,21 @@ fn empty_media_icon(icon_name: Icon) -> Div {
 
 #[must_use]
 fn empty_title(title: impl Into<String>) -> Text {
-    text(title)
+    let design = use_design();
+    let theme = use_theme();
+    let role = move || design.empty().title;
+    crate::theme::handle::role_label(title, role)
         .named("empty-title")
-        .text_size(18.0)
-        .line_height(28.0)
-        .font_weight(500)
-        .tracking(-0.025)
+        .provide_content(theme.bind_text(role))
 }
 
 #[must_use]
 fn empty_description(description: impl Into<String>) -> Text {
     let t = use_theme();
+    let design = use_design();
     text(description)
         .named("empty-description")
+        .margin_top(move || design.empty().description_top)
         .text_color(t.bind_ink(Tone::role(ColorRole::MutedForeground)))
         .text_size(14.0)
         .line_height(20.0)
@@ -110,6 +113,7 @@ fn empty_description(description: impl Into<String>) -> Text {
 /// What to do about it: the actions under the header.
 #[must_use]
 fn empty_content() -> Div {
+    let design = use_design();
     div()
         .named("empty-content")
         .display(Display::Flex)
@@ -118,7 +122,7 @@ fn empty_content() -> Div {
         .min_width(0.0)
         .max_width(384.0)
         .align_items(Align::Center)
-        .gap(16.0)
+        .gap(move || design.empty().content_gap)
         .text_wrap(WrapStyle::Balance)
         .text_size(14.0)
         .line_height(20.0)

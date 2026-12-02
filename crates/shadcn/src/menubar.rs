@@ -78,7 +78,7 @@ impl IntoElement for MenubarRoot {
             }))
             .named("menubar")
             .background(move || t.color(ColorRole::Background))
-            .height(36.0)
+            .height(move || design.menubar().height)
             .align_items(Align::Center)
             .gap(4.0)
             .radius(8.0)
@@ -148,17 +148,18 @@ pub fn menubar_menu() -> BarMenu {
 #[must_use]
 #[track_caller]
 pub fn menubar_trigger(label: &str) -> MenuTrigger<MenubarMenu> {
+    let design = crate::use_design();
+    let theme = crate::use_theme();
+    let role = move || design.menubar().trigger_text;
     let root = div()
+        .provide_content(theme.bind_text(role))
         .named("menubar-trigger")
         .display(Display::Flex)
         .align_items(Align::Center)
-        .radius(6.0)
-        .padding_x(8.0)
-        .padding_y(4.0)
-        .text_size(14.0)
-        .line_height(20.0)
-        .font_weight(500)
-        .child(label.to_owned());
+        .radius(move || theme.corner(design.menubar().trigger_corner))
+        .padding_x(move || design.menubar().trigger_padding[0])
+        .padding_y(move || design.menubar().trigger_padding[1])
+        .child(crate::theme::handle::role_label(label, role));
     let label = label.to_owned();
     MenuTrigger::new(root, move |menu: MenubarMenu, root| {
         let t = crate::use_theme();

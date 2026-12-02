@@ -11,13 +11,9 @@ use crate::separator::Orientation;
 use gui::layout::engine::typed::{Align as StackAlign, Anchor, Place};
 use gui::prelude::*;
 use gui::value::IntoValue;
-use gui::{Axis, Bind, Color, Div, Model, div, px};
+use gui::{Axis, Bind, Div, Model, div, px};
 use primitives::slider::{Slide, Slider, SliderConfig};
 use primitives::{Availability, use_direction};
-
-const TRACK: f32 = 6.0;
-const THUMB: f32 = 16.0;
-const OVERHANG: f32 = (TRACK - THUMB) / 2.0;
 
 /// Configures the values of the thumbs and the numeric limits and step shared by them.
 #[derive(Clone)]
@@ -157,8 +153,9 @@ impl IntoElement for SliderRoot {
     }
 }
 
-fn track(slider: Slider) -> Div {
+fn track(slider: Slider) -> gui::Element {
     let theme = crate::use_theme();
+    let design = crate::use_design();
     let horizontal = move || slider.config().orientation == Axis::Horizontal;
     let ends = gui::Computed::new(move || {
         let (lo, hi) = slider.range();
@@ -174,65 +171,80 @@ fn track(slider: Slider) -> Div {
         .named("slider-range")
         .position(Position::Absolute)
         .background(move || theme.colors().primary)
-        .left(move || Length::Fraction(ends.get().0))
-        .right(move || Length::Fraction(ends.get().1))
-        .top(move || Length::Fraction(ends.get().2))
-        .bottom(move || Length::Fraction(ends.get().3));
+        .inset(move || {
+            let (left, right, top, bottom) = ends.get();
+            gui::style::Edges {
+                left: Length::Fraction(left),
+                right: Length::Fraction(right),
+                top: Length::Fraction(top),
+                bottom: Length::Fraction(bottom),
+            }
+        });
     div()
         .named("slider-track")
         .position(Position::Relative)
         .overflow(Overflow::Hidden)
-        .radius(9999.0)
-        .background(move || theme.colors().muted)
-        .height(move || if horizontal() { px(TRACK) } else { pct(100.0) })
-        .width(move || if horizontal() { pct(100.0) } else { px(TRACK) })
         .child(range)
+        .into_element()
+        .restyle(move |s| {
+            let thickness = px(design.slider().track);
+            let (width, height) = if horizontal() {
+                (pct(100.0), thickness)
+            } else {
+                (thickness, pct(100.0))
+            };
+            s.width(width)
+                .height(height)
+                .radius(theme.corner(design.corners().indicator))
+                .background(theme.ink(design.colors().slider_track))
+        })
 }
 
-fn thumb(slider: Slider, i: usize) -> Div {
+fn thumb(slider: Slider, i: usize) -> gui::Element {
     let t = crate::use_theme();
-    // Travel the rail less one thumb diameter, keeping both ends within its bounds.
-    let position = gui::Computed::new(move || {
-        let f = f64_to_f32(slider.fraction(i));
-        let offset = Length::calc(f, -THUMB * f);
-        match slider.slide_tracked() {
-            Slide::FromLeft => (offset, Length::Auto, px(OVERHANG), Length::Auto),
-            Slide::FromRight => (Length::Auto, offset, px(OVERHANG), Length::Auto),
-            Slide::FromBottom => (px(OVERHANG), Length::Auto, Length::Auto, offset),
-            Slide::FromTop => (px(OVERHANG), Length::Auto, offset, Length::Auto),
-        }
-    });
+    let design = crate::use_design();
     let d = div()
         .named("slider-thumb")
         .transition(Properties::COLOR | Properties::SHADOW)
         .position(Position::Absolute)
-        .left(move || position.get().0)
-        .right(move || position.get().1)
-        .top(move || position.get().2)
-        .bottom(move || position.get().3)
-        .size(THUMB)
-        .radius(9999.0)
-        .border(1.0)
-        .border_color(move || t.colors().primary)
-        .background(Color::WHITE)
-        .shadow([
-            Shadow::default()
-                .x(0.0)
-                .y(1.0)
-                .blur(3.0)
-                .spread(0.0)
-                .color(Color::BLACK.opacity(0.1)),
-            Shadow::default()
-                .x(0.0)
-                .y(1.0)
-                .blur(2.0)
-                .spread(-1.0)
-                .color(Color::BLACK.opacity(0.1)),
-        ])
         .with_interaction(|d, it| {
-            d.ring(move || (it.hovered() || it.focus_visible()).then(|| Ring::new(4.0, t.colors().ring.opacity(0.5))))
+            d.ring(move || {
+                (it.hovered() || it.focus_visible()).then(|| {
+                    Ring::new(
+                        design.slider().thumb_ring,
+                        t.colors().ring.opacity(design.focus().ring_alpha),
+                    )
+                })
+            })
         });
-    slider.thumb(d, i)
+    slider.thumb(d, i).into_element().restyle(move |s| {
+        let parts = design.slider();
+        let [along, across] = parts.thumb;
+        let fraction = f64_to_f32(slider.fraction(i));
+        let travel = Length::calc(fraction, -along * fraction);
+        let center = Length::calc(0.5, -across / 2.0);
+        let auto = Length::Auto;
+        let (width, height, left, right, top, bottom) = match slider.slide_tracked() {
+            Slide::FromLeft => (along, across, travel, auto, center, auto),
+            Slide::FromRight => (along, across, auto, travel, center, auto),
+            Slide::FromBottom => (across, along, center, auto, auto, travel),
+            Slide::FromTop => (across, along, center, auto, travel, auto),
+        };
+        s.width(width)
+            .height(height)
+            .inset(gui::style::Edges {
+                left,
+                right,
+                top,
+                bottom,
+            })
+            .radius(t.corner(design.corners().indicator))
+            .hit_slop(gui::style::Edges::all(parts.hit_slop))
+            .border(parts.thumb_border_width)
+            .border_color(t.ink(parts.thumb_border))
+            .background(t.ink(parts.thumb_fill))
+            .shadow(t.shadow(parts.thumb_shadow))
+    })
 }
 /// A fraction of the track as layout takes it.
 #[expect(clippy::as_conversions, reason = "a fraction in 0..=1; `as` rounds to nearest")]

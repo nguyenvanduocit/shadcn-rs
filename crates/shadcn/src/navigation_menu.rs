@@ -17,14 +17,14 @@ use gui::prelude::*;
 use gui::style::Calc;
 use gui::{
     Animation, Bind, Dismiss, Div, Element, FocusHandle, Icon, Model, Positioning, Properties, Side, SideAlign, div,
-    icon, text,
+    icon,
 };
 use primitives::Availability;
 use primitives::navigation_menu::{Motion, NavOptions, NavigationMenu, NavigationMenuItem};
 
 use crate::focus::StateLook;
 use crate::part::{Brand, ScopedPart};
-use crate::theme::{ColorRole, Scheme, ShadowStep, use_theme};
+use crate::theme::{ColorRole, Scheme, use_theme};
 
 type PanelView = Rc<dyn Fn(NavigationMenuItem, bool) -> Element>;
 type Panels = BTreeMap<String, (NavigationMenuItem, PanelView)>;
@@ -217,17 +217,15 @@ pub fn navigation_menu_trigger_style(open: bool) -> Div {
 fn trigger_look(d: Div, open: impl Fn() -> bool + Copy + 'static) -> Div {
     let t = use_theme();
     let design = crate::use_design();
-    d.display(Display::Flex)
+    d.provide_content(t.bind_text(move || design.nav().trigger_text))
+        .display(Display::Flex)
         .inline(true)
-        .height(36.0)
+        .height(move || design.size().default_size)
         .align_items(Align::Center)
         .justify_content(Justify::Center)
         .radius(move || t.corner(design.corners().popup))
-        .padding_x(16.0)
-        .padding_y(8.0)
-        .text_size(14.0)
-        .line_height(20.0)
-        .font_weight(500)
+        .padding_x(move || design.nav().trigger_padding[0])
+        .padding_y(move || design.nav().trigger_padding[1])
         .transition(Properties::COLOR | Properties::SHADOW)
         .focusable()
         .with_interaction(|d, i| {
@@ -250,8 +248,10 @@ fn trigger_look(d: Div, open: impl Fn() -> bool + Copy + 'static) -> Div {
 }
 
 fn trigger(item: NavigationMenuItem, label: String) -> Div {
+    let design = crate::use_design();
+    let label = crate::theme::handle::role_label(label, move || design.nav().trigger_text);
     let root = trigger_look(
-        div().named("navigation-menu-trigger").child(text(label).nowrap(true)),
+        div().named("navigation-menu-trigger").child(label.nowrap(true)),
         move || item.is_open(),
     );
     item.trigger(root, Availability::Enabled).child(
@@ -284,14 +284,14 @@ fn surface(root: Div, shared: bool) -> Div {
         .text_color(move || t.color(ColorRole::PopoverForeground))
         .radius(move || {
             if shared {
-                t.corner(crate::design::Corner::Step(crate::theme::RadiusStep::Lg))
+                t.corner(design.nav().viewport)
             } else {
                 t.corner(design.corners().popup)
             }
         })
         .border(1.0)
         .border_color(move || t.color(ColorRole::Border))
-        .shadow(move || t.shadow(ShadowStep::Sm))
+        .shadow(move || t.shadow(design.nav().shadow))
 }
 
 fn viewport(nav: NavigationMenu, value: once::UseModel<Option<String>>, panels: Panels) -> Element {
@@ -375,8 +375,12 @@ pub struct NavigationContent {
 /// links in a custom layout and `.child(...)` for ordinary content.
 #[must_use]
 pub fn navigation_menu_content() -> NavigationContent {
+    let design = crate::use_design();
     NavigationContent {
-        root: div().named("navigation-menu-content").padding(8.0).padding_right(10.0),
+        root: div()
+            .named("navigation-menu-content")
+            .padding(move || design.nav().padding)
+            .padding_right(move || design.nav().padding_right),
         children: Vec::new(),
     }
 }
