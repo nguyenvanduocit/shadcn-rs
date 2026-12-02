@@ -41,8 +41,8 @@ Crates run `gui` ← `primitives` ← `shadcn`. The crate keeps `forbid(unsafe_c
 Every primitive follows these rules.
 
 1. **State is a `Copy` struct made once, in setup.** Examples are `Roving`, `Typeahead` and `TimeField`. It holds
-   signals, not values, so render closures and event handlers capture it by copy. Do not make one during render.
-2. **Values in and out use `gui::use_model`.** A part's two-way value is a `Bind<T>` prop read through `use_model`.
+   signals, not values, so bindings and event handlers capture it by copy. Do not make one in a binding.
+2. **Values in and out use `gui::component::use_model`.** A part's two-way value is a `Bind<T>` prop read through `use_model`.
    The owner is decided once. An equal write is a no-op (ADR-0025 §1). A primitive never keeps its own copy of a
    caller's value next to `UseModel`: it reads and writes the `UseModel` itself (`TimeField::new(value, options, direction)`), so a
    caller keeping the value decides what is shown.
@@ -109,15 +109,15 @@ floating part's look reads `gui::Placement` and asks `Popper::arrow_at` and `Pop
 and the origin. Hover, press and focus rings come from `gui::Interaction` on the node, not from a primitive.
 
 What only the node needs (whether it is a Tab stop, its layout direction) is bound to the node with a closure, so a
-change of it renders nothing: `Roving::item` binds `Div::tab_stop`, `DirectionScope::root` binds `direction`. A part
-schedules nothing from render (render is pure): `Roving`'s stop is worked out when Tab looks, from the items as
-layout last laid them out, not settled after each render.
+change of it rebuilds nothing: `Roving::item` binds `Div::tab_stop`, `DirectionScope::root` binds `direction`. A part
+schedules nothing from a binding (a binding is pure): `Roving`'s stop is worked out when Tab looks, from the items as
+layout last laid them out, not settled after each frame.
 
 ## How shadcn uses a primitive
 
 - The component makes the state in its setup and provides it in its context. Example: `radio_group` has
   `Roving::new(Keymap::RADIO_GROUP, use_direction(None))`.
-- In render it draws its look, then hands the `Div` to the part:
+- In setup, once, it draws its look, then hands the `Div` to the part:
 
   ```rust
   g.roving.item(root.aria_checked(checked), Item::new(value, focus).active(checked))

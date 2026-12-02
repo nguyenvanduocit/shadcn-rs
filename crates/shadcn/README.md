@@ -15,24 +15,36 @@ in `apps/v4/components/demo/<Name>Demo.vue` and `apps/v4/components/_internal/si
   `dialog_content`) so the globs never collide. Shared bits have one owner:
   colours in `theme.rs`, the focus ring in `focus.rs`, `Orientation` in
   `separator.rs`.
-- **Each Vue part is a function returning a `gui` element** (usually `Div`),
-  carrying the part's classes, so a caller adds more styles after it as Vue's
-  `class` prop does: `card().max_w_px(384.0)`. Parts take what they render
-  (a title string, an item's value) as arguments; children go in with `.child`.
-- **Classes translate one for one** through `gui::Styled`: `px-4` → `.px(4.0)`,
-  `h-9` → `.h(9.0)`, `w-[200px]` → `.w_px(200.0)`, `rounded-md` →
-  `.rounded_md()`, `bg-primary/90` → `.bg(t.primary.opacity(0.9))`,
-  `dark:` → `.when(t.dark, …)`. A state is a closure reading the node's
-  `gui::Interaction` (ADR-0022): `hover:bg-accent` →
-  `.background(move || i.hovered().then_some(t.accent))`, or the
+- **A component runs once** (ADR-0026). Its body is
+  `gui::component::once::component(move || …)`: setup runs a single time,
+  makes the component's signals and builds its tree. Nothing renders again.
+  A value that changes is given to the node as a closure, a binding:
+  `.background(move || …)`, `.text_color(…)`, `text_bound(move || …)`. A
+  signal read in a binding invalidates that one phase of that one node.
+  Structure that changes goes through `gui::component::show` (a part that
+  comes and goes), `each` (keyed rows) and `dynamic_view` (one of several
+  views by key). A `once::component` is not rebuilt by its parent, so it keeps
+  its state.
+- **The look is a typed value, never CSS** (ADR-0022). A component reads
+  colours, corners, shadows and type from the `Theme` (`use_theme()`) and
+  every size and part choice from the `Design` (`use_design()`), the vega
+  values in `design/vega.rs`. It reads both **inside bindings**
+  (`.gap(move || design.density().card.gap)`,
+  `.background(t.bind_ink(Tone::role(ColorRole::Card)))`), never captured at
+  setup, so a theme or scheme switch reaches every node without a remount
+  (failure class 18). No component builds a `Color` itself. A state is a
+  binding on the node's `gui::Interaction`: `hover:bg-accent` →
+  `.background(move || i.hovered().then_some(t.colors().accent))`, or the
   `shadcn::focus::StateLook` helpers (`background_while`, `focus_ring_on`,
   `dim_disabled`).
-  Read the token colours from `let t = theme();`.
-- **A stateful component is an instance holding its own state** (ADR-0013):
-  `gui::component(props, setup)`, `setup` run once, its render tracked.
-  There are no `XxxState` structs for callers to make and pass around.
+- **Layout is typed** (ADR-0027): `gui::row`, `column` and `stack` take
+  their children through `Lay` slots (`lay.fixed(…)`, `hug`, `fit`, `fill`,
+  `spacer`, `overlay`) and lay out in one pass. A container keeps CSS
+  (`Display::Flex`, grid, block) only where one of its items needs it.
+- **A stateful component holds its own state.** There are no `XxxState`
+  structs for callers to make and pass around.
   - **`v-model` is a `gui::Bind<T>` prop**, read in setup through
-    `gui::use_model`. Each component has the same four builder methods, named
+    `gui::component::use_model`. Each component has the same four builder methods, named
     after its Vue prop:
     - `.model(signal)` (`v-model`, `v-model:open` is `.open(signal)`): the
       caller keeps the value and both sides write it;
@@ -41,28 +53,30 @@ in `apps/v4/components/demo/<Name>Demo.vue` and `apps/v4/components/_internal/si
     - `.default_*(v)` (`default-value`, `default-open`): the component keeps
       the value itself, from `v`;
     - `.on_change(f)` / `.on_open_change(f)` (`@update:…`): hears every write.
-  - A leaf whose value the caller keeps as a plain value holds no state and
-    renders straight into its caller, with no instance (`checkbox().checked(…)`
-    in a table of thousands of rows).
+  - A value can be a plain value or a closure (`gui::value::IntoValue`):
+    `.disabled(true)` or `.disabled(move || busy.get())`.
   - Events are closures, held as `gui::Callback`s: they always compare equal
     and are never stale.
-- **Compound parts are `crate::part::Part`s.** A part is a box its caller
-  styles and fills as any `Div` (`dialog_content().max_w_px(425.0).child(…)`),
-  given to an instance as its slot. A root `provide`s a `Copy` context in
-  setup (its `UseModel`, signals, `gui::Members` for its items); each part
-  `use_context`s it in setup and adds to its box what the state says: an open
-  trigger's `aria-expanded`, a closed panel's absence. A write renders only
-  the parts that read it.
+- **Compound parts are typed** (K6). A root hands each part over through a
+  scope, and a part can only be placed in the slot its parent hands over;
+  placing it anywhere else does not compile (`tests/ui/typed_part_errors.rs`):
+  `card(|card| card.header(|h| h.title("Network")).content(|c| c.child(…)))`.
+  A root `provide`s a `Copy` context in setup (its `UseModel`, signals, the
+  `Collection` of its items); each part reads it with
+  `primitives::context::use_root` and binds what the state says to its node:
+  an open trigger's `aria-expanded`, a closed panel's absence.
   - `as-child` parts take the caller's element: `dialog_trigger(button(…))`.
-  - Items join their root's list through `.member(&ctx.items, …)` in render,
-    filled by layout in tree order. Nothing registers while rendering.
-- **Classes a caller adds after a leaf's own state styles** go through
-  `.class(|d| …)`, only where a demo needs one (look moves to `Design`
-  values with ADR-0022), run inside the leaf's render: what it reads there
-  renders the leaf again (`data-[state=checked]:bg-blue-600` is
-  `.class(move |d| d.when(on.get(), |d| d.bg(blue)))`).
-- **Watches, timers and effects belong to the instance's scope**: they are
-  made in setup and disposed with it. No `_effect` fields.
+  - Items join their root's list by membership, filled by layout in tree
+    order. Nothing registers from a binding.
+- **Classes a caller adds after a leaf's own** go through `.class(|d| …)`,
+  only where a demo needs one; what changes in it is a binding too
+  (`data-[state=checked]:bg-blue-600` is
+  `.class(move |d| d.background(move || on.get().then_some(blue)))`).
+- **Watches, timers and effects belong to the component's scope**: they are
+  made in setup and disposed with it. No `_effect` fields. A handle used
+  after its component unmounted is dropped, never a panic (failure class 19).
+- **Time and randomness** go only through `gui::clock` and `gui::random`, so
+  a recorded session replays exactly (component lints, `clippy.toml`).
 - **Floating layers are the engine's** (ADR-0024): an overlay's region is
   `.layer(Layer::new().modal(…).dismiss(DismissPolicy::…).focus_scope(…)
   .on_dismiss(…))`. The engine sends Escape to the top layer only (never
@@ -78,10 +92,10 @@ in `apps/v4/components/demo/<Name>Demo.vue` and `apps/v4/components/_internal/si
   placed, as vue-sonner's are.
 - **Behaviour comes from `gui`, not hand-rolled**: `.focusable()` (Tab order,
   Enter/Space press a focused `on_click`), `.on_key_down` (arrows),
-  `.layer(…)` (dismiss, modal, focus scope), `.inert(…)`, `gui::deferred(Placement::…, …)` for anything
+  `.layer(…)` (dismiss, modal, focus scope), `.inert(…)`, `gui::deferred(Positioning::…, …)` for anything
   that floats (popover, menu, dialog, toast), `.on_drag` (slider, resizable),
-  `.overflow_y_scroll()` (scroll area), `gui::clock::{now, after}` (spinner,
-  skeleton pulse, tooltip delay, toast timeout), `gui::shapes` (chart),
+  `.overflow_y(Overflow::Scroll)` (scroll area), `gui::clock::{current_time, after}` (spinner,
+  skeleton pulse, tooltip delay, toast timeout), `gui::shape` and `gui::chunk` (chart),
   `gui::image` (avatar), `gui::text_input` with a `TextField` (inputs).
   When `gui` lacks something a component needs, say so in your report; do not
   build around it.
@@ -91,8 +105,9 @@ in `apps/v4/components/demo/<Name>Demo.vue` and `apps/v4/components/_internal/si
 ## Seeing it
 
 Every component has a gallery page, `examples/docs/pages/<name>.rs`:
-`render()` builds the page's state and returns its render closure,
-`script()` drives it (hover, click, type, press keys) and takes frames.
+`render()` builds the page once, its state and its tree, and returns the
+`Element`; `script()` drives it (hover, click, type, press keys) and takes
+frames.
 
 ```sh
 cargo run -p shadcn --example docs -- --shots target/shots <name>          # light
@@ -292,7 +307,7 @@ part is a flag of `run.sh`:
 | `--color=N` | 48 | channel difference between two matching pixels |
 | `--shift=N` | 1 | physical pixels a pixel may move (sub-pixel glyph placement) |
 | `--size=N` | 1 | logical pixels the ink box may be off per axis |
-| `--no-coverage` | (forgiven) | turns off forgiving ink of one colour at different coverage: Chrome's text gamma darkens glyph edges tiny-skia leaves light |
+| `--no-coverage` | (forgiven) | turns off forgiving ink of one colour at different coverage: Chrome's text gamma darkens glyph edges `gui` leaves lighter |
 
 Missing or extra ink, a wrong colour, a shifted edge or a different radius
 still differ. The reference app pauses looping animations (`animate-spin`) at

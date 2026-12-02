@@ -555,15 +555,20 @@ ${section("README.md", "Checking it")}`;
   const swatch = (value, mode) =>
     `<div class="swatch" data-mode="${mode}"><span class="swatch-chip" style="background:${value}"></span><code>${escape(value)}</code></div>`;
   const rows = docs.tokens.map((t) => `<tr><td><code>--${escape(t.name)}</code></td><td>${swatch(t.light, "light")}</td><td>${swatch(t.dark, "dark")}</td></tr>`).join("");
-  const md = `Components read the theme's tokens, never a colour of their own: \`let t = theme();\` then \`.bg(t.primary)\`,
-\`.text_color(t.muted_foreground)\`, \`.border_color(t.border)\`. \`Theme::default()\` is shadcn's neutral base
-colour, light; \`install(theme, VEGA)\` sets the theme and style a window starts with, and writing the scheme through
-\`use_theme()\` switches every component at once.
+  const md = `Components read the theme's tokens, never a colour of their own. They read them inside bindings, so a
+change of theme reaches every node in place, with no remount: \`let t = use_theme();\` then
+\`.background(move || t.color(ColorRole::Background))\`, \`.border_color(move || t.color(ColorRole::Border))\`.
+\`ThemeSpec::default().theme()\` is shadcn's neutral base colour, light. \`install(theme, VEGA)\` sets the theme and the
+style (the \`Design\`) a window starts with. Writing the scheme through \`use_theme()\` switches every component at once.
 
 \`\`\`rust
-install(Theme::default(), VEGA);
-// later, from a button:
-use_theme().update(|t| t.scheme = Scheme::Dark);
+install(ThemeSpec::default().theme(), VEGA);
+let t = use_theme();
+div()
+    .background(move || t.color(ColorRole::Background))
+    .text_color(move || t.color(ColorRole::MutedForeground))
+    // later, from a button:
+    .on_click(move |_| use_theme().update(|theme| theme.scheme = Scheme::Dark))
 \`\`\`
 
 ## Tokens`;

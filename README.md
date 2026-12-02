@@ -38,7 +38,13 @@ crates/shadcn/verdict/run.sh button              # a score from 0 to 100 per dem
 crates/shadcn/bench.sh button card               # steady frame times and instructions, memory held, leaks; compared with the last run
 cargo run --release -p shadcn --example stress -- --run   # stress scenes, each within its allocation budget per frame
 SEED=7 ITERATIONS=1 cargo test -p gui --test seeded       # a seeded run repeated by its seed
+GUI_COLD_CHECK=1 cargo test -p shadcn --test slice        # every scenario step compared with a full rebuild
+python3 tools/score.py --release                          # the release standard's criteria R1–R8, as ratchets
 ```
+
+The release standard (`docs/release-standard.md`) lists what a release must hold. Each criterion has a machine
+check: no legacy call sites, a test count that never goes down, flows that pass live and cold, and visuals at or
+above their floor. The per-interaction counts of `setups`, `unmounts` and `bindings` must never rise.
 
 And debugged from the command line, headless or attached to the running app, by a person or an agent:
 
@@ -65,12 +71,14 @@ the GPU; there is no CPU renderer. Without a GPU (CI), install a software Vulkan
 
 ## Checking it
 
-CI (`.github/workflows/ci.yml`) runs, and a change should pass before it lands:
+Before a commit, run `tools/check.sh`. It builds the workspace with all targets and `--locked`, checks the public API
+snapshots in `docs/api/`, checks the format of the changed files, runs clippy with `-D warnings` on the touched crates,
+checks the dependency bans (`deny.toml`) and runs the scoreboard ratchets. Local runs decide. The CI workflow
+(`.github/workflows/ci.yml`) lists the same commands:
 
 ```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+tools/check.sh                                   # the pre-commit set
+tools/check.sh --flows                           # also the cross-component flows, plain and cold, and the measures
 cargo deny check                                 # advisories, licences, bans, sources (deny.toml)
 ```
 
