@@ -3,6 +3,7 @@
 #
 #   tools/check.sh            # build, fmt check of the changed files, clippy on the touched crates, deny bans, score
 #   tools/check.sh --flows    # also run the composition flows (plain and cold) and the measure harnesses
+#   tools/check.sh --motion   # run the motion referee over the docs gallery
 #
 # Test runs stay narrow (D106): the task runs the tests of what it changed itself; this script does not run
 # `cargo test --workspace`.
@@ -14,6 +15,11 @@ step() { printf '\n== %s\n' "$1"; }
 
 export CARGO_NET_OFFLINE=true
 export RUSTUP_AUTO_INSTALL=0
+if [ "${1:-}" = "--motion" ]; then
+  step "motion referee (gallery pages)"
+  unset MOTION_CHECK_PAGE
+  exec cargo test --locked -p shadcn --example docs motion_check
+fi
 step "public API (pinned rustdoc, release snapshots and fixtures)"
 python3 tools/public_api.py --check-tools || exit 1
 python3 tools/public_api.py || fail=1

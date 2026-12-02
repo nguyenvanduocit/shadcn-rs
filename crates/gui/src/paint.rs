@@ -2501,6 +2501,11 @@ impl Painter {
         }
     }
 
+    #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+    pub(crate) fn visible_caret_at(&self, at: u64) -> bool {
+        !self.blinkers.is_empty() && self.caret.clock.shows(at)
+    }
+
     fn cancel_blink(&mut self) {
         if let Some(t) = self.blink.take() {
             clock::cancel(t);

@@ -152,6 +152,14 @@ pub struct Pipeline {
     cold_check: bool,
     /// The scene the cold frame painted, what the live paint must equal.
     cold_scene: Option<crate::scene::Scene>,
+    /// Pixel referee requests the cold paint at the same point in the UI
+    /// turn as live paint, before stage and measurement callbacks run.
+    #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+    motion_capture: Option<Result<Option<Scene>, String>>,
+    #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+    paint_epoch: u64,
+    #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+    painted_at: u64,
     /// How many checks in a row were skipped (`SKIP_FLOOR`).
     skips: u32,
     /// The layout tree kept across frames (ADR-0014).
@@ -320,6 +328,12 @@ impl Pipeline {
             // A debug build's check: a release build has none to run.
             cold_check: cold_check_asked(),
             cold_scene: None,
+            #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+            motion_capture: None,
+            #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+            paint_epoch: 0,
+            #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+            painted_at: 0,
             skips: 0,
             tree: LayoutTree::new(),
             access: access::Accessibility::default(),
@@ -1188,6 +1202,11 @@ impl Pipeline {
             });
         });
         let shaped = self.text.take_shaped();
+        #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+        {
+            self.paint_epoch = crate::testing::ui_epoch();
+            self.painted_at = clock::frame_nanos();
+        }
         // The cold frame is built once the live one is painted: every face
         // and variation the live paint uses is interned first, under the
         // ids a never-checked frame gives them, and the cold scene names
@@ -1200,6 +1219,26 @@ impl Pipeline {
         } else {
             std::time::Duration::ZERO
         };
+        #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+        if self.motion_capture.is_some() {
+            self.motion_capture = Some(
+                if self.motion.settles_at().is_some() || !self.painter.scene().compositing.moving.is_empty() {
+                    Ok(None)
+                } else if self.cold_check {
+                    Ok(self.cold_scene.clone())
+                } else {
+                    match self.check_frame(size, scale) {
+                        crate::engine::CheckReport::Ok => self
+                            .cold_scene
+                            .take()
+                            .map(Some)
+                            .ok_or_else(|| "missing cold scene".to_owned()),
+                        crate::engine::CheckReport::Skipped(_) | crate::engine::CheckReport::Cancelled => Ok(None),
+                        other => Err(format!("{other:?}")),
+                    }
+                },
+            );
+        }
         // The live paint against what the cold frame painted from its own
         // layout: a stale box or misplaced text in the live frame shows.
         if let Some(cold) = self.cold_scene.take() {
@@ -1377,6 +1416,11 @@ impl Pipeline {
     /// paint must equal. The answer is closed ([`crate::engine::CheckReport`]).
     #[cfg(debug_assertions)]
     fn check_frame(&mut self, size: (u32, u32), scale: f32) -> crate::engine::CheckReport {
+        self.check_frame_at(size, scale, None)
+    }
+
+    #[cfg(debug_assertions)]
+    fn check_frame_at(&mut self, size: (u32, u32), scale: f32, pose_at: Option<u64>) -> crate::engine::CheckReport {
         use crate::engine::{CheckReport, Mismatch};
         // One transaction from tree to paint: what the cold frame does is
         // its own, thrown away once it is compared. A fork that reached a
@@ -1405,6 +1449,11 @@ impl Pipeline {
                     // shaped): a cancelled check unwinds at the next one
                     // and reports `Cancelled` (ADR-0028, ADR-0034 S10).
                     let mut motion = motion.clone();
+                    #[cfg(any(test, feature = "testing"))]
+                    if let Some(at) = pose_at {
+                        motion.referee_at = Some(at);
+                        clock::begin_frame(at);
+                    }
                     let root = frame.resolve();
                     crate::engine::cancel_point();
                     motion.begin();
@@ -1463,10 +1512,10 @@ impl Pipeline {
         if !wrote.is_empty() {
             return CheckReport::Mismatch(Mismatch::Wrote(wrote.join(", ")));
         }
-        if !(d.is_empty() && same) {
+        if pose_at.is_none() && !(d.is_empty() && same) {
             return CheckReport::Mismatch(Mismatch::Layout(d.to_string()));
         }
-        if let Some(id) = policy {
+        if let Some(id) = policy.filter(|_| pose_at.is_none()) {
             return CheckReport::Mismatch(Mismatch::Layout(format!("layer policy differs at {id:?}")));
         }
         self.cold_scene = Some(scene);
@@ -2590,7 +2639,14 @@ impl Scenario {
         // one turn, as the platform's is; a replay delivers it where the
         // log took it instead.
         if !self.logged_mail {
-            self.pipeline.turn(|_| mailbox::deliver());
+            self.pipeline.turn(|_| {
+                let delivered = mailbox::deliver();
+                #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+                if delivered {
+                    crate::testing::ui_written();
+                }
+                delivered
+            });
         }
         if self.field.as_ref().is_some_and(|w| w.access) {
             while self.pipeline.next_speech_delta().is_some() {}
@@ -2687,6 +2743,141 @@ impl Scenario {
         self.pipeline
             .capture(&mut self.headless, overlay)
             .ok_or_else(|| ScenarioError::Gpu("the frame could not be read back".to_owned()))
+    }
+
+    /// Deadline of the most recently laid out finite motion, on the scenario clock.
+    #[cfg(any(test, feature = "testing"))]
+    #[must_use]
+    pub fn motion_deadline(&self) -> Option<u64> {
+        self.pipeline.motion.settles_at()
+    }
+
+    /// Advance one scripted display tick and compare the retained screen with
+    /// the UI paint. Between UI wakes also sample the previous commit at this
+    /// tick, before the new UI commit can repair a stale compositor frame.
+    #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+    pub fn check_motion_tick(&mut self, check: &mut crate::testing::MotionCheck, at: u64) -> Result<(), String> {
+        use crate::scene::Renderer;
+        let epoch = self.pipeline.paint_epoch;
+        let last_at = self.pipeline.painted_at;
+        let caret_changed =
+            self.pipeline.painter.visible_caret_at(last_at) != self.pipeline.painter.visible_caret_at(at);
+        let pending = crate::testing::ui_epoch() != epoch;
+        let nodes: Vec<_> = self.last().nodes.iter().map(|n| n.id).collect();
+        let ui_samples: Vec<_> = self
+            .last()
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| self.pipeline.motion.ui_sampled(n.id, last_at))
+            .map(|(i, n)| (i, n.clone()))
+            .collect();
+        let paint_changed = ui_samples
+            .iter()
+            .any(|(_, n)| self.pipeline.motion.paint_changes(n.id, last_at, at));
+        // Sample paint/layout runs against the previous UI inputs before
+        // advancing timers. The fork uses only the declared interpolation.
+        let ui_declaration = if !ui_samples.is_empty()
+            || caret_changed
+            || (pending && !self.headless.compositor.committed().compositing.moving.is_empty())
+        {
+            let saved = self.pipeline.cold_scene.take();
+            let report = self.pipeline.check_frame_at(self.size, self.scale, Some(at));
+            let pose = std::mem::replace(&mut self.pipeline.cold_scene, saved);
+            match report {
+                crate::engine::CheckReport::Ok => pose,
+                crate::engine::CheckReport::Skipped(_) | crate::engine::CheckReport::Cancelled => None,
+                other => return Err(format!("motion declaration fork: {other:?}")),
+            }
+        } else {
+            None
+        };
+        let base = self.headless.compositor.committed();
+        let viewport_kept = base.size == self.size && base.scale == self.scale;
+        let mut declaration =
+            (!base.compositing.moving.is_empty()).then(|| crate::compositor::declared_scene(base, at));
+        self.compositor_frame(at);
+        let projected = self.headless.gpu.read_canvas().ok_or("missing compositor canvas")?;
+        let expected = declaration
+            .as_ref()
+            .map(|scene| {
+                self.headless
+                    .gpu
+                    .capture(scene, None, self.headless.compositor.glyphs())
+                    .ok_or("declared pose capture")
+            })
+            .transpose()?;
+        if let Some(pose) = &expected {
+            check.compare(at, "declared-projection", &projected, pose)?;
+        }
+        if let Some(scene) = &declaration
+            && !check.properties(scene, self.headless.compositor.projected_scene())
+        {
+            return Err(check.failure(at, "declared-properties", &projected, expected.as_ref()));
+        }
+        if let Some(scene) = declaration.as_mut() {
+            crate::testing::check_backdrops(
+                scene,
+                |s| self.headless.gpu.capture(s, None, self.headless.compositor.glyphs()),
+                |blend| check.compare(at, "backdrop-pop", &projected, blend),
+            )?;
+        }
+        self.at(at);
+        self.pipeline.motion_capture = Some(Err("no UI paint".to_owned()));
+        let settled = self.settle();
+        let cold = self.pipeline.motion_capture.take();
+        settled.map_err(|e| e.to_string())?;
+        let shown = self.headless.gpu.read_canvas().ok_or("missing UI canvas")?;
+        let scene = self.pipeline.painter.scene();
+        let ui = self
+            .headless
+            .gpu
+            .capture(scene, None, self.headless.compositor.glyphs())
+            .ok_or("UI capture")?;
+        let resting = self.pipeline.motion.settles_at().is_none()
+            && scene.compositing.moving.is_empty()
+            && !self.pipeline.animating;
+        let structure_kept = nodes.iter().copied().eq(self.last().nodes.iter().map(|n| n.id));
+        let ui_pose_changed = paint_changed || ui_samples.iter().any(|(i, old)| self.last().nodes.get(*i) != Some(old));
+        let same =
+            viewport_kept && structure_kept && epoch == self.pipeline.paint_epoch && !ui_pose_changed && !caret_changed;
+        if same {
+            check.compare(at, "previous-commit-ui", &projected, &shown)?;
+        }
+        let cold = cold
+            .ok_or("missing frame request")?
+            .map_err(|e| format!("{}: {e}", check.failure(at, "cold-rebuild", &shown, None)))?;
+        let cold = cold
+            .as_ref()
+            .map(|s| {
+                self.headless
+                    .gpu
+                    .capture(s, None, self.headless.compositor.glyphs())
+                    .ok_or("cold capture")
+            })
+            .transpose()?;
+        let ui_expected = ui_declaration
+            .as_ref()
+            .map(|s| {
+                self.headless
+                    .gpu
+                    .capture(s, None, self.headless.compositor.glyphs())
+                    .ok_or("declared UI pose")
+            })
+            .transpose()?;
+        // A pending write at this very commit time can retarget the UI's
+        // runs. There has been no elapsed time to sample the old runs
+        // against this new state. Its paint anchors the next interval.
+        let pose = if viewport_kept && structure_kept && !(at == last_at && pending) {
+            ui_expected
+                .as_ref()
+                .or_else(|| expected.as_ref().filter(|_| !pending && !ui_pose_changed))
+        } else {
+            None
+        };
+        check.frame(at, &shown, &ui, cold.as_ref().filter(|_| resting), pose).map_err(|why| {
+            format!("{why} (prior input pending {pending}, same UI state {same}, structure retained {structure_kept}, paint track advanced {paint_changed}, UI pose changed {ui_pose_changed}, compositor tracks {}, UI tracks {})", declaration.as_ref().map_or(0, |s| s.compositing.moving.len()), ui_samples.len())
+        })
     }
 
     /// The render thread's side, run headless: frames composed at its own
@@ -2914,6 +3105,10 @@ impl Scenario {
         self.pipeline.take_pulled(&queued.pulled);
         let mut out = self.pipeline.input_shown(queued.input, &queued.shown);
         out.redraw |= self.pipeline.pulls_moved();
+        #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+        if out.redraw {
+            crate::testing::ui_written();
+        }
         out
     }
 

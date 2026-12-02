@@ -391,6 +391,30 @@ pub(super) fn whole(scene: &Scene, src: &Sources) -> Properties {
     props
 }
 
+/// Preserve recorded content and change just the declared property values.
+#[cfg(all(debug_assertions, any(test, feature = "testing")))]
+pub(crate) fn declared_scene(scene: &Scene, at: u64) -> Scene {
+    let mut sources = Sources::default();
+    for m in scene.compositing.moving.iter() {
+        let moment = crate::motion::declared(&m.moving.curves, m.moving.transform, at);
+        let (entry, opacity, _) = super::place_moment(m, moment, scene.scale);
+        if let Some(id) = m.effect {
+            sources.opacity.insert(id, opacity);
+        }
+        if let Some(id) = m.transform {
+            let base = scene.properties.transform(id).offset;
+            sources
+                .own
+                .insert(id, (entry.offset.0 - base.0, entry.offset.1 - base.1));
+            sources.set.insert(id, entry.matrix);
+        }
+    }
+    Scene {
+        properties: whole(scene, &sources),
+        ..scene.clone()
+    }
+}
+
 /// What the last frame moved, so the next puts back what it no longer does.
 #[derive(Default)]
 pub(super) struct Moved {

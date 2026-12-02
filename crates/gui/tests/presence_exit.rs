@@ -548,6 +548,22 @@ fn seeded_exit_sequences() {
 }
 
 #[test]
+#[cfg(debug_assertions)]
+fn check_every_tick_of_retained_scrim() {
+    let (mut s, open, _owner, _log) = owned_show(false, false);
+    open.set(false);
+    frame(&mut s);
+    let start = gui::clock::current_nanos();
+    let mut check = gui::testing::MotionCheck::new("scrim", "close", 17);
+    for ms in [
+        0_u64, 16, 32, 48, 64, 80, 96, 112, 128, 144, 150, 160, 176, 192, 200, 208, 224,
+    ] {
+        s.check_motion_tick(&mut check, start.saturating_add(ms.saturating_mul(1_000_000)))
+            .expect("UI and compositor exit frames");
+    }
+}
+
+#[test]
 fn delayed_zero_duration_exit_steps_on_its_deadline() {
     use gui::compositor::{Commit, Compositor};
     use gui::scene::Renderer;
@@ -638,28 +654,41 @@ fn run_sequences(suppress_exiting: bool) {
             let remaining = if step == 35 { 0 } else { remaining };
             commit.between(compositor.committed(), s.compositor().committed());
             compositor.apply(&mut commit);
-            for ahead in [0_u64, 24, 25, 26, 33, 90, 250] {
-                let at = gui::clock::current_nanos().saturating_add(ahead.saturating_mul(1_000_000));
+            let mut check = gui::testing::MotionCheck::new("presence", &format!("step-{step}"), u64::from(seed));
+            let age = 200_u64.saturating_sub(remaining).saturating_mul(1_000_000);
+            let deadline = if delayed_step { 25_000_000_u64 } else { 64_000_000 };
+            for ahead in
+                gui::testing::MotionCheck::sample_times(250_000_000, deadline.saturating_sub(age), u64::from(seed))
+            {
+                let at = gui::clock::current_nanos().saturating_add(ahead);
                 let scene = compositor.compose(at);
                 let pixels = gpu.capture(scene, None, &mut glyphs).expect("compositor pixels");
-                let elapsed = 200_u64.saturating_sub(remaining).saturating_add(ahead);
+                let elapsed = age.saturating_add(ahead);
                 let white = if present {
                     0
                 } else if delayed_step {
-                    u64::from(elapsed >= 25).saturating_mul(255)
+                    u64::from(elapsed >= 25_000_000).saturating_mul(255)
                 } else {
-                    elapsed.min(64).saturating_mul(255) / 64
+                    elapsed.min(64_000_000).saturating_mul(255) / 64_000_000
                 };
                 // Cold raster of the declared frame: white canvas and one
                 // square. It consumes neither the live display list nor its curves.
-                for (i, &[r, g, b, a]) in pixels.data().as_chunks::<4>().0.iter().enumerate() {
-                    let (x, y) = (i % 80, i / 80);
-                    let expected = if x < 16 && y < 16 { white } else { 255 };
-                    assert!(
-                        [r, g, b].into_iter().all(|c| u64::from(c).abs_diff(expected) <= 2) && a == 255,
-                        "step {step} seed {seed}, +{ahead}ms at ({x},{y}): [{r},{g},{b},{a}] expected {expected}"
-                    );
-                }
+                let mut reference = gui::Pixels::new(80, 80).expect("reference raster");
+                reference.fill([255; 4]);
+                let shade = u8::try_from(white).expect("opacity in byte range");
+                let mut square = gui::Pixels::new(16, 16).expect("scrim");
+                square.fill([shade, shade, shade, 255]);
+                reference.draw(&square, 0, 0, 1.0);
+                let resting = present || elapsed >= 200_000_000;
+                check
+                    .frame(
+                        at,
+                        &pixels,
+                        &pixels,
+                        resting.then_some(&reference),
+                        (!resting).then_some(&reference),
+                    )
+                    .expect("declared exit pose");
             }
         }
     }

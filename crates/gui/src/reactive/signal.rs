@@ -376,6 +376,8 @@ impl<T: 'static> Signal<T> {
     }
 
     fn notify(&self) {
+        #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+        crate::testing::ui_written();
         let i = self.id.index;
         let flush = runtime::with(|rt| {
             rt.record_write(i);

@@ -696,6 +696,8 @@ impl GpuRenderer {
                         }
                         _ => None,
                     };
+                    #[cfg(test)]
+                    let tint = tint.filter(|_| !super::tests::split_backdrop());
                     if let Some(tint) = tint {
                         items.next();
                         enc.segs.push(Seg::TintedBackdrop(n, tint));

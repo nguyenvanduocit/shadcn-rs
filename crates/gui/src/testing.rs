@@ -20,6 +20,11 @@ use crate::color::Color;
 use crate::element::{Element, IntoElement, div, text};
 use crate::prelude::*;
 
+mod motion_check;
+pub use motion_check::MotionCheck;
+#[cfg(debug_assertions)]
+pub(crate) use motion_check::{check_backdrops, ui_epoch, ui_written};
+
 // ── Checks ───────────────────────────────────────────────────────────────────
 
 /// Run `f` in a check of this thread's engine, as a frame's check runs its

@@ -551,6 +551,14 @@ pub(crate) fn table_reads() -> u64 {
 #[must_use]
 pub(crate) fn moving_at(m: &MovingNode, at: u64, scale: f32) -> (TransformNode, f32, crate::style::Painted) {
     let moment = m.moving.curves.at(at, m.moving.transform);
+    place_moment(m, moment, scale)
+}
+
+fn place_moment(
+    m: &MovingNode,
+    moment: crate::motion::Moment,
+    scale: f32,
+) -> (TransformNode, f32, crate::style::Painted) {
     let shift = moment
         .transform
         .offset((m.space.width, m.space.height), m.moving.opened);
@@ -577,6 +585,9 @@ pub(crate) fn moving_at(m: &MovingNode, at: u64, scale: f32) -> (TransformNode, 
         painted,
     )
 }
+
+#[cfg(all(debug_assertions, any(test, feature = "testing")))]
+pub(crate) use compose::declared_scene;
 
 gui_api! {
     internal
@@ -1790,6 +1801,11 @@ impl Compositor {
     #[must_use]
     pub fn committed(&self) -> &Scene {
         &self.scene
+    }
+
+    #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+    pub(crate) fn projected_scene(&self) -> &Scene {
+        &self.shown
     }
 
     /// The glyph tables it draws with.

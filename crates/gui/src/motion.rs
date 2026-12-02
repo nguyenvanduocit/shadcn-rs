@@ -989,6 +989,8 @@ impl NodeState {
 /// What runs, across frames, by node; the pipeline owns one.
 #[derive(Clone, Default)]
 pub struct Motion {
+    #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+    pub(crate) referee_at: Option<u64>,
     nodes: HashMap<NodeId, NodeState>,
     /// When the last finite motion of the last pass ends, nanoseconds on
     /// the frame clock.
@@ -1136,6 +1138,20 @@ impl Motion {
         self.settles_at
     }
 
+    #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+    pub(crate) fn ui_sampled(&self, id: NodeId, at: u64) -> bool {
+        self.nodes
+            .get(&id)
+            .is_some_and(|s| s.runs_paint(at) || (s.busy && s.playing.as_ref().is_some_and(|p| p.animation.paints())))
+    }
+
+    #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+    pub(crate) fn paint_changes(&self, id: NodeId, before: u64, after: u64) -> bool {
+        self.nodes
+            .get(&id)
+            .is_some_and(|s| referee::paint_changed(s, before, after))
+    }
+
     /// When a motion the compositor runs alone ends and the UI must lay
     /// out again, if one runs (ADR-0015: nothing else asks for UI frames):
     /// nanoseconds on the frame clock.
@@ -1160,6 +1176,13 @@ impl Motion {
     /// paint then applies as a transform rather than in the node's place
     /// (ADR-0016: animated values beside layout values).
     pub(crate) fn sample(&mut self, id: NodeId, path: &NodePath, style: &mut Style, retained_exit: bool) -> Sampled {
+        #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+        if let Some(at) = self.referee_at {
+            return self
+                .nodes
+                .get(&id)
+                .map_or_else(Sampled::default, |s| referee::ui(s, style, at, self.hold_loops));
+        }
         let moves = style.motion.as_deref().is_some_and(MotionStyle::moves);
         if !moves && (self.nodes.is_empty() || !self.nodes.contains_key(&id)) {
             return Sampled::default();
@@ -1451,6 +1474,10 @@ fn progress(
     now: u64,
     busy: Option<&mut Busy>,
 ) -> Option<f32> {
+    #[cfg(test)]
+    if let Some(value) = TEST_PROGRESS.with(std::cell::Cell::get) {
+        return value;
+    }
     let progress = match a.phase(start, duration, now) {
         Playback::Ended => {
             if !retained_exit {
@@ -1478,6 +1505,11 @@ fn progress(
         }
     };
     Some(if a.reverse { 1.0 - progress } else { progress })
+}
+
+#[cfg(test)]
+crate::engine::engine_local! {
+    [Fork] static TEST_PROGRESS: std::cell::Cell<Option<Option<f32>>> = const { std::cell::Cell::new(None) };
 }
 
 /// The values the compositor moves: opacity and the transform's parts.
@@ -1575,6 +1607,11 @@ struct CurvePlay {
     easing: Easing,
     hold: bool,
 }
+
+#[cfg(all(debug_assertions, any(test, feature = "testing")))]
+mod referee;
+#[cfg(all(debug_assertions, any(test, feature = "testing")))]
+pub(crate) use referee::declared;
 
 /// A node's opacity and transform at a moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1735,6 +1772,55 @@ mod tests {
         motion.sample(id, &path, &mut main, true);
         clock::end_frame();
         assert_eq!((composed, main.opacity), (0.0, 0.0));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn motion_check_detects_terminal_pose_lost_from_a_commit() {
+        use crate::prelude::*;
+        for (page, ms) in [("menu", 150_u32), ("dialog", 64)] {
+            for (at, injected) in [(ms, None), (ms / 3, Some(0.9)), (ms / 2, Some(0.1))] {
+                for broken in [false, true] {
+                    let open = crate::Signal::new(true);
+                    let mut s = crate::Scenario::measuring(
+                        move || {
+                            crate::div().background(Color::WHITE).child(crate::component::show(
+                                move || open.get(),
+                                move || {
+                                    crate::div()
+                                        .size(16.0)
+                                        .background(Color::BLACK)
+                                        .duration_ms(crate::convert::u32_to_f32(ms))
+                                        .ease(Easing::Linear)
+                                        .exit_animation(Animation::exit().fade(0.0))
+                                },
+                            ))
+                        },
+                        32,
+                        32,
+                        1.0,
+                    )
+                    .expect("scenario");
+                    s.play_motion();
+                    s.settle().expect("open");
+                    open.set(false);
+                    s.settle().expect("close");
+                    let mut check = crate::testing::MotionCheck::new(page, "close-deadline", 17);
+                    let sample = u64::from(at).saturating_mul(1_000_000);
+                    s.check_motion_tick(&mut check, sample.saturating_sub(16_666_667))
+                        .expect("valid preceding sample");
+                    // Both the UI and compositor now read the same erroneous
+                    // playback sample. None is GUI-BACKDROP's old terminal rule.
+                    TEST_PROGRESS.with(|slot| slot.set(broken.then_some(injected)));
+                    let result = s.check_motion_tick(&mut check, sample);
+                    TEST_PROGRESS.with(|slot| slot.set(None));
+                    assert_eq!(result.is_err(), broken, "{page} at {at}: {result:?}");
+                    if let Err(e) = result {
+                        assert!(e.contains("declared-projection"), "{e}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

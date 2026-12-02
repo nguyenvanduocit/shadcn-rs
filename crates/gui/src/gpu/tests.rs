@@ -7,6 +7,58 @@ use crate::convert::i32_to_f32;
 use crate::figure::{Cap, FillRule, Join, PathBuilder};
 use crate::scene::{Clip, EffectNode, Gradient, GroupTransform, Item, PixelRect, State};
 
+crate::engine::engine_local! {
+    [Fork] static SPLIT_BACKDROP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(super) fn split_backdrop() -> bool {
+    SPLIT_BACKDROP.with(std::cell::Cell::get)
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn motion_tick_rejects_split_blur_and_tint() {
+    use crate::prelude::*;
+    for split in [false, true] {
+        SPLIT_BACKDROP.with(|s| s.set(split));
+        let fade = crate::Signal::new(false);
+        let mut s = crate::Scenario::measuring(
+            move || {
+                crate::div()
+                    .size(64.0)
+                    .background(Color::WHITE)
+                    .child(crate::div().width(32.0).height(64.0).background(Color::BLACK))
+                    .child(
+                        crate::div()
+                            .position(crate::Position::Absolute)
+                            .inset(0.0)
+                            .background(gray(0.0, 0.25))
+                            .backdrop(crate::Backdrop::new(4.0))
+                            .transition(Properties::OPACITY)
+                            .duration_ms(200.0)
+                            .ease(Easing::Linear)
+                            .opacity(move || if fade.get() { 1.0 } else { 0.0 }),
+                    )
+            },
+            64,
+            64,
+            1.0,
+        )
+        .expect("scenario");
+        s.play_motion();
+        s.settle().expect("rest");
+        fade.set(true);
+        s.settle().expect("commit");
+        let mut check = crate::testing::MotionCheck::new("backdrop", "blur-and-tint", 9);
+        let result = s.check_motion_tick(&mut check, 100_000_000);
+        SPLIT_BACKDROP.with(|s| s.set(false));
+        assert_eq!(result.is_err(), split, "{result:?}");
+        if let Err(e) = result {
+            assert!(e.contains("backdrop-pop"), "{e}");
+        }
+    }
+}
+
 /// A device on the first adapter, when the machine has one.
 pub(super) fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
     let adapter = pollster::block_on(instance().request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
@@ -1256,13 +1308,30 @@ fn seeded_backdrop_frames_mix_the_filtered_page_and_drop_removed_effects() {
         gpu.end_frame();
         canvas_is_whole(&mut gpu, &scene, &mut text);
         let pixels = gpu.read_canvas().expect("canvas");
-        for (x, clear) in [(32, 0.0), (33, 255.0)] {
-            let expected = clear * (1.0 - opacity) + 95.625 * opacity;
-            let got = at(&pixels, x, 32)[0];
-            assert!(
-                (f32::from(got) - expected).abs() < 3.0,
-                "frame {frame} opacity {opacity}: {got} expected {expected}"
-            );
+        let sample = pixels.crop(32, 32, 2, 1).expect("stripe pair");
+        let mut reference = Pixels::new(2, 1).expect("reference");
+        for (px, clear) in reference.data_mut().as_chunks_mut::<4>().0.iter_mut().zip([0.0, 255.0]) {
+            let expected = crate::convert::unit_to_u8((clear * (1.0 - opacity) + 95.625 * opacity) / 255.0);
+            px.copy_from_slice(&[expected, expected, expected, 255]);
+        }
+        let mut check = crate::testing::MotionCheck::new("backdrop", "blur-and-tint", 9);
+        check
+            .frame(frame, &sample, &sample, None, Some(&reference))
+            .expect("declared group opacity");
+        if frame == 1 {
+            // The parent of GUI-BACKDROP painted filter and tint as two
+            // draws. Separate recordings force those same draw boundaries.
+            let mut split = scene.clone();
+            let group = split.chunks.pop().expect("backdrop group");
+            for item in &group.display.items {
+                split.push_under(group.state, vec![item.clone()]);
+            }
+            let broken = gpu.capture(&split, None, &mut text).expect("split frame");
+            let pair = broken.crop(32, 32, 2, 1).expect("stripe pair");
+            let error = check
+                .frame(frame, &pair, &pair, None, Some(&reference))
+                .expect_err("split tint must pop");
+            assert!(error.contains("pop"), "{error}");
         }
     }
 }
