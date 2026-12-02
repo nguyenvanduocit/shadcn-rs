@@ -471,7 +471,9 @@ pub enum DrawerFrame {
 pub struct DrawerParts {
     /// Chooses an edge-attached or inset floating drawer.
     pub frame: DrawerFrame,
-    /// The handle's height.
+    /// Shadow around a floating drawer's inset surface.
+    pub shadow: crate::theme::ShadowStep,
+    /// The handle's height, or zero to hide it.
     pub handle: f32,
 }
 
@@ -484,6 +486,7 @@ impl Default for DrawerParts {
 impl DrawerParts {
     setters!(const
         frame: DrawerFrame,
+        shadow: crate::theme::ShadowStep,
         handle: f32,
     );
 }

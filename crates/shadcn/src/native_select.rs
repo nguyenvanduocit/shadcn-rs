@@ -6,7 +6,6 @@
 
 use std::rc::Rc;
 
-use gui::Color;
 use gui::Properties;
 use gui::prelude::*;
 use gui::{Bind, Div, Element, FocusHandle, Icon, Model, NamedKey, div, icon, text_bound};
@@ -245,59 +244,21 @@ fn render(p: &NativeSelect) -> Div {
         },
     );
     let i = Interaction::new();
-    let field = div()
+    let look = crate::input::FieldLook::new();
+    let field = look
+        .state(look.surface(div()), move || i.focus_visible(), move || invalid.get())
         .transition(Properties::COLOR | Properties::SHADOW)
         .display(Display::Grid)
-        .height(36.0)
+        .height(move || design.size().default_size)
         .width(pct(100.0))
         .min_width(0.0)
-        .radius(8.0)
-        .border(1.0)
-        .background(move || {
-            let t = theme.colors();
-            if t.dark {
-                t.input.opacity(if !disabled.get() && i.hovered() { 0.5 } else { 0.3 })
-            } else {
-                Color::TRANSPARENT
-            }
-        })
+        .background(move || look.fill(false, !disabled.get() && i.hovered()))
         .padding_left(move || design.field().padding[0])
         .padding_y(move || design.field().padding[1])
         .padding_right(move || design.select().native_end)
         .text_size(14.0)
         .line_height(20.0)
-        .shadow(
-            Shadow::default()
-                .x(0.0)
-                .y(1.0)
-                .blur(2.0)
-                .spread(0.0)
-                .color(Color::BLACK.opacity(0.05)),
-        )
         .align_items(Align::Center)
-        .border_color(move || {
-            let t = theme.colors();
-            if invalid.get() {
-                t.destructive
-            } else if i.focus_visible() {
-                t.ring
-            } else {
-                t.input
-            }
-        })
-        .ring(move || {
-            i.focus_visible().then(|| {
-                let t = theme.colors();
-                Ring::new(
-                    3.0,
-                    if invalid.get() {
-                        t.destructive.opacity(if t.dark { 0.4 } else { 0.2 })
-                    } else {
-                        t.ring.opacity(0.5)
-                    },
-                )
-            })
-        })
         .child(labels);
     // Vue's `top-1/2 -translate-y-1/2`: centred on the box whatever its height.
     let chevron = div()

@@ -1,4 +1,5 @@
 //! A titled panel with swipe dismissal and optional snap points.
+use crate::design::{DrawerFrame, use_design};
 use crate::dialog::{
     Modal, ModalLook, ModalPanel, ModalRoot, ModalTitle, PanelStyle, modal_layer_with, modal_root, read_policy,
 };
@@ -65,9 +66,16 @@ pub fn drawer(
     make: impl for<'s> FnOnce(ModalPanel<'s, DrawerProps>) -> ModalPanel<'s, DrawerProps>,
 ) -> ModalRoot<DrawerProps> {
     let t = use_theme();
+    let design = use_design();
     let surface = div()
         .named("drawer-content")
-        .background(t.bind_ink(crate::theme::Tone::role(ColorRole::Background)))
+        .background(move || {
+            matches!(design.drawer().frame, DrawerFrame::Edge { .. }).then(|| t.color(ColorRole::Background))
+        })
+        .padding(move || match design.drawer().frame {
+            DrawerFrame::Edge { .. } => 0.0,
+            DrawerFrame::Floating { padding, .. } => padding,
+        })
         .position(Position::Absolute)
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
@@ -152,21 +160,70 @@ impl ModalRoot<DrawerProps> {
     }
 }
 pub(crate) fn drawer_layer(d: Drawer, overlay: Value<bool>, root: Div, look: ModalLook) -> Element {
+    let design = use_design();
     // The drawer's construction fixes its edge for this panel's lifetime.
     let direction = gui::untracked(|| d.options().direction);
     let mut content = d.content(placed(root, direction, d)).into_element();
-    if direction == DrawerDirection::Down
-        && let Some(children) = content.children_mut()
-    {
-        children.insert(0, d.handle(drawer_handle()).into_element());
+    if let Some(children) = content.children_mut() {
+        if direction == DrawerDirection::Down {
+            children.insert(0, d.handle(drawer_handle()).into_element());
+        }
+        children.insert(0, floating_surface().into_element());
     }
     modal_layer_with(
         overlay,
         look,
         content,
         |frame| d.viewport(frame),
-        move |o| o.opacity(move || 1.0 - d.progress()).duration_ms(move || duration(d)),
+        move |o| {
+            o.animation(move || {
+                design
+                    .motion()
+                    .drawer_overlay_fades
+                    .then(|| Animation::enter().fade(0.0))
+            })
+            .exit_animation(move || {
+                design
+                    .motion()
+                    .drawer_overlay_fades
+                    .then(|| Animation::exit().fade(0.0))
+            })
+            .opacity(move || {
+                if design.motion().drawer_overlay_fades {
+                    1.0 - d.progress()
+                } else {
+                    1.0
+                }
+            })
+            .duration_ms(move || duration(d))
+        },
     )
+}
+
+// Keep the swipe and snap measurement box edge-attached. The upstream
+// floating background is an inset decoration behind that box's children.
+fn floating_surface() -> Div {
+    let design = use_design();
+    let theme = use_theme();
+    div()
+        .named("drawer-floating-surface")
+        .display(move || match design.drawer().frame {
+            DrawerFrame::Edge { .. } => Display::None,
+            DrawerFrame::Floating { .. } => Display::Block,
+        })
+        .position(Position::Absolute)
+        .inset(move || match design.drawer().frame {
+            DrawerFrame::Floating { inset, .. } => inset,
+            DrawerFrame::Edge { .. } => 0.0,
+        })
+        .radius(move || match design.drawer().frame {
+            DrawerFrame::Floating { corner, .. } => theme.corner(corner),
+            DrawerFrame::Edge { .. } => 0.0,
+        })
+        .border(1.0)
+        .border_color(move || theme.color(ColorRole::Border))
+        .background(move || theme.color(ColorRole::Popover))
+        .shadow(move || theme.shadow(design.drawer().shadow))
 }
 /// How long the drawer and its overlay move: nothing while dragged (the
 /// pointer leads, `data-swiping:duration-0`), the release scalar's share of
@@ -190,6 +247,12 @@ fn placed(root: Div, direction: DrawerDirection, d: Drawer) -> Div {
         DrawerDirection::Left => (Calc::fraction(-1.0), Calc::default()),
     };
     let vertical = direction.vertical();
+    let design = use_design();
+    let theme = use_theme();
+    let edge_corner = move || match design.drawer().frame {
+        DrawerFrame::Edge { corner } => theme.corner(corner),
+        DrawerFrame::Floating { .. } => 0.0,
+    };
     // Dragged it moves with the pointer (`--drawer-swipe-movement-*`) from
     // its snap point (`--drawer-snap-point-offset`); let go short of
     // dismissing, it eases back. Bound to the node: a move renders nothing.
@@ -205,8 +268,13 @@ fn placed(root: Div, direction: DrawerDirection, d: Drawer) -> Div {
             .right(0.0)
             .top(0.0)
             .margin_bottom(96.0)
-            .radius_bottom(10.0),
-        DrawerDirection::Down => base.left(0.0).right(0.0).bottom(0.0).margin_top(96.0).radius_top(10.0),
+            .radius_bottom(edge_corner),
+        DrawerDirection::Down => base
+            .left(0.0)
+            .right(0.0)
+            .bottom(0.0)
+            .margin_top(96.0)
+            .radius_top(edge_corner),
         DrawerDirection::Right => base.top(0.0).bottom(0.0).right(0.0).width(pct(75.0)).max_width(384.0),
         DrawerDirection::Left => base.top(0.0).bottom(0.0).left(0.0).width(pct(75.0)).max_width(384.0),
     };
@@ -220,12 +288,20 @@ fn placed(root: Div, direction: DrawerDirection, d: Drawer) -> Div {
 /// The grab bar atop a bottom drawer.
 fn drawer_handle() -> Div {
     let t = use_theme();
+    let design = use_design();
     div()
         .named("drawer-handle")
         .background(t.bind_ink(crate::theme::Tone::role(ColorRole::Muted)))
         .margin_x(Length::Auto)
         .margin_top(16.0)
-        .height(8.0)
+        .display(move || {
+            if design.drawer().handle == 0.0 {
+                Display::None
+            } else {
+                Display::Block
+            }
+        })
+        .height(move || design.drawer().handle)
         .width(100.0)
         .flex_shrink(0.0)
         .radius(9999.0)
@@ -245,4 +321,125 @@ fn drawer_footer() -> Div {
         .flex_direction(FlexDirection::Column)
         .gap(8.0)
         .padding(16.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design::Corner;
+    use crate::theme::{RadiusStep, ShadowStep};
+    use gui::{Scenario, inspect::OUTSIDE};
+
+    fn node<'a>(scene: &'a Scenario, name: &str) -> &'a gui::layout::FrameNode {
+        scene
+            .last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some(name))
+            .expect("mounted drawer part")
+    }
+
+    #[test]
+    fn rhea_overlay_opens_at_full_opacity() {
+        for fades in [true, false] {
+            let mut scene = Scenario::measuring(
+                || {
+                    drawer(DrawerDirection::Down, "Panel", |p| p)
+                        .trigger(div().child("Open"))
+                        .into_element()
+                },
+                600,
+                400,
+                1.0,
+            )
+            .expect("drawer");
+            scene.act("set overlay motion", || {
+                use_design().update(|d| d.motion.drawer_overlay_fades = fades)
+            });
+            scene.settle().expect("closed drawer");
+            scene.play_motion();
+            scene.click_text("Open").expect("trigger");
+            scene.settle().expect("opening");
+            scene.wait(std::time::Duration::from_millis(100));
+            scene.settle().expect("sample during entry");
+            let opacity = node(&scene, "dialog-overlay").look.opacity;
+            if fades {
+                assert!(opacity > 0.0 && opacity < 1.0, "fade at 100 ms: {opacity}");
+            } else {
+                assert_eq!(opacity, 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn floating_frames_inset_the_surface_inside_the_swipe_box() {
+        for direction in [
+            DrawerDirection::Down,
+            DrawerDirection::Up,
+            DrawerDirection::Right,
+            DrawerDirection::Left,
+        ] {
+            let mut scene = Scenario::measuring(
+                move || {
+                    drawer(direction, "Panel", |p| p.description("Details"))
+                        .default_open(true)
+                        .into_element()
+                },
+                600,
+                400,
+                1.0,
+            )
+            .expect("drawer");
+            let design = use_design();
+            for (name, corner, radius, padding, shadow, handle) in [
+                ("maia", Corner::Step(RadiusStep::Xl4), 26.0, 16.0, ShadowStep::None, 6.0),
+                ("mira", Corner::Step(RadiusStep::Xl), 14.0, 8.0, ShadowStep::None, 6.0),
+                ("luma", Corner::Step(RadiusStep::Xl4), 26.0, 16.0, ShadowStep::Xl, 6.0),
+                (
+                    "rhea",
+                    Corner::Capped(RadiusStep::Xl4, 24.0),
+                    24.0,
+                    16.0,
+                    ShadowStep::Xl,
+                    0.0,
+                ),
+            ] {
+                scene.act("vega", || design.set(crate::design::VEGA));
+                scene.settle().expect("vega");
+                let id = node(&scene, "drawer-content").id;
+                let before = gui::component::stats();
+                scene.act(name, || {
+                    design.update(|d| {
+                        d.parts.drawer.frame = DrawerFrame::Floating {
+                            inset: 8.0,
+                            corner,
+                            padding,
+                        };
+                        d.parts.drawer.shadow = shadow;
+                        d.parts.drawer.handle = handle;
+                        d.motion.drawer_overlay_fades = name != "rhea";
+                    })
+                });
+                scene.settle().expect("floating frame");
+                assert_eq!(before, gui::component::stats());
+                let panel = node(&scene, "drawer-content");
+                assert_eq!(panel.id, id);
+                assert_eq!(panel.look.background, None);
+                let bounds = panel.bounds(OUTSIDE);
+                assert_eq!(
+                    panel.content_box(OUTSIDE),
+                    bounds.inset(padding, padding, padding, padding)
+                );
+                let surface = node(&scene, "drawer-floating-surface");
+                assert_eq!(surface.bounds(OUTSIDE), bounds.inset(8.0, 8.0, 8.0, 8.0));
+                assert_eq!(surface.look.border.left, 1.0);
+                assert_eq!(surface.look.shape.radii().top_left, radius);
+                assert_eq!(surface.look.background, Some(use_theme().color(ColorRole::Popover)));
+                assert_eq!(surface.look.shadows, use_theme().shadow(shadow));
+                if direction == DrawerDirection::Down && handle > 0.0 {
+                    assert_eq!(node(&scene, "drawer-handle").bounds(OUTSIDE).height, handle);
+                }
+            }
+        }
+    }
 }

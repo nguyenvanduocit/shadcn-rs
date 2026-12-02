@@ -39,7 +39,7 @@ use primitives::menu::{Menu, MenuOptions};
 use primitives::{Availability, Item};
 
 use crate::motion::popper;
-use crate::theme::{ColorRole, ThemeHandle, use_theme};
+use crate::theme::{ColorRole, ThemeHandle, Tone, use_theme};
 
 /// What an item looks like and whether it takes input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -103,9 +103,16 @@ impl MenuItem {
 pub(crate) fn menu_row_base(t: ThemeHandle, item: MenuItem) -> Div {
     let design = crate::use_design();
     menu_row(item)
-        .radius(move || t.corner(design.corners().item))
-        .padding_x(move || design.density().menu.item[0])
-        .padding_y(move || design.density().menu.item[1])
+        .radius(move || t.corner(design.menu_row_corner()))
+        .padding(move || {
+            let [x, y] = design.menu_row_padding();
+            gui::style::Edges {
+                left: x,
+                right: x,
+                top: y,
+                bottom: y,
+            }
+        })
         .when(item.inset, |d| d.padding_left(32.0))
         .when(item.variant == MenuItemVariant::Destructive, |d| {
             d.text_color(move || t.color(ColorRole::Destructive))
@@ -132,23 +139,24 @@ pub(crate) fn menu_row(item: MenuItem) -> Div {
 /// highlight moving renders nothing), on top of [`menu_row_base`]:
 /// `focus:bg-accent focus:text-accent-foreground` (the destructive variant:
 /// `text-destructive focus:bg-destructive/10`, `/20` in dark).
-pub(crate) fn menu_lit(d: Div, t: ThemeHandle, item: MenuItem, lit: impl Fn() -> bool + Clone + 'static) -> Div {
-    let text_lit = lit.clone();
-    if item.variant == MenuItemVariant::Destructive {
-        d.background(move || {
-            lit().then(|| {
+pub(crate) fn menu_lit(d: Div, t: ThemeHandle, item: MenuItem, lit: impl Fn() -> bool + 'static) -> Div {
+    crate::base_parts::frame(d, move |style| {
+        let highlighted = lit();
+        if item.variant == MenuItemVariant::Destructive {
+            style.background(highlighted.then(|| {
                 t.color(ColorRole::Destructive)
                     .opacity(if t.scheme() == crate::theme::Scheme::Dark {
                         0.2
                     } else {
                         0.1
                     })
-            })
-        })
-    } else {
-        d.background(move || lit().then(|| t.color(ColorRole::Accent)))
-            .text_color(move || text_lit().then(|| t.color(ColorRole::AccentForeground)))
-    }
+            }))
+        } else {
+            style
+                .background(highlighted.then(|| t.color(ColorRole::Accent)))
+                .text_color(highlighted.then(|| t.color(ColorRole::AccentForeground)))
+        }
+    })
 }
 
 /// The box a checkbox or radio item's mark sits in:
@@ -190,22 +198,34 @@ fn menu_dot(t: ThemeHandle, row: Interaction) -> gui::Element {
 /// rounded-md border p-1`, without its shadow and overflow, which differ.
 pub(crate) fn menu_box(t: ThemeHandle) -> Div {
     let design = crate::use_design();
-    div()
-        .background(move || t.color(ColorRole::Popover))
-        .text_color(move || t.color(ColorRole::PopoverForeground))
+    menu_surface(t)
         .min_width(128.0)
-        .radius(move || t.corner(design.corners().popup))
-        .border(1.0)
-        .border_color(move || t.color(ColorRole::Border))
-        .padding(move || design.density().menu.content)
+        .padding(move || design.menu_panel_padding())
+}
+
+/// A flush panel paints its perimeter outside the box so its rows reach the edges.
+pub(crate) fn menu_surface(t: ThemeHandle) -> Div {
+    let design = crate::use_design();
+    let surface = div()
+        .background(t.bind_ink(Tone::role(ColorRole::Popover)))
+        .text_color(t.bind_ink(Tone::role(ColorRole::PopoverForeground)))
+        .border_color(t.bind_ink(Tone::role(ColorRole::Border)));
+    crate::base_parts::frame(surface, move |style| {
+        let flush = design.flush_menu();
+        style
+            .radius(t.corner(design.menu_popup_corner()))
+            .border(f32::from(!flush))
+            .ring(flush.then(|| Ring::new(1.0, t.ink(design.menu_popup_ring()))))
+    })
 }
 
 /// `bg-border -mx-1 my-1 h-px`.
 pub(crate) fn menu_separator(t: ThemeHandle) -> Div {
+    let design = crate::use_design();
     div()
         .background(move || t.color(ColorRole::Border))
         .margin_x(-4.0)
-        .margin_y(4.0)
+        .margin_y(move || design.menu_panel_padding())
         .height(1.0)
 }
 

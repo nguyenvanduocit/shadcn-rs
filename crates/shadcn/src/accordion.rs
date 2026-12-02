@@ -8,6 +8,7 @@ use primitives::accordion::{Accordion, Section};
 pub use primitives::accordion::{AccordionOptions, SectionItem};
 use primitives::use_direction;
 
+use crate::design::{AccordionFrame, use_design};
 use crate::focus::StateLook;
 use crate::part::{Brand, ScopedPart};
 use crate::theme::{ColorRole, use_theme};
@@ -78,7 +79,21 @@ fn root(
             }
         })
     });
-    div().named("accordion").child(once::component(move || setup()))
+    let design = use_design();
+    let theme = use_theme();
+    let boxed = move || matches!(design.accordion().frame, AccordionFrame::Boxed { .. });
+    div()
+        .named("accordion")
+        .text_size(move || theme.text(design.text().body).size)
+        .line_height(move || theme.text(design.text().body).line_height)
+        .border(move || if boxed() { 1.0 } else { 0.0 })
+        .border_color(move || boxed().then(|| theme.color(ColorRole::Border)))
+        .overflow(move || if boxed() { Overflow::Hidden } else { Overflow::Visible })
+        .radius(move || match design.accordion().frame {
+            AccordionFrame::Divided { .. } => 0.0,
+            AccordionFrame::Boxed { corner, .. } => theme.corner(corner),
+        })
+        .child(once::component(move || setup()))
 }
 
 impl<'s> AccordionCx<'s> {
@@ -90,9 +105,14 @@ impl<'s> AccordionCx<'s> {
     ) -> AccordionItem<'s> {
         let section = self.accordion.section(options);
         let theme = use_theme();
+        let design = use_design();
         AccordionItem {
             root: div()
                 .named("accordion-item")
+                .background(move || match design.accordion().frame {
+                    AccordionFrame::Boxed { open, .. } if section.is_open() => Some(theme.ink(open)),
+                    _ => None,
+                })
                 .border_bottom(1.0)
                 .border_color(move || theme.color(ColorRole::Border))
                 .children(
@@ -113,20 +133,24 @@ impl<'s> SectionCx<'s> {
     pub fn trigger(&self, label: impl IntoElement) -> SectionPart<'s> {
         let section = self.section;
         let theme = use_theme();
+        let design = use_design();
+        let divided = move || matches!(design.accordion().frame, AccordionFrame::Divided { .. });
         let trigger = div()
             .named("accordion-trigger")
             .display(Display::Flex)
             .flex(Flex::grow(1.0))
             .align_items(Align::Start)
             .justify_content(Justify::Between)
-            .gap(16.0)
-            .radius(8.0)
-            .border(1.0)
+            .gap(move || if divided() { 16.0 } else { 24.0 })
+            .radius(move || if divided() { 8.0 } else { 0.0 })
+            .border(move || if divided() { 1.0 } else { 0.0 })
             .border_color(gui::Color::TRANSPARENT)
-            .padding_y(16.0)
+            .padding_x(move || horizontal_padding(design.accordion().frame))
+            .padding_y(move || match design.accordion().frame {
+                AccordionFrame::Divided { trigger_y } => trigger_y,
+                AccordionFrame::Boxed { padding, .. } => padding,
+            })
             .text_align(TextAlign::Left)
-            .text_size(14.0)
-            .line_height(20.0)
             .font_weight(500)
             .transition(Properties::ALL)
             .with_interaction(|d, i| {
@@ -153,15 +177,27 @@ impl<'s> SectionCx<'s> {
 
     /// Wraps the body in a panel whose visibility follows the section trigger.
     pub fn content(&self, inner: impl IntoElement) -> SectionPart<'s> {
+        let design = use_design();
         let panel = div()
             .named("accordion-content")
             .overflow(Overflow::Hidden)
-            .text_size(14.0)
-            .line_height(20.0)
             .animation(Animation::accordion_down().after_mount(true))
             .exit_animation(Animation::accordion_up())
             .child(div().padding_top(0.0).padding_bottom(16.0).child(inner));
-        ScopedPart::new(self.section.content(panel))
+        // The inset belongs to the mounted section. Opening a panel reads
+        // only its own state, including when the section's design changed.
+        ScopedPart::new(
+            div()
+                .padding_x(move || horizontal_padding(design.accordion().frame))
+                .child(self.section.content(panel)),
+        )
+    }
+}
+
+fn horizontal_padding(frame: AccordionFrame) -> f32 {
+    match frame {
+        AccordionFrame::Divided { .. } => 0.0,
+        AccordionFrame::Boxed { padding, .. } => padding,
     }
 }
 
@@ -189,6 +225,92 @@ mod tests {
     fn key(s: &mut Scenario, k: NamedKey) {
         s.press(k, Modifiers::default());
         s.settle().expect("settled");
+    }
+
+    fn node<'a>(scene: &'a Scenario, name: &str) -> &'a gui::layout::FrameNode {
+        scene
+            .last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some(name))
+            .expect("mounted accordion part")
+    }
+
+    #[test]
+    fn boxed_frames_preserve_the_open_panel_and_focused_trigger() {
+        use crate::design::Corner;
+        use crate::theme::{Ink, RadiusStep, Tone};
+        use gui::inspect::OUTSIDE;
+
+        let mut s = Scenario::measuring(
+            || {
+                accordion(
+                    Bind::default_value(Some("A".to_owned())),
+                    AccordionOptions::default(),
+                    |root| {
+                        ["A", "B"]
+                            .into_iter()
+                            .map(|label| {
+                                root.item(SectionItem::new(label.to_owned()), |item| {
+                                    vec![item.trigger(label), item.content("Details")]
+                                })
+                            })
+                            .collect()
+                    },
+                )
+                .into_element()
+            },
+            400,
+            300,
+            1.0,
+        )
+        .expect("accordion");
+        let design = use_design();
+        let open = Tone::of(Ink::Alpha(ColorRole::Muted, 0.5));
+        for (name, step, padding, radius) in [
+            ("maia", RadiusStep::Xl2, 16.0, 18.0),
+            ("mira", RadiusStep::Md, 8.0, 8.0),
+            ("luma", RadiusStep::Xl2, 16.0, 18.0),
+            ("rhea", RadiusStep::Xl2, 16.0, 18.0),
+        ] {
+            s.act("vega", || design.set(crate::design::VEGA));
+            s.settle().expect("vega frame");
+            if focused_trigger(&mut s).is_none() {
+                key(&mut s, NamedKey::Tab);
+            }
+            let trigger = node(&s, "accordion-trigger").id;
+            let panel = node(&s, "accordion-content").id;
+            let before = gui::component::stats();
+            s.act(name, || {
+                design.update(|d| {
+                    d.parts.accordion.frame = AccordionFrame::Boxed {
+                        corner: Corner::Step(step),
+                        padding,
+                        open,
+                    }
+                })
+            });
+            s.settle().expect("boxed frame");
+            assert_eq!(before, gui::component::stats());
+            assert_eq!(focused_trigger(&mut s).as_deref(), Some("A"));
+            let frame = node(&s, "accordion");
+            assert_eq!(frame.look.shape.radii().top_left, radius);
+            assert_eq!(frame.look.border.left, 1.0);
+            let control = node(&s, "accordion-trigger");
+            let body = node(&s, "accordion-content");
+            assert_eq!((control.id, body.id), (trigger, panel));
+            assert_eq!(control.content_box(OUTSIDE).y - control.bounds(OUTSIDE).y, padding);
+            assert_eq!(body.bounds(OUTSIDE).x - control.bounds(OUTSIDE).x, padding);
+            let rows: Vec<_> = s
+                .last()
+                .nodes
+                .iter()
+                .filter(|n| n.name == Some("accordion-item"))
+                .collect();
+            assert!(rows[0].clipper.is_some());
+            assert_eq!(rows[0].look.background, Some(use_theme().ink(open)));
+            assert_eq!(rows[1].look.background, None);
+        }
     }
 
     #[test]

@@ -7489,6 +7489,7 @@ pub const fn shadcn::design::DialogParts::footer(self, shadcn::design::Footer) -
 pub const fn shadcn::design::DialogParts::max_width(self, f32) -> Self
 pub const fn shadcn::design::DrawerParts::frame(self, shadcn::design::DrawerFrame) -> Self
 pub const fn shadcn::design::DrawerParts::handle(self, f32) -> Self
+pub const fn shadcn::design::DrawerParts::shadow(self, shadcn::theme::ShadowStep) -> Self
 pub const fn shadcn::design::Elevation::card(self, shadcn::design::Level) -> Self
 pub const fn shadcn::design::Elevation::control(self, shadcn::theme::ShadowStep) -> Self
 pub const fn shadcn::design::Elevation::modal(self, shadcn::design::Level) -> Self
@@ -7506,6 +7507,8 @@ pub const fn shadcn::design::EmptyParts::title(self, shadcn::design::TextRole) -
 pub const fn shadcn::design::Field::disabled_fill(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::Field::fill(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::Field::hover_fill(self, shadcn::theme::Tone) -> Self
+pub const fn shadcn::design::Field::invalid_border(self, shadcn::theme::Tone) -> Self
+pub const fn shadcn::design::Field::invalid_ring_at_rest(self, bool) -> Self
 pub const fn shadcn::design::Field::kind(self, shadcn::design::FieldKind) -> Self
 pub const fn shadcn::design::Field::multiline_padding(self, [f32; 2]) -> Self
 pub const fn shadcn::design::Field::padding(self, [f32; 2]) -> Self
@@ -12144,6 +12147,7 @@ pub shadcn::design::DrawerFrame::Floating::inset: f32
 pub shadcn::design::DrawerFrame::Floating::padding: f32
 pub shadcn::design::DrawerParts::frame: shadcn::design::DrawerFrame
 pub shadcn::design::DrawerParts::handle: f32
+pub shadcn::design::DrawerParts::shadow: shadcn::theme::ShadowStep
 pub shadcn::design::Elevation::card: shadcn::design::Level
 pub shadcn::design::Elevation::control: shadcn::theme::ShadowStep
 pub shadcn::design::Elevation::modal: shadcn::design::Level
@@ -12161,6 +12165,8 @@ pub shadcn::design::EmptyParts::title: shadcn::design::TextRole
 pub shadcn::design::Field::disabled_fill: shadcn::theme::Tone
 pub shadcn::design::Field::fill: shadcn::theme::Tone
 pub shadcn::design::Field::hover_fill: shadcn::theme::Tone
+pub shadcn::design::Field::invalid_border: shadcn::theme::Tone
+pub shadcn::design::Field::invalid_ring_at_rest: bool
 pub shadcn::design::Field::kind: shadcn::design::FieldKind
 pub shadcn::design::Field::multiline_padding: [f32; 2]
 pub shadcn::design::Field::padding: [f32; 2]

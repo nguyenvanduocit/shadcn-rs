@@ -246,8 +246,9 @@ impl<K> FormControl for Node<K> {
 
 impl FormControl for crate::input::Input {
     fn invalid<M>(self, invalid: impl gui::value::IntoValue<bool, M>) -> Self {
-        let invalid = Prop(invalid.into_value());
-        self.map(move |el| el.invalid(invalid.clone()))
+        let mut field = self;
+        field.invalid = Prop(invalid.into_value());
+        field
     }
 }
 

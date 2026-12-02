@@ -157,41 +157,33 @@ pub fn select<M: SelectModel>(
 }
 
 fn trigger_box() -> Div {
-    let th = use_theme();
     let design = use_design();
     let i = Interaction::new();
-    div()
+    let look = crate::input::FieldLook::new();
+    look.state(look.surface(div()), move || i.focus_visible(), || false)
         .named("select-trigger")
         .interaction(i)
         .transition(Properties::COLOR | Properties::SHADOW)
-        .bound_focus_ring(i, move || th.color(ColorRole::Input))
-        .background(move || {
-            let t = th.colors();
-            t.dark.then(|| t.input.opacity(if i.hovered() { 0.5 } else { 0.3 }))
-        })
+        .background(move || look.fill(false, i.hovered()))
         .display(Display::Flex)
         .align_items(Align::Center)
         .justify_content(Justify::Between)
         .gap(8.0)
-        .radius(8.0)
-        .border(1.0)
-        .padding_left(move || design.select().trigger_start(design.field().padding[0]))
-        .padding_right(move || design.select().trigger_end)
-        .padding_y(8.0)
+        .padding(move || {
+            let select = design.select();
+            gui::style::Edges {
+                left: select.trigger_start(design.field().padding[0]),
+                right: select.trigger_end,
+                top: 8.0,
+                bottom: 8.0,
+            }
+        })
         .text_size(14.0)
         .line_height(20.0)
         .nowrap(true)
-        .shadow(
-            Shadow::default()
-                .x(0.0)
-                .y(1.0)
-                .blur(2.0)
-                .spread(0.0)
-                .color(Color::BLACK.opacity(0.05)),
-        )
         .cursor_disabled(i)
         .dim_disabled(i, 0.5)
-        .height(36.0)
+        .height(move || design.size().default_size)
 }
 
 impl<M: SelectModel> SelectRoot<M> {
@@ -216,9 +208,10 @@ impl<M: SelectModel> SelectRoot<M> {
 
     /// The trigger's height (`size="sm"`: 32px; 36px by default).
     pub fn size(self, size: SelectSize) -> Self {
+        let design = use_design();
         match size {
-            SelectSize::Default => self.height(36.0),
-            SelectSize::Sm => self.height(32.0),
+            SelectSize::Default => self.height(move || design.size().default_size),
+            SelectSize::Sm => self.height(move || design.size().sm),
         }
     }
 
@@ -259,34 +252,14 @@ impl<M: SelectModel> SelectRoot<M> {
     /// Marks the input as invalid when the supplied value is true.
     pub fn invalid<K>(mut self, invalid: impl IntoValue<bool, K>) -> Self {
         let invalid = invalid.into_value();
-        let th = use_theme();
+        let look = crate::input::FieldLook::new();
         self.trigger = self.trigger.with_interaction(move |d, i| {
-            let border = invalid.clone();
             let aria = invalid.clone();
-            d.aria_invalid(move || flag(&aria))
-                .border_color(move || {
-                    let t = th.colors();
-                    if flag(&border) {
-                        t.destructive
-                    } else if i.focus_visible() {
-                        t.ring
-                    } else {
-                        t.input
-                    }
-                })
-                .ring(move || {
-                    i.focus_visible().then(|| {
-                        let t = th.colors();
-                        Ring::new(
-                            3.0,
-                            if flag(&invalid) {
-                                t.destructive.opacity(if t.dark { 0.4 } else { 0.2 })
-                            } else {
-                                t.ring.opacity(0.5)
-                            },
-                        )
-                    })
-                })
+            look.state(
+                d.aria_invalid(move || flag(&aria)),
+                move || i.focus_visible(),
+                move || flag(&invalid),
+            )
         });
         self
     }
@@ -407,18 +380,13 @@ impl<'s, M: SelectModel> SelectCx<'s, M> {
 
 fn content_box() -> Div {
     let th = use_theme();
-    div()
+    crate::dropdown_menu::menu_surface(th)
         .named("select-content")
-        .background(th.bind_ink(Tone::role(ColorRole::Popover)))
-        .text_color(th.bind_ink(Tone::role(ColorRole::PopoverForeground)))
         .position(Position::Relative)
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .min_width(128.0)
         .overflow(Overflow::Hidden)
-        .radius(8.0)
-        .border(1.0)
-        .border_color(th.bind_ink(Tone::role(ColorRole::Border)))
         .shadow([
             Shadow::default()
                 .x(0.0)
@@ -486,6 +454,7 @@ trait Parts {
 fn content_tree(parts: &dyn Parts, root: Div, items: Div, aligned: bool) -> Element {
     // The root's column stretches the viewport across it (`w-full`): a
     // percentage would resolve before the root's min width applies.
+    let design = use_design();
     let viewport = parts.viewport(
         items
             .named("select-viewport")
@@ -493,7 +462,7 @@ fn content_tree(parts: &dyn Parts, root: Div, items: Div, aligned: bool) -> Elem
             .overflow_y(Overflow::Scroll)
             .overflow_x(Overflow::Hidden)
             .scrollbar_hidden(true)
-            .padding(4.0),
+            .padding(move || design.menu_panel_padding()),
         aligned,
     );
     let root = root
@@ -577,14 +546,8 @@ impl<'s, M: SelectModel> ContentCx<'s, M> {
 
     /// `bg-border pointer-events-none -mx-1 my-1 h-px`.
     pub fn separator(self) -> OptionPart<'s> {
-        let th = use_theme();
         ScopedPart::new(primitives::select::separator(
-            div()
-                .background(th.bind_ink(Tone::role(ColorRole::Border)))
-                .margin_x(-4.0)
-                .margin_y(4.0)
-                .height(1.0)
-                .named("select-separator"),
+            crate::dropdown_menu::menu_separator(use_theme()).named("select-separator"),
         ))
     }
 
@@ -835,6 +798,52 @@ mod tests {
             text("probe")
         })
         .into_element()
+    }
+
+    #[test]
+    fn frame_review_open_select_switches_to_square_ring() {
+        let mut scene = Scenario::measuring(
+            || {
+                select(Bind::default_value(None::<String>), |cx| {
+                    vec![
+                        cx.value("Pick"),
+                        cx.content(|c| vec![c.item("a", "A").finish()]).finish(),
+                    ]
+                })
+                .default_open(true)
+                .into_element()
+            },
+            320,
+            200,
+            1.0,
+        )
+        .unwrap();
+        scene.settle().unwrap();
+        let popup = |scene: &Scenario| {
+            scene
+                .last()
+                .nodes
+                .iter()
+                .find(|n| n.name == Some("select-content"))
+                .unwrap()
+                .clone()
+        };
+        let before = popup(&scene);
+        scene.act("flush", || {
+            use_design().update(|d| {
+                d.parts.menu.frame = crate::design::MenuFrame::Flush;
+                d.corners.popup = crate::design::Corner::None;
+            })
+        });
+        scene.settle().unwrap();
+        let after = popup(&scene);
+        assert_eq!(after.id, before.id);
+        assert_eq!(after.look.shape.radii(), gui::style::Corners::all(0.0));
+        assert_eq!(after.look.border, gui::style::Edges::all(0.0));
+        assert_eq!(
+            after.look.ring,
+            Some(Ring::new(1.0, use_theme().color(ColorRole::Foreground).opacity(0.1)))
+        );
     }
 
     #[test]

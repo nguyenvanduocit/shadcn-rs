@@ -11,6 +11,7 @@ use gui::prelude::*;
 pub struct Parts<'scope, Kind> {
     node: Div,
     pub(crate) kind: Kind,
+    pub(crate) card_footer: Option<crate::card::FooterOwner<'scope>>,
     brand: Brand<'scope>,
 }
 
@@ -18,10 +19,28 @@ pub struct Parts<'scope, Kind> {
 #[non_exhaustive]
 pub struct Content;
 
+/// Install the frame as one reactive style before applying the caller's part overrides.
+pub(crate) fn frame(node: Div, style: impl Fn(gui::Style) -> gui::Style + 'static) -> Div {
+    match node.into_element().restyle(style) {
+        gui::Element::Div(node) => std::rc::Rc::unwrap_or_clone(node),
+        element => gui::div().child(element),
+    }
+}
+
 pub(crate) fn build<K>(node: Div, kind: K, f: impl for<'s> FnOnce(Parts<'s, K>) -> Parts<'s, K>) -> Div {
+    build_with_card_footer(node, kind, None, f)
+}
+
+pub(crate) fn build_with_card_footer<K>(
+    node: Div,
+    kind: K,
+    card_footer: Option<crate::card::FooterOwner<'_>>,
+    f: impl for<'s> FnOnce(Parts<'s, K>) -> Parts<'s, K>,
+) -> Div {
     f(Parts {
         node,
         kind,
+        card_footer,
         brand: Default::default(),
     })
     .node

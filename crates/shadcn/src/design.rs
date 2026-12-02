@@ -523,6 +523,10 @@ pub enum FieldKind {
 pub struct Field {
     /// Chooses an outline, filled box or underline for field controls.
     pub kind: FieldKind,
+    /// Border tone of an invalid field, resolved in the active scheme.
+    pub invalid_border: Tone,
+    /// Show the invalid ring even while the field lacks focus.
+    pub invalid_ring_at_rest: bool,
     /// Scheme-dependent colour applied to the field fill.
     pub fill: Tone,
     /// Select's fill under the pointer.
@@ -546,6 +550,8 @@ impl Default for Field {
 impl Field {
     setters!(const
         kind: FieldKind,
+        invalid_border: Tone,
+        invalid_ring_at_rest: bool,
         fill: Tone,
         hover_fill: Tone,
         disabled_fill: Tone,

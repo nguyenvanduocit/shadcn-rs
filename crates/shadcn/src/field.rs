@@ -298,12 +298,13 @@ pub fn field_set() -> FieldStack {
 /// Fields stacked with room between them.
 #[must_use]
 pub fn field_group() -> Div {
+    let design = crate::use_design();
     div()
         .named("field-group")
         .width(pct(100.0))
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
-        .gap(28.0)
+        .gap(move || design.density().field_group)
 }
 
 /// A group of checkbox fields, set close together

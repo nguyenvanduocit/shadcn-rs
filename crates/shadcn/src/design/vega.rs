@@ -128,6 +128,8 @@ pub const VEGA: Design = Design {
     },
     field: Field {
         kind: FieldKind::Outline,
+        invalid_border: Tone::role(crate::theme::ColorRole::Destructive),
+        invalid_ring_at_rest: false,
         fill: Tone {
             light: Ink::Clear,
             dark: Ink::Alpha(Input, 0.3),
@@ -295,9 +297,10 @@ pub const VEGA: Design = Design {
         },
         drawer: DrawerParts {
             frame: DrawerFrame::Edge {
-                corner: Corner::Step(Xl),
+                corner: Corner::Px(10.0),
             },
-            handle: 6.0,
+            shadow: ShadowStep::None,
+            handle: 8.0,
         },
         empty: EmptyParts {
             media_corner: Corner::Step(Lg),

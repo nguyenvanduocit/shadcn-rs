@@ -11,7 +11,7 @@ use crate::focus::StateLook;
 use crate::form::{Prop, with_style_from};
 use gui::prelude::*;
 use gui::value::IntoValue;
-use gui::{Bind, Color, Div, Icon, Model, div, icon};
+use gui::{Bind, Div, Icon, Model, div, icon};
 use primitives::Availability;
 pub use primitives::input_otp::OtpPattern;
 use primitives::input_otp::{Otp, OtpConfig};
@@ -123,6 +123,8 @@ pub struct CodeSlot<C> {
 impl<C> CodeSlot<C> {
     pub(crate) fn new(index: usize) -> Self {
         let theme = crate::use_theme();
+        let design = crate::use_design();
+        let look = crate::input::FieldLook::new();
         Self {
             index,
             invalid: Prop::fixed(false),
@@ -130,7 +132,7 @@ impl<C> CodeSlot<C> {
             root: div()
                 .position(Position::Relative)
                 .display(Display::Flex)
-                .size(36.0)
+                .size(move || design.size().default_size)
                 .align_items(Align::Center)
                 .justify_content(Justify::Center)
                 .border_top(1.0)
@@ -138,18 +140,8 @@ impl<C> CodeSlot<C> {
                 .border_right(1.0)
                 .text_size(14.0)
                 .line_height(20.0)
-                .shadow(
-                    Shadow::default()
-                        .x(0.0)
-                        .y(1.0)
-                        .blur(2.0)
-                        .spread(0.0)
-                        .color(Color::BLACK.opacity(0.05)),
-                )
-                .background(move || {
-                    let t = theme.colors();
-                    t.dark.then(|| t.input.opacity(0.3))
-                }),
+                .shadow(move || theme.shadow(design.elevation().control))
+                .background(move || look.fill(false, false)),
         }
     }
 
@@ -168,12 +160,16 @@ impl<C> CodeSlot<C> {
         let t = crate::use_theme();
         let invalid = self.invalid;
         let border = invalid.clone();
+        let edge = invalid.clone();
         let ring = invalid.clone();
+        let look = crate::input::FieldLook::new();
         self.root
             .aria_invalid(invalid)
             .border_color(move || {
                 let t = t.colors();
-                if border.get() {
+                if look.underline() {
+                    gui::Color::TRANSPARENT
+                } else if border.get() {
                     t.destructive
                 } else if active() {
                     t.ring
@@ -181,19 +177,8 @@ impl<C> CodeSlot<C> {
                     t.input
                 }
             })
-            .ring(move || {
-                active().then(|| {
-                    let t = t.colors();
-                    Ring::new(
-                        3.0,
-                        if ring.get() {
-                            t.destructive.opacity(if t.dark { 0.4 } else { 0.2 })
-                        } else {
-                            t.ring.opacity(0.5)
-                        },
-                    )
-                })
-            })
+            .edge_bar(move || look.edge(active(), edge.get()))
+            .ring(move || if active() { look.ring(true, ring.get()) } else { None })
             .child(gui::text_bound(move || shown.get().unwrap_or_default()))
             .child(fake_caret(move || shown.get().is_none() && active()))
     }
@@ -215,9 +200,19 @@ pub struct CodeGroup<C> {
 
 /// Collects indexed slots into an aligned visual group.
 pub fn input_otp_group<C>(slots: impl IntoIterator<Item = CodeSlot<C>>) -> CodeGroup<C> {
+    let design = crate::use_design();
+    let look = crate::input::FieldLook::new();
+    let slots: Vec<_> = slots.into_iter().collect();
+    let flags: Vec<_> = slots.iter().map(|s| s.invalid.clone()).collect();
     CodeGroup {
-        slots: slots.into_iter().collect(),
-        root: div().align_items(Align::Center),
+        slots,
+        root: div()
+            .ring(move || look.ring(false, flags.iter().any(Prop::get)))
+            .align_items(Align::Center)
+            .gap(move || match design.otp().slots {
+                crate::design::OtpSlots::Joined => 0.0,
+                crate::design::OtpSlots::Separate { gap } => gap,
+            }),
     }
 }
 
@@ -248,11 +243,21 @@ impl<C> CodePart<C> {
             Self::Separator(d) => d,
             Self::Group(group) => {
                 let count = group.slots.len();
+                let design = crate::use_design();
+                let theme = crate::use_theme();
+                let corner = move || theme.corner(design.corners().field);
                 let row = gui::row(|lay| {
                     for (i, s) in group.slots.into_iter().enumerate() {
-                        let s = if i == 0 { s.radius_left(8.0).border_left(1.0) } else { s };
+                        let s = s.border_left(move || {
+                            if i == 0 || matches!(design.otp().slots, crate::design::OtpSlots::Separate { .. }) {
+                                1.0
+                            } else {
+                                0.0
+                            }
+                        });
+                        let s = if i == 0 { s.radius_left(corner) } else { s };
                         let s = if i.saturating_add(1) == count {
-                            s.radius_right(8.0)
+                            s.radius_right(corner)
                         } else {
                             s
                         };

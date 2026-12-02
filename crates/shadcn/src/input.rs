@@ -55,6 +55,8 @@ pub struct Input {
     read_only: Prop<bool>,
     disabled: Prop<bool>,
     multiline: bool,
+    pub(crate) framed: bool,
+    pub(crate) invalid: Prop<bool>,
     refine: Option<Refine>,
 }
 
@@ -75,6 +77,8 @@ impl Input {
             read_only: Prop::fixed(false),
             disabled: Prop::fixed(false),
             multiline: false,
+            framed: true,
+            invalid: Prop::fixed(false),
             refine: None,
         }
     }
@@ -161,46 +165,47 @@ impl Input {
         self
     }
 
-    fn render(&self, field: &TextField) -> TextInput {
+    fn render(&self, field: &TextField) -> Element {
         let t = use_theme();
+        let look = FieldLook::new();
+        let invalid = self.invalid.clone();
+        let off = self.disabled.clone();
+        let framed = self.framed;
         let mut el = text_input(field);
         let (style, bindings) = el.style_and_bindings();
         *style = self.style.clone();
         if let Some(bindings) = bindings {
             *bindings = self.bindings.clone();
         }
+        let i = Interaction::new();
         let el = el
+            .interaction(i)
+            .aria_invalid(invalid.clone())
             .disabled(self.disabled.clone())
             .named(self.name)
             .placeholder(self.placeholder.clone())
             .placeholder_color(move || t.color(ColorRole::MutedForeground))
             .selection_color(move || t.color(ColorRole::Primary).opacity(0.35))
             .input_type(self.input_type.clone())
-            .with_interaction(|mut d, i| {
-                let (style, bindings) = d.style_and_bindings();
-                let style = style.clone();
-                let bindings = bindings.cloned().unwrap_or_default();
-                d.border_color(move || {
-                    if i.focus_visible() {
-                        Some(t.color(ColorRole::Ring))
-                    } else {
-                        let mut style = style.clone();
-                        bindings.apply_to(&mut style);
-                        style.border_color
-                    }
-                })
-                .ring(move || {
-                    i.focus_visible()
-                        .then(|| Ring::new(3.0, t.color(ColorRole::Ring).opacity(0.5)))
-                })
-                .dim_disabled(i, 0.5)
-                .cursor_disabled(i)
-            })
             .when(self.multiline, TextInput::multiline)
-            .read_only(self.read_only.clone());
-        match &self.refine {
-            Some(f) => f(el),
-            None => el,
+            .read_only(self.read_only.clone())
+            .into_element()
+            .restyle(move |mut s| {
+                let focus = i.focus_visible();
+                let error = invalid.get();
+                if framed && off.get() && look.design.field().disabled_fill != look.design.field().fill {
+                    s = s.background(look.fill(true, false));
+                }
+                if focus || error {
+                    s = s.border_color(look.border(focus, error));
+                }
+                s.edge_bar(look.edge(focus, error))
+                    .ring(look.ring(focus, error))
+                    .when(i.disabled(), |s| s.opacity(0.5).cursor(Cursor::NotAllowed))
+            });
+        match (el, &self.refine) {
+            (Element::Input(input), Some(refine)) => refine(Rc::unwrap_or_clone(input)).into_element(),
+            (el, _) => el,
         }
     }
 }
@@ -235,6 +240,7 @@ impl IntoElement for Input {
 /// value as a [`TimeInput`]: `.model(…)` or `.default_value("10:30:00")`.
 #[must_use]
 pub fn input_time() -> TimeInput {
+    let look = FieldLook::new();
     let t = use_theme();
     frame(time_input())
         .map_field(move |d, i| {
@@ -250,21 +256,7 @@ pub fn input_time() -> TimeInput {
             .text_color_while(move || i.focused(), Color::BLACK)
         })
         // `focus-visible:` matches the input while one of its fields holds focus.
-        .map_root(|d| {
-            d.with_interaction(|d, i| {
-                d.border_color(move || {
-                    t.color(if i.focus_within() {
-                        ColorRole::Ring
-                    } else {
-                        ColorRole::Input
-                    })
-                })
-                .ring(move || {
-                    i.focus_within()
-                        .then(|| Ring::new(3.0, t.color(ColorRole::Ring).opacity(0.5)))
-                })
-            })
-        })
+        .map_root(|d| d.with_interaction(|d, i| look.state(d, move || i.focus_within(), || false)))
 }
 
 /// A file input showing the file in `chosen`: the browser's "Choose File"
@@ -274,7 +266,7 @@ pub fn input_time() -> TimeInput {
 /// opens one sets `chosen`.
 #[must_use]
 pub fn input_file(chosen: Signal<Option<String>>) -> Div {
-    let t = use_theme();
+    let look = FieldLook::new();
     // One line from the content box's top: the 28px button overhangs the
     // 26px box below, and the name sits on the button's baseline.
     let line = || div().height(28.0).display(Display::Flex).align_items(Align::Center);
@@ -283,7 +275,7 @@ pub fn input_file(chosen: Signal<Option<String>>) -> Div {
         .align_items(Align::Start)
         .focusable()
         .with_interaction(|d, i| {
-            d.bound_focus_ring(i, move || t.color(ColorRole::Input))
+            look.state(d, move || i.focus_visible(), || false)
                 .dim_disabled(i, 0.5)
                 .cursor_disabled(i)
         })
@@ -297,35 +289,122 @@ pub fn input_file(chosen: Signal<Option<String>>) -> Div {
 /// border bg-transparent px-3 py-1 md:text-sm shadow-xs dark:bg-input/30`.
 fn frame<S: Styled>(el: S) -> S {
     let t = use_theme();
-    let design = use_design();
-    el.transition(Properties::COLOR | Properties::SHADOW)
+    let look = FieldLook::new();
+    let design = look.design;
+    look.surface(el)
+        .transition(Properties::COLOR | Properties::SHADOW)
         .text_color(move || t.color(ColorRole::Foreground))
-        .border_color(move || t.color(ColorRole::Input))
-        .height(36.0)
+        .height(move || design.size().default_size)
         .width(pct(100.0))
         .min_width(0.0)
-        .radius(8.0)
-        .border(1.0)
-        .background(move || {
-            let colors = t.colors();
-            if colors.dark {
-                colors.input.opacity(0.3)
-            } else {
-                Color::TRANSPARENT
-            }
-        })
-        .padding_x(move || design.field().padding[0])
-        .padding_y(move || design.field().padding[1])
+        .padding(move || look.padding(false))
         .text_size(14.0)
         .line_height(20.0)
-        .shadow(
-            Shadow::default()
-                .x(0.0)
-                .y(1.0)
-                .blur(2.0)
-                .spread(0.0)
-                .color(Color::BLACK.opacity(0.05)),
-        )
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct FieldLook {
+    design: crate::design::DesignHandle,
+    theme: crate::theme::ThemeHandle,
+}
+
+impl FieldLook {
+    pub(crate) fn new() -> Self {
+        Self {
+            design: use_design(),
+            theme: use_theme(),
+        }
+    }
+
+    pub(crate) fn underline(self) -> bool {
+        self.design.field().kind == crate::design::FieldKind::Underline
+    }
+
+    pub(crate) fn edge(self, focused: bool, invalid: bool) -> Option<EdgeBar> {
+        self.underline()
+            .then(|| EdgeBar::new(gui::Side::Bottom, 1.0, self.stroke(focused, invalid)))
+    }
+
+    fn stroke(self, focused: bool, invalid: bool) -> Color {
+        if invalid {
+            self.theme.ink(self.design.field().invalid_border)
+        } else {
+            self.theme
+                .color(if focused { ColorRole::Ring } else { ColorRole::Input })
+        }
+    }
+
+    pub(crate) fn border(self, focused: bool, invalid: bool) -> Color {
+        if self.underline() || (!focused && !invalid && self.design.field().kind == crate::design::FieldKind::Filled) {
+            Color::TRANSPARENT
+        } else {
+            self.stroke(focused, invalid)
+        }
+    }
+
+    pub(crate) fn state<S: Styled>(
+        self,
+        el: S,
+        focused: impl Fn() -> bool + Copy + 'static,
+        invalid: impl Fn() -> bool + Clone + 'static,
+    ) -> S {
+        let border = invalid.clone();
+        let edge = invalid.clone();
+        el.border_color(move || self.border(focused(), border()))
+            .edge_bar(move || self.edge(focused(), edge()))
+            .ring(move || self.ring(focused(), invalid()))
+    }
+
+    pub(crate) fn ring(self, focused: bool, invalid: bool) -> Option<Ring> {
+        use crate::design::FieldKind;
+        let kind = self.design.field().kind;
+        if kind == FieldKind::Underline || !(focused || invalid && self.design.field().invalid_ring_at_rest) {
+            return None;
+        }
+        let focus = self.design.focus();
+        Some(Ring::new(
+            focus.ring,
+            if invalid {
+                self.theme.ink(crate::design::INVALID.ring)
+            } else {
+                self.theme.color(ColorRole::Ring).opacity(focus.ring_alpha)
+            },
+        ))
+    }
+
+    pub(crate) fn fill(self, disabled: bool, hovered: bool) -> Color {
+        let field = self.design.field();
+        self.theme.ink(if disabled {
+            field.disabled_fill
+        } else if hovered {
+            field.hover_fill
+        } else {
+            field.fill
+        })
+    }
+
+    pub(crate) fn padding(self, multiline: bool) -> gui::style::Edges<f32> {
+        let field = self.design.field();
+        let [x, y] = if multiline {
+            field.multiline_padding
+        } else {
+            field.padding
+        };
+        gui::style::Edges {
+            left: x,
+            right: x,
+            top: y,
+            bottom: y,
+        }
+    }
+
+    pub(crate) fn surface<S: Styled>(self, el: S) -> S {
+        el.border(1.0)
+            .border_color(move || self.border(false, false))
+            .radius(move || self.theme.corner(self.design.corners().field))
+            .background(move || self.fill(false, false))
+            .shadow(move || self.theme.shadow(self.design.elevation().control))
+    }
 }
 
 /// A time input being built ([`input_time`]): Chrome's hour, minute and
@@ -542,4 +621,240 @@ fn segment_row(segments: TimeField, look: Option<SegmentLook>, sizing: bool) -> 
         );
     })
     .align_items(Align::Center)
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+    use crate::design::{Corner, FieldKind, MenuFrame, OtpSlots};
+    use crate::form::FormControl;
+    use crate::theme::{Ink, Scheme, Tone};
+    use gui::inspect::OUTSIDE;
+
+    fn node<'a>(s: &'a gui::Scenario, name: &str) -> &'a gui::layout::FrameNode {
+        s.last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some(name))
+            .expect("mounted frame")
+    }
+
+    #[test]
+    fn field_and_slot_frames_follow_design_without_losing_the_edit() {
+        let field = TextField::new("");
+        let invalid = Signal::new(false);
+        let grouped = TextField::new("");
+        let mut s = gui::Scenario::measuring(
+            move || {
+                div()
+                    .child(input().field(field).named("editing").invalid(move || invalid.get()))
+                    .child(crate::textarea().disabled(true).named("disabled"))
+                    .child(
+                        crate::native_select(vec![crate::native_select_option("a", "A")])
+                            .invalid(move || invalid.get()),
+                    )
+                    .child(crate::input_group(
+                        crate::input_group_input(&grouped).invalid(move || invalid.get()),
+                    ))
+                    .child(crate::input_otp().child(crate::input_otp_group([
+                        crate::input_otp_slot(0),
+                        crate::input_otp_slot(1).invalid(move || invalid.get()),
+                    ])))
+                    .into_element()
+            },
+            320,
+            240,
+            1.0,
+        )
+        .unwrap();
+        s.settle().unwrap();
+        s.act("focus", || field.focus.focus());
+        s.settle().unwrap();
+        s.type_text("Ada");
+        s.settle().unwrap();
+        let id = node(&s, "editing").id;
+        let stats = gui::component::stats();
+        let theme = use_theme();
+        let design = use_design();
+        for (name, kind, height, width, alpha) in [
+            ("luma", FieldKind::Filled, 36.0, 3.0, 0.3),
+            ("rhea", FieldKind::Filled, 32.0, 3.0, 0.3),
+            ("sera", FieldKind::Underline, 40.0, 2.0, 0.3),
+            ("lyra", FieldKind::Outline, 32.0, 1.0, 0.5),
+        ] {
+            let underline = kind == FieldKind::Underline;
+            s.act(name, || {
+                design.update(|d| {
+                    d.size.default_size = height;
+                    d.field.kind = kind;
+                    d.field.fill = match kind {
+                        FieldKind::Filled => Tone::of(Ink::Alpha(ColorRole::Input, 0.5)),
+                        FieldKind::Underline => Tone::CLEAR,
+                        FieldKind::Outline => crate::VEGA.field.fill,
+                    };
+                    d.field.disabled_fill = if kind == FieldKind::Outline {
+                        Tone::of(Ink::Alpha(ColorRole::Input, 0.5)).dark(Ink::Alpha(ColorRole::Input, 0.8))
+                    } else {
+                        d.field.fill
+                    };
+                    d.field.invalid_border = crate::design::INVALID.border;
+                    d.field.invalid_ring_at_rest = true;
+                    d.focus.ring = width;
+                    d.focus.ring_alpha = alpha;
+                    if underline {
+                        d.corners.field = Corner::None;
+                    }
+                    d.parts.otp.slots = if underline {
+                        OtpSlots::Separate { gap: 4.0 }
+                    } else {
+                        OtpSlots::Joined
+                    };
+                })
+            });
+            for scheme in [Scheme::Light, Scheme::Dark] {
+                s.act("scheme", || theme.update(|t| t.scheme = scheme));
+                for error in [false, true] {
+                    s.act("validity", || invalid.set(error));
+                    s.settle().unwrap();
+                    let palette = theme.colors();
+                    let n = node(&s, "editing");
+                    assert_eq!(n.id, id);
+                    assert_eq!(n.bounds(OUTSIDE).height, height);
+                    let dark = scheme == Scheme::Dark;
+                    let fill = match kind {
+                        FieldKind::Filled => palette.input.opacity(0.5),
+                        FieldKind::Outline if dark => palette.input.opacity(0.3),
+                        _ => Color::TRANSPARENT,
+                    };
+                    assert_eq!(n.look.background, Some(fill));
+                    let stroke = if error {
+                        palette.destructive.opacity(if dark { 0.5 } else { 1.0 })
+                    } else {
+                        palette.ring
+                    };
+                    if underline {
+                        assert_eq!(n.look.border_color, Some(Color::TRANSPARENT));
+                        assert_eq!(
+                            n.look.decoration.edge_bar,
+                            Some(EdgeBar::new(gui::Side::Bottom, 1.0, stroke))
+                        );
+                        assert_eq!(n.look.ring, None);
+                    } else {
+                        assert_eq!(n.look.border_color, Some(stroke));
+                        let ring = n.look.ring.unwrap();
+                        assert_eq!(ring.width, width);
+                        assert_eq!(
+                            ring.color,
+                            if error {
+                                palette.destructive.opacity(if dark { 0.4 } else { 0.2 })
+                            } else {
+                                palette.ring.opacity(alpha)
+                            }
+                        );
+                    }
+                    let off = node(&s, "disabled");
+                    assert_eq!(
+                        off.look.background,
+                        Some(if kind == FieldKind::Outline {
+                            palette.input.opacity(if dark { 0.8 } else { 0.5 })
+                        } else {
+                            fill
+                        })
+                    );
+                    assert_eq!(
+                        off.look.border_color,
+                        Some(if kind == FieldKind::Outline {
+                            palette.input
+                        } else {
+                            Color::TRANSPARENT
+                        })
+                    );
+                    for name in ["input-group", "native-select"] {
+                        let rest = node(&s, name);
+                        assert_eq!(rest.look.background, Some(fill), "{name}");
+                        let border = if underline {
+                            Color::TRANSPARENT
+                        } else if error && name == "input-group" {
+                            palette.destructive
+                        } else if error {
+                            stroke
+                        } else if kind == FieldKind::Filled {
+                            Color::TRANSPARENT
+                        } else {
+                            palette.input
+                        };
+                        assert_eq!(rest.look.border_color, Some(border), "{name}");
+                        assert_eq!(
+                            rest.look.ring.map(|r| r.width),
+                            (error && !underline).then_some(width),
+                            "{name}"
+                        );
+                    }
+                    let group = node(&s, "input-otp-group");
+                    assert_eq!(group.look.ring.map(|r| r.width), (error && !underline).then_some(width));
+                    let slots: Vec<_> = s
+                        .last()
+                        .nodes
+                        .iter()
+                        .filter(|n| n.name == Some("input-otp-slot"))
+                        .collect();
+                    let a = slots[0].bounds(OUTSIDE);
+                    let b = slots[1].bounds(OUTSIDE);
+                    assert_eq!(a.width, height);
+                    assert_eq!(b.x - a.x - a.width, if underline { 4.0 } else { 0.0 });
+                    assert_eq!(slots[0].look.background, Some(fill));
+                    assert_eq!(
+                        slots[0].look.border_color,
+                        Some(if underline { Color::TRANSPARENT } else { palette.input })
+                    );
+                    if error && underline {
+                        assert_eq!(
+                            slots[1].look.decoration.edge_bar,
+                            Some(EdgeBar::new(gui::Side::Bottom, 1.0, stroke))
+                        );
+                    } else if error {
+                        assert_eq!(slots[1].look.border_color, Some(palette.destructive));
+                    }
+                    s.act("check window focus", || assert!(field.focus.is_focused()));
+                    assert_eq!(field.text(), "Ada");
+                    assert_eq!(gui::component::stats(), stats);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flush_menu_places_items_and_separators_against_the_panel() {
+        let mut s = gui::Scenario::measuring(
+            || {
+                crate::dropdown_menu::menu_box(use_theme())
+                    .named("panel")
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .child(div().named("first").height(18.0))
+                    .child(crate::dropdown_menu_separator())
+                    .child(div().named("last").height(18.0))
+                    .child(crate::command().height(40.0).child(crate::command_input("Search")))
+                    .into_element()
+            },
+            180,
+            100,
+            1.0,
+        )
+        .unwrap();
+        s.settle().unwrap();
+        let design = use_design();
+        s.act("lyra", || design.update(|d| d.parts.menu.frame = MenuFrame::Flush));
+        s.settle().unwrap();
+        let panel = node(&s, "panel");
+        let first = node(&s, "first").bounds(OUTSIDE);
+        let sep = node(&s, "dropdown-menu-separator").bounds(OUTSIDE);
+        let last = node(&s, "last").bounds(OUTSIDE);
+        assert_eq!(first.x - panel.bounds(OUTSIDE).x, panel.look.border.left);
+        assert_eq!(sep.y, first.y + first.height);
+        assert_eq!(last.y, sep.y + 1.0);
+        let wrapper = node(&s, "command-input-wrapper");
+        assert_eq!(wrapper.look.border.bottom, 1.0);
+        assert_eq!(wrapper.content_box(OUTSIDE).x, wrapper.bounds(OUTSIDE).x);
+    }
 }

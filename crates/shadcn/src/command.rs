@@ -230,6 +230,7 @@ pub fn command_input(placeholder: &str) -> gui::ComponentElement {
     let at = std::panic::Location::caller();
     let placeholder = placeholder.to_owned();
     let t = use_theme();
+    let design = crate::use_design();
     let root = div()
         .named("command-input-wrapper")
         .display(Display::Flex)
@@ -238,7 +239,7 @@ pub fn command_input(placeholder: &str) -> gui::ComponentElement {
         .gap(8.0)
         .border_bottom(1.0)
         .border_color(move || t.colors().border)
-        .padding_x(12.0)
+        .padding_x(move || if design.flush_menu() { 0.0 } else { 12.0 })
         .child(icon(Icon::Search).flex_shrink(0.0).opacity(0.5));
     once::component(move || {
         let cmd = CommandContext::find_at("command_input", "command", at);
@@ -515,18 +516,25 @@ impl Rows<'_> {
     fn build(&self, sections: &[CommandSection], r: &Row, set: Option<(usize, usize)>) -> Div {
         let th = use_theme();
         let names = self.names;
-        let grouped = |section: usize| matches!(sections.get(section), Some(CommandSection::Group { .. }));
+        let design = crate::use_design();
         // A group's part is no row of the listbox: its options are.
         let group_part = |section: usize, first: bool, last: bool| {
+            let grouped = matches!(sections.get(section), Some(CommandSection::Group { .. }));
             div()
                 .named(names.group)
                 .role(gui::Role::GenericContainer)
                 .text_color(th.bind_ink(Tone::role(ColorRole::Foreground)))
                 .overflow(Overflow::Hidden)
-                .padding_x(4.0)
-                .when(first, |d| d.padding_top(4.0))
-                .when(last, |d| d.padding_bottom(4.0))
-                .when(!grouped(section), |d| d.padding_x(0.0))
+                .padding(move || {
+                    let inset = if design.flush_menu() { 0.0 } else { 4.0 };
+                    let horizontal = if grouped { inset } else { 0.0 };
+                    gui::style::Edges {
+                        left: horizontal,
+                        right: horizontal,
+                        top: if first { inset } else { 0.0 },
+                        bottom: if last { inset } else { 0.0 },
+                    }
+                })
         };
         match *r {
             Row::Heading { section } => {
@@ -727,6 +735,86 @@ mod tests {
             .with(|f| f.borrow().as_deref().cloned())
             .expect("the command provides its context");
         (s, cmd, search, picked)
+    }
+
+    #[test]
+    fn frame_review_unrelated_width_wakes_zero_command_rows() {
+        for count in [2, 12] {
+            let mut s = Scenario::measuring(
+                move || {
+                    let group =
+                        CommandSection::group(Some("Items"), (0..count).map(|i| CommandItem::new(format!("row {i}"))));
+                    command()
+                        .child(command_list(vec![group], |item, row| row.child(item.value.clone())).max_h_px(800.0))
+                        .into_element()
+                },
+                400,
+                800,
+                1.0,
+            )
+            .unwrap();
+            s.settle().unwrap();
+            s.act("flush", || {
+                crate::use_design().update(|d| d.parts.menu.frame = crate::design::MenuFrame::Flush)
+            });
+            s.settle().unwrap();
+            assert_eq!(
+                s.last().nodes.iter().filter(|n| n.name == Some("command-item")).count(),
+                count
+            );
+            s.act("width only", || {
+                crate::use_design().update(|d| d.parts.menu.min_width += 1.0)
+            });
+            assert_eq!(s.frame("width").unwrap().bindings, 0, "{count} items");
+        }
+    }
+
+    #[test]
+    fn frame_review_remaining_menu_row_updates_after_first_consumer_unmounts() {
+        use crate::dropdown_menu::{MenuItem, menu_row_base};
+        use gui::inspect::OUTSIDE;
+        let first = Signal::new(true);
+        let padding = Signal::new(8.0);
+        let mut scene = Scenario::measuring(
+            move || {
+                crate::with_design(
+                    move |d| d.density.menu.item[0] = padding.get(),
+                    move || {
+                        div()
+                            .child(gui::component::show(
+                                move || first.get(),
+                                || menu_row_base(use_theme(), MenuItem::default()).named("first-row"),
+                            ))
+                            .child(menu_row_base(use_theme(), MenuItem::default()).named("remaining-row"))
+                    },
+                )
+                .into_element()
+            },
+            320,
+            200,
+            1.0,
+        )
+        .unwrap();
+        scene.settle().unwrap();
+        let remaining = |s: &Scenario| {
+            let n = s.last().nodes.iter().find(|n| n.name == Some("remaining-row")).unwrap();
+            (n.id, n.content_box(OUTSIDE).x - n.bounds(OUTSIDE).x)
+        };
+        let (id, inset) = remaining(&scene);
+        assert_eq!(inset, 8.0);
+        scene.act("unmount first row", || first.set(false));
+        scene.settle().unwrap();
+        assert!(!scene.last().nodes.iter().any(|n| n.name == Some("first-row")));
+        scene.act("unrelated density and corners", || {
+            crate::use_design().update(|d| {
+                d.density.field_group += 1.0;
+                d.corners.modal = crate::design::Corner::None;
+            })
+        });
+        assert_eq!(scene.frame("unrelated").unwrap().bindings, 0);
+        scene.act("change row inset", || padding.set(12.0));
+        scene.settle().unwrap();
+        assert_eq!(remaining(&scene), (id, 12.0));
     }
 
     #[test]

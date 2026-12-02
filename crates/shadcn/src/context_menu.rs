@@ -194,6 +194,9 @@ pub fn context_menu_sub_content() -> MenuPanel<SubScope<ContextMenu>> {
     sub_panel(popper(
         menu_box(t)
             .named("context-menu-sub-content")
+            // Lyra keeps a layout border on the context submenu.
+            .border(1.0)
+            .ring(None)
             .overflow(Overflow::Hidden)
             .shadow(move || t.shadow(design.elevation().submenu.shadow)),
         Origin::CENTER,

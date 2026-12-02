@@ -15,13 +15,15 @@ use super::{
 use crate::theme::handle::{ScopeBody, Whole};
 
 macro_rules! groups {
-    ($($(#[$doc:meta])* $name:ident: $ty:ty = $($path:ident).+;)*) => {
+    ($($(#[$doc:meta])* $name:ident: $ty:ty = $($path:ident).+;)*
+     @private $( $projection:ident: $result:ty = $read:expr; )*) => {
         /// The groups of a style in scope.
         #[derive(Clone, Copy)]
         struct Groups {
             root: Signal<Design>,
             whole: Whole<Design>,
             $($name: Computed<$ty>,)*
+            $($projection: Computed<$result>,)*
         }
 
         impl Groups {
@@ -30,6 +32,7 @@ macro_rules! groups {
                     root,
                     whole,
                     $($name: Computed::new(move || whole.with(|d| d.$($path).+)),)*
+                    $($projection: Computed::new(move || whole.with($read)),)*
                 }
             }
         }
@@ -43,6 +46,9 @@ macro_rules! groups {
                     self.groups().$name.get()
                 }
             )*
+            $(pub(crate) fn $projection(self) -> $result {
+                self.groups().$projection.get()
+            })*
         }
     };
 }
@@ -97,6 +103,13 @@ groups! {
     tabs: TabsParts = parts.tabs;
     toast: Corner = parts.toast;
     tooltip: TooltipParts = parts.tooltip;
+    @private
+    flush_menu: bool = |d| d.parts.menu.frame == super::MenuFrame::Flush;
+    menu_panel_padding: f32 = |d| if d.parts.menu.frame == super::MenuFrame::Flush { 0.0 } else { d.density.menu.content };
+    menu_row_padding: [f32; 2] = |d| d.density.menu.item;
+    menu_row_corner: Corner = |d| d.corners.item;
+    menu_popup_corner: Corner = |d| d.corners.popup;
+    menu_popup_ring: crate::theme::Tone = |d| d.elevation.popup.ring;
 }
 
 /// The style in scope: a `Copy` handle a binding captures. Each accessor subscribes the running reader to its one
@@ -185,5 +198,36 @@ pub fn with_design<K>(edit: impl Fn(&mut Design) + 'static, child: impl ScopeBod
 impl DesignHandle {
     fn derived(root: Signal<Design>, whole: Computed<Design>) -> Self {
         Self(Signal::new(Groups::new(root, Whole::Derived(whole))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_review_menu_projections_follow_their_handle_lifetime() {
+        let owner = gui::Scope::new();
+        let root = owner.run(|| DesignHandle::root(VEGA));
+        let subtree = owner.run(gui::Scope::new);
+        let derived = subtree.run(|| {
+            let whole = Computed::new(move || root.get());
+            DesignHandle::derived(root.groups().root, whole)
+        });
+        let first_consumer = subtree.run(gui::Scope::new);
+        first_consumer.run(|| {
+            assert!(!root.flush_menu());
+            assert!(!derived.flush_menu());
+        });
+        first_consumer.dispose();
+        root.update(|d| d.parts.menu.frame = crate::design::MenuFrame::Flush);
+        assert!(root.flush_menu() && derived.flush_menu());
+        let parent_projection = root.groups().flush_menu;
+        let child_projection = derived.groups().flush_menu;
+        subtree.dispose();
+        assert!(!child_projection.is_alive());
+        assert!(parent_projection.is_alive());
+        owner.dispose();
+        assert!(!parent_projection.is_alive());
     }
 }

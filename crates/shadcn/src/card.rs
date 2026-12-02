@@ -4,14 +4,19 @@
 use gui::prelude::*;
 use gui::{Div, IntoElement, Track, div, text};
 
-use crate::design::use_design;
+use crate::design::{Footer, use_design};
 use crate::theme::{ColorRole, Tone, use_theme};
+use std::{
+    cell::{Cell, OnceCell},
+    rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 #[must_use]
-fn card_node() -> Div {
+fn card_node(footers: Rc<CardFooters>) -> Div {
     let (t, d) = (use_theme(), use_design());
     // `cn-card`: the edge is a ring (`ring-1`), drawn outside the box, so it takes no room.
-    div()
+    let node = div()
         .named("card")
         .background(t.bind_ink(Tone::role(ColorRole::Card)))
         .provide_content(move || {
@@ -22,12 +27,18 @@ fn card_node() -> Div {
             content
         })
         .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
-        .gap(move || d.density().card.gap)
-        .radius(move || t.corner(d.card().corner))
-        .ring(move || Ring::new(1.0, t.ink(d.elevation().card.ring)))
-        .padding_y(move || d.density().card.padding)
-        .shadow(move || t.shadow(d.elevation().card.shadow))
+        .flex_direction(FlexDirection::Column);
+    frame(node, move |style| {
+        let pad = d.density().card;
+        let framed = d.card().footer != Footer::Plain && footers.present();
+        style
+            .gap(pad.gap)
+            .radius(t.corner(d.card().corner))
+            .ring(Ring::new(1.0, t.ink(d.elevation().card.ring)))
+            .padding_top(pad.padding)
+            .padding_bottom(if framed { 0.0 } else { pad.padding })
+            .shadow(t.shadow(d.elevation().card.shadow))
+    })
 }
 
 /// The header grid: title and description on the left, an optional
@@ -97,18 +108,58 @@ fn card_content() -> Div {
 #[must_use]
 fn card_footer() -> Div {
     let design = use_design();
-    div()
+    let theme = use_theme();
+    let node = div()
         .named("card-footer")
         .display(Display::Flex)
-        .align_items(Align::Center)
-        .padding_x(move || design.density().card.padding)
+        .align_items(Align::Center);
+    frame(node, move |style| {
+        let card = design.card();
+        let style = style.padding_x(design.density().card.padding);
+        if card.footer == Footer::Plain {
+            return style;
+        }
+        style
+            .padding_y(design.density().card.padding)
+            .border_top(1.0)
+            .border_color(theme.color(ColorRole::Border))
+            .when(card.footer == Footer::Bar, |s| {
+                s.background(theme.color(ColorRole::Muted).opacity(0.5))
+                    .radius_bottom(theme.corner(card.corner))
+            })
+    })
 }
 
-use crate::base_parts::{Content, Parts, build};
+use crate::base_parts::{Content, Parts, build, build_with_card_footer, frame};
 
 /// The scope for the card builder.
 #[non_exhaustive]
 pub struct CardScope;
+
+#[derive(Default)]
+pub(crate) struct CardFooters {
+    direct: Cell<bool>,
+    sections: OnceCell<SectionFooters>,
+}
+
+#[derive(Clone, Copy)]
+struct SectionFooters(gui::Registry<()>);
+
+impl CardFooters {
+    fn present(&self) -> bool {
+        self.direct.get()
+            || self
+                .sections
+                .get()
+                .is_some_and(|footers| footers.0.with(|mut nodes| nodes.next().is_some()))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum FooterOwner<'s> {
+    Card(&'s CardFooters),
+    Section(&'s AtomicBool),
+}
 
 /// The scope for the card header builder.
 #[non_exhaustive]
@@ -123,11 +174,22 @@ pub struct CardHeaderScope;
 /// }));
 /// ```
 pub fn card(parts: impl for<'s> FnOnce(Parts<'s, CardScope>) -> Parts<'s, CardScope>) -> Div {
-    build(card_node(), CardScope, parts)
+    let footers = Rc::new(CardFooters::default());
+    build_with_card_footer(
+        card_node(footers.clone()),
+        CardScope,
+        Some(FooterOwner::Card(&footers)),
+        parts,
+    )
 }
 
 /// Fills an existing behaviour container with sections of the enclosing card.
-pub struct CardSection<'s>(crate::part::Brand<'s>);
+pub struct CardSection<'s>(SectionScope<'s>);
+
+struct SectionScope<'s> {
+    brand: crate::part::Brand<'s>,
+    needs_footer_owner: &'s AtomicBool,
+}
 
 /// A filled section ready for the card that supplied its scope.
 pub type FilledCardSection<'s> = crate::part::ScopedPart<'s, CardScope>;
@@ -139,7 +201,12 @@ impl<'s> CardSection<'s> {
         node: Div,
         parts: impl for<'p> FnOnce(Parts<'p, CardScope>) -> Parts<'p, CardScope>,
     ) -> FilledCardSection<'s> {
-        FilledCardSection::new(build(node, CardScope, parts))
+        FilledCardSection::new(build_with_card_footer(
+            node,
+            CardScope,
+            Some(FooterOwner::Section(self.0.needs_footer_owner)),
+            parts,
+        ))
     }
 
     /// Fill the section's root, then install the behaviour that owns its visibility.
@@ -149,14 +216,38 @@ impl<'s> CardSection<'s> {
         parts: impl for<'p> FnOnce(Parts<'p, CardScope>) -> Parts<'p, CardScope>,
         wrap: impl FnOnce(Div) -> E,
     ) -> FilledCardSection<'s> {
-        FilledCardSection::new(wrap(build(node, CardScope, parts)))
+        FilledCardSection::new(wrap(build_with_card_footer(
+            node,
+            CardScope,
+            Some(FooterOwner::Section(self.0.needs_footer_owner)),
+            parts,
+        )))
     }
 }
 
 impl Parts<'_, CardScope> {
     /// Appends a card section constructed in its own part scope.
     pub fn section(self, fill: impl for<'s> FnOnce(CardSection<'s>) -> FilledCardSection<'s>) -> Self {
-        self.child(fill(CardSection(Default::default())).take())
+        let needs_footer_owner = AtomicBool::new(false);
+        let section = fill(CardSection(SectionScope {
+            brand: Default::default(),
+            needs_footer_owner: &needs_footer_owner,
+        }))
+        .take();
+        if needs_footer_owner.load(Ordering::Relaxed) {
+            match self.card_footer {
+                Some(FooterOwner::Card(owner)) => {
+                    let mounted = *owner.sections.get_or_init(|| SectionFooters(gui::Registry::new()));
+                    return self.child(gui::component::once::component(move || {
+                        gui::provide(mounted);
+                        section
+                    }));
+                }
+                Some(FooterOwner::Section(outer)) => outer.store(true, Ordering::Relaxed),
+                None => {}
+            }
+        }
+        self.child(section)
     }
 
     /// Appends the header with scoped slots for its title, description and action.
@@ -171,8 +262,22 @@ impl Parts<'_, CardScope> {
     }
     /// Adds the footer content below the main body.
     pub fn footer(self, parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>) -> Self {
-        let node = card_footer();
-        self.child(build(node, Content, parts))
+        let node = build(card_footer(), Content, parts);
+        match self.card_footer {
+            Some(FooterOwner::Section(needs_owner)) => {
+                needs_owner.store(true, Ordering::Relaxed);
+                return self.child(gui::component::once::component(move || {
+                    if let Some(owner) = gui::use_context::<SectionFooters>() {
+                        owner.0.register(());
+                    }
+                    node
+                }));
+            }
+            // A direct slot is installed with the card for its whole lifetime.
+            Some(FooterOwner::Card(owner)) => owner.direct.set(true),
+            None => {}
+        }
+        self.child(node)
     }
 }
 
@@ -194,5 +299,52 @@ impl Parts<'_, CardHeaderScope> {
     pub fn action(self, parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>) -> Self {
         let node = card_action();
         self.child(build(node, Content, parts))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gui::{Scenario, Signal};
+
+    #[test]
+    fn conditional_footer_owns_the_bottom_inset_only_while_mounted() {
+        let visible = Signal::new(false);
+        let mut scene = Scenario::measuring(
+            move || {
+                div()
+                    .child(card(|c| {
+                        c.content(|p| p.child("Body")).section(|s| {
+                            s.wrap(
+                                div(),
+                                |p| p.footer(|f| f.child("Action")),
+                                |section| gui::component::show(move || visible.get(), move || section.clone()),
+                            )
+                        })
+                    }))
+                    .into_element()
+            },
+            320,
+            200,
+            1.0,
+        )
+        .expect("card scene");
+        scene.act("Nova", || {
+            use_design().update(|d| {
+                d.parts.card.footer = Footer::Bar;
+                d.density.card.padding = 16.0;
+            })
+        });
+        for shown in [false, true, false, true] {
+            scene.act("toggle footer", || visible.set(shown));
+            scene.frame("footer visibility").expect("frame");
+            let node = |name| scene.last().nodes.iter().find(|n| n.name == Some(name));
+            assert_eq!(node("card-footer").is_some(), shown);
+            let card = node("card").expect("card").bounds(gui::inspect::OUTSIDE);
+            let last = node(if shown { "card-footer" } else { "card-content" })
+                .expect("last section")
+                .bounds(gui::inspect::OUTSIDE);
+            assert_eq!(card.bottom() - last.bottom(), if shown { 0.0 } else { 16.0 });
+        }
     }
 }

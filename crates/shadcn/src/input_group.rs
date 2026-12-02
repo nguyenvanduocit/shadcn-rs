@@ -171,7 +171,8 @@ fn control(mut el: Input, focus: FocusHandle, multiline: bool) -> InputGroupCont
 }
 
 /// `flex-1 rounded-none border-0 bg-transparent shadow-none focus-visible:ring-0`.
-fn frameless(el: Input) -> Input {
+fn frameless(mut el: Input) -> Input {
+    el.framed = false;
     el.flex(Flex::grow(1.0))
         .radius(0.0)
         .border(0.0)
@@ -181,7 +182,7 @@ fn frameless(el: Input) -> Input {
         // writes them, focused or not (the frame shows focus instead).
         .map(|mut el| {
             let (border, ring) = (el.style_mut().border_color, el.style_mut().ring);
-            el.border_color(border).ring(ring)
+            el.border_color(border).ring(ring).edge_bar(None)
         })
 }
 
@@ -305,31 +306,24 @@ pub fn input_group_content(content: Div) -> InputGroup {
 }
 
 fn frame(body: Body) -> InputGroup {
-    let t = use_theme();
+    let look = crate::input::FieldLook::new();
+    let design = use_design();
+    let control_disabled = match &body {
+        Body::Control(control) => control.disabled.clone(),
+        Body::Content(_) => Prop::fixed(false),
+    };
     InputGroup {
-        root: div()
+        root: look
+            .surface(div())
+            .edge_bar(move || look.edge(false, false))
+            .background(move || look.fill(control_disabled.get(), false))
             .named("input-group")
             .transition(Properties::COLOR | Properties::SHADOW)
-            .border_color(move || t.colors().input)
-            .background(move || {
-                let t = t.colors();
-                t.dark.then(|| t.input.opacity(0.3))
-            })
             .position(Position::Relative)
             .display(Display::Flex)
             .width(pct(100.0))
             .align_items(Align::Center)
-            .radius(8.0)
-            .border(1.0)
-            .shadow(
-                Shadow::default()
-                    .x(0.0)
-                    .y(1.0)
-                    .blur(2.0)
-                    .spread(0.0)
-                    .color(Color::BLACK.opacity(0.05)),
-            )
-            .height(36.0)
+            .height(move || design.size().default_size)
             .min_width(0.0),
         body,
         addons: Vec::new(),
@@ -348,8 +342,18 @@ impl InputGroup {
     /// Disable the control and dim the addons (`data-disabled="true"`).
     #[must_use]
     pub fn disabled<M>(self, disabled: impl IntoValue<bool, M>) -> Self {
+        let disabled = Prop(disabled.into_value());
+        let group_off = disabled.clone();
+        let control_off = match &self.body {
+            Body::Control(control) => control.disabled.clone(),
+            Body::Content(_) => Prop::fixed(false),
+        };
+        let look = crate::input::FieldLook::new();
         Self {
-            disabled: Prop(disabled.into_value()),
+            root: self
+                .root
+                .background(move || look.fill(group_off.get() || control_off.get(), false)),
+            disabled,
             ..self
         }
     }
@@ -365,7 +369,7 @@ impl Styled for InputGroup {
 
 impl IntoElement for InputGroup {
     fn into_element(self) -> Element {
-        let t = use_theme();
+        let look = crate::input::FieldLook::new();
         let Self {
             root,
             body,
@@ -405,30 +409,20 @@ impl IntoElement for InputGroup {
         // reruns those bindings, not this render.
         let focus = control.focus;
         let invalid = control.invalid;
-        let border = invalid.clone();
         let aria = invalid.clone();
+        let border = invalid.clone();
+        let edge = invalid.clone();
+        let theme = use_theme();
         let root = root
             .border_color(move || {
-                let t = t.colors();
-                if border.get() {
-                    t.destructive
-                } else if focus.is_focused() {
-                    t.ring
+                if border.get() && !look.underline() {
+                    theme.color(crate::theme::ColorRole::Destructive)
                 } else {
-                    t.input
+                    look.border(focus.is_focused(), false)
                 }
             })
-            .ring(move || {
-                focus.is_focused().then(|| {
-                    let t = t.colors();
-                    let color = if invalid.get() {
-                        t.destructive.opacity(if t.dark { 0.4 } else { 0.2 })
-                    } else {
-                        t.ring.opacity(0.5)
-                    };
-                    Ring::new(3.0, color)
-                })
-            });
+            .edge_bar(move || look.edge(focus.is_focused(), edge.get()))
+            .ring(move || look.ring(focus.is_focused(), invalid.get()));
         let InputGroupControl { el, made_with, .. } = control;
         let placement = positions.clone();
         let design = use_design();

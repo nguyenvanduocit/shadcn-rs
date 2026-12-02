@@ -1,6 +1,7 @@
 //! A titled dialog with a focus scope, an optional trigger and a deferred surface.
 use crate::{
-    base_parts::{Parts, build},
+    base_parts::{Parts, build, frame},
+    design::Footer,
     part::Brand,
     theme::{ColorRole, use_theme},
 };
@@ -521,7 +522,7 @@ fn corner_close(dialog: Dialog) -> Element {
 pub(crate) fn centred_surface() -> Div {
     let design = crate::use_design();
     let t = use_theme();
-    div()
+    let node = div()
         .animation(Animation::enter().fade(0.0).zoom(0.95))
         .exit_animation(Animation::exit().fade(0.0).zoom(0.95))
         .duration_ms(200.0)
@@ -535,12 +536,18 @@ pub(crate) fn centred_surface() -> Div {
             px: -32.0,
         })
         .gap(16.0)
-        .radius(move || t.corner(design.corners().modal))
-        .border(1.0)
-        .border_color(t.bind_ink(crate::theme::Tone::role(ColorRole::Border)))
-        .padding(move || design.density().dialog.padding)
-        .shadow(move || t.shadow(design.elevation().modal.shadow))
-        .max_width(move || design.dialog().max_width)
+        .max_width(move || design.dialog().max_width);
+    frame(node, move |style| {
+        let style = style
+            .radius(t.corner(design.corners().modal))
+            .padding(design.density().dialog.padding)
+            .shadow(t.shadow(design.elevation().modal.shadow));
+        if design.dialog().footer == Footer::Bar {
+            style.ring(Ring::new(1.0, t.ink(design.elevation().modal.ring)))
+        } else {
+            style.border(1.0).border_color(t.color(ColorRole::Border))
+        }
+    })
 }
 
 #[must_use]
@@ -550,18 +557,126 @@ pub(crate) fn dialog_header(column: Div) -> Div {
 
 #[must_use]
 pub(crate) fn dialog_footer() -> Div {
-    div()
+    let design = crate::use_design();
+    let theme = use_theme();
+    let node = div()
         .named("dialog-footer")
         .display(Display::Flex)
         .flex_direction(FlexDirection::Row)
         .gap(8.0)
-        .justify_content(Justify::End)
+        .justify_content(Justify::End);
+    frame(node, move |style| {
+        if design.dialog().footer != Footer::Bar {
+            return style;
+        }
+        let pad = design.density().dialog.padding;
+        style
+            .margin_x(-pad)
+            .margin_bottom(-pad)
+            .padding(pad)
+            .border_top(1.0)
+            .border_color(theme.color(ColorRole::Border))
+            .background(theme.color(ColorRole::Muted).opacity(0.5))
+            .radius_bottom(theme.corner(design.corners().modal))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use gui::{FocusHandle, Modifiers, NamedKey, Scenario, Signal, focus};
+
+    #[test]
+    fn footer_frames_follow_the_design_on_mounted_cards_and_modals() {
+        use crate::{alert_dialog, card, use_design};
+        for surface in ["card", "dialog-content", "alert-dialog-content"] {
+            let child = || div().named("footer-child").width(20.0).height(12.0);
+            let mut scene = Scenario::measuring(
+                move || {
+                    let panel = match surface {
+                        "card" => card(|c| c.content(|p| p.child("Body")).footer(|p| p.child(child()))).into_element(),
+                        "dialog-content" => dialog("Title", |p| p.footer(|f| f.child(child())))
+                            .default_open(true)
+                            .into_element(),
+                        _ => alert_dialog("Title", |p| p.footer(|f| f.child(child())))
+                            .default_open(true)
+                            .into_element(),
+                    };
+                    div()
+                        .child(panel)
+                        .child(card(|c| {
+                            c.named("no-footer").content(|p| p.named("only-content").child("Body"))
+                        }))
+                        .child(card(|c| {
+                            c.named("nested-card")
+                                .section(|s| s.fill(div(), |p| p.footer(|f| f.named("nested-footer").child("Action"))))
+                        }))
+                        .into_element()
+                },
+                640,
+                480,
+                1.0,
+            )
+            .expect("footer scene");
+            scene.settle().expect("mount");
+            for frame in [Footer::Bar, Footer::Line, Footer::Plain] {
+                let is_card = surface == "card";
+                let counts = gui::component::stats();
+                scene.act("switch footer", || {
+                    use_design().update(|d| {
+                        d.parts.card.footer = frame;
+                        d.parts.dialog.footer = if frame == Footer::Bar { frame } else { Footer::Plain };
+                        d.density.card.padding = 16.0;
+                        d.density.dialog.padding = 16.0;
+                    })
+                });
+                scene.settle().expect("switch");
+                let after = gui::component::stats();
+                assert_eq!((after.setups, after.unmounts), (counts.setups, counts.unmounts));
+                let node = |name| scene.last().nodes.iter().find(|n| n.name == Some(name)).expect(name);
+                let rect = |name| node(name).bounds(gui::inspect::OUTSIDE);
+                let footer = match surface {
+                    "card" => "card-footer",
+                    "dialog-content" => "dialog-footer",
+                    _ => "alert-dialog-footer",
+                };
+                let (parent, row, item) = (rect(surface), rect(footer), rect("footer-child"));
+                let framed = frame == Footer::Bar || (is_card && frame == Footer::Line);
+                let plain_inset = if is_card { 16.0 } else { 17.0 };
+                assert_eq!(
+                    parent.bottom() - row.bottom(),
+                    if framed { 0.0 } else { plain_inset },
+                    "{surface} {frame:?}"
+                );
+                let inset_x = if framed || is_card { 0.0 } else { plain_inset };
+                assert_eq!((row.x - parent.x, parent.right() - row.right()), (inset_x, inset_x));
+                assert_eq!(item.y - row.y, if framed { 17.0 } else { 0.0 });
+                assert_eq!(row.bottom() - item.bottom(), if framed { 16.0 } else { 0.0 });
+                assert_eq!(
+                    if is_card {
+                        item.x - row.x
+                    } else {
+                        row.right() - item.right()
+                    },
+                    if framed || is_card { 16.0 } else { 0.0 }
+                );
+                let look = &node(footer).look;
+                assert_eq!(look.border.top, f32::from(framed));
+                if framed {
+                    assert_eq!(look.border_color, Some(use_theme().color(ColorRole::Border)));
+                }
+                assert_eq!(
+                    look.background,
+                    (frame == Footer::Bar).then(|| use_theme().color(ColorRole::Muted).opacity(0.5))
+                );
+                assert_eq!(rect("no-footer").bottom() - rect("only-content").bottom(), 16.0);
+                assert_eq!(
+                    rect("nested-card").bottom() - rect("nested-footer").bottom(),
+                    if frame == Footer::Plain { 16.0 } else { 0.0 }
+                );
+            }
+        }
+    }
 
     /// A page with a focusable box, `before`, and a dialog opened by `open`,
     /// with a trigger when `trigger` holds; its content focuses `inner`.
