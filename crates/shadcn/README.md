@@ -1,8 +1,9 @@
 # shadcn
 
-shadcn/ui for `gui`, a native GUI in Rust (`crates/gui`): each component of shadcn-vue's
-`new-york-v4` registry, ported to Rust with the same look and behaviour. The
-source of truth is the Vue registry: `apps/v4/registry/new-york-v4/ui/<name>/`
+shadcn/ui for `gui`, a native GUI in Rust (`crates/gui`): each shadcn/ui component, ported to Rust
+with the same look and behaviour in the vega style, shadcn/ui's default (ADR-0022 retired new-york-v4 as the
+reference). The source of truth is shadcn-vue's Reka base, `apps/v4/registry/bases/reka/ui/<name>/`, under the
+style sheet `apps/v4/registry/styles/style-vega.css`,
 in [unovue/shadcn-vue](https://github.com/unovue/shadcn-vue) (`verdict/fetch.sh`
 keeps a pinned sparse clone in `verdict/.shadcn-vue/`); its demos, which the gallery pages follow, are
 in `apps/v4/components/demo/<Name>Demo.vue` and `apps/v4/components/_internal/sink/`.

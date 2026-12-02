@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>shadcn-rs: shadcn/ui as a native desktop GUI in Rust</title>
-<meta name="description" content="Every component of shadcn-vue's new-york-v4 registry, ported to Rust on a small GUI framework of its own. The same look and behaviour, painted on the GPU, without a browser. Open Source. Open Code.">
+<meta name="description" content="Every shadcn/ui component in the vega style, ported to Rust on a small GUI framework of its own. The same look and behaviour, painted on the GPU, without a browser. Open Source. Open Code.">
 <meta property="og:title" content="shadcn/ui as a Native Desktop GUI in Rust">
-<meta property="og:description" content="Every component of shadcn-vue's new-york-v4 registry, ported to Rust on a small GUI framework of its own. The same look and behaviour, painted on the GPU, without a browser.">
+<meta property="og:description" content="Every shadcn/ui component in the vega style, ported to Rust on a small GUI framework of its own. The same look and behaviour, painted on the GPU, without a browser.">
 <meta property="og:image" content="https://shadcn-rs.aiocean.io/shots/docs-light.webp">
 <meta property="og:url" content="https://shadcn-rs.aiocean.io/">
 <meta name="twitter:card" content="summary_large_image">
@@ -66,7 +66,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
           </a>
           <h1>shadcn/ui as a Native Desktop GUI in Rust</h1>
-          <p class="description">Every component of shadcn-vue's new-york-v4 registry, ported to Rust on a small GUI framework of its own.
+          <p class="description">Every shadcn/ui component in the vega style, ported to Rust on a small GUI framework of its own.
             The same look and behaviour, painted on the GPU into a native window, without a browser. A component sets up once,
             and a changed signal updates one phase of one node. 389 demos scored against shadcn-vue: 99 / 100. Open Source. Open Code.</p>
           <div class="page-actions">
@@ -133,7 +133,7 @@
           <div class="why-card"><h3>Deterministic replay</h3><p>Time and randomness go through <code>gui::clock</code> and <code>gui::random</code>. Record a session with <code>GUI_FIELD</code> and replay it exactly with <code>GUI_REPLAY</code>.</p></div>
           <div class="why-card"><h3>Checked against a cold rebuild</h3><p>Every scenario step can be compared with a full rebuild (<code>GUI_COLD_CHECK=1</code>). Seeded generators make random edits in each engine area.</p></div>
           <div class="why-card"><h3>Safe by default</h3><p>No crate has unsafe code except the one OS display crate. Library code cannot panic. Wrong app code (a panic, re-entry, disposal mid-flight) leaves the engine correct.</p></div>
-          <div class="why-card"><h3>Three crates, one direction</h3><p><code>shadcn</code> (styled, eight styles) → <code>primitives</code> (behaviour, focus, a11y) → <code>gui</code> (engine: signals, layout, text, a11y, GPU).</p></div>
+          <div class="why-card"><h3>Three crates, one direction</h3><p><code>shadcn</code> (styled, vega) → <code>primitives</code> (behaviour, focus, a11y) → <code>gui</code> (engine: signals, layout, text, a11y, GPU).</p></div>
         </div>
       </div>
     </section>

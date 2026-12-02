@@ -26,7 +26,7 @@ const dist = join(here, "dist");
 const cache = join(here, ".cache");
 const REPO = "https://github.com/nguyenvanduocit/shadcn-rs";
 const BLOB = `${REPO}/blob/master`;
-const VUE_REGISTRY = "https://github.com/unovue/shadcn-vue/tree/dev/apps/v4/registry/new-york-v4";
+const VUE_REGISTRY = "https://github.com/unovue/shadcn-vue/tree/dev/apps/v4/registry/bases/reka";
 // Where run.sh writes its runs: $CARGO_TARGET_DIR/shadcn-verdict, the repository's target/ when that is not set.
 const verdicts = join(process.env.CARGO_TARGET_DIR ?? join(root, "target"), "shadcn-verdict");
 const VERDICT = { light: join(verdicts, "vega/all"), dark: join(verdicts, "vega/all-dark") };
@@ -544,7 +544,7 @@ ${section("README.md", "Checking it")}`;
     docsPage({
       path: "/docs/components",
       title: "Components",
-      description: `Every component of shadcn-vue's new-york-v4 registry, and the pieces it builds for AI apps: ${components.length} pages, each with its demos as shadcn-rs renders them and the code that renders them.`,
+      description: `Every shadcn/ui component in the vega style, and the pieces it builds for AI apps: ${components.length} pages, each with its demos as shadcn-rs renders them and the code that renders them.`,
       body: `${list}${guidesList}`,
     }),
   );

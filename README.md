@@ -14,8 +14,9 @@
   CSS transitions and keyframes, gradients, masks and filters, right-to-left text, Lucide icons, and a headless
   `Scenario` that drives an app by script and writes each frame as a PNG and a report.
 - **`crates/primitives`**: behaviour without styling: keyboard, focus, layers, and controlled or uncontrolled state.
-- **`crates/shadcn`**: every component of shadcn-vue's `new-york-v4` registry ported to `gui`, with the same look
-  and behaviour, eight styles read from a typed `Design`, and its docs as a desktop app.
+- **`crates/shadcn`**: every shadcn/ui component ported to `gui` in the vega style (shadcn/ui's default), with the
+  same look and behaviour as shadcn-vue's Reka base under `style-vega`, and its docs as a desktop app. The look is a
+  typed `Design` that the components read, and `Design` holds every value the eight shadcn styles need.
 - **`crates/gui-display`**: the one crate allowed to hold unsafe code, at the OS display boundary. Every other crate
   forbids it.
 
