@@ -428,6 +428,58 @@ fn same_as_committed(s: &mut Scenario, at: f32, what: &str) {
 }
 
 #[test]
+fn a_popup_and_its_shadow_stay_gone_on_compositor_frames_after_close() {
+    let open = Signal::new(false);
+    let mut s = Scenario::measuring(
+        move || {
+            div()
+                .size(80.0)
+                .background(Color::WHITE)
+                .child(crate::component::show(
+                    move || open.get(),
+                    || {
+                        crate::deferred(
+                            crate::Positioning::At { x: 16.0, y: 16.0 },
+                            div()
+                                .size(32.0)
+                                .background(Color::BLACK)
+                                .shadow(crate::Shadow::new(Color::BLACK).x(5.0))
+                                .duration_ms(100.0)
+                                .ease(Easing::Linear)
+                                .exit_animation(Animation::exit().fade(0.0).zoom(0.95)),
+                        )
+                    },
+                ))
+                .into_element()
+        },
+        80,
+        80,
+        1.0,
+    )
+    .expect("popup scenario");
+    s.play_motion();
+    s.settle().expect("closed");
+    let baseline = s.parts().1.gpu.read_canvas().expect("clear");
+    open.set(true);
+    s.settle().expect("open");
+    open.set(false);
+    s.settle().expect("exit started");
+    let start = clock::current_nanos();
+    let (_, display) = s.parts();
+    for ms in [0_u64, 50, 100, 133, 166, 250] {
+        display.draw(start + ms * 1_000_000);
+        let pixels = display.gpu.read_canvas().expect("retained canvas");
+        if ms >= 100 {
+            assert!(pixels.data() == baseline.data(), "popup or shadow returned at {ms} ms");
+        } else {
+            let [r, ..] = pixels.pixel(30, 30).expect("inside popup");
+            let expected = if ms == 0 { 0 } else { 128 };
+            assert!(r.abs_diff(expected) <= 2, "at {ms} ms, {r} expected {expected}");
+        }
+    }
+}
+
+#[test]
 fn a_commit_applied_is_the_ui_scene_and_composes_to_it() {
     let shown = Signal::new(true);
     let clicked = Signal::new(-1);

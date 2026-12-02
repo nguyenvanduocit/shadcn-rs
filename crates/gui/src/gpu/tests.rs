@@ -1198,6 +1198,75 @@ fn a_backdrop_blurs_what_lies_below_inside_its_box() {
     }
 }
 
+/// Compare retained frames with whole captures and the analytic blend
+/// of the two stripe colours, including frames after removal.
+#[test]
+fn seeded_backdrop_frames_mix_the_filtered_page_and_drop_removed_effects() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let below = stripes(64.0, 1.0);
+    let bounds = rect(16.0, 16.0, 32.0, 32.0);
+    let top = read(vec![
+        Item::Backdrop {
+            bounds,
+            radius: Corners::default(),
+            curve: crate::shape::ROUND,
+            backdrop: crate::shape::Backdrop::new(4.0),
+        },
+        Item::RoundedRect {
+            bounds,
+            radius: Corners::default(),
+            color: gray(0.0, 0.25),
+        },
+    ]);
+    let mut rng = crate::testing::Rng::new(9);
+    for frame in 0..32 {
+        let mut scene = chunks((64, 64), &[(1, State::default(), &below)]);
+        let mut changed = Changed::all();
+        let opacity = if frame % 5 == 0 { 0.0 } else { rng.unit() };
+        if frame % 5 != 0 {
+            let effect = scene.add_effect(EffectNode {
+                opacity,
+                region: Some(PixelRect {
+                    x: 16,
+                    y: 16,
+                    width: 32,
+                    height: 32,
+                }),
+                ..EffectNode::default()
+            });
+            scene.chunks.push(crate::scene::Chunk {
+                id: crate::scene::ChunkId::new(2),
+                state: State {
+                    effect,
+                    ..State::default()
+                },
+                display: top.clone(),
+            });
+            if frame % 5 > 1 {
+                changed.clear();
+                changed.effects.push(effect);
+            }
+        }
+        gpu.render(&scene, &changed, &mut text);
+        if !changed.all {
+            let damage = gpu.drawn().damage;
+            assert!((1..64 * 64).contains(&damage), "frame {frame} redrew {damage} pixels");
+        }
+        gpu.end_frame();
+        canvas_is_whole(&mut gpu, &scene, &mut text);
+        let pixels = gpu.read_canvas().expect("canvas");
+        for (x, clear) in [(32, 0.0), (33, 255.0)] {
+            let expected = clear * (1.0 - opacity) + 95.625 * opacity;
+            let got = at(&pixels, x, 32)[0];
+            assert!(
+                (f32::from(got) - expected).abs() < 3.0,
+                "frame {frame} opacity {opacity}: {got} expected {expected}"
+            );
+        }
+    }
+}
+
 /// `saturate(2)` of Filter Effects 1, on what lies below.
 #[test]
 fn a_backdrop_saturates() {

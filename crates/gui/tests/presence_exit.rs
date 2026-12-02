@@ -466,7 +466,7 @@ fn stage_panic_leaves_exit_and_next_mount_consistent() {
 
 // The listener has a separately disposable owner, as when a surviving parent
 // builds the description and a control returns it from its row.
-fn owned_show(suppress_exiting: bool) -> (Scenario, Signal<bool>, Scope, Log) {
+fn owned_show(suppress_exiting: bool, delayed_step: bool) -> (Scenario, Signal<bool>, Scope, Log) {
     let owner = Scope::new();
     let seen = Log::default();
     let log = seen.clone();
@@ -481,7 +481,27 @@ fn owned_show(suppress_exiting: bool) -> (Scenario, Signal<bool>, Scope, Log) {
     let s = scenario(move || {
         let node = node.clone();
         div()
-            .child(show(move || open.get(), move || node.clone()))
+            .background(gui::Color::WHITE)
+            .child(show(
+                move || open.get(),
+                move || {
+                    div().child(node.clone()).child(
+                        div()
+                            .size(16.0)
+                            .position(gui::Position::Absolute)
+                            .inset(0.0)
+                            .background(gui::Color::BLACK)
+                            .backdrop(gui::Backdrop::new(3.0))
+                            .duration_ms(if delayed_step { 0.0 } else { 64.0 })
+                            .ease(gui::Easing::Linear)
+                            .exit_animation(
+                                Animation::exit()
+                                    .fade(0.0)
+                                    .delay(if delayed_step { 0.025 } else { 0.0 }),
+                            ),
+                    )
+                },
+            ))
             .into_element()
     });
     (s, open, owner, seen)
@@ -489,7 +509,7 @@ fn owned_show(suppress_exiting: bool) -> (Scenario, Signal<bool>, Scope, Log) {
 
 #[test]
 fn disposed_listener_gets_no_completion() {
-    let (mut s, open, owner, seen) = owned_show(false);
+    let (mut s, open, owner, seen) = owned_show(false, false);
     open.set(false);
     frame(&mut s);
     owner.dispose();
@@ -528,14 +548,52 @@ fn seeded_exit_sequences() {
 }
 
 #[test]
+fn delayed_zero_duration_exit_steps_on_its_deadline() {
+    use gui::compositor::{Commit, Compositor};
+    use gui::scene::Renderer;
+    let (mut s, open, _, _) = owned_show(false, true);
+    open.set(false);
+    frame(&mut s);
+    let start = gui::clock::current_nanos();
+    let mut compositor = Compositor::new(gui::text::Glyphs::for_os());
+    let mut commit = Commit::default();
+    commit.between(compositor.committed(), s.compositor().committed());
+    compositor.apply(&mut commit);
+    let mut gpu = gui::gpu::GpuRenderer::headless().expect("GPU");
+    let mut glyphs = gui::text::Glyphs::for_os();
+    let mut samples = Vec::new();
+    for nanos in [0, 24_999_999, 25_000_000, 25_000_001, 80_000_000] {
+        let at = start.saturating_add(nanos);
+        let scene = compositor.compose(at);
+        let composed = gpu.capture(scene, None, &mut glyphs).expect("composed frame");
+        s.at(at);
+        frame(&mut s);
+        let ui = s.shot(false).expect("UI frame");
+        samples.push((composed.pixel(4, 4), ui.pixel(4, 4)));
+    }
+    let want = [0, 0, 255, 255, 255].map(|v| {
+        let pixel = Some([v, v, v, 255]);
+        (pixel, pixel)
+    });
+    assert_eq!(samples, want);
+}
+
+#[test]
 #[should_panic(expected = "step 0, seed 1042201148")]
 fn referee_detects_suppressed_exit_start() {
     run_sequences(true);
 }
 
 fn run_sequences(suppress_exiting: bool) {
+    use gui::scene::Renderer;
+    let mut gpu = gui::gpu::GpuRenderer::headless().expect("GPU");
+    let mut glyphs = gui::text::Glyphs::for_os();
     for mut seed in [17_u32, 73, 191, 997] {
-        let (mut s, open, owner, seen) = owned_show(suppress_exiting);
+        let delayed_step = matches!(seed, 73 | 997);
+        let (mut s, open, owner, seen) = owned_show(suppress_exiting, delayed_step);
+        let mut compositor = gui::compositor::Compositor::new(gui::text::Glyphs::for_os());
+        let mut commit = gui::compositor::Commit::default();
+        s.check_cold(true);
         assert_eq!(take(&seen), [Entering, Entered], "initial stage sequence");
         let mut present = true;
         let mut remaining = 0_u64;
@@ -574,6 +632,35 @@ fn run_sequences(suppress_exiting: bool) {
                 wait(&mut s, elapsed);
             }
             assert_eq!(take(&seen), expected, "step {step}, seed {seed}");
+            // The row stays for 200 ms. Its shorter scrim must stay clear
+            // after the fade or delayed step, even on render-only frames.
+            let present = present && step != 35;
+            let remaining = if step == 35 { 0 } else { remaining };
+            commit.between(compositor.committed(), s.compositor().committed());
+            compositor.apply(&mut commit);
+            for ahead in [0_u64, 24, 25, 26, 33, 90, 250] {
+                let at = gui::clock::current_nanos().saturating_add(ahead.saturating_mul(1_000_000));
+                let scene = compositor.compose(at);
+                let pixels = gpu.capture(scene, None, &mut glyphs).expect("compositor pixels");
+                let elapsed = 200_u64.saturating_sub(remaining).saturating_add(ahead);
+                let white = if present {
+                    0
+                } else if delayed_step {
+                    u64::from(elapsed >= 25).saturating_mul(255)
+                } else {
+                    elapsed.min(64).saturating_mul(255) / 64
+                };
+                // Cold raster of the declared frame: white canvas and one
+                // square. It consumes neither the live display list nor its curves.
+                for (i, &[r, g, b, a]) in pixels.data().as_chunks::<4>().0.iter().enumerate() {
+                    let (x, y) = (i % 80, i / 80);
+                    let expected = if x < 16 && y < 16 { white } else { 255 };
+                    assert!(
+                        [r, g, b].into_iter().all(|c| u64::from(c).abs_diff(expected) <= 2) && a == 255,
+                        "step {step} seed {seed}, +{ahead}ms at ({x},{y}): [{r},{g},{b},{a}] expected {expected}"
+                    );
+                }
+            }
         }
     }
 }

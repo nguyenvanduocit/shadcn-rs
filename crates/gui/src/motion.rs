@@ -560,6 +560,21 @@ impl Animation {
             .map(|n| clock::shifted(start, self.delay + duration * n))
     }
 
+    fn phase(&self, start: Option<u64>, duration: f32, now: u64) -> Playback {
+        if let Some(start) = start {
+            let begins = clock::shifted(start, self.delay);
+            if now < begins {
+                return Playback::Waiting;
+            }
+        }
+        let elapsed = start.map_or(f32::INFINITY, |s| (clock::span(s, now) - self.delay).max(0.0));
+        if duration <= 0.0 || self.iterations.is_some_and(|n| elapsed >= duration * n) {
+            Playback::Ended
+        } else {
+            Playback::Active(elapsed)
+        }
+    }
+
     /// Whether it moves something only a UI frame paints: a height (which
     /// lays out again) or a background's position.
     fn paints(&self) -> bool {
@@ -853,26 +868,24 @@ fn transition<T: Mix>(track: &mut Option<Track<T>>, after: T, timing: Option<Tim
 #[derive(Clone)]
 struct Playing {
     animation: Rc<Animation>,
+    retained_exit: bool,
     /// When it started, nanoseconds on the frame clock; `None`: long ago
     /// (one ended as it started, or ended early).
     start: Option<u64>,
 }
 
-/// Seconds from `start` (`None`: long ago, an infinite span) to `now`.
-fn elapsed(start: Option<u64>, now: u64) -> f32 {
-    start.map_or(f32::INFINITY, |s| clock::span(s, now))
+/// A zero-duration animation steps directly from waiting to ended.
+enum Playback {
+    Waiting,
+    Active(f32),
+    Ended,
 }
 
 impl Playing {
-    /// Whether it has ended by `now` and no longer sets anything: a finite
-    /// animation past its last iteration (an exit holds its last pose).
+    /// Whether playback has ended by `now`. A retained exit still contributes its terminal pose.
     fn ended(&self, m: &MotionStyle, now: u64) -> bool {
         let (duration, _) = self.animation.timing(m);
-        duration <= 0.0
-            || self
-                .animation
-                .iterations
-                .is_some_and(|n| elapsed(self.start, now) - self.animation.delay >= duration * n)
+        matches!(self.animation.phase(self.start, duration, now), Playback::Ended)
     }
 }
 
@@ -1173,7 +1186,11 @@ impl Motion {
         state.wanted_natural = false;
         let playing = match &m.animation {
             Some(a) => {
-                if state.playing.as_ref().is_none_or(|p| &p.animation != a) {
+                if state
+                    .playing
+                    .as_ref()
+                    .is_none_or(|p| &p.animation != a || p.retained_exit != retained_exit)
+                {
                     state.mounting = a.after_mount;
                     if a.after_mount {
                         self.mounting.push((id, path.clone()));
@@ -1184,6 +1201,7 @@ impl Motion {
                     let ended = finite_still && a.iterations.is_some();
                     state.playing = Some(Playing {
                         animation: a.clone(),
+                        retained_exit,
                         start: if ended { None } else { Some(now) },
                     });
                 }
@@ -1254,7 +1272,7 @@ impl Motion {
                     CurvePlay {
                         animation: Arc::new((*p.animation).clone()),
                         start: p.start,
-
+                        retained_exit: p.retained_exit,
                         duration,
                         easing,
                         hold,
@@ -1383,7 +1401,7 @@ fn animate(
 ) -> bool {
     let a = &p.animation;
     let (duration, easing) = a.timing(m);
-    let Some(progress) = progress(a, p.start, duration, hold, now, Some(busy)) else {
+    let Some(progress) = progress(a, p.start, duration, hold, p.retained_exit, now, Some(busy)) else {
         return false;
     };
     let frames = &a.keyframes;
@@ -1422,33 +1440,41 @@ fn animate(
 
 /// How far through its iteration animation `a`, playing since `start` for
 /// `duration` seconds an iteration, is at `now`, direction applied; `None`
-/// before it starts and after a finite one ends. What still runs is noted in `busy`.
+/// before it starts and after a finite one ends, except that a retained exit
+/// holds the endpoint. What still runs is noted in `busy`.
 fn progress(
     a: &Animation,
     start: Option<u64>,
     duration: f32,
     hold: bool,
+    retained_exit: bool,
     now: u64,
     busy: Option<&mut Busy>,
 ) -> Option<f32> {
-    let elapsed = elapsed(start, now) - a.delay;
-    if elapsed < 0.0 || duration <= 0.0 {
-        return None;
-    }
-    let progress = match a.iterations {
-        Some(n) if elapsed >= duration * n => return None,
-        Some(n) => {
-            if let (Some(b), Some(start)) = (busy, start) {
-                b.ends_at(clock::shifted(start, a.delay + duration * n));
+    let progress = match a.phase(start, duration, now) {
+        Playback::Ended => {
+            if !retained_exit {
+                return None;
             }
-            (elapsed / duration).fract()
+            let n = a.iterations?;
+            if n.fract() == 0.0 { 1.0 } else { n.fract() }
         }
-        None if hold => 0.0,
-        None => {
-            if let Some(b) = busy {
-                b.looping = true;
+        phase => {
+            if let (Some(b), Some(s)) = (busy, start) {
+                if let Some(end) = a.end(s, duration) {
+                    b.ends_at(end);
+                } else if matches!(phase, Playback::Waiting) {
+                    b.ends_at(clock::shifted(s, a.delay));
+                } else if !hold {
+                    b.looping = true;
+                }
             }
-            (elapsed / duration).fract()
+            let Playback::Active(elapsed) = phase else { return None };
+            if hold && a.iterations.is_none() {
+                0.0
+            } else {
+                (elapsed / duration).fract()
+            }
         }
     };
     Some(if a.reverse { 1.0 - progress } else { progress })
@@ -1542,6 +1568,7 @@ pub struct Curves {
 #[derive(Clone, Debug, PartialEq)]
 struct CurvePlay {
     animation: Arc<Animation>,
+    retained_exit: bool,
     /// As [`Playing::start`].
     start: Option<u64>,
     duration: f32,
@@ -1597,7 +1624,7 @@ impl Curves {
             rotate: run(self.rotate.as_ref(), o.rotate, now),
         };
         if let Some(p) = &self.playing
-            && let Some(at) = progress(&p.animation, p.start, p.duration, p.hold, now, None)
+            && let Some(at) = progress(&p.animation, p.start, p.duration, p.hold, p.retained_exit, now, None)
         {
             v.keyframed(&p.animation.keyframes, at, p.easing);
         }
@@ -1686,6 +1713,29 @@ fn index_of(kids: &[Element], seg: PathSeg) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_retained_exit_holds_its_last_pose_until_its_siblings_finish() {
+        let mut motion = Motion::default();
+        let style = || Style {
+            motion: Some(Rc::new(MotionStyle {
+                animation: Some(Rc::new(Animation::exit().fade(0.0))),
+                ..MotionStyle::default()
+            })),
+            ..Style::default()
+        };
+        let id = NodeId::default();
+        let path = NodePath::default();
+        clock::begin_frame(1.0_f32);
+        let curves = motion.sample(id, &path, &mut style(), true).curves.expect("composited");
+        let after = clock::nanos_of(1.2);
+        let composed = curves.at(after, Style::default().transform).opacity;
+        clock::begin_frame(1.2_f32);
+        let mut main = style();
+        motion.sample(id, &path, &mut main, true);
+        clock::end_frame();
+        assert_eq!((composed, main.opacity), (0.0, 0.0));
+    }
 
     #[test]
     fn same_clock_hover_reversal_settles_in_the_leave_frame() {
@@ -2024,6 +2074,7 @@ mod tests {
                 rotate: None,
                 playing: Some(CurvePlay {
                     animation: Arc::clone(&pulse),
+                    retained_exit: false,
                     start: Some(base + 777),
 
                     duration: 1.0,

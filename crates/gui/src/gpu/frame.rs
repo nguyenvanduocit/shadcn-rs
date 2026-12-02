@@ -1958,10 +1958,10 @@ impl GpuRenderer {
                             instances: base.saturating_add(start)..base.saturating_add(end),
                         },
                     ),
-                    Seg::Item(n) => {
+                    Seg::Item(n) | Seg::TintedBackdrop(n, _) => {
                         if let Some(item) = usize::try_from(n).ok().and_then(|n| display.items.get(n)) {
                             if matches!(item, Item::Backdrop { .. } | Item::Blended { .. }) {
-                                self.read_ops(&mut ops, item, scene.scale, (0.0, 0.0), slot, visible);
+                                self.read_ops(&mut ops, item, scene.scale, (0.0, 0.0), slot, visible, seg.tint());
                             } else {
                                 self.item_ops(&mut ops, item, scene.scale, (0.0, 0.0), visible, 0, 1.0, text);
                             }
@@ -2360,14 +2360,14 @@ impl GpuRenderer {
                                 instances: base.saturating_add(start)..base.saturating_add(end),
                             },
                         ),
-                        Seg::Item(n) => {
+                        Seg::Item(n) | Seg::TintedBackdrop(n, _) => {
                             let Some(item) = usize::try_from(n).ok().and_then(|n| display.items.get(n)) else {
                                 continue;
                             };
                             if matches!(item, Item::Backdrop { .. } | Item::Blended { .. }) {
                                 // Read in its box, whatever clips it: the
                                 // draw is clipped by its slot.
-                                self.read_ops(ops, item, s, off, slot, visible);
+                                self.read_ops(ops, item, s, off, slot, visible, seg.tint());
                                 continue;
                             }
                             let clip = *device.get_or_insert_with(|| self.pclip(props, c.state.clip, target));

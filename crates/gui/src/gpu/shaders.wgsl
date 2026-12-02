@@ -512,7 +512,9 @@ fn shade(input: Varying) -> Shaded {
                 // Between texel centres, never past what was read.
                 let q = clamp((window - origin) / level, vec2<f32>(0.5), valid - 0.5);
                 let px = textureSampleLevel(extra, linear_sampler, q / vec2<f32>(textureDimensions(extra)), 0.0);
-                out = saturated(px, wf(at + 23u)) * cov;
+                let filtered = saturated(px, wf(at + 23u));
+                let tint_alpha = color.a * cov;
+                out = vec4<f32>(color.rgb * tint_alpha, tint_alpha) + filtered * cov * (1.0 - tint_alpha);
             } else {
                 // Compositing 1's separable blend: what shows is
                 // `(1 - ab)·Cs + ab·B(Cb, Cs)`, source-over the backdrop.

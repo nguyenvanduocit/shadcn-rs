@@ -69,6 +69,17 @@ pub(super) enum Seg {
     Quads { extra: Extra, start: u32, end: u32 },
     /// Item `n`, drawn each frame it is (a path, curve text).
     Item(u32),
+    /// A backdrop and a following fill of the same shape, drawn as one source.
+    TintedBackdrop(u32, crate::Color),
+}
+
+impl Seg {
+    pub(super) fn tint(self) -> [f32; 4] {
+        match self {
+            Self::TintedBackdrop(_, tint) => rgba(tint),
+            _ => [0.0; 4],
+        }
+    }
 }
 
 /// Records being encoded.
@@ -359,7 +370,7 @@ impl GpuRenderer {
                         },
                     );
                 }
-                Seg::Item(n) => {
+                Seg::Item(n) | Seg::TintedBackdrop(n, _) => {
                     if let Some(item) = usize::try_from(n).ok().and_then(|n| items.get(n)) {
                         self.item_ops(&mut ops, item, s, (0.0, 0.0), visible, 0, 1.0, text);
                     }
@@ -382,7 +393,8 @@ impl GpuRenderer {
         enc: &mut Encoding,
         text: &mut Glyphs,
     ) {
-        for (n, item) in (0_u32..).zip(items) {
+        let mut items = (0_u32..).zip(items).peekable();
+        while let Some((n, item)) = items.next() {
             enc.reach(item.reach(s));
             match item {
                 Item::Rect { bounds, color } => {
@@ -637,7 +649,12 @@ impl GpuRenderer {
                     }
                     enc.segs.push(Seg::Item(n));
                 }
-                Item::Backdrop { bounds, backdrop, .. } => {
+                Item::Backdrop {
+                    bounds,
+                    radius,
+                    curve,
+                    backdrop,
+                } => {
                     // Read back each frame it is drawn, in its target: never
                     // through a matrix (an effect over it takes a layer).
                     enc.drawable = false;
@@ -646,7 +663,45 @@ impl GpuRenderer {
                     if backdrop.blur > 0.0 {
                         enc.blurs.push(r);
                     }
-                    enc.segs.push(Seg::Item(n));
+                    // A mask pass (slot zero) only encodes foreground items.
+                    let tint = match items.peek().filter(|_| slot != 0) {
+                        Some((
+                            _,
+                            Item::RoundedRect {
+                                bounds: fill,
+                                radius: corners,
+                                color,
+                            },
+                        )) if fill == bounds
+                            && corners == radius
+                            && (radius.is_zero() || *curve == crate::shape::ROUND) =>
+                        {
+                            Some(*color)
+                        }
+                        Some((
+                            _,
+                            Item::Superellipse {
+                                outer,
+                                outer_radius,
+                                inner,
+                                k,
+                                color,
+                                ..
+                            },
+                        )) if outer == bounds && outer_radius == radius && inner.is_empty() && k == curve => {
+                            Some(*color)
+                        }
+                        Some((_, Item::Rect { bounds: fill, color })) if fill == bounds && radius.is_zero() => {
+                            Some(*color)
+                        }
+                        _ => None,
+                    };
+                    if let Some(tint) = tint {
+                        items.next();
+                        enc.segs.push(Seg::TintedBackdrop(n, tint));
+                    } else {
+                        enc.segs.push(Seg::Item(n));
+                    }
                 }
                 Item::Blended { outer, .. } => {
                     enc.drawable = false;

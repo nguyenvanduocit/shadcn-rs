@@ -144,6 +144,7 @@ impl GpuRenderer {
     /// chunk whose state slot is `slot` and whose space is moved by `off`
     /// (physical), in a target whose `visible` pixels show: the read,
     /// then the quad showing it. Nothing when it covers no visible pixel.
+    #[expect(clippy::too_many_arguments, reason = "the read, its paint state and target")]
     pub(super) fn read_ops(
         &mut self,
         ops: &mut Vec<Op>,
@@ -152,6 +153,7 @@ impl GpuRenderer {
         off: (f32, f32),
         slot: u32,
         visible: [f32; 4],
+        tint: [f32; 4],
     ) {
         let (bounds, radius, curve, inner, mode, color, sigma, saturate) = match item {
             Item::Backdrop {
@@ -165,7 +167,7 @@ impl GpuRenderer {
                 *curve,
                 None,
                 READ_BACKDROP,
-                [0.0; 4],
+                tint,
                 backdrop.blur.max(0.0) * s,
                 backdrop.saturate.max(0.0),
             ),
