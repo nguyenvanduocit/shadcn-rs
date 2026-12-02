@@ -194,8 +194,6 @@ const NAV = [
   { label: "Docs", href: "/docs" },
   { label: "Components", href: "/docs/components" },
   { label: "Theming", href: "/docs/theming" },
-  { label: "Fidelity", href: "/docs/fidelity" },
-  { label: "Decisions", href: "/docs/decisions" },
 ];
 
 /** Every docs page in reading order, for previous / next. */
