@@ -413,7 +413,19 @@ type ToastItem = gui::component::Row<ToastRow, ToastId>;
 
 /// What `store` shows.
 fn stack(store: Store) -> Element {
+    let theme = use_theme();
+    let design = crate::use_design();
     let expanded = move || store.toasts.region_interaction().hovered();
+    let heights = gui::Signal::labeled("visible toast heights", Vec::<(ToastId, f32)>::new());
+    let height_of = move |id| heights.with(|h| h.iter().find(|(key, _)| *key == id).map(|&(_, h)| h));
+    let spread = move |count| {
+        store.toasts.with(|all| {
+            all.iter()
+                .take(count)
+                .map(|toast| height_of(toast.id).unwrap_or_default() + GAP)
+                .sum::<f32>()
+        })
+    };
     let rows = gui::component::each(
         move || {
             store.toasts.with(|all| {
@@ -444,35 +456,73 @@ fn stack(store: Store) -> Element {
                 }
             };
             // The stack places its item after the toast has styled its own surface.
-            let surface = toast_box(store, row, depth).into_element().restyle(move |style| {
-                let depth = depth();
-                let style = style
-                    .position(if depth > 0.0 {
-                        Position::Absolute
-                    } else {
-                        Position::Relative
-                    })
-                    .overflow(if depth > 0.0 {
-                        Overflow::Hidden
-                    } else {
-                        Overflow::Visible
-                    })
-                    .translate_y(Calc::px(-GAP * depth))
-                    .scale(1.0 - SHRINK * depth);
+            let id = row.key();
+            let style = gui::Computed::new(move || {
+                // The expanded slot is layout geometry: a 53.5 px card plus
+                // the gap must advance 67.5 px even on a 1x display.
+                let slot_offset = if expanded() {
+                    spread(row.with_item(|r| r.index))
+                } else {
+                    0.0
+                };
+                let style = toast_style(theme, design, store, id)
+                    .top(-slot_offset)
+                    .translate_y(Calc::px(-GAP * depth()))
+                    .scale(1.0 - SHRINK * depth());
                 match row.with_item(|item| item.content.class.clone()) {
                     Some(class) => class(style),
                     None => style,
                 }
             });
-            // In a gathered row each track occupies zero horizontal advance.
-            // Its full-width box still measures a custom in-flow surface, and
-            // stretch gives an absolute surface the height of the tallest one.
-            div()
-                .width(WIDTH)
-                .flex_shrink(0.0)
-                .margin_right(-WIDTH)
-                .align_content(Justify::End)
-                .child(surface)
+            let body = div()
+                .on_measured(move |b| {
+                    if heights.with_untracked(|h| h.contains(&(id, b.height))) {
+                        return;
+                    }
+                    let visible = store
+                        .toasts
+                        .with(|all| all.iter().take(VISIBLE).map(|t| t.id).collect::<Vec<_>>());
+                    heights.update(|h| {
+                        h.retain(|(key, _)| *key != id && visible.contains(key));
+                        h.push((id, b.height));
+                    });
+                })
+                .child(toast_pieces(store, row, depth))
+                .into_element()
+                .restyle(move |_| natural_body(style.get()));
+            let surface = store
+                .toasts
+                .toast(div(), id)
+                .named("toast")
+                .key(id.get())
+                .child(body)
+                .into_element()
+                .restyle(move |_| {
+                    let mut card = style.get();
+                    if card.display == Display::None {
+                        return card;
+                    }
+                    if row.with_item(|r| r.index != 0) {
+                        let source = if expanded() {
+                            Some(id)
+                        } else {
+                            store.toasts.with(|all| all.first().map(|r| r.id))
+                        };
+                        if let Some(height) = source.and_then(height_of) {
+                            card.height = px(height);
+                        }
+                        card = card
+                            .min_height(Length::Auto)
+                            .max_height(Length::Auto)
+                            .overflow(Overflow::Hidden);
+                    }
+                    card.display(Display::Flex)
+                        .flex_direction(FlexDirection::Column)
+                        .align_items(Align::Stretch)
+                        .justify_content(Justify::Start)
+                        .padding(0.0)
+                });
+            div().grid_row_start(1).grid_column_start(1).width(WIDTH).child(surface)
         },
     );
     let stack = store
@@ -481,16 +531,18 @@ fn stack(store: Store) -> Element {
             div().named("toaster").position(Position::Relative).width(WIDTH),
             "Notifications alt+T",
         )
-        .display(Display::Flex)
-        .flex_direction(move || {
+        // All tracks share one bottom-aligned cell. While gathered, grid
+        // sizes it to the front toast without a second binding run on open.
+        .display(Display::Grid)
+        .align_content(Justify::End)
+        .align_items(Align::End)
+        .height(move || {
             if expanded() {
-                FlexDirection::Column
+                px(spread(VISIBLE) - GAP)
             } else {
-                FlexDirection::Row
+                Length::Auto
             }
         })
-        .align_items(Align::Stretch)
-        .row_gap(GAP)
         .child(rows);
     let end = Edge::End(Offset::px(OFFSET));
     let corner = gui::stack(|slots| {
@@ -503,16 +555,67 @@ fn stack(store: Store) -> Element {
 }
 
 /// The surface every toast has.
-fn surface() -> Div {
-    let t = use_theme();
-    let design = crate::use_design();
-    div()
-        .background(t.bind_ink(crate::theme::Tone::role(ColorRole::Popover)))
-        .text_color(t.bind_ink(crate::theme::Tone::role(ColorRole::PopoverForeground)))
+fn toast_style(t: crate::theme::ThemeHandle, design: crate::DesignHandle, store: Store, id: ToastId) -> gui::Style {
+    let swipe = store.toasts.swipe_offset(id);
+    gui::Style::default()
+        .background(t.color(ColorRole::Popover))
+        .text_color(t.color(ColorRole::PopoverForeground))
         .border(1.0)
-        .border_color(t.bind_ink(crate::theme::Tone::role(ColorRole::Border)))
-        .radius(move || t.corner(design.toast()))
-        .shadow(move || t.shadow(design.elevation().popup.shadow))
+        .border_color(t.color(ColorRole::Border))
+        .radius(t.corner(design.toast()))
+        .shadow(t.shadow(design.elevation().popup.shadow))
+        .translate_x(Calc::px(swipe.map_or(0.0, |o| o.0)))
+        .transition(Properties::TRANSFORM | Properties::OPACITY | Properties::HEIGHT | Properties::INSET)
+        .duration_ms(if swipe.is_some() { 0.0 } else { 400.0 })
+        .ease(Easing::EASE)
+        .animation(Animation::enter().slide(Slide::Y(Calc::fraction(1.0))).fade(0.0))
+        .exit_animation(
+            Animation::exit()
+                .slide(Slide::Y(Calc::fraction(1.0)))
+                .fade(0.0)
+                .iterations(Some(0.5)),
+        )
+        .inset(0.0)
+        .width(WIDTH)
+        .display(Display::Flex)
+        .align_items(Align::Center)
+        .gap(6.0)
+        .padding(16.0)
+        .text_size(13.0)
+        .line_height(13.0 * 1.5)
+}
+
+/// Lay out the content with the card's padding, border and app-defined layout, independently
+/// of the animated shell. Its transparent border overlaps the shell's painted border.
+fn natural_body(card: gui::Style) -> gui::Style {
+    let b = card.border_widths;
+    let mut body = gui::Style::default()
+        .display(card.display)
+        .flex_direction(card.flex_direction)
+        .flex_wrap(card.flex_wrap)
+        .flex_shrink(0.0)
+        .padding(card.padding)
+        .border(b)
+        .border_color(gui::Color::TRANSPARENT)
+        .margin_left(-b.left)
+        .margin_right(-b.right)
+        .margin_top(-b.top)
+        .margin_bottom(-b.bottom)
+        .row_gap(card.row_gap)
+        .column_gap(card.column_gap)
+        .height(card.height)
+        .min_height(card.min_height)
+        .max_height(card.max_height);
+    body.align_items = card.align_items;
+    body.align_content = card.align_content;
+    body.justify_items = card.justify_items;
+    body.justify_content = card.justify_content;
+    body.grid_columns = card.grid_columns;
+    body.grid_rows = card.grid_rows;
+    body.grid_auto_rows = card.grid_auto_rows;
+    body.grid_auto_flow = card.grid_auto_flow;
+    body.aspect_ratio = card.aspect_ratio;
+    body
 }
 
 /// Parts that have independent identities as a notification is edited.
@@ -529,7 +632,7 @@ enum Description {
     View(u64),
 }
 
-fn toast_box(store: Store, row: ToastItem, depth: impl Fn() -> f32 + Copy + 'static) -> Div {
+fn toast_pieces(store: Store, row: ToastItem, depth: impl Fn() -> f32 + Copy + 'static) -> Element {
     let t = use_theme();
     let id = row.key();
     let part = move |d: Div| {
@@ -666,44 +769,116 @@ fn toast_box(store: Store, row: ToastItem, depth: impl Fn() -> f32 + Copy + 'sta
             }
         },
     );
-    let surface = store.toasts.toast(surface(), id);
-    let toasts = store.toasts;
-    surface
-        .named("toast")
-        .key(id.get())
-        // Swiped, it follows the pointer, with no transition while it does
-        // (vue-sonner's `--swipe-amount`, `[data-swiping=true]`).
-        .translate_x(move || Calc::px(toasts.swipe_offset(id).map_or(0.0, |o| o.0)))
-        // Mounting rises from below and fades in; leaving sinks and fades
-        // for the 200ms before vue-sonner unmounts it (`TIME_BEFORE_UNMOUNT`),
-        // half its 400ms transition.
-        .transition(Properties::TRANSFORM | Properties::OPACITY)
-        .duration_ms(move || if toasts.swipe_offset(id).is_some() { 0.0 } else { 400.0 })
-        .ease(Easing::EASE)
-        .animation(Animation::enter().slide(Slide::Y(Calc::fraction(1.0))).fade(0.0))
-        .exit_animation(
-            Animation::exit()
-                .slide(Slide::Y(Calc::fraction(1.0)))
-                .fade(0.0)
-                .iterations(Some(0.5)),
-        )
-        .top(0.0)
-        .bottom(0.0)
-        .left(0.0)
-        .right(0.0)
-        .width(WIDTH)
-        .display(Display::Flex)
-        .align_items(Align::Center)
-        .gap(6.0)
-        .padding(16.0)
-        .text_size(13.0)
-        .line_height(13.0 * 1.5)
-        .child(pieces)
+    pieces.into_element()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tall_back_toast_peeks_then_grows_to_fit_its_description() -> Result<(), gui::ScenarioError> {
+        let mut scene = gui::Scenario::measuring(toaster, 640, 480, 1.0)?;
+        scene.settle()?;
+        scene.act("tall then short", || {
+            toast(Toast::new(ToastKind::Loading, "Tall").description_view(|| div().height(140.0).into_element()));
+            toast(Toast::new(ToastKind::Loading, "Short"));
+        });
+        scene.settle()?;
+        scene.wait(Duration::from_millis(500));
+        scene.settle()?;
+        let cards = |s: &gui::Scenario| {
+            s.last()
+                .nodes
+                .iter()
+                .filter(|n| n.name == Some("toast"))
+                .map(|n| n.bounds(gui::inspect::OUTSIDE))
+                .collect::<Vec<_>>()
+        };
+        let gathered = cards(&scene);
+        let [back, front] = gathered.as_slice() else {
+            panic!("expected two toasts")
+        };
+        assert_eq!(front.y - back.y, GAP);
+        assert_eq!(front.height, back.height);
+        scene.play_motion();
+        scene.hover(front.x + 30.0, front.bottom() - 20.0);
+        scene.settle()?;
+        assert_eq!(cards(&scene), gathered);
+        scene.wait(Duration::from_millis(100));
+        scene.settle()?;
+        let midway = cards(&scene)[0].height;
+        scene.wait(Duration::from_millis(300));
+        scene.settle()?;
+        let expanded = cards(&scene);
+        assert!(back.height < midway && midway < expanded[0].height);
+        assert!(expanded[0].height > 140.0);
+        assert_eq!(expanded[0].bottom() + GAP, front.y);
+        scene.leave();
+        scene.settle()?;
+        scene.wait(Duration::from_millis(400));
+        scene.settle()?;
+        assert_eq!(cards(&scene), gathered);
+        Ok(())
+    }
+
+    #[test]
+    fn hover_spaces_unequal_toasts_and_pauses_the_remaining_lifetime() -> Result<(), gui::ScenarioError> {
+        let mut scene = gui::Scenario::measuring(toaster, 640, 480, 1.0)?;
+        scene.settle()?;
+        scene.act("three heights", || {
+            for (title, height) in [("Oldest", 72.0), ("Middle", 96.0), ("Newest", 60.0)] {
+                toast(Toast::from(title).description(title).class(move |s| s.height(height)));
+            }
+        });
+        scene.settle()?;
+        let bounds = |s: &gui::Scenario| {
+            s.last()
+                .nodes
+                .iter()
+                .filter(|n| n.name == Some("toast"))
+                .map(|n| n.bounds(gui::inspect::OUTSIDE))
+                .collect::<Vec<_>>()
+        };
+        let opacity = |s: &gui::Scenario| {
+            s.last()
+                .nodes
+                .iter()
+                .filter(|n| n.name == Some("toast-content"))
+                .map(|n| n.look.opacity)
+                .collect::<Vec<_>>()
+        };
+        let gathered = bounds(&scene);
+        assert_eq!(gathered.len(), 3);
+        assert_eq!(opacity(&scene), [0.0, 0.0, 1.0]);
+        assert_eq!(gathered[2].bottom(), 480.0 - OFFSET);
+        scene.wait(Duration::from_secs(1));
+        scene.hover(gathered[2].x + 30.0, gathered[2].bottom() - 20.0);
+        scene.settle()?;
+        scene.wait(LIFETIME);
+        scene.settle()?;
+        let expanded = bounds(&scene);
+        assert_eq!(opacity(&scene), [1.0; 3]);
+        assert_eq!(expanded[2], gathered[2]);
+        assert_eq!(
+            expanded.iter().map(|b| b.height).collect::<Vec<_>>(),
+            [72.0, 96.0, 60.0]
+        );
+        for pair in expanded.windows(2) {
+            assert_eq!(pair[0].bottom() + GAP, pair[1].y);
+            assert_eq!(pair[0].x, pair[1].x);
+        }
+        scene.leave();
+        scene.settle()?;
+        assert_eq!(bounds(&scene), gathered);
+        scene.wait(Duration::from_millis(2999));
+        scene.settle()?;
+        assert_eq!(bounds(&scene).len(), 3);
+        scene.wait(Duration::from_millis(1));
+        scene.settle()?;
+        assert!(bounds(&scene).is_empty());
+        Ok(())
+    }
 
     #[test]
     fn hover_spreads_the_same_toasts_and_keeps_focus_on_the_action() -> Result<(), gui::ScenarioError> {
@@ -793,7 +968,7 @@ mod tests {
             .find(|n| n.name == Some("toaster"))
             .expect("stack");
         let cell = stack.bounds(gui::inspect::OUTSIDE);
-        assert_eq!(cell.height, 80.0);
+        assert_eq!(cell.height, 60.0);
         let surfaces: Vec<_> = scene
             .last()
             .nodes
@@ -803,6 +978,7 @@ mod tests {
             .collect();
         assert_eq!(surfaces.len(), 2);
         for surface in surfaces {
+            assert_eq!(surface.height, cell.height);
             assert_eq!((surface.x, surface.bottom()), (cell.x, cell.bottom()));
         }
         Ok(())
