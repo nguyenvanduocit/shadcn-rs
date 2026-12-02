@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url"
+import ts from "typescript"
 import tailwindcss from "@tailwindcss/vite"
 import vue from "@vitejs/plugin-vue"
 import AutoImport from "unplugin-auto-import/vite"
@@ -10,7 +11,34 @@ const here = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 const port = Number(process.env.VERDICT_PORT ?? 5298)
 
 export default defineConfig({
+  // Concurrent style runs discover different dependencies. Each server must
+  // keep React and its consumers in the same optimized module graph.
+  cacheDir: here(`./node_modules/.vite-verdict-${port}`),
+  publicDir: here("./react/.shadcn-ui/apps/v4/public"),
+  // Next's client components read build-time options from process.env.
+  define: { "process.env": "{}" },
+  oxc: { jsx: { runtime: "automatic" } },
   plugins: [
+    {
+      name: "radix-reference-imports",
+      enforce: "pre",
+      transform(code, id) {
+        if (!id.includes("/react/.shadcn-ui/") || !/\.tsx?$/.test(id)) return
+        const root = "/react/.shadcn-ui/apps/v4"
+        for (const entry of ts.preProcessFile(code).importedFiles.reverse()) {
+          let path = entry.fileName
+          if (!path.startsWith("@/") && path !== "next/image" && path !== "next/font/google") continue
+          path = path.slice(2).replace(/^(styles\/[^/]+|registry\/new-york-v4)\/ui(?:-rtl)?\//, "registry/bases/radix/ui/")
+            .replace(/^registry\/bases\/base\/hooks\//, "registry/bases/radix/hooks/")
+          let replacement = root + "/" + path
+          if (path.endsWith("/components/icon-placeholder")) replacement = "/react/icons.tsx"
+          if (entry.fileName === "next/image") replacement = "/react/image.tsx"
+          if (entry.fileName === "next/font/google") replacement = "/react/font.ts"
+          code = code.slice(0, entry.pos + 1) + replacement + code.slice(entry.pos + 1 + entry.fileName.length)
+        }
+        return code
+      },
+    },
     // Which tree this server serves: run.sh shoots a tree only from its own server,
     // never from one another checkout or clone started on the same port.
     {
@@ -32,6 +60,7 @@ export default defineConfig({
     }),
   ],
   resolve: {
+    dedupe: ["react", "react-dom"],
     alias: [
       // A style is the base components (`registry/bases/reka/ui`, written in
       // `cn-*` classes) under `.style-<name>` (registry/styles/style-<name>.css),

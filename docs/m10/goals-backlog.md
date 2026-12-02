@@ -5,6 +5,9 @@
 S9, S14R, V6) and the old per-family K7/S8 prompts, whose fold-ins (backlog items, virtual_list moves, budgets)
 the PORT-<family> tasks still owe. Pick from here after APP; measure the before and after with `tools/score.py`.
 
+D185 supersedes the Chrome reference in the archived S9 prompts. Current runs use the
+React Radix example or Vue fallback named in `crates/shadcn/verdict/react/demos.tsv`.
+
 # Goals and `/goal` commands, in order (2026-11-29)
 
 Source of the order: D060–D065 and D069 in `docs/decisions.tsv`; the plan section "Sắp xếp lại ngày 2026-11-29";

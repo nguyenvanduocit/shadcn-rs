@@ -215,7 +215,7 @@ structure counts. After K4f, the same tests also assert `FrameReport` mounts, un
 
 ## 5. Verdict
 
-Compare against `crates/shadcn/verdict/baseline/vega.tsv` (B0) and shadcn-vue in Chrome, light and dark:
+Compare against `crates/shadcn/verdict/baseline/vega.tsv` (B0) and the mapped React Radix example or Vue fallback in Chrome, light and dark (D185):
 - `tabs`: TabsDemo.vue (52.5)
 - `select`: SelectDemo.vue (70.8), SelectMultipleDemo.vue (70.8), SelectScrollable.vue (72.8)
 - The virtual page (A5). If it is `command`: CommandDemo.vue (87.7), plus `combobox` (5 demos, 64.3–70.6) and

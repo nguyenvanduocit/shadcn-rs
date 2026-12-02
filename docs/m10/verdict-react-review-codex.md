@@ -1,0 +1,28 @@
+# VERDICT-REACT round 1 — findings
+
+The Vega baseline includes two reproduced reference errors. A third capture error lets missing network assets qualify for scoring.
+
+1. **IMPORTANT — ChartDemo loses every bar.** `main.ts:303` places the card in a flex column with start alignment. Upstream explicitly sets the preview child to full width in `references/shadcn-ui/apps/v4/content/docs/components/radix/chart.mdx:17`. On port 5510 I loaded `?demo=ChartDemo&react=chart-demo&style=vega`. At ready, the card measured 48 px, the chart measured 0 px, and Chrome had zero `.recharts-bar-rectangle` elements. Reloading with just the upstream child-width rule applied before mount gave 768 px, 720 px and 30 bars. The Vega drops table records a 49 px reference ink width and a score of zero. Verify a nonzero plot width and all 30 bars before re-scoring this row.
+
+2. **IMPORTANT — the default toggle group is judged against the outline variant.** `react/demos.tsv:349` and `:351` select the same React example for two different native variants. The gallery explicitly sets Outline only on the first in `crates/shadcn/examples/docs/pages/toggle_group.rs:42`. I loaded both mapped queries in Chrome. Both produced three outline items with 1 px borders. Loading the default row's Vue fixture produced three items with 0 px borders. The map inventory test passes this duplicate and the default variant's floor dropped from 100 to 0. Use the matching default specimen, or its Vue fallback when Radix has no twin, and test the variant rendered for both rows.
+
+3. **IMPORTANT — failed React photos are accepted as ready.** The aspect-ratio fixture reads `https://avatar.vercel.sh/shadcn1` during capture. On a normal load I measured an intrinsic width of 120 px. I disabled Chrome's cache, blocked just that host and reloaded the same example. The image had intrinsic width zero, the specimen had no error, and `data-ready` was 1. `main.ts:335` discards decode errors and `shoot.mjs` accepts the resulting ready flag. A remote failure can therefore enter a baseline as reference pixels. Use a pinned local asset for this fixture and verify a required asset failure prevents a successful shot.
+
+### Other requested checks
+
+- In Chrome I checked Vega button-default and aspect-ratio-demo, Nova badge-variants and chart-demo, and Maia breadcrumb-ellipsis and alert-demo, one light and one dark per style. All six selected the requested style and Inter body face. The blue primary matched the pinned light and dark theme values. I compared the body classes, scheme and CSS setup with the upstream design-system provider and registry. The chart geometry failure is detailed above.
+- I checked 15 map rows against the pinned fixture sources. They covered AccordionDemo, AlertDemo, AttachmentTriggerDemo, three badge selectors, BreadcrumbCollapsedDemo, BreadcrumbCustomSeparatorDemo, ButtonDefault, ButtonLoading, ToggleGroupDemo, ToggleGroupDefaultDemo, NumberFieldCurrencyDemo, StepperVertical and TagsInputDemo. The last three families have no Radix example. All three map tests passed. This was a semantic sample of the 389 rows.
+- Two fresh `shoot.mjs` sessions on 5510 followed by native `docs --verdict` scored LabelDemo at 100.0 with identical 216 × 16 ink bounds and 0.00% disagreement. I then rendered the native side in dark mode against that same light capture. It scored 0.0 and `compare.mjs` exited 1 with `LOWER label/LabelDemo.vue 100.0 -> 0.0`.
+- Both installed reference trees were clean at the exact SHAs in `fetch.sh`. Two warm-cache fetch probes preserved the pins and photo inventory. To honor the read-only review I substituted read-only Git checks for the script's sparse-checkout and hard-reset operations. Fresh clone and unmodified fetch execution remain unverified.
+- The removed ChartDemo and CommandDemo exceptions specifically described Unovis and Reka bugs. Both message-scroller exceptions remain with React-specific reasons. The archived full Vega run has 389 shots and status 1, consistent with its 110 FAIL grades even though it meets the new numeric floor.
+- **Outstanding docs edit.** The current milestone acceptance criterion in `docs/plan-2026-11-21.md:649` still requires 389 demos against shadcn-vue in Chrome. Gallery module comments in `crates/shadcn/examples/docs/main.rs:9` and `verdict.rs:1` also still name Vue. The style brief and ADRs 0005, 0006 and 0022 already carry superseding D185 notes. The older S9 goals and historical research also contain the previous wording.
+
+## Round 2
+
+**PASS.** Verified the three round-one findings on port 5510.
+
+1. **FIXED — chart width.** Chrome rendered all 30 bars in ChartDemo with a positive plot width. The four other chart fixtures each rendered 12 bars. The fresh ChartDemo reference measured 768 × 437 px.
+2. **FIXED — toggle-group mapping.** The default demo used its Vue fallback and rendered three items with 0 px borders. The outline demo used React’s `toggle-group-demo.tsx` and rendered three items with 1 px borders. Their fresh Vega scores were 100.0 and 0.0 respectively.
+3. **FIXED — image readiness.** The local aspect-ratio photo decoded at 120 px intrinsic width. With its request blocked in the actual `shoot.mjs` browser session, the shooter reported the asset URL and decode failure, exited 1 and wrote zero PNGs.
+
+Fresh default-light captures and native scoring matched all 12 baseline rows across chart, toggle-group and aspect-ratio exactly. All four browser capture tests passed. The recorded full-gallery floor is 74. The milestone criterion and both gallery module comments identified in round one now describe the React reference and Vue fallback.

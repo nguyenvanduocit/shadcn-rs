@@ -16,6 +16,8 @@ made each style about 400 look functions, one per upstream hook. The user reject
 
 ## Context
 
+Verdict reference update (D185, 2026-12-03). Chrome now renders shadcn React Radix examples and the Vue fallbacks in `crates/shadcn/verdict/react/demos.tsv`.
+
 **Today, behaviour, structure and look sit in one function per component.**
 - `button.rs:35-116` builds the structure. It then picks colours in six variant arms, three of which branch on
   `t.dark`; destructive hard-codes `Color::WHITE`. It sizes eight size arms, four with `.has_icon(..)`, and repeats

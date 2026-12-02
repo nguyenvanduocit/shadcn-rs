@@ -1,0 +1,173 @@
+# D185, light Vega at the default theme, clock and tolerance. The 168 original drops, including the resolved default toggle group.
+# Both scores were measured against the native gallery. The control uses the previous full run's pinned Vue captures.
+# The percentages are native versus reference ink disagreement. Ink bounds are logical pixels.
+# Class a records a resolved harness or mapping error. Class b sends an authored fixture to demo-diff.tsv. Class c identifies a component difference visible in the resting capture.
+# page	demo	previous floor	Vue control	corrected D185	Vue reference bounds	mapped reference bounds	native bounds	Vue diff %	mapped diff %	observed reference change	class	evidence
+accordion	AccordionDemo.vue	99.4	99.4	0.0	768×236	512×180	768×236	0.64	56.98	reference ink bounds changed	b	See demo-diff.tsv: content, width, default state
+alert	AlertDemo.vue	99.7	99.7	0.0	576×300	448×192	576×300	0.3	56.32	reference ink bounds changed	b	See demo-diff.tsv: content, width
+alert	AlertDestructive.vue	100.0	100.0	0.0	768×68	448×88	768×68	0	39.45	reference ink bounds changed	b	See demo-diff.tsv: content, width
+aspect-ratio	AspectRatioDemo.vue	100.0	100.0	0.0	768×432	384×216	768×432	0	6.42	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+attachment	AttachmentTriggerDemo.vue	99.4	99.4	98.6	384×58	384×58	384×58	0.57	1.39	reference ink differs at equal bounds	c	Equal reference ink bounds. The pinned lucide-file-search glyph has different SVG geometry in the two references.
+attachment	AttachmentDemo.vue	100.0	99.9	99.8	384×308	384×308	384×308	0.05	0.22	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+avatar	AvatarDemo.vue	99.8	99.8	0.0	240×32	264×32	240×32	0.24	31.88	reference ink bounds changed	b	See demo-diff.tsv: content, wrapper
+badge	BadgeDemo.vue	100.0	100.0	0.0	301×48	302×20	302×48	0	44.47	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+breadcrumb	BreadcrumbDemo.vue	100.0	100.0	0.0	322×14	338×14	322×14	0	72.33	reference ink bounds changed	b	See demo-diff.tsv: wrapper
+breadcrumb	BreadcrumbCustomSeparatorDemo.vue	100.0	100.0	94.8	272×14	272×14	272×15	0	2.69	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+breadcrumb	BreadcrumbDropdownDemo.vue	100.0	100.0	94.8	290×14	290×14	290×15	0	2.68	reference ink differs at equal bounds	b	See demo-diff.tsv: content, wrapper
+bubble	BubbleReactionsDemo.vue	99.2	99.2	76.2	384×377	384×371	384×376	0.84	1.31	reference ink bounds changed	b	See demo-diff.tsv: wrapper
+bubble	BubbleVariantsDemo.vue	99.3	99.3	0.0	384×710	384×764	384×709	0.71	11.59	reference ink bounds changed	b	See demo-diff.tsv: wrapper
+bubble	BubblePopoverDemo.vue	100.0	100.0	77.0	384×122	384×116	384×122	0	0.55	reference ink bounds changed	b	See demo-diff.tsv: wrapper
+bubble	BubbleTooltipDemo.vue	100.0	100.0	76.8	384×122	384×116	384×122	0.04	0.74	reference ink bounds changed	b	See demo-diff.tsv: wrapper
+button	ButtonDefault.vue	100.0	100.0	69.0	68×34	64×34	68×34	0	13.55	reference ink bounds changed	b	See demo-diff.tsv: content
+button	ButtonWithIcon.vue	100.0	100.0	94.2	123×32	123×32	124×32	0	5.77	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+button	ButtonLoading.vue	100.0	100.0	0.0	89×32	242×36	89×32	0	51.67	reference ink bounds changed	b	See demo-diff.tsv: content, wrapper
+button	ButtonSize.vue	100.0	100.0	0.0	385×40	531×40	384×40	0	33.23	reference ink bounds changed	b	See demo-diff.tsv: content
+button-group	ButtonGroupSizeDemo.vue	100.0	100.0	97.5	234×172	233×172	234×172	0	0	reference ink bounds changed	b	See demo-diff.tsv: wrapper
+button-group	ButtonGroupNestedDemo.vue	100.0	100.0	0.0	219×32	252×36	219×32	0	37.32	reference ink bounds changed	b	See demo-diff.tsv: content
+button-group	ButtonGroupWithDropdownMenuDemo.vue	100.0	100.0	96.6	101×36	100×36	101×36	0	3.45	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper
+button-group	ButtonGroupWithSelectDemo.vue	98.1	98.1	57.1	287×36	281×36	287×36	1.93	17.95	reference ink bounds changed	b	See demo-diff.tsv: width
+calendar	CalendarDemo.vue	85.8	85.8	0.0	312×293	250×293	310×293	11.69	55.17	reference ink bounds changed	b	See demo-diff.tsv: wrapper
+calendar	CalendarYearAndMonthSelector.vue	86.9	86.9	0.0	312×367	250×293	310×367	10.62	45.92	reference ink bounds changed	b	See demo-diff.tsv: content, wrapper, default state
+calendar	CalendarPersianDemo.vue	99.2	99.2	0.0	324×386	250×333	324×386	0.79	52.96	reference ink bounds changed	b	See demo-diff.tsv: wrapper, default state
+calendar	CalendarDateAndTimePicker.vue	100.0	100.0	0.0	239×61	320×61	238×61	0	53.75	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper, default state
+calendar	CalendarDateBirth.vue	100.0	100.0	0.0	192×61	176×61	192×61	0	57.62	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper, default state
+calendar	DatePickerDemo.vue	100.0	100.0	0.0	240×36	212×36	240×36	0	29.26	reference ink bounds changed	b	See demo-diff.tsv: content, width
+calendar	CalendarNaturalLanguagePicker.vue	98.0	98.0	0.0	348×90	320×108	348×91	1.99	58.53	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper
+card	CardDemo.vue	99.5	99.5	3.0	385×378	385×390	385×378	0.51	42	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper
+carousel	CarouselApi.vue	100.0	100.0	0.0	365×388	416×392	365×388	0	22.25	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper
+carousel	CarouselPlugin.vue	100.0	100.0	74.9	365×362	368×362	365×362	0	15.08	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper
+carousel	CarouselSize.vue	100.0	100.0	0.0	365×138	429×159	365×138	0	26.97	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper
+carousel	CarouselOrientation.vue	100.0	100.0	0.0	306×193	314×263	306×193	0	7.96	reference ink bounds changed	b	See demo-diff.tsv: wrapper
+chart	ChartDemo.vue	64.8	64.8	0.0	449×407	768×437	449×407	35.22	64.88	reference ink bounds changed	b	Preview width repaired: the React card is 768px with a 720px plot and 30 bars. Native shows the monthly grouped chart. See demo-diff.tsv.
+chart	ChartBarDemo.vue	100.0	100.0	0.0	758×432	732×402	758×432	0	30.51	reference ink bounds changed	b	See demo-diff.tsv: wrapper
+chart	ChartBarDemoAxis.vue	100.0	100.0	5.1	762×432	758×420	762×432	0	24.85	reference ink bounds changed	b	See demo-diff.tsv: wrapper
+chart	ChartBarDemoLegend.vue	100.0	100.0	35.4	762×426	758×421	762×428	0	24.6	reference ink bounds changed	b	See demo-diff.tsv: wrapper
+chart	ChartBarDemoTooltip.vue	100.0	100.0	23.2	762×428	758×420	762×428	0	24.29	reference ink bounds changed	b	See demo-diff.tsv: wrapper
+chat	ChatDemo.vue	99.5	99.5	99.0	704×736	704×736	704×736	0.45	1.05	reference ink differs at equal bounds	c	Equal reference ink bounds. The pinned lucide-message-circle-dashed glyph has different SVG geometry in the two references.
+chat	CheckpointDemo.vue	93.9	93.9	0.0	384×228	384×208	384×228	6.06	16.27	reference ink bounds changed	b	See demo-diff.tsv: content
+checkbox	CheckboxDemo.vue	100.0	100.0	0.0	458×212	384×246	458×212	0	20.14	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+checkbox	CheckboxDisabled.vue	99.9	99.9	0.0	216×16	160×16	216×16	0.15	72.93	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+code-block	CodeBlockHeaderDemo.vue	98.3	98.3	92.2	448×153	448×153	448×153	1.69	7.76	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+code-block	CodeBlockBasicDemo.vue	98.7	98.7	60.1	448×262	448×262	448×262	1.32	39.95	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+code-block	CodeBlockLineNumbersDemo.vue	99.6	99.6	99.2	448×216	448×216	448×216	0.4	0.8	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+code-block	CodeBlockDiffDemo.vue	99.9	99.9	90.9	448×198	448×198	448×198	0.05	9.05	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+code-block	CodeBlockFloatingActionsDemo.vue	98.3	98.3	92.6	448×193	448×193	448×194	1.68	7.38	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+code-block	CodeBlockDestructiveDemo.vue	100.0	100.0	0.0	448×176	448×198	448×176	0	45.46	reference ink bounds changed	b	See demo-diff.tsv: content
+code-block	CodeBlockSizeDemo.vue	99.4	99.4	93.9	448×295	448×295	448×295	0.57	6.15	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+code-block	CodeBlockHighlightedLinesDemo.vue	99.9	99.9	90.4	448×239	448×239	448×239	0.08	9.57	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+code-block	CodeBlockStartLineDemo.vue	99.9	99.9	77.1	448×312	448×312	448×312	0.06	22.86	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+code-block	CodeBlockDemo.vue	99.7	99.7	96.0	512×358	512×358	512×358	0.3	3.99	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+code-block	CodeBlockActionsDemo.vue	96.2	96.2	69.6	448×290	448×290	448×290	3.8	30.45	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+code-block	CodeBlockAnsiDemo.vue	100.0	100.0	97.7	448×267	448×267	448×266	0.01	2.3	reference ink differs at equal bounds	c	Same ANSI example. Code-block title width changes from 83.5px in Vue to 79.7px in React.
+code-block	CodeBlockLanguagesDemo.vue	98.1	98.1	93.6	448×400	448×400	448×400	1.93	6.37	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+code-block	CodeBlockChatDemo.vue	99.6	99.6	76.8	448×454	448×452	448×454	0.39	15.74	reference ink bounds changed	b	See demo-diff.tsv: content
+code-block	CodeBlockShowMoreDemo.vue	100.0	100.0	45.4	448×334	448×334	448×334	0	54.56	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+code-block	CodeBlockShowMoreScrollDemo.vue	100.0	100.0	45.4	448×334	448×334	448×334	0	54.56	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+code-block	CodeBlockTabsDemo.vue	97.3	97.3	81.2	448×288	448×288	448×288	2.72	18.81	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+code-block	CodeBlockRTLDemo.vue	95.6	95.6	91.5	448×138	448×138	448×138	4.39	8.54	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+code-block	CodeBlockTypesetDemo.vue	99.1	99.1	70.7	448×423	448×423	448×422	0.89	29.29	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+code-block	CodeBlockStreamingDemo.vue	99.7	99.7	0.0	448×1168	448×1122	448×1168	0.35	22.49	reference ink bounds changed	b	See demo-diff.tsv: content
+code-block	CodeBlockMarkdownDemo.vue	99.5	99.5	0.0	448×504	448×486	448×503	0.48	47.42	reference ink bounds changed	b	See demo-diff.tsv: content
+collapsible	CollapsibleDemo.vue	100.0	100.0	43.4	350×68	350×68	350×68	0	56.61	reference ink differs at equal bounds	b	See demo-diff.tsv: content, wrapper
+combobox	ComboboxDemo.vue	100.0	100.0	3.4	200×36	212×36	200×36	0	41.57	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper
+combobox	ComboboxMultipleDemo.vue	100.0	100.0	0.0	280×36	320×36	280×36	0	21.74	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper, default state
+command	CommandDemo.vue	87.8	54.3	0.0	768×303	384×311	768×311	10.68	2.6	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper
+context-menu	ContextMenuDemo.vue	100.0	100.0	0.0	300×150	320×180	300×150	0	38.58	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper
+empty	EmptyDemo.vue	100.0	100.0	98.3	268×228	268×228	268×227	0	1.7	reference ink differs at equal bounds	b	See demo-diff.tsv: content, wrapper
+empty	EmptyOutlineDemo.vue	100.0	100.0	99.0	768×284	768×284	768×284	0	1.04	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+empty	EmptyAvatarDemo.vue	100.0	100.0	86.7	284×193	284×193	284×192	0	13.35	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+empty	EmptyBackgroundDemo.vue	100.0	100.0	0.0	367×164	279×191	368×164	0	33.02	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+empty	EmptyAvatarGroupDemo.vue	100.0	100.0	73.2	301×170	301×170	301×170	0.01	26.8	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+field	FieldDemo.vue	99.9	99.9	0.0	448×706	448×681	448×706	0.13	50.54	reference ink bounds changed	c	Same checkout fields, values and 448px wrapper. Field labels measure 19px tall in native and Vue vs 14px in React. The root field group is 711px tall in native and Vue vs 687px in React.
+field	FieldInputDemo.vue	99.1	99.1	0.0	448×220	320×212	448×220	0.94	44	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+field	FieldFieldsetDemo.vue	99.0	99.0	0.0	448×234	384×224	448×234	1.01	25.32	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper
+field	FieldGroupDemo.vue	96.4	96.4	0.0	448×287	320×292	448×286	3.56	65.2	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper
+field	FieldChoiceCardDemo.vue	100.0	100.0	0.0	448×209	320×230	448×209	0.02	16.19	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+field	FieldCheckboxDemo.vue	99.7	99.7	0.0	448×302	320×326	448×302	0.27	55.53	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper
+field	FieldRadioDemo.vue	99.7	99.7	0.0	327×136	269×150	327×137	0.27	57.98	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper, default state
+field	FieldSwitchDemo.vue	100.0	100.0	0.0	448×82	222×18	448×82	0.04	55.54	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+field	FieldTextareaDemo.vue	99.6	99.6	0.0	448×122	320×120	448×122	0.37	40.46	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper
+field	FieldSliderDemo.vue	100.0	100.0	0.0	448×70	320×70	448×70	0.04	23.7	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+field	FieldSelectDemo.vue	100.0	100.0	0.0	448×94	320×92	448×94	0	39.72	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper
+field	FieldResponsiveDemo.vue	36.7	99.3	0.0	768×398	511×174	768×398	0.71	59.02	reference ink bounds changed	b	See demo-diff.tsv: content, width
+file-tree	FileTreeDemo.vue	100.0	100.0	92.3	304×207	304×207	305×208	0	7.69	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+form	InputForm.vue	99.2	99.2	0.0	512×144	384×428	512×144	0.84	56.44	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+hover-card	HoverCardDemo.vue	100.0	100.0	0.0	43×14	74×11	43×14	0	60.15	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+input	InputDemo.vue	97.4	97.4	0.0	768×36	768×92	768×36	2.57	27.98	reference ink bounds changed	b	See demo-diff.tsv: content, wrapper
+input	InputDisabled.vue	99.2	99.2	0.0	768×36	768×92	768×36	0.78	24.3	reference ink bounds changed	b	See demo-diff.tsv: content, wrapper
+input	InputFile.vue	100.0	100.0	0.0	384×55	768×92	384×55	0	31.29	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+input	InputWithButton.vue	98.7	98.7	0.0	383×36	768×60	383×36	1.29	60.46	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+input	InputWithText.vue	97.9	97.9	0.0	384×79	768×92	384×80	2.08	40.11	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+input-group	InputGroupDemo.vue	97.6	97.6	0.0	384×284	320×36	384×284	2.36	35.92	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+input-group	InputGroupWithButton.vue	96.8	96.8	95.5	384×156	384×156	384×156	3.24	4.47	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+input-group	InputGroupWithTooltip.vue	94.0	94.0	0.0	384×140	768×461	384×140	6.04	30.29	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+input-group	InputGroupWithSpinner.vue	99.1	99.1	84.7	384×192	384×192	384×192	0.87	15.35	reference ink differs at equal bounds	b	See demo-diff.tsv: default state
+input-group	InputGroupWithTextarea.vue	100.0	100.0	98.1	448×296	448×296	448×296	0	1.88	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+input-otp	InputOTPDemo.vue	100.0	100.0	0.0	248×36	216×36	248×36	0	19.55	reference ink bounds changed	b	See demo-diff.tsv: content, default state
+input-otp	InputOTPPatternDemo.vue	100.0	100.0	0.0	216×36	216×61	216×36	0	21.05	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+input-otp	InputOTPFormDemo.vue	99.8	99.8	0.0	370×155	370×349	371×156	0.22	82.3	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+item	ItemDropdownDemo.vue	100.0	100.0	37.3	84×32	86×36	84×32	0	45.22	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper
+item	ItemDemo.vue	100.0	100.0	99.9	448×140	448×140	448×140	0	0.12	reference ink differs at equal bounds	c	Equal reference ink bounds. The pinned lucide-badge-check glyph has different SVG geometry in the two references.
+item	ItemVariantDemo.vue	99.9	99.9	0.0	525×235	448×235	524×236	0.14	45.22	reference ink bounds changed	b	See demo-diff.tsv: content, width
+item	ItemGroupDemo.vue	100.0	100.0	0.0	448×287	384×255	448×286	0.04	49.73	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper
+item	ItemSizeDemo.vue	100.0	100.0	0.0	448×140	448×244	448×140	0	43.3	reference ink bounds changed	b	See demo-diff.tsv: content
+kbd	KbdWithButton.vue	100.0	100.0	0.0	207×32	94×36	206×32	0	23.31	reference ink bounds changed	b	See demo-diff.tsv: content, wrapper
+kbd	KbdWithTooltip.vue	100.0	100.0	60.3	107×32	107×36	107×32	0	24.7	reference ink bounds changed	b	See demo-diff.tsv: wrapper
+marker	MarkerLinkButtonDemo.vue	100.0	100.0	98.8	162×67	162×67	162×68	0	1.19	reference ink differs at equal bounds	c	Equal reference ink bounds. The pinned lucide-git-branch glyph has different SVG geometry in the two references.
+marker	MarkerDemo.vue	100.0	100.0	99.4	384×171	384×171	384×172	0	0.65	reference ink differs at equal bounds	c	Equal reference ink bounds. The pinned lucide-git-branch glyph has different SVG geometry in the two references.
+marker	MarkerBorderDemo.vue	100.0	100.0	99.6	384×108	384×108	384×108	0	0.45	reference ink differs at equal bounds	c	Equal reference ink bounds. The pinned lucide-git-branch glyph has different SVG geometry in the two references.
+marker	MarkerIconDemo.vue	100.0	100.0	99.0	384×175	384×175	384×176	0	0.98	reference ink differs at equal bounds	c	Equal reference ink bounds. The pinned lucide-git-branch glyph has different SVG geometry in the two references.
+menubar	MenubarDemo.vue	100.0	100.0	0.0	219×36	288×36	219×36	0	0	reference ink bounds changed	b	See demo-diff.tsv: width
+message	MessageDemo.vue	99.3	99.3	96.1	384×352	384×352	384×352	0.75	3.86	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+message	MessageAvatarDemo.vue	99.9	99.9	98.2	384×287	384×287	384×287	0.15	1.82	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+message	MessageActionsDemo.vue	97.3	97.3	71.9	384×215	384×209	384×215	2.73	3.15	reference ink bounds changed	b	See demo-diff.tsv: wrapper
+message	MessageGroupDemo.vue	99.8	99.8	99.3	315×112	315×112	315×112	0.24	0.71	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+message	MessagePatternDemo.vue	95.2	95.2	0.0	448×410	448×384	448×409	4.81	22.31	reference ink bounds changed	b	See demo-diff.tsv: content
+message-scroller	MessageScrollerDemo.vue	99.6	99.6	99.0	385×591	385×591	385×591	0.43	1.03	reference ink differs at equal bounds	c	Equal reference ink bounds. The pinned lucide-message-circle-dashed glyph has different SVG geometry in the two references.
+message-scroller	MessageScrollerStreamingDemo.vue	99.6	99.6	99.0	385×591	385×591	385×591	0.41	0.99	reference ink differs at equal bounds	c	Equal reference ink bounds. The pinned lucide-message-circle-dashed glyph has different SVG geometry in the two references.
+message-scroller	MessageScrollerAnchoringDemo.vue	100.0	100.0	96.2	385×606	385×606	385×607	0	3.82	reference ink differs at equal bounds	c	Same fixture. The first toggle-group measures 125.5×36px in Vue and 141.5×36px in React.
+message-scroller	MessageScrollerAnimationDemo.vue	99.4	99.4	98.8	385×588	385×588	385×588	0.64	1.23	reference ink differs at equal bounds	c	Equal reference ink bounds. The pinned lucide-message-circle-dashed glyph has different SVG geometry in the two references.
+message-scroller	MessageScrollerCommandsDemo.vue	92.3	92.3	66.5	385×591	385×591	385×591	7.73	33.49	reference ink differs at equal bounds	b	See demo-diff.tsv: wrapper
+message-scroller	MessageScrollerLoadHistoryDemo.vue	90.3	90.3	76.0	385×590	385×590	385×591	9.73	24.03	reference ink differs at equal bounds	b	See demo-diff.tsv: wrapper
+message-scroller	MessageScrollerOpeningPositionDemo.vue	68.4	68.4	64.0	385×606	385×606	385×607	31.63	36.01	reference ink differs at equal bounds	b	See demo-diff.tsv: wrapper. BETTER also records the native 64px previous-context behavior.
+message-scroller	MessageScrollerScrollableDemo.vue	87.0	87.0	66.3	386×590	386×590	386×591	13.02	33.7	reference ink differs at equal bounds	b	See demo-diff.tsv: content, wrapper
+message-scroller	MessageScrollerVisibilityDemo.vue	75.5	75.5	44.4	422×590	422×590	422×591	24.46	55.6	reference ink differs at equal bounds	b	See demo-diff.tsv: wrapper
+message-scroller	MessageScrollerGroupChatDemo.vue	94.8	94.8	83.8	385×604	385×604	385×604	5.24	16.21	reference ink differs at equal bounds	b	See demo-diff.tsv: wrapper
+native-select	NativeSelectDisabledDemo.vue	100.0	100.0	0.0	137×36	109×36	136×36	0	23.96	reference ink bounds changed	b	See demo-diff.tsv: content
+native-select	NativeSelectInvalidDemo.vue	99.4	99.4	98.9	768×36	768×36	768×36	0.59	1.12	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+navigation-menu	NavigationMenuDemo.vue	100.0	100.0	0.0	512×14	307×14	512×14	0.03	69.07	reference ink bounds changed	b	See demo-diff.tsv: content
+pagination	PaginationDemo.vue	100.0	100.0	33.8	309×36	310×36	310×36	0	66.2	reference ink bounds changed	b	See demo-diff.tsv: wrapper
+plan	PlanDemo.vue	100.0	100.0	99.7	384×298	384×298	384×298	0	0.27	reference ink differs at equal bounds	c	Equal reference ink bounds. The pinned lucide-route glyph has different SVG geometry in the two references.
+plan	PlanDescriptionDemo.vue	100.0	100.0	99.5	352×220	352×220	352×220	0	0.53	reference ink differs at equal bounds	c	Equal reference ink bounds. The pinned lucide-route glyph has different SVG geometry in the two references.
+plan	QueueDemo.vue	100.0	100.0	99.9	384×298	384×298	384×297	0	0.08	reference ink differs at equal bounds	c	Equal reference ink bounds. The pinned lucide-list-checks glyph has different SVG geometry in the two references.
+plan	QueueDescriptionsDemo.vue	100.0	100.0	99.6	314×130	314×130	314×130	0	0.45	reference ink differs at equal bounds	c	Same queue and status rows. The shared list-todo icon changes in React (horizontal strokes at y=6 and 18 instead of 5 and 19).
+plan	TaskDemo.vue	96.8	96.8	42.5	384×252	384×240	384×252	3.17	5.02	reference ink bounds changed	b	See demo-diff.tsv: content
+radio-group	RadioGroupDemo.vue	100.0	100.0	47.2	107×72	111×72	107×72	0	37.75	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper
+reasoning	ReasoningDurationDemo.vue	100.0	100.0	99.9	128×16	128×16	128×16	0	0.14	reference ink differs at equal bounds	c	Equal reference ink bounds. The pinned lucide-circle-check glyph has different SVG geometry in the two references.
+resizable	ResizableDemo.vue	99.3	99.3	0.0	450×202	384×202	450×202	0.7	31.23	reference ink bounds changed	b	See demo-diff.tsv: width
+scroll-fade	ScrollFadeRTLDemo.vue	100.0	100.0	0.0	512×78	320×54	512×78	0	8.6	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+select	SelectDemo.vue	100.0	100.0	40.7	180×36	192×36	180×36	0	4.32	reference ink bounds changed	b	See demo-diff.tsv: width
+select	SelectScrollable.vue	100.0	100.0	0.0	280×36	256×36	280×36	0	3.18	reference ink bounds changed	b	See demo-diff.tsv: width
+separator	SeparatorDemo.vue	100.0	100.0	0.0	253×90	384×110	253×90	0	59.64	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+shimmer	ShimmerDemo.vue	100.0	100.0	16.8	149×14	149×14	150×14	0	83.17	reference ink differs at equal bounds	b	See demo-diff.tsv: width, wrapper
+sidebar	SidebarDemo.vue	100.0	100.0	4.6	279×900	275×900	279×900	0	80.39	reference ink bounds changed	b	See demo-diff.tsv: content, wrapper
+slider	SliderDemo.vue	100.0	100.0	0.0	461×6	320×6	461×6	0	84.41	reference ink bounds changed	b	See demo-diff.tsv: width, wrapper, default state
+spinner	SpinnerDemo.vue	100.0	100.0	0.0	179×34	284×15	179×34	0	93.89	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+spinner	SpinnerBadgeDemo.vue	100.0	100.0	58.2	297×20	291×20	296×20	0	19.29	reference ink bounds changed	b	See demo-diff.tsv: wrapper
+spinner	SpinnerButtonDemo.vue	100.0	100.0	65.9	118×119	114×119	118×120	0	19.1	reference ink bounds changed	b	See demo-diff.tsv: wrapper
+stack-trace	StackTraceFramesDemo.vue	100.0	100.0	83.4	380×142	380×142	380×142	0	16.58	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+table	DataTableDemo.vue	99.5	99.5	0.0	768×387	768×347	768×387	0.46	45.98	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper
+tabs	TabsDemo.vue	97.0	97.0	0.0	385×392	401×204	385×392	3.05	39.49	reference ink bounds changed	b	See demo-diff.tsv: content, width, wrapper, default state
+terminal	TerminalDemo.vue	95.1	95.1	77.0	384×488	384×488	384×488	4.91	23.04	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+terminal	TerminalErrorDemo.vue	100.0	100.0	77.9	378×310	378×310	378×310	0.01	22.07	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+textarea	TextareaDisabled.vue	99.6	99.6	0.0	768×64	768×88	768×64	0.4	24.87	reference ink bounds changed	b	See demo-diff.tsv: content, wrapper
+toggle	ToggleDemo.vue	100.0	100.0	0.0	10×12	110×32	10×12	0	53.02	reference ink bounds changed	b	See demo-diff.tsv: content, wrapper
+toggle	ToggleOutlineDemo.vue	100.0	100.0	0.0	38×36	154×36	38×36	0	46.62	reference ink bounds changed	b	See demo-diff.tsv: content, wrapper
+toggle	ToggleDisabledDemo.vue	100.0	100.0	0.0	12×12	155×36	12×12	0	60.19	reference ink bounds changed	b	See demo-diff.tsv: content, wrapper
+toggle-group	ToggleGroupDemo.vue	100.0	100.0	0.0	767×36	130×36	108×36	0	24.73	reference ink bounds changed	c	Same glyphs and initial selection. Native and Vue group widths are 108px. React is 130px with an 8px gap between items (Vue 0px).
+toggle-group	ToggleGroupDefaultDemo.vue	100.0	100.0	100.0	83×12	83×12	83×12	0	0	matching reference restored	a	The previous mapping selected three outlined items. The matching Vue fallback has three enabled default items with 0px borders and restores the previous floor.
+toggle-group	ToggleGroupDisabledDemo.vue	100.0	100.0	0.0	83×12	99×12	83×12	0	59.7	reference ink bounds changed	c	Same glyphs and initial selection. Native and Vue group widths are 108px. React is 124px with an 8px gap between items (Vue 0px).
+trace	TraceDescriptionDemo.vue	100.0	100.0	90.4	382×70	382×70	382×70	0	9.58	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+trace	TraceStaticDemo.vue	100.0	100.0	98.4	247×14	247×14	247×14	0	1.6	reference ink differs at equal bounds	c	Equal reference ink bounds. The pinned lucide-git-branch glyph has different SVG geometry in the two references.
+trace	TraceCommitDemo.vue	100.0	100.0	76.0	306×72	306×72	306×72	0	24.04	reference ink differs at equal bounds	b	See demo-diff.tsv: content
+typography	TypographyInlineCode.vue	100.0	100.0	0.0	68×26	245×26	68×26	0	14.55	reference ink bounds changed	b	See demo-diff.tsv: content

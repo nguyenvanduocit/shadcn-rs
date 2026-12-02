@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Judge gallery pages against shadcn-vue's own demos, in a style and a theme.
+# Judge gallery pages against shadcn React, with Vue fallbacks from react/demos.tsv.
 #
 #   crates/shadcn/verdict/run.sh [--style <name>] [--theme <spec>] [--dark]
 #                                [--color=N --shift=N --size=N --no-coverage] [--dir] [page…]
 #
-# --style   one of shadcn-vue's eight styles (`docs --styles`): vega (the
+# --style   one of shadcn's eight styles (`docs --styles`): vega (the
 #           default), nova, maia, lyra, mira, luma, rhea, sera.
 # --theme   shadcn's picker choices as comma-separated key=value, upstream's
 #           keys and values: baseColor, theme (an accent, or the base colour's
@@ -17,7 +17,7 @@
 # The other flags loosen or tighten what the score forgives (gallery's
 # verdict::Tolerance); the summary prints the tolerance it judged with.
 #
-# Lists the demos each page reproduces (docs --demos), shoots shadcn-vue's in
+# Lists the demos each page reproduces (docs --demos), shoots its mapped example in
 # a browser (shoot.mjs, reference app on $VERDICT_PORT, 5298 when unset, served
 # from this tree: a server on that port serving another checkout or clone
 # fails the run, so pick another port there): the base components under
@@ -118,7 +118,10 @@ main() {
   # The last run of this directory, judged against the same reference: what this one must not fall below
   # (when it forgave as much: the tolerance it printed).
   last="$(mktemp "$reports/last.XXXXXX")"
-  cp "$out/verdict.json" "$last" 2>/dev/null || : > "$last"
+  reference="$(git -C "$here/react/.shadcn-ui" rev-parse HEAD)-$(git -C "$here/.shadcn-vue" rev-parse HEAD)-$(shasum "$here/react/demos.tsv" | cut -d' ' -f1)"
+  if [ -f "$out/verdict.json" ] && grep -Fq "\"reference\":\"$reference\"" "$out/run.json" 2>/dev/null; then
+    cp "$out/verdict.json" "$last"
+  fi
   last_tolerance="$(grep '^tolerance ' "$out/verdict.txt" 2>/dev/null || true)"
   rm -rf "$out" && mkdir -p "$out"
   # The demos are the same in every style and theme.
@@ -127,12 +130,12 @@ main() {
   # The instant and time zone the docs are at: the browser is pinned to them,
   # so a demo showing today shows the docs' day, not the run's.
   read -r now zone < <(docs --clock)
+  status=0
   node "$here/shoot.mjs" "$out" --now="$now" --zone="$zone" --port="$port" --style="$style" --theme="$spec" $dark \
-    < "$out/demos.txt" > "$out/shoot.txt" || true
+    < "$out/demos.txt" > "$out/shoot.txt" || status=1
   grep -v '^shot' "$out/shoot.txt" || true
 
   scheme=light; [ -n "$dark" ] && scheme=dark
-  status=0
   docs --verdict "$out" ${pages[@]+"${pages[@]}"} --style "$style" --theme "$spec" $dark \
     ${tolerance[@]+"${tolerance[@]}"} 2> >(tee "$out/rust.err" >&2) || status=$?
   if [ ! -f "$out/verdict.txt" ]; then
@@ -173,7 +176,8 @@ main() {
     fi
   fi
   rm -f "$last"
-  printf '{"style":"%s","theme":"%s","chosen":"%s","dark":%s,"pages":"%s","demos":%s,"shot":%s,"status":%s}\n' \
+  awk '$1 == "shot" && $3 == "vue" { print "Vue fallback", $2, $4 }' "$out/shoot.txt" >> "$out/verdict.txt"
+  printf '{"reference":"%s","style":"%s","theme":"%s","chosen":"%s","dark":%s,"pages":"%s","demos":%s,"shot":%s,"status":%s}\n' "$reference" \
     "$style" "$spec" "$chosen" "$([ -n "$dark" ] && echo true || echo false)" "${pages[*]:-all}" \
     "$(wc -l < "$out/demos.txt" | tr -d ' ')" "$(grep -c '^shot' "$out/shoot.txt" || true)" "$status" > "$out/run.json"
   node "$here/report.mjs" "$reports"

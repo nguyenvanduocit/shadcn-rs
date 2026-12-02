@@ -1,4 +1,4 @@
-// Shoot shadcn-vue's demos for the gallery's verdict.
+// Shoot the reference in react/demos.tsv for each native gallery demo.
 //
 //   node shoot.mjs <dir> --now=<ms> --zone=<IANA zone> [--port=<n>] [--style=<name>] [--theme=<spec>] [--dark] < demos.txt
 //
@@ -58,6 +58,11 @@ const env = {
 const browser = (...args) => execFileSync("agent-browser", args, { env, encoding: "utf8" }).trim()
 
 const lines = readFileSync(0, "utf8").split("\n").map(l => l.trim()).filter(Boolean)
+const references = new Map(readFileSync(new URL("./react/demos.tsv", import.meta.url), "utf8")
+  .trim().split("\n").filter(line => !line.startsWith("#")).map(line => {
+    const [page, file, source, example, selector] = line.split("\t")
+    return [page + "/" + file, { source, example, selector }]
+  }))
 browser("set", "viewport", "1280", "900", "2")
 let failed = 0
 for (const line of lines) {
@@ -72,13 +77,19 @@ for (const line of lines) {
   mkdirSync(out, { recursive: true })
   try {
     const query = new URLSearchParams({ demo, now: String(now), style, theme, ...(dark && { dark: "1" }) })
+    const reference = references.get(page + "/" + file)
+    if (!reference) throw new Error("Missing reference mapping for " + page + "/" + file)
+    if (reference.source === "react") query.set("react", reference.example.replace(/\.tsx$/, ""))
     browser("open", `http://127.0.0.1:${port}/?${query}`)
     browser("wait", "--fn", "document.querySelector('#specimen')?.dataset.ready || document.querySelector('#specimen')?.dataset.error || document.body.dataset.error")
     const probe = JSON.parse(JSON.parse(browser("eval", `JSON.stringify((() => {
       const s = document.querySelector('#specimen')
       const err = s?.dataset.error || document.body.dataset.error
       if (err) return { err }
-      const r = s.getBoundingClientRect()
+      const selector = ${JSON.stringify(reference.selector ?? "")}
+      const matches = selector ? s.querySelectorAll(selector) : [s]
+      if (matches.length !== 1) return { err: "Expected one specimen for " + selector }
+      const r = matches[0].getBoundingClientRect()
       return {
         rect: [r.x + scrollX, r.y + scrollY, r.width, r.height],
         zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -92,7 +103,7 @@ for (const line of lines) {
     if (!(probe.late >= 0 && probe.late < 600_000)) throw new Error(`clock ${probe.late}ms off the pinned instant`)
     browser("screenshot", "--full", join(out, "ref-full.png"))
     writeFileSync(join(out, "ref.rect"), probe.rect.join(" "))
-    console.log(`shot  ${demo}`)
+    console.log(`shot  ${demo}  ${reference.source}  ${reference.example}`)
   }
   catch (e) {
     failed++

@@ -1,4 +1,4 @@
-//! Visual verdict: each demo on a page against the same shadcn-vue demo,
+//! Visual verdict: each native demo against its mapped shadcn React Radix example or Vue fallback,
 //! which `crates/shadcn/verdict` renders in a browser. Both are cropped to the
 //! demo's box; ours is laid over theirs and the pixels that differ are scored.
 //!
@@ -23,7 +23,7 @@ use crate::{Page, Shot};
 /// The instant the docs are at, in ms since the Unix epoch: noon UTC on
 /// 2026-11-20, so the calendars draw the same month on every run. The
 /// verdict pins Chrome's clock and time zone to it (`docs --clock`, read by
-/// `run.sh` and handed to `shoot.mjs`), so shadcn-vue's demos, which take
+/// `run.sh` and handed to `shoot.mjs`), so reference demos that take
 /// `today(getLocalTimeZone())`, see the same day ours do. Noon, so the
 /// seconds a run takes never cross into another day.
 pub const CLOCK_MS: u64 = 1_795_176_000_000;
@@ -273,7 +273,7 @@ impl fmt::Display for Choices {
 }
 
 /// `verdict/better.tsv`'s entries that hold for `choices`: demo file → why our
-/// port is better than shadcn-vue's. A line is `<Demo>.vue<TAB>why` (every
+/// port improves on its mapped reference. A line is `<Demo>.vue<TAB>why` (every
 /// style and theme) or `<Demo>.vue<TAB><scope><TAB>why`, the scope as
 /// [`Choices::within`] reads it (`iconLibrary=tabler`, `style=nova,scheme=dark`).
 pub fn better_list(choices: &Choices) -> Result<Vec<(String, String)>, String> {

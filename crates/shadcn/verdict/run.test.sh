@@ -34,7 +34,7 @@ dir() {
   ok "$name"
 }
 
-expect help 0 "--style   one of shadcn-vue's eight styles" --help
+expect help 0 "--style   one of shadcn's eight styles" --help
 expect help-short 0 "--dir     print the run's directory" -h
 expect unknown-flag 2 "unknown flag --bogus" --bogus
 expect style-needs-name 2 "--style needs a name" --style

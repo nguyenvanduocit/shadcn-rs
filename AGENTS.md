@@ -24,7 +24,7 @@ Product
 - First release = [the release standard](docs/release-standard.md). After that, the user builds real apps, and
   field data from them ranks what improves next. There is no sample app on the path (D115). [`score.py --release`]
 - Build the final shape with no backward compatibility. Parking is allowed; a cheaper wrong shape is not. [review checklist]
-- Port the value of shadcn, not its CSS mechanics. Chrome and shadcn-vue are the reference, not the ceiling.
+- Port the value of shadcn, not its CSS mechanics. Render shadcn React in Chrome, with Vue fallbacks per D185.
   [verdict floor, `better.tsv`]
 - Use the simplest mechanism that gives the guarantee. Extra complexity names the guarantee or budget it buys. [review checklist]
 
@@ -230,6 +230,6 @@ its goals. See the [architecture research](docs/research-2026-11-21.md) for desi
   only on a quiet machine, comparing like workloads and build settings. Record the workload, environment and
   results for claims about display-rate scale.
 - Use [verdict](crates/shadcn/verdict/run.sh) for visual changes. Compare the affected
-  demos against the applicable per-style baseline and shadcn-vue in Chrome. Treat
+  demos against the applicable per-style baseline and the mapped React example or Vue fallback in Chrome. Treat
   regressions as bugs and document deliberate improvements in
   [better.tsv](crates/shadcn/verdict/better.tsv), or in an ADR for a general rule.

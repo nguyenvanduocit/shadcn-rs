@@ -4,6 +4,8 @@ Status: accepted, 2026-11-20; its Taffy tree rebuilt each frame superseded by AD
 
 ## Context
 
+Verdict reference update (D185, 2026-12-03). Chrome now renders shadcn React Radix examples and the Vue fallbacks in `crates/shadcn/verdict/react/demos.tsv`.
+
 The shadcn-vue demos are judged against Chrome (`crates/shadcn/verdict`). Blink lays boxes out in `LayoutUnit`s (1/64 px)
 and keeps them fractional; it snaps a box's edges to device pixels only when it paints it (`PixelSnappedIntRect`), and
 draws text at its fractional place with the baseline on a device pixel. `gui` let Taffy round every box to whole pixels,

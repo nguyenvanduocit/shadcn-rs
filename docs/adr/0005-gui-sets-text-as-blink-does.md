@@ -5,6 +5,8 @@ paragraph holds inline runs).
 
 ## Context
 
+Verdict reference update (D185, 2026-12-03). Chrome now renders shadcn React Radix examples and the Vue fallbacks in `crates/shadcn/verdict/react/demos.tsv`.
+
 The shadcn-vue demos are judged against Chrome's rendering (`crates/shadcn/verdict`). Four differences in how `gui`
 shaped and placed text cost whole demos, each measured in Chrome (`agent-browser eval` on the verdict's pages):
 

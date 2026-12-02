@@ -1,4 +1,4 @@
-// Mounts one shadcn-vue demo, `?demo=ButtonDemo[&dark=1][&style=<name>&theme=<spec>]`,
+// Mounts one reference, `?demo=ButtonDemo[&react=button-demo][&dark=1][&style=<name>&theme=<spec>]`,
 // inside #specimen at the width the gallery lays its copy out in, in a style
 // and theme as apps/v4's previews apply them (design-system.ts reads the
 // choices), and marks it ready to shoot.
@@ -8,8 +8,8 @@ import { Suspense, createApp, h, nextTick } from "vue"
 import { loadHighlighter } from "@/registry/bases/reka/ui/code-block/highlighter"
 import { THEMES } from "@/registry/themes"
 import { choices } from "./design-system"
+import { applyBoldMenu } from "./react/theme.mjs"
 import { NuxtLink } from "./nuxt-components"
-import "./style.css"
 
 /** Same as the gallery's `SPECIMEN_WIDTH` (examples/docs/verdict.rs). */
 const SPECIMEN_WIDTH = 768
@@ -18,6 +18,8 @@ const demos = import.meta.glob<{ default: Component }>("@/components/demo/*.vue"
 const shared = import.meta.glob<Component>("@/components/*.vue", { eager: true, import: "default" })
 const params = new URLSearchParams(location.search)
 const name = params.get("demo") ?? ""
+const reactExample = params.get("react")
+let themeTable = THEMES
 const dark = params.get("dark") === "1"
 
 /** `radius`'s values (apps/v4/registry/config.ts RADII); "" keeps the base colour's own. */
@@ -32,7 +34,7 @@ const icons = import.meta.glob("@/registry/icons/*.ts")
 
 type Vars = Record<string, string>
 const varsOf = (name: string, scheme: "light" | "dark") => {
-  const theme = THEMES.find(t => t.name === name)
+  const theme = themeTable.find(t => t.name === name)
   if (!theme)
     throw new Error(`theme: no base colour or accent ${name}`)
   return { ...(theme.cssVars?.[scheme] as Vars | undefined) }
@@ -56,12 +58,8 @@ async function applyTheme() {
   const light = { ...varsOf(theme.baseColor, "light"), ...varsOf(theme.theme, "light") }
   const darkVars = { ...varsOf(theme.baseColor, "dark"), ...varsOf(theme.theme, "dark") }
   if (theme.menuAccent === "bold") {
-    for (const vars of [light, darkVars]) {
-      vars.accent = vars.primary!
-      vars["accent-foreground"] = vars["primary-foreground"]!
-      vars["sidebar-accent"] = vars.primary!
-      vars["sidebar-accent-foreground"] = vars["primary-foreground"]!
-    }
+    for (const vars of [light, darkVars])
+      applyBoldMenu(vars, reactExample ? "react" : "vue")
   }
   else if (theme.menuAccent !== "subtle") {
     throw new Error(`theme: no menuAccent ${theme.menuAccent}`)
@@ -106,6 +104,7 @@ async function applyTheme() {
   new MutationObserver(menus).observe(document.body, { childList: true, subtree: true })
 
   // The library's module loaded before the demo mounts, so its icons draw
+  if (reactExample) return
   // with it instead of after the shot (IconPlaceholder loads it lazily).
   const library = [`/__${theme.iconLibrary}__.ts`, `/icon-${theme.iconLibrary}.ts`]
     .map(file => Object.entries(icons).find(([path]) => path.endsWith(file)))
@@ -282,18 +281,21 @@ const WARM_UP = [
 ].join("\n")
 
 async function mount() {
+  if (reactExample) {
+    await import("./react/style.css")
+    themeTable = (await import("./react/.shadcn-ui/apps/v4/registry/themes")).THEMES
+  } else {
+    await import("./style.css")
+  }
   await applyTheme()
-  for (const language of HIGHLIGHTED)
-    (await loadHighlighter(language))?.highlight(WARM_UP)
   const entry = Object.entries(demos).find(([path]) => path.endsWith(`/${name}.vue`))
   const specimen = document.createElement("div")
   specimen.id = "specimen"
-  if (!entry) {
+  if (!reactExample && !entry) {
     specimen.dataset.error = `no demo ${name}`
     document.body.append(specimen)
     return
   }
-  const Demo = (await entry[1]()).default
   Object.assign(specimen.style, {
     width: `${SPECIMEN_WIDTH}px`,
     display: "flex",
@@ -306,22 +308,39 @@ async function mount() {
     transform: "translateZ(0)",
   })
   document.body.append(specimen)
-  // The docs app wraps every page in a TooltipProvider (demos with tooltips
-  // need it) and, as Nuxt does, in a Suspense (Markdown's setup is async).
-  const app = createApp({ render: () => h(TooltipProvider, null, () => h(Suspense, null, () => h(Demo))) })
-  // Nuxt registers apps/v4/components/*.vue by file name; some demos use
-  // them without an import line (`<MessageAnimated>`).
-  for (const [path, component] of Object.entries(shared))
-    app.component(path.split("/").at(-1)!.replace(/\.vue$/, ""), component)
-  // Nuxt's own components too (`<NuxtLink>` in NavigationMenuItem).
-  app.component("NuxtLink", NuxtLink)
-  mounting = true
-  app.mount(specimen)
-  await nextTick()
+  const preloads = new Set<HTMLImageElement>()
+  if (reactExample) {
+    specimen.dataset.example = reactExample
+    // Radix Avatar loads into a detached Image first. A failed preload would
+    // otherwise leave only its fallback in the DOM at capture time.
+    window.Image = class extends Image {
+      constructor(width?: number, height?: number) {
+        super(width, height)
+        preloads.add(this)
+      }
+    }
+    const { mountExample } = await import("./react/mount")
+    mounting = true
+    await mountExample(reactExample, specimen)
+  } else {
+    for (const language of HIGHLIGHTED)
+      (await loadHighlighter(language))?.highlight(WARM_UP)
+    const Demo = (await entry![1]()).default
+    // The docs app wraps every page in a TooltipProvider (demos with tooltips
+    // need it) and, as Nuxt does, in a Suspense (Markdown's setup is async).
+    const app = createApp({ render: () => h(TooltipProvider, null, () => h(Suspense, null, () => h(Demo))) })
+    // Nuxt registers apps/v4/components/*.vue by file name; some demos use
+    // them without an import line (`<MessageAnimated>`).
+    for (const [path, component] of Object.entries(shared))
+      app.component(path.split("/").at(-1)!.replace(/\.vue$/, ""), component)
+    // Nuxt's own components too (`<NuxtLink>` in NavigationMenuItem).
+    app.component("NuxtLink", NuxtLink)
+    mounting = true
+    app.mount(specimen)
+    await nextTick()
+  }
   mounting = false
   await document.fonts.ready
-  // Photos load from the network; a shot taken before one decodes shows none.
-  await Promise.all([...specimen.querySelectorAll("img")].map(i => i.decode().catch(() => {})))
   // Let entrance animations (tw-animate) finish before the shot.
   await new Promise(r => setTimeout(r, 400))
   await mountTimersDone()
@@ -351,7 +370,22 @@ async function mount() {
     }
   }
   await freeze()
-  specimen.dataset.ready = "1"
+  // Include images added during the settling period and lazy images outside
+  // the viewport, since shoot.mjs captures the full page.
+  const images = new Set(document.querySelectorAll("img"))
+  for (const image of preloads) {
+    if (image.src || image.srcset) images.add(image)
+  }
+  await Promise.all([...images].map(async image => {
+    image.loading = "eager"
+    try {
+      await image.decode()
+      if (!image.naturalWidth) throw new Error("zero intrinsic width")
+    } catch (error) {
+      throw new Error(`Image failed to load: ${image.currentSrc || image.src || "(missing src)"} (${error})`)
+    }
+  }))
+  if (!specimen.dataset.error) specimen.dataset.ready = "1"
 }
 
 mount().catch((e) => {

@@ -1,0 +1,167 @@
+# Native gallery fixtures with authored example differences at React pin 45bbf9ba. Direction is native to React.
+# Categories describe the authored fixture, including examples whose score held. Source paths are relative to crates/shadcn/examples/docs/pages/.
+# page	demo	React example	changes	what differs	native source
+accordion	AccordionDemo.vue	accordion-demo.tsx	content, width, default state	Product Information, Shipping Details and Return Policy → shipping, returns and customer-support FAQ / root: w-full → max-w-lg / Product Information initially open → shipping initially open	accordion.rs:54
+alert	AlertDemo.vue	alert-demo.tsx	content, width	Status alerts headed Success! → two alerts for a successful payment and a new feature / root: max-w-xl → max-w-md	alert.rs:14
+alert	AlertDestructive.vue	alert-destructive.tsx	content, width	Generic error → failed payment and instructions to check the payment method / root: (unset) → max-w-md	alert.rs:65
+aspect-ratio	AspectRatioDemo.vue	aspect-ratio-demo.tsx	content, width, wrapper	image https://images.unsplash.com/photo-1588345921523-c2dcdb7f1dcd?w=800&dpr=2&q=80 → https://avatar.vercel.sh/shadcn1 / root: (unset) → max-w-sm w-full / outer AspectRatio → div	aspect_ratio.rs:14
+attachment	AttachmentDemo.vue	attachment-demo.tsx	content	visible text "message-renderer.vue" → "message-renderer.tsx"	attachment.rs:76
+attachment	AttachmentGroupDemo.vue	attachment-group.tsx	content	visible text "renderer.vue Vue" → "renderer.tsx TSX"	attachment.rs:159
+avatar	AvatarDemo.vue	avatar-demo.tsx	content, wrapper	React adds an avatar-group count of +3 / root: gap-12 → gap-6 md:gap-12	avatar.rs:21
+badge	BadgeDemo.vue	badge-demo.tsx	content, width, wrapper	Two rows including Verified and count badges → four variant badges / root: (unset) → w-full / root: flex-col items-center → flex-wrap justify-center	badge.rs:18
+breadcrumb	BreadcrumbDemo.vue	breadcrumb-demo.tsx	wrapper	Ellipsis trigger → ghost icon-sm Button wrapping the ellipsis	breadcrumb.rs:42
+breadcrumb	BreadcrumbCustomSeparatorDemo.vue	breadcrumb-separator.tsx	content	Slash separators → dot separators	breadcrumb.rs:68
+breadcrumb	BreadcrumbDropdownDemo.vue	breadcrumb-dropdown.tsx	content, wrapper	Slash separators → dot separators / ChevronDownIcon: (unset) → size-3.5	breadcrumb.rs:79
+bubble	BubbleReactionsDemo.vue	bubble-reactions.tsx	wrapper	Button size: sm → xs	bubble.rs:262
+bubble	BubbleVariantsDemo.vue	bubble-variants.tsx	wrapper	Native ghost bubble uses inline rich text. React renders the ghost text as Markdown paragraphs and inline code	bubble.rs:229
+bubble	BubblePopoverDemo.vue	bubble-popover.tsx	wrapper	Reaction button changes from rounded-full icon-sm to icon-xs	bubble.rs:310
+bubble	BubbleTooltipDemo.vue	bubble-tooltip.tsx	wrapper	Reaction button changes from icon-sm to icon-xs and the reactions container requests p-0	bubble.rs:311
+button	ButtonDefault.vue	button-default.tsx	content	visible text "Default" → "Button"	button.rs:94
+button	ButtonWithIcon.vue	button-with-icon.tsx	content	React explicitly uses Tabler IconGitBranch in the example	button.rs:106
+button	ButtonLoading.vue	button-spinner.tsx	content, wrapper	One Submit action → Generating and Downloading actions / outer Button → div	button.rs:116
+button	ButtonSize.vue	button-size.tsx	content	React adds an extra-small tier	button.rs:134
+button-group	ButtonGroupDemo.vue	button-group-demo.tsx	width, wrapper	DropdownMenuContent: w-52 → w-40 / TagIcon: mr-2 size-4 → (unset)	button_group.rs:41
+button-group	ButtonGroupSizeDemo.vue	button-group-size.tsx	wrapper	Middle row plus button uses the default button size → square icon size	button_group.rs:64
+button-group	ButtonGroupNestedDemo.vue	button-group-nested.tsx	content	Numbered 1–5 button group removed from the React example	button_group.rs:98
+button-group	ButtonGroupSplitDemo.vue	button-group-split.tsx	content	React explicitly uses Tabler IconPlus in the example	button_group.rs:132
+button-group	ButtonGroupWithPopoverDemo.vue	button-group-popover.tsx	wrapper	PopoverContent: p-0 → (unset)	button_group.rs:150
+button-group	ButtonGroupWithDropdownMenuDemo.vue	button-group-dropdown.tsx	width, wrapper	DropdownMenuContent: (unset) → w-44 / Button: (unset) → pl-2!	button_group.rs:162
+button-group	ButtonGroupInputGroupDemo.vue	button-group-input-group.tsx	wrapper	ButtonGroup: flex-1 → (unset)	button_group.rs:172
+button-group	ButtonGroupWithSelectDemo.vue	button-group-select.tsx	width	SelectTrigger: w-14 → (unset)	button_group.rs:199
+calendar	CalendarDemo.vue	calendar-demo.tsx	wrapper	Rounded-md border and shadow → rounded-lg border and dropdown caption	calendar.rs:577
+calendar	CalendarYearAndMonthSelector.vue	calendar-caption.tsx	content, wrapper, default state	Caption layout selector and calendar → calendar only / React renders a single rounded-lg bordered Calendar with a dropdown caption / Native date selected → React has no selected date	calendar.rs:593
+calendar	CalendarPersianDemo.vue	calendar-hijri.tsx	wrapper, default state	React wraps its custom Persian DayPicker in Vazirmatn and uses a label caption / Today in the native demo → June 12, 2025	calendar.rs:594
+calendar	CalendarDateAndTimePicker.vue	date-picker-time.tsx	width, wrapper, default state	root: (unset) → max-w-xs / outer div → FieldGroup / Native starts on the pinned date → React opens with no date selected	calendar.rs:606
+calendar	CalendarDateBirth.vue	date-picker-dob.tsx	width, wrapper, default state	root: (unset) → w-44 / outer div → Field / Native starts on the pinned date → React opens with no date selected	calendar.rs:607
+calendar	DatePickerDemo.vue	date-picker-demo.tsx	content, width	Leading calendar icon → trailing chevron / Date button 240px → 212px	calendar.rs:608
+calendar	CalendarNaturalLanguagePicker.vue	date-picker-natural-language.tsx	width, wrapper	root: (unset) → max-w-xs / outer div → Field	calendar.rs:609
+card	CardDemo.vue	card-demo.tsx	width, wrapper	div: w-full → (unset) / div: gap-4 grid items-center → flex flex-col gap-6	card.rs:13
+carousel	CarouselDemo.vue	carousel-demo.tsx	width	root: max-w-xs → max-w-[12rem] sm:max-w-xs	carousel.rs:59
+carousel	CarouselApi.vue	carousel-api.tsx	width, wrapper	root: sm:w-auto w-full → max-w-[10rem] sm:max-w-xs / root: (unset) → mx-auto	carousel.rs:64
+carousel	CarouselPlugin.vue	carousel-plugin.tsx	width, wrapper	root: max-w-xs → max-w-[10rem] sm:max-w-xs / root: relative → (unset)	carousel.rs:92
+carousel	CarouselSize.vue	carousel-size.tsx	width, wrapper	root: max-w-xs → max-w-[12rem] md:max-w-sm sm:max-w-xs / root: relative → (unset)	carousel.rs:107
+carousel	CarouselSpacing.vue	carousel-spacing.tsx	width, wrapper	root: max-w-sm → max-w-[12rem] md:max-w-sm sm:max-w-xs / CarouselItem: md:basis-1/2 → basis-1/2	carousel.rs:119
+carousel	CarouselOrientation.vue	carousel-orientation.tsx	wrapper	Vertical track 200px → 270px, with pt-1 and basis-1/2 on the React slides	carousel.rs:131
+chart	ChartDemo.vue	chart-demo.tsx	content, width, wrapper	Monthly grouped bars for January–June → interactive daily chart with Desktop and Mobile series selectors / root: max-w-md w-full → (unset) / root: (unset) → pb-4 py-0	chart.rs:269
+chart	ChartBarDemo.vue	chart-example.tsx	wrapper	Native grouped bars set bar padding to 0.1 and group padding to zero. React uses Recharts BarChart grouping with 4px rounded bars	chart.rs:305
+chart	ChartBarDemoAxis.vue	chart-example-axis.tsx	wrapper	Native plots x and y axes. React requests horizontal CartesianGrid lines and an XAxis with a 10px tick margin	chart.rs:311
+chart	ChartBarDemoLegend.vue	chart-example-legend.tsx	wrapper	Native plots x and y axes. React requests horizontal CartesianGrid lines and an XAxis with a 10px tick margin	chart.rs:317
+chart	ChartBarDemoTooltip.vue	chart-example-tooltip.tsx	wrapper	Native plots x and y axes. React requests horizontal CartesianGrid lines and an XAxis with a 10px tick margin	chart.rs:335
+chat	CheckpointDemo.vue	checkpoint-demo.tsx	content	visible text "components/ui/button/Button.vue." → "components/ui/button.tsx."	chat.rs:590
+chat	SuggestionDemo.vue	suggestion-demo.tsx	content	visible text "Nuxt 4" → "Next.js 16"	chat.rs:592
+checkbox	CheckboxDemo.vue	checkbox-demo.tsx	content, width, wrapper	visible text "terms and conditions." → "terms." / root: (unset) → max-w-sm / outer div → FieldGroup	checkbox.rs:54
+checkbox	CheckboxDisabled.vue	checkbox-disabled.tsx	content, width, wrapper	visible text "Accept terms and conditions" → "Enable notifications" / root: (unset) → w-56 / outer div → FieldGroup	checkbox.rs:160
+code-block	CodeBlockHeaderDemo.vue	code-block-header.tsx	content	visible text "@ai-sdk/vue" → "@ai-sdk/react"	code_block.rs:490
+code-block	CodeBlockBasicDemo.vue	code-block-basic.tsx	content	visible text "nuxt" → "next"	code_block.rs:502
+code-block	CodeBlockLineNumbersDemo.vue	code-block-line-numbers.tsx	content	Numbered package manifest changes the framework dependency from nuxt to next	code_block.rs:506
+code-block	CodeBlockDiffDemo.vue	code-block-diff.tsx	content	Single-file Greeting.vue diff → components/greeting.tsx function diff	code_block.rs:510
+code-block	CodeBlockFloatingActionsDemo.vue	code-block-floating-actions.tsx	content	visible text "@ai-sdk/vue" → "@ai-sdk/react"	code_block.rs:525
+code-block	CodeBlockDestructiveDemo.vue	code-block-destructive.tsx	content	visible text "setup (components/MessageList.vue:18:22)" → "MessageList (components/message-list.tsx:18:22)"	code_block.rs:533
+code-block	CodeBlockSizeDemo.vue	code-block-size.tsx	content	visible text "@ai-sdk/vue" → "@ai-sdk/react"	code_block.rs:537
+code-block	CodeBlockHighlightedLinesDemo.vue	code-block-highlighted-lines.tsx	content	Nuxt configuration sample → React compiler and view transition configuration	code_block.rs:571
+code-block	CodeBlockStartLineDemo.vue	code-block-start-line.tsx	content	visible text "server/api/projects.get.ts" → "app/dashboard/page.tsx"	code_block.rs:585
+code-block	CodeBlockDemo.vue	code-block-demo.tsx	content	visible text "server/api/chat.post.ts" → "app/api/chat/route.ts"	code_block.rs:596
+code-block	CodeBlockActionsDemo.vue	code-block-actions.tsx	content	visible text "app/components/MessageList.vue" → "apps/web/components/message-list.tsx"	code_block.rs:622
+code-block	CodeBlockLanguagesDemo.vue	code-block-languages.tsx	content	visible text "assets/css/main.css" → "app/globals.css"	code_block.rs:670
+code-block	CodeBlockChatDemo.vue	code-block-chat.tsx	content	Nuxt server route sample → Next.js route handler in app/api/chat/route.ts	code_block.rs:679
+code-block	CodeBlockShowMoreDemo.vue	code-block-show-more.tsx	content	Expandable components/Chat.vue source → components/chat.tsx client component	code_block.rs:706
+code-block	CodeBlockShowMoreScrollDemo.vue	code-block-show-more-scroll.tsx	content	Expandable components/Chat.vue source → components/chat.tsx client component	code_block.rs:707
+code-block	CodeBlockTabsDemo.vue	code-block-tabs.tsx	content	visible text "chat.post.ts Chat.vue .env server/api/chat.post.ts" → "route.ts chat.tsx .env.local app/api/chat/route.ts"	code_block.rs:709
+code-block	CodeBlockRTLDemo.vue	code-block-rtl.tsx	content	visible text "@ai-sdk/vue" → "@ai-sdk/react"	code_block.rs:736
+code-block	CodeBlockTypesetDemo.vue	code-block-typeset.tsx	content	Nuxt server route sample → Next.js route handler in app/api/chat/route.ts	code_block.rs:755
+code-block	CodeBlockStreamingDemo.vue	code-block-streaming.tsx	content	visible text "composables/useDebounce.ts" → "hooks/use-debounce.ts"	code_block.rs:756
+code-block	CodeBlockMarkdownDemo.vue	code-block-markdown.tsx	content	visible text "Vue?" → "React?"	code_block.rs:757
+collapsible	CollapsibleDemo.vue	collapsible-demo.tsx	content, wrapper	Starred GitHub repositories → details for order #4189 / div: font-mono → flex items-center justify-between	collapsible.rs:24
+combobox	ComboboxDemo.vue	combobox-demo.tsx	width, wrapper	Native trigger 200px → React sizes the input with its component / Native outline button opens a searchable popup → always-visible editable ComboboxInput	combobox.rs:353
+combobox	ComboboxMultipleDemo.vue	combobox-multiple.tsx	width, wrapper, default state	Native popup 280px → React chip input capped at max-w-xs / Native selection trigger and popup → editable inline chip input / Native empty → first framework (Next.js) selected	combobox.rs:354
+command	CommandDemo.vue	command-demo.tsx	width, wrapper	Native minimum 450px and fills the 768px frame → React max-w-sm (384px) / Native shadow-md → rounded border without a shadow	command.rs:82
+context-menu	ContextMenuDemo.vue	context-menu-demo.tsx	width, wrapper	ContextMenuTrigger: w-[300px] → max-w-xs w-full / ContextMenuTrigger: h-[150px] rounded-md → aspect-video rounded-xl	context_menu.rs:82
+dialog	DialogDemo.vue	dialog-demo.tsx	width	DialogContent: sm:max-w-[425px] → sm:max-w-sm	dialog.rs:47
+dialog	DialogCloseButton.vue	dialog-close-button.tsx	wrapper	Button variant: secondary → (unset)	dialog.rs:67
+dropdown-menu	DropdownMenuDemo.vue	dropdown-menu-demo.tsx	width	DropdownMenuContent: w-56 → w-40	dropdown_menu.rs:123
+empty	EmptyDemo.vue	empty-demo.tsx	content, wrapper	React explicitly uses Tabler IconFolderCode in the example / EmptyContent: (unset) → flex-row gap-2 justify-center	empty.rs:169
+empty	EmptyOutlineDemo.vue	empty-outline.tsx	content	React explicitly uses Tabler IconCloud in the example	empty.rs:170
+empty	EmptyAvatarDemo.vue	empty-avatar.tsx	content	Native zernonia portrait → shadcn portrait	empty.rs:171
+empty	EmptyBackgroundDemo.vue	empty-background.tsx	content, width, wrapper	React explicitly uses Tabler IconBell in the example / EmptyDescription: (unset) → max-w-xs / root: bg-gradient-to-b from-30% from-muted/50 to-background → bg-muted/30	empty.rs:172
+empty	EmptyAvatarGroupDemo.vue	empty-avatar-group.tsx	content	Native Vue-era avatar group → shadcn, maxleiter and evilrabbit portraits	empty.rs:174
+field	FieldInputDemo.vue	field-input.tsx	content, width, wrapper	placeholder "********" → "••••••••" / root: max-w-md → max-w-xs / outer div → FieldSet	field.rs:394
+field	FieldFieldsetDemo.vue	field-fieldset.tsx	width, wrapper	root: max-w-md → max-w-sm / outer div → FieldSet	field.rs:395
+field	FieldGroupDemo.vue	field-group.tsx	width, wrapper	root: max-w-md → max-w-xs / outer div → FieldGroup	field.rs:396
+field	FieldChoiceCardDemo.vue	field-choice-card.tsx	content, width, wrapper	React shortens the compute-environment description / root: max-w-md → max-w-xs / outer div → FieldGroup	field.rs:397
+field	FieldCheckboxDemo.vue	field-checkbox.tsx	width, wrapper	root: max-w-md → max-w-xs / outer div → FieldGroup	field.rs:398
+field	FieldRadioDemo.vue	field-radio.tsx	width, wrapper, default state	root: max-w-md → max-w-xs / outer div → FieldSet / Native group has no initial selection → monthly selected	field.rs:399
+field	FieldSwitchDemo.vue	field-switch.tsx	content, width, wrapper	React omits the explanatory text about multi-factor authentication / root: max-w-md w-full → w-fit / outer div → Field	field.rs:400
+field	FieldTextareaDemo.vue	field-textarea.tsx	width, wrapper	root: max-w-md → max-w-xs / outer div → FieldSet	field.rs:401
+field	FieldSliderDemo.vue	field-slider.tsx	content, width, wrapper	Range label joins the dollar sign and amount in React / root: max-w-md → max-w-xs / outer div → Field	field.rs:402
+field	FieldSelectDemo.vue	field-select.tsx	width, wrapper	root: max-w-md → max-w-xs / outer div → Field	field.rs:403
+field	FieldResponsiveDemo.vue	field-responsive.tsx	content, width	React omits the Message field and its description / root: max-w-4xl → max-w-lg	field.rs:404
+file-tree	FileTreeDemo.vue	file-tree-demo.tsx	content	visible text "app.vue error.vue" → "layout.tsx page.tsx"	file_tree.rs:166
+form	InputForm.vue	input-form.tsx	content, width, wrapper	Username form → name and email form / root: w-2/3 → max-w-sm w-full / root: space-y-6 → (unset)	form.rs:256
+hover-card	HoverCardDemo.vue	hover-card-demo.tsx	content, width, wrapper	visible text "@nuxt" → "Hover Here" / HoverCardContent: w-80 → w-64 / HoverCardContent: (unset) → flex flex-col gap-0.5	hover_card.rs:15
+input	InputDemo.vue	input-demo.tsx	content, wrapper	Email input → password input labeled API Key, placeholder sk-..., and help text / outer Input → Field	input.rs:24
+input	InputDisabled.vue	input-disabled.tsx	content, wrapper	visible text "(none)" → "Email This field is currently disabled." / outer Input → Field	input.rs:39
+input	InputFile.vue	input-file.tsx	content, width, wrapper	visible text "(none)" → "Select a picture to upload." / root: max-w-sm w-full → (unset) / outer div → Field	input.rs:41
+input	InputWithButton.vue	input-button-group.tsx	content, width, wrapper	Email input and Subscribe button → search field and outlined Search button / root: max-w-sm w-full → (unset) / outer div → Field	input.rs:45
+input	InputWithText.vue	input-field.tsx	content, width, wrapper	Email field → Username field with new placeholder and description / root: max-w-sm w-full → (unset) / outer div → Field	input.rs:61
+input-group	InputGroupDemo.vue	input-group-demo.tsx	content, width, wrapper	Four input groups → one search input group with the 12 results label / root: max-w-sm w-full → max-w-xs / outer div → InputGroup	input_group.rs:30
+input-group	InputGroupWithButton.vue	input-group-button.tsx	content	React explicitly uses Tabler IconCheck, IconCopy, IconInfoCircle, IconStar in the example	input_group.rs:90
+input-group	InputGroupWithTooltip.vue	input-group-with-tooltip.tsx	content, width, wrapper	visible text "(none)" → "Tooltip This is a description of the input group." / root: max-w-sm w-full → (unset) / outer div → FieldGroup	input_group.rs:166
+input-group	InputGroupWithSpinner.vue	input-group-spinner.tsx	default state	Native spinner inputs are disabled → React inputs accept typing	input_group.rs:217
+input-group	InputGroupWithTextarea.vue	input-group-textarea.tsx	content	React explicitly uses Tabler IconBrandJavascript, IconCopy, IconCornerDownLeft, IconRefresh in the example	input_group.rs:261
+input-group	InputGroupWithButtonGroup.vue	input-group-button-group.tsx	wrapper	React applies gap-6 to the example layout	input_group.rs:302
+input-otp	InputOTPDemo.vue	input-otp-demo.tsx	content, default state	visible text "(none)" → "1 2 3 4 5 6" / InputOTP defaultValue: (unset) → 123456	input_otp.rs:30
+input-otp	InputOTPPatternDemo.vue	input-otp-pattern.tsx	content, width, wrapper	visible text "(none)" → "Digits Only" / root: (unset) → w-fit / outer InputOTP → Field	input_otp.rs:67
+input-otp	InputOTPFormDemo.vue	input-otp-form.tsx	content, width, wrapper	visible text "One-Time Password Please enter" → "Verify your login Enter" / root: w-sm → max-w-md / outer form → Card	input_otp.rs:71
+item	ItemDropdownDemo.vue	item-dropdown.tsx	width, wrapper	Native wrapper fills the frame up to 448px → standalone React trigger / Native centers a small Select button in a 256px-tall column. React renders a default-size Select button without that column	item.rs:363
+item	ItemVariantDemo.vue	item-variant.tsx	content, width	visible text "Standard styling" → "Transparent background" / root: (unset) → max-w-md w-full	item.rs:366
+item	ItemGroupDemo.vue	item-group.tsx	width, wrapper	Native max-w-md wrapper → max-w-sm ItemGroup / default items → outlined items	item.rs:368
+item	ItemSizeDemo.vue	item-size.tsx	content	Basic Item example → named default, small and extra-small examples with descriptions	item.rs:372
+kbd	KbdWithButton.vue	kbd-button.tsx	content, wrapper	React removes the second button with the Esc shortcut / outer div → Button	kbd.rs:54
+kbd	KbdWithTooltip.vue	kbd-tooltip.tsx	wrapper	Button size: sm → (unset)	kbd.rs:93
+label	LabelDemo.vue	label-demo.tsx	wrapper	root: items-center space-x-2 → gap-2	label.rs:13
+menubar	MenubarDemo.vue	menubar-demo.tsx	width	root: (unset) → w-72	menubar.rs:85
+message	MessageDemo.vue	message-demo.tsx	content	Native displays fallback initials → React loads /avatars/10.png, /avatars/02.png	message.rs:229
+message	MessageAvatarDemo.vue	message-avatar.tsx	content	Native displays fallback initials → React loads /avatars/03.png, /avatars/10.png	message.rs:276
+message	MessageActionsDemo.vue	message-actions.tsx	wrapper	Button size: icon-sm → icon-xs	message.rs:335
+message	MessageGroupDemo.vue	message-group.tsx	content	Native displays fallback initials → React loads /avatars/02.png	message.rs:336
+message	MessagePatternDemo.vue	message-pattern.tsx	content	visible text "SiteHeader.vue." → "site-header.tsx."	message.rs:338
+message-scroller	MessageScrollerPreviousContextDemo.vue	message-scroller-previous-context.tsx	content	visible text "peek" → "peak"	message_scroller.rs:1317
+message-scroller	MessageScrollerAnchoringDemo.vue	message-scroller-anchoring.tsx	wrapper	Native transcript omits the insets. React applies the card spacing on all four edges of MessageScrollerContent (24px in Vega)	message_scroller.rs:1318
+message-scroller	MessageScrollerCommandsDemo.vue	message-scroller-commands.tsx	wrapper	Native transcript omits the insets. React applies the card spacing on all four edges of MessageScrollerContent (24px in Vega)	message_scroller.rs:1320
+message-scroller	MessageScrollerLoadHistoryDemo.vue	message-scroller-load-history.tsx	wrapper	Native transcript omits the insets. React applies the card spacing on all four edges of MessageScrollerContent (24px in Vega)	message_scroller.rs:1321
+message-scroller	MessageScrollerOpeningPositionDemo.vue	message-scroller-opening-position.tsx	wrapper	Native transcript omits the insets. React applies the card spacing on all four edges of MessageScrollerContent (24px in Vega)	message_scroller.rs:1323
+message-scroller	MessageScrollerScrollableDemo.vue	message-scroller-scrollable.tsx	content, wrapper	Status subtitle changes from “can scroll to” to “can go scroll to” / Native transcript omits the insets. React applies the card spacing on all four edges of MessageScrollerContent (24px in Vega)	message_scroller.rs:1327
+message-scroller	MessageScrollerVisibilityDemo.vue	message-scroller-visibility.tsx	wrapper	Native transcript omits the insets. React applies the card spacing on all four edges of MessageScrollerContent (24px in Vega)	message_scroller.rs:1331
+message-scroller	MessageScrollerGroupChatDemo.vue	message-scroller-group-chat.tsx	wrapper	Native transcript omits the insets. React applies the card spacing on all four edges of MessageScrollerContent (24px in Vega)	message_scroller.rs:1334
+native-select	NativeSelectDisabledDemo.vue	native-select-disabled.tsx	content	visible text "Select priority Low Medium High Critical" → "Disabled Apple Banana Blueberry"	native_select.rs:82
+native-select	NativeSelectInvalidDemo.vue	native-select-invalid.tsx	content	visible text "Select role Admin Editor Viewer Guest" → "Error state Apple Banana Blueberry"	native_select.rs:86
+navigation-menu	NavigationMenuDemo.vue	navigation-menu-demo.tsx	content	visible text "Home" → "Getting started"	navigation_menu.rs:203
+pagination	PaginationDemo.vue	pagination-demo.tsx	wrapper	outer div → Pagination	pagination.rs:17
+plan	TaskDemo.vue	task-demo.tsx	content	visible text "app/app.vue" → "app/layout.tsx"	plan.rs:524
+radio-group	RadioGroupDemo.vue	radio-group-demo.tsx	width, wrapper	root: (unset) → w-fit / Option row spacing changes from 8px to 12px	radio_group.rs:68
+resizable	ResizableDemo.vue	resizable-demo.tsx	width	root: max-w-md md:min-w-[450px] → max-w-sm	resizable.rs:89
+scroll-fade	ScrollFadeRTLDemo.vue	scroll-fade-rtl.tsx	content, width, wrapper	Side-by-side English and Arabic lists → one Arabic list / root: max-w-lg → max-w-xs / root: gap-6 grid sm:grid-cols-2 → border overflow-hidden rounded-2xl	scroll_fade.rs:111
+select	SelectDemo.vue	select-demo.tsx	width	SelectTrigger: w-[180px] → max-w-48 w-full	select.rs:115
+select	SelectScrollable.vue	select-scrollable.tsx	width	SelectTrigger: w-[280px] → max-w-64 w-full	select.rs:126
+separator	SeparatorDemo.vue	separator-demo.tsx	content, width, wrapper	visible text "Radix Primitives An open-source UI component library. Blog Docs" → "shadcn/ui The Foundation for your Design System A set" / root: (unset) → max-w-sm / root: (unset) → flex flex-col gap-4 text-sm	separator.rs:12
+shimmer	ShimmerDemo.vue	shimmer-demo.tsx	width, wrapper	root: w-full → (unset) / outer div → p	shimmer.rs:15
+sidebar	SidebarDemo.vue	sidebar-demo.tsx	content, wrapper	Application navigation → Acme Inc workspace sidebar with Playground and nested navigation / header: h-12 justify-between px-4 → ease-linear gap-2 group-has-data-[collapsible=icon]/sidebar-wrapper:h-12 h-16 shrink-0 transition-[width,height]	sidebar.rs:84
+slider	SliderDemo.vue	slider-demo.tsx	width, wrapper, default state	root: w-[60%] → max-w-xs w-full / root: (unset) → mx-auto / Initial thumb value 50 → 75	slider.rs:38
+spinner	SpinnerDemo.vue	spinner-demo.tsx	content, width, wrapper	Native payment button → React payment status with an amount / root: (unset) → max-w-xs w-full / outer Button → div	spinner.rs:34
+spinner	SpinnerBadgeDemo.vue	spinner-badge.tsx	wrapper	Spinner data-icon: (unset) → inline-start	spinner.rs:67
+spinner	SpinnerButtonDemo.vue	spinner-button.tsx	wrapper	Spinner data-icon: (unset) → inline-start	spinner.rs:77
+spinner	SpinnerCustomDemo.vue	spinner-custom.tsx	wrapper	Single loader glyph → flex wrapper containing the custom Spinner	spinner.rs:113
+stack-trace	StackTraceFramesDemo.vue	stack-trace-frames.tsx	content	visible text "app/utils/billing.ts:42 setup" → "app/lib/billing.ts:42 InvoiceRow"	stack_trace.rs:302
+table	DataTableDemo.vue	data-table-demo.tsx	content, width, wrapper	Payment email examples change from personal domains to example.com / ChevronDown: w-4 → (unset) / div: (unset) → overflow-hidden	table.rs:417
+tabs	TabsDemo.vue	tabs-demo.tsx	content, width, wrapper, default state	Account and Password form tabs → Overview, Analytics, Reports and Settings / root: max-w-sm w-full → w-[400px] / outer div → Tabs / Tabs defaultValue: account → overview	tabs.rs:23
+terminal	TerminalDemo.vue	terminal-demo.tsx	content	visible text "nuxt" → "next"	terminal.rs:256
+terminal	TerminalErrorDemo.vue	terminal-error.tsx	content	visible text "server/api/chat.post.ts" → "app/api/chat/route.ts"	terminal.rs:257
+textarea	TextareaDisabled.vue	textarea-disabled.tsx	content, wrapper	visible text "(none)" → "Message" / outer Textarea → Field	textarea.rs:19
+toggle	ToggleDemo.vue	toggle-demo.tsx	content, wrapper	Native default-size plain Bold icon toggle → small outlined Bookmark toggle with a text label	toggle.rs:27
+toggle	ToggleOutlineDemo.vue	toggle-outline.tsx	content, wrapper	visible text "(none)" → "Italic Bold" / outer Toggle → div	toggle.rs:31
+toggle	ToggleDisabledDemo.vue	toggle-disabled.tsx	content, wrapper	visible text "(none)" → "Disabled Disabled" / outer Toggle → div	toggle.rs:35
+toggle-group	ToggleGroupDemo.vue	toggle-group-demo.tsx	content	Third item value underline → strikethrough, both display the Underline glyph	toggle_group.rs:41
+toggle-group	ToggleGroupDisabledDemo.vue	toggle-group-disabled.tsx	content	Third item value underline → strikethrough, both display the Underline glyph	toggle_group.rs:47
+trace	TraceDescriptionDemo.vue	trace-description.tsx	content	visible text "components/settings/NotificationPreferencesForm.vue" → "components/settings/notification-preferences-form.tsx"	trace.rs:412
+trace	TraceCommitDemo.vue	trace-commit.tsx	content	visible text "pages/login.vue" → "app/login/page.tsx"	trace.rs:452
+typography	TypographyInlineCode.vue	typography-inline-code.tsx	content	visible text "reka-ui" → "@radix-ui/react-alert-dialog"	typography.rs:182

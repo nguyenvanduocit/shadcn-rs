@@ -1,4 +1,4 @@
-# Demos where our port differs from shadcn-vue on purpose, because ours is
+# Demos where our port differs from the mapped reference on purpose, because ours is
 # better. The verdict grades them BETTER instead of WARN/FAIL and prints the
 # reason; it flags an entry once the demo scores PASS without it.
 #
@@ -6,8 +6,7 @@
 # <Demo>.vue<TAB><scope><TAB>what ours does better: only in runs the scope holds
 #   for, comma-separated key=value over style, scheme (light, dark) and run.sh's
 #   --theme keys (iconLibrary=tabler, style=nova,scheme=dark).
-ChartDemo.vue	Shows the bar chart its title names: six months of Desktop and Mobile bars with their month ticks. shadcn-vue's draws an empty grid, because its VisGroupedBar and x VisAxis read month names (d.month) on unovis' continuous x scale, so no bar or tick lands, and margin-left -20 cuts its y labels to a sliver.
-MessageScrollerOpeningPositionDemo.vue	Opens on the last anchored turn with 64px of the reply before it in view, as the selected "last-anchor" tab says; theirs measures its items while content-visibility:auto still holds them at the 160px placeholder size, so scrollToMessage aims past the real end and the browser clamps it to the bottom (scrollTo 320, max 208, traced in Chrome)
+MessageScrollerOpeningPositionDemo.vue	Opens with the requested 64 px of previous context above the last anchored turn. React's pinned opening-position example settles at the scroll limit with open-3 only 2 px below the viewport top in Chrome.
 #
 # Icon libraries (shadcn::icons). Not entries yet: the verdict runs under lucide, where upstream draws every icon, and
 # an entry is per demo, so it would excuse a lucide diff. When the verdict runs per library, these become entries
@@ -19,8 +18,7 @@ MessageScrollerOpeningPositionDemo.vue	Opens on the last anchored turn with 64px
 #   phosphor   SpinnerGapIcon (spinner, sonner loading), CircleIcon (radio group indicator)
 #   remixicon  RiArrowLeftDoubleLine, RiArrowRightDoubleLine (pagination first, last), RiAlertLine (sonner warning),
 #              RiCircleLine (radio group indicator)
-MessageScrollerPreviousContextDemo.vue	Opens at the end of the thread, as defaultScrollPosition "end" asks; theirs runs scrollToEnd while content-visibility:auto still holds both turns at the 160px placeholder size (scrollHeight 352, so scrollTop 33), and with no autoScroll nothing follows once they measure 109 and 214.75: it rests 4px short of the end (scrollTop 33, max 37, traced in Chrome)
-CommandDemo.vue	The disabled Calculator item is dimmed and takes no pointer, as shadcn-vue's data-[disabled=true]:opacity-50 and pointer-events-none mean; reka writes data-disabled="" (no "true"), so in Chrome the selector never matches and a disabled item looks usable
+MessageScrollerPreviousContextDemo.vue	Opens at the end of the thread as requested. React's previous-context example settles before the bottom in Chrome (scrollTop 83, maximum 155), with part of the reply out of view.
 #
 # Select and lists (M10 S6b group 5). Better than Chrome in behaviour and the AT tree, not in pixels, so not entries
 # (an entry excuses a pixel diff, and these demos draw the same). The record is ADR-0025
@@ -38,3 +36,11 @@ CommandDemo.vue	The disabled Calculator item is dimmed and takes no pointer, as 
 # cuts mid-word. Seen in (verdict A/B against a visual cut, 2026-11-23; scores unchanged, differ 0.1 point lower):
 #   MessageScrollerDemo.vue           the prompt ends "…driving me nuts.…" where Chrome's ends "…Every time the A…"
 #   MessageScrollerStreamingDemo.vue  the same prompt
+#
+# Lyra's open menubar checkbox rows use the same 8 px right inset as radio rows. The pinned sheet's
+# cn-menubar-checkbox-item uses pr-28 (112 px), widening the menu unnecessarily. The default menubar
+# capture is closed, so this difference has no per-demo grading override.
+PromptInputDemo.vue	style=nova	The editable composer and its available controls retain full contrast while an empty draft disables Send. Upstream dims the entire input group whenever it contains a disabled button.
+ModelSelectorDemo.vue	style=nova	The editable composer and its available controls retain full contrast while an empty draft disables Send. Upstream dims the entire input group whenever it contains a disabled button.
+PromptInputDemo.vue	style=lyra	The editable composer and its available controls retain full contrast while an empty draft disables Send. Upstream dims the entire input group whenever it contains a disabled button.
+ModelSelectorDemo.vue	style=lyra	The editable composer and its available controls retain full contrast while an empty draft disables Send. Upstream dims the entire input group whenever it contains a disabled button.
