@@ -929,7 +929,7 @@ impl Sched {
             let (sent, undone, changes) = (rig.sent, rig.undone, rig.changes);
             let p = cmp::schedule_send(
                 cmp::ScheduleSendProps::default()
-                    .zone(cmp::ScheduleZone::new("Europe/Lisbon", 0))
+                    .zone(cmp::ScheduleZone::eu("Europe/Lisbon", 0))
                     .now(Some(at(now)))
                     .on_submit(move |s| sent.borrow_mut().push(s))
                     .on_undo(move |s| undone.borrow_mut().push(s.text)),
@@ -979,6 +979,39 @@ fn schedule_send_presets_show_the_time_they_mean_and_hide_what_makes_no_sense() 
     Sched::open(&mut late);
     assert_eq!(count(&late, "schedule-preset"), 3, "no This evening at 17:20");
     assert!(!shows(&late, "This evening"));
+}
+
+/// Saturday 24 October 2026, 14:05 summer time in Lisbon (13:05 UTC); the clocks go back on Sunday at 02:00.
+const SAT_BEFORE_THE_CHANGE: u64 = 1_792_847_100;
+
+#[test]
+fn schedule_send_reads_times_under_the_offset_in_force_across_a_daylight_saving_change() {
+    let lisbon = cmp::ScheduleZone::eu("Europe/Lisbon", 0);
+    let now = at(SAT_BEFORE_THE_CHANGE);
+    assert_eq!(
+        cmp::when_text(now, now, &lisbon),
+        "14:05",
+        "summer time: an hour ahead of UTC"
+    );
+    // Sunday 09:00 and Monday 09:00 are winter time: 09:00 UTC.
+    assert_eq!(cmp::when_text(at(1_792_918_800), now, &lisbon), "Sun 09:00");
+    assert_eq!(cmp::when_text(at(1_793_005_200), now, &lisbon), "Mon 09:00");
+    let mut s = Sched::default().mount(SAT_BEFORE_THE_CHANGE, false);
+    Sched::open(&mut s);
+    let presets: Vec<_> = labels(&mut s, "Button")
+        .into_iter()
+        .filter(|l| l.contains(", "))
+        .collect();
+    assert_eq!(
+        presets,
+        [
+            "In 1 hour, 15:05",
+            "This evening, 18:00",
+            "Tomorrow morning, Sun 09:00",
+            "Monday morning, Mon 09:00"
+        ],
+        "local times on each side of the change"
+    );
 }
 
 #[test]

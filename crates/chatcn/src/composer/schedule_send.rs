@@ -5,8 +5,9 @@
 //! that changes it or drops it, and Send becomes Schedule. After scheduling the message leaves the field and a notice
 //! says when it runs, with Undo until a hairline runs out; the pointer over it or focus in it holds the clock.
 //!
-//! Times are read and written in the given zone, always named in the panel. gui has no time-zone database (filed):
-//! a zone is a name and a fixed offset from UTC. The clock is gui's wall clock, or `now` for previews and tests.
+//! Times are read and written in the given zone, always named in the panel, under the offset in force at each
+//! instant ([`ScheduleZone`]: a standard offset and a summer-time rule; 09:00 tomorrow is 09:00 on the wall clock
+//! even across a change). The clock is gui's wall clock, or `now` for previews and tests.
 //! Escape closes the panel and puts focus back in the text. Scheduling is said politely.
 
 use std::rc::Rc;
@@ -26,6 +27,7 @@ use super::picker_parts::announcer;
 use super::prompt_input::{PromptEditor, PromptInputHandle, PromptInputProps, prompt_input, use_prompt_input};
 use super::reasoning_effort::{EffortOption, ReasoningEffortProps, ReasoningEffortSize, reasoning_effort};
 use super::send_button::{SendButtonLabels, SendButtonProps, SendStatus, send_button};
+use super::zone::{DAY, ScheduleZone, civil, days_from_civil, seconds_of, time_of, weekday};
 use crate::primitives::popover::popover;
 use crate::theme::{ChatcnHandle, use_chatcn};
 
@@ -87,33 +89,6 @@ impl Schedule {
     }
 }
 
-/// A time zone: its name and its offset from UTC in minutes (no daylight-saving rules; see the module docs).
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct ScheduleZone {
-    /// Its name, as shown: Europe/Lisbon.
-    pub name: String,
-    /// Minutes ahead of UTC.
-    pub offset_minutes: i32,
-}
-
-impl ScheduleZone {
-    /// Zone `name`, `offset_minutes` ahead of UTC.
-    #[must_use]
-    pub fn new(name: impl Into<String>, offset_minutes: i32) -> Self {
-        Self {
-            name: name.into(),
-            offset_minutes,
-        }
-    }
-}
-
-impl Default for ScheduleZone {
-    fn default() -> Self {
-        Self::new("UTC", 0)
-    }
-}
-
 /// Wall-clock parts of a moment in a zone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Local {
@@ -123,41 +98,23 @@ struct Local {
     second: i64,
 }
 
-fn seconds_of(t: SystemTime) -> i64 {
-    match t.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(d) => i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
-        Err(e) => i64::try_from(e.duration().as_secs())
-            .ok()
-            .and_then(i64::checked_neg)
-            .unwrap_or(i64::MIN),
-    }
-}
-
-fn time_of(seconds: i64) -> SystemTime {
-    let epoch = SystemTime::UNIX_EPOCH;
-    let moved = if seconds >= 0 {
-        epoch.checked_add(Duration::from_secs(seconds.unsigned_abs()))
-    } else {
-        epoch.checked_sub(Duration::from_secs(seconds.unsigned_abs()))
-    };
-    moved.unwrap_or(epoch)
-}
-
+/// `t` on `zone`'s wall clock, under the offset in force at `t`.
 fn local(t: SystemTime, zone: &ScheduleZone) -> Local {
-    let s = seconds_of(t).saturating_add(i64::from(zone.offset_minutes).saturating_mul(60));
+    let s = zone.local_seconds(seconds_of(t));
     Local {
-        day: s.div_euclid(86_400),
-        second: s.rem_euclid(86_400),
+        day: s.div_euclid(DAY),
+        second: s.rem_euclid(DAY),
     }
 }
 
-/// The moment `hour:minute` on local `day` in `zone`.
+/// The moment the wall clock in `zone` reads `hour:minute` on local `day` (a skipped time, the gap later; a
+/// repeated one, the first).
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "calendar sums of a day from a SystemTime (|day| < 2^37), an hour, a minute and an offset: far from i64's ends"
+    reason = "calendar sums of a day from a SystemTime (|day| < 2^37), an hour and a minute: far from i64's ends"
 )]
 fn at_local(day: i64, hour: i64, minute: i64, zone: &ScheduleZone) -> SystemTime {
-    time_of(day * 86_400 + hour * 3600 + minute * 60 - i64::from(zone.offset_minutes) * 60)
+    time_of(zone.instant(day * DAY + hour * 3600 + minute * 60))
 }
 
 /// An hour after `now` (`now` itself at the end of time).
@@ -165,44 +122,7 @@ fn in_an_hour(now: SystemTime) -> SystemTime {
     now.checked_add(Duration::from_secs(3600)).unwrap_or(now)
 }
 
-/// 0 is Sunday.
-fn weekday(day: i64) -> i64 {
-    day.saturating_add(4).rem_euclid(7)
-}
-
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
-/// The civil date of `day` (days since 1970-01-01): year, month, day of month (Howard Hinnant's algorithm).
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "Hinnant's civil algorithm on a day from a SystemTime (|day| < 2^37); its divisors are nonzero constants"
-)]
-fn civil(day: i64) -> (i64, i64, i64) {
-    let z = day + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (yoe + era * 400 + i64::from(m <= 2), m, d)
-}
-
-/// Days since 1970-01-01 of a civil date.
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "Hinnant's inverse on a year, month and day a date field parsed (four digit years); constant divisors"
-)]
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let mp = if m > 2 { m - 3 } else { m + 9 };
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
 
 /// "15:05".
 fn clock_text(t: SystemTime, zone: &ScheduleZone) -> String {
@@ -278,7 +198,7 @@ impl SchedulePreset {
             }),
             Self::new("monday", "Monday morning", |now, z| {
                 let d = local(now, z).day;
-                let ahead = 8_i64.saturating_sub(weekday(d)).rem_euclid(7);
+                let ahead = 8_i64.saturating_sub(i64::from(weekday(d))).rem_euclid(7);
                 Some(at_local(d.saturating_add(if ahead == 0 { 7 } else { ahead }), 9, 0, z))
             }),
         ]
@@ -801,6 +721,7 @@ fn panel(
         let tt = clock.text();
         let mut parts = dt.trim().split('-').map(|p| p.parse::<i64>().ok());
         let (y, m, d) = (parts.next()??, parts.next()??, parts.next()??);
+        let (m, d) = (u32::try_from(m).ok()?, u32::try_from(d).ok()?);
         let mut hm = tt.trim().split(':').map(|p| p.parse::<i64>().ok());
         let (h, mi) = (hm.next()??, hm.next()??);
         // Four digit years only: a typed year far out of range is refused, never overflowed.

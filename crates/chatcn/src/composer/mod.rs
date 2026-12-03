@@ -57,8 +57,10 @@ pub use persona_picker::{
 mod schedule_send;
 pub use schedule_send::{
     Repeat, Schedule, SchedulePreset, ScheduleSend, ScheduleSendLabels, ScheduleSendProps, ScheduleSubmit,
-    ScheduleZone, schedule_send, when_text,
+    schedule_send, when_text,
 };
+pub(crate) mod zone;
+pub use zone::{DaylightRule, ScheduleZone};
 
 // Rich text and menus: each element adds its `mod` and `pub use` lines below this one.
 mod inline_chip;

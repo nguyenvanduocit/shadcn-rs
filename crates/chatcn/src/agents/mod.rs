@@ -24,6 +24,22 @@ mod tool_web_search;
 mod trace;
 mod trace_group;
 
+mod agent_config_editor;
+mod agent_fleet;
+mod agent_heartbeat;
+mod agent_hierarchy;
+mod agent_kanban;
+mod agent_schedule;
+mod mcp_server_manager;
+mod memory_inspector;
+mod multi_model_race;
+mod reasoning_budget_bar;
+mod session_state_badge;
+mod tool_browser;
+mod tool_fallback;
+mod tool_mcp;
+mod tool_registry;
+
 pub use citation::{CITATION_OPEN_DELAY, Citation, CitationProps, CitationSource, CitationVariant, citation};
 pub use parts::format_step_duration;
 pub use reasoning::{Reasoning, ReasoningProps, ReasoningState, ReasoningVariant, reasoning};
@@ -66,3 +82,48 @@ pub use trace::{
     trace_step,
 };
 pub use trace_group::{TraceGroup, TraceGroupProps, trace_group};
+
+pub use agent_config_editor::{
+    AgentConfig, AgentConfigEditor, AgentConfigEditorProps, AgentConfigVersion, ConfigOption, PublishReply, WordChange,
+    agent_config_editor, estimate_tokens, word_diff,
+};
+pub use agent_fleet::{AgentFleetProps, FleetAgent, FleetEnvironment, FleetUsage, agent_fleet};
+pub use agent_heartbeat::{
+    AgentHeartbeatLabels, AgentHeartbeatProps, AgentHeartbeatTraceProps, HEARTBEAT_STALE_AFTER, HeartbeatEvent,
+    HeartbeatKind, agent_heartbeat, agent_heartbeat_trace, format_quiet,
+};
+pub use agent_hierarchy::{AgentHierarchyProps, HierarchyNode, agent_hierarchy};
+pub use agent_kanban::{AgentKanbanProps, KanbanAgent, KanbanColumn, KanbanIssue, agent_kanban};
+pub use agent_schedule::{
+    AgentSchedule, AgentScheduleProps, AgentScheduleValue, agent_schedule, check_cron, format_run, next_runs,
+    parse_schedule_words, schedule_words,
+};
+pub use mcp_server_manager::{McpServer, McpServerManagerProps, McpServerStatus, McpTransport, mcp_server_manager};
+pub use memory_inspector::{
+    InspectedMemory, MemoryInspectorProps, MemoryScope, MemorySource, format_ago, memory_inspector,
+};
+pub use multi_model_race::{
+    MultiModelRaceLabels, MultiModelRaceProps, RaceLane, RaceStatus, format_race_time, multi_model_race, ordinal,
+};
+pub use parts::{format_count, format_tokens_compact};
+pub use reasoning_budget_bar::{
+    ReasoningBudgetProps, ReasoningBudgetStatus, ReasoningEffortChoice, ReasoningEffortPicker,
+    ReasoningEffortPickerProps, reasoning_budget_bar, reasoning_budget_ring, reasoning_effort_picker,
+};
+pub use session_state_badge::{
+    SessionSpan, SessionState, SessionStateBadgeProps, SessionStateRingProps, SessionStateSize,
+    SessionStateSummaryProps, SessionStateTimelineProps, SessionStateVariant, format_span, session_state_badge,
+    session_state_ring, session_state_summary, session_state_timeline,
+};
+pub use tool_browser::{
+    BrowserScreen, BrowserStep, BrowserStepKind, BrowserStepStatus, BrowserView, TOOL_BROWSER_NAMES, ToolBrowser,
+    ToolBrowserProps, tool_browser, tool_browser_part, tool_browser_renderers,
+};
+pub use tool_fallback::{
+    ToolFallback, ToolFallbackProps, tool_fallback, tool_fallback_part, tool_fallback_renderers, tool_fallback_summary,
+    tool_fallback_word,
+};
+pub use tool_mcp::{
+    TOOL_MCP_NAMES, ToolMcp, ToolMcpProps, mcp_output_text, split_mcp_name, tool_mcp, tool_mcp_part, tool_mcp_renderers,
+};
+pub use tool_registry::{RegistryTool, ToolRegistryProps, ToolRisk, format_error_rate, format_latency, tool_registry};

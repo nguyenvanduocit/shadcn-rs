@@ -26,7 +26,7 @@ fn at(secs: u64) -> SystemTime {
 #[must_use]
 pub fn lisbon() -> ScheduleSendProps {
     ScheduleSendProps::default()
-        .zone(ScheduleZone::new("Europe/Lisbon", 0))
+        .zone(ScheduleZone::eu("Europe/Lisbon", 0))
         .now(Some(wednesday()))
 }
 

@@ -1,6 +1,6 @@
 //! Tool renderers: a map from tool names to the element that draws a call to that tool, and
-//! [`render_tool_part`], which draws a part with the renderer its name picks, or the fallback ([`tool_call`] unless
-//! the map names another). Every renderer of the kit plugs in here: [`ToolRenderers::all`] holds them all, and
+//! [`render_tool_part`], which draws a part with the renderer its name picks, or the fallback
+//! ([`crate::agents::tool_fallback`] unless the map names another). Every renderer of the kit plugs in here: [`ToolRenderers::all`] holds them all, and
 //! each renderer's module gives its own map (`tool_bash_renderers()`), so an app spreads in what it wants:
 //! `ToolRenderers::new().extend(tool_bash_renderers()).with("deploy", my_deploy)`.
 //!
@@ -50,7 +50,7 @@ pub struct ToolRenderers {
 }
 
 impl ToolRenderers {
-    /// No renderers: every call is a [`tool_call`].
+    /// No renderers: every call is a [`crate::agents::tool_fallback`].
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -68,6 +68,8 @@ impl ToolRenderers {
             .extend(crate::agents::tool_search_code_renderers())
             .extend(crate::agents::tool_bash_renderers())
             .extend(crate::agents::tool_code_exec_renderers())
+            .extend(crate::agents::tool_mcp_renderers())
+            .extend(crate::agents::tool_browser_renderers())
     }
 
     /// Calls to `name` draw with `f`; a name given again takes the later renderer.
@@ -104,18 +106,28 @@ impl ToolRenderers {
         self
     }
 
-    /// Calls no renderer names draw with `f` (a [`tool_call`] when not set).
+    /// Calls no renderer names draw with `f` ([`crate::agents::tool_fallback`] when not set).
     #[must_use]
     pub fn fallback<E: IntoElement>(mut self, f: impl Fn(ToolSource) -> E + 'static) -> Self {
         self.fallback = Some(Rc::new(move |s| f(s).into_element()));
         self
     }
 
-    /// The renderer for calls to `name`: its own, else the one its lower-case form names.
+    /// The renderer for calls to `name`: its own, else the one a name equal to it but for case and separators
+    /// names (`readFile`, `read-file` and `read_file` are one), else, for an MCP tool (`mcp__server__tool`), the
+    /// one `mcp` names.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<ToolRenderer> {
         let find = |n: &str| self.entries.iter().find(|(k, _)| k == n).map(|(_, r)| r.clone());
-        find(name).or_else(|| find(&name.to_lowercase()))
+        let loose = loose_name(name);
+        find(name)
+            .or_else(|| {
+                self.entries
+                    .iter()
+                    .find(|(k, _)| loose_name(k) == loose)
+                    .map(|(_, r)| r.clone())
+            })
+            .or_else(|| name.starts_with("mcp__").then(|| find("mcp")).flatten())
     }
 
     /// The tool names it holds, in the order they were added.
@@ -123,14 +135,23 @@ impl ToolRenderers {
         self.entries.iter().map(|(n, _)| n.as_str())
     }
 
-    /// `source` drawn with the renderer `name` picks, or the fallback.
+    /// `source` drawn with the renderer `name` picks, or the fallback ([`crate::agents::tool_fallback`] unless
+    /// one is set).
     #[must_use]
     pub fn render(&self, name: &str, source: ToolSource) -> Element {
         match self.get(name).or_else(|| self.fallback.clone()) {
             Some(r) => r(source),
-            None => tool_call(move || source.get()).into_element(),
+            None => crate::agents::tool_fallback_part(move || source.get()).into_element(),
         }
     }
+}
+
+/// A tool name with case and separators (`_`, `-`, `.`, space) dropped: `readFile` and `read_file` are `readfile`.
+fn loose_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, '_' | '-' | '.' | ' '))
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// A tool part drawn by the renderer its name picks in `renderers` (the fallback for the rest). `props` is a value

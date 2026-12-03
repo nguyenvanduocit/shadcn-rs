@@ -78,6 +78,9 @@ pub struct ToolCallProps {
     pub started_at: Option<Duration>,
     /// Card or inline.
     pub variant: ToolCallVariant,
+    /// The words beside the always-allow switch ("Always allow create_issue on Linear"); "Always allow" when
+    /// `None`.
+    pub always_label: Option<String>,
 }
 
 impl ToolCallProps {
@@ -96,6 +99,7 @@ impl ToolCallProps {
         duration: Option<Duration>,
         started_at: Option<Duration>,
         variant: ToolCallVariant,
+        always_label: Option<String>,
     );
 
     /// A call to `name` in `state`.
@@ -578,7 +582,7 @@ fn glyph(g: Glyph) -> Div {
 }
 
 /// A section label inside the details.
-fn section_label(c: ChatcnHandle, label: &'static str) -> gui::Text {
+pub(crate) fn section_label(c: ChatcnHandle, label: &'static str) -> gui::Text {
     text(label)
         .text_size(12.0)
         .font_weight(500)
@@ -586,7 +590,7 @@ fn section_label(c: ChatcnHandle, label: &'static str) -> gui::Text {
 }
 
 /// A mono well: JSON or text, with a copy button.
-fn well(
+pub(crate) fn well(
     c: ChatcnHandle,
     name: &'static str,
     content: impl Fn() -> String + Clone + 'static,
@@ -646,7 +650,7 @@ fn well(
 }
 
 /// `v` as the details show it: a string as itself, anything else as indented JSON.
-fn shown_json(v: &Json) -> String {
+pub(crate) fn shown_json(v: &Json) -> String {
     match v {
         Json::String(s) => s.clone(),
         other => serde_json::to_string_pretty(other).unwrap_or_default(),
@@ -789,6 +793,11 @@ fn failure(c: ChatcnHandle, data: Computed<ToolCallProps>, source: Source) -> Di
         ))
 }
 
+/// The words beside the always-allow switch (tracked).
+fn always_words(data: Computed<ToolCallProps>) -> String {
+    data.with(|p| p.always_label.clone().unwrap_or_else(|| "Always allow".to_owned()))
+}
+
 /// The approval: the reason, Deny and Allow, the Always allow switch, and the deny note once Deny is pressed.
 fn approval(c: ChatcnHandle, data: Computed<ToolCallProps>, source: Source) -> Div {
     let always = Signal::new(false);
@@ -847,12 +856,10 @@ fn approval(c: ChatcnHandle, data: Computed<ToolCallProps>, source: Source) -> D
                                 .gap(6.0)
                                 .text_size(13.0)
                                 .text_color(move || c.get().fg_muted)
-                                .child(
-                                    switch()
-                                        .model(always)
-                                        .class(|d| d.named("tool-call-always").aria_label("Always allow".to_owned())),
-                                )
-                                .child(text("Always allow")),
+                                .child(switch().model(always).class(move |d| {
+                                    d.named("tool-call-always").aria_label(move || Some(always_words(data)))
+                                }))
+                                .child(text_bound(move || always_words(data)).named("tool-call-always-label")),
                         )
                         .child(div().flex_grow(1.0))
                         .child(

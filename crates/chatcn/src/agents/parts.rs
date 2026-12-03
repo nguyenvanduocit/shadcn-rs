@@ -156,6 +156,110 @@ impl StepClock {
     }
 }
 
+/// Keep `kept` (per-row state by id: the rows open) to the ids `ids()` reads now (tracked): an id that leaves the
+/// data drops out, so a row that comes back under that id starts fresh. Make it in setup.
+pub(crate) fn prune_by_id(kept: Signal<Vec<String>>, ids: impl Fn() -> Vec<String> + 'static) {
+    gui::watch(ids, move |now, _| {
+        if kept.with_untracked(|k| k.iter().any(|id| !now.contains(id))) {
+            kept.update(|k| k.retain(|id| now.contains(id)));
+        }
+    });
+}
+
+/// The clock time, read again every `period` while `active()` is true (tracked); it stops ticking while
+/// `active()` is false and holds the last time. Make it in setup; its timer is the instance's.
+pub(crate) fn use_now(period: Duration, active: impl Fn() -> bool + 'static) -> Signal<Duration> {
+    let scope = Scope::new();
+    let now = scope.run(|| Signal::new(clock::current_time()));
+    let timer: Signal<Option<TimerId>> = scope.run(|| Signal::new(None));
+    let active = Rc::new(active);
+    if gui::untrack(|| active()) {
+        schedule(scope, now, timer, period);
+    }
+    let _watch = gui::watch(
+        move || active(),
+        move |on, _| {
+            if *on {
+                now.set(clock::current_time());
+                schedule(scope, now, timer, period);
+            } else if let Some(t) = timer.get_untracked() {
+                clock::cancel(t);
+                timer.set(None);
+            }
+        },
+    );
+    now
+}
+
+/// The next tick of [`use_now`], `period` from now; the one before is cancelled.
+fn schedule(scope: Scope, now: Signal<Duration>, timer: Signal<Option<TimerId>>, period: Duration) {
+    if let Some(t) = timer.get_untracked() {
+        clock::cancel(t);
+    }
+    let t = scope.run(|| {
+        clock::after(period, move || {
+            if scope.is_alive() && now.is_alive() {
+                now.set(clock::current_time());
+                schedule(scope, now, timer, period);
+            }
+        })
+    });
+    timer.set(Some(t));
+}
+
+/// An arc of the circle at (`cx`, `cy`) of radius `r`, clockwise from the top: `from` and `to` are shares of a
+/// turn (0 to 1). Line segments a few degrees apart, fine at the sizes a ring is drawn.
+pub(crate) fn arc(cx: f32, cy: f32, r: f32, from: f32, to: f32) -> gui::PathBuilder {
+    let (from, to) = (from.clamp(0.0, 1.0), to.clamp(0.0, 1.0).max(from.clamp(0.0, 1.0)));
+    let point = |share: f32| {
+        let t = share * std::f32::consts::TAU;
+        (cx + r * t.sin(), cy - r * t.cos())
+    };
+    let (x0, y0) = point(from);
+    (1..=64_u16).fold(gui::Path::builder().move_to(x0, y0), |path, k| {
+        let (x, y) = point(from + (to - from) * f32::from(k) / 64.0);
+        path.line_to(x, y)
+    })
+}
+
+/// A token count in compact form: `240`, `1K`, `5.2K`, `32.8K`, `1.2M`.
+#[must_use]
+pub fn format_tokens_compact(n: u64) -> String {
+    let short = |v: u64, unit: u64, suffix: &str| {
+        let tenths = v
+            .saturating_mul(10)
+            .saturating_add(unit / 2)
+            .checked_div(unit)
+            .unwrap_or(0);
+        if tenths.is_multiple_of(10) {
+            format!("{}{suffix}", tenths / 10)
+        } else {
+            format!("{}.{}{suffix}", tenths / 10, tenths % 10)
+        }
+    };
+    if n < 1_000 {
+        n.to_string()
+    } else if n < 999_950 {
+        short(n, 1_000, "K")
+    } else {
+        short(n, 1_000_000, "M")
+    }
+}
+
+/// A count with thousands separated: `5,243`.
+#[must_use]
+pub fn format_count(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len().saturating_add(digits.len() / 3));
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len().saturating_sub(i)) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// A duration as the Agents elements write it: `84 ms` under a second, `1.3 s` under ten (`1 s` when not
 /// `precise`), `12 s` under a minute, `2 m 4 s` after.
 #[must_use]
