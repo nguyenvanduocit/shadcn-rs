@@ -7,6 +7,9 @@ mod support;
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
+use std::time::Duration;
+
+use chatcn::agents as ag;
 use chatcn::agents::{ToolCallProps, ToolCallVariant, tool_call};
 use chatcn::contract::{Approval, Decision, ToolDisplayState};
 use chatcn::stream::{ChatcnStream, Script, script};
@@ -358,4 +361,799 @@ fn tool_call_header_opens_and_closes_from_the_keyboard() {
     press(&mut s, gui::NamedKey::Space);
     step(&mut s, 400);
     assert!(!has(&s, "tool-call-body"), "Space closes it");
+}
+
+/// `view` mounted over a value `init` makes once (signals the test drives); the first one made is kept, so a cold
+/// rebuild reads the same signals.
+fn rig<S: Copy + 'static, E: IntoElement>(
+    init: impl Fn() -> S + Clone + 'static,
+    view: impl Fn(S) -> E + Clone + 'static,
+) -> (gui::Scenario, S) {
+    let slot: Rc<OnceCell<S>> = Rc::default();
+    let keep = slot.clone();
+    let s = mount_sized(640, 720, move || {
+        once::component(move || {
+            let made = init();
+            let held = *slot.get_or_init(|| made);
+            view(held)
+        })
+    });
+    let held = *keep.get().expect("mounted");
+    (s, held)
+}
+
+/// A counter a handler bumps.
+fn counter() -> (Rc<Cell<u32>>, Rc<Cell<u32>>) {
+    let c = Rc::new(Cell::new(0));
+    (c.clone(), c)
+}
+
+fn bump(c: &Rc<Cell<u32>>) {
+    c.set(c.get().saturating_add(1));
+}
+
+// Step timer
+
+#[test]
+fn step_timer_shows_the_placeholder_then_whole_seconds_then_the_duration() {
+    let (mut s, running) = rig(
+        || gui::Signal::new(true),
+        |running| {
+            ag::step_timer(move || {
+                ag::StepTimerProps::default()
+                    .running(running.get())
+                    .placeholder(Some("Running".to_owned()))
+            })
+        },
+    );
+    assert_eq!(
+        text_in(&s, "step-timer").as_deref(),
+        Some("Running"),
+        "hidden under a second"
+    );
+    assert!(!with_role(&mut s, "Timer").is_empty(), "a timer while it runs");
+    step(&mut s, 999);
+    assert_eq!(text_in(&s, "step-timer").as_deref(), Some("Running"));
+    step(&mut s, 2);
+    assert_eq!(
+        text_in(&s, "step-timer").as_deref(),
+        Some("1 s"),
+        "turns over exactly at one second"
+    );
+    step(&mut s, 1_300);
+    assert_eq!(text_in(&s, "step-timer").as_deref(), Some("2 s"));
+    act(&mut s, || running.set(false));
+    assert_eq!(
+        text_in(&s, "step-timer").as_deref(),
+        Some("2.3 s"),
+        "the measured duration"
+    );
+    assert!(with_role(&mut s, "Timer").is_empty(), "no timer once done");
+    step(&mut s, 3_000);
+    assert_eq!(
+        text_in(&s, "step-timer").as_deref(),
+        Some("2.3 s"),
+        "no tick after it stopped"
+    );
+}
+
+#[test]
+fn step_timer_formats_finished_steps_as_the_table_says() {
+    for (ms, precise, prefix, want) in [
+        (84, true, None, "84 ms"),
+        (1_320, true, None, "1.3 s"),
+        (12_400, true, None, "12 s"),
+        (124_000, true, None, "2 m 4 s"),
+        (12_400, false, Some("Thought for"), "Thought for 12 s"),
+    ] {
+        let s = mount(move || {
+            ag::step_timer(
+                ag::StepTimerProps::default()
+                    .duration(Some(Duration::from_millis(ms)))
+                    .precise(precise)
+                    .prefix(prefix.map(str::to_owned)),
+            )
+        });
+        assert_eq!(text_in(&s, "step-timer").as_deref(), Some(want));
+    }
+}
+
+// Run status
+
+#[test]
+fn run_status_says_each_state_in_a_word_beside_its_glyph() {
+    for (state, word, glyph) in [
+        (ag::RunState::Idle, "Idle", "run-status-idle"),
+        (ag::RunState::Running, "Running", "run-status-spinner"),
+        (ag::RunState::Waiting, "Waiting for input", "run-status-waiting"),
+        (ag::RunState::Done, "Done", "run-status-done"),
+        (ag::RunState::Failed, "Failed", "run-status-failed"),
+        (ag::RunState::Stopped, "Stopped", "run-status-stopped"),
+    ] {
+        let mut s =
+            mount(move || ag::run_status(ag::RunStatusProps::new(state).duration(Some(Duration::from_secs(48)))));
+        assert_eq!(text_in(&s, "run-status-label").as_deref(), Some(word));
+        assert!(has(&s, glyph), "{word}: the glyph beside the word");
+        assert!(
+            with_role(&mut s, "Status")
+                .iter()
+                .any(|h| h.label.is_none() || h.label.is_some())
+        );
+    }
+}
+
+#[test]
+fn run_status_runs_its_clock_through_waiting_and_keeps_it_when_done() {
+    let (mut s, status) = rig(
+        || gui::Signal::new(ag::RunState::Running),
+        |status| ag::run_status(move || ag::RunStatusProps::new(status.get())),
+    );
+    step(&mut s, 2_050);
+    assert_eq!(text_in(&s, "run-status-time").as_deref(), Some("2 s"));
+    act(&mut s, || status.set(ag::RunState::Waiting));
+    assert_eq!(text_in(&s, "run-status-label").as_deref(), Some("Waiting for input"));
+    step(&mut s, 1_000);
+    assert_eq!(
+        text_in(&s, "run-status-time").as_deref(),
+        Some("3 s"),
+        "waiting still counts"
+    );
+    act(&mut s, || status.set(ag::RunState::Done));
+    step(&mut s, 5_000);
+    assert_eq!(
+        text_in(&s, "run-status-time").as_deref(),
+        Some("3 s"),
+        "the run's time, held"
+    );
+}
+
+// Trace
+
+#[test]
+fn trace_rows_end_with_their_status_in_words_and_are_heard_status_first() {
+    let mut s = mount(|| {
+        ag::trace()
+            .child(ag::trace_step(
+                ag::TraceStepProps::new(ag::TraceStatus::Error, "Fetch").detail(Some("api.tallyline.app".to_owned())),
+            ))
+            .child(ag::trace_step(
+                ag::TraceStepProps::new(ag::TraceStatus::Retrying, "Fetch").attempt(Some(ag::Attempt::new(2, Some(3)))),
+            ))
+            .child(ag::trace_step(
+                ag::TraceStepProps::new(ag::TraceStatus::Done, "Read").duration(Some(Duration::from_millis(84))),
+            ))
+    });
+    assert!(shows(&s, "Failed"));
+    assert!(shows(&s, "Retry 2 of 3"));
+    assert!(shows(&s, "84 ms"));
+    assert!(has(&s, "trace-failed"), "the red cross beside the word");
+    let items = with_role(&mut s, "ListItem");
+    assert!(
+        items
+            .iter()
+            .any(|h| h.label.as_deref() == Some("Failed: Fetch api.tallyline.app")),
+        "{items:?}"
+    );
+    assert!(!with_role(&mut s, "List").is_empty(), "an ordered list");
+    assert_eq!(count(&s, "trace-header"), 0, "plain rows carry no disclosure");
+}
+
+#[test]
+fn trace_step_with_details_opens_itself_on_failure_and_toggles_by_key() {
+    let (mut s, status) = rig(
+        || gui::Signal::new(ag::TraceStatus::Running),
+        |status| {
+            ag::trace().child(
+                ag::trace_step(move || ag::TraceStepProps::new(status.get(), "Fetch"))
+                    .details(|| gui::text("Request timed out.")),
+            )
+        },
+    );
+    assert!(!has(&s, "trace-details"), "closed while it runs");
+    act(&mut s, || status.set(ag::TraceStatus::Error));
+    assert!(has(&s, "trace-details"), "a failure opens its details");
+    press(&mut s, gui::NamedKey::Tab);
+    press(&mut s, gui::NamedKey::Enter);
+    step(&mut s, 400);
+    assert!(!has(&s, "trace-details"), "Enter closes it");
+    press(&mut s, gui::NamedKey::Space);
+    assert!(has(&s, "trace-details"), "Space opens it");
+}
+
+#[test]
+fn trace_step_times_itself_while_it_runs_and_keeps_the_duration() {
+    let (mut s, status) = rig(
+        || gui::Signal::new(ag::TraceStatus::Running),
+        |status| ag::trace().child(ag::trace_step(move || ag::TraceStepProps::new(status.get(), "Run"))),
+    );
+    assert!(shows(&s, "Running"));
+    step(&mut s, 3_000);
+    assert!(shows(&s, "3 s"));
+    act(&mut s, || status.set(ag::TraceStatus::Done));
+    assert!(shows(&s, "3.0 s"), "{:?}", texts(&s));
+    assert!(has(&s, "trace-done"));
+}
+
+// Trace group
+
+#[test]
+fn trace_group_shows_what_it_does_now_and_mounts_its_steps_only_when_open() {
+    let (mut s, n) = rig(
+        || gui::Signal::new(1_usize),
+        |n| {
+            ag::trace().child(ag::trace_group(
+                move || {
+                    let k = n.get();
+                    ag::TraceGroupProps::new(
+                        if k >= 3 {
+                            ag::TraceStatus::Done
+                        } else {
+                            ag::TraceStatus::Running
+                        },
+                        format!("Read {k} files"),
+                    )
+                    .active_title(Some(format!("Reading {k} files")))
+                    .current(Some(format!("file-{k}.ts")))
+                },
+                || {
+                    vec![
+                        ag::trace_step(ag::TraceStepProps::new(ag::TraceStatus::Done, "Read")),
+                        ag::trace_step(ag::TraceStepProps::new(ag::TraceStatus::Done, "Read")),
+                    ]
+                },
+            ))
+        },
+    );
+    assert!(shows(&s, "Reading 1 files"));
+    assert!(shows(&s, "file-1.ts"));
+    assert_eq!(count(&s, "trace-step"), 0, "collapsed: no steps mounted");
+    act(&mut s, || n.set(2));
+    assert!(shows(&s, "file-2.ts"), "the line swaps in place");
+    act(&mut s, || n.set(3));
+    assert!(shows(&s, "Read 3 files"));
+    assert!(!shows(&s, "file-3.ts"), "no doing-now line once done");
+    let said: Vec<_> = with_role(&mut s, "Status")
+        .into_iter()
+        .filter_map(|h| h.label)
+        .collect();
+    assert!(
+        said.iter().any(|l| l == "Read 3 files"),
+        "the finished title is said: {said:?}"
+    );
+    click(&mut s, "trace-header");
+    assert_eq!(count(&s, "trace-step"), 2, "open: the steps mount");
+}
+
+// Reasoning
+
+#[test]
+fn reasoning_thinks_with_a_summary_then_says_how_long_and_stays_as_the_user_left_it() {
+    let (mut s, text) = rig(
+        || gui::Signal::new(Some("**Reading the layout**\nIt awaits the projects.".to_owned())),
+        |text| {
+            ag::reasoning(move || match text.get() {
+                Some(t) => ag::ReasoningProps::new(t, ag::ReasoningState::Streaming),
+                None => ag::ReasoningProps::new("done", ag::ReasoningState::Done),
+            })
+        },
+    );
+    assert!(has(&s, "reasoning-thinking"));
+    assert_eq!(text_in(&s, "reasoning-summary").as_deref(), Some("Reading the layout"));
+    assert!(!has(&s, "reasoning-body"), "collapsed by default");
+    press(&mut s, gui::NamedKey::Tab);
+    press(&mut s, gui::NamedKey::Enter);
+    assert!(has(&s, "reasoning-body"), "Enter opens it");
+    step(&mut s, 12_100);
+    act(&mut s, || text.set(None));
+    assert_eq!(text_in(&s, "reasoning-thought").as_deref(), Some("Thought for 12 s"));
+    assert!(has(&s, "reasoning-body"), "nothing closes it by itself");
+    let said: Vec<_> = with_role(&mut s, "Status")
+        .into_iter()
+        .filter_map(|h| h.label)
+        .collect();
+    assert!(said.iter().any(|l| l == "Thought for 12 seconds"), "{said:?}");
+}
+
+#[test]
+fn reasoning_hidden_by_the_provider_keeps_its_duration_and_says_why() {
+    let s = mount(|| {
+        ag::reasoning(
+            ag::ReasoningProps::new("", ag::ReasoningState::Done)
+                .redacted(true)
+                .duration(Some(Duration::from_secs(8))),
+        )
+        .default_open(true)
+    });
+    assert_eq!(text_in(&s, "reasoning-thought").as_deref(), Some("Thought for 8 s"));
+    assert!(has(&s, "reasoning-redacted"));
+    assert!(has(&s, "reasoning-redacted-note"));
+}
+
+// Sources and citations
+
+fn three_sources() -> Vec<ag::Source> {
+    [
+        "https://nextjs.org/docs",
+        "https://react.dev/use",
+        "https://github.com/vercel",
+    ]
+    .map(|u| ag::Source::new(u).title(Some(format!("About {u}"))))
+    .into()
+}
+
+#[test]
+fn sources_open_into_a_numbered_list_of_links_that_enter_opens() {
+    let opened: Rc<Cell<Vec<String>>> = Rc::default();
+    let keep = opened.clone();
+    let mut s = mount(move || ag::sources(ag::SourcesProps::new(three_sources()).on_open(move |u| push(&keep, u))));
+    assert_eq!(text_in(&s, "sources-label").as_deref(), Some("3 sources"));
+    assert_eq!(count(&s, "source-tile"), 3);
+    assert_eq!(count(&s, "sources-item"), 0, "collapsed by default");
+    press(&mut s, gui::NamedKey::Tab);
+    press(&mut s, gui::NamedKey::Enter);
+    assert_eq!(count(&s, "sources-item"), 3);
+    let links = with_role(&mut s, "Link");
+    assert!(
+        links
+            .iter()
+            .any(|h| h.label.as_deref() == Some("Source 1: About https://nextjs.org/docs")),
+        "{links:?}"
+    );
+    press(&mut s, gui::NamedKey::Tab);
+    press(&mut s, gui::NamedKey::Enter);
+    assert_eq!(all(&opened), ["https://nextjs.org/docs"]);
+}
+
+/// `v` added to what `c` holds.
+fn push<T>(c: &Cell<Vec<T>>, v: T) {
+    let mut held = c.take();
+    held.push(v);
+    c.set(held);
+}
+
+/// What `c` holds.
+fn all<T: Clone>(c: &Cell<Vec<T>>) -> Vec<T> {
+    let held = c.take();
+    c.set(held.clone());
+    held
+}
+
+#[test]
+fn sources_read_the_open_handler_their_props_hold_when_pressed() {
+    let calls: Rc<Cell<u8>> = Rc::default();
+    let seen = calls.clone();
+    let (mut s, which) = rig(
+        || gui::Signal::new(1_u8),
+        move |which| {
+            let seen = seen.clone();
+            ag::sources(move || {
+                let id = which.get();
+                let seen = seen.clone();
+                ag::SourcesProps::new(three_sources()).on_open(move |_| seen.set(id))
+            })
+            .default_open(true)
+        },
+    );
+    act(&mut s, || which.set(2));
+    click(&mut s, "sources-item");
+    assert_eq!(calls.get(), 2, "the handler given now");
+}
+
+#[test]
+fn citation_is_a_named_link_whose_card_focus_opens_at_once() {
+    let (opened, keep) = counter();
+    let mut s = mount(move || {
+        gui::text("A claim").child(ag::citation(
+            ag::CitationProps::new(
+                1,
+                ag::CitationSource::new("https://nextjs.org/docs")
+                    .title(Some("Loading UI".to_owned()))
+                    .snippet(Some("loading.js wraps the page in Suspense.".to_owned()))
+                    .quote(Some("wraps the page".to_owned())),
+            )
+            .on_open(move |_| bump(&keep)),
+        ))
+    });
+    assert!(
+        with_role(&mut s, "Link")
+            .iter()
+            .any(|h| h.label.as_deref() == Some("Source 1: Loading UI")),
+        "a link named for its source"
+    );
+    assert!(!has(&s, "citation-card"));
+    press(&mut s, gui::NamedKey::Tab);
+    assert!(has(&s, "citation-card"), "focus opens the card at once");
+    assert!(shows(&s, "Loading UI"));
+    press(&mut s, gui::NamedKey::Enter);
+    assert_eq!(opened.get(), 1, "Enter opens the source");
+    press(&mut s, gui::NamedKey::Escape);
+    step(&mut s, 400);
+    assert!(!has(&s, "citation-card"), "Escape closes it");
+}
+
+fn one_citation(open: Option<gui::Signal<bool>>, keep: Rc<Cell<u32>>, heard: Rc<Cell<Vec<bool>>>) -> impl IntoElement {
+    let c = ag::citation(
+        ag::CitationProps::new(
+            1,
+            ag::CitationSource::new("https://nextjs.org/docs").title(Some("Loading UI".to_owned())),
+        )
+        .on_open(move |_| bump(&keep)),
+    )
+    .on_open_change(move |v: bool| push(&heard, v));
+    let c = match open {
+        Some(m) => c.open(m),
+        None => c,
+    };
+    gui::text("A claim").child(c)
+}
+
+#[test]
+fn citation_opened_by_focus_tells_the_callers_model_and_its_handler() {
+    let heard: Rc<Cell<Vec<bool>>> = Rc::default();
+    let told = heard.clone();
+    let (mut s, open) = rig(
+        || gui::Signal::new(false),
+        move |open| one_citation(Some(open), Rc::default(), told.clone()),
+    );
+    press(&mut s, gui::NamedKey::Tab);
+    assert!(
+        s.read(|| open.get()),
+        "focus opened the card through the caller's model"
+    );
+    assert!(has(&s, "citation-card"));
+    assert_eq!(all(&heard), [true], "on_open_change heard it");
+    step(&mut s, 400);
+    act(&mut s, || open.set(false));
+    step(&mut s, 400);
+    assert!(
+        !has(&s, "citation-card"),
+        "the caller closes it: model {} heard {:?}",
+        s.read(|| open.get()),
+        all(&heard)
+    );
+}
+
+fn touch_tap(s: &mut gui::Scenario, name: &str) {
+    use gui::events::{TouchEvent, TouchPhase};
+    let b = bounds(s, name).unwrap_or_else(|| panic!("a node named {name}"));
+    let (x, y) = (b.x + b.width / 2.0, b.y + b.height / 2.0);
+    for phase in [TouchPhase::Started, TouchPhase::Ended] {
+        let ev = TouchEvent::for_test(1, gui::PointerKind::Touch, phase, x, y);
+        drop(s.send(gui::window::Input::Touch(ev)));
+    }
+    s.settle().expect("settled");
+}
+
+#[test]
+fn citation_first_touch_tap_opens_the_card_and_the_second_opens_the_source() {
+    let (opened, keep) = counter();
+    let mut s = mount(move || one_citation(None, keep.clone(), Rc::default()));
+    touch_tap(&mut s, "citation");
+    assert!(has(&s, "citation-card"), "the first tap opens the card");
+    assert_eq!(opened.get(), 0, "and does not leave for the source");
+    touch_tap(&mut s, "citation");
+    assert_eq!(opened.get(), 1, "a tap while it is open opens the source");
+}
+
+#[test]
+fn citation_mouse_click_opens_the_source_at_once() {
+    let (opened, keep) = counter();
+    let mut s = mount(move || one_citation(None, keep.clone(), Rc::default()));
+    click(&mut s, "citation");
+    assert_eq!(opened.get(), 1);
+}
+
+#[test]
+fn tool_file_edit_reads_dashes_and_pluses_inside_a_hunk_as_changes() {
+    let mut s = mount(|| {
+        ag::render_tool_part(
+            ToolCallProps::new("edit_file", ToolDisplayState::ApprovalRequested)
+                .input(Some(json!({
+                    "path": "a.txt",
+                    "diff": "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n---old\n+++new\n"
+                })))
+                .approval(Some(Approval::new("e")))
+                .on_approve(|_, _| ()),
+            &ag::ToolRenderers::all(),
+        )
+    });
+    assert_eq!(text_in(&s, "tool-file-edit-counts").as_deref(), Some("+1 -1"));
+    let items: Vec<_> = with_role(&mut s, "ListItem")
+        .into_iter()
+        .filter_map(|h| h.label)
+        .collect();
+    assert!(items.iter().any(|l| l == "Removed: --old"), "{items:?}");
+    assert!(items.iter().any(|l| l == "Added: ++new"), "{items:?}");
+}
+
+// Renderers
+
+#[test]
+fn render_tool_part_draws_a_known_tool_with_its_renderer_and_the_rest_as_a_tool_call() {
+    let renderers = ag::ToolRenderers::all();
+    for name in [
+        "web_search",
+        "web_fetch",
+        "read_file",
+        "edit_file",
+        "write_file",
+        "grep",
+        "bash",
+        "code_execution",
+    ] {
+        assert!(renderers.get(name).is_some(), "{name} has a renderer");
+    }
+    let s = mount(move || {
+        gui::div()
+            .child(ag::render_tool_part(
+                ToolCallProps::new("bash", ToolDisplayState::OutputAvailable)
+                    .input(Some(json!({ "command": "ls" })))
+                    .output(Some(json!({ "stdout": "a\nb", "exit_code": 0 }))),
+                &renderers,
+            ))
+            .child(ag::render_tool_part(
+                ToolCallProps::new("deploy", ToolDisplayState::OutputAvailable),
+                &renderers,
+            ))
+    });
+    let titles: Vec<String> = texts(&s);
+    assert!(
+        titles.iter().any(|t| t == "Ran"),
+        "bash draws as a shell call: {titles:?}"
+    );
+    assert!(
+        titles.iter().any(|t| t == "Deploy"),
+        "an unknown tool falls back to a tool call"
+    );
+}
+
+#[test]
+fn tool_renderers_extend_with_the_later_renderer_winning() {
+    let m = ag::ToolRenderers::new()
+        .extend(ag::tool_bash_renderers())
+        .with("bash", |s: ag::ToolSource| tool_call(move || s.get()));
+    assert!(m.get("bash").is_some());
+    assert!(m.get("BASH").is_some(), "names match case-blind as a fallback");
+    assert_eq!(m.names().filter(|n| *n == "bash").count(), 1, "one renderer per name");
+}
+
+// Shell
+
+#[test]
+fn tool_bash_opens_while_running_stays_closed_once_closed_and_stop_calls_back() {
+    let (stops, keep) = counter();
+    let (mut s, lines) = rig(
+        || gui::Signal::new(String::from("one")),
+        move |lines| {
+            let keep = keep.clone();
+            ag::tool_bash(move || {
+                let keep = keep.clone();
+                ag::ToolBashProps::new("pnpm build", ToolDisplayState::InputAvailable)
+                    .output(lines.get())
+                    .on_stop(move || bump(&keep))
+            })
+        },
+    );
+    assert!(has(&s, "tool-bash"), "open while it runs");
+    assert_eq!(text_in(&s, "tool-call-title").as_deref(), Some("Running"));
+    click(&mut s, "tool-bash-stop");
+    assert_eq!(stops.get(), 1);
+    click(&mut s, "tool-call-header");
+    step(&mut s, 400);
+    assert!(!has(&s, "tool-bash"));
+    act(&mut s, || lines.set("one\ntwo".to_owned()));
+    assert!(!has(&s, "tool-bash"), "closed by the user, it stays closed");
+}
+
+#[test]
+fn tool_bash_failure_shows_its_exit_code_in_red_and_runs_again() {
+    let (retries, keep) = counter();
+    let s0 = mount(move || {
+        let keep = keep.clone();
+        ag::tool_bash(
+            ag::ToolBashProps::new("pnpm typecheck", ToolDisplayState::OutputAvailable)
+                .output("error TS2322".to_owned())
+                .exit_code(Some(2))
+                .on_retry(move || bump(&keep)),
+        )
+        .default_open(true)
+    });
+    let mut s = s0;
+    assert_eq!(text_in(&s, "tool-bash-exit").as_deref(), Some("exit 2"));
+    assert_eq!(text_in(&s, "tool-call-title").as_deref(), Some("Ran"));
+    assert_eq!(text_in(&s, "tool-bash-exit-code").as_deref(), Some("Exit code 2"));
+    click(&mut s, "tool-bash-retry");
+    assert_eq!(retries.get(), 1);
+}
+
+#[test]
+fn tool_bash_reads_the_stop_handler_its_props_hold_when_pressed() {
+    let calls: Rc<Cell<u8>> = Rc::default();
+    let seen = calls.clone();
+    let (mut s, which) = rig(
+        || gui::Signal::new(1_u8),
+        move |which| {
+            let seen = seen.clone();
+            ag::tool_bash(move || {
+                let id = which.get();
+                let seen = seen.clone();
+                ag::ToolBashProps::new("sleep 9", ToolDisplayState::InputAvailable).on_stop(move || seen.set(id))
+            })
+        },
+    );
+    act(&mut s, || which.set(2));
+    click(&mut s, "tool-bash-stop");
+    assert_eq!(calls.get(), 2);
+}
+
+// Web search and fetch
+
+#[test]
+fn tool_web_search_reads_its_part_counts_results_and_shows_all_on_demand() {
+    let results: Vec<serde_json::Value> = (1..=7)
+        .map(
+            |i| json!({ "link": format!("https://site{i}.dev/a"), "title": format!("Result {i}"), "description": "d" }),
+        )
+        .collect();
+    let call = ToolCallProps::new("web_search", ToolDisplayState::OutputAvailable)
+        .input(Some(json!({ "query": "loading tsx" })))
+        .output(Some(json!({ "results": results })));
+    let mut s = mount(move || ag::tool_web_search_part(call.clone()).default_open(true));
+    assert_eq!(text_in(&s, "tool-call-title").as_deref(), Some("Searched the web"));
+    assert_eq!(text_in(&s, "tool-web-search-count").as_deref(), Some("7 results"));
+    assert_eq!(count(&s, "tool-web-search-result"), 5, "five before Show all");
+    click(&mut s, "tool-web-search-all");
+    assert_eq!(count(&s, "tool-web-search-result"), 7);
+    assert!(
+        with_role(&mut s, "Link")
+            .iter()
+            .any(|h| h.label.as_deref() == Some("Result 7"))
+    );
+}
+
+#[test]
+fn tool_web_fetch_says_a_failed_status_and_shows_the_excerpt() {
+    let s = mount(|| {
+        gui::div()
+            .child(
+                ag::tool_web_fetch(
+                    ag::ToolWebFetchProps::new(
+                        "https://nextjs.org/docs/loading?x=1",
+                        ToolDisplayState::OutputAvailable,
+                    )
+                    .page_title(Some("Loading".to_owned()))
+                    .excerpt(Some("What the agent read.".to_owned())),
+                )
+                .default_open(true),
+            )
+            .child(ag::tool_web_fetch(
+                ag::ToolWebFetchProps::new("https://api.x.app/v2", ToolDisplayState::OutputAvailable).status(Some(503)),
+            ))
+    });
+    assert!(shows(&s, "nextjs.org/docs/loading"), "host and path in the header");
+    assert!(shows(&s, "HTTP 503"));
+    assert!(shows(&s, "What the agent read."));
+}
+
+// Files
+
+#[test]
+fn tool_file_read_shows_its_range_and_a_numbered_preview() {
+    let call = ToolCallProps::new("read_file", ToolDisplayState::OutputAvailable)
+        .input(Some(json!({ "path": "src/lib/runs.ts", "offset": 40, "limit": 3 })))
+        .output(Some(json!("a\nb\nc")));
+    let s = mount(move || ag::tool_file_read_part(call.clone()).default_open(true));
+    assert_eq!(text_in(&s, "tool-call-title").as_deref(), Some("Read"));
+    assert_eq!(text_in(&s, "tool-file-read-range").as_deref(), Some("L40-42"));
+    assert!(shows(&s, "40"), "numbered from the first line read");
+}
+
+#[test]
+fn tool_file_edit_counts_its_lines_and_names_each_change_for_readers() {
+    let mut s = mount(|| {
+        ag::tool_file_edit(
+            ag::ToolFileEditProps::new("next.config.ts", ToolDisplayState::ApprovalRequested)
+                .old_text(Some("a\nstrict: false\nb".to_owned()))
+                .new_text(Some("a\nstrict: true\nppr: true\nb".to_owned()))
+                .approval(Some(Approval::new("e")))
+                .on_approve(|_, _| ()),
+        )
+    });
+    assert_eq!(text_in(&s, "tool-call-title").as_deref(), Some("Edit"));
+    assert_eq!(text_in(&s, "tool-file-edit-counts").as_deref(), Some("+2 -1"));
+    assert!(has(&s, "tool-file-edit-diff"), "the diff is what the user approves");
+    assert!(has(&s, "tool-call-allow"));
+    let items: Vec<_> = with_role(&mut s, "ListItem")
+        .into_iter()
+        .filter_map(|h| h.label)
+        .collect();
+    assert!(items.iter().any(|l| l == "Removed: strict: false"), "{items:?}");
+    assert!(items.iter().any(|l| l == "Added: ppr: true"));
+}
+
+#[test]
+fn tool_file_write_says_created_or_wrote_and_shows_its_card() {
+    for (overwrite, title) in [(false, "Created"), (true, "Wrote")] {
+        let s = mount(move || {
+            ag::tool_file_write(
+                ag::ToolFileWriteProps::new("src/components/header.tsx", ToolDisplayState::OutputAvailable)
+                    .content(Some("export {}\n".to_owned()))
+                    .overwrite(overwrite),
+            )
+            .default_open(true)
+        });
+        assert_eq!(text_in(&s, "tool-call-title").as_deref(), Some(title));
+        assert!(shows(&s, "header.tsx"), "the card names the file");
+    }
+}
+
+#[test]
+fn tool_search_code_groups_ripgrep_text_by_file_and_counts_it() {
+    let call = ToolCallProps::new("grep", ToolDisplayState::OutputAvailable)
+        .input(Some(json!({ "pattern": "getProjects(" })))
+        .output(Some(json!(
+            "src/a.ts:5:const p = await getProjects()\nsrc/b.ts:3:getProjects()\nsrc/a.ts:9:x"
+        )));
+    let s = mount(move || ag::tool_search_code_part(call.clone()).default_open(true));
+    assert_eq!(text_in(&s, "tool-call-title").as_deref(), Some("Searched"));
+    assert_eq!(
+        text_in(&s, "tool-search-code-count").as_deref(),
+        Some("3 matches in 2 files")
+    );
+    assert_eq!(count(&s, "tool-search-code-file"), 2);
+    assert_eq!(count(&s, "tool-search-code-line"), 3);
+}
+
+#[test]
+fn tool_code_exec_shows_each_stream_only_when_present_and_runs_again() {
+    let (retries, keep) = counter();
+    let mut s = mount(move || {
+        let keep = keep.clone();
+        ag::tool_code_exec(
+            ag::ToolCodeExecProps::new("python", "print(1)", ToolDisplayState::OutputAvailable)
+                .stderr(Some("KeyError: 'duration'".to_owned()))
+                .on_retry(move || bump(&keep)),
+        )
+        .default_open(true)
+    });
+    assert_eq!(text_in(&s, "tool-call-title").as_deref(), Some("Ran Python"));
+    assert!(has(&s, "tool-code-exec-stderr"));
+    assert!(!has(&s, "tool-code-exec-stdout"), "no output, no Output section");
+    click(&mut s, "tool-code-exec-retry");
+    assert_eq!(retries.get(), 1);
+}
+
+#[test]
+fn tool_file_edit_drawn_by_the_map_leaves_approval_once_its_part_runs_to_its_output() {
+    let (mut s, state) = rig(
+        || gui::Signal::new(ToolDisplayState::ApprovalRequested),
+        |state| {
+            ag::render_tool_part(
+                move || {
+                    let st = state.get();
+                    ToolCallProps::new("edit_file", st)
+                        .input(Some(json!({ "path": "a.ts", "old_string": "x", "new_string": "y" })))
+                        .approval(Some(Approval::new("e")))
+                        .decision(
+                            (st != ToolDisplayState::ApprovalRequested)
+                                .then(|| Decision::approve(chatcn::contract::ApprovalScope::Once)),
+                        )
+                        .on_approve(|_, _| ())
+                },
+                &ag::ToolRenderers::all(),
+            )
+        },
+    );
+    assert!(has(&s, "tool-call-allow"));
+    assert!(has(&s, "tool-call-hand"));
+    act(&mut s, || state.set(ToolDisplayState::ApprovalResponded));
+    assert!(
+        !has(&s, "tool-call-allow"),
+        "allowed: the question goes {:?}",
+        texts(&s)
+    );
+    act(&mut s, || state.set(ToolDisplayState::OutputAvailable));
+    assert_eq!(text_in(&s, "tool-call-title").as_deref(), Some("Edited"));
+    assert!(!has(&s, "tool-call-hand"), "done: the tool's own glyph");
+    assert!(!has(&s, "tool-call-allow"));
 }

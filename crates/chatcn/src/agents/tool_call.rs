@@ -10,6 +10,7 @@
 //! Feed it from the data contract with [`ToolCallProps::from_part`], or from a stream:
 //! `tool_call(move || ToolCallProps::from_part(&stream.tool("call-1").unwrap_or_default()))`.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use gui::component::{dynamic_view, once, show};
@@ -21,9 +22,10 @@ use gui::{
 use shadcn::{ButtonSize, ButtonVariant, CollapsibleOptions, button, collapsible, input, switch};
 
 use crate::Json;
+use crate::agents::parts::{format_step_duration, live_seconds};
 use crate::contract::{Approval, ApprovalScope, Decision, ToolDisplayState, ToolPart, parse_partial_json};
 use crate::hooks::copy::use_copy;
-use crate::hooks::elapsed::{format_duration, use_elapsed};
+use crate::hooks::elapsed::use_elapsed;
 use crate::motion;
 use crate::theme::{ChatcnHandle, Radii, use_chatcn};
 
@@ -210,6 +212,9 @@ fn icon_for(name: &str) -> Icon {
 pub struct ToolCall {
     props: Value<ToolCallProps>,
     open: Bind<bool>,
+    view: Option<Rc<dyn Fn() -> Element>>,
+    meta: Option<Rc<dyn Fn() -> Element>>,
+    open_while_running: bool,
 }
 
 /// A tool call showing `props` (a value, or a closure that reads a stream).
@@ -217,10 +222,34 @@ pub fn tool_call<M>(props: impl IntoValue<ToolCallProps, M>) -> ToolCall {
     ToolCall {
         props: props.into_value(),
         open: Bind::default(),
+        view: None,
+        meta: None,
+        open_while_running: false,
     }
 }
 
 impl ToolCall {
+    /// The tool's own view of its input and output, in place of the input and output wells: a tool renderer's
+    /// body (a terminal, a diff, search results). The approval, the decision and the failure stay below it.
+    /// Built when the details open.
+    pub fn view<E: IntoElement>(mut self, f: impl Fn() -> E + 'static) -> Self {
+        self.view = Some(Rc::new(move || f().into_element()));
+        self
+    }
+
+    /// Words beside the detail in the header (`+5 -3`, `7 results`, `exit 2`), built once.
+    pub fn meta<E: IntoElement>(mut self, f: impl Fn() -> E + 'static) -> Self {
+        self.meta = Some(Rc::new(move || f().into_element()));
+        self
+    }
+
+    /// The details open by themselves each time the call starts running (a shell command); closed by the user,
+    /// they stay closed while it runs.
+    pub fn open_while_running(mut self, on: bool) -> Self {
+        self.open_while_running = on;
+        self
+    }
+
     /// Whether the details are open is the caller's, both ways.
     pub fn open(mut self, open: impl Into<Model<bool>>) -> Self {
         self.open = self.open.with_model(open);
@@ -238,6 +267,12 @@ impl ToolCall {
         self.open = self.open.on_change(f);
         self
     }
+
+    /// The open state as a renderer was given it.
+    pub(crate) fn with_bind(mut self, open: Bind<bool>) -> Self {
+        self.open = open;
+        self
+    }
 }
 
 /// The status line's words for a state.
@@ -253,7 +288,10 @@ fn status_label(p: &ToolCallProps, seconds: u64, took: Option<Duration>) -> Stri
                 running_label(seconds)
             }
         }
-        ToolDisplayState::OutputAvailable => p.duration.or(took).map_or_else(|| "Done".to_owned(), format_duration),
+        ToolDisplayState::OutputAvailable => p
+            .duration
+            .or(took)
+            .map_or_else(|| "Done".to_owned(), |d| format_step_duration(d, true)),
         ToolDisplayState::OutputError => "Failed".to_owned(),
         ToolDisplayState::OutputDenied => "Denied".to_owned(),
         ToolDisplayState::Cancelled => "Cancelled".to_owned(),
@@ -265,7 +303,7 @@ fn running_label(seconds: u64) -> String {
     if seconds == 0 {
         "Running".to_owned()
     } else {
-        format!("{seconds}s")
+        live_seconds(seconds)
     }
 }
 
@@ -308,7 +346,13 @@ impl Source {
 
 impl IntoElement for ToolCall {
     fn into_element(self) -> Element {
-        let Self { props, open } = self;
+        let Self {
+            props,
+            open,
+            view,
+            meta,
+            open_while_running,
+        } = self;
         once::component(move || {
             let c = use_chatcn();
             let source = Source(props.clone());
@@ -331,6 +375,19 @@ impl IntoElement for ToolCall {
             {
                 open.set(true);
             }
+            if open_while_running {
+                // On each start of running, not on every state while it runs: closed by the user, it stays closed.
+                let running = move || state.get().is_running();
+                let _start = gui::watch(running, move |on, _| {
+                    if *on {
+                        open.set(true);
+                    }
+                });
+                // Mounted while it runs counts as a start; a caller's open state is the caller's.
+                if gui::untrack(running) && !open.is_controlled() {
+                    open.set(true);
+                }
+            }
             let elapsed = use_elapsed(move || {
                 let s = state.get();
                 s == ToolDisplayState::InputAvailable
@@ -347,8 +404,16 @@ impl IntoElement for ToolCall {
                 })
             });
             let inline = Computed::new(move || data.with(|p| p.variant) == ToolCallVariant::Inline);
-            let header = header(c, data, elapsed, offset, inline, move || open.get().unwrap_or(false));
-            let body = body(c, data, source, inline);
+            let header = header(
+                c,
+                data,
+                elapsed,
+                offset,
+                inline,
+                move || open.get().unwrap_or(false),
+                meta,
+            );
+            let body = body(c, data, source, inline, view);
             let shown = Bind::value(move || open.get().unwrap_or(false)).on_change(move |v| open.set(v));
             let card = collapsible(shown, CollapsibleOptions::default(), move |cx| {
                 cx.column([cx.trigger(header), cx.content(body)])
@@ -384,6 +449,7 @@ fn header(
     offset: Computed<u64>,
     inline: Computed<bool>,
     is_open: impl Fn() -> bool + 'static,
+    meta: Option<Rc<dyn Fn() -> Element>>,
 ) -> Div {
     let i = Interaction::new();
     let red = move || c.get().status.red.fg;
@@ -438,6 +504,21 @@ fn header(
                 .flex_shrink(1.0)
                 .min_width(0.0),
         )
+        .when_some(meta, |d, meta| {
+            d.child(
+                div()
+                    .named("tool-call-meta")
+                    .display(Display::Flex)
+                    .align_items(Align::Center)
+                    .gap(4.0)
+                    .flex_shrink(0.0)
+                    .text_size(12.0)
+                    .tabular_nums(true)
+                    .nowrap(true)
+                    .text_color(move || c.get().fg_subtle)
+                    .child(meta()),
+            )
+        })
         .child(div().flex_grow(1.0))
         .child(
             div()
@@ -573,13 +654,16 @@ fn shown_json(v: &Json) -> String {
 }
 
 /// The details: input, approval, decision, output, error.
-fn body(c: ChatcnHandle, data: Computed<ToolCallProps>, source: Source, inline: Computed<bool>) -> Div {
+fn body(
+    c: ChatcnHandle,
+    data: Computed<ToolCallProps>,
+    source: Source,
+    inline: Computed<bool>,
+    view: Option<Rc<dyn Fn() -> Element>>,
+) -> Div {
     let retry_source = source.clone();
     let state = move || data.with(|p| p.state);
-    let streaming = move || state() == ToolDisplayState::InputStreaming;
-    let input_text = move || data.with(|p| p.input_so_far().as_ref().map(shown_json).unwrap_or_default());
-    let output_text = move || data.with(|p| p.output.as_ref().map(shown_json).unwrap_or_default());
-    div()
+    let body = div()
         .named("tool-call-body")
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
@@ -587,46 +671,58 @@ fn body(c: ChatcnHandle, data: Computed<ToolCallProps>, source: Source, inline: 
         .padding(move || if inline.get() { 4.0 } else { 12.0 })
         .padding_top(move || if inline.get() { 4.0 } else { 0.0 })
         .padding_left(move || if inline.get() { 28.0 } else { 12.0 })
-        .animation(motion::fade_in(motion::DISCLOSE))
-        .child(show(
-            move || data.with(|p| p.input.is_some() || p.input_text.as_deref().is_some_and(|t| !t.is_empty())),
-            move || {
-                div()
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .gap(6.0)
-                    .child(section_label(c, "Input"))
-                    .child(well(c, "tool-call-input", input_text, streaming))
-            },
-        ))
-        .child(show(
-            move || state() == ToolDisplayState::ApprovalRequested,
-            move || approval(c, data, source.clone()),
-        ))
-        .child(show(
-            move || data.with(|p| p.decision.is_some() && p.state != ToolDisplayState::ApprovalRequested),
-            move || {
-                text_bound(move || data.with(|p| decision_line(p.decision.as_ref())))
-                    .named("tool-call-decision")
-                    .text_size(13.0)
-                    .text_color(move || c.get().fg_muted)
-            },
-        ))
-        .child(show(
-            move || data.with(|p| p.output.is_some()) && state() == ToolDisplayState::OutputAvailable,
-            move || {
-                div()
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .gap(6.0)
-                    .child(section_label(c, "Output"))
-                    .child(well(c, "tool-call-output", output_text, || false))
-            },
-        ))
-        .child(show(
-            move || state() == ToolDisplayState::OutputError,
-            move || failure(c, data, retry_source.clone()),
-        ))
+        .animation(motion::fade_in(motion::DISCLOSE));
+    let body = match view {
+        Some(view) => body.child(once::component(move || view())),
+        None => wells(c, data, body),
+    };
+    body.child(show(
+        move || state() == ToolDisplayState::ApprovalRequested,
+        move || approval(c, data, source.clone()),
+    ))
+    .child(show(
+        move || data.with(|p| p.decision.is_some() && p.state != ToolDisplayState::ApprovalRequested),
+        move || {
+            text_bound(move || data.with(|p| decision_line(p.decision.as_ref())))
+                .named("tool-call-decision")
+                .text_size(13.0)
+                .text_color(move || c.get().fg_muted)
+        },
+    ))
+    .child(show(
+        move || state() == ToolDisplayState::OutputError,
+        move || failure(c, data, retry_source.clone()),
+    ))
+}
+
+/// The generic input and output wells.
+fn wells(c: ChatcnHandle, data: Computed<ToolCallProps>, body: Div) -> Div {
+    let state = move || data.with(|p| p.state);
+    let streaming = move || state() == ToolDisplayState::InputStreaming;
+    let input_text = move || data.with(|p| p.input_so_far().as_ref().map(shown_json).unwrap_or_default());
+    let output_text = move || data.with(|p| p.output.as_ref().map(shown_json).unwrap_or_default());
+    body.child(show(
+        move || data.with(|p| p.input.is_some() || p.input_text.as_deref().is_some_and(|t| !t.is_empty())),
+        move || {
+            div()
+                .display(Display::Flex)
+                .flex_direction(FlexDirection::Column)
+                .gap(6.0)
+                .child(section_label(c, "Input"))
+                .child(well(c, "tool-call-input", input_text, streaming))
+        },
+    ))
+    .child(show(
+        move || data.with(|p| p.output.is_some()) && state() == ToolDisplayState::OutputAvailable,
+        move || {
+            div()
+                .display(Display::Flex)
+                .flex_direction(FlexDirection::Column)
+                .gap(6.0)
+                .child(section_label(c, "Output"))
+                .child(well(c, "tool-call-output", output_text, || false))
+        },
+    ))
 }
 
 /// How the user answered, in words.
@@ -745,22 +841,6 @@ fn approval(c: ChatcnHandle, data: Computed<ToolCallProps>, source: Source) -> D
                         .align_items(Align::Center)
                         .gap(8.0)
                         .child(
-                            button(ButtonVariant::Default, ButtonSize::Sm)
-                                .named("tool-call-allow")
-                                .child("Allow")
-                                .on_click(move |_| approve()),
-                        )
-                        .child(
-                            button(ButtonVariant::Ghost, ButtonSize::Sm)
-                                .named("tool-call-deny")
-                                .child("Deny")
-                                .on_click(move |_| {
-                                    noting.set(true);
-                                    note.focus.focus();
-                                }),
-                        )
-                        .child(div().flex_grow(1.0))
-                        .child(
                             div()
                                 .display(Display::Flex)
                                 .align_items(Align::Center)
@@ -773,6 +853,22 @@ fn approval(c: ChatcnHandle, data: Computed<ToolCallProps>, source: Source) -> D
                                         .class(|d| d.named("tool-call-always").aria_label("Always allow".to_owned())),
                                 )
                                 .child(text("Always allow")),
+                        )
+                        .child(div().flex_grow(1.0))
+                        .child(
+                            button(ButtonVariant::Ghost, ButtonSize::Sm)
+                                .named("tool-call-deny")
+                                .child("Deny")
+                                .on_click(move |_| {
+                                    noting.set(true);
+                                    note.focus.focus();
+                                }),
+                        )
+                        .child(
+                            button(ButtonVariant::Default, ButtonSize::Sm)
+                                .named("tool-call-allow")
+                                .child("Allow")
+                                .on_click(move |_| approve()),
                         )
                 },
             )
