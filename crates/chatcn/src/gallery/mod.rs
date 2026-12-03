@@ -11,6 +11,7 @@
 
 pub mod agents;
 pub mod composer;
+pub mod content;
 pub mod conversation;
 pub mod primitives;
 
@@ -68,6 +69,10 @@ pub const PAGES: &[Category] = &[
     Category {
         title: "Agents",
         pages: agents::PAGES,
+    },
+    Category {
+        title: "Content",
+        pages: content::PAGES,
     },
 ];
 
