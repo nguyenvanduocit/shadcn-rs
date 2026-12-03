@@ -3,8 +3,8 @@
 use super::{CurvePlay, Curves, Easing, Mix, Moment, Pose, Run};
 use crate::style::Transform;
 
-/// Invert the declared cubic in double precision; De Casteljau evaluates
-/// the ordinate independently of the production polynomial and its solver.
+/// Independent implementation of the specified binary64 inversion in
+/// docs/research-2026-12-03-gui-motion-text.md. Operation order is observable.
 fn ease(easing: Easing, x: f32) -> f32 {
     let Easing::CubicBezier(x1, y1, x2, y2) = easing else {
         return x;
@@ -13,14 +13,19 @@ fn ease(easing: Easing, x: f32) -> f32 {
         return x;
     }
     let cubic = |t: f64, p: f32, q: f32| {
-        let lerp = |a: f64, b: f64| a + (b - a) * t;
-        let (p, q) = (f64::from(p), f64::from(q));
-        lerp(lerp(lerp(0.0, p), lerp(p, q)), lerp(lerp(p, q), lerp(q, 1.0)))
+        let u = 1.0 - t;
+        let first = 3.0 * u * u * t * f64::from(p);
+        let second = 3.0 * u * t * t * f64::from(q);
+        first + second + t * t * t
     };
     let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
     for _ in 0..48 {
         let t = f64::midpoint(lo, hi);
-        if cubic(t, x1, x2) < f64::from(x) {
+        let abscissa = cubic(t, x1, x2);
+        if abscissa == f64::from(x) {
+            return crate::convert::f64_to_f32(cubic(t, y1, y2));
+        }
+        if abscissa < f64::from(x) {
             lo = t;
         } else {
             hi = t;
@@ -233,5 +238,26 @@ pub(crate) fn declared(c: &Curves, transform: Transform, now: u64) -> Moment {
             rotate: property(c.own.rotate, c.rotate.as_ref(), p, now, |v| v.rotate),
             ..transform
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Easing, ease};
+
+    #[test]
+    fn seeded_cubic_progress_matches_playback_bits() {
+        let stationary = Easing::CubicBezier(1.0, 0.0, 0.0, 1.0);
+        let steep = Easing::CubicBezier(0.9, 0.0, 0.1, 1.0);
+        let mut rng = crate::random::Rng::new(352);
+        for _ in 0..128 {
+            let curve = Easing::CubicBezier(rng.unit(), rng.unit() * 4.0 - 1.5, rng.unit(), rng.unit() * 4.0 - 1.5);
+            for x in [0.5, 0.5_f32.next_down(), 0.5_f32.next_up(), rng.unit(), 0.0, 1.0] {
+                for easing in [stationary, steep, curve] {
+                    assert_eq!(easing.at(x).to_bits(), ease(easing, x).to_bits(), "{easing:?} at {x}");
+                }
+            }
+        }
+        assert_eq!(stationary.at(0.5).to_bits(), 0.5_f32.to_bits());
     }
 }

@@ -606,7 +606,10 @@ fn run_sequences(suppress_exiting: bool) {
     let mut glyphs = gui::text::Glyphs::for_os();
     for mut seed in [17_u32, 73, 191, 997] {
         #[cfg(debug_assertions)]
-        check_fractional_retirement(seed, &mut gpu);
+        {
+            check_single_transform_text(seed);
+            check_fractional_retirement(seed, &mut gpu);
+        }
         let delayed_step = matches!(seed, 73 | 997);
         let (mut s, open, owner, seen) = owned_show(suppress_exiting, delayed_step);
         let mut compositor = gui::compositor::Compositor::new(gui::text::Glyphs::for_os());
@@ -692,6 +695,68 @@ fn run_sequences(suppress_exiting: bool) {
                     )
                     .expect("declared exit pose");
             }
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+fn check_single_transform_text(seed: u32) {
+    let target = Signal::new((0.0, 1.0, 0.0));
+    let easing = Signal::new(gui::Easing::STANDARD);
+    let mut s = scenario(move || {
+        div()
+            .background(gui::Color::WHITE)
+            .child(
+                div()
+                    .position(gui::Position::Absolute)
+                    .left(8.49)
+                    .top(8.25)
+                    .size(60.5)
+                    .radius(8.0)
+                    .overflow(gui::Overflow::Hidden)
+                    .background(gui::Color::BLACK)
+                    .duration_ms(150.0)
+                    .ease(move || easing.get())
+                    .transition(gui::Properties::TRANSFORM)
+                    .rotate(move || target.get().0)
+                    .scale(move || target.get().1)
+                    .translate_x(move || gui::Calc::px(target.get().2))
+                    .child(div().size(31.49).background(gui::Color::WHITE).child(gui::text("Abc"))),
+            )
+            .into_element()
+    });
+    let mut rng = gui::testing::Rng::new(u64::from(seed));
+    let mut draw = || u8::try_from(rng.index(32)).expect("bounded sample");
+    let zoom = 0.75 + f32::from(draw()) / 64.0;
+    let travel = f32::from(draw()) + 0.375;
+    for pose in [(360.0, 1.0, 0.0), (360.0, zoom, 0.0), (360.0, zoom, travel)] {
+        target.set(pose);
+        frame(&mut s);
+        let start = gui::clock::current_nanos();
+        let mut check = gui::testing::MotionCheck::new("presence", "single-transform-text", u64::from(seed));
+        for ms in [35, 64 + u64::from(draw()), 105 + u64::from(draw()), 151] {
+            s.check_motion_tick(&mut check, start.saturating_add(ms.saturating_mul(1_000_000)))
+                .expect("transformed glyphs");
+        }
+    }
+    let mut curves = [
+        gui::Easing::CubicBezier(1.0, 0.0, 0.0, 1.0),
+        gui::Easing::CubicBezier(0.9, 0.0, 0.1, 1.0),
+        gui::Easing::CubicBezier(f32::from(draw()) / 32.0, -0.25, f32::from(draw()) / 32.0, 1.25),
+    ];
+    curves.rotate_left(rng.index(3));
+    let mut angle = 360.0;
+    for curve in curves {
+        easing.set(curve);
+        let turns = 100.0 + f32::from(u8::try_from(rng.index(64)).expect("turns"));
+        angle += 360.0 * turns;
+        target.set((angle, zoom, travel));
+        frame(&mut s);
+        let start = gui::clock::current_nanos();
+        let mut check = gui::testing::MotionCheck::new("presence", "large-rotation", u64::from(seed));
+        for ms in [75_u64, 151] {
+            s.check_motion_tick(&mut check, start.saturating_add(ms.saturating_mul(1_000_000)))
+                .expect("large rotation");
         }
     }
 }

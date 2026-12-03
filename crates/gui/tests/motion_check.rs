@@ -29,6 +29,131 @@ fn pending_input_changes_the_state_compared_by_the_tick() {
         .expect("new UI state");
 }
 
+#[cfg(debug_assertions)]
+fn text_panel() -> gui::Div {
+    use gui::prelude::*;
+    gui::div()
+        .position(gui::Position::Absolute)
+        .left(8.49)
+        .top(8.25)
+        .size(60.5)
+        .overflow(gui::Overflow::Hidden)
+        .radius(8.0)
+        .background(gui::Color::BLACK)
+        .child(
+            gui::div()
+                .size(31.49)
+                .background(gui::Color::WHITE)
+                .child(gui::text("Abc")),
+        )
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn moving_text_zoom() {
+    use gui::prelude::*;
+    let open = gui::Signal::new(false);
+    let mut s = gui::Scenario::measuring(
+        move || {
+            gui::div().background(gui::Color::WHITE).child(gui::component::show(
+                move || open.get(),
+                || {
+                    text_panel()
+                        .duration_ms(300.0)
+                        .animation(gui::Animation::enter().zoom(0.9))
+                },
+            ))
+        },
+        80,
+        80,
+        1.0,
+    )
+    .expect("window");
+    s.play_motion();
+    s.settle().expect("closed");
+    open.set(true);
+    s.settle().expect("open");
+    let mut check = MotionCheck::new("text", "zoom", 17);
+    for ms in [49_u64, 147] {
+        s.check_motion_tick(&mut check, ms.saturating_mul(1_000_000))
+            .expect("zoom");
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn moving_text_rotation() {
+    use gui::prelude::*;
+    let angle = gui::Signal::new(0.0);
+    let mut s = gui::Scenario::measuring(
+        move || {
+            gui::div().background(gui::Color::WHITE).child(
+                text_panel()
+                    .duration_ms(150.0)
+                    .transition(gui::Properties::TRANSFORM)
+                    .rotate(move || angle.get()),
+            )
+        },
+        80,
+        80,
+        1.0,
+    )
+    .expect("window");
+    s.play_motion();
+    s.settle().expect("rest");
+    angle.set(360.0);
+    s.settle().expect("turn");
+    let start = gui::clock::current_nanos();
+    let mut check = MotionCheck::new("text", "rotation", 17);
+    for ms in [35_u64, 68, 99] {
+        s.check_motion_tick(&mut check, start.saturating_add(ms.saturating_mul(1_000_000)))
+            .expect("rotation");
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn stationary_midpoint() {
+    use gui::prelude::*;
+    let angle = gui::Signal::new(0.0);
+    let mut s = gui::Scenario::measuring(
+        move || {
+            gui::div().background(gui::Color::WHITE).child(
+                gui::div()
+                    .position(gui::Position::Absolute)
+                    .left(8.49)
+                    .top(8.25)
+                    .size(120.5)
+                    .radius(8.0)
+                    .overflow(gui::Overflow::Hidden)
+                    .background(gui::Color::BLACK)
+                    .duration_ms(2000.0)
+                    .ease(gui::Easing::CubicBezier(1.0, 0.0, 0.0, 1.0))
+                    .transition(gui::Properties::TRANSFORM)
+                    .rotate(move || angle.get())
+                    .child(
+                        gui::div()
+                            .size(92.49)
+                            .background(gui::Color::WHITE)
+                            .text_size(40.0)
+                            .child(gui::text("Abc")),
+                    ),
+            )
+        },
+        144,
+        144,
+        1.0,
+    )
+    .expect("window");
+    s.play_motion();
+    s.settle().expect("rest");
+    angle.set(3600.0);
+    s.settle().expect("turn");
+    let at = gui::clock::current_nanos().saturating_add(1_000_000_000);
+    s.check_motion_tick(&mut MotionCheck::new("text", "stationary-midpoint", 17), at)
+        .expect("ten-turn midpoint");
+}
+
 fn image(left: u8, right: u8) -> Pixels {
     Pixels::from_vec(2, 1, vec![left, left, left, 255, right, right, right, 255]).expect("pixels")
 }

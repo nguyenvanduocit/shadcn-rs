@@ -56,21 +56,31 @@ impl Easing {
         let Self::CubicBezier(x1, y1, x2, y2) = self else {
             return x;
         };
-        let bezier = |t: f32, p1: f32, p2: f32| {
+        if x == 0.0 || x == 1.0 {
+            return x;
+        }
+        let x = f64::from(x);
+        let bezier = |t: f64, p1: f32, p2: f32| {
             let u = 1.0 - t;
-            3.0 * u * u * t * p1 + 3.0 * u * t * t * p2 + t * t * t
+            3.0 * u * u * t * f64::from(p1) + 3.0 * u * t * t * f64::from(p2) + t * t * t
         };
-        // x(t) rises monotonically on [0, 1], so bisection finds t.
-        let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
-        for _ in 0..24 {
-            let mid = f32::midpoint(lo, hi);
-            if bezier(mid, x1, x2) < x {
+        // Round only the final progress. A single-precision inversion can
+        // move transformed glyph edges across a coverage boundary.
+        let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+        for _ in 0..48 {
+            let mid = f64::midpoint(lo, hi);
+            let abscissa = bezier(mid, x1, x2);
+            // A stationary midpoint can share its rounded x with adjacent t's.
+            if abscissa == x {
+                return crate::convert::f64_to_f32(bezier(mid, y1, y2));
+            }
+            if abscissa < x {
                 lo = mid;
             } else {
                 hi = mid;
             }
         }
-        bezier(f32::midpoint(lo, hi), y1, y2)
+        crate::convert::f64_to_f32(bezier(f64::midpoint(lo, hi), y1, y2))
     }
 }
 
