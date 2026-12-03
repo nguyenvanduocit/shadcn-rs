@@ -293,7 +293,9 @@ pub fn analytics() -> Element {
             vec![ChartSeries::new("Peak latency (ms)".into(), theme().chart[0])],
             rows,
         )
-        .axes(true)
+        .x_tick_margin(Some(12.0))
+        .y_axis(true)
+        .horizontal_grid(true)
     });
     frame(
         "Analytics",

@@ -202,7 +202,8 @@ impl Pattern {
             }))
             .child(message(reply, |root| {
                 root.content(|content| {
-                    content.gap(8.0).child(markdown(REPLY, 14.0)).footer(|footer| {
+                    let reply = markdown(REPLY, || 14.0).line_height(20.0);
+                    content.gap(8.0).child(reply).footer(|footer| {
                         footer
                             .child(tooltip(
                                 button(ButtonVariant::Ghost, ButtonSize::IconSm)

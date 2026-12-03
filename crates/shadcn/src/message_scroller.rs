@@ -1371,6 +1371,28 @@ mod tests {
     }
 
     #[test]
+    fn opening_scrolls_to_the_available_end_and_keeps_the_offset_when_a_reply_grows() {
+        let mut rows = thread_of(2);
+        rows[0].height = 250.0;
+        rows[1].height = 400.0;
+        let messages = Signal::new(rows);
+        let props = MessageScrollerProps::default()
+            .scroll_margin(24.0)
+            .scroll_previous_item_peek(64.0);
+        let (mut scene, state) = scenario(props, messages);
+        let top = top_of(&scene, "m1");
+        assert_eq!(top, Some(HEIGHT - 400.0));
+        assert!(!state.scrollable().end);
+
+        scene.act("reply grows after opening", || {
+            messages.update(|rows| rows[1].height += 72.0)
+        });
+        scene.settle().unwrap();
+        assert_eq!(top_of(&scene, "m1"), top);
+        assert!(state.scrollable().end);
+    }
+
+    #[test]
     fn a_hundred_thousand_messages_build_only_the_rows_in_view() {
         let msgs = Signal::new(thread_of(100_000));
         let (s, state) = scenario(MessageScrollerProps::default(), msgs);

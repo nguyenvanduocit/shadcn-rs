@@ -231,7 +231,8 @@ pub(crate) fn menu_separator(t: ThemeHandle) -> Div {
 
 /// A separator between a menu's items: [`menu_separator`], read as one.
 pub(crate) fn menu_item_separator(t: ThemeHandle) -> Div {
-    primitives::menu::separator(menu_separator(t))
+    let design = crate::use_design();
+    primitives::menu::separator(menu_separator(t).background(move || t.ink(design.menu().separator)))
 }
 
 /// A group of items: `role=group`, unnamed (it has no label part to point
@@ -390,6 +391,11 @@ pub struct MenuTrigger<F>(Rc<dyn Fn(F) -> Element>);
 impl<F: 'static> MenuTrigger<F> {
     pub(crate) fn new(node: Div, decorate: impl Fn(F, Div) -> Div + 'static) -> Self {
         Self(Rc::new(move |scope| decorate(scope, node.clone()).into_element()))
+    }
+
+    /// Place the decorated trigger inside a layout while keeping the menu anchored to its control.
+    pub fn wrap<E: IntoElement>(self, layout: impl Fn(Element) -> E + 'static) -> Self {
+        Self(Rc::new(move |scope| layout((self.0)(scope)).into_element()))
     }
 }
 impl<F> From<MenuTrigger<F>> for MenuSlot<F> {
@@ -1010,9 +1016,14 @@ pub fn dropdown_menu_trigger(trigger: impl Into<Div>) -> MenuTrigger<DropdownMen
 pub fn dropdown_menu_content() -> MenuPanel<DropdownMenu> {
     let t = use_theme();
     let design = crate::use_design();
+    let panel = crate::base_parts::frame(menu_surface(t), move |style| {
+        style
+            .min_width(design.menu().min_width)
+            .padding(design.menu_panel_padding())
+    });
     MenuPanel::new(
         popper(
-            menu_box(t)
+            panel
                 .named("dropdown-menu-content")
                 .overflow_y(Overflow::Scroll)
                 .overflow_x(Overflow::Hidden)

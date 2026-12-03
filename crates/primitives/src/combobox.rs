@@ -90,6 +90,9 @@ pub struct ComboboxConfig {
     pub open_on_focus: bool,
     /// Open when the field is clicked.
     pub open_on_click: bool,
+    /// An inline editor clears a single choice on empty input, or removes the last
+    /// chip on Backspace when its multiple-selection input is already empty.
+    pub editable_selection: bool,
     /// The cancel button clears the value too, not only the text.
     pub cancel_clears_value: bool,
     /// Focus the field as the list opens.
@@ -102,6 +105,7 @@ impl ComboboxConfig {
         reset_on_select: bool,
         open_on_focus: bool,
         open_on_click: bool,
+        editable_selection: bool,
         cancel_clears_value: bool,
         focus_on_open: bool,
     );
@@ -120,6 +124,7 @@ impl ComboboxConfig {
         reset_on_select: true,
         open_on_focus: false,
         open_on_click: false,
+        editable_selection: false,
         cancel_clears_value: false,
         focus_on_open: true,
     };
@@ -132,6 +137,7 @@ impl ComboboxConfig {
         reset_on_select: false,
         open_on_focus: false,
         open_on_click: false,
+        editable_selection: false,
         cancel_clears_value: true,
         focus_on_open: true,
     };
@@ -402,6 +408,13 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Combobox<T, M> {
         if !self.usable() {
             return;
         }
+        if text.is_empty()
+            && !M::MULTIPLE
+            && self.config().editable_selection
+            && self.value.get_untracked().first().is_some()
+        {
+            self.clear_value();
+        }
         if !self.open.get_untracked() {
             self.typing_opened.set(true);
             self.open.set(true);
@@ -603,6 +616,20 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Combobox<T, M> {
     pub fn key(self, ev: &KeyEvent, refocus: bool) -> bool {
         if !self.usable() || self.field.edit.with_untracked(|e| e.preedit().is_some()) {
             return false;
+        }
+        if M::MULTIPLE
+            && ev.is(NamedKey::Backspace)
+            && self.config().editable_selection
+            && self.field.edit.with_untracked(|edit| edit.text().is_empty())
+        {
+            let mut next = self.value.get_untracked();
+            let mut chips = next.values();
+            if chips.pop().is_some() {
+                next.hold(chips);
+                self.list.clear();
+                self.value.set(next);
+                return true;
+            }
         }
         let nav = ev.is(NamedKey::ArrowDown) || ev.is(NamedKey::ArrowUp);
         if !self.open.get_untracked() {

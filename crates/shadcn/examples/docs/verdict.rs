@@ -136,6 +136,33 @@ const REST: std::time::Duration = std::time::Duration::from_secs(3);
 /// laid out once to measure, then again at the content's height; each at
 /// rest, as the reference is shot ([`Shot::rest`]).
 pub fn scenario(page: &Page, dir: &Path) -> Result<Shot, gui::ScenarioError> {
+    capture(page, dir, page.scenario_root())
+}
+
+/// Mount only the requested specimen at the gallery's fixed 32 px inset,
+/// matching the browser. Earlier demos cannot affect its raster origin.
+pub fn isolated(page: &Page, file: &'static str, dir: &Path) -> Result<Shot, gui::ScenarioError> {
+    use gui::prelude::*;
+    let render = page.render;
+    capture(page, dir, move || {
+        gui::component::once::component(move || {
+            let lifted = crate::docs::lift::lift(render());
+            let demo = lifted
+                .demos
+                .into_iter()
+                .find(|(name, _)| *name == file)
+                .map(|(_, demo)| demo);
+            crate::gallery_canvas().child(demo).into_element()
+        })
+        .into_element()
+    })
+}
+
+fn capture(
+    page: &Page,
+    dir: &Path,
+    root: impl Fn() -> gui::Element + Clone + 'static,
+) -> Result<Shot, gui::ScenarioError> {
     // shoot.mjs sets this logical browser viewport independently of the full-page capture height.
     const VIEWPORT: (u16, u16) = (1280, 900);
     const PROBE: u32 = 2400;
@@ -148,7 +175,7 @@ pub fn scenario(page: &Page, dir: &Path) -> Result<Shot, gui::ScenarioError> {
     // The page starts with its own timers only, not a page's judged before it.
     let capture = |height| -> Result<Shot, gui::ScenarioError> {
         gui::clock::cancel_all();
-        let mut s = Shot::new(page.scenario_root(), dir, VIEWPORT.0.into(), height, 2.0)?;
+        let mut s = Shot::new(root.clone(), dir, VIEWPORT.0.into(), height, 2.0)?;
         s.act("reference viewport", || {
             gui::environment::set_window_size((VIEWPORT.0.into(), VIEWPORT.1.into()));
         });
@@ -430,7 +457,8 @@ pub fn judge(
     tolerance: Tolerance,
 ) -> Result<Verdict, VerdictError> {
     let scale = s.scale();
-    let ours = crop(s.pixmap(), bounds, scale).ok_or_else(|| bad(format!("{demo}: our box {bounds} is off canvas")))?;
+    let ours = painted_crop(s.pixmap(), bounds, scale)
+        .ok_or_else(|| bad(format!("{demo}: our framed box {bounds} is off canvas")))?;
     ours.save_png(dir.join("ours.png")).map_err(bad)?;
     let (Ok(full), Ok(rect)) = (
         Pixels::load_png(dir.join("ref-full.png")),
@@ -439,7 +467,9 @@ pub fn judge(
         return Err(VerdictError::NoReference(demo));
     };
     let theirs_box = parse_rect(&rect).ok_or_else(|| bad(format!("{demo}: ref.rect {rect:?}")))?;
-    let (theirs, bg) = reference_crop(&full, theirs_box, scale).map_err(|reason| bad(format!("{demo}: {reason}")))?;
+    let bg = reference_background(&full, theirs_box, scale).map_err(|reason| bad(format!("{demo}: {reason}")))?;
+    let theirs = painted_crop(&full, theirs_box, scale)
+        .ok_or_else(|| bad(format!("{demo}: framed reference box is off the shot")))?;
     theirs.save_png(dir.join("ref.png")).map_err(bad)?;
 
     let (Some(ink_t), Some(ink_o)) = (ink_box(&theirs, bg), ink_box(&ours, bg)) else {
@@ -544,29 +574,46 @@ fn parse_rect(s: &str) -> Option<Bounds> {
     }
 }
 
-fn crop(p: &Pixels, b: Bounds, scale: f32) -> Option<Pixels> {
+// Both isolated specimens have 32 logical pixels of page around them. Keep
+// the inner half for exterior paint and sample the page at the far edge.
+const EXTERIOR: f32 = 16.0;
+
+fn painted_crop(p: &Pixels, bounds: Bounds, scale: f32) -> Option<Pixels> {
+    let margin = physical(EXTERIOR, scale);
+    let inset = i32::try_from(margin).ok()?;
+    let both = margin.checked_mul(2)?;
     p.crop(
-        physical_pos(b.x, scale),
-        physical_pos(b.y, scale),
-        physical(b.width, scale),
-        physical(b.height, scale),
+        physical_pos(bounds.x, scale).checked_sub(inset)?,
+        physical_pos(bounds.y, scale).checked_sub(inset)?,
+        physical(bounds.width, scale).checked_add(both)?,
+        physical(bounds.height, scale).checked_add(both)?,
     )
 }
 
 type Rgba = [u8; 4];
 
-fn reference_crop(full: &Pixels, bounds: Bounds, scale: f32) -> Result<(Pixels, Rgba), &'static str> {
+fn reference_background(full: &Pixels, bounds: Bounds, scale: f32) -> Result<Rgba, &'static str> {
     const OFF_SHOT: &str = "reference box is off the shot";
-    let specimen = crop(full, bounds, scale).ok_or(OFF_SHOT)?;
     let x = u32::try_from(physical_pos(bounds.x, scale)).map_err(|_| OFF_SHOT)?;
     let y = u32::try_from(physical_pos(bounds.y, scale)).map_err(|_| OFF_SHOT)?;
-    let right = x.checked_add(specimen.width()).ok_or(OFF_SHOT)?;
-    let bottom = y.checked_add(specimen.height()).ok_or(OFF_SHOT)?;
+    let right = x
+        .checked_add(physical(bounds.width, scale))
+        .filter(|r| *r <= full.width())
+        .ok_or(OFF_SHOT)?;
+    let bottom = y
+        .checked_add(physical(bounds.height, scale))
+        .filter(|b| *b <= full.height())
+        .ok_or(OFF_SHOT)?;
     // A crop may touch any page edge. Only pixels outside the actual crop can establish its background.
-    let left = x.saturating_sub(1);
-    let top = y.saturating_sub(1);
-    let last_x = right.min(full.width().saturating_sub(1));
-    let last_y = bottom.min(full.height().saturating_sub(1));
+    let gutter = physical(2.0 * EXTERIOR, scale);
+    let left = x.saturating_sub(gutter);
+    let top = y.saturating_sub(gutter);
+    let last_x = right
+        .saturating_add(gutter.saturating_sub(1))
+        .min(full.width().saturating_sub(1));
+    let last_y = bottom
+        .saturating_add(gutter.saturating_sub(1))
+        .min(full.height().saturating_sub(1));
     let mid_x = x.midpoint(right.saturating_sub(1));
     let mid_y = y.midpoint(bottom.saturating_sub(1));
     // Prefer the four corners. A page edge may leave only one side available, so also try its midpoint.
@@ -602,7 +649,7 @@ fn reference_crop(full: &Pixels, bounds: Bounds, scale: f32) -> Result<(Pixels, 
                 >= 3
         })
         .ok_or("reference background differs around the crop")?;
-    Ok((specimen, background))
+    Ok(background)
 }
 
 fn at(p: &Pixels, x: u32, y: u32, bg: Rgba) -> Rgba {
@@ -735,6 +782,134 @@ mod tests {
     use super::*;
 
     #[test]
+    fn comparison_keeps_real_paint_outside_both_border_boxes() {
+        let mut full = Pixels::new(128, 96).unwrap();
+        full.fill([255; 4]);
+        let ring = [250, 204, 206, 255];
+        let mut outer = Pixels::new(34, 18).unwrap();
+        outer.fill(ring);
+        full.draw(&outer, 31, 31, 1.0);
+        let bounds = parse_rect("32 32 32 16").unwrap();
+        assert_eq!(reference_background(&full, bounds, 1.0).unwrap(), [255; 4]);
+        let crop = painted_crop(&full, bounds, 1.0).unwrap();
+        for (x, y) in [(15, 20), (20, 15), (48, 20), (20, 32)] {
+            assert_eq!(crop.straight(x, y), Some(ring));
+        }
+    }
+
+    #[test]
+    fn native_frame_excludes_an_overlapping_sibling_but_keeps_the_selected_ring() {
+        use gui::prelude::*;
+        fn render() -> gui::Element {
+            let badge = gui::div()
+                .width(40.0)
+                .height(20.0)
+                .ring(gui::Ring::new(2.0, gui::Color::BLACK));
+            let neighbour = gui::div()
+                .position(Position::Absolute)
+                .left(-10.0)
+                .top(0.0)
+                .width(8.0)
+                .height(20.0)
+                .background(gui::Color::BLACK);
+            crate::page(
+                "Badges",
+                gui::div()
+                    .position(Position::Relative)
+                    .child(crate::demo("Selected.vue", badge))
+                    .child(neighbour),
+            )
+        }
+        let page = Page {
+            name: "badges",
+            render,
+            script: |_| Ok(()),
+        };
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/sty-api-selector-test");
+        let sample = |shot: Shot| {
+            let bounds = specimens(shot.last())[0].1;
+            let crop = painted_crop(shot.pixmap(), bounds, shot.scale()).unwrap();
+            (crop.straight(16, 48), crop.straight(30, 48), crop.straight(4, 48))
+        };
+        let (neighbour, _, _) = sample(scenario(&page, &dir).unwrap());
+        let (clear, ring, page_color) = sample(isolated(&page, "Selected.vue", &dir).unwrap());
+        assert_eq!(ring, Some([0, 0, 0, 255]));
+        assert_eq!(neighbour, ring);
+        assert_ne!(clear, neighbour);
+        assert_eq!(clear, page_color);
+    }
+
+    #[test]
+    fn preceding_fractional_heights_do_not_move_bubbles_or_code_lines() {
+        use gui::prelude::*;
+        fn shifted<const CODE: bool, const QUARTERS: u8>() -> gui::Element {
+            let name = if CODE { "code-block" } else { "bubble" };
+            let page = crate::pages::ALL.iter().find(|p| p.name == name).unwrap();
+            gui::div()
+                .display(Display::Flex)
+                .flex_direction(FlexDirection::Column)
+                .child(gui::div().height(10.0 + f32::from(QUARTERS) / 4.0))
+                .child((page.render)())
+                .into_element()
+        }
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/sty-api-origin-test");
+        let pixels = |name, file, render| {
+            let page = Page {
+                name,
+                render,
+                script: |_| Ok(()),
+            };
+            let scene = isolated(&page, file, &dir).unwrap();
+            let found = specimens(scene.last());
+            assert_eq!(found.len(), 1);
+            let (named, bounds) = found[0];
+            assert_eq!(named, file);
+            assert_eq!((bounds.x, bounds.y), (32.0, 32.0));
+            painted_crop(scene.pixmap(), bounds, scene.scale()).unwrap()
+        };
+        let unshifted_bubble: fn() -> gui::Element = shifted::<false, 0>;
+        for (page, file, renders) in [
+            (
+                "bubble",
+                "BubbleAlignmentDemo.vue",
+                [
+                    unshifted_bubble,
+                    shifted::<false, 1>,
+                    shifted::<false, 2>,
+                    shifted::<false, 3>,
+                ],
+            ),
+            (
+                "code-block",
+                "CodeBlockHeightDemo.vue",
+                [
+                    shifted::<true, 0>,
+                    shifted::<true, 1>,
+                    shifted::<true, 2>,
+                    shifted::<true, 3>,
+                ],
+            ),
+            (
+                "code-block",
+                "CodeBlockHighlightingDemo.vue",
+                [
+                    shifted::<true, 0>,
+                    shifted::<true, 1>,
+                    shifted::<true, 2>,
+                    shifted::<true, 3>,
+                ],
+            ),
+        ] {
+            let first = pixels(page, file, renders[0]);
+            for render in &renders[1..] {
+                let next = pixels(page, file, *render);
+                assert_eq!((first.width(), first.height()), (next.width(), next.height()));
+                assert!(first.data() == next.data(), "{file}");
+            }
+        }
+    }
+
+    #[test]
     fn a_square_specimen_keeps_the_uncropped_page_background() {
         for page in [[255, 255, 255, 255], [23, 23, 23, 255]] {
             let mut full = Pixels::new(6, 4).unwrap();
@@ -743,9 +918,9 @@ mod tests {
             badge.fill([128, 128, 128, 255]);
             full.draw(&badge, 2, 1, 1.0);
             let bounds = parse_rect("2 1 3 2").unwrap();
-            let (specimen, bg) = reference_crop(&full, bounds, 1.0).unwrap();
+            let bg = reference_background(&full, bounds, 1.0).unwrap();
             assert_eq!(bg, page);
-            assert_eq!(ink_box(&specimen, bg).unwrap().logical_size(1.0), (3.0, 2.0));
+            assert_eq!(ink_box(&full, bg).unwrap().logical_size(1.0), (3.0, 2.0));
         }
     }
 
@@ -765,10 +940,10 @@ mod tests {
             let mut tile = Pixels::new(2, 2).unwrap();
             tile.fill([128, 128, 128, 255]);
             full.draw(&tile, 0, 0, 1.0);
-            let (specimen, bg) = reference_crop(&full, parse_rect("0 0 2 2").unwrap(), 1.0).unwrap();
+            let bg = reference_background(&full, parse_rect("0 0 2 2").unwrap(), 1.0).unwrap();
             assert_eq!(bg, page);
-            assert_eq!(ink_box(&specimen, bg).unwrap().logical_size(1.0), (2.0, 2.0));
-            let (_, edge_bg) = reference_crop(&full, parse_rect("0 0 6 2").unwrap(), 1.0).unwrap();
+            assert_eq!(ink_box(&full, bg).unwrap().logical_size(1.0), (2.0, 2.0));
+            let edge_bg = reference_background(&full, parse_rect("0 0 6 2").unwrap(), 1.0).unwrap();
             assert_eq!(edge_bg, page);
         }
     }
@@ -776,13 +951,13 @@ mod tests {
     #[test]
     fn three_exterior_corners_keep_one_decoration_out_of_the_background() {
         let bounds = parse_rect("2 2 2 2").unwrap();
-        for (x, y) in [(1, 1), (4, 1), (1, 4), (4, 4)] {
+        for (x, y) in [(0, 0), (5, 0), (0, 5), (5, 5)] {
             let mut full = Pixels::new(6, 6).unwrap();
             full.fill([255; 4]);
             let mut decoration = Pixels::new(1, 1).unwrap();
             decoration.fill([230, 230, 230, 255]);
             full.draw(&decoration, x, y, 1.0);
-            let (_, bg) = reference_crop(&full, bounds, 1.0).unwrap();
+            let bg = reference_background(&full, bounds, 1.0).unwrap();
             assert_eq!(bg, [255; 4], "decoration at {x},{y}");
         }
     }
@@ -799,7 +974,7 @@ mod tests {
             ("0 0 8 6", "reference crop covers the whole page"),
         ] {
             assert_eq!(
-                reference_crop(&full, parse_rect(rect).unwrap(), 1.0).err(),
+                reference_background(&full, parse_rect(rect).unwrap(), 1.0).err(),
                 Some(reason)
             );
         }

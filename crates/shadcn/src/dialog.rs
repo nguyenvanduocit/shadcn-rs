@@ -100,6 +100,7 @@ impl Modal {
 
 #[derive(Clone)]
 struct Panel {
+    media: Option<Div>,
     surface: Div,
     header: fn(Div) -> Div,
     hidden_header: bool,
@@ -272,9 +273,35 @@ impl<P: Clone + 'static> IntoElement for ModalRoot<P> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct DialogContent(pub bool);
+
+impl ModalPanel<'_, crate::alert_dialog::AlertDialogProps> {
+    /// Place a glyph in the alert dialog's media surface above the title.
+    pub fn media(mut self, glyph: Icon) -> Self {
+        let design = crate::use_design();
+        let theme = use_theme();
+        self.panel.media = Some(
+            div()
+                .named("alert-dialog-media")
+                .display(Display::Flex)
+                .align_items(Align::Center)
+                .justify_content(Justify::Center)
+                .size(move || design.dialog().alert_media)
+                .background(move || theme.colors().muted)
+                .child(icon(glyph).size(move || design.dialog().alert_glyph)),
+        );
+        self
+    }
+}
+
 impl Panel {
     fn present(&self, d: Modal, overlay: Value<bool>) -> Element {
+        gui::provide(DialogContent(matches!(d, Modal::Dialog(_)) && self.look.centred));
         let header = (self.header)(gui::column(|column| {
+            if let Some(media) = self.media.clone() {
+                column.hug(media);
+            }
             column.hug(d.title(self.title.clone()));
             if let Some(desc) = self.description.clone() {
                 column.hug(d.description(desc));
@@ -288,7 +315,9 @@ impl Panel {
         };
         match d {
             Modal::Dialog(dialog) => {
-                let surface = surface.when(self.look.close_button, |s| s.child(corner_close(dialog)));
+                let surface = surface.when(self.look.close_button, |s| {
+                    s.child(corner_close(dialog, !self.look.centred))
+                });
                 modal_layer(overlay, self.look, dialog.content(surface))
             }
             Modal::Alert(alert) => modal_layer(overlay, self.look, alert.content(surface)),
@@ -306,6 +335,7 @@ pub(crate) fn modal_root<K, P>(
     make: impl for<'s> FnOnce(ModalPanel<'s, K>) -> ModalPanel<'s, K>,
 ) -> ModalRoot<P> {
     let panel = Panel {
+        media: None,
         surface: style.surface,
         header: style.header,
         hidden_header: false,
@@ -489,7 +519,7 @@ pub(crate) fn modal_layer_with(
 }
 
 /// The close button in a modal's top-right corner: an X at 70% opacity.
-fn corner_close(dialog: Dialog) -> Element {
+fn corner_close(dialog: Dialog, sheet: bool) -> Element {
     let design = crate::use_design();
     let t = use_theme();
     let i = Interaction::new();
@@ -509,8 +539,13 @@ fn corner_close(dialog: Dialog) -> Element {
         .into_element()
         .restyle(move |s| {
             let close = design.close();
-            s.top(close.dialog)
-                .right(close.dialog)
+            let inset = if sheet {
+                design.sheet().close_offset
+            } else {
+                close.dialog
+            };
+            s.top(inset)
+                .right(inset)
                 .background(close.filled.then(|| t.color(ColorRole::Secondary)))
                 .opacity(if i.hovered() || i.focused() { 1.0 } else { 0.7 })
                 .ring(i.focused().then(|| Ring::new(2.0, t.color(ColorRole::Ring))))
@@ -585,6 +620,49 @@ pub(crate) fn dialog_footer() -> Div {
 mod tests {
     use super::*;
     use gui::{FocusHandle, Modifiers, NamedKey, Scenario, Signal, focus};
+
+    #[test]
+    fn alert_media_resizes_in_an_open_dialog() -> Result<(), gui::ScenarioError> {
+        let design = crate::use_design();
+        let mut scene = Scenario::measuring(
+            || {
+                crate::alert_dialog("Confirm", |p| p.media(Icon::Info))
+                    .default_open(true)
+                    .into_element()
+            },
+            640,
+            480,
+            1.0,
+        )?;
+        scene.settle()?;
+        let mounted = gui::component::stats();
+        for (preset, side, glyph_side) in [
+            (crate::VEGA, 64.0, 32.0),
+            (crate::design::NOVA, 40.0, 24.0),
+            (crate::design::MIRA, 32.0, 16.0),
+        ] {
+            scene.act(preset.name, || design.set(preset));
+            scene.settle()?;
+            let media = scene
+                .last()
+                .nodes
+                .iter()
+                .find(|n| n.name == Some("alert-dialog-media"))
+                .ok_or_else(|| gui::ScenarioError::TextNotFound("alert media".into()))?
+                .bounds(gui::inspect::OUTSIDE);
+            assert_eq!((media.width, media.height), (side, side));
+            let glyph = scene
+                .last()
+                .nodes
+                .iter()
+                .find(|n| matches!(n.content, gui::layout::Content::Icon { icon: Icon::Info, .. }))
+                .ok_or_else(|| gui::ScenarioError::TextNotFound("alert glyph".into()))?
+                .bounds(gui::inspect::OUTSIDE);
+            assert_eq!((glyph.width, glyph.height), (glyph_side, glyph_side));
+            assert_eq!(gui::component::stats(), mounted);
+        }
+        Ok(())
+    }
 
     #[test]
     fn footer_frames_follow_the_design_on_mounted_cards_and_modals() {

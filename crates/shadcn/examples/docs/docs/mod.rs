@@ -13,7 +13,7 @@ mod component;
 mod export;
 mod fidelity;
 mod intro;
-mod lift;
+pub(super) mod lift;
 mod prose;
 mod source;
 mod theming;

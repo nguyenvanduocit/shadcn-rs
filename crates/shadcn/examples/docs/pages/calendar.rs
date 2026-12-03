@@ -404,6 +404,8 @@ pub fn render() -> Render {
     let persian_demo = bordered(
         cal()
             .model(persian)
+            .cell_size(32.0)
+            .padding(12.0)
             .font_family(FontFamily::INTER.names(&["Vazirmatn"]))
             .rtl(true)
             .calendar(CalendarSystem::Persian, CalendarLocale::FaIr),
@@ -482,9 +484,13 @@ pub fn render() -> Render {
             .width(pct(100.0)),
         )
         .child(framed(
-            cal().default_value(Some(today())).calendar(shown_system, move || {
-                CalendarLocale::from_tag(&tag()).unwrap_or_default()
-            }),
+            cal()
+                .cell_size(32.0)
+                .heading(|cx| cx.row([cx.label()]))
+                .default_value(Some(today()))
+                .calendar(shown_system, move || {
+                    CalendarLocale::from_tag(&tag()).unwrap_or_default()
+                }),
         ));
 
     page(

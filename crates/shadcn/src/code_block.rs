@@ -309,7 +309,7 @@ fn code_block_title(p: CodeBlockProps, leading: Option<Icon>, title: impl Into<S
         let role = if p.sm() {
             crate::design::TextRole::step(crate::theme::TextStep::Xs, 500)
         } else {
-            design.text().body
+            design.text().body.leading(crate::design::Leading::Step)
         };
         t.text(role)
     };

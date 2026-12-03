@@ -999,7 +999,7 @@ impl Agent {
                     ))
                     .child(gui::component::dynamic_view(
                         move || words.text(),
-                        |s| (!s.is_empty()).then(|| markdown(s, 14.0)),
+                        |s| (!s.is_empty()).then(|| markdown(s, || 14.0).line_height(20.0)),
                     ))
             })
         })

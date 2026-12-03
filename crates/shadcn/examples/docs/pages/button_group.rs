@@ -80,7 +80,10 @@ fn action_menu(follow: bool) -> gui::Element {
         )
     };
     dropdown_menu()
-        .child(dropdown_menu_trigger(trigger))
+        .child(dropdown_menu_trigger(trigger).wrap(move |trigger| {
+            let label = if follow { "Follow" } else { "Snooze" };
+            button_group(H, [outline(label, ButtonSize::Default).into_element(), trigger])
+        }))
         .child(content)
         .into_element()
 }
@@ -113,13 +116,7 @@ pub fn render() -> Render {
                                 outline("Report", ButtonSize::Default),
                             ],
                         ),
-                        button_group(
-                            H,
-                            [
-                                outline("Snooze", ButtonSize::Default).into_element(),
-                                action_menu(false),
-                            ],
-                        ),
+                        div().child(action_menu(false)),
                     ],
                 ),
             ))
@@ -215,46 +212,41 @@ pub fn render() -> Render {
             ))
             .child(demo(
                 "ButtonGroupWithPopoverDemo.vue",
-                button_group(
-                    H,
-                    [
-                        button(ButtonVariant::Outline, ButtonSize::Default)
-                            .child(icon(Icon::Bot))
-                            .child("Copilot")
-                            .into_element(),
-                        shadcn::popover(
-                            outline_icon(Icon::ChevronDown, ButtonSize::Icon)
-                                .aria_label(Some("Open Popover".to_owned())),
-                            |panel| {
-                                panel
-                                    .align(gui::SideAlign::End)
-                                    .radius(12.0)
-                                    .child(text("Start a new task with Copilot").font_weight(600))
-                                    .child("Describe your task in natural language.")
+                shadcn::popover(
+                    outline_icon(Icon::ChevronDown, ButtonSize::Icon).aria_label(Some("Open Popover".to_owned())),
+                    |panel| {
+                        panel
+                            .align(gui::SideAlign::End)
+                            .radius(12.0)
+                            .child(text("Start a new task with Copilot").font_weight(600))
+                            .child("Describe your task in natural language.")
+                            .child(
+                                shadcn::field(shadcn::FieldOrientation::Vertical, false)
                                     .child(
-                                        shadcn::field(shadcn::FieldOrientation::Vertical, false)
-                                            .child(
-                                                shadcn::textarea()
-                                                    .placeholder("I need to...")
-                                                    .map(|editor| editor.aria_label("Task Description")),
-                                            )
-                                            .child(shadcn::field_description(
-                                                "Copilot will open a pull request for review.",
-                                            )),
+                                        shadcn::textarea()
+                                            .placeholder("I need to...")
+                                            .map(|editor| editor.aria_label("Task Description")),
                                     )
-                            },
-                        )
-                        .into_element(),
-                    ],
-                ),
+                                    .child(shadcn::field_description(
+                                        "Copilot will open a pull request for review.",
+                                    )),
+                            )
+                    },
+                )
+                .wrap_trigger(|trigger| {
+                    button_group(
+                        H,
+                        [
+                            button(ButtonVariant::Outline, ButtonSize::Default)
+                                .child(icon(Icon::Bot))
+                                .child("Copilot")
+                                .into_element(),
+                            trigger.into_element(),
+                        ],
+                    )
+                }),
             ))
-            .child(demo(
-                "ButtonGroupWithDropdownMenuDemo.vue",
-                button_group(
-                    H,
-                    [outline("Follow", ButtonSize::Default).into_element(), action_menu(true)],
-                ),
-            ))
+            .child(demo("ButtonGroupWithDropdownMenuDemo.vue", action_menu(true)))
             .child(demo(
                 "ButtonGroupInputGroupDemo.vue",
                 // `--radius: 9999rem` on the group: the button and the

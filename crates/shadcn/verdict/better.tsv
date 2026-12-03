@@ -6,7 +6,8 @@
 # <Demo>.vue<TAB><scope><TAB>what ours does better: only in runs the scope holds
 #   for, comma-separated key=value over style, scheme (light, dark) and run.sh's
 #   --theme keys (iconLibrary=tabler, style=nova,scheme=dark).
-MessageScrollerOpeningPositionDemo.vue	Opens with the requested 64 px of previous context above the last anchored turn. React's pinned opening-position example settles at the scroll limit with open-3 only 2 px below the viewport top in Chrome.
+MessageScrollerOpeningPositionDemo.vue	D192. Opening a saved transcript places its requested turn below the 64 px margin using measured rows. Chrome places it using 160 px placeholders and clamps the offset when they shrink.
+MessageScrollerPreviousContextDemo.vue	D192. The conversation opens at the measured end and keeps a free reader in place when a reply grows. Chrome opens at offset 83 on placeholders and stays there when the end moves to 155.
 #
 # Icon libraries (shadcn::icons). Not entries yet: the verdict runs under lucide, where upstream draws every icon, and
 # an entry is per demo, so it would excuse a lucide diff. When the verdict runs per library, these become entries
@@ -18,7 +19,6 @@ MessageScrollerOpeningPositionDemo.vue	Opens with the requested 64 px of previou
 #   phosphor   SpinnerGapIcon (spinner, sonner loading), CircleIcon (radio group indicator)
 #   remixicon  RiArrowLeftDoubleLine, RiArrowRightDoubleLine (pagination first, last), RiAlertLine (sonner warning),
 #              RiCircleLine (radio group indicator)
-MessageScrollerPreviousContextDemo.vue	Opens at the end of the thread as requested. React's previous-context example settles before the bottom in Chrome (scrollTop 83, maximum 155), with part of the reply out of view.
 #
 # Select and lists (M10 S6b group 5). Better than Chrome in behaviour and the AT tree, not in pixels, so not entries
 # (an entry excuses a pixel diff, and these demos draw the same). The record is ADR-0025

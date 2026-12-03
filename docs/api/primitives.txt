@@ -3822,6 +3822,7 @@ pub const fn primitives::checkbox::CheckedState::is_checked(self) -> bool
 pub const fn primitives::checkbox::CheckedState::shows_indicator(self) -> bool
 pub const fn primitives::checkbox::CheckedState::toggled(self) -> Self
 pub const fn primitives::combobox::ComboboxConfig::cancel_clears_value(self, bool) -> Self
+pub const fn primitives::combobox::ComboboxConfig::editable_selection(self, bool) -> Self
 pub const fn primitives::combobox::ComboboxConfig::focus_on_open(self, bool) -> Self
 pub const fn primitives::combobox::ComboboxConfig::open_on_click(self, bool) -> Self
 pub const fn primitives::combobox::ComboboxConfig::open_on_focus(self, bool) -> Self
@@ -6976,6 +6977,7 @@ pub primitives::collection::Item::focus: gui::focus::FocusHandle
 pub primitives::collection::Item::label: alloc::rc::Rc<str>
 pub primitives::collection::Item::value: T
 pub primitives::combobox::ComboboxConfig::cancel_clears_value: bool
+pub primitives::combobox::ComboboxConfig::editable_selection: bool
 pub primitives::combobox::ComboboxConfig::focus_on_open: bool
 pub primitives::combobox::ComboboxConfig::open_on_click: bool
 pub primitives::combobox::ComboboxConfig::open_on_focus: bool

@@ -5,6 +5,9 @@ use super::{BUILT_PRESETS, Design};
 const DESIGN: &str = include_str!("../design.rs");
 const PARTS: &str = include_str!("parts.rs");
 const REGISTRY: &str = include_str!("residual.tsv");
+const ROLES: &str = include_str!("roles.tsv");
+
+mod registry;
 
 fn field_types(sources: &[&'static str]) -> BTreeMap<(&'static str, &'static str), &'static str> {
     let mut fields = BTreeMap::new();
@@ -85,13 +88,30 @@ fn leaves(design: &Design, atomic: bool) -> BTreeMap<String, String> {
 /// named Debug fields so its count remains comparable with the original inventory.
 #[test]
 fn shape() {
+    check_shape(REGISTRY);
+}
+
+#[test]
+#[should_panic(expected = "mira parts.input_group.icon_sm_size")]
+fn shape_rejects_changed_cell() {
+    let row = REGISTRY
+        .lines()
+        .find(|line| line.starts_with("parts.input_group.icon_sm_size\t"))
+        .unwrap();
+    let mut cells: Vec<_> = row.split('\t').collect();
+    assert_eq!(cells[6], "size-7");
+    cells[6] = "size-9";
+    check_shape(&REGISTRY.replace(row, &cells.join("\t")));
+}
+
+fn check_shape(source: &str) {
     let decisions: BTreeSet<_> = include_str!("../../../../docs/decisions.tsv")
         .lines()
         .map(|line| line.split('\t').collect::<Vec<_>>())
         .filter(|row| row.get(3..6) == Some(&["architecture", "architect", "decided"]))
         .map(|row| row[0])
         .collect();
-    let columns: Vec<_> = REGISTRY.lines().next().expect("registry header").split('\t').collect();
+    let columns: Vec<_> = source.lines().next().expect("registry header").split('\t').collect();
     assert_eq!(
         columns,
         [
@@ -119,7 +139,7 @@ fn shape() {
                 .expect("built preset in registry")
         })
         .collect();
-    let registry: BTreeMap<_, _> = REGISTRY
+    let registry: BTreeMap<_, _> = source
         .lines()
         .skip(1)
         .map(|line| {
@@ -133,7 +153,17 @@ fn shape() {
             (columns[0], columns)
         })
         .collect();
-    assert_eq!(registry.len(), REGISTRY.lines().count() - 1, "duplicate residual paths");
+    assert_eq!(
+        registry.len(),
+        source.lines().skip(1).count(),
+        "duplicate residual paths"
+    );
+    // Neither preset has a native value yet. Both pinned checkbox sheets apply this
+    // fill in light as well as dark, unlike the first five dark-only utilities.
+    for name in ["luma", "rhea"] {
+        let column = columns.iter().position(|&style| style == name).unwrap();
+        assert_eq!(registry["parts.check.off"][column], "bg-input/90", "{name} checkbox");
+    }
     validate_schema(
         &[
             DESIGN,
@@ -145,6 +175,20 @@ fn shape() {
         &registry.keys().copied().collect(),
     );
     let presets: Vec<_> = BUILT_PRESETS.iter().map(|(_, design)| leaves(design, true)).collect();
+    registry::check(&registry, &presets, &built_columns);
+    let mut role_lines = ROLES.lines();
+    let role_columns: Vec<_> = role_lines.next().expect("role header").split('\t').collect();
+    assert_eq!(role_columns[..10], columns[..10]);
+    let roles: BTreeMap<_, _> = role_lines
+        .map(|line| {
+            let cells: Vec<_> = line.split('\t').collect();
+            assert_eq!(cells.len(), role_columns.len(), "role columns in {line}");
+            (cells[0], cells)
+        })
+        .collect();
+    assert!(roles.contains_key("colors.chip"), "missing combobox chip role");
+    assert_eq!(roles.len(), ROLES.lines().skip(1).count(), "duplicate role paths");
+    registry::check(&roles, &presets, &built_columns);
     let max = BUILT_PRESETS
         .iter()
         .map(|(_, preset)| leaves(preset, false).len())

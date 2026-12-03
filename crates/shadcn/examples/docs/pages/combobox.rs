@@ -90,6 +90,7 @@ fn combobox_demo_row_follows_the_scheme() {
 }
 
 /// The checkbox on the multi-select demo's command row.
+#[cfg(test)]
 fn framework_tick(selected: Signal<Vec<String>>, value: &str) -> gui::Div {
     let value = value.to_owned();
     let on = gui::Computed::new(move || selected.with(|v| v.contains(&value)));
@@ -159,54 +160,22 @@ pub fn render() -> Render {
     };
     let outline = || button(ButtonVariant::Outline, ButtonSize::Default);
 
-    let demo_combobox = combobox(
-        outline()
-            .width(200.0)
-            .justify_content(Justify::Between)
-            .child(gui::text_bound(move || {
-                framework.get().unwrap_or_else(|| String::from("Select framework..."))
-            }))
-            .child(icon(Icon::ChevronsUpDown).opacity(0.5)),
-        combobox_list(
-            "Search framework...",
-            combobox_items(Arc::clone(&frameworks_list), |item, row, indicator| {
-                row.child(item.value.clone()).child(indicator)
-            }),
-        ),
-    )
+    let demo_combobox = shadcn::combobox_input(combobox_list(
+        "Select a framework",
+        combobox_items(Arc::clone(&frameworks_list), |item, row, indicator| {
+            row.child(item.value.clone()).child(indicator)
+        }),
+    ))
     .model(framework);
 
-    let many_combobox = combobox(
-        outline()
-            .width(pct(100.0))
-            .max_width(320.0)
-            .justify_content(Justify::Between)
-            .child(
-                gui::text_bound(move || {
-                    frameworks.with(|picked| {
-                        if picked.is_empty() {
-                            String::from("Select frameworks...")
-                        } else {
-                            picked.join(", ")
-                        }
-                    })
-                })
-                .truncate(true)
-                .nowrap(true)
-                .overflow_x(Overflow::Hidden)
-                .min_width(0.0),
-            )
-            .child(icon(Icon::ChevronsUpDown).opacity(0.5)),
-        combobox_list(
-            "Search framework...",
-            combobox_items(Arc::clone(&frameworks_list), move |item, row, _indicator| {
-                row.child(framework_tick(frameworks, &item.value))
-                    .child(item.value.clone())
-            }),
-        )
-        .align(SideAlign::Start)
-        .width(320.0),
-    )
+    let many_combobox = shadcn::combobox_input(combobox_list(
+        "",
+        combobox_items(Arc::clone(&frameworks_list), |item, row, indicator| {
+            row.child(item.value.clone()).child(indicator)
+        }),
+    ))
+    .width(pct(100.0))
+    .max_width(320.0)
     .model(frameworks);
 
     let tz_trigger = outline()
@@ -364,13 +333,25 @@ fn key(s: &mut Shot, k: NamedKey) {
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
+    fn edit(s: &mut Shot, index: usize) -> Result<(), ScenarioError> {
+        let node = s
+            .last()
+            .nodes
+            .iter()
+            .filter(|n| n.name == Some("combobox-editor"))
+            .nth(index)
+            .ok_or_else(|| ScenarioError::TextNotFound(format!("combobox editor {index}")))?;
+        let b = node.bounds(gui::inspect::OUTSIDE);
+        s.click(b.x + b.width / 2.0, b.y + b.height / 2.0);
+        Ok(())
+    }
     s.frame("default")?;
-    motion_frames(s, "opening", &MOTION_MS, |s| s.click_text("Select framework..."))?;
+    motion_frames(s, "opening", &MOTION_MS, |s| edit(s, 0))?;
     motion_frames(s, "closing", &MOTION_MS, |s| {
         s.press(NamedKey::Escape, Modifiers::default());
         Ok(())
     })?;
-    s.click_text("Select framework...")?;
+    edit(s, 0)?;
     s.frame("open, first highlighted")?;
     let (x, y) = s.locate("Remix")?;
     s.hover(x, y);
@@ -381,7 +362,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("arrow down")?;
     key(s, NamedKey::Enter);
     s.frame("enter picks")?;
-    s.click_text("Nuxt.js")?;
+    edit(s, 0)?;
     s.settle()?;
     s.frame("reopen shows the check")?;
     s.type_text("zz");
@@ -389,7 +370,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     key(s, NamedKey::Escape);
     s.frame("escape closes")?;
     // `multiple`: each pick toggles its box and the list stays open.
-    s.click_text("Next.js")?;
+    edit(s, 1)?;
     s.settle()?;
     s.click_text("SvelteKit")?;
     s.settle()?;

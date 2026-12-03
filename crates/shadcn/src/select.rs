@@ -167,7 +167,7 @@ fn trigger_box() -> Div {
         .display(Display::Flex)
         .align_items(Align::Center)
         .justify_content(Justify::Between)
-        .gap(8.0)
+        .gap(6.0)
         .padding(move || {
             let select = design.select();
             gui::style::Edges {

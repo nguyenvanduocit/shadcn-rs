@@ -178,6 +178,8 @@ impl TogglePadding {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ToggleParts {
+    /// Small toggle label. Ladder: neither control.sm nor control.xs fits all eight sheets.
+    pub small_text: TextRole,
     /// Horizontal padding by size.
     pub padding: TogglePadding,
     /// Horizontal padding in a joined group.
@@ -193,7 +195,7 @@ impl Default for ToggleParts {
 }
 
 impl ToggleParts {
-    setters!(const small_glyph: f32, padding: TogglePadding, joined_padding: f32);
+    setters!(const small_text: TextRole, small_glyph: f32, padding: TogglePadding, joined_padding: f32);
 }
 
 /// Spacing between page controls.
@@ -367,6 +369,8 @@ impl NumberFieldParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct FieldParts {
+    /// Ladder: field text. Title typography inside a field.
+    pub title: TextRole,
     /// Space between groups of fields.
     pub group_gap: f32,
     /// Margin below a field legend.
@@ -380,13 +384,16 @@ impl Default for FieldParts {
 }
 
 impl FieldParts {
-    setters!(const legend_margin: f32, group_gap: f32);
+    setters!(const
+        title: TextRole, legend_margin: f32, group_gap: f32);
 }
 
 /// Sheet styling.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SheetParts {
+    /// Ladder: space s4. Inset of the close button from the sheet edges.
+    pub close_offset: f32,
     /// The component's shadow treatment.
     pub shadow: crate::theme::ShadowStep,
 }
@@ -398,7 +405,8 @@ impl Default for SheetParts {
 }
 
 impl SheetParts {
-    setters!(const shadow: crate::theme::ShadowStep);
+    setters!(const
+        close_offset: f32, shadow: crate::theme::ShadowStep);
 }
 
 /// Textarea styling.
@@ -732,6 +740,8 @@ impl AccordionParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct AlertParts {
+    /// Ladder: space s4. Vertical gap between description paragraphs.
+    pub paragraph_gap: f32,
     /// Horizontal and vertical insets.
     pub padding: [f32; 2],
     /// Space between the icon and text.
@@ -752,6 +762,7 @@ impl Default for AlertParts {
 
 impl AlertParts {
     setters!(const
+        paragraph_gap: f32,
         padding: [f32; 2],
         icon_gap: f32,
         icon_top: f32,
@@ -856,6 +867,8 @@ impl CardParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ChoiceCardParts {
+    /// Ladder: selected fill. Checked choice card background.
+    pub checked_fill: Tone,
     /// Radius of the frame around a choice field.
     pub corner: Corner,
     /// Around the field inside (`*:data-[slot=field]:p-*`).
@@ -872,6 +885,7 @@ impl Default for ChoiceCardParts {
 
 impl ChoiceCardParts {
     setters!(const
+        checked_fill: Tone,
         corner: Corner,
         padding: f32,
         checked_border: Tone,
@@ -882,6 +896,8 @@ impl ChoiceCardParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct CheckParts {
+    /// Ladder: unchecked fill. Checkbox fill before selection.
+    pub off: Tone,
     /// Gap between radio choices.
     pub radio_gap: f32,
     /// The checkbox's corner (a radio is round in every style).
@@ -898,6 +914,7 @@ impl Default for CheckParts {
 
 impl CheckParts {
     setters!(const
+        off: Tone,
         radio_gap: f32,
         corner: Corner,
         radio_checked: RadioChecked,
@@ -942,6 +959,8 @@ impl CloseParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct CommandParts {
+    /// Ladder: item corner. Corner of an option in a command dialog.
+    pub item_in_dialog: Corner,
     /// Height of the command search field.
     pub input_height: f32,
     /// Corner of the command surface.
@@ -968,6 +987,7 @@ impl Default for CommandParts {
 
 impl CommandParts {
     setters!(const
+        item_in_dialog: Corner,
         input_height: f32,
         corner: Corner,
         input_start: f32,
@@ -983,6 +1003,10 @@ impl CommandParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct DialogParts {
+    /// Ladder: glyph size. Default glyph side inside the alert dialog media box.
+    pub alert_glyph: f32,
+    /// Ladder: media size. Side of the alert dialog media box.
+    pub alert_media: f32,
     /// Maximum width of a dialog.
     pub max_width: f32,
     /// Maximum width of an alert dialog.
@@ -1001,6 +1025,8 @@ impl Default for DialogParts {
 
 impl DialogParts {
     setters!(const
+        alert_glyph: f32,
+        alert_media: f32,
         max_width: f32,
         alert_max_width: f32,
         alert_gap: f32,
@@ -1198,11 +1224,15 @@ pub struct InputGroupParts {
     /// | Maia, Luma, Rhea, Sera | muted-foreground/10 | 6 |
     /// | Mira | muted-foreground/10 | 4 |
     pub addon_key: AddonKey,
-    /// `size="xs"`; `icon-xs` is a square of its height, with its corner.
+    /// Extra-small text button geometry.
     pub button_xs: ControlBox,
     /// `size="sm"`; `None` keeps the button's own default size (its height,
     /// padding and corner), so a change to the button moves it too.
     pub button_sm: Option<ControlBox>,
+    /// Ladder: space s8. Small square icon button side in logical pixels.
+    pub icon_sm_size: f32,
+    /// Ladder: control corner. Radius of the extra-small square icon button.
+    pub icon_xs_corner: Corner,
     /// A block addon's inline padding (`cn-input-group-addon-align-block-*`'s `px-*`).
     pub block_x: f32,
     /// Outer edge with a direct input, or inner edge adjoining an addon border.
@@ -1232,6 +1262,8 @@ impl InputGroupParts {
         addon_key: AddonKey,
         button_xs: ControlBox,
         button_sm: Option<ControlBox>,
+        icon_sm_size: f32,
+        icon_xs_corner: Corner,
         block_x: f32,
         block_edge: f32,
         textarea_y: f32,
@@ -1329,6 +1361,10 @@ pub enum MenuFrame {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct MenuParts {
+    /// Ladder: border tone. Colour of the separator between menu entries.
+    pub separator: Tone,
+    /// Ladder: popup width. Minimum width of a dropdown menu.
+    pub min_width: f32,
     /// Chooses whether entries sit flush against the menu edges.
     pub frame: MenuFrame,
 }
@@ -1341,6 +1377,8 @@ impl Default for MenuParts {
 
 impl MenuParts {
     setters!(const
+        separator: Tone,
+        min_width: f32,
         frame: MenuFrame,
     );
 }
@@ -1576,6 +1614,10 @@ impl SliderParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SwitchParts {
+    /// Ladder: thumb size. Width and height of the small switch thumb.
+    pub thumb_small: [f32; 2],
+    /// Ladder: track size. Width and height of the small switch track.
+    pub track_small: [f32; 2],
     /// Track fill when unchecked.
     pub off: Tone,
     /// Shadow cast by the thumb.
@@ -1602,6 +1644,8 @@ impl Default for SwitchParts {
 
 impl SwitchParts {
     setters!(const
+        thumb_small: [f32; 2],
+        track_small: [f32; 2],
         off: Tone,
         thumb_shadow: crate::theme::ShadowStep,
         checked_offset: f32,

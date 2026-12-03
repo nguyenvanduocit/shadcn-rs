@@ -28,6 +28,7 @@ pub fn switch() -> Switch {
         shown: None,
         disabled: Prop::fixed(false),
         required: Prop::fixed(false),
+        small: Prop::fixed(false),
         class: None,
     }
 }
@@ -39,10 +40,18 @@ pub struct Switch {
     shown: Option<Prop<bool>>,
     disabled: Prop<bool>,
     required: Prop<bool>,
+    small: Prop<bool>,
     class: Option<Class>,
 }
 
 impl Switch {
+    /// Use the preset's small track and thumb.
+    #[must_use]
+    pub fn small<M>(mut self, small: impl IntoValue<bool, M>) -> Self {
+        self.small = Prop(small.into_value());
+        self
+    }
+
     /// Bound both ways to `model` (`v-model`).
     #[must_use]
     pub fn model(mut self, model: impl Into<Model<bool>>) -> Self {
@@ -105,7 +114,7 @@ impl IntoElement for Switch {
         gui::component::once::component(move || {
             let (on, change) = crate::form::control_model(self.checked, self.shown, |v| v.unwrap_or_default());
             let d = part::root_live(
-                look(on),
+                look(on, self.small),
                 move || on.get(),
                 move || Availability::from_disabled(self.disabled.get()),
                 self.required,
@@ -124,9 +133,17 @@ impl IntoElement for Switch {
 }
 
 /// The track and thumb, on or off.
-fn look(on: gui::Computed<bool>) -> Div {
+fn look(on: gui::Computed<bool>, small: Prop<bool>) -> Div {
     let theme = use_theme();
     let design = crate::use_design();
+    let track_size = {
+        let small = small.clone();
+        move || {
+            let parts = design.switch();
+            if small.get() { parts.track_small } else { parts.track }
+        }
+    };
+    let track_width = track_size.clone();
     let track = move || {
         let t = theme.colors();
         if on.get() {
@@ -149,8 +166,8 @@ fn look(on: gui::Computed<bool>) -> Div {
         .interaction(i)
         .display(Display::Flex)
         .inline(true)
-        .height(move || design.switch().track[1])
-        .width(move || design.switch().track[0])
+        .height(move || track_size()[1])
+        .width(move || track_width()[0])
         .flex_shrink(0.0)
         .align_items(Align::Center)
         .radius(move || theme.corner(design.switch().corner))
@@ -193,8 +210,9 @@ fn look(on: gui::Computed<bool>) -> Div {
                     } else {
                         Calc::px(parts.unchecked_offset)
                     };
-                    s.width(parts.thumb[0])
-                        .height(parts.thumb[1])
+                    let size = if small.get() { parts.thumb_small } else { parts.thumb };
+                    s.width(size[0])
+                        .height(size[1])
                         .radius(theme.corner(parts.corner))
                         .shadow(theme.shadow(parts.thumb_shadow))
                         .background(thumb())

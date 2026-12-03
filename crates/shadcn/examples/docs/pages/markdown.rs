@@ -30,7 +30,7 @@ struct Inline {
 
 /// `source` in a `typeset` column whose text is `size` px. Each fence's copy
 /// button keeps its own state, so a reply streamed in keeps it as it grows.
-pub fn markdown(source: &str, size: f32) -> Div {
+pub fn markdown(source: &str, size: impl Fn() -> f32 + Copy + 'static) -> Div {
     let mut blocks: Vec<Element> = Vec::new();
     let mut stack: Vec<Open> = Vec::new();
     let mut inline = Inline::default();
@@ -117,7 +117,6 @@ pub fn markdown(source: &str, size: f32) -> Div {
         blocks,
     )
     .text_size(size)
-    .line_height(size * LEADING)
     .text_color(crate::palette_color(shadcn::theme::ColorRole::Foreground))
 }
 
@@ -154,12 +153,10 @@ fn styled(s: Span, inline: Inline) -> Span {
 }
 
 /// Markdown.vue's inline code: `rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.9em]`.
-fn code_span(code: &str, size: f32) -> Span {
-    let em = 0.9 * size;
+fn code_span(code: &str, size: impl Fn() -> f32 + 'static) -> Span {
     span(code.to_owned())
         .font_family(FontFamily::GEIST_MONO)
-        .text_size(em)
-        .line_height(em * LEADING)
+        .text_size(move || 0.9 * size())
         .background(crate::palette_color(shadcn::theme::ColorRole::Muted))
         .radius(6.0)
         .padding_x(4.0)
@@ -171,25 +168,25 @@ fn paragraph(runs: Vec<Span>) -> Text {
 }
 
 /// A list item: its blocks, `0.5em` below the one before.
-fn item(children: Vec<Element>, size: f32) -> Element {
-    let half = 0.5 * size;
+fn item(children: Vec<Element>, size: impl Fn() -> f32 + Copy + 'static) -> Element {
     div()
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .min_width(0.0)
-        .children(
-            children
-                .into_iter()
-                .enumerate()
-                .map(|(i, c)| div().min_width(0.0).when(i > 0, |d| d.margin_top(half)).child(c)),
-        )
+        .children(children.into_iter().enumerate().map(|(i, c)| {
+            div()
+                .min_width(0.0)
+                .when(i > 0, |d| d.margin_top(move || 0.5 * size()))
+                .child(c)
+        }))
         .into_element()
 }
 
 /// typeset's list: `padding-inline-start: 1.5em`, each item `0.5em` apart with
 /// its marker (muted) outside it and `0.4em` of room.
-fn list(ordered: Option<u64>, items: Vec<Element>, size: f32) -> Div {
-    let (indent, room, half) = (1.5 * size, 0.4 * size, 0.5 * size);
+fn list(ordered: Option<u64>, items: Vec<Element>, size: impl Fn() -> f32 + Copy + 'static) -> Div {
+    let indent = move || 1.5 * size();
+    let room = move || 0.4 * size();
     div()
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
@@ -202,13 +199,13 @@ fn list(ordered: Option<u64>, items: Vec<Element>, size: f32) -> Div {
             div()
                 .position(Position::Relative)
                 .min_width(0.0)
-                .margin_top(half)
+                .margin_top(move || 0.5 * size())
                 .padding_left(room)
                 .child(
                     div()
                         .position(Position::Absolute)
                         .top(0.0)
-                        .left(gui::px(-indent))
+                        .left(move || -indent())
                         .width(indent)
                         .display(Display::Flex)
                         .justify_content(Justify::End)

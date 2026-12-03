@@ -193,6 +193,8 @@ fn read_receipt() -> Div {
 }
 
 pub fn render() -> Render {
+    let theme = shadcn::use_theme();
+    let design = shadcn::use_design();
     let ran = Signal::labeled("ran", false);
     let open = Signal::labeled("show more", false);
     let details = Signal::labeled("failure details", false);
@@ -247,7 +249,7 @@ pub fn render() -> Render {
             )
             .child(bubble(
                 BubbleProps::default().variant(V::Ghost).align(Start),
-                super::markdown::markdown("Ghost bubbles work for assistant text, **markdown**, and other content that should not be framed.\n\nThis is perfect for assistant messages that should not have a frame and can take the full width of the container. You can also render `code` in it.\n\nGhost bubbles are full width and can take the full width of the container.", 14.0),
+                super::markdown::markdown("Ghost bubbles work for assistant text, **markdown**, and other content that should not be framed.\n\nThis is perfect for assistant messages that should not have a frame and can take the full width of the container. You can also render `code` in it.\n\nGhost bubbles are full width and can take the full width of the container.", move || theme.text(design.text().body).size),
             )),
     );
     let r = ran;

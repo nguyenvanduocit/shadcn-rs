@@ -17,6 +17,7 @@ use gui::list::{Columns, ListRow, ListState, virtual_each};
 use gui::prelude::*;
 use gui::{Div, ElementKey, Track, div, text};
 
+use crate::design::Leading;
 use crate::theme::{ColorRole, use_theme};
 use gui::value::{IntoValue, Value};
 
@@ -35,7 +36,7 @@ pub fn table() -> Div {
         .overflow_y(Overflow::Hidden)
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
-        .provide_content(theme.bind_text(move || d.text().body))
+        .provide_content(theme.bind_text(move || d.text().body.leading(Leading::Step)))
 }
 
 /// `<thead>`: every row keeps its bottom border.
@@ -298,7 +299,7 @@ pub fn table_empty(columns: &[Track], content: impl IntoElement) -> TableRow {
         )
         .grid_column_span(span)
         .padding(16.0)
-        .provide_content(t.bind_text(move || design.text().body))
+        .provide_content(t.bind_text(move || design.text().body.leading(Leading::Step)))
         .text_color(move || t.color(ColorRole::Foreground)),
     )
 }
@@ -312,11 +313,12 @@ pub fn table_caption<M>(caption: impl IntoValue<String, M>) -> impl IntoElement 
         Value::Fixed(label) => text(label),
         Value::Bound(read) => gui::text_bound(move || read()),
     };
+    let metrics = move || t.text(design.text().body.leading(Leading::Step));
     caption
         .named("table-caption")
         .margin_top(16.0)
-        .text_size(move || t.text(design.text().body).size)
-        .line_height(move || t.text(design.text().body).line_height)
+        .text_size(move || metrics().size)
+        .line_height(move || metrics().line_height)
         .text_align(TextAlign::Center)
         .text_color(move || t.color(ColorRole::MutedForeground))
 }

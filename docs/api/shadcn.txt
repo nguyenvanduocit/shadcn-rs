@@ -115,6 +115,7 @@
 #[non_exhaustive] pub enum shadcn::theme::TextStep
 #[non_exhaustive] pub enum shadcn::toggle::ToggleSize
 #[non_exhaustive] pub enum shadcn::toggle::ToggleVariant
+#[non_exhaustive] pub struct shadcn::AlertDescription
 #[non_exhaustive] pub struct shadcn::AlertDialogProps
 #[non_exhaustive] pub struct shadcn::AttachmentActions
 #[non_exhaustive] pub struct shadcn::AttachmentProps
@@ -162,6 +163,7 @@
 #[non_exhaustive] pub struct shadcn::Toast
 #[non_exhaustive] pub struct shadcn::ToastAction
 #[non_exhaustive] pub struct shadcn::TooltipProviderProps
+#[non_exhaustive] pub struct shadcn::alert::AlertDescription
 #[non_exhaustive] pub struct shadcn::alert_dialog::AlertDialogProps
 #[non_exhaustive] pub struct shadcn::attachment::AttachmentActions
 #[non_exhaustive] pub struct shadcn::attachment::AttachmentProps
@@ -2850,6 +2852,8 @@ impl core::marker::Copy for shadcn::theme::Tone
 impl core::marker::Copy for shadcn::theme::TrackingScale
 impl core::marker::Copy for shadcn::theme::TypeScale
 impl core::marker::Copy for shadcn::theme::TypeStep
+impl core::marker::Freeze for shadcn::AlertDescription
+impl core::marker::Freeze for shadcn::AlertDescription
 impl core::marker::Freeze for shadcn::AlertDialogProps
 impl core::marker::Freeze for shadcn::AlertDialogProps
 impl core::marker::Freeze for shadcn::AlertScope
@@ -3337,6 +3341,8 @@ impl core::marker::Freeze for shadcn::theme::Tone
 impl core::marker::Freeze for shadcn::theme::TrackingScale
 impl core::marker::Freeze for shadcn::theme::TypeScale
 impl core::marker::Freeze for shadcn::theme::TypeStep
+impl core::marker::Send for shadcn::AlertDescription
+impl core::marker::Send for shadcn::AlertDescription
 impl core::marker::Send for shadcn::AlertScope
 impl core::marker::Send for shadcn::AlertScope
 impl core::marker::Send for shadcn::AlertVariant
@@ -3942,6 +3948,8 @@ impl core::marker::StructuralPartialEq for shadcn::theme::Tone
 impl core::marker::StructuralPartialEq for shadcn::theme::TrackingScale
 impl core::marker::StructuralPartialEq for shadcn::theme::TypeScale
 impl core::marker::StructuralPartialEq for shadcn::theme::TypeStep
+impl core::marker::Sync for shadcn::AlertDescription
+impl core::marker::Sync for shadcn::AlertDescription
 impl core::marker::Sync for shadcn::AlertScope
 impl core::marker::Sync for shadcn::AlertScope
 impl core::marker::Sync for shadcn::AlertVariant
@@ -4267,6 +4275,8 @@ impl core::marker::Sync for shadcn::theme::Tone
 impl core::marker::Sync for shadcn::theme::TrackingScale
 impl core::marker::Sync for shadcn::theme::TypeScale
 impl core::marker::Sync for shadcn::theme::TypeStep
+impl core::marker::Unpin for shadcn::AlertDescription
+impl core::marker::Unpin for shadcn::AlertDescription
 impl core::marker::Unpin for shadcn::AlertDialogProps
 impl core::marker::Unpin for shadcn::AlertDialogProps
 impl core::marker::Unpin for shadcn::AlertScope
@@ -4754,6 +4764,8 @@ impl core::marker::Unpin for shadcn::theme::Tone
 impl core::marker::Unpin for shadcn::theme::TrackingScale
 impl core::marker::Unpin for shadcn::theme::TypeScale
 impl core::marker::Unpin for shadcn::theme::TypeStep
+impl core::marker::UnsafeUnpin for shadcn::AlertDescription
+impl core::marker::UnsafeUnpin for shadcn::AlertDescription
 impl core::marker::UnsafeUnpin for shadcn::AlertDialogProps
 impl core::marker::UnsafeUnpin for shadcn::AlertDialogProps
 impl core::marker::UnsafeUnpin for shadcn::AlertScope
@@ -5243,6 +5255,8 @@ impl core::marker::UnsafeUnpin for shadcn::theme::TypeScale
 impl core::marker::UnsafeUnpin for shadcn::theme::TypeStep
 impl core::ops::deref::Deref for shadcn::Colors
 impl core::ops::deref::Deref for shadcn::Colors
+impl core::panic::unwind_safe::RefUnwindSafe for shadcn::AlertDescription
+impl core::panic::unwind_safe::RefUnwindSafe for shadcn::AlertDescription
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::AlertScope
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::AlertScope
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::AlertVariant
@@ -5576,6 +5590,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for shadcn::theme::Tone
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::theme::TrackingScale
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::theme::TypeScale
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::theme::TypeStep
+impl core::panic::unwind_safe::UnwindSafe for shadcn::AlertDescription
+impl core::panic::unwind_safe::UnwindSafe for shadcn::AlertDescription
 impl core::panic::unwind_safe::UnwindSafe for shadcn::AlertScope
 impl core::panic::unwind_safe::UnwindSafe for shadcn::AlertScope
 impl core::panic::unwind_safe::UnwindSafe for shadcn::AlertVariant
@@ -6258,6 +6274,8 @@ impl shadcn::MessageScrollerProps
 impl shadcn::MessageScrollerProps
 impl shadcn::MessageScrollerScrollOptions
 impl shadcn::MessageScrollerScrollOptions
+impl shadcn::ModalPanel<'_, shadcn::AlertDialogProps>
+impl shadcn::ModalPanel<'_, shadcn::AlertDialogProps>
 impl shadcn::ModalPanel<'_, shadcn::DialogProps>
 impl shadcn::ModalPanel<'_, shadcn::DialogProps>
 impl shadcn::ModalPanel<'_, shadcn::SheetSide>
@@ -6378,6 +6396,7 @@ impl shadcn::TraceCollapsible
 impl shadcn::TraceCollapsible
 impl shadcn::TraceTrigger
 impl shadcn::TraceTrigger
+impl shadcn::base_parts::Parts<'_, shadcn::AlertDescription>
 impl shadcn::base_parts::Parts<'_, shadcn::AlertScope>
 impl shadcn::base_parts::Parts<'_, shadcn::AttachmentActions>
 impl shadcn::base_parts::Parts<'_, shadcn::CardHeaderScope>
@@ -7332,6 +7351,8 @@ impl<F: 'static> shadcn::ChoiceOf<F> for shadcn::MenuEntry<F, alloc::string::Str
 impl<F: 'static> shadcn::ChoiceOf<F> for shadcn::MenuEntry<F, alloc::string::String>
 impl<F: 'static> shadcn::ChoiceOf<F> for shadcn::MenuEntry<F, alloc::string::String>
 impl<F: 'static> shadcn::ChoiceOf<F> for shadcn::MenuEntry<F, alloc::string::String>
+impl<F: 'static> shadcn::MenuTrigger<F>
+impl<F: 'static> shadcn::MenuTrigger<F>
 impl<F: 'static> shadcn::RowOf<F> for shadcn::MenuChoices<F>
 impl<F: 'static> shadcn::RowOf<F> for shadcn::MenuChoices<F>
 impl<F: 'static> shadcn::RowOf<F> for shadcn::MenuChoices<F>
@@ -7793,8 +7814,12 @@ pub const fn shadcn::ChartPie<'a>::size(self, f32) -> Self
 pub const fn shadcn::ChartPie<'a>::size(self, f32) -> Self
 pub const fn shadcn::ChartRow::x(self, f32) -> Self
 pub const fn shadcn::ChartRow::x(self, f32) -> Self
-pub const fn shadcn::ChartXy::axes(self, bool) -> Self
-pub const fn shadcn::ChartXy::axes(self, bool) -> Self
+pub const fn shadcn::ChartXy::horizontal_grid(self, bool) -> Self
+pub const fn shadcn::ChartXy::horizontal_grid(self, bool) -> Self
+pub const fn shadcn::ChartXy::x_tick_margin(self, core::option::Option<f32>) -> Self
+pub const fn shadcn::ChartXy::x_tick_margin(self, core::option::Option<f32>) -> Self
+pub const fn shadcn::ChartXy::y_axis(self, bool) -> Self
+pub const fn shadcn::ChartXy::y_axis(self, bool) -> Self
 pub const fn shadcn::CodeBlockContentProps::line_numbers(self, bool) -> Self
 pub const fn shadcn::CodeBlockContentProps::line_numbers(self, bool) -> Self
 pub const fn shadcn::CodeBlockContentProps::start_line(self, usize) -> Self
@@ -7871,6 +7896,7 @@ pub const fn shadcn::design::AlertParts::corner(self, shadcn::design::Corner) ->
 pub const fn shadcn::design::AlertParts::icon_gap(self, f32) -> Self
 pub const fn shadcn::design::AlertParts::icon_top(self, f32) -> Self
 pub const fn shadcn::design::AlertParts::padding(self, [f32; 2]) -> Self
+pub const fn shadcn::design::AlertParts::paragraph_gap(self, f32) -> Self
 pub const fn shadcn::design::AlertParts::title(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::AttachmentParts::corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::AttachmentParts::insets(self, shadcn::design::AttachmentInsets) -> Self
@@ -7906,9 +7932,11 @@ pub const fn shadcn::design::CardParts::spacing(self, f32) -> Self
 pub const fn shadcn::design::CardParts::title(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::ChartParts::tooltip(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::CheckParts::corner(self, shadcn::design::Corner) -> Self
+pub const fn shadcn::design::CheckParts::off(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::CheckParts::radio_checked(self, shadcn::design::RadioChecked) -> Self
 pub const fn shadcn::design::CheckParts::radio_gap(self, f32) -> Self
 pub const fn shadcn::design::ChoiceCardParts::checked_border(self, shadcn::theme::Tone) -> Self
+pub const fn shadcn::design::ChoiceCardParts::checked_fill(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::ChoiceCardParts::corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::ChoiceCardParts::padding(self, f32) -> Self
 pub const fn shadcn::design::CloseParts::dialog(self, f32) -> Self
@@ -7934,6 +7962,7 @@ pub const fn shadcn::design::CommandParts::heading_text(self, shadcn::design::Te
 pub const fn shadcn::design::CommandParts::input_height(self, f32) -> Self
 pub const fn shadcn::design::CommandParts::input_start(self, f32) -> Self
 pub const fn shadcn::design::CommandParts::item(self, shadcn::design::Corner) -> Self
+pub const fn shadcn::design::CommandParts::item_in_dialog(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::CommandParts::item_padding(self, [f32; 2]) -> Self
 pub const fn shadcn::design::ControlBox::corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::ControlBox::height(self, f32) -> Self
@@ -7948,7 +7977,9 @@ pub const fn shadcn::design::Corners::modal(self, shadcn::design::Corner) -> Sel
 pub const fn shadcn::design::Corners::popup(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::Density::menu(self, shadcn::design::MenuDensity) -> Self
 pub const fn shadcn::design::DialogParts::alert_gap(self, f32) -> Self
+pub const fn shadcn::design::DialogParts::alert_glyph(self, f32) -> Self
 pub const fn shadcn::design::DialogParts::alert_max_width(self, f32) -> Self
+pub const fn shadcn::design::DialogParts::alert_media(self, f32) -> Self
 pub const fn shadcn::design::DialogParts::footer(self, shadcn::design::Footer) -> Self
 pub const fn shadcn::design::DialogParts::max_width(self, f32) -> Self
 pub const fn shadcn::design::DrawerParts::frame(self, shadcn::design::DrawerFrame) -> Self
@@ -7976,6 +8007,7 @@ pub const fn shadcn::design::Field::multiline_padding(self, [f32; 2]) -> Self
 pub const fn shadcn::design::Field::padding(self, [f32; 2]) -> Self
 pub const fn shadcn::design::FieldParts::group_gap(self, f32) -> Self
 pub const fn shadcn::design::FieldParts::legend_margin(self, f32) -> Self
+pub const fn shadcn::design::FieldParts::title(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::Focus::ring(self, f32) -> Self
 pub const fn shadcn::design::Focus::ring_alpha(self, f32) -> Self
 pub const fn shadcn::design::HoverCardParts::corner(self, shadcn::design::Corner) -> Self
@@ -7987,6 +8019,8 @@ pub const fn shadcn::design::InputGroupParts::block_x(self, f32) -> Self
 pub const fn shadcn::design::InputGroupParts::button_sm(self, core::option::Option<shadcn::design::ControlBox>) -> Self
 pub const fn shadcn::design::InputGroupParts::button_xs(self, shadcn::design::ControlBox) -> Self
 pub const fn shadcn::design::InputGroupParts::control_beside(self, f32) -> Self
+pub const fn shadcn::design::InputGroupParts::icon_sm_size(self, f32) -> Self
+pub const fn shadcn::design::InputGroupParts::icon_xs_corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::InputGroupParts::inline_x(self, f32) -> Self
 pub const fn shadcn::design::InputGroupParts::kbd_corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::InputGroupParts::pull_button(self, f32) -> Self
@@ -8018,6 +8052,8 @@ pub const fn shadcn::design::Level::shadow(self, shadcn::theme::ShadowStep) -> S
 pub const fn shadcn::design::MenuDensity::content(self, f32) -> Self
 pub const fn shadcn::design::MenuDensity::item(self, [f32; 2]) -> Self
 pub const fn shadcn::design::MenuParts::frame(self, shadcn::design::MenuFrame) -> Self
+pub const fn shadcn::design::MenuParts::min_width(self, f32) -> Self
+pub const fn shadcn::design::MenuParts::separator(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::MenubarParts::corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::MenubarParts::gap(self, f32) -> Self
 pub const fn shadcn::design::MenubarParts::height(self, f32) -> Self
@@ -8114,6 +8150,7 @@ pub const fn shadcn::design::SelectParts::native_icon_end(self, f32) -> Self
 pub const fn shadcn::design::SelectParts::small_corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::SelectParts::trigger_end(self, f32) -> Self
 pub const fn shadcn::design::SelectParts::trigger_x(self, shadcn::design::SelectPadding) -> Self
+pub const fn shadcn::design::SheetParts::close_offset(self, f32) -> Self
 pub const fn shadcn::design::SheetParts::shadow(self, shadcn::theme::ShadowStep) -> Self
 pub const fn shadcn::design::SidebarParts::adornment_top(self, [f32; 3]) -> Self
 pub const fn shadcn::design::SidebarParts::content_gap(self, f32) -> Self
@@ -8156,7 +8193,9 @@ pub const fn shadcn::design::SwitchParts::corner(self, shadcn::design::Corner) -
 pub const fn shadcn::design::SwitchParts::off(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::SwitchParts::thumb(self, [f32; 2]) -> Self
 pub const fn shadcn::design::SwitchParts::thumb_shadow(self, shadcn::theme::ShadowStep) -> Self
+pub const fn shadcn::design::SwitchParts::thumb_small(self, [f32; 2]) -> Self
 pub const fn shadcn::design::SwitchParts::track(self, [f32; 2]) -> Self
+pub const fn shadcn::design::SwitchParts::track_small(self, [f32; 2]) -> Self
 pub const fn shadcn::design::SwitchParts::unchecked_offset(self, f32) -> Self
 pub const fn shadcn::design::TableParts::head(self, f32) -> Self
 pub const fn shadcn::design::TabsParts::active_shadow(self, shadcn::theme::ShadowStep) -> Self
@@ -8189,6 +8228,7 @@ pub const fn shadcn::design::TogglePadding::new(f32, f32, f32) -> Self
 pub const fn shadcn::design::ToggleParts::joined_padding(self, f32) -> Self
 pub const fn shadcn::design::ToggleParts::padding(self, shadcn::design::TogglePadding) -> Self
 pub const fn shadcn::design::ToggleParts::small_glyph(self, f32) -> Self
+pub const fn shadcn::design::ToggleParts::small_text(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::TooltipParts::arrow(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::TooltipParts::corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::TooltipParts::side_shift(self, f32) -> Self
@@ -8284,6 +8324,7 @@ pub const shadcn::design::Corners::SQUARE: Self
 pub const shadcn::design::INVALID: shadcn::design::Invalid
 pub const shadcn::design::LYRA: shadcn::design::Design
 pub const shadcn::design::MAIA: shadcn::design::Design
+pub const shadcn::design::MIRA: shadcn::design::Design
 pub const shadcn::design::NOVA: shadcn::design::Design
 pub const shadcn::design::VEGA: shadcn::design::Design
 pub const shadcn::icons::IconRole::ALL: &'static [shadcn::icons::IconRole]
@@ -8665,6 +8706,8 @@ pub fn shadcn::ButtonVariant::fmt(&self, &mut core::fmt::Formatter<'_>) -> core:
 pub fn shadcn::ButtonVariant::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn shadcn::CalendarHeadingCx<'s>::child(&self, impl gui::element::IntoElement) -> shadcn::CalendarHeadingPart<'s>
 pub fn shadcn::CalendarHeadingCx<'s>::child(&self, impl gui::element::IntoElement) -> shadcn::CalendarHeadingPart<'s>
+pub fn shadcn::CalendarHeadingCx<'s>::label(&self) -> shadcn::CalendarHeadingPart<'s>
+pub fn shadcn::CalendarHeadingCx<'s>::label(&self) -> shadcn::CalendarHeadingPart<'s>
 pub fn shadcn::CalendarHeadingCx<'s>::month_select(&self) -> shadcn::CalendarHeadingPart<'s>
 pub fn shadcn::CalendarHeadingCx<'s>::month_select(&self) -> shadcn::CalendarHeadingPart<'s>
 pub fn shadcn::CalendarHeadingCx<'s>::row(&self, impl core::iter::traits::collect::IntoIterator<Item = shadcn::CalendarHeadingPart<'s>>) -> gui::element::Div
@@ -9642,6 +9685,8 @@ pub fn shadcn::MenuSlot<F>::from(shadcn::MenuTrigger<F>) -> Self
 pub fn shadcn::MenuSlot<F>::from(shadcn::MenuTrigger<F>) -> Self
 pub fn shadcn::MenuTrigger<F>::clone(&self) -> shadcn::MenuTrigger<F>
 pub fn shadcn::MenuTrigger<F>::clone(&self) -> shadcn::MenuTrigger<F>
+pub fn shadcn::MenuTrigger<F>::wrap<E: gui::element::IntoElement>(self, impl core::ops::function::Fn(gui::element::Element) -> E + 'static) -> Self
+pub fn shadcn::MenuTrigger<F>::wrap<E: gui::element::IntoElement>(self, impl core::ops::function::Fn(gui::element::Element) -> E + 'static) -> Self
 pub fn shadcn::MenubarRoot::child(self, shadcn::BarMenu) -> Self
 pub fn shadcn::MenubarRoot::child(self, shadcn::BarMenu) -> Self
 pub fn shadcn::MenubarRoot::clone(&self) -> shadcn::MenubarRoot
@@ -9770,6 +9815,8 @@ pub fn shadcn::ModalPanel<'_, K>::style_and_bindings(&mut self) -> (&mut gui::st
 pub fn shadcn::ModalPanel<'_, K>::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
 pub fn shadcn::ModalPanel<'_, K>::title_style(self, impl core::ops::function::FnOnce(gui::element::Text) -> gui::element::Text) -> Self
 pub fn shadcn::ModalPanel<'_, K>::title_style(self, impl core::ops::function::FnOnce(gui::element::Text) -> gui::element::Text) -> Self
+pub fn shadcn::ModalPanel<'_, shadcn::AlertDialogProps>::media(self, gui::icon::Icon) -> Self
+pub fn shadcn::ModalPanel<'_, shadcn::AlertDialogProps>::media(self, gui::icon::Icon) -> Self
 pub fn shadcn::ModalPanel<'_, shadcn::DialogProps>::close_button(self, bool) -> Self
 pub fn shadcn::ModalPanel<'_, shadcn::DialogProps>::close_button(self, bool) -> Self
 pub fn shadcn::ModalPanel<'_, shadcn::SheetSide>::close_button(self, bool) -> Self
@@ -10690,6 +10737,8 @@ pub fn shadcn::Switch::on_change(self, impl core::convert::Into<gui::component::
 pub fn shadcn::Switch::on_change(self, impl core::convert::Into<gui::component::Callback<bool>>) -> Self
 pub fn shadcn::Switch::required<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn shadcn::Switch::required<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn shadcn::Switch::small<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn shadcn::Switch::small<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn shadcn::TableRow::child(self, impl gui::element::IntoElement) -> Self
 pub fn shadcn::TableRow::child(self, impl gui::element::IntoElement) -> Self
 pub fn shadcn::TableRow::children<E: gui::element::IntoElement>(self, impl core::iter::traits::collect::IntoIterator<Item = E>) -> Self
@@ -11082,7 +11131,8 @@ pub fn shadcn::base_parts::Parts<'_, K>::named(self, &'static str) -> Self
 pub fn shadcn::base_parts::Parts<'_, K>::node_interaction(&self) -> core::option::Option<gui::interact::Interaction>
 pub fn shadcn::base_parts::Parts<'_, K>::on_click(self, impl core::ops::function::Fn(&gui::events::ClickEvent) + 'static) -> Self
 pub fn shadcn::base_parts::Parts<'_, K>::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
-pub fn shadcn::base_parts::Parts<'_, shadcn::AlertScope>::description(self, impl for<'s> core::ops::function::FnOnce(shadcn::base_parts::Parts<'s, shadcn::base_parts::Content>) -> shadcn::base_parts::Parts<'s, shadcn::base_parts::Content>) -> Self
+pub fn shadcn::base_parts::Parts<'_, shadcn::AlertDescription>::paragraphs<E: gui::element::IntoElement>(self, impl core::iter::traits::collect::IntoIterator<Item = E>) -> Self
+pub fn shadcn::base_parts::Parts<'_, shadcn::AlertScope>::description(self, impl for<'s> core::ops::function::FnOnce(shadcn::base_parts::Parts<'s, shadcn::AlertDescription>) -> shadcn::base_parts::Parts<'s, shadcn::AlertDescription>) -> Self
 pub fn shadcn::base_parts::Parts<'_, shadcn::AlertScope>::title(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn shadcn::base_parts::Parts<'_, shadcn::AttachmentActions>::action(self, gui::icon::Icon) -> Self
 pub fn shadcn::base_parts::Parts<'_, shadcn::AttachmentActions>::action_with(self, gui::icon::Icon, impl for<'s> core::ops::function::FnOnce(shadcn::base_parts::Parts<'s, shadcn::base_parts::Content>) -> shadcn::base_parts::Parts<'s, shadcn::base_parts::Content>) -> Self
@@ -11181,9 +11231,11 @@ pub fn shadcn::code_block_copy_button<M>(impl gui::value::IntoValue<alloc::strin
 pub fn shadcn::collapsible::collapsible<M>(impl core::convert::Into<gui::component::Bind<bool>>, impl gui::value::IntoValue<shadcn::CollapsibleOptions, M>, impl for<'s> core::ops::function::FnOnce(shadcn::CollapsibleCx<'s>) -> gui::element::Div + core::clone::Clone + 'static) -> gui::component::ComponentElement
 pub fn shadcn::collapsible<M>(impl core::convert::Into<gui::component::Bind<bool>>, impl gui::value::IntoValue<shadcn::CollapsibleOptions, M>, impl for<'s> core::ops::function::FnOnce(shadcn::CollapsibleCx<'s>) -> gui::element::Div + core::clone::Clone + 'static) -> gui::component::ComponentElement
 pub fn shadcn::combobox::combobox<M: shadcn::SelectModel>(impl core::convert::Into<gui::element::Div>, shadcn::ComboboxList) -> shadcn::ComboboxRoot<M>
+pub fn shadcn::combobox::combobox_input<M: shadcn::SelectModel>(shadcn::ComboboxList) -> shadcn::ComboboxRoot<M>
 pub fn shadcn::combobox::combobox_items<M>(impl gui::value::IntoValue<alloc::sync::Arc<alloc::vec::Vec<primitives::command::CommandSection>>, M>, impl core::ops::function::Fn(&primitives::command::CommandItem, gui::element::Div, gui::element::Element) -> gui::element::Div + 'static) -> shadcn::ComboboxItems
 pub fn shadcn::combobox::combobox_list<M>(impl gui::value::IntoValue<alloc::string::String, M>, shadcn::ComboboxItems) -> shadcn::ComboboxList
 pub fn shadcn::combobox<M: shadcn::SelectModel>(impl core::convert::Into<gui::element::Div>, shadcn::ComboboxList) -> shadcn::ComboboxRoot<M>
+pub fn shadcn::combobox_input<M: shadcn::SelectModel>(shadcn::ComboboxList) -> shadcn::ComboboxRoot<M>
 pub fn shadcn::combobox_items<M>(impl gui::value::IntoValue<alloc::sync::Arc<alloc::vec::Vec<primitives::command::CommandSection>>, M>, impl core::ops::function::Fn(&primitives::command::CommandItem, gui::element::Div, gui::element::Element) -> gui::element::Div + 'static) -> shadcn::ComboboxItems
 pub fn shadcn::combobox_list<M>(impl gui::value::IntoValue<alloc::string::String, M>, shadcn::ComboboxItems) -> shadcn::ComboboxList
 pub fn shadcn::command() -> shadcn::CommandRoot
@@ -12399,11 +12451,13 @@ pub shadcn::ChartSeries::label: alloc::string::String
 pub shadcn::ChartTooltipItem::color: gui::color::Color
 pub shadcn::ChartTooltipItem::label: alloc::string::String
 pub shadcn::ChartTooltipItem::value: alloc::string::String
-pub shadcn::ChartXy::axes: bool
 pub shadcn::ChartXy::config: alloc::vec::Vec<shadcn::ChartSeries>
 pub shadcn::ChartXy::crosshair: core::option::Option<shadcn::ChartCrosshair>
+pub shadcn::ChartXy::horizontal_grid: bool
 pub shadcn::ChartXy::mark: shadcn::ChartMark
 pub shadcn::ChartXy::rows: alloc::vec::Vec<shadcn::ChartRow>
+pub shadcn::ChartXy::x_tick_margin: core::option::Option<f32>
+pub shadcn::ChartXy::y_axis: bool
 pub shadcn::ChartXy::y_ticks: core::option::Option<f32>
 pub shadcn::CodeBlockContentProps::line_numbers: bool
 pub shadcn::CodeBlockContentProps::start_line: usize
@@ -12721,11 +12775,13 @@ pub shadcn::chart::ChartSeries::label: alloc::string::String
 pub shadcn::chart::ChartTooltipItem::color: gui::color::Color
 pub shadcn::chart::ChartTooltipItem::label: alloc::string::String
 pub shadcn::chart::ChartTooltipItem::value: alloc::string::String
-pub shadcn::chart::ChartXy::axes: bool
 pub shadcn::chart::ChartXy::config: alloc::vec::Vec<shadcn::ChartSeries>
 pub shadcn::chart::ChartXy::crosshair: core::option::Option<shadcn::ChartCrosshair>
+pub shadcn::chart::ChartXy::horizontal_grid: bool
 pub shadcn::chart::ChartXy::mark: shadcn::ChartMark
 pub shadcn::chart::ChartXy::rows: alloc::vec::Vec<shadcn::ChartRow>
+pub shadcn::chart::ChartXy::x_tick_margin: core::option::Option<f32>
+pub shadcn::chart::ChartXy::y_axis: bool
 pub shadcn::chart::ChartXy::y_ticks: core::option::Option<f32>
 pub shadcn::code_block::CodeBlockContentProps::line_numbers: bool
 pub shadcn::code_block::CodeBlockContentProps::start_line: usize
@@ -12758,6 +12814,7 @@ pub shadcn::design::AlertParts::corner: shadcn::design::Corner
 pub shadcn::design::AlertParts::icon_gap: f32
 pub shadcn::design::AlertParts::icon_top: f32
 pub shadcn::design::AlertParts::padding: [f32; 2]
+pub shadcn::design::AlertParts::paragraph_gap: f32
 pub shadcn::design::AlertParts::title: shadcn::design::TextRole
 pub shadcn::design::AttachmentInsets::default_size: f32
 pub shadcn::design::AttachmentInsets::sm: f32
@@ -12798,9 +12855,11 @@ pub shadcn::design::Case::AsWritten
 pub shadcn::design::Case::Upper
 pub shadcn::design::ChartParts::tooltip: shadcn::design::Corner
 pub shadcn::design::CheckParts::corner: shadcn::design::Corner
+pub shadcn::design::CheckParts::off: shadcn::theme::Tone
 pub shadcn::design::CheckParts::radio_checked: shadcn::design::RadioChecked
 pub shadcn::design::CheckParts::radio_gap: f32
 pub shadcn::design::ChoiceCardParts::checked_border: shadcn::theme::Tone
+pub shadcn::design::ChoiceCardParts::checked_fill: shadcn::theme::Tone
 pub shadcn::design::ChoiceCardParts::corner: shadcn::design::Corner
 pub shadcn::design::ChoiceCardParts::padding: f32
 pub shadcn::design::CloseParts::dialog: f32
@@ -12826,6 +12885,7 @@ pub shadcn::design::CommandParts::heading_text: shadcn::design::TextRole
 pub shadcn::design::CommandParts::input_height: f32
 pub shadcn::design::CommandParts::input_start: f32
 pub shadcn::design::CommandParts::item: shadcn::design::Corner
+pub shadcn::design::CommandParts::item_in_dialog: shadcn::design::Corner
 pub shadcn::design::CommandParts::item_padding: [f32; 2]
 pub shadcn::design::ControlBox::corner: shadcn::design::Corner
 pub shadcn::design::ControlBox::height: f32
@@ -12858,7 +12918,9 @@ pub shadcn::design::Design::space: shadcn::design::Space
 pub shadcn::design::Design::spacing: shadcn::design::Spacing
 pub shadcn::design::Design::text: shadcn::design::TextRoles
 pub shadcn::design::DialogParts::alert_gap: f32
+pub shadcn::design::DialogParts::alert_glyph: f32
 pub shadcn::design::DialogParts::alert_max_width: f32
+pub shadcn::design::DialogParts::alert_media: f32
 pub shadcn::design::DialogParts::footer: shadcn::design::Footer
 pub shadcn::design::DialogParts::max_width: f32
 pub shadcn::design::DrawerFrame::Edge
@@ -12895,6 +12957,7 @@ pub shadcn::design::FieldKind::Outline
 pub shadcn::design::FieldKind::Underline
 pub shadcn::design::FieldParts::group_gap: f32
 pub shadcn::design::FieldParts::legend_margin: f32
+pub shadcn::design::FieldParts::title: shadcn::design::TextRole
 pub shadcn::design::FieldTransition::AllColors
 pub shadcn::design::FieldTransition::TextAndBorder
 pub shadcn::design::FieldTransition::TextAndRing
@@ -12918,6 +12981,8 @@ pub shadcn::design::InputGroupParts::block_x: f32
 pub shadcn::design::InputGroupParts::button_sm: core::option::Option<shadcn::design::ControlBox>
 pub shadcn::design::InputGroupParts::button_xs: shadcn::design::ControlBox
 pub shadcn::design::InputGroupParts::control_beside: f32
+pub shadcn::design::InputGroupParts::icon_sm_size: f32
+pub shadcn::design::InputGroupParts::icon_xs_corner: shadcn::design::Corner
 pub shadcn::design::InputGroupParts::inline_x: f32
 pub shadcn::design::InputGroupParts::kbd_corner: shadcn::design::Corner
 pub shadcn::design::InputGroupParts::pull_button: f32
@@ -12956,6 +13021,8 @@ pub shadcn::design::MenuDensity::item: [f32; 2]
 pub shadcn::design::MenuFrame::Flush
 pub shadcn::design::MenuFrame::Padded
 pub shadcn::design::MenuParts::frame: shadcn::design::MenuFrame
+pub shadcn::design::MenuParts::min_width: f32
+pub shadcn::design::MenuParts::separator: shadcn::theme::Tone
 pub shadcn::design::MenubarParts::corner: shadcn::design::Corner
 pub shadcn::design::MenubarParts::gap: f32
 pub shadcn::design::MenubarParts::height: f32
@@ -13059,6 +13126,7 @@ pub shadcn::design::SelectParts::native_icon_end: f32
 pub shadcn::design::SelectParts::small_corner: shadcn::design::Corner
 pub shadcn::design::SelectParts::trigger_end: f32
 pub shadcn::design::SelectParts::trigger_x: shadcn::design::SelectPadding
+pub shadcn::design::SheetParts::close_offset: f32
 pub shadcn::design::SheetParts::shadow: shadcn::theme::ShadowStep
 pub shadcn::design::SidebarParts::adornment_top: [f32; 3]
 pub shadcn::design::SidebarParts::content_gap: f32
@@ -13105,7 +13173,9 @@ pub shadcn::design::SwitchParts::corner: shadcn::design::Corner
 pub shadcn::design::SwitchParts::off: shadcn::theme::Tone
 pub shadcn::design::SwitchParts::thumb: [f32; 2]
 pub shadcn::design::SwitchParts::thumb_shadow: shadcn::theme::ShadowStep
+pub shadcn::design::SwitchParts::thumb_small: [f32; 2]
 pub shadcn::design::SwitchParts::track: [f32; 2]
+pub shadcn::design::SwitchParts::track_small: [f32; 2]
 pub shadcn::design::SwitchParts::unchecked_offset: f32
 pub shadcn::design::TableParts::head: f32
 pub shadcn::design::TabsParts::active_shadow: shadcn::theme::ShadowStep
@@ -13141,6 +13211,7 @@ pub shadcn::design::TogglePadding::sm: f32
 pub shadcn::design::ToggleParts::joined_padding: f32
 pub shadcn::design::ToggleParts::padding: shadcn::design::TogglePadding
 pub shadcn::design::ToggleParts::small_glyph: f32
+pub shadcn::design::ToggleParts::small_text: shadcn::design::TextRole
 pub shadcn::design::TooltipParts::arrow: shadcn::design::Corner
 pub shadcn::design::TooltipParts::corner: shadcn::design::Corner
 pub shadcn::design::TooltipParts::side_shift: f32
@@ -14126,6 +14197,7 @@ shape struct shadcn::ThemeHandle opaque private_fields
 shape struct shadcn::accordion::AccordionCx opaque private_fields
 shape struct shadcn::accordion::AccordionItem opaque private_fields
 shape struct shadcn::accordion::SectionCx opaque private_fields
+shape struct shadcn::alert::AlertDescription non_exhaustive
 shape struct shadcn::alert::AlertScope opaque private_fields
 shape struct shadcn::alert_dialog::AlertDialogProps non_exhaustive
 shape struct shadcn::attachment::Attachment opaque private_fields

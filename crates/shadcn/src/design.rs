@@ -22,7 +22,7 @@ macro_rules! presets {
     };
 }
 
-presets!(vega::VEGA, nova::NOVA, maia::MAIA, lyra::LYRA);
+presets!(vega::VEGA, nova::NOVA, maia::MAIA, lyra::LYRA, mira::MIRA);
 
 use std::time::Duration;
 

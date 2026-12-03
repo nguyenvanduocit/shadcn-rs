@@ -209,12 +209,19 @@ pub const VEGA: Design = Design {
         textarea: super::TextareaParts {
             corner: Corner::Step(Md),
         },
-        sheet: super::SheetParts { shadow: ShadowStep::Lg },
+        sheet: super::SheetParts {
+            close_offset: 16.0,
+            shadow: ShadowStep::Lg,
+        },
         field_layout: super::FieldParts {
+            title: TextRole {
+                leading: Leading::Snug,
+                ..TextRole::step(TextStep::Sm, MEDIUM)
+            },
             group_gap: 28.0,
             legend_margin: 12.0,
         },
-        number_field: super::NumberFieldParts { shadow: ShadowStep::Sm },
+        number_field: super::NumberFieldParts { shadow: ShadowStep::Xs },
         button: super::ButtonParts { icon_sm_glyph: 16.0 },
         item: super::ItemParts {
             padding: [16.0, 14.0],
@@ -257,6 +264,7 @@ pub const VEGA: Design = Design {
             frame: AccordionFrame::Divided { trigger_y: 16.0 },
         },
         alert: AlertParts {
+            paragraph_gap: 16.0,
             padding: [16.0, 12.0],
             icon_gap: 10.0,
             icon_top: 2.0,
@@ -281,7 +289,10 @@ pub const VEGA: Design = Design {
             // `cn-card`: `text-sm`.
             body: Some(TextRole::step(TextStep::Sm, NORMAL)),
             // `cn-card-title`: `text-base leading-normal font-medium`.
-            title: TextRole::step(TextStep::Base, MEDIUM),
+            title: TextRole {
+                leading: Leading::Normal,
+                ..TextRole::step(TextStep::Base, MEDIUM)
+            },
             // `cn-card-header`: `gap-1`.
             header_gap: 4.0,
             footer: Footer::Plain,
@@ -289,6 +300,10 @@ pub const VEGA: Design = Design {
         // `cn-field-label`: `*:data-[slot=field]:p-3`, `has-data-checked:border-primary/30
         // dark:has-data-checked:border-primary/20`.
         choice_card: ChoiceCardParts {
+            checked_fill: Tone {
+                light: Ink::Alpha(Primary, 0.05),
+                dark: Ink::Alpha(Primary, 0.1),
+            },
             corner: Corner::Step(Md),
             padding: 12.0,
             checked_border: Tone {
@@ -297,6 +312,10 @@ pub const VEGA: Design = Design {
             },
         },
         check: CheckParts {
+            off: Tone {
+                light: Ink::Clear,
+                dark: Ink::Alpha(Input, 0.3),
+            },
             radio_gap: 12.0,
             corner: Corner::Px(4.0),
             // `cn-radio-group-item`: `data-checked:bg-primary`; its indicator icon `size-2`.
@@ -309,8 +328,8 @@ pub const VEGA: Design = Design {
         // `cn-code-block-content`: `px-4 py-4`, `size=sm`: `px-3 py-3`.
         code_block: CodeBlockParts {
             corner_small: Corner::Step(Lg),
-            action_inset: 8.0,
-            action_inset_small: 6.0,
+            action_inset: 12.0,
+            action_inset_small: 8.0,
             corner: Corner::Step(Lg),
             inset: 16.0,
             inset_small: 12.0,
@@ -319,6 +338,7 @@ pub const VEGA: Design = Design {
             title_glyph_small: 14.0,
         },
         command: CommandParts {
+            item_in_dialog: Corner::Step(Lg),
             input_height: 32.0,
             corner: Corner::Step(Xl),
             input_start: 8.0,
@@ -329,17 +349,19 @@ pub const VEGA: Design = Design {
             item: Corner::Step(Sm),
         },
         dialog: DialogParts {
-            max_width: 512.0,
+            alert_glyph: 32.0,
+            alert_media: 64.0,
+            max_width: 448.0,
             alert_max_width: 512.0,
-            alert_gap: 16.0,
+            alert_gap: 24.0,
             footer: Footer::Plain,
         },
         drawer: DrawerParts {
             frame: DrawerFrame::Edge {
-                corner: Corner::Px(10.0),
+                corner: Corner::Step(Xl),
             },
             shadow: ShadowStep::None,
-            handle: 8.0,
+            handle: 6.0,
         },
         empty: EmptyParts {
             media_corner: Corner::Step(Lg),
@@ -374,6 +396,8 @@ pub const VEGA: Design = Design {
                 padding_x: 6.0,
                 corner: Corner::Plus(Lg, -5.0),
             },
+            icon_sm_size: 32.0,
+            icon_xs_corner: Corner::Plus(Lg, -5.0),
             button_sm: None,
             // `cn-input-group-addon-align-block-end`: `px-2.5 pb-2 [.border-t]:pt-2` (block-start alike).
             block_x: 10.0,
@@ -394,6 +418,8 @@ pub const VEGA: Design = Design {
             text: TextSize::Step(TextStep::Xs),
         },
         menu: MenuParts {
+            separator: Tone::role(crate::theme::ColorRole::Border),
+            min_width: 128.0,
             frame: MenuFrame::Padded,
         },
         menubar: MenubarParts {
@@ -407,7 +433,7 @@ pub const VEGA: Design = Design {
         },
         nav: NavParts {
             link_padding: [8.0; 2],
-            link_gap: 4.0,
+            link_gap: 6.0,
             trigger_padding: [16.0, 8.0],
             trigger_text: TextRole::step(TextStep::Sm, MEDIUM),
             viewport: Corner::Step(Lg),
@@ -416,6 +442,7 @@ pub const VEGA: Design = Design {
             shadow: ShadowStep::Sm,
         },
         toggle: super::ToggleParts {
+            small_text: TextRole::step(TextStep::Sm, MEDIUM),
             small_glyph: 16.0,
             padding: super::TogglePadding::new(10.0, 10.0, 10.0),
             joined_padding: 8.0,
@@ -483,6 +510,8 @@ pub const VEGA: Design = Design {
             hit_slop: 0.0,
         },
         switch: SwitchParts {
+            thumb_small: [12.0, 12.0],
+            track_small: [24.0, 14.0],
             off: Tone {
                 light: Ink::Role(Input),
                 dark: Ink::Alpha(Input, 0.8),

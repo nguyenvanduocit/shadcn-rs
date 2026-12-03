@@ -1743,6 +1743,56 @@ fn typing_in_a_closed_combobox_with_a_value_highlights_the_first_match_not_the_c
 }
 
 #[test]
+fn combobox_only_clears_selection_on_a_user_edit_to_an_empty_inline_field() {
+    for inline in [false, true] {
+        let value = Signal::new(Some("grapes".to_owned()));
+        let open = Signal::new(false);
+        let mut s = scenario(move || combobox_ui_with(value, open, ComboboxConfig::REKA.editable_selection(inline)));
+        let c = combo();
+        s.act("focus", || c.field().focus.focus());
+        s.settle().expect("settled");
+        s.act("clear search programmatically", || c.clear_search());
+        s.settle().expect("settled");
+        assert_eq!(text_of(c.field()), "");
+        assert_eq!(value.get_untracked().as_deref(), Some("grapes"));
+        s.act("restore display", || c.reset_text());
+        s.settle().expect("settled");
+        assert_eq!(text_of(c.field()), "grapes");
+        let all = Modifiers::default()
+            .command(cfg!(target_os = "macos"))
+            .control(!cfg!(target_os = "macos"));
+        s.shortcut('a', all);
+        plain(&mut s, NamedKey::Backspace);
+        assert_eq!(text_of(c.field()), "");
+        assert_eq!(value.get_untracked().as_deref(), (!inline).then_some("grapes"));
+        plain(&mut s, NamedKey::Escape);
+        assert_eq!(text_of(c.field()), if inline { "" } else { "grapes" });
+    }
+}
+
+#[test]
+fn combobox_chip_backspace_waits_for_composition_and_committed_text_to_clear() {
+    let value = Signal::new(vec!["apple".to_owned(), "banana".to_owned()]);
+    let open = Signal::new(true);
+    let mut s = scenario(move || combobox_ui_with(value, open, ComboboxConfig::REKA.editable_selection(true)));
+    let c = COMBO_MANY.get().expect("the combobox");
+    s.act("focus", || c.field().focus.focus());
+    s.settle().expect("settled");
+    s.compose("か");
+    s.settle().expect("settled");
+    assert!(c.field().edit.with_untracked(|edit| edit.preedit().is_some()));
+    plain(&mut s, NamedKey::Backspace);
+    assert_eq!(value.get_untracked(), ["apple", "banana"]);
+    s.commit("か");
+    s.settle().expect("settled");
+    plain(&mut s, NamedKey::Backspace);
+    assert_eq!(text_of(c.field()), "");
+    assert_eq!(value.get_untracked(), ["apple", "banana"]);
+    plain(&mut s, NamedKey::Backspace);
+    assert_eq!(value.get_untracked(), ["apple"]);
+}
+
+#[test]
 fn a_composing_input_method_keeps_the_combobox_keys() {
     let value = Signal::new(None);
     let open = Signal::new(true);

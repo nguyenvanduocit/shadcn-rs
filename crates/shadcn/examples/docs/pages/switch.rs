@@ -61,7 +61,8 @@ pub fn render() -> Render {
                             .child(
                                 switch()
                                     .model(bluetooth)
-                                    .class(move |d| d.when(bluetooth.get(), |d| d.background(blue))),
+                                    .into_element()
+                                    .restyle(move |s| if bluetooth.get() { s.background(blue()) } else { s }),
                             )
                             .child(label("Bluetooth")),
                     )
@@ -108,7 +109,8 @@ pub fn render() -> Render {
                             .child(
                                 switch()
                                     .model(focus_mode)
-                                    .class(move |d| d.when(focus_mode.get(), |d| d.background(blue))),
+                                    .into_element()
+                                    .restyle(move |s| if focus_mode.get() { s.background(blue()) } else { s }),
                             ),
                     ),
             )),

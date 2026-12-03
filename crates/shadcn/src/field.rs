@@ -547,12 +547,7 @@ pub fn field_label_card<M>(field: FieldStack, checked: impl gui::value::IntoValu
                 t.colors().border
             }
         })
-        .background(move || {
-            checked.get().then(|| {
-                let colors = t.colors();
-                colors.primary.opacity(if colors.dark { 0.1 } else { 0.05 })
-            })
-        })
+        .background(move || checked.get().then(|| t.ink(design.choice_card().checked_fill)))
         .child(field.padding(move || design.choice_card().padding))
 }
 
@@ -561,15 +556,21 @@ pub fn field_label_card<M>(field: FieldStack, checked: impl gui::value::IntoValu
 pub fn field_title<M>(title: impl IntoValue<String, M>) -> Div {
     let design = crate::use_design();
     let t = use_theme();
+    let title = Prop(title.into_value());
     div()
         .named("field-title")
         .display(Display::Flex)
         .align_items(Align::Center)
         .gap(8.0)
-        .text_size(move || t.text(design.text().label).size)
-        .line_height(LineHeight::Relative(1.375))
-        .font_weight(500)
-        .child(Prop(title.into_value()).text())
+        .provide_content(t.bind_text(move || design.field_layout().title))
+        .child(gui::text_bound(move || {
+            let value = title.get();
+            if t.text(design.field_layout().title).uppercase {
+                value.to_uppercase()
+            } else {
+                value
+            }
+        }))
 }
 
 /// A rule between fields, with optional words on it ("Or continue with").

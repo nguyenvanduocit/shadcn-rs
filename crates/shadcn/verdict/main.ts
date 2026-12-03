@@ -341,7 +341,28 @@ async function mount() {
   }
   mounting = false
   await settleCapture(specimen)
+  const selector = params.get("selector")
+  if (selector) isolateSelection(specimen, selector)
   await finishImages(specimen, preloads)
+}
+
+function isolateSelection(specimen: HTMLElement, selector: string) {
+  const matches = specimen.querySelectorAll<HTMLElement>(selector)
+  if (matches.length !== 1) throw new Error(`Expected one specimen for ${selector}`)
+  const selected = matches[0]
+  // Hide each sibling's entire paint subtree without changing flex allocation,
+  // inherited styling, or the selected element's own ring and shadow.
+  for (let node = selected; node !== specimen; node = node.parentElement!) {
+    for (const sibling of node.parentElement!.children) {
+      if (sibling !== node && (sibling instanceof HTMLElement || sibling instanceof SVGElement)) {
+        sibling.style.setProperty("opacity", "0", "important")
+      }
+    }
+  }
+  const box = selected.getBoundingClientRect()
+  specimen.style.position = "relative"
+  specimen.style.left = `${32 - (box.left + scrollX)}px`
+  specimen.style.top = `${32 - (box.top + scrollY)}px`
 }
 
 async function settleCapture(specimen: HTMLElement) {

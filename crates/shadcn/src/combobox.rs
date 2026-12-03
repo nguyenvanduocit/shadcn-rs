@@ -20,7 +20,7 @@ use std::{rc::Rc, sync::Arc};
 pub struct ComboboxRoot<M: SelectModel> {
     value: Bind<M>,
     open: Bind<bool>,
-    trigger: Div,
+    trigger: Option<Div>,
     list: ComboboxList,
     root: Div,
 }
@@ -30,7 +30,19 @@ pub fn combobox<M: SelectModel>(trigger: impl Into<Div>, list: ComboboxList) -> 
     ComboboxRoot {
         value: Bind::default(),
         open: Bind::default(),
-        trigger: trigger.into().named("combobox-trigger"),
+        trigger: Some(trigger.into().named("combobox-trigger")),
+        list,
+        root: div().named("combobox").display(Display::Flex).inline(true),
+    }
+}
+
+/// An editable combobox. The search field stays in the page as the list opens
+/// and closes. A multiple selection shows one removable chip per value.
+pub fn combobox_input<M: SelectModel>(list: ComboboxList) -> ComboboxRoot<M> {
+    ComboboxRoot {
+        value: Bind::default(),
+        open: Bind::default(),
+        trigger: None,
         list,
         root: div().named("combobox").display(Display::Flex).inline(true),
     }
@@ -69,12 +81,20 @@ impl<M: SelectModel> IntoElement for ComboboxRoot<M> {
     fn into_element(self) -> Element {
         gui::component::once::component(move || {
             let field = TextField::new("");
+            let inline = self.trigger.is_none();
+            let value = Bound::new(gui::component::once::use_model(self.value));
             let combobox: Combobox<String, M> = Combobox::new(
-                Bound::new(gui::component::once::use_model(self.value)),
+                value,
                 Bound::new(gui::component::once::use_model(self.open)),
                 field,
-                ComboboxConfig::REKA,
-                |_| String::new(),
+                ComboboxConfig::REKA.open_on_click(inline).editable_selection(inline),
+                move |value| {
+                    if inline && !M::MULTIPLE {
+                        value.first().cloned().unwrap_or_default()
+                    } else {
+                        String::new()
+                    }
+                },
             );
             let list = Command::new(
                 field,
@@ -84,10 +104,16 @@ impl<M: SelectModel> IntoElement for ComboboxRoot<M> {
                 move |item: CommandItem| {
                     if item.null {
                         combobox.clear_value();
-                        combobox.close(true);
+                        combobox.close(!inline);
+                        if inline {
+                            field.focus.focus();
+                        }
                         return;
                     }
-                    combobox.choose_value(&item.value, true);
+                    combobox.choose_value(&item.value, !inline);
+                    if inline {
+                        field.focus.focus();
+                    }
                     if M::MULTIPLE {
                         combobox.clear_search();
                     }
@@ -108,13 +134,17 @@ impl<M: SelectModel> IntoElement for ComboboxRoot<M> {
                 on_list: Some(on_list),
             };
             let panel = self.list;
+            let trigger = match self.trigger {
+                Some(button) => combobox.button(button, move || combobox.is_open()),
+                None => inline_field(combobox, value, field, list, panel.placeholder.clone()),
+            };
             let opened = gui::component::show(
                 move || combobox.is_open(),
                 move || {
                     let panel = panel.clone();
                     let focus = field.focus;
                     gui::on_mounted(move || focus.focus());
-                    let input = search_box(field, list, panel.placeholder);
+                    let input = (!inline).then(|| search_box(field, list, panel.placeholder));
                     let viewport = panel.items.mount(combobox, ctx.clone());
                     let content = combobox
                         .popup(panel.root.child(input).child(viewport))
@@ -124,19 +154,113 @@ impl<M: SelectModel> IntoElement for ComboboxRoot<M> {
                             side: Side::Bottom,
                             align: panel.align.get(),
                             offset: 4.0,
-                            match_width: false,
+                            match_width: inline,
                             fit_height: false,
                         },
                         content,
                     )
                 },
             );
-            self.root
-                .child(combobox.button(self.trigger, move || combobox.is_open()))
-                .child(opened)
+            self.root.child(trigger).child(opened)
         })
         .into_element()
     }
+}
+
+fn inline_field<M: SelectModel>(
+    combo: Combobox<String, M>,
+    value: Bound<M>,
+    field: TextField,
+    list: Command,
+    placeholder: Prop<String>,
+) -> Div {
+    let theme = crate::use_theme();
+    let design = crate::use_design();
+    let input = list
+        .field(
+            text_input(&field)
+                .named("combobox-editor")
+                .text_size(move || theme.text(design.text().field).size)
+                .line_height(move || theme.text(design.text().field).line_height)
+                .placeholder(placeholder)
+                .placeholder_color(move || theme.colors().muted_foreground)
+                .min_width(24.0)
+                .flex(Flex::grow(1.0))
+                .on_key_down(move |event| {
+                    (!combo.is_open() || (M::MULTIPLE && event.is(gui::NamedKey::Backspace))) && combo.key(event, false)
+                }),
+        )
+        .aria_expanded(move || combo.is_open())
+        .controls(move || {
+            if combo.is_open() {
+                vec![combo.linked().content_ref()]
+            } else {
+                Vec::new()
+            }
+        })
+        .on_click(move |_| combo.show());
+    let look = crate::input::FieldLook::new();
+    let control = look
+        .state(
+            look.surface(div()),
+            move || field.focus.is_focused() && (M::MULTIPLE || gui::focus::focus_visible()),
+            || false,
+        )
+        .named("combobox-trigger")
+        .display(Display::Flex)
+        .align_items(Align::Center)
+        .width(pct(100.0))
+        .min_height(move || design.size().default_size)
+        .padding_x(move || design.field().padding[0])
+        .gap(4.0)
+        .when(M::MULTIPLE, |d| {
+            d.flex_wrap(true).child(gui::component::each(
+                move || value.get().values(),
+                Clone::clone,
+                move |row| {
+                    let label = row.key();
+                    let remove = label.clone();
+                    let button = crate::button(crate::ButtonVariant::Ghost, crate::ButtonSize::IconXs)
+                        .named("combobox-chip-remove")
+                        .aria_label(Some(format!("Remove {label}")))
+                        .child(icon(Icon::X).size(12.0))
+                        .on_click(move |_| {
+                            let mut next = value.get_untracked();
+                            next.release(&remove);
+                            value.set(next);
+                            field.focus.focus();
+                        });
+                    div()
+                        .display(Display::Flex)
+                        .align_items(Align::Center)
+                        .background(move || theme.ink(design.colors().chip))
+                        .radius(move || theme.corner(design.corners().control.xs))
+                        .padding_left(6.0)
+                        .text_size(12.0)
+                        .font_weight(500)
+                        .child(label)
+                        .child(button)
+                },
+            ))
+        })
+        .child(input)
+        .when(!M::MULTIPLE, |d| {
+            d.gap(move || design.input_group().control_beside)
+                .padding_right(move || design.input_group().inline_x + design.input_group().pull_button)
+                .child(
+                    combo.trigger(
+                        crate::input_group_button(crate::ButtonVariant::Ghost, crate::InputGroupButtonSize::IconXs)
+                            .child(
+                                icon(Icon::ChevronDown)
+                                    .size(16.0)
+                                    .text_color(move || theme.colors().muted_foreground),
+                            ),
+                        move || combo.is_open(),
+                        Some(String::from("Show options")),
+                    ),
+                )
+        });
+    combo.linked().trigger(control, move || combo.is_open())
 }
 
 /// Configures the anchored popup containing search and selectable items.
@@ -226,7 +350,7 @@ const COMBOBOX_NAMES: Names = Names {
     list: "combobox-viewport",
     group: "combobox-group",
     heading: "combobox-group-heading",
-    heading_style: crate::command::GroupHeading::Combobox,
+    kind: crate::command::ListKind::Combobox,
     item: "combobox-item",
     separator: "combobox-separator",
     empty: "combobox-empty",

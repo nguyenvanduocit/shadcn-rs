@@ -106,7 +106,9 @@ fn revenue() -> Div {
             config(),
             rows.clone(),
         )
-        .axes(true)
+        .x_tick_margin(Some(12.0))
+        .y_axis(true)
+        .horizontal_grid(true)
         .y_ticks(Some(4.0))
         .crosshair(Some(
             ChartCrosshair::default()

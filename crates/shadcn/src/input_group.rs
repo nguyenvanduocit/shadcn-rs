@@ -634,8 +634,8 @@ fn size_button(b: Style, size: InputGroupButtonSize, th: crate::ThemeHandle, des
                 .radius(th.corner(sm.corner)),
             None => b,
         },
-        InputGroupButtonSize::IconXs => b.size(xs.height).radius(th.corner(xs.corner)).padding(0.0),
-        InputGroupButtonSize::IconSm => b.size(32.0).padding(0.0),
+        InputGroupButtonSize::IconXs => b.size(24.0).radius(th.corner(parts.icon_xs_corner)).padding(0.0),
+        InputGroupButtonSize::IconSm => b.size(parts.icon_sm_size).padding(0.0),
     }
 }
 

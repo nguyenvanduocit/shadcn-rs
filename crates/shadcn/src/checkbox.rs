@@ -149,6 +149,7 @@ impl IntoElement for Checkbox {
 
 fn look(state: gui::Computed<CheckedState>) -> Div {
     let t = use_theme();
+    let design = crate::use_design();
     let i = Interaction::new();
     gui::row(|lay| {
         lay.show(
@@ -167,7 +168,13 @@ fn look(state: gui::Computed<CheckedState>) -> Div {
     .flex_shrink(0.0)
     .radius(4.0)
     .border(1.0)
-    .background(move || state.get().is_checked().then(|| t.color(ColorRole::Primary)))
+    .background(move || {
+        if state.get().is_checked() {
+            t.color(ColorRole::Primary)
+        } else {
+            t.ink(design.check().off)
+        }
+    })
     .text_color(move || state.get().is_checked().then(|| t.color(ColorRole::PrimaryForeground)))
     .border_color(move || {
         t.color(if state.get().is_checked() {

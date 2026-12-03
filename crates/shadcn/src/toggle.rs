@@ -170,7 +170,13 @@ pub fn toggle_variants<V, S, O>(
     let on = gui::Computed::new(move || on.get());
     let t = use_theme();
     let i = Interaction::new();
-    let text = t.bind_text(move || design.text().control.get(size.get().step()));
+    let text = t.bind_text(move || match size.get() {
+        ToggleSize::Sm => design.toggle().small_text,
+        other => crate::design::TextRole {
+            leading: crate::design::Leading::Step,
+            ..design.text().control.get(other.step())
+        },
+    });
     let d = div()
         .named("toggle")
         .interaction(i)
@@ -186,7 +192,9 @@ pub fn toggle_variants<V, S, O>(
             let glyph = if size.get() == ToggleSize::Sm {
                 design.toggle().small_glyph
             } else {
-                design.spacing().glyph.get(size.get().step())
+                // The unsized SVG on both default and large toggles matches the
+                // large control glyph in all eight sheets (16 px, or 14 in Sera).
+                design.spacing().glyph.lg
             };
             text().icon_size(Some(glyph))
         })

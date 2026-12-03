@@ -34,7 +34,7 @@ pub(crate) struct Names {
     pub list: &'static str,
     pub group: &'static str,
     pub heading: &'static str,
-    pub heading_style: GroupHeading,
+    pub kind: ListKind,
     pub item: &'static str,
     pub separator: &'static str,
     pub empty: &'static str,
@@ -44,14 +44,14 @@ const COMMAND_NAMES: Names = Names {
     list: "command-list",
     group: "command-group",
     heading: "command-group-heading",
-    heading_style: GroupHeading::Command,
+    kind: ListKind::Command,
     item: "command-item",
     separator: "command-separator",
     empty: "command-empty",
 };
 
 #[derive(Clone, Copy)]
-pub(crate) enum GroupHeading {
+pub(crate) enum ListKind {
     Command,
     Combobox,
 }
@@ -59,15 +59,15 @@ pub(crate) enum GroupHeading {
 impl Names {
     fn group_heading(self, label: &str) -> Div {
         let (theme, design) = (use_theme(), crate::use_design());
-        let padding = move || match self.heading_style {
-            GroupHeading::Command => design.command().heading_padding,
-            GroupHeading::Combobox => design.command().combobox_label_padding,
+        let padding = move || match self.kind {
+            ListKind::Command => design.command().heading_padding,
+            ListKind::Combobox => design.command().combobox_label_padding,
         };
         div()
             .named(self.heading)
-            .provide_content(theme.bind_text(move || match self.heading_style {
-                GroupHeading::Command => design.command().heading_text,
-                GroupHeading::Combobox => TextRole::step(TextStep::Xs, 400),
+            .provide_content(theme.bind_text(move || match self.kind {
+                ListKind::Command => design.command().heading_text,
+                ListKind::Combobox => TextRole::step(TextStep::Xs, 400),
             }))
             .text_color(theme.bind_ink(Tone::role(ColorRole::MutedForeground)))
             .padding_x(move || padding()[0])
@@ -619,7 +619,7 @@ impl Rows<'_> {
         let value = item.value.clone();
         let lit = gui::Computed::new(move || highlighted.with(|on| on.as_ref() == Some(&value)));
         let th = use_theme();
-        let d = command_item_row()
+        let d = command_item_row(self.names.kind)
             .named(self.names.item)
             .when(item.disabled, |d| d.opacity(0.5))
             .when(!item.disabled, |d| {
@@ -641,15 +641,20 @@ pub(crate) fn command_empty_box(message: &str) -> Div {
 
 /// The look of an item: `relative flex cursor-default items-center gap-2
 /// rounded-sm px-2 py-1.5 text-sm select-none`.
-pub(crate) fn command_item_row() -> Div {
+fn command_item_row(kind: ListKind) -> Div {
     let (theme, design) = (use_theme(), crate::use_design());
+    let in_dialog =
+        matches!(kind, ListKind::Command) && gui::use_context::<crate::dialog::DialogContent>().is_some_and(|c| c.0);
     div()
         .position(Position::Relative)
         .display(Display::Flex)
         .cursor(Cursor::Default)
         .align_items(Align::Center)
         .gap(8.0)
-        .radius(move || theme.corner(design.command().item))
+        .radius(move || {
+            let parts = design.command();
+            theme.corner(if in_dialog { parts.item_in_dialog } else { parts.item })
+        })
         .padding_x(move || design.command().item_padding[0])
         .padding_y(move || design.command().item_padding[1])
         .provide_content(theme.bind_text(move || design.text().list_item))
@@ -700,7 +705,7 @@ mod tests {
         let mut scene = Scenario::measuring(
             || {
                 div()
-                    .child(command_item_row().named("row").child("Item"))
+                    .child(command_item_row(ListKind::Command).named("row").child("Item"))
                     .into_element()
             },
             200,

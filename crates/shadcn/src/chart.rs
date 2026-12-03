@@ -145,9 +145,12 @@ pub struct ChartXy {
     pub config: Vec<ChartSeries>,
     /// Observations in horizontal display order.
     pub rows: Vec<ChartRow>,
-    /// `VisAxis` x and y: the rows' ticks under the plot and a y grid. Without
-    /// them the marks fill the box.
-    pub axes: bool,
+    /// Clearance below the plot for the category labels. None hides the x axis.
+    pub x_tick_margin: Option<f32>,
+    /// Reserve the y axis at the left of the plot.
+    pub y_axis: bool,
+    /// Draw horizontal grid lines across the plot.
+    pub horizontal_grid: bool,
     /// The y axis' `num-ticks`; `None` takes unovis' default for the plot's
     /// height. The grid draws twice as many lines.
     pub y_ticks: Option<f32>,
@@ -163,13 +166,17 @@ impl ChartXy {
             mark,
             config,
             rows,
-            axes: false,
+            x_tick_margin: None,
+            y_axis: false,
+            horizontal_grid: false,
             y_ticks: None,
             crosshair: None,
         }
     }
     setters!(const
-        axes: bool,
+        x_tick_margin: Option<f32>,
+        y_axis: bool,
+        horizontal_grid: bool,
     );
     setters!(
         mark: ChartMark,
@@ -501,7 +508,7 @@ enum TickSlot {
 
 impl ChartXy {
     fn tick_slots(&self) -> Vec<TickSlot> {
-        if !self.axes {
+        if self.x_tick_margin.is_none() {
             return Vec::new();
         }
         let intervals = self.rows.iter().zip(self.rows.iter().skip(1));
@@ -532,7 +539,7 @@ fn tick_labels(g: Computed<Geometry>, chart: Computed<Rc<ChartXy>>, theme: crate
     let left = Computed::new(move || ends.with(|e| e.0));
     let right = Computed::new(move || ends.with(|e| e.1));
     let reversed = Computed::new(move || ends.with(|e| e.2));
-    let top = Computed::new(move || g.with(|g| g.base + TICK_TOP));
+    let top = Computed::new(move || g.with(|g| g.base + g.chart.x_tick_margin.unwrap_or_default()));
     gui::row(|axis| {
         axis.each(
             move || {
@@ -839,8 +846,8 @@ struct Geometry {
 
 impl Geometry {
     fn new(chart: Rc<ChartXy>, slot: (f32, f32)) -> Self {
-        let left = if chart.axes { Y_AXIS } else { 0.0 };
-        let base = slot.1 - if chart.axes { X_AXIS } else { 0.0 };
+        let left = if chart.y_axis { Y_AXIS } else { 0.0 };
+        let base = slot.1 - chart.x_tick_margin.map_or(0.0, |margin| margin + X_AXIS - TICK_TOP);
         let bars = matches!(chart.mark, ChartMark::Bar { .. });
         // The crosshair's bleed: room for its dot past the axes' margins.
         let dot = if chart.crosshair.is_some() { DOT } else { 0.0 };
@@ -910,7 +917,7 @@ impl Geometry {
     /// The data value of each grid line: d3's ticks from 0 to the top value, twice the
     /// y axis' `num-ticks` (unovis' default: `height^0.85 / 25`, at least 1).
     fn grid_values(&self) -> Vec<f32> {
-        if !self.chart.axes {
+        if !self.chart.horizontal_grid {
             return Vec::new();
         }
         let ticks = self
@@ -1077,6 +1084,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn axis_clearance_and_grid_are_independent() {
+        let chart = ChartXy::new(
+            ChartMark::Line,
+            Vec::new(),
+            vec![ChartRow::new(0.0, "Jan".into(), "January".into(), vec![1.0])],
+        );
+        let x_only = Geometry::new(Rc::new(chart.clone().x_tick_margin(Some(10.0))), (160.0, 80.0));
+        assert_eq!(x_only.left, 0.0);
+        assert_eq!(x_only.base, 55.0);
+        assert_eq!(x_only.chart.tick_slots().len(), 1);
+        assert!(x_only.grid_values().is_empty());
+        let y_only = Geometry::new(Rc::new(chart.y_axis(true).horizontal_grid(true)), (160.0, 80.0));
+        assert_eq!(y_only.left, Y_AXIS);
+        assert_eq!(y_only.base, 80.0);
+        assert!(y_only.chart.tick_slots().is_empty());
+        assert!(!y_only.grid_values().is_empty());
+    }
+
+    #[test]
     fn a_hovered_row_keeps_its_tooltip_through_resize_and_value_changes() -> Result<(), gui::ScenarioError> {
         let width = Signal::new(180_u16);
         let value = Signal::new(10_u8);
@@ -1098,7 +1124,9 @@ mod tests {
                                 values: vec![f32::from(v)],
                             })
                             .to_vec(),
-                        axes: false,
+                        x_tick_margin: None,
+                        y_axis: false,
+                        horizontal_grid: false,
                         y_ticks: None,
                         crosshair: Some(ChartCrosshair::default()),
                     }))
@@ -1156,7 +1184,9 @@ mod tests {
                             values: vec![f32::from(v)],
                         })
                         .collect(),
-                    axes: false,
+                    x_tick_margin: None,
+                    y_axis: false,
+                    horizontal_grid: false,
                     y_ticks: None,
                     crosshair: None,
                 })

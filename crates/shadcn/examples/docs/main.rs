@@ -63,7 +63,7 @@ mod verdict;
 use std::path::PathBuf;
 
 use gui::prelude::*;
-use gui::{Element, ImageSource, Scenario, ScenarioError, div, text, use_context};
+use gui::{Div, Element, ImageSource, Scenario, ScenarioError, div, text, use_context};
 use shadcn::theme::ThemeSpec;
 use shadcn::{Design, Scheme, VEGA, install};
 
@@ -133,11 +133,7 @@ fn page_toaster() -> Element {
 /// was only demos.
 pub const SECTION: &str = "section";
 
-/// A page's canvas: its title above `content` (in the docs, `content` alone).
-pub fn page(title: &str, content: impl IntoElement) -> Element {
-    if host() == Host::Docs {
-        return content.into_element();
-    }
+fn gallery_canvas() -> Div {
     div()
         .size(pct(100.0))
         .background(crate::palette_color(shadcn::theme::ColorRole::Background))
@@ -146,6 +142,14 @@ pub fn page(title: &str, content: impl IntoElement) -> Element {
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .gap(24.0)
+}
+
+/// A page's canvas: its title above `content` (in the docs, `content` alone).
+pub fn page(title: &str, content: impl IntoElement) -> Element {
+    if host() == Host::Docs {
+        return content.into_element();
+    }
+    gallery_canvas()
         .child(
             text(title)
                 .text_size(24.0)
@@ -288,9 +292,16 @@ fn verdicts(
             unjudged = unjudged.saturating_add(1);
             report.push_str(&format!("NODEMO   -  {:<36} wraps no demo in demo(..)\n", p.name));
         }
-        for (demo, bounds) in found {
+        drop(s);
+        for (demo, _) in found {
             let d = dir.join(p.name).join(demo.trim_end_matches(".vue"));
             std::fs::create_dir_all(&d)?;
+            let s = verdict::isolated(p, demo, &d)?;
+            let bounds = verdict::specimens(s.last())
+                .into_iter()
+                .find(|(name, _)| *name == demo)
+                .ok_or_else(|| ScenarioError::TextNotFound(demo.into()))?
+                .1;
             let why = better.iter().find(|(b, _)| b == demo).map(|(_, why)| why.clone());
             let line = match verdict::judge(&s, demo, bounds, &d, why, tolerance) {
                 Ok(v) => {
@@ -333,7 +344,7 @@ pub const STYLES: [(&str, &str, Option<&Design>); 8] = [
     ("nova", "NOVA", Some(&shadcn::design::NOVA)),
     ("maia", "MAIA", Some(&shadcn::design::MAIA)),
     ("lyra", "LYRA", Some(&shadcn::design::LYRA)),
-    ("mira", "MIRA", None),
+    ("mira", "MIRA", Some(&shadcn::design::MIRA)),
     ("luma", "LUMA", None),
     ("rhea", "RHEA", None),
     ("sera", "SERA", None),

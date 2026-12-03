@@ -246,6 +246,8 @@ fn render(p: &NativeSelect) -> Div {
     let look = crate::input::FieldLook::new();
     let field = look
         .state(look.surface(div()), move || i.focus_visible(), move || invalid.get())
+        // The native select shows its invalid ring before focus.
+        .ring(move || look.ring(i.focus_visible() || invalid.get(), invalid.get()))
         .display(Display::Grid)
         .height(move || design.size().default_size)
         .width(pct(100.0))

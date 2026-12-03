@@ -80,6 +80,7 @@ for (const line of lines) {
     const reference = references.get(page + "/" + file)
     if (!reference) throw new Error("Missing reference mapping for " + page + "/" + file)
     if (reference.source === "react") query.set("react", reference.example.replace(/\.tsx$/, ""))
+    if (reference.selector) query.set("selector", reference.selector)
     browser("open", `http://127.0.0.1:${port}/?${query}`)
     browser("wait", "--fn", "document.querySelector('#specimen')?.dataset.ready || document.querySelector('#specimen')?.dataset.error || document.body.dataset.error")
     const probe = JSON.parse(JSON.parse(browser("eval", `JSON.stringify((() => {

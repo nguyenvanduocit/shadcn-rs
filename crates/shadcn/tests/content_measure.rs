@@ -236,7 +236,6 @@ fn resting_chart_pointer(resize: bool) -> Result<(), ScenarioError> {
                 .map(|i| ChartRow::new(f32::from(i), i.to_string(), format!("Group {i}"), vec![1.0]))
                 .collect(),
         )
-        .axes(false)
         .y_ticks(None)
         .crosshair(Some(ChartCrosshair::default()))
     };
@@ -474,7 +473,6 @@ fn grouped_bars_fill_their_slot_and_keep_the_plot_when_data_changes() -> Result<
                 .map(|i| ChartRow::new(f32::from(i), i.to_string(), format!("Group {i}"), vec![1.0, 1.0]))
                 .collect(),
         )
-        .axes(false)
         .y_ticks(None)
         .crosshair(Some(ChartCrosshair::default()))
     };
@@ -555,7 +553,9 @@ fn chart_ticks_keep_their_data_positions_through_resize() -> Result<(), Scenario
                                 .map(|(x, tick)| ChartRow::new(x, tick.into(), tick.into(), vec![1.0]))
                                 .to_vec(),
                         )
-                        .axes(true)
+                        .x_tick_margin(Some(12.0))
+                        .y_axis(true)
+                        .horizontal_grid(true)
                         .y_ticks(Some(3.0))
                         .crosshair(None),
                     )
@@ -650,7 +650,9 @@ fn adding_a_chart_point() -> Result<(), ScenarioError> {
                     vec![ChartSeries::new("Sales".into(), shadcn::theme().primary)],
                     rows.get(),
                 )
-                .axes(true)
+                .x_tick_margin(Some(12.0))
+                .y_axis(true)
+                .horizontal_grid(true)
                 .y_ticks(Some(3.0))
                 .crosshair(None)
             })

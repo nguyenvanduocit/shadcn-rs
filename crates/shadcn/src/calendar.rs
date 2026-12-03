@@ -87,6 +87,7 @@ pub type CalendarPicker = CalendarRoot<Option<CalendarDate>, SingleCalendar>;
 
 /// Starts a picker for a single optional date.
 pub fn calendar() -> CalendarPicker {
+    let design = crate::use_design();
     CalendarRoot::new(
         "calendar",
         SingleCalendar {
@@ -95,6 +96,7 @@ pub fn calendar() -> CalendarPicker {
             heading: None,
         },
     )
+    .cell_size(move || design.size().sm)
 }
 
 impl<V: 'static, K> Fluent for CalendarRoot<V, K> {}
@@ -514,10 +516,12 @@ impl IntoElement for CalendarPicker {
                 gui::on_mounted(move || calendar.focus_initial());
             }
             let grid = calendar.grid;
+            let custom_heading = self.kind.heading.is_some();
             let heading = match self.kind.heading {
                 Some(f) => f(CalendarHeadingCx {
                     grid,
                     look,
+                    caption: false,
                     brand: Default::default(),
                 })
                 .into_element(),
@@ -527,10 +531,11 @@ impl IntoElement for CalendarPicker {
                         let cx = CalendarHeadingCx {
                             grid,
                             look,
+                            caption: true,
                             brand: Default::default(),
                         };
                         match layout {
-                            CalendarLayout::Heading => cx.row([cx.child(calendar_heading(move || grid.heading()))]),
+                            CalendarLayout::Heading => cx.row([cx.label()]),
                             CalendarLayout::MonthAndYear => cx.row([cx.month_select(), cx.year_select()]),
                             CalendarLayout::MonthOnly => cx.row([
                                 cx.month_select(),
@@ -594,7 +599,13 @@ impl IntoElement for CalendarPicker {
             });
             grid.root(
                 self.root
-                    .child(calendar_header().padding_top(0.0).child(heading).child(arrows))
+                    .child(
+                        calendar_header()
+                            .padding_top(0.0)
+                            .when(!custom_heading, |d| d.height(move || look.get().cell_size))
+                            .child(heading)
+                            .child(arrows),
+                    )
                     .child(grids),
             )
         })
@@ -610,6 +621,7 @@ pub type CalendarHeadingPart<'s> = ScopedPart<'s, CalendarHeadingParent>;
 pub struct CalendarHeadingCx<'s> {
     grid: CalendarGrid,
     look: Computed<CalendarLook>,
+    caption: bool,
     brand: Brand<'s>,
 }
 impl<'s> CalendarHeadingCx<'s> {
@@ -625,17 +637,22 @@ impl<'s> CalendarHeadingCx<'s> {
             .justify_content(Justify::Center)
             .gap(4.0)
     }
+    /// Displays the current month and year using the grid's calendar and locale.
+    pub fn label(&self) -> CalendarHeadingPart<'s> {
+        let grid = self.grid;
+        self.child(calendar_heading(move || grid.heading()))
+    }
     /// Builds a month selector bound to the displayed grid.
     pub fn month_select(&self) -> CalendarHeadingPart<'s> {
-        self.child(heading_select(self.grid, self.look, true))
+        self.child(heading_select(self.grid, self.look, true, self.caption))
     }
     /// Builds a year selector bound to the displayed grid.
     pub fn year_select(&self) -> CalendarHeadingPart<'s> {
-        self.child(heading_select(self.grid, self.look, false))
+        self.child(heading_select(self.grid, self.look, false, self.caption))
     }
 }
 
-fn heading_select(grid: CalendarGrid, look: Computed<CalendarLook>, month: bool) -> Div {
+fn heading_select(grid: CalendarGrid, look: Computed<CalendarLook>, month: bool, caption: bool) -> Div {
     let shown = move || {
         let o = grid.options();
         let at = grid.first_month();
@@ -691,32 +708,42 @@ fn heading_select(grid: CalendarGrid, look: Computed<CalendarLook>, month: bool)
         })
         .focus(FocusHandle::new())
         .class(move |field, chevron| {
-            let field = div()
-                .padding_left(8.0)
-                .padding_right(24.0)
-                .child(field.text_color(gui::Color::TRANSPARENT));
+            let field = if caption {
+                field
+            } else {
+                div().child(field.text_color(gui::Color::TRANSPARENT))
+            }
+            .padding_left(8.0)
+            .padding_right(24.0)
+            .text_color(gui::Color::TRANSPARENT);
             let chevron = chevron
                 .right(move || if look.get().rtl { Length::Auto } else { gui::px(4.0) })
                 .left(move || if look.get().rtl { gui::px(14.0) } else { Length::Auto });
             (field, chevron)
         });
-    div()
-        .position(Position::Relative)
-        .height(32.0)
+    let root = div().position(Position::Relative).height(32.0);
+    let label = div()
+        .height(pct(100.0))
+        .display(Display::Flex)
+        .align_items(Align::Center)
+        .justify_content(move || if look.get().rtl { Justify::End } else { Justify::Start })
+        .text_size(14.0)
+        .line_height(20.0)
+        .padding_left(8.0)
+        .pass_through_all(true)
+        .child(text_bound(shown));
+    if !caption {
+        return root.child(label.position(Position::Absolute).inset(0.0)).child(select);
+    }
+    root
+        // The selected caption sizes the control. The option list overlays it
+        // for focus and keyboard navigation without contributing its widest label.
         .child(
-            div()
-                .position(Position::Absolute)
-                .inset(0.0)
-                .display(Display::Flex)
-                .align_items(Align::Center)
-                .justify_content(move || if look.get().rtl { Justify::End } else { Justify::Start })
-                .text_size(14.0)
-                .line_height(20.0)
-                .padding_left(8.0)
-                .pass_through()
-                .child(text_bound(shown)),
+            select
+                .into_element()
+                .restyle(|s| s.position(Position::Absolute).inset(0.0)),
         )
-        .child(select)
+        .child(label.padding_right(24.0))
 }
 /// Creates the flex container for month navigation and the heading.
 pub fn calendar_header() -> Div {

@@ -210,8 +210,15 @@ pub const NOVA: Design = Design {
         textarea: super::TextareaParts {
             corner: Corner::Step(Lg),
         },
-        sheet: super::SheetParts { shadow: ShadowStep::Lg },
+        sheet: super::SheetParts {
+            close_offset: 12.0,
+            shadow: ShadowStep::Lg,
+        },
         field_layout: super::FieldParts {
+            title: TextRole {
+                leading: Leading::Snug,
+                ..TextRole::step(TextStep::Sm, MEDIUM)
+            },
             group_gap: 20.0,
             legend_margin: 6.0,
         },
@@ -260,6 +267,7 @@ pub const NOVA: Design = Design {
             frame: AccordionFrame::Divided { trigger_y: 10.0 },
         },
         alert: AlertParts {
+            paragraph_gap: 16.0,
             padding: [10.0, 8.0],
             icon_gap: 8.0,
             icon_top: 2.0,
@@ -290,6 +298,10 @@ pub const NOVA: Design = Design {
             footer: Footer::Bar,
         },
         choice_card: ChoiceCardParts {
+            checked_fill: Tone {
+                light: Ink::Alpha(Primary, 0.05),
+                dark: Ink::Alpha(Primary, 0.1),
+            },
             corner: Corner::Step(Lg),
             padding: 10.0,
             checked_border: Tone {
@@ -298,6 +310,10 @@ pub const NOVA: Design = Design {
             },
         },
         check: CheckParts {
+            off: Tone {
+                light: Ink::Clear,
+                dark: Ink::Alpha(Input, 0.3),
+            },
             radio_gap: 8.0,
             corner: Corner::Px(4.0),
             radio_checked: RadioChecked::Filled(8.0),
@@ -317,6 +333,7 @@ pub const NOVA: Design = Design {
             title_glyph_small: 14.0,
         },
         command: CommandParts {
+            item_in_dialog: Corner::Step(Lg),
             input_height: 32.0,
             corner: Corner::Step(Xl),
             input_start: 8.0,
@@ -327,6 +344,8 @@ pub const NOVA: Design = Design {
             item: Corner::Step(Sm),
         },
         dialog: DialogParts {
+            alert_glyph: 24.0,
+            alert_media: 40.0,
             max_width: 384.0,
             alert_max_width: 384.0,
             alert_gap: 16.0,
@@ -369,6 +388,8 @@ pub const NOVA: Design = Design {
                 padding_x: 6.0,
                 corner: Corner::Plus(Lg, -3.0),
             },
+            icon_sm_size: 32.0,
+            icon_xs_corner: Corner::Plus(Lg, -3.0),
             button_sm: None,
             block_x: 10.0,
             textarea_y: 8.0,
@@ -385,6 +406,8 @@ pub const NOVA: Design = Design {
             text: TextSize::Step(TextStep::Xs),
         },
         menu: MenuParts {
+            separator: Tone::role(crate::theme::ColorRole::Border),
+            min_width: 128.0,
             frame: MenuFrame::Padded,
         },
         menubar: MenubarParts {
@@ -407,6 +430,10 @@ pub const NOVA: Design = Design {
             shadow: ShadowStep::Sm,
         },
         toggle: super::ToggleParts {
+            small_text: TextRole {
+                size: TextSize::Px(12.8),
+                ..TextRole::step(TextStep::Sm, MEDIUM)
+            },
             small_glyph: 14.0,
             padding: super::TogglePadding::new(10.0, 10.0, 10.0),
             joined_padding: 8.0,
@@ -475,6 +502,8 @@ pub const NOVA: Design = Design {
             hit_slop: 8.0,
         },
         switch: SwitchParts {
+            thumb_small: [12.0, 12.0],
+            track_small: [24.0, 14.0],
             off: Tone {
                 light: Ink::Role(Input),
                 dark: Ink::Alpha(Input, 0.8),

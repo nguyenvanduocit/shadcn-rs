@@ -177,8 +177,12 @@ pub const LYRA: Design = Design {
         chart: super::ChartParts { tooltip: Corner::None },
         calendar: super::CalendarParts { padding: 8.0 },
         textarea: super::TextareaParts { corner: Corner::None },
-        sheet: super::SheetParts { shadow: ShadowStep::Lg },
+        sheet: super::SheetParts {
+            close_offset: 12.0,
+            shadow: ShadowStep::Lg,
+        },
         field_layout: super::FieldParts {
+            title: RELAXED,
             group_gap: 20.0,
             legend_margin: 10.0,
         },
@@ -224,6 +228,7 @@ pub const LYRA: Design = Design {
             frame: AccordionFrame::Divided { trigger_y: 10.0 },
         },
         alert: AlertParts {
+            paragraph_gap: 8.0,
             padding: [10.0, 8.0],
             icon_gap: 8.0,
             icon_top: 0.0,
@@ -251,7 +256,11 @@ pub const LYRA: Design = Design {
             footer: Footer::Line,
         },
         choice_card: ChoiceCardParts {
-            corner: Corner::Px(0.0),
+            checked_fill: Tone {
+                light: Ink::Alpha(Primary, 0.05),
+                dark: Ink::Alpha(Primary, 0.1),
+            },
+            corner: Corner::None,
             padding: 8.0,
             checked_border: Tone {
                 light: Ink::Alpha(Primary, 0.3),
@@ -259,6 +268,10 @@ pub const LYRA: Design = Design {
             },
         },
         check: CheckParts {
+            off: Tone {
+                light: Ink::Clear,
+                dark: Ink::Alpha(Input, 0.3),
+            },
             radio_gap: 8.0,
             corner: Corner::None,
             radio_checked: RadioChecked::Filled(8.0),
@@ -278,6 +291,7 @@ pub const LYRA: Design = Design {
             title_glyph_small: 14.0,
         },
         command: CommandParts {
+            item_in_dialog: Corner::None,
             input_height: 32.0,
             corner: Corner::None,
             input_start: 8.0,
@@ -288,6 +302,8 @@ pub const LYRA: Design = Design {
             item: Corner::None,
         },
         dialog: DialogParts {
+            alert_glyph: 24.0,
+            alert_media: 40.0,
             max_width: 384.0,
             alert_max_width: 384.0,
             alert_gap: 16.0,
@@ -325,6 +341,8 @@ pub const LYRA: Design = Design {
                 padding_x: 6.0,
                 corner: Corner::None,
             },
+            icon_sm_size: 28.0,
+            icon_xs_corner: Corner::None,
             button_sm: Some(ControlBox {
                 height: 32.0,
                 padding_x: 10.0,
@@ -345,6 +363,8 @@ pub const LYRA: Design = Design {
             text: TextSize::Step(TextStep::Xs),
         },
         menu: MenuParts {
+            separator: Tone::role(crate::theme::ColorRole::Border),
+            min_width: 128.0,
             frame: MenuFrame::Flush,
         },
         menubar: MenubarParts {
@@ -367,6 +387,7 @@ pub const LYRA: Design = Design {
             shadow: ShadowStep::Sm,
         },
         toggle: super::ToggleParts {
+            small_text: TextRole::step(TextStep::Xs, MEDIUM),
             small_glyph: 16.0,
             padding: super::TogglePadding::new(10.0, 10.0, 10.0),
             joined_padding: 8.0,
@@ -427,6 +448,8 @@ pub const LYRA: Design = Design {
             hit_slop: 8.0,
         },
         switch: SwitchParts {
+            thumb_small: [12.0, 12.0],
+            track_small: [24.0, 14.0],
             off: Tone {
                 light: Ink::Role(Input),
                 dark: Ink::Alpha(Input, 0.8),

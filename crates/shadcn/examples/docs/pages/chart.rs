@@ -132,7 +132,9 @@ pub fn render() -> Render {
     ];
     let xy = |mark, config: &[ChartSeries], rows: &[ChartRow], indicator, hide_label| {
         ChartXy::new(mark, config.to_vec(), rows.to_vec())
-            .axes(true)
+            .x_tick_margin(Some(12.0))
+            .y_axis(true)
+            .horizontal_grid(true)
             .y_ticks(Some(3.0))
             .crosshair(Some(
                 ChartCrosshair::default().indicator(indicator).hide_label(hide_label),
@@ -362,7 +364,8 @@ fn interactive_bar_chart() -> gui::Div {
                                     vec![series(label, theme.color(role))],
                                     data,
                                 )
-                                .axes(true)
+                                .x_tick_margin(Some(8.0))
+                                .horizontal_grid(true)
                                 .crosshair(Some(ChartCrosshair::default()))
                             }),
                         );
@@ -382,7 +385,7 @@ fn demos() -> gui::Div {
         series("Mobile", gui::Color::hex(0x60_a5_fa)),
     ];
     // `bar-padding="0.1" group-padding="0"`, with or without the axes and the crosshair.
-    let full = |axes, crosshair: bool| {
+    let full = |axes: bool, crosshair: bool| {
         ChartXy::new(
             ChartMark::Bar {
                 group_padding: 0.0,
@@ -391,7 +394,8 @@ fn demos() -> gui::Div {
             fixed.to_vec(),
             months.clone(),
         )
-        .axes(axes)
+        .x_tick_margin(axes.then_some(10.0))
+        .horizontal_grid(axes)
         .y_ticks(None)
         .crosshair(crosshair.then(ChartCrosshair::default))
     };
@@ -400,23 +404,21 @@ fn demos() -> gui::Div {
     let tooltip = full(true, true);
     // The legend's `pt-3` and 16px line come out of the container's height.
     let legend = full(true, true);
+    // Recharts' Cartesian charts reserve a five-pixel margin on each side.
+    let plot = |chart| {
+        chart_container(|lay| {
+            lay.fill(1.0, chart_xy(chart));
+        })
+        .aspect_ratio(16.0 / 9.0)
+        .padding(5.0)
+    };
     div()
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .gap(32.0)
         .child(demo("ChartDemo.vue", interactive_bar_chart()))
-        .child(demo(
-            "ChartBarDemo.vue",
-            chart_container(|lay| {
-                lay.hug(chart_xy(plain));
-            }),
-        ))
-        .child(demo(
-            "ChartBarDemoAxis.vue",
-            chart_container(|lay| {
-                lay.hug(chart_xy(axes));
-            }),
-        ))
+        .child(demo("ChartBarDemo.vue", plot(plain)))
+        .child(demo("ChartBarDemoAxis.vue", plot(axes)))
         .child(demo(
             "ChartBarDemoLegend.vue",
             // The plot and legend share one aspect-ratio box. The plot takes its remaining height.
@@ -430,17 +432,13 @@ fn demos() -> gui::Div {
                         lay.hug(chart_legend_content(&fixed));
                     })
                     .position(Position::Absolute)
+                    .padding(5.0)
                     .left(0.0)
                     .top(0.0)
                     .height(pct(100.0)),
                 ),
         ))
-        .child(demo(
-            "ChartBarDemoTooltip.vue",
-            chart_container(|lay| {
-                lay.hug(chart_xy(tooltip));
-            }),
-        ))
+        .child(demo("ChartBarDemoTooltip.vue", plot(tooltip)))
 }
 
 /// The centre of the `n`th (from 0) node the debug tools name `name`, moved

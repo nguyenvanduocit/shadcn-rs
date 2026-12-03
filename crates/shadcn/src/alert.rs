@@ -98,10 +98,26 @@ fn alert_description(variant: AlertVariant) -> Div {
         .grid_column_start(2)
 }
 
-use crate::base_parts::{Content, Parts, build};
+use crate::base_parts::{Parts, build};
 
 /// The scope for the alert builder.
 pub struct AlertScope(AlertVariant);
+
+/// Body content in an alert.
+#[non_exhaustive]
+pub struct AlertDescription;
+
+impl Parts<'_, AlertDescription> {
+    /// Add a sequence of paragraphs with this preset's paragraph spacing.
+    pub fn paragraphs<E: IntoElement>(self, paragraphs: impl IntoIterator<Item = E>) -> Self {
+        let design = crate::use_design();
+        self.children(paragraphs.into_iter().enumerate().map(move |(i, p)| {
+            div()
+                .when(i > 0, |d| d.margin_top(move || design.alert().paragraph_gap))
+                .child(p)
+        }))
+    }
+}
 
 #[must_use]
 /// Builds the component from its parent-scoped parts.
@@ -123,8 +139,11 @@ impl Parts<'_, AlertScope> {
         self.child(alert_title(value))
     }
     /// Supplies secondary text describing the component.
-    pub fn description(self, parts: impl for<'s> FnOnce(Parts<'s, Content>) -> Parts<'s, Content>) -> Self {
+    pub fn description(
+        self,
+        parts: impl for<'s> FnOnce(Parts<'s, AlertDescription>) -> Parts<'s, AlertDescription>,
+    ) -> Self {
         let node = alert_description(self.kind.0);
-        self.child(build(node, Content, parts))
+        self.child(build(node, AlertDescription, parts))
     }
 }

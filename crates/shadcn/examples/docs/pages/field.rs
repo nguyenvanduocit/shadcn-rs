@@ -301,6 +301,8 @@ pub fn render() -> Render {
             ),
     );
 
+    let theme = shadcn::use_theme();
+    let design = shadcn::use_design();
     let slider_demo = field(V, false)
         .child(field_title("Price Range"))
         .child(
@@ -308,7 +310,7 @@ pub fn render() -> Render {
                 .named("field-description")
                 .margin_top(-4.0)
                 .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
-                .text_size(14.0)
+                .text_size(move || theme.text(design.text().description).size)
                 .line_height(LineHeight::Relative(1.5))
                 .font_weight(400)
                 .child(gui::component::dynamic_view(

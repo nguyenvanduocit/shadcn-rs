@@ -188,8 +188,15 @@ pub const MAIA: Design = Design {
         textarea: super::TextareaParts {
             corner: Corner::Step(Xl),
         },
-        sheet: super::SheetParts { shadow: ShadowStep::Lg },
+        sheet: super::SheetParts {
+            close_offset: 16.0,
+            shadow: ShadowStep::Lg,
+        },
         field_layout: super::FieldParts {
+            title: TextRole {
+                leading: Leading::Snug,
+                ..TextRole::step(TextStep::Sm, MEDIUM)
+            },
             group_gap: 28.0,
             legend_margin: 12.0,
         },
@@ -242,6 +249,7 @@ pub const MAIA: Design = Design {
             },
         },
         alert: AlertParts {
+            paragraph_gap: 16.0,
             padding: [16.0, 12.0],
             icon_gap: 10.0,
             icon_top: 2.0,
@@ -269,6 +277,10 @@ pub const MAIA: Design = Design {
             footer: Footer::Plain,
         },
         choice_card: ChoiceCardParts {
+            checked_fill: Tone {
+                light: Ink::Alpha(Primary, 0.05),
+                dark: Ink::Alpha(Primary, 0.1),
+            },
             corner: Corner::Step(Xl),
             padding: 16.0,
             checked_border: Tone {
@@ -277,6 +289,10 @@ pub const MAIA: Design = Design {
             },
         },
         check: CheckParts {
+            off: Tone {
+                light: Ink::Clear,
+                dark: Ink::Alpha(Input, 0.3),
+            },
             radio_gap: 12.0,
             corner: Corner::Px(6.0),
             radio_checked: RadioChecked::Filled(8.0),
@@ -296,6 +312,7 @@ pub const MAIA: Design = Design {
             title_glyph_small: 14.0,
         },
         command: CommandParts {
+            item_in_dialog: Corner::Step(Xl2),
             input_height: 36.0,
             corner: Corner::Step(Xl4),
             input_start: 12.0,
@@ -306,6 +323,8 @@ pub const MAIA: Design = Design {
             item: Corner::Step(Lg),
         },
         dialog: DialogParts {
+            alert_glyph: 32.0,
+            alert_media: 64.0,
             max_width: 448.0,
             alert_max_width: 448.0,
             alert_gap: 24.0,
@@ -350,6 +369,8 @@ pub const MAIA: Design = Design {
                 padding_x: 6.0,
                 corner: Corner::Step(Xl4),
             },
+            icon_sm_size: 32.0,
+            icon_xs_corner: Corner::Step(Xl4),
             button_sm: None,
             block_x: 12.0,
             textarea_y: 8.0,
@@ -366,6 +387,8 @@ pub const MAIA: Design = Design {
             text: TextSize::Step(TextStep::Xs),
         },
         menu: MenuParts {
+            separator: Tone::of(Ink::Alpha(crate::theme::ColorRole::Border, 0.5)),
+            min_width: 192.0,
             frame: MenuFrame::Padded,
         },
         menubar: MenubarParts {
@@ -388,6 +411,7 @@ pub const MAIA: Design = Design {
             shadow: ShadowStep::Xl2,
         },
         toggle: super::ToggleParts {
+            small_text: TextRole::step(TextStep::Sm, MEDIUM),
             small_glyph: 16.0,
             padding: super::TogglePadding::new(12.0, 12.0, 16.0),
             joined_padding: 12.0,
@@ -410,7 +434,7 @@ pub const MAIA: Design = Design {
             shortcut_size: 20.0,
             action_gap: 8.0,
             shadow: ShadowStep::None,
-            rest: Tone::of(Ink::Alpha(Input, 0.2)),
+            rest: Tone::of(Ink::Clear),
             hover: Tone::of(Ink::Alpha(Input, 0.4)),
             checked: Tone::of(Ink::Alpha(Primary, 0.1)),
             checked_border: Tone::of(Ink::Alpha(Primary, 0.4)),
@@ -450,6 +474,8 @@ pub const MAIA: Design = Design {
             hit_slop: 0.0,
         },
         switch: SwitchParts {
+            thumb_small: [12.0, 12.0],
+            track_small: [24.0, 14.0],
             off: Tone {
                 light: Ink::Role(Input),
                 dark: Ink::Alpha(Input, 0.8),
