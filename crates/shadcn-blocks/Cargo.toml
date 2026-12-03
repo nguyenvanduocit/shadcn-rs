@@ -1,0 +1,19 @@
+[package]
+name = "shadcn-blocks"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gui = { path = "../gui" }
+jiff = "0.2"
+shadcn = { path = "../shadcn" }
+
+[dev-dependencies]
+gui = { path = "../gui", features = ["testing"] }
