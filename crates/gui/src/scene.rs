@@ -860,13 +860,18 @@ impl GroupTransform {
     /// snapped to device pixels; under any other, geometry stays fractional.
     #[must_use]
     pub fn preserves_grid(&self) -> bool {
-        (self.scale - 1.0).abs() < 1e-4 && self.rotate.rem_euclid(360.0) < 1e-4
+        crate::style::paints_as_identity(self.scale, self.rotate)
     }
 
     /// The transform as a matrix `[a, b, c, d, e, f]`: `x' = a·x + c·y + e`,
     /// `y' = b·x + d·y + f` (physical pixels).
     #[must_use]
     pub fn matrix(&self) -> [f32; 6] {
+        // A live track retains its group even at rest. Match the matrix
+        // omitted by resting paint before pivot or whole-turn arithmetic.
+        if self.preserves_grid() {
+            return [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        }
         let (sin, cos) = self.rotate.to_radians().sin_cos();
         let k = self.scale;
         let (a, b, c, d) = (cos * k, sin * k, -sin * k, cos * k);

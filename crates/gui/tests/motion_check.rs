@@ -33,6 +33,131 @@ fn image(left: u8, right: u8) -> Pixels {
     Pixels::from_vec(2, 1, vec![left, left, left, 255, right, right, right, 255]).expect("pixels")
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn clipped_viewport_nested_zoom_retires_continuously() {
+    use gui::prelude::*;
+    use gui::scene::Renderer;
+    let open = gui::Signal::new(false);
+    let mut s = gui::Scenario::measuring(
+        move || {
+            gui::div().background(gui::Color::WHITE).child(gui::component::show(
+                move || open.get(),
+                || {
+                    gui::div()
+                        .position(gui::Position::Absolute)
+                        .left(8.49)
+                        .top(8.25)
+                        .size(60.5)
+                        .overflow(gui::Overflow::Hidden)
+                        .radius(8.0)
+                        .background(gui::Color::BLACK)
+                        .duration_ms(100.0)
+                        .animation(gui::Animation::enter().zoom(0.9))
+                        .child(
+                            gui::div()
+                                .size(55.5)
+                                .duration_ms(300.0)
+                                .animation(gui::Animation::enter().fade(0.0).zoom(0.95))
+                                .child(
+                                    gui::div()
+                                        .size(31.49)
+                                        .background(gui::Color::WHITE)
+                                        .child(gui::text("Abc")),
+                                ),
+                        )
+                },
+            ))
+        },
+        80,
+        80,
+        1.0,
+    )
+    .expect("window");
+    s.play_motion();
+    s.settle().expect("closed");
+    open.set(true);
+    s.settle().expect("open");
+    let mut check = MotionCheck::new("viewport", "nested-zoom", 17);
+    let mut gpu = gui::gpu::GpuRenderer::headless().expect("GPU");
+    for ms in [0_u64, 99, 100, 299, 300] {
+        let at = ms.saturating_mul(1_000_000);
+        let scene = s.compositor().compose(at).clone();
+        let projected = gpu.capture(&scene, None, s.compositor().glyphs()).expect("projection");
+        s.check_motion_tick(&mut check, at).expect("continuous panel");
+        if matches!(ms, 100 | 300) {
+            let scene = s.compositor().committed().clone();
+            let ui = gpu.capture(&scene, None, s.compositor().glyphs()).expect("UI commit");
+            assert!(projected.data() == ui.data(), "deadline at {ms} ms");
+        }
+    }
+}
+
+#[test]
+fn whole_turn_deadline() {
+    check_identity_deadline(1.0, 360.0);
+}
+
+#[test]
+fn near_unit_scale_deadline() {
+    check_identity_deadline(1.0000001, 0.0);
+}
+
+fn check_identity_deadline(scale: f32, angle: f32) {
+    use gui::prelude::*;
+    use gui::scene::Renderer;
+    let mount = |at_destination| {
+        let arrived = gui::Signal::new(at_destination);
+        let mut s = gui::Scenario::measuring(
+            move || {
+                gui::div().background(gui::Color::WHITE).child(
+                    gui::div()
+                        .position(gui::Position::Absolute)
+                        .left(8.49)
+                        .top(8.25)
+                        .size(60.5)
+                        .overflow(gui::Overflow::Hidden)
+                        .radius(8.0)
+                        .background(gui::Color::BLACK)
+                        .transition(gui::Properties::TRANSFORM)
+                        .duration_ms(180.0)
+                        .ease(gui::Easing::Linear)
+                        .scale(move || if arrived.get() { scale } else { 0.85 })
+                        .rotate(move || if arrived.get() { angle } else { 0.0 })
+                        .child(
+                            gui::div()
+                                .size(75.5)
+                                .background(gui::Color::WHITE)
+                                .child(gui::text("Scrolling past edge")),
+                        ),
+                )
+            },
+            80,
+            80,
+            1.0,
+        )
+        .expect("window");
+        s.play_motion();
+        s.settle().expect("mount");
+        (arrived, s)
+    };
+    let (_, mut cold) = mount(true);
+    let reference = cold.shot(false).expect("cold destination");
+    let (arrived, mut s) = mount(false);
+    arrived.set(true);
+    s.settle().expect("start transition");
+    let end = s.motion_deadline().expect("live transform");
+    let scene = s.compositor().compose(end).clone();
+    let mut gpu = gui::gpu::GpuRenderer::headless().expect("GPU");
+    let projected = gpu.capture(&scene, None, s.compositor().glyphs()).expect("projection");
+    s.at(end);
+    s.settle().expect("retirement");
+    let scene = s.compositor().committed().clone();
+    let ui = gpu.capture(&scene, None, s.compositor().glyphs()).expect("UI commit");
+    assert!(ui.data() == reference.data(), "UI differs from cold mount");
+    assert!(projected.data() == ui.data(), "deadline differs from UI and cold mount");
+}
+
 #[test]
 fn idle_transition_preserves_resting_geometry() {
     use gui::prelude::*;

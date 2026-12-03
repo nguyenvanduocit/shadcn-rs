@@ -63,7 +63,13 @@ const EMPTY: [f32; 4] = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
 
 /// The scales and turns from transform `id` up to `until`, as one matrix.
 pub(super) fn compose(props: &Properties, id: u32, until: u32) -> Option<[f32; 6]> {
-    props.matrices(id, until).map(|g| g.matrix()).reduce(path::then)
+    // A live track can still own a matrix at its resting pose. Use the
+    // same quad and glyph rasterization as the UI after it retires.
+    props
+        .matrices(id, until)
+        .map(|g| g.matrix())
+        .reduce(path::then)
+        .filter(|m| *m != IDENTITY)
 }
 
 /// The bounding box of `r` (x0, y0, x1, y1) through `m`.

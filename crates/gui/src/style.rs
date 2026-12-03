@@ -1812,8 +1812,13 @@ impl Painted {
     /// Paints as laid out.
     #[must_use]
     pub fn is_identity(&self) -> bool {
-        (self.scale - 1.0).abs() < 1e-4 && self.rotate.rem_euclid(360.0) < 1e-4
+        paints_as_identity(self.scale, self.rotate)
     }
+}
+
+/// Whether a scale and rotation paint exactly as laid out, for any pivot.
+pub(crate) fn paints_as_identity(scale: f32, rotate: f32) -> bool {
+    (scale - 1.0).abs() < 1e-4 && rotate.rem_euclid(360.0) < 1e-4
 }
 
 /// How a flex item grows and shrinks, and from what size (CSS `flex`).

@@ -162,3 +162,6 @@ Each class names the question to ask and where it bit us.
     re-read, does the wake survive until thaw? Edit a frozen provider, revive it
     with an external consumer still mounted, and check the revival frame and
     subsequent edits against a cold rebuild.
+31. **A retained identity transform picks a different raster path at rest.** When nested transforms retire
+    independently, compare clipped edges and glyphs on the projected deadline frame with the next UI commit.
+    A retained matrix can map every point identically while still selecting a different drawing primitive.

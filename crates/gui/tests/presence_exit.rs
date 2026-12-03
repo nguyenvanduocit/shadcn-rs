@@ -606,7 +606,7 @@ fn run_sequences(suppress_exiting: bool) {
     let mut glyphs = gui::text::Glyphs::for_os();
     for mut seed in [17_u32, 73, 191, 997] {
         #[cfg(debug_assertions)]
-        check_fractional_retirement(seed, &mut gpu, &mut glyphs);
+        check_fractional_retirement(seed, &mut gpu);
         let delayed_step = matches!(seed, 73 | 997);
         let (mut s, open, owner, seen) = owned_show(suppress_exiting, delayed_step);
         let mut compositor = gui::compositor::Compositor::new(gui::text::Glyphs::for_os());
@@ -697,11 +697,16 @@ fn run_sequences(suppress_exiting: bool) {
 }
 
 #[cfg(debug_assertions)]
-fn check_fractional_retirement(seed: u32, gpu: &mut gui::gpu::GpuRenderer, glyphs: &mut gui::text::Glyphs) {
+fn check_fractional_retirement(seed: u32, gpu: &mut gui::gpu::GpuRenderer) {
     use gui::scene::Renderer;
     fn transform(rng: &mut gui::testing::Rng) -> (f32, f32, f32) {
         let mut draw = |n| u8::try_from(rng.index(n)).expect("bounded transform");
         let y = f32::from(draw(48)) * 0.25 - 4.0;
+        match draw(6) {
+            0 => return (y, 1.0, 360.0),
+            1 => return (y, 1.0000001, 0.0),
+            _ => {}
+        }
         let scale = if draw(2) == 0 {
             1.0
         } else {
@@ -715,12 +720,22 @@ fn check_fractional_retirement(seed: u32, gpu: &mut gui::gpu::GpuRenderer, glyph
     let mut rng = gui::testing::Rng::new(u64::from(seed));
     let position = 8.25 + f32::from(u8::try_from(rng.index(8)).expect("bounded position")) * 0.5;
     let target = Signal::new(transform(&mut rng));
-    let shape = move || {
+    let child_ms = 70.0 + f32::from(u8::try_from(rng.index(60)).expect("bounded duration"));
+    let shape = move |enter| {
+        let child = div().size(14.5).child(gui::text("M").text_color(gui::Color::WHITE));
+        let child = if enter {
+            child.duration_ms(child_ms).animation(Animation::enter().zoom(0.9))
+        } else {
+            child
+        };
         div()
             .position(gui::Position::Absolute)
             .left(position)
             .top(position)
             .size(17.5)
+            .radius(4.5)
+            .overflow(gui::Overflow::Hidden)
+            .child(child)
             .background(gui::Color::BLACK)
     };
     let build = move || {
@@ -729,7 +744,7 @@ fn check_fractional_retirement(seed: u32, gpu: &mut gui::gpu::GpuRenderer, glyph
             .child(show(
                 move || open.get(),
                 move || {
-                    let shape = shape().duration_ms(150.0);
+                    let shape = shape(true).duration_ms(150.0);
                     if seed == 73 {
                         shape
                             .scale(0.9)
@@ -800,12 +815,14 @@ fn check_fractional_retirement(seed: u32, gpu: &mut gui::gpu::GpuRenderer, glyph
         frame(&mut s);
         let end = s.motion_deadline().expect("generated transform run");
         let mut scene = s.compositor().compose(end).clone();
-        let shown = gpu.capture(&scene, None, glyphs).expect("generated deadline");
+        let shown = gpu
+            .capture(&scene, None, s.compositor().glyphs())
+            .expect("generated deadline");
         let mut rest = Scenario::measuring(
             move || {
                 div()
                     .background(gui::Color::WHITE)
-                    .child(shape().translate_y(gui::Calc::px(travel)).scale(zoom))
+                    .child(shape(false).translate_y(gui::Calc::px(travel)).scale(zoom))
             },
             80,
             80,
@@ -829,7 +846,9 @@ fn check_fractional_retirement(seed: u32, gpu: &mut gui::gpu::GpuRenderer, glyph
             .and_then(|t| t.matrix.as_mut())
             .expect("scale matrix");
         matrix.origin.1 -= phase;
-        let broken = gpu.capture(&scene, None, glyphs).expect("flight pivot at deadline");
+        let broken = gpu
+            .capture(&scene, None, s.compositor().glyphs())
+            .expect("flight pivot at deadline");
         assert!(broken.data() != expected.data(), "detect the stale pivot, seed {seed}");
     }
 }

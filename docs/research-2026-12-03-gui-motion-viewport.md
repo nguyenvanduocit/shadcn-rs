@@ -1,0 +1,7 @@
+# Nested motion in the shared viewport
+
+The shared navigation panel opens under a rounded overflow clip. The outer viewport zooms for 100 ms and its content fades and zooms for 300 ms (crates/shadcn/src/navigation_menu.rs:319–326, 414–422, 434–440). Both are transform tracks with fixed layout sizes. The user-visible requirement is continuous panel content when either track retires.
+
+Paint and compositor own the endpoint under ADR-0016 and D188. The existing peer research on Chromium's animation grid and Flutter's transform snapping applies (docs/research-2026-12-03-gui-motion-end.md). Compare the prior commit projected at each deadline with the UI at that same instant. A fractional child inside the rounded viewport distinguishes recording-grid changes from layout changes.
+
+The projection retained a matrix for a sampled zoom of exactly 1 (crates/gui/src/compositor/mod.rs:606–613). After retirement, paint omitted that matrix. GPU routing used the presence of a composed matrix to choose between ordinary quad/atlas drawing and transformed path/curve drawing (crates/gui/src/gpu/frame.rs:728–732, 2405–2413). Both matrices placed the content identically, but different rasterizers produced visibly different pixels. Dropping an exactly identity composed matrix at the GPU boundary restored the gallery deadline. Fractional motion still uses its actual matrix. This needs no alternate chunk, layout pass or UI wake.

@@ -1707,8 +1707,7 @@ impl Curves {
     pub fn turns(&self) -> bool {
         self.scale.is_some()
             || self.rotate.is_some()
-            || (self.own.scale - 1.0).abs() > 1e-4
-            || self.own.rotate.rem_euclid(360.0) > 1e-4
+            || !crate::style::paints_as_identity(self.own.scale, self.own.rotate)
             || self.playing.as_ref().is_some_and(|p| {
                 p.animation
                     .keyframes
