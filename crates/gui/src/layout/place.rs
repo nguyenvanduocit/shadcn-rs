@@ -306,11 +306,16 @@ impl LayoutTree {
                 (p.origin, p.offset, p.clip, p.clip_radius, p.clip_curve, p.clipper)
             });
         let shift = ex.style.transform.offset((l.size.width, l.size.height), opened);
-        // A moving translation is a transform of the property tree (ADR-0016),
-        // in whole device pixels as a scroll offset is (ADR-0020); a still one
-        // is part of the node's place.
-        let (still, moving) = if ex.translating {
-            ((0.0, 0.0), crate::geometry::device_rounded(shift, state.scale))
+        // Keep the flight recording's origin across retargets. A resting
+        // transform contributes its full fractional displacement to layout.
+        let (still, moving) = if let Some(c) = ex.curves.as_ref().filter(|_| ex.translating) {
+            let origin = c
+                .recording_transform(ex.style.transform)
+                .offset((l.size.width, l.size.height), opened);
+            (
+                origin,
+                crate::geometry::device_rounded((shift.0 - origin.0, shift.1 - origin.1), state.scale),
+            )
         } else {
             (shift, (0.0, 0.0))
         };
@@ -629,6 +634,17 @@ impl LayoutTree {
             hidden,
         };
         (fresh, kids)
+    }
+}
+
+impl FrameNode {
+    /// Paint coordinates for an alternate recording of the same window box.
+    pub(crate) fn shifted_recording(&self, shift: (f32, f32)) -> Self {
+        let mut node = self.clone();
+        node.space = node.space.translated(shift.0, shift.1);
+        node.space_content = node.space_content.translated(shift.0, shift.1);
+        node.offset = (node.offset.0 - shift.0, node.offset.1 - shift.1);
+        node
     }
 }
 

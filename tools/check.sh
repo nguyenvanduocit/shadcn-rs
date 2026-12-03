@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The pre-commit set (D106, D115): what every task runs before it commits. Read-only: it never rewrites a file.
 #
-#   tools/check.sh            # build, fmt check of the changed files, clippy on the touched crates, deny bans, score
+#   tools/check.sh            # build, fmt, clippy, deny bans, bounded overlay motion walks, score
 #   tools/check.sh --flows    # also run the composition flows (plain and cold) and the measure harnesses
 #   tools/check.sh --motion   # run the motion referee over the docs gallery
 #
@@ -18,8 +18,10 @@ export RUSTUP_AUTO_INSTALL=0
 if [ "${1:-}" = "--motion" ]; then
   step "motion referee (gallery pages)"
   unset MOTION_CHECK_PAGE
-  exec cargo test --locked -p shadcn --example docs motion_check
+  exec cargo test --locked -p shadcn --example docs motion_check_docs_pages
 fi
+step "motion referee (overlay, toast and hover walks)"
+cargo test --locked -p shadcn --example docs motion_check_overlay || fail=1
 step "public API (pinned rustdoc, release snapshots and fixtures)"
 python3 tools/public_api.py --check-tools || exit 1
 python3 tools/public_api.py || fail=1

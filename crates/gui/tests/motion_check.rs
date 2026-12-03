@@ -33,6 +33,202 @@ fn image(left: u8, right: u8) -> Pixels {
     Pixels::from_vec(2, 1, vec![left, left, left, 255, right, right, right, 255]).expect("pixels")
 }
 
+#[test]
+fn idle_transition_preserves_resting_geometry() {
+    use gui::prelude::*;
+    let mut diffs = Vec::new();
+    for (scale, angle, shift) in [(1.5, 0.0, 0.0), (1.0, 25.0, 0.0), (1.0, 0.0, 0.49)] {
+        let mount = |transition| {
+            let mut scene = gui::Scenario::measuring(
+                move || {
+                    gui::div().background(gui::Color::WHITE).child(
+                        gui::div()
+                            .size(50.0)
+                            .scale(scale)
+                            .rotate(angle)
+                            .translate_x(gui::Calc::px(shift))
+                            .transition(transition)
+                            .duration_ms(200.0)
+                            .child(
+                                gui::div()
+                                    .position(gui::Position::Absolute)
+                                    .left(12.49)
+                                    .top(14.51)
+                                    .width(9.49)
+                                    .height(12.49)
+                                    .background(gui::Color::BLACK),
+                            ),
+                    )
+                },
+                80,
+                80,
+                1.0,
+            )
+            .expect("window");
+            scene.play_motion();
+            scene.settle().expect("rest");
+            scene.shot(false).expect("resting pixels")
+        };
+        let plain = mount(gui::Properties::NONE);
+        let idle = mount(gui::Properties::TRANSFORM);
+        diffs.push(
+            plain
+                .data()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(idle.data().as_chunks::<4>().0)
+                .filter(|(a, b)| a != b)
+                .count(),
+        );
+    }
+    assert_eq!(diffs, [0, 0, 0], "scale, rotation, fractional translation");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn transition_list_switch_preserves_live_translation() {
+    use gui::prelude::*;
+    let displaced = gui::Signal::new(false);
+    let switched = gui::Signal::new(false);
+    let mut scene = gui::Scenario::measuring(
+        move || {
+            gui::div().background(gui::Color::WHITE).child(
+                gui::div()
+                    .size(16.0)
+                    .background(gui::Color::BLACK)
+                    .duration_ms(300.0)
+                    .transition(move || {
+                        if switched.get() {
+                            gui::Properties::OPACITY
+                        } else {
+                            gui::Properties::TRANSFORM
+                        }
+                    })
+                    .translate_y(move || gui::Calc::px(if displaced.get() { 48.0 } else { 0.0 })),
+            )
+        },
+        80,
+        80,
+        1.0,
+    )
+    .expect("window");
+    scene.play_motion();
+    scene.settle().expect("rest");
+    displaced.set(true);
+    scene.settle().expect("translate");
+    let mut check = MotionCheck::new("translation", "switch-list", 17);
+    for ms in [0_u64, 16, 33, 50, 66, 83, 150, 299, 300, 316] {
+        scene
+            .check_motion_tick(&mut check, ms.saturating_mul(1_000_000))
+            .expect("live trajectory");
+        if ms == 50 {
+            switched.set(true);
+            scene.settle().expect("switch list");
+        }
+    }
+}
+
+#[test]
+fn endpoint_recordings_match_both_cold_mounts() {
+    use gui::prelude::*;
+    use gui::scene::Renderer;
+    fn group(scale: impl Fn() -> f32 + Clone + 'static, transition: gui::Properties) -> gui::Div {
+        gui::div().background(gui::Color::WHITE).child(
+            gui::div()
+                .size(50.0)
+                .translate_y({
+                    let scale = scale.clone();
+                    move || gui::Calc::px(if scale() > 1.0 { 0.49 } else { 0.0 })
+                })
+                .scale(scale)
+                .transition(transition)
+                .duration_ms(200.0)
+                .ease(gui::Easing::Linear)
+                .child(
+                    gui::div()
+                        .position(gui::Position::Absolute)
+                        .left(12.49)
+                        .top(14.51)
+                        .width(9.49)
+                        .height(12.49)
+                        .background(gui::Color::BLACK),
+                ),
+        )
+    }
+    fn cold(scale: f32) -> Pixels {
+        let mut s =
+            gui::Scenario::measuring(move || group(move || scale, gui::Properties::NONE), 80, 80, 1.0).expect("window");
+        s.settle().expect("cold mount");
+        s.shot(false).expect("cold pixels")
+    }
+    let mut gpu = gui::gpu::GpuRenderer::headless().expect("GPU");
+    let mut glyphs = gui::text::Glyphs::for_os();
+    let mut ui_recordings = 0_usize;
+    for (from, to, reverse) in [
+        (0.95, 1.0, false),
+        (1.0, 0.95, false),
+        (0.95, 1.0, true),
+        (1.0, 1.5, false),
+    ] {
+        let source = cold(from);
+        let destination = cold(if reverse { from } else { to });
+        let value = gui::Signal::new(from);
+        let mut s = gui::Scenario::measuring(
+            move || group(move || value.get(), gui::Properties::TRANSFORM),
+            80,
+            80,
+            1.0,
+        )
+        .expect("window");
+        s.play_motion();
+        s.settle().expect("mount");
+        value.set(to);
+        s.settle().expect("start commit");
+        assert!(s.shot(false).expect("start").data() == source.data(), "source grid");
+        assert!(!s.compositor().committed().compositing.moving.is_empty());
+        s.take_reports();
+        for ms in [25_u64, 50, 75, 100] {
+            s.at(ms.saturating_mul(1_000_000));
+            s.settle().expect("display tick");
+            for report in s.take_reports() {
+                ui_recordings = ui_recordings.saturating_add(report.paint.recorded);
+            }
+        }
+        if reverse {
+            let before = s.shot(false).expect("before retarget");
+            value.set(from);
+            s.settle().expect("retarget commit");
+            assert!(
+                s.shot(false).expect("retarget").data() == before.data(),
+                "retarget grid"
+            );
+        }
+        assert!(!s.compositor().committed().compositing.moving.is_empty());
+        let end = s.motion_deadline().expect("live run");
+        let mut projected = s.compositor().compose(end).clone();
+        let actual = gpu
+            .capture(&projected, None, &mut glyphs)
+            .expect("deadline without a UI commit");
+        assert!(
+            actual.data() == destination.data(),
+            "destination grid {from} to {to}, reverse {reverse}"
+        );
+        if !reverse {
+            projected.chunks.clone_from(&s.compositor().committed().chunks);
+            let broken = gpu
+                .capture(&projected, None, &mut glyphs)
+                .expect("forced single recording");
+            assert!(
+                broken.data() != destination.data(),
+                "cold mount detects the missing destination"
+            );
+        }
+    }
+    println!("MOTION-MEASURE mixed-grid: ui_recordings {ui_recordings}");
+    assert_eq!(ui_recordings, 0);
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn noop_timer_does_not_mask_a_fractional_zoom_endpoint() {
@@ -75,10 +271,7 @@ fn noop_timer_does_not_mask_a_fractional_zoom_endpoint() {
         }
         let mut check = MotionCheck::new("zoom", "endpoint", 17);
         s.check_motion_tick(&mut check, 0).expect("initial pose");
-        let error = s
-            .check_motion_tick(&mut check, 200_000_000)
-            .expect_err("engine issue 285");
-        assert!(error.contains("previous-commit-ui"), "{error}");
+        s.check_motion_tick(&mut check, 200_000_000).expect("zoom retirement");
     }
 }
 

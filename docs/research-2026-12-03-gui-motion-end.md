@@ -1,0 +1,15 @@
+# Motion retirement and retained paint
+
+Dialog edges, drawer handles and toast glyphs must occupy the same pixels when the UI replaces a terminal compositor frame. Paint owns recorded box coverage. Placement owns the split between recorded position and animated displacement. The workload is one retained overlay moving across the viewport at display rate.
+
+Chromium undoes its previous translation snap before evaluating the new transform. It skips snapping potentially animated screen transforms and calls out intermediate render passes as a case where screen-space snapping can be wrong (references/chromium/cc/trees/property_tree.cc:905–935). Flutter rounds translation only for translation/scale matrices. Its rotation exclusion cites flutter/flutter#41654, with matrix cases in references/flutter/engine/src/flutter/flow/raster_cache_util.cc:70–94 and flow/raster_cache_unittests.cc:802–857.
+
+For retained chunks, snap the recorded geometry in its resting coordinate system and transform that recording as a unit. Keeping an unsnapped recording after retirement would make a cold mount depend on the history of the node. For fractional translations, use the declared destination as the recording origin and apply pixel-rounded displacement from it. Revisit if retargeting shifts a frame at identical time or a static transform changes resting pixels.
+
+A group entering the viewport carries the extent of its paint, including shadows. Clip at consumption, after placement. Clipping before commitment loses offscreen pixels that the compositor needs at the next refresh. Check drawer at the first interior tick and check the full gallery interactions through retirement.
+
+The destination-origin trial passed seven overlay walks and failed Sonner at the identical 450 ms hover clock. Changing the destination rebased the recording before anything moved. A declared transform transition or transform keyframe therefore uses the untransformed layout position as its recording origin throughout. The existing device-pixel translation rule applies at rest as well as in flight. An opacity-only curve on a static transform retains that transform's original recording policy.
+
+The four pinned gallery walks and the minimal zoom failed on the old engine. Review added a fixed scale and fractional translation under an opacity-only fade to the seeded fixture. A second review fixture rendered a 1536-square filtered node into a 32-square viewport. Keep the full extent in the retained effect but bound its backing texture using the current viewport in the layer's coordinate system.
+
+Round two measured the cost of using the declaration at rest. Adding an idle transition changed 69 pixels under a 1.5× scale, 54 under a 25° rotation and 12 under a 0.49 px translation. Removing TRANSFORM during a live translation froze the committed pose at 50 ms. D188 supersedes the declaration rule. Live tracks own the flight recording, retargets preserve it, and paint prepares a second recording when the destination needs a different grid. The compositor selects that recording on the deadline frame. [Grid decision](m10/gui-motion-end-grid-decision.md)

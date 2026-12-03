@@ -343,6 +343,33 @@ gui_api! {
         pub invisible: bool,
         /// Whether its matrix is drawn whatever its value (a scale or turn moves).
         pub turns: bool,
+        /// Destination recordings, in deadline order.
+        pub(crate) endpoints: Vec<Endpoint>,
+        /// Fractional destination displacement already baked into the chunks,
+        /// also needed by the property geometry in their coordinate space.
+        pub(crate) phases: Vec<EndpointPhase>,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct EndpointPhase {
+    pub at: u64,
+    pub transform: u32,
+    pub shift: (f32, f32),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Endpoint {
+    pub at: u64,
+    pub index: usize,
+    pub cache_id: ChunkId,
+    pub display: Arc<crate::scene::Display>,
+}
+
+impl PartialEq for Endpoint {
+    fn eq(&self, other: &Self) -> bool {
+        (self.at, self.index, self.cache_id) == (other.at, other.index, other.cache_id)
+            && Arc::ptr_eq(&self.display, &other.display)
     }
 }
 
@@ -562,7 +589,16 @@ fn place_moment(
     let shift = moment
         .transform
         .offset((m.space.width, m.space.height), m.moving.opened);
-    let moved = crate::geometry::device_rounded(shift, scale);
+    let moved = if m.moving.curves.transform_space {
+        let origin = m
+            .moving
+            .curves
+            .recording_transform(moment.transform)
+            .offset((m.space.width, m.space.height), m.moving.opened);
+        crate::geometry::device_rounded((shift.0 - origin.0, shift.1 - origin.1), scale)
+    } else {
+        (0.0, 0.0)
+    };
     let offset = (m.moving.above.0 + moved.0, m.moving.above.1 + moved.1);
     let bounds = m.space.translated(offset.0, offset.1);
     let painted = moment.transform.painted(bounds, m.moving.opened);
@@ -587,7 +623,17 @@ fn place_moment(
 }
 
 #[cfg(all(debug_assertions, any(test, feature = "testing")))]
-pub(crate) use compose::declared_scene;
+pub(crate) fn declared_scene(scene: &Scene, at: u64) -> Scene {
+    let mut declared = compose::declared_scene(scene, at);
+    for m in scene.compositing.moving.iter() {
+        for e in m.endpoints.iter().filter(|e| at >= e.at) {
+            if let Some(chunk) = declared.chunks.get_mut(e.index) {
+                chunk.display.clone_from(&e.display);
+            }
+        }
+    }
+    declared
+}
 
 gui_api! {
     internal
@@ -1485,6 +1531,8 @@ pub struct ShownScroll {
 /// frame's present time.
 pub struct Compositor {
     scene: Scene,
+    endpoint_time: Option<u64>,
+    endpoint_chunks: Vec<usize>,
     /// Where each chunk is in `scene.chunks`.
     index: foldhash::HashMap<ChunkId, usize>,
     scrolls: Scrolls,
@@ -1556,6 +1604,8 @@ impl Compositor {
     #[must_use]
     pub fn new(glyphs: Glyphs) -> Self {
         Self {
+            endpoint_time: None,
+            endpoint_chunks: Vec::new(),
             scene: Scene::default(),
             index: foldhash::HashMap::default(),
             scrolls: Scrolls::default(),
@@ -1628,6 +1678,8 @@ impl Compositor {
             overlay_generation: _,
             commit: _,
             committed_at: _,
+            endpoint_time: _,
+            endpoint_chunks: _,
             shown: _,
             pending: _,
             changed: _,
@@ -1822,6 +1874,8 @@ impl Compositor {
         self.glyphs.apply(std::mem::take(&mut commit.glyphs));
         let scene = &mut self.scene;
         let pending = &mut self.pending;
+        pending.chunks.append(&mut self.endpoint_chunks);
+        self.endpoint_time = None;
         if commit.full
             || commit.reorder
             || commit.size != scene.size
@@ -2193,7 +2247,25 @@ impl Compositor {
     /// the motion it runs written over its property trees. What of it
     /// changed since the renderer last drew is kept for [`Self::draw`].
     pub fn compose(&mut self, at: impl crate::clock::Moment) -> &Scene {
-        self.compose_into_shown(at.nanos());
+        let at = at.nanos();
+        if self.endpoint_time.is_some_and(|last| at < last) {
+            self.pending.chunks.append(&mut self.endpoint_chunks);
+            self.endpoint_time = None;
+        }
+        self.compose_into_shown(at);
+        for m in self.scene.compositing.moving.iter() {
+            let start = self
+                .endpoint_time
+                .map_or(0, |t| m.endpoints.partition_point(|e| e.at <= t));
+            for e in m.endpoints.iter().skip(start).take_while(|e| e.at <= at) {
+                if let Some(chunk) = self.shown.chunks.get_mut(e.index) {
+                    chunk.display.clone_from(&e.display);
+                    self.endpoint_chunks.push(e.index);
+                    self.changed.chunks.push(e.index);
+                }
+            }
+        }
+        self.endpoint_time = Some(at);
         self.frame = self.frame.saturating_add(1);
         &self.shown
     }

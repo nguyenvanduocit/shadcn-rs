@@ -738,6 +738,24 @@ impl GpuRenderer {
         let max = self.device.limits().max_texture_dimension_2d;
         let node = props.effect(l);
         let region = node.and_then(|n| n.region).unwrap_or_default();
+        // Effect metadata travels with the commit. Bound its backing texture
+        // here, after composition has placed the group for this refresh.
+        // A layer that already fits can keep all its texels as it moves.
+        let region = if region.width <= viewport.width && region.height <= viewport.height {
+            region
+        } else {
+            let visible = node
+                .and_then(|n| compose(props, n.transform, 0))
+                .and_then(path::invert)
+                .and_then(|m| Rect::covering(mapped(rect_of(viewport), m)))
+                .map_or(viewport, |r| PixelRect {
+                    x: r.x0,
+                    y: r.y0,
+                    width: r.x1.abs_diff(r.x0),
+                    height: r.y1.abs_diff(r.y0),
+                });
+            clamp_rect(region, visible)
+        };
         let region = if region.width > max || region.height > max {
             clamp_rect(region, viewport)
         } else {
@@ -3294,4 +3312,30 @@ fn opaque_over(scene: &Scene, c: usize, r: Rect) -> bool {
     let [x, y, w, h] = phys(bounds, scene.scale);
     let f = crate::convert::i32_to_f32;
     color.to_rgba()[3] >= 1.0 && x <= f(r.x0) && y <= f(r.y0) && x + w >= f(r.x1) && y + h >= f(r.y1)
+}
+
+#[cfg(test)]
+mod layer_extent_tests {
+    use super::*;
+
+    #[test]
+    fn oversized_effect_allocates_only_the_visible_region() {
+        let gpu = GpuRenderer::headless().expect("GPU");
+        let viewport = PixelRect {
+            x: 0,
+            y: 0,
+            width: 32,
+            height: 32,
+        };
+        let mut scene = Scene::new((32, 32), 1.0, None);
+        let layer = scene.add_effect(crate::scene::EffectNode {
+            region: Some(PixelRect {
+                width: 1536,
+                height: 1536,
+                ..viewport
+            }),
+            ..Default::default()
+        });
+        assert_eq!(gpu.layer_shape(&scene, layer, 0, viewport).0, viewport);
+    }
 }

@@ -124,7 +124,6 @@ fn property<T: Mix + Copy>(
 /// Lay out the previous UI state with its already-declared runs advanced.
 /// No timer, callback, transition restart or live animation sampler participates.
 pub(super) fn ui(s: &super::NodeState, style: &mut super::Style, now: u64, hold: bool) -> super::Sampled {
-    let rest = (style.transform.translate, style.transform.toward_anchor);
     let play = s.playing.as_ref().and_then(|p| {
         let (duration, easing) = p.animation.timing(style.motion.as_deref()?);
         Some(CurvePlay {
@@ -188,9 +187,32 @@ pub(super) fn ui(s: &super::NodeState, style: &mut super::Style, now: u64, hold:
             elapsed < 0.0 || (p.duration > 0.0 && p.animation.iterations.is_none_or(|n| elapsed < n * p.duration))
         })
     });
-    let curves = s.curves.clone().filter(|_| playing || s.runs_composited(now));
+    let transform_track = [run(&s.translate_x), run(&s.translate_y)]
+        .into_iter()
+        .flatten()
+        .any(|r| now < r.end())
+        || [run(&s.rotate), run(&s.scale)]
+            .into_iter()
+            .flatten()
+            .any(|r| now < r.end());
+    let curves = s
+        .curves
+        .clone()
+        .filter(|_| playing || transform_track || run(&s.opacity).is_some_and(|r| now < r.end()));
+    let transform_space = transform_track
+        || (playing
+            && p.is_some_and(|p| {
+                p.animation.keyframes.iter().any(|k| {
+                    let v = &k.pose;
+                    v.scale.is_some()
+                        || v.rotate.is_some()
+                        || v.translate_x.is_some()
+                        || v.translate_y.is_some()
+                        || v.toward_anchor.is_some()
+                })
+            }));
     super::Sampled {
-        translating: (t.translate, t.toward_anchor) != rest || curves.is_some(),
+        translating: transform_space && curves.is_some(),
         curves,
         kept: true,
         measures: false,

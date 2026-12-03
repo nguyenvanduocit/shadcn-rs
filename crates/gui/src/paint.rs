@@ -15,8 +15,8 @@
 //! opacity or transform animation therefore record nothing again. A chunk
 //! records what lies within 4000 pixels of its clip (Chromium's cull rect,
 //! `kPixelDistanceToRecord`), and again only when its clip leaves that.
-//! Box edges snap to device pixels only where the transform to the screen
-//! keeps the pixel grid (ADR-0020). What the chunks become in pixels is the
+//! Box edges snap on the recording grid. A transform motion moves that grid
+//! with the chunk, including at its deadline. What the chunks become in pixels is the
 //! renderer's ([`crate::gpu`]).
 
 use std::hash::{BuildHasher, Hash, Hasher};
@@ -557,6 +557,10 @@ impl Ids {
 #[derive(Hash)]
 enum Role {
     Chunk,
+    Endpoint {
+        overlay: bool,
+        stage: usize,
+    },
     /// What it paints over its subtree.
     Overlay,
     Thumb,
@@ -702,6 +706,52 @@ fn caret_mark(node: &FrameNode) -> Option<(u64, crate::edit::ShownMark)> {
     }
 }
 
+/// How this node's two resting grids differ. An integer displacement of a
+/// recording is already supplied by its transform on the compositor.
+#[derive(Clone, Copy)]
+struct GridChange {
+    at: u64,
+    residue: (f32, f32),
+    flight_snap: bool,
+    rest_snap: bool,
+}
+
+impl GridChange {
+    fn of(node: &FrameNode, scale: f32) -> Option<Self> {
+        let m = node.moving.as_ref()?;
+        let at = m.curves.track_end()?;
+        let bounds = node.space(SIGHT);
+        let size = (bounds.width, bounds.height);
+        let from = m.curves.recording_transform(m.transform);
+        let to = m.curves.destination_transform(m.transform);
+        let a = from.offset(size, m.opened);
+        let b = to.offset(size, m.opened);
+        let delta = (b.0 - a.0, b.1 - a.1);
+        let pixels = crate::geometry::device_rounded(delta, scale);
+        let residue = (delta.0 - pixels.0, delta.1 - pixels.1);
+        let flight_snap = from.painted(bounds, m.opened).is_identity();
+        let rest_snap = to.painted(bounds, m.opened).is_identity();
+        (residue != (0.0, 0.0) || flight_snap != rest_snap).then_some(Self {
+            at,
+            residue,
+            flight_snap,
+            rest_snap,
+        })
+    }
+}
+
+fn recording_snaps(n: &FrameNode) -> bool {
+    n.moving
+        .as_ref()
+        .filter(|_| n.translating)
+        .map_or(n.look.transform.is_identity(), |m| {
+            m.curves
+                .recording_transform(m.transform)
+                .painted(n.space(SIGHT), m.opened)
+                .is_identity()
+        })
+}
+
 /// What the property trees and the chunk of each node are, per node.
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Placed {
@@ -710,11 +760,12 @@ struct Placed {
     content: u32,
     effect: u32,
     clip: u32,
-    /// Its edges snap: no scale or turn above it.
+    /// Its recording space has a pixel grid for snapping box edges.
     snap: bool,
     /// A text input's own clip, its padding box (0 for none): what its
     /// content paints under, as Chrome clips an input's or a textarea's.
     field: u32,
+    mixed_grid: bool,
 }
 
 /// Where [`Painter::place`] writes property entries: the table being made
@@ -1227,7 +1278,6 @@ impl Painter {
                     undo: None,
                 },
                 scale,
-                size,
             );
             self.placed.push(p);
             if has_thumb(node) {
@@ -1261,7 +1311,7 @@ impl Painter {
             scale,
             true,
         );
-        let (scrollers, hits, moving) = self.tables(frame);
+        let (scrollers, hits, moving) = self.tables(frame, text, scale, generation);
         self.keep_compositing(scrollers, hits, moving);
         scene.compositing = self.compositing.clone();
         // What left the frame lets go of its text and ids, and its display
@@ -1381,7 +1431,7 @@ impl Painter {
                 commit.properties.written(props, (t, c, e));
                 let before = self.compositing.clone();
                 if compositing {
-                    let (scrollers, hits, moving) = self.tables(frame);
+                    let (scrollers, hits, moving) = self.tables(frame, text, scale, generation);
                     self.keep_compositing(scrollers, hits, moving);
                     self.scene.compositing = self.compositing.clone();
                 } else {
@@ -1450,18 +1500,7 @@ impl Painter {
         let mut thumbs = std::mem::take(&mut self.thumb_work);
         thumbs.clear();
         let result = self
-            .rewrite_nodes(
-                frame,
-                work,
-                props,
-                undo,
-                chunks,
-                &mut thumbs,
-                text,
-                generation,
-                size,
-                scale,
-            )
+            .rewrite_nodes(frame, work, props, undo, chunks, &mut thumbs, text, generation, scale)
             .and_then(|compositing| {
                 self.rewrite_thumbs(frame, &thumbs, props, undo, chunks, size, scale)?;
                 Ok(compositing)
@@ -1530,7 +1569,6 @@ impl Painter {
         thumbs: &mut Vec<usize>,
         text: &mut TextSystem,
         generation: u64,
-        size: (u32, u32),
         scale: f32,
     ) -> Result<bool, Whole> {
         let mut compositing = false;
@@ -1571,7 +1609,6 @@ impl Painter {
                     undo: Some(&mut *undo),
                 },
                 scale,
-                size,
             );
             if p != was {
                 // What its subtree paints under moved with it.
@@ -1587,7 +1624,9 @@ impl Painter {
             {
                 return Err(Whole);
             }
-            compositing |= node.scroll(SIGHT).is_some()
+            compositing |= p.mixed_grid
+                || was.mixed_grid
+                || node.scroll(SIGHT).is_some()
                 || node.moving.is_some()
                 || self.hit_changed(frame, i, node)
                 || self.text_changed(frame, i, node);
@@ -1668,10 +1707,17 @@ impl Painter {
 
     /// The compositor's tables of the whole frame: scroll containers (with
     /// their thumbs), the boxes it hit-tests, the nodes it moves.
-    fn tables(&mut self, frame: &Frame) -> (Vec<ScrollNode>, Vec<Hit>, Vec<MovingNode>) {
+    fn tables(
+        &mut self,
+        frame: &Frame,
+        text: &mut TextSystem,
+        scale: f32,
+        generation: u64,
+    ) -> (Vec<ScrollNode>, Vec<Hit>, Vec<MovingNode>) {
         let mut scrollers: Vec<ScrollNode> = Vec::new();
         let mut hits: Vec<Hit> = Vec::new();
         let mut moving: Vec<MovingNode> = Vec::new();
+        let mut grids = std::collections::BTreeMap::new();
         let mut drawings = std::collections::BTreeMap::new();
         let was = std::mem::take(&mut self.scroll_instances);
         // The scroll container each node is in, itself when it is one.
@@ -1806,6 +1852,9 @@ impl Painter {
                 });
             }
             if let Some(m) = &node.moving {
+                if let Some(grid) = GridChange::of(node, scale) {
+                    grids.insert(i, (moving.len(), grid));
+                }
                 moving.push(MovingNode {
                     key: NodeKey::of(node.id),
                     transform: Some(p.transform),
@@ -1814,13 +1863,111 @@ impl Painter {
                     space: node.space(SIGHT),
                     invisible: node.look.invisible,
                     turns: m.curves.turns(),
+                    endpoints: Vec::new(),
+                    phases: Vec::new(),
                 });
             }
         }
         if *self.compositing.drawings != drawings {
             self.compositing.drawings = Arc::new(drawings);
         }
+        self.record_endpoints(frame, &grids, &mut moving, text, scale, generation);
         (scrollers, hits, moving)
+    }
+
+    // Only subtrees with incompatible grids need an extra recording. Nested
+    // tracks may finish on different frames; each distinct deadline gets
+    // the combined recording phase of the ancestors that have finished.
+    fn record_endpoints(
+        &mut self,
+        frame: &Frame,
+        grids: &std::collections::BTreeMap<usize, (usize, GridChange)>,
+        moving: &mut [MovingNode],
+        text: &mut TextSystem,
+        scale: f32,
+        generation: u64,
+    ) {
+        let mut visited = 0;
+        for (&root, &(owner, _)) in grids {
+            let end = self.ends.get(root).copied().unwrap_or(root);
+            for i in visited.max(root)..end {
+                let Some(node) = frame.nodes.get(i) else { continue };
+                let Some(entry) = moving.get_mut(owner) else { continue };
+                let mut deadlines = Vec::new();
+                let mut fixed_snap = true;
+                for a in frame.ancestors(i) {
+                    if let Some((_, grid)) = grids.get(&a) {
+                        deadlines.push(*grid);
+                    } else if let Some(n) = frame.nodes.get(a) {
+                        fixed_snap &= recording_snaps(n);
+                    }
+                }
+                deadlines.sort_unstable_by_key(|g| g.at);
+                let mut shift = (0.0, 0.0);
+                let mut previous = (shift, fixed_snap && deadlines.iter().all(|g| g.flight_snap));
+                for (stage, group) in deadlines.chunk_by(|a, b| a.at == b.at).enumerate() {
+                    let Some(first) = group.first() else { continue };
+                    for grid in group {
+                        shift.0 += grid.residue.0;
+                        shift.1 += grid.residue.1;
+                    }
+                    let snap = fixed_snap
+                        && deadlines
+                            .iter()
+                            .all(|g| if g.at <= first.at { g.rest_snap } else { g.flight_snap });
+                    if previous == (shift, snap) {
+                        continue;
+                    }
+                    if shift != previous.0
+                        && let Some(p) = self.placed.get(i)
+                    {
+                        let parent = node.parent.and_then(|j| self.placed.get(j)).map_or(0, |up| up.content);
+                        for (transform, inherited) in [(p.transform, parent), (p.content, p.transform)] {
+                            if transform != inherited {
+                                entry.phases.push(crate::compositor::EndpointPhase {
+                                    at: first.at,
+                                    transform,
+                                    shift,
+                                });
+                            }
+                        }
+                    }
+                    previous = (shift, snap);
+                    let dest = node.shifted_recording(shift);
+                    let indices = [
+                        self.chunk_of.get(i).copied().flatten(),
+                        self.overlay_of.get(i).copied().flatten(),
+                    ];
+                    for (overlay, index) in [false, true].into_iter().zip(indices) {
+                        let Some(index) = index else {
+                            continue;
+                        };
+                        let cache_id = ChunkId::new(key(node.id, Role::Endpoint { overlay, stage }));
+                        let display =
+                            self.chunk(&dest, Role::Endpoint { overlay, stage }, snap, scale, generation, text);
+                        entry.endpoints.push(crate::compositor::Endpoint {
+                            at: first.at,
+                            index,
+                            cache_id,
+                            display,
+                        });
+                    }
+                }
+            }
+            visited = visited.max(end);
+        }
+        for m in moving {
+            m.endpoints.sort_by_key(|e| e.at);
+            m.phases.sort_by_key(|p| p.at);
+        }
+        for e in self.compositing.moving.iter().flat_map(|m| &m.endpoints) {
+            if self.chunks.get(&e.cache_id).is_some_and(|r| r.seen != self.frame)
+                && let Some(old) = self.chunks.remove(&e.cache_id)
+            {
+                text.unpin(&old.pieces);
+                self.retired.push(old.display);
+            }
+        }
     }
 
     /// Keep the compositor's tables, each the same `Arc` while equal, and
@@ -1892,7 +2039,6 @@ impl Painter {
     }
 
     /// The property tree nodes `node` (at `i`) makes, under `up`, its parent's.
-    #[expect(clippy::too_many_arguments, reason = "a node and the trees it adds to")]
     fn place(
         &mut self,
         frame: &Frame,
@@ -1901,7 +2047,6 @@ impl Painter {
         up: Placed,
         w: &mut Writes<'_>,
         scale: f32,
-        size: (u32, u32),
     ) -> Placed {
         let now = self.frame;
         let t = node.look.transform;
@@ -1972,9 +2117,9 @@ impl Painter {
             }
             let region = if subtree {
                 let end = self.ends.get(i).copied().unwrap_or(i);
-                effects::subtree_region(frame.nodes.get(i..end).unwrap_or_default(), scale, size)
+                effects::subtree_region(frame.nodes.get(i..end).unwrap_or_default(), scale)
             } else {
-                effects::group_region(node, scale, size)
+                effects::group_region(node, scale)
             };
             w.effect(
                 id,
@@ -2044,7 +2189,8 @@ impl Painter {
             effect,
             clip,
             field,
-            snap: up.snap && matrix.is_none(),
+            mixed_grid: up.mixed_grid || GridChange::of(node, scale).is_some(),
+            snap: up.snap && recording_snaps(node),
         }
     }
 
@@ -2060,7 +2206,7 @@ impl Painter {
         text: &mut TextSystem,
     ) -> Arc<Display> {
         let now = self.frame;
-        let overlay = matches!(role, Role::Overlay);
+        let overlay = matches!(role, Role::Overlay | Role::Endpoint { overlay: true, .. });
         let id = ChunkId::new(key(node.id, role));
         let caret = caret_on(node, self.caret.clock);
         // What it may record: what its clip shows, and a margin.

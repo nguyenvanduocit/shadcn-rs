@@ -71,6 +71,9 @@ pub(super) struct Sources {
     own: foldhash::HashMap<u32, (f32, f32)>,
     /// A moving node's matrix, replacing its transform's.
     set: foldhash::HashMap<u32, Option<GroupTransform>>,
+    /// A destination recording already contains this displacement. Its
+    /// pivot, clip and mask must use the same fractional coordinates.
+    phase: foldhash::HashMap<u32, (f32, f32)>,
     /// A thumb's transform and its offset at the top plus how far it is
     /// along, by its transform: looked up once each (Opus r11 I1).
     thumbs: foldhash::HashMap<u32, (f32, f32)>,
@@ -85,10 +88,21 @@ impl Sources {
     fn clear(&mut self) {
         self.own.clear();
         self.set.clear();
+        self.phase.clear();
         self.thumbs.clear();
         self.opacity.clear();
         self.moved.clear();
         self.turned.clear();
+    }
+
+    fn endpoint_phases(&mut self, m: &super::MovingNode, at: u64) {
+        for phase in m.phases.iter().take_while(|p| p.at <= at) {
+            self.phase.insert(phase.transform, phase.shift);
+        }
+    }
+
+    fn placed(&self, t: u32, d: (f32, f32)) -> (f32, f32) {
+        self.phase.get(&t).map_or(d, |p| (d.0 + p.0, d.1 + p.1))
     }
 }
 
@@ -135,6 +149,7 @@ impl Compositor {
         let props = &scene.properties;
         let n = props.transforms.len();
         for m in scene.compositing.moving.iter() {
+            src.endpoint_phases(m, at);
             let (entry, opacity, painted) = moving_at(m, at, scene.scale);
             if let Some(t) = m.transform
                 && usize::try_from(t).is_ok_and(|i| i < n)
@@ -335,6 +350,11 @@ fn transform_at(
             }
         }
     }
+    if let Some(matrix) = &mut out.matrix
+        && let Some(phase) = src.phase.get(&t)
+    {
+        matrix.origin = (matrix.origin.0 + phase.0 * k, matrix.origin.1 + phase.1 * k);
+    }
     out
 }
 
@@ -383,10 +403,10 @@ pub(super) fn whole(scene: &Scene, src: &Sources) -> Properties {
         }
     }
     for c in props.clips.iter_mut().skip(1) {
-        displaced_clip(c, at(c.transform));
+        displaced_clip(c, src.placed(c.transform, at(c.transform)));
     }
     for e in props.effects.iter_mut().skip(1) {
-        displaced_effect(e, at(e.transform), k);
+        displaced_effect(e, src.placed(e.transform, at(e.transform)), k);
     }
     props
 }
@@ -396,6 +416,7 @@ pub(super) fn whole(scene: &Scene, src: &Sources) -> Properties {
 pub(crate) fn declared_scene(scene: &Scene, at: u64) -> Scene {
     let mut sources = Sources::default();
     for m in scene.compositing.moving.iter() {
+        sources.endpoint_phases(m, at);
         let moment = crate::motion::declared(&m.moving.curves, m.moving.transform, at);
         let (entry, opacity, _) = super::place_moment(m, moment, scene.scale);
         if let Some(id) = m.effect {
@@ -806,7 +827,7 @@ impl Compositor {
                 continue;
             };
             let mut next = *base;
-            displaced_clip(&mut next, total(base.transform, w));
+            displaced_clip(&mut next, src.placed(base.transform, total(base.transform, w)));
             if let Some(slot) = usize::try_from(c).ok().and_then(|i| shown.clips.get_mut(i))
                 && *slot != next
             {
@@ -824,7 +845,7 @@ impl Compositor {
                 next.opacity = *o;
             }
             if e != 0 {
-                displaced_effect(&mut next, total(base.transform, w), k);
+                displaced_effect(&mut next, src.placed(base.transform, total(base.transform, w)), k);
             }
             let Some(slot) = usize::try_from(e).ok().and_then(|i| shown.effects.get_mut(i)) else {
                 continue;

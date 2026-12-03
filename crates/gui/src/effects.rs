@@ -232,13 +232,13 @@ pub(crate) fn grouped(node: &FrameNode) -> bool {
 
 /// The physical region a group of `node` covers: its border box under a mask
 /// (which clips to it), else the box with its ring and shadows.
-pub(crate) fn group_region(node: &FrameNode, scale: f32, size: (u32, u32)) -> Option<PixelRect> {
+pub(crate) fn group_region(node: &FrameNode, scale: f32) -> Option<PixelRect> {
     let reach = if node.look.effects.mask.is_some() {
         0.0
     } else {
         reach(node)
     };
-    physical_rect(node.bounds(SIGHT).outset(reach), scale, size)
+    pixel_cover(node.bounds(SIGHT).outset(reach), scale)
 }
 
 /// How far past its border box `node` paints: its ring (at its offset)
@@ -256,7 +256,7 @@ fn reach(node: &FrameNode) -> f32 {
 
 /// The physical region the nodes of a subtree paint, `nodes[0]` its root:
 /// every box with its ring and shadows, inside the clips set within it.
-pub(crate) fn subtree_region(nodes: &[FrameNode], scale: f32, size: (u32, u32)) -> Option<PixelRect> {
+pub(crate) fn subtree_region(nodes: &[FrameNode], scale: f32) -> Option<PixelRect> {
     let outer = nodes.first()?.clip(SIGHT);
     let painted = nodes.iter().filter(|n| !n.look.invisible).map(|n| {
         let b = n.bounds(SIGHT).outset(reach(n));
@@ -274,7 +274,7 @@ pub(crate) fn subtree_region(nodes: &[FrameNode], scale: f32, size: (u32, u32)) 
             height: a.bottom().max(b.bottom()) - y,
         }
     })?;
-    physical_rect(union, scale, size)
+    pixel_cover(union, scale)
 }
 
 /// The mask gradient over `node`'s group, placed over its border box.

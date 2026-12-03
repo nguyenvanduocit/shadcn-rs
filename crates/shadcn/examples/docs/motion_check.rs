@@ -38,7 +38,7 @@ fn walk(page: &Page, seed: u64) -> Result<(), Box<dyn std::error::Error>> {
     s.play_motion();
     s.settle()?;
     let label = match page.name {
-        "accordion" => "Shipping Details",
+        "accordion" => "What is your return policy?",
         "alert-dialog" => "Show Dialog",
         "dialog" => "Open Dialog",
         "sheet" | "dropdown-menu" => "Open",
@@ -47,7 +47,7 @@ fn walk(page: &Page, seed: u64) -> Result<(), Box<dyn std::error::Error>> {
         "select" => "Select a fruit",
         "menubar" => "File",
         "combobox" => "Select framework...",
-        "tabs" => "Password",
+        "tabs" => "Analytics",
         _ => "",
     };
     if !label.is_empty() {
@@ -61,8 +61,8 @@ fn walk(page: &Page, seed: u64) -> Result<(), Box<dyn std::error::Error>> {
             "tooltip" | "hover-card" | "navigation-menu" => {
                 let trigger = match page.name {
                     "tooltip" => "Hover",
-                    "hover-card" => "@nuxt",
-                    _ => "Home",
+                    "hover-card" => "Hover Here",
+                    _ => "Getting started",
                 };
                 let (x, y) = s.locate(trigger)?;
                 s.hover(x, y);
@@ -80,7 +80,7 @@ fn walk(page: &Page, seed: u64) -> Result<(), Box<dyn std::error::Error>> {
                 s.click(x, y);
             }
             "collapsible" => {
-                let (_, y) = s.locate("@peduarte starred 3 repositories")?;
+                let (_, y) = s.locate("Order #4189")?;
                 s.click(350.0, y);
             }
             _ => {
@@ -121,7 +121,7 @@ fn walk(page: &Page, seed: u64) -> Result<(), Box<dyn std::error::Error>> {
     s.press(NamedKey::Escape, Modifiers::default());
     s.settle()?;
     ticks(&mut s, page.name, "exit", seed, 32)?;
-    if matches!(page.name, "dropdown-menu" | "dialog") {
+    if matches!(page.name, "dropdown-menu" | "dialog" | "alert-dialog" | "drawer") {
         s.click_text(label)?;
         s.settle()?;
         ticks(&mut s, page.name, "reopen", seed, 6)?;
@@ -131,6 +131,18 @@ fn walk(page: &Page, seed: u64) -> Result<(), Box<dyn std::error::Error>> {
         s.click_text(label)?;
         s.settle()?;
         ticks(&mut s, page.name, "reenter-during-exit", seed, 12)?;
+    }
+    if page.name == "sonner" {
+        let (x, y) = center(&s, "toaster")?;
+        s.hover(x, y);
+        s.settle()?;
+        ticks(&mut s, page.name, "expand", seed, 6)?;
+        s.leave();
+        s.settle()?;
+        ticks(&mut s, page.name, "partial-collapse", seed, 4)?;
+        s.hover(x, y);
+        s.settle()?;
+        ticks(&mut s, page.name, "reenter-during-collapse", seed, 32)?;
     }
     if page.name == "tabs" {
         s.resize(800, 600)?;
@@ -180,19 +192,6 @@ fn motion_check_docs_pages() {
         }
         ran = ran.saturating_add(1);
         if let Err(error) = walk(page, 17) {
-            let known = match page.name {
-                "alert-dialog" | "dialog" => Some(200_000_000),
-                "drawer" => Some(16_666_666),
-                "sonner" => Some(850_000_006),
-                _ => None,
-            };
-            if known.is_some_and(|at| {
-                error
-                    .to_string()
-                    .starts_with(&format!("{} enter seed 17 frame {at}ns previous-commit-ui:", page.name))
-            }) {
-                continue;
-            }
             eprintln!("{}: {error}", page.name);
             failures.push(format!("{}: {error}", page.name));
         }
@@ -202,9 +201,8 @@ fn motion_check_docs_pages() {
 }
 
 macro_rules! engine_regression {
-    ($name:ident, $page:literal, $issue:literal) => {
+    ($name:ident, $page:literal) => {
         #[test]
-        #[ignore = $issue]
         fn $name() -> Result<(), Box<dyn std::error::Error>> {
             let page = pages::ALL
                 .iter()
@@ -214,11 +212,15 @@ macro_rules! engine_regression {
         }
     };
 }
-engine_regression!(
-    motion_check_alert_dialog_endpoint,
-    "alert-dialog",
-    "docs/issues.tsv row 284"
-);
-engine_regression!(motion_check_dialog_endpoint, "dialog", "docs/issues.tsv row 285");
-engine_regression!(motion_check_drawer_effect_region, "drawer", "docs/issues.tsv row 286");
-engine_regression!(motion_check_sonner_endpoint, "sonner", "docs/issues.tsv row 283");
+mod motion_check_overlay {
+    use super::*;
+
+    engine_regression!(motion_check_alert_dialog_endpoint, "alert-dialog");
+    engine_regression!(motion_check_dialog_endpoint, "dialog");
+    engine_regression!(motion_check_drawer_effect_region, "drawer");
+    engine_regression!(motion_check_sonner_endpoint, "sonner");
+    engine_regression!(motion_check_sheet, "sheet");
+    engine_regression!(motion_check_popover, "popover");
+    engine_regression!(motion_check_dropdown_menu, "dropdown-menu");
+    engine_regression!(motion_check_hover_card, "hover-card");
+}

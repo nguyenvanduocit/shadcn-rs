@@ -605,6 +605,8 @@ fn run_sequences(suppress_exiting: bool) {
     let mut gpu = gui::gpu::GpuRenderer::headless().expect("GPU");
     let mut glyphs = gui::text::Glyphs::for_os();
     for mut seed in [17_u32, 73, 191, 997] {
+        #[cfg(debug_assertions)]
+        check_fractional_retirement(seed, &mut gpu, &mut glyphs);
         let delayed_step = matches!(seed, 73 | 997);
         let (mut s, open, owner, seen) = owned_show(suppress_exiting, delayed_step);
         let mut compositor = gui::compositor::Compositor::new(gui::text::Glyphs::for_os());
@@ -691,6 +693,144 @@ fn run_sequences(suppress_exiting: bool) {
                     .expect("declared exit pose");
             }
         }
+    }
+}
+
+#[cfg(debug_assertions)]
+fn check_fractional_retirement(seed: u32, gpu: &mut gui::gpu::GpuRenderer, glyphs: &mut gui::text::Glyphs) {
+    use gui::scene::Renderer;
+    fn transform(rng: &mut gui::testing::Rng) -> (f32, f32, f32) {
+        let mut draw = |n| u8::try_from(rng.index(n)).expect("bounded transform");
+        let y = f32::from(draw(48)) * 0.25 - 4.0;
+        let scale = if draw(2) == 0 {
+            1.0
+        } else {
+            0.75 + f32::from(draw(8)) / 16.0
+        };
+        let angle = if draw(2) == 0 { 0.0 } else { f32::from(draw(32)) - 16.0 };
+        (y, scale, angle)
+    }
+    let open = Signal::new(false);
+    let transitions = Signal::new(true);
+    let mut rng = gui::testing::Rng::new(u64::from(seed));
+    let position = 8.25 + f32::from(u8::try_from(rng.index(8)).expect("bounded position")) * 0.5;
+    let target = Signal::new(transform(&mut rng));
+    let shape = move || {
+        div()
+            .position(gui::Position::Absolute)
+            .left(position)
+            .top(position)
+            .size(17.5)
+            .background(gui::Color::BLACK)
+    };
+    let build = move || {
+        div()
+            .background(gui::Color::WHITE)
+            .child(show(
+                move || open.get(),
+                move || {
+                    let shape = shape().duration_ms(150.0);
+                    if seed == 73 {
+                        shape
+                            .scale(0.9)
+                            .translate_y(gui::Calc::px(1.5))
+                            .animation(Animation::enter().fade(0.0))
+                    } else {
+                        shape
+                            .transition(move || {
+                                if transitions.get() {
+                                    gui::Properties::TRANSFORM
+                                } else {
+                                    gui::Properties::OPACITY
+                                }
+                            })
+                            .translate_y(move || gui::Calc::px(target.get().0))
+                            .scale(move || target.get().1)
+                            .rotate(move || target.get().2)
+                            .animation(Animation::enter().zoom(0.8))
+                    }
+                },
+            ))
+            .into_element()
+    };
+    let dpr = if seed == 191 { 1.5 } else { 1.0 };
+    let mut s = Scenario::measuring(build, 80, 80, dpr).expect("scenario");
+    s.play_motion();
+    frame(&mut s);
+    open.set(true);
+    frame(&mut s);
+    let start = gui::clock::current_nanos();
+    let mut check = gui::testing::MotionCheck::new("presence", "fractional-zoom", u64::from(seed));
+    for offset in gui::testing::MotionCheck::sample_times(180_000_000, 150_000_000, u64::from(seed)) {
+        s.check_motion_tick(&mut check, start.saturating_add(offset))
+            .expect("retirement matches resting paint");
+    }
+    if seed != 73 {
+        for step in 0..6 {
+            let start = gui::clock::current_nanos();
+            let mut check = gui::testing::MotionCheck::new("presence", &format!("retarget-{step}"), u64::from(seed));
+            check.expect_start(start, s.shot(false).expect("before retarget"));
+            transitions.set(true);
+            target.set(transform(&mut rng));
+            frame(&mut s);
+            s.check_motion_tick(&mut check, start).expect("continuous retarget");
+            let ms = u8::try_from(rng.index(60)).expect("bounded switch time");
+            let switch = u64::from(ms.saturating_add(1)).saturating_mul(1_000_000);
+            s.check_motion_tick(&mut check, start.saturating_add(switch))
+                .expect("before list change");
+            transitions.set(false);
+            frame(&mut s);
+            let end = if step % 2 == 0 {
+                switch.saturating_add(9_000_000)
+            } else {
+                150_000_001
+            };
+            s.check_motion_tick(&mut check, start.saturating_add(end))
+                .expect("continued track or retirement");
+        }
+        // Every seed exercises a nonzero destination phase together with a
+        // scale change. A cold mount supplies the pivot independently.
+        target.set((0.0, 1.0, 0.0));
+        frame(&mut s);
+        let phase = (32.0 + f32::from(u8::try_from(rng.index(17)).expect("fraction"))) / 100.0;
+        let travel = phase / dpr;
+        let zoom = 1.5 + f32::from(u8::try_from(rng.index(12)).expect("scale")) / 16.0;
+        transitions.set(true);
+        target.set((travel, zoom, 0.0));
+        frame(&mut s);
+        let end = s.motion_deadline().expect("generated transform run");
+        let mut scene = s.compositor().compose(end).clone();
+        let shown = gpu.capture(&scene, None, glyphs).expect("generated deadline");
+        let mut rest = Scenario::measuring(
+            move || {
+                div()
+                    .background(gui::Color::WHITE)
+                    .child(shape().translate_y(gui::Calc::px(travel)).scale(zoom))
+            },
+            80,
+            80,
+            dpr,
+        )
+        .expect("independent resting mount");
+        frame(&mut rest);
+        let expected = rest.shot(false).expect("resting pixels");
+        assert!(shown.data() == expected.data(), "destination pivot, seed {seed}");
+
+        let id = scene
+            .compositing
+            .moving
+            .iter()
+            .find_map(|m| m.transform)
+            .expect("moving transform");
+        let matrix = scene
+            .properties
+            .transforms
+            .get_mut(usize::try_from(id).expect("transform index"))
+            .and_then(|t| t.matrix.as_mut())
+            .expect("scale matrix");
+        matrix.origin.1 -= phase;
+        let broken = gpu.capture(&scene, None, glyphs).expect("flight pivot at deadline");
+        assert!(broken.data() != expected.data(), "detect the stale pivot, seed {seed}");
     }
 }
 

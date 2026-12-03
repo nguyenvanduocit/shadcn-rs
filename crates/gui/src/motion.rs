@@ -588,6 +588,17 @@ impl Animation {
             .iter()
             .any(|k| matches!(k.pose.height, Some(Extent::Natural)))
     }
+
+    fn moves_transform(&self) -> bool {
+        self.keyframes.iter().any(|k| {
+            let p = &k.pose;
+            p.translate_x.is_some()
+                || p.translate_y.is_some()
+                || p.toward_anchor.is_some()
+                || p.scale.is_some()
+                || p.rotate.is_some()
+        })
+    }
 }
 
 /// Values that ease from one to another.
@@ -950,7 +961,11 @@ impl NodeState {
 
     /// Whether a transition of its opacity or transform runs at `now`.
     fn runs_composited(&self, now: u64) -> bool {
-        [&self.opacity, &self.scale, &self.rotate]
+        self.opacity.as_ref().is_some_and(|t| t.live(now).is_some()) || self.runs_transform(now)
+    }
+
+    fn runs_transform(&self, now: u64) -> bool {
+        [&self.scale, &self.rotate]
             .iter()
             .any(|t| t.as_ref().is_some_and(|t| t.live(now).is_some()))
             || [&self.translate_x, &self.translate_y]
@@ -1187,7 +1202,6 @@ impl Motion {
         if !moves && (self.nodes.is_empty() || !self.nodes.contains_key(&id)) {
             return Sampled::default();
         }
-        let rest = (style.transform.translate, style.transform.toward_anchor);
         let m = style.motion.take().unwrap_or_default();
         let now = clock::frame_nanos();
         let (reduced, hold) = (self.reduced, self.hold_loops);
@@ -1281,9 +1295,41 @@ impl Motion {
         // the compositor at its own frame times; the UI lays it out once more
         // when it ends. Anything else that moves needs a UI frame each frame.
         let main = state.runs_paint(now) || playing.as_ref().is_some_and(|p| p.animation.paints());
+        let transform_space = state.runs_transform(now)
+            || playing
+                .as_ref()
+                .is_some_and(|p| !p.ended(&m, now) && p.animation.moves_transform());
         let composited = !main && (state.runs_composited(now) || playing.as_ref().is_some_and(|p| !p.ended(&m, now)));
         let curves = composited.then(|| {
+            // A retarget keeps the recording that was in flight. The sampled
+            // value starts a new curve, but it is not a new raster origin.
+            let flight = if let Some(old) = state
+                .curves
+                .as_ref()
+                .filter(|c| c.track_end().is_some_and(|end| now < end))
+            {
+                old.flight
+            } else {
+                let mut from = own;
+                for (t, v) in [&state.translate_x, &state.translate_y]
+                    .into_iter()
+                    .zip(&mut from.translate)
+                {
+                    if let Some(r) = t.as_ref().and_then(|t| t.run.as_deref()) {
+                        *v = r.from;
+                    }
+                }
+                if let Some(r) = state.scale.as_ref().and_then(|t| t.run.as_deref()) {
+                    from.scale = r.from;
+                }
+                if let Some(r) = state.rotate.as_ref().and_then(|t| t.run.as_deref()) {
+                    from.rotate = r.from;
+                }
+                from
+            };
             let curves = Curves {
+                flight,
+                transform_space,
                 own,
                 opacity: state.opacity.as_ref().and_then(|t| t.live(now)),
                 translate_x: state.translate_x.as_ref().and_then(|t| t.live(now)),
@@ -1324,7 +1370,7 @@ impl Motion {
         }
         style.motion = Some(m);
         Sampled {
-            translating: (style.transform.translate, style.transform.toward_anchor) != rest || curves.is_some(),
+            translating: transform_space && curves.is_some(),
             curves,
             kept: true,
             measures,
@@ -1523,6 +1569,16 @@ struct Own {
 }
 
 impl Own {
+    fn transform(self, base: crate::style::Transform) -> crate::style::Transform {
+        crate::style::Transform {
+            translate: self.translate,
+            toward_anchor: self.toward_anchor,
+            scale: self.scale,
+            rotate: self.rotate,
+            ..base
+        }
+    }
+
     fn of(style: &Style) -> Self {
         let t = &style.transform;
         Self {
@@ -1587,6 +1643,8 @@ pub(crate) struct Sampled {
 /// run and the animation that plays.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Curves {
+    flight: Own,
+    pub(crate) transform_space: bool,
     own: Own,
     opacity: Option<Run<f32>>,
     translate_x: Option<Run<Calc>>,
@@ -1624,6 +1682,26 @@ pub struct Moment {
 }
 
 impl Curves {
+    pub(crate) fn track_end(&self) -> Option<u64> {
+        [
+            self.translate_x.as_ref().map(Run::end),
+            self.translate_y.as_ref().map(Run::end),
+            self.scale.as_ref().map(Run::end),
+            self.rotate.as_ref().map(Run::end),
+        ]
+        .into_iter()
+        .flatten()
+        .max()
+    }
+
+    pub(crate) fn destination_transform(&self, base: crate::style::Transform) -> crate::style::Transform {
+        self.own.transform(base)
+    }
+
+    pub(crate) fn recording_transform(&self, base: crate::style::Transform) -> crate::style::Transform {
+        self.flight.transform(base)
+    }
+
     /// Whether it scales or turns the node (its matrix is drawn throughout).
     #[must_use]
     pub fn turns(&self) -> bool {
@@ -2152,6 +2230,8 @@ mod tests {
             transition(&mut track, 0.0, timing, base + 777, &mut busy);
             let pulse = Arc::new(Animation::pulse());
             let curves = Curves {
+                transform_space: false,
+                flight: Own::of(&Style::default()),
                 own: Own::of(&Style::default()),
                 opacity: None,
                 translate_x: None,
