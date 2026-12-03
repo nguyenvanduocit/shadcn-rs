@@ -128,6 +128,13 @@ plus those shared files with `guard.py claim`.
 - Uncontrolled means the component keeps the value (`default_*`); pass a controlled value only when the caller
   gave one. Remember positions by id, never by index into a list that can shift.
 - Keyboard: everything the doc's keyboard table lists is reachable by Tab and works by key, tested by key.
+- Text edits: an edit whose range is known applies that range; never re-infer it from a text diff (equal labels or
+  prefixes put chips in the wrong place). A range kept across time (a review, a pending answer) is rebased when the
+  text changes, or rejected when its text no longer matches; it never overwrites unrelated text.
+- One eligibility check gates an action for every entry point (key, button, public handle): e.g. no send during IME
+  preedit from any of them. A modifier the doc gives another meaning (Alt+Enter = newline) never selects a menu row.
+- A dismissal (Escape on a trigger menu) is tied to that trigger instance and cleared when its text goes, not
+  remembered by byte offset. Matching rules (file extensions) compare the full value, with no length shortcut.
 
 ## Shared-tree hygiene
 

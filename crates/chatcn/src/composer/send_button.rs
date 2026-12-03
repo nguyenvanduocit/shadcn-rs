@@ -196,6 +196,7 @@ pub fn send_button(props: SendButtonProps) -> Div {
     let (status_of, empty_of) = (status.clone(), empty.clone());
     let inactive = move || crate::read(&empty_of) && crate::read(&status_of) == SendStatus::Idle;
     let (paint_inactive, label_status) = (inactive.clone(), status.clone());
+    let ink_inactive = inactive.clone();
     let press_status = status.clone();
     let press_empty = empty;
     let el = div()
@@ -215,14 +216,17 @@ pub fn send_button(props: SendButtonProps) -> Div {
         .background(move || {
             let t = c.get();
             if paint_inactive() {
-                t.primary.opacity(0.35)
+                t.fill_active
             } else if i.hovered() {
                 t.primary_hover
             } else {
                 t.primary
             }
         })
-        .text_color(move || c.get().primary_fg)
+        .text_color(move || {
+            let t = c.get();
+            if ink_inactive() { t.fg_faint } else { t.primary_fg }
+        })
         .icon_size(glyph)
         .transition(Properties::COLORS)
         .duration_ms(motion::FAST * 1000.0)

@@ -1,44 +1,47 @@
 # Handoff: CHATCN-B03 (Composer), round 1
 
-Written by the orchestrator from the first engineer's final report (it stalled on a hook timeout). Nothing is committed.
+Second engineer's state (2026-12-03). Nothing is committed.
 The helpers' brief: [chatcn-b03-helpers.md](chatcn-b03-helpers.md).
 
 ## State
 
-- 27 of 29 elements built. The crate built clean just before the stall.
-- Lead's own elements, verified (20 tests in `tests/composer.rs`, pass plain and cold; gallery passed): prompt-input,
-  send-button, attachment, drop-zone. The rich-text helper added a `PromptEditor` hook in `prompt_input.rs` (accepted).
-- Helpers' elements, NOT verified by anyone:
+- All 29 elements are built, including `inline-edit-box` (new: element, page, 8 tests) and `voice-first-composer`
+  (finished: tools and attachments slots, Escape stops a reply, focus via `on_mounted`; page, `Page::new` line, 8 tests).
+- `tests/composer` (136 tests, including `every_composer_gallery_page_plays_its_script`) passes plain and with
+  `GUI_COLD_CHECK=1`.
+- Clippy `-D warnings` is clean on every composer lib, gallery and test file. Tests carry one crate-level
+  `expect(disallowed_types)` for the rigs' `RefCell`s.
+- `glyphs.rs` has no `allow(dead_code)`. The unused glyphs were removed.
+- rustfmt was run on B03 files only.
+- Issue 364 (render write in the composer gallery) is fixed: schedule-send and persona-picker now build their field
+  from the starting text, as documented on `PromptEditor::field`. Red tests are in `pickers.rs`.
+- Audit fixes:
+  - The dictation-button hint now follows an error that changes while it is shown (red test).
+  - schedule-send's custom date rejects years outside 1..=9999, so a typed year no longer overflows.
 
-| Group | Elements | Tests | Status |
-|---|---|---|---|
-| Pickers and meters | model-picker, reasoning-effort, mode-switcher, context-chips, character-counter, token-estimate, dictation-button, persona-picker, schedule-send | 33 in `tests/composer/pickers.rs` | helper said pass plain; cold not run |
-| Rich text and menus | inline-chip, mention-menu, slash-menu, rich-prompt-input, prompt-autocomplete, template-composer, prompt-enhancer | 32 in `tests/composer/rich.rs` | not run |
-| Composites | upload-queue, multimodal-tray, region-capture, pill-composer, search-composer, steer-input, cli-composer | 31 in `tests/composer/composites.rs` | not run; CLI composer tests were in progress |
+## Round 2 (Codex r1: 6 IMPORTANT, 1 PLAUSIBLE, 1 NIT), fixed with tests in `tests/composer/edges.rs`
 
-At the stall, `composer/voice_first_composer.rs` did not compile (missing `Keyframe`/`Pose` imports), which blocked
-other batches' builds.
+1. inline-edit-box: the session range follows its words (`rebase`, `Inline::span`). A change that touches the words
+   ends the session. Accept and ask write only over the words held at the opening.
+2. rich-prompt-input: a known range moves the chips by position (`Doc::through`). An edit by hand is anchored at
+   the caret.
+3. prompt-input: `can_submit` refuses during preedit, so the handle, the button and the keys all refuse.
+4. mention and slash menus: only a plain Enter or Tab picks.
+5. `trigger_dismissal`: a dismissal lasts only as long as its trigger. Used by rich-prompt-input, persona-picker and
+   the mention gallery.
+6. files: an explicit suffix rule compares the whole suffix, case-insensitively.
 
-## Left to do
+Also fixed: prompt-enhancer, where a send while improving cancels the ask; and upload-queue, where the row glyph
+reads the row.
 
-1. Make the crate compile (voice_first_composer).
-2. `inline-edit-box`: no element, page or tests.
-3. `voice-first-composer`: no gallery page, no `Page::new` line, no tests.
-4. Run every composer test file plain and `GUI_COLD_CHECK=1`; gallery plain and cold; clippy `-D warnings` (about 130
-   errors were in composer files); rustfmt on B03 files only.
-5. Check the helpers' elements against the guide's "Lessons from reviews".
-6. Compare gallery shots with previews (only prompt-input was compared).
-7. Remove the temporary `#![allow(dead_code)]` in `src/composer/glyphs.rs` if possible.
+## Open (not B03's)
 
-## Issues filed (POST-RELEASE)
+- `tests/gallery.rs` panics on B02's receipt-chat page (stale snapshot). Filed against CHATCN-B02. The composer pages
+  play in `tests/composer.rs`.
+- Filed POST-RELEASE: gui has no text-range geometry, so inline-edit-box sits in flow under the paragraph instead of
+  under the selection.
 
-No OS file drag/picker/clipboard image in gui; no dashed border; no touch vs mouse; no fixed positioning. The helpers may
-have filed more (docs/issues.tsv, task CHATCN-B03).
+## Left
 
-## Process slips (do not repeat)
-
-Three parallel helpers; two shell edits. Edit only with Edit/Write.
-
-## Files
-
-`crates/chatcn/src/composer/`, `src/gallery/composer/`, `tests/composer.rs`, `tests/composer/{pickers,rich,composites}.rs`.
+- Gallery shots against `references/chatcn-docs/previews` for a sample, if the build is free.
+- `tools/check.sh` once the other batches' files compile.
