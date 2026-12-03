@@ -1,0 +1,845 @@
+batch	category	name	tier
+B01	Conversation 1	conversation	free
+B01	Conversation 1	message	free
+B01	Conversation 1	message-parts	free
+B01	Conversation 1	message-actions	free
+B01	Conversation 1	message-feedback	free
+B01	Conversation 1	message-edit	free
+B01	Conversation 1	branch-navigator	free
+B01	Conversation 1	message-error	free
+B01	Conversation 1	scroll-to-bottom	free
+B01	Conversation 1	thinking-indicator	free
+B01	Conversation 1	streaming-caret	free
+B01	Conversation 1	system-notice	free
+B01	Conversation 1	checkpoint	free
+B01	Conversation 1	empty-state	free
+B01	Conversation 1	suggestions	free
+B01	Conversation 1	open-in-chat	free
+B01	Conversation 1	long-message-collapse	Pro
+B01	Conversation 1	sources-first-answer	Pro
+B01	Conversation 1	retry-with-model	Pro
+B01	Conversation 1	compaction-marker	Pro
+B02	Conversation 2	low-confidence	Pro
+B02	Conversation 2	structured-answer	Pro
+B02	Conversation 2	artifact-card-inline	Pro
+B02	Conversation 2	translate-toggle	Pro
+B02	Conversation 2	message-reactions	Pro
+B02	Conversation 2	pinned-message	Pro
+B02	Conversation 2	voice-message	Pro
+B02	Conversation 2	read-along	Pro
+B02	Conversation 2	answer-tabs	Pro
+B02	Conversation 2	paste-chip	Pro
+B02	Conversation 2	compare-responses	Pro
+B02	Conversation 2	quote-reply	free
+B02	Conversation 2	message-skeleton	free
+B02	Conversation 2	conversation-divider	free
+B02	Conversation 2	follow-ups	free
+B02	Conversation 2	read-aloud	free
+B02	Conversation 2	export-menu	free
+B02	Conversation 2	thread-summary	free
+B02	Conversation 2	receipt-chat	free
+B03	Composer	prompt-input	Pro
+B03	Composer	send-button	free
+B03	Composer	attachment	free
+B03	Composer	drop-zone	free
+B03	Composer	model-picker	free
+B03	Composer	reasoning-effort	free
+B03	Composer	mode-switcher	free
+B03	Composer	dictation-button	free
+B03	Composer	context-chips	free
+B03	Composer	character-counter	free
+B03	Composer	rich-prompt-input	free
+B03	Composer	mention-menu	free
+B03	Composer	slash-menu	free
+B03	Composer	inline-chip	free
+B03	Composer	template-composer	Pro
+B03	Composer	voice-first-composer	Pro
+B03	Composer	search-composer	Pro
+B03	Composer	token-estimate	Pro
+B03	Composer	multimodal-tray	Pro
+B03	Composer	cli-composer	Pro
+B03	Composer	persona-picker	Pro
+B03	Composer	schedule-send	Pro
+B03	Composer	region-capture	Pro
+B03	Composer	pill-composer	Pro
+B03	Composer	prompt-enhancer	Pro
+B03	Composer	steer-input	Pro
+B03	Composer	prompt-autocomplete	Pro
+B03	Composer	inline-edit-box	Pro
+B03	Composer	upload-queue	free
+B04	Content	markdown	free
+B04	Content	streaming-text	free
+B04	Content	code-block	free
+B04	Content	inline-code	free
+B04	Content	table	free
+B04	Content	math	free
+B04	Content	mermaid	free
+B04	Content	image	free
+B04	Content	image-grid	free
+B04	Content	file-card	free
+B04	Content	link-preview	free
+B04	Content	json-viewer	free
+B04	Content	ansi-output	free
+B04	Content	snippet	free
+B05	Agents 1	tool-call	free
+B05	Agents 1	trace	free
+B05	Agents 1	trace-group	free
+B05	Agents 1	reasoning	free
+B05	Agents 1	step-timer	free
+B05	Agents 1	run-status	free
+B05	Agents 1	sources	free
+B05	Agents 1	citation	free
+B05	Agents 1	tool-web-search	free
+B05	Agents 1	tool-web-fetch	free
+B05	Agents 1	tool-file-read	free
+B05	Agents 1	tool-file-edit	free
+B05	Agents 1	tool-file-write	free
+B05	Agents 1	tool-search-code	free
+B05	Agents 1	tool-bash	free
+B05	Agents 1	tool-code-exec	free
+B06	Agents 2	tool-mcp	free
+B06	Agents 2	tool-fallback	free
+B06	Agents 2	tool-browser	free
+B06	Agents 2	session-state-badge	Pro
+B06	Agents 2	agent-heartbeat	Pro
+B06	Agents 2	reasoning-budget-bar	Pro
+B06	Agents 2	tool-registry	Pro
+B06	Agents 2	mcp-server-manager	Pro
+B06	Agents 2	memory-inspector	Pro
+B06	Agents 2	agent-schedule	Pro
+B06	Agents 2	agent-hierarchy	Pro
+B06	Agents 2	agent-kanban	Pro
+B06	Agents 2	agent-config-editor	Pro
+B06	Agents 2	agent-fleet	Pro
+B06	Agents 2	multi-model-race	Pro
+B07	Planning	plan	free
+B07	Planning	todo-list	free
+B07	Planning	task	free
+B07	Planning	subagent	free
+B07	Planning	handoff	free
+B07	Planning	queued-messages	free
+B07	Planning	context-meter	free
+B07	Planning	agent-card	free
+B07	Planning	workflow	free
+B08	Runs	computer-view	free
+B08	Runs	approval-mode	free
+B08	Runs	approval-inbox	free
+B08	Runs	questionnaire	free
+B08	Runs	permission-mode	free
+B08	Runs	background-run	free
+B08	Runs	run-inbox	free
+B08	Runs	agent-notification	free
+B08	Runs	takeover-banner	free
+B08	Runs	agent-lanes	free
+B09	Code 1	diff-viewer	free
+B09	Code 1	changed-files	free
+B09	Code 1	commit-card	free
+B09	Code 1	file-tree	free
+B09	Code 1	terminal	free
+B09	Code 1	test-results	free
+B09	Code 1	sandbox	free
+B09	Code 1	preview-toolbar	free
+B09	Code 1	stack-trace	free
+B09	Code 1	environment-variables	free
+B09	Code 1	package-info	free
+B09	Code 1	schema-display	free
+B09	Code 1	findings-report	Pro
+B09	Code 1	agent-commits	Pro
+B09	Code 1	request-inspector	Pro
+B09	Code 1	ci-checks	Pro
+B09	Code 1	review-comment	Pro
+B10	Code 2	session-cost-footer	Pro
+B10	Code 2	sandbox-meters	Pro
+B10	Code 2	error-fix-card	Pro
+B10	Code 2	environment-picker	Pro
+B10	Code 2	worktree-switcher	Pro
+B10	Code 2	agents-window	Pro
+B10	Code 2	best-of-n	Pro
+B10	Code 2	pr-review	Pro
+B10	Code 2	inline-hunk-review	Pro
+B10	Code 2	repo-map	Pro
+B10	Code 2	git-graph	Pro
+B10	Code 2	merge-conflict	Pro
+B10	Code 2	task-composer	Pro
+B10	Code 2	cli-agent-replica	Pro
+B10	Code 2	next-edit-ghost	Pro
+B10	Code 2	pull-request-card	free
+B10	Code 2	deploy-status	free
+B11	Research	research-progress	free
+B11	Research	research-report	free
+B11	Research	search-results	free
+B11	Research	source-document	free
+B11	Research	document-viewer	free
+B11	Research	canvas	free
+B11	Research	selection-toolbar	free
+B11	Research	inline-suggestion	free
+B12	Workspace	resizable	free
+B12	Workspace	artifact	free
+B12	Workspace	artifact-panel	free
+B12	Workspace	artifact-versions	free
+B12	Workspace	web-preview	free
+B12	Workspace	jsx-preview	free
+B12	Workspace	ai-sdk	free
+B13	Generative UI	gen-ui-renderer	free
+B13	Generative UI	chart	free
+B13	Generative UI	stat-card	free
+B13	Generative UI	comparison-table	free
+B13	Generative UI	form-widget	free
+B13	Generative UI	calculator-widget	free
+B13	Generative UI	card-carousel	free
+B13	Generative UI	map-placeholder	free
+B13	Generative UI	weather-card	free
+B13	Generative UI	timeline-widget	free
+B13	Generative UI	confirmation-card	free
+B13	Generative UI	mcp-app-frame	free
+B13	Generative UI	event-card	free
+B13	Generative UI	product-card	Pro
+B13	Generative UI	flight-card	free
+B13	Generative UI	order-summary	free
+B13	Generative UI	contact-card	free
+B13	Generative UI	quick-replies	free
+B13	Generative UI	ticker-card	Pro
+B14	Playground	eval-results	free
+B14	Playground	retrieved-chunks	free
+B14	Playground	generation-stats	free
+B14	Playground	response-compare	free
+B14	Playground	api-key-input	free
+B14	Playground	model-parameters	free
+B14	Playground	system-prompt-editor	free
+B14	Playground	prompt-template	Pro
+B15	Chat layouts	copilot-drawer	Pro
+B15	Chat layouts	launcher-widget	Pro
+B15	Chat layouts	ask-popover	Pro
+B15	Chat layouts	mini-chat	Pro
+B15	Chat layouts	threaded-chat	Pro
+B15	Chat layouts	split-threads	Pro
+B15	Chat layouts	focus-chat	Pro
+B15	Chat layouts	agent-timeline-layout	Pro
+B15	Chat layouts	canvas-chat	Pro
+B15	Chat layouts	tree-chat	Pro
+B15	Chat layouts	spotlight-chat	Pro
+B15	Chat layouts	notch-chat	Pro
+B15	Chat layouts	terminal-chat	Pro
+B15	Chat layouts	docs-ask	Pro
+B16	Data	sankey-chart	Pro
+B16	Data	heatmap-chart	Pro
+B16	Data	treemap-chart	Pro
+B16	Data	cohort-table	Pro
+B16	Data	funnel-chart	Pro
+B16	Data	candlestick-chart	Pro
+B16	Data	histogram-chart	Pro
+B16	Data	box-plot	Pro
+B16	Data	ai-spreadsheet	Pro
+B16	Data	analysis-notebook	Pro
+B16	Data	nl-to-sql	Pro
+B16	Data	column-profile	Pro
+B16	Data	pivot-table	Pro
+B16	Data	chart-spec-editor	Pro
+B16	Data	insight-card	Pro
+B16	Data	chart-annotation	Pro
+B16	Data	forecast-chart	Pro
+B16	Data	notebook-cell	free
+B16	Data	sql-result	free
+B16	Data	data-table	free
+B17	Observability	trigger-builder	Pro
+B17	Observability	cost-explorer	Pro
+B17	Observability	token-breakdown-chart	Pro
+B17	Observability	latency-histogram	Pro
+B17	Observability	model-routing-flow	Pro
+B17	Observability	uptime-strip	Pro
+B17	Observability	budget-guard	Pro
+B17	Observability	graph-state-viewer	Pro
+B17	Observability	checkpoint-travel	Pro
+B17	Observability	traces-to-dataset	Pro
+B17	Observability	trace-waterfall	Pro
+B17	Observability	span-detail	Pro
+B17	Observability	trace-graph	Pro
+B17	Observability	run-scrubber	Pro
+B17	Observability	run-replay	Pro
+B17	Observability	run-diff	Pro
+B17	Observability	log-tail	Pro
+B17	Observability	error-groups	Pro
+B17	Observability	guardrail-log	Pro
+B18	Evals	confusion-matrix	Pro
+B18	Evals	calibration-chart	Pro
+B18	Evals	injection-warning	Pro
+B18	Evals	leaderboard	Pro
+B18	Evals	tool-schema-builder	Pro
+B18	Evals	red-team-panel	Pro
+B18	Evals	prompt-lint	Pro
+B18	Evals	eval-results-table	Pro
+B18	Evals	score-delta	Pro
+B18	Evals	judge-rubric-editor	Pro
+B18	Evals	dataset-table	Pro
+B18	Evals	review-queue	Pro
+B18	Evals	pairwise-vote	Pro
+B18	Evals	experiment-summary	Pro
+B18	Evals	expected-vs-actual	Pro
+B18	Evals	eval-run-progress	Pro
+B18	Evals	span-annotator	Pro
+B18	Evals	prompt-playground	Pro
+B18	Evals	prompt-variables	Pro
+B18	Evals	model-compare	Pro
+B18	Evals	prompt-versions	Pro
+B18	Evals	prompt-diff	Pro
+B18	Evals	schema-builder	Pro
+B18	Evals	tokenizer-view	Pro
+B18	Evals	logprob-view	Pro
+B18	Evals	sampling-explainer	Pro
+B18	Evals	context-window-map	Pro
+B19	Knowledge	hybrid-search-box	Pro
+B19	Knowledge	entity-card	Pro
+B19	Knowledge	crawl-progress	Pro
+B19	Knowledge	study-tools	Pro
+B19	Knowledge	file-library	Pro
+B19	Knowledge	corpus-manager	Pro
+B19	Knowledge	source-sync-grid	Pro
+B19	Knowledge	knowledge-graph	Pro
+B19	Knowledge	grounding-meter	Pro
+B19	Knowledge	unsupported-claim	Pro
+B19	Knowledge	query-rewrite	Pro
+B19	Knowledge	notebook-sources	Pro
+B19	Knowledge	mind-map	Pro
+B19	Knowledge	ingestion-pipeline	Pro
+B19	Knowledge	chunk-inspector	Pro
+B19	Knowledge	chunking-config	Pro
+B19	Knowledge	embedding-map	Pro
+B19	Knowledge	retrieval-debugger	Pro
+B19	Knowledge	pdf-viewer	Pro
+B19	Knowledge	cited-span-pdf	Pro
+B20	Computer use	agent-cursor	Pro
+B20	Computer use	set-of-marks	Pro
+B20	Computer use	agent-browser-frame	Pro
+B20	Computer use	action-filmstrip	Pro
+B20	Computer use	parallel-tabs	Pro
+B20	Computer use	form-fill-review	Pro
+B20	Computer use	sensitive-action-gate	Pro
+B20	Computer use	sign-in-handoff	Pro
+B20	Computer use	dom-action-log	Pro
+B21	App builder	element-picker	Pro
+B21	App builder	visual-style-panel	Pro
+B21	App builder	annotation-pins	Pro
+B21	App builder	pending-edits	Pro
+B21	App builder	layers-panel	Pro
+B21	App builder	version-timeline	Pro
+B21	App builder	theme-token-editor	Pro
+B21	App builder	db-schema-diagram	Pro
+B21	App builder	device-switcher	Pro
+B22	Writing	deck-generator	Pro
+B22	Writing	enhanced-notes	Pro
+B22	Writing	suggest-changes	Pro
+B22	Writing	meeting-summary	Pro
+B22	Writing	doc-chat-split	Pro
+B22	Writing	tone-controls	Pro
+B22	Writing	side-by-side-translate	Pro
+B22	Writing	summary-length	Pro
+B23	Safety	why-card	Pro
+B23	Safety	stop-all	Pro
+B23	Safety	undo-window	Pro
+B23	Safety	access-scope	Pro
+B23	Safety	pii-chip	Pro
+B23	Safety	refusal-message	Pro
+B23	Safety	ai-label	Pro
+B23	Safety	content-gate	Pro
+B23	Safety	report-dialog	Pro
+B23	Safety	risk-badge	Pro
+B24	Commerce	product-detail	Pro
+B24	Commerce	product-carousel	Pro
+B24	Commerce	order-receipt	Pro
+B24	Commerce	order-tracking	Pro
+B24	Commerce	spec-compare	Pro
+B24	Commerce	cart-inline	Pro
+B24	Commerce	variant-picker	Pro
+B24	Commerce	spend-approval	Pro
+B24	Commerce	price-watch	Pro
+B24	Commerce	payment-method-picker	Pro
+B24	Commerce	promo-applied	Pro
+B24	Commerce	merchant-badge	Pro
+B24	Commerce	refund-request	Pro
+B24	Commerce	shopping-list	Pro
+B24	Commerce	hotel-card	Pro
+B24	Commerce	flight-options	Pro
+B24	Commerce	table-booking	Pro
+B24	Commerce	ride-quote	Pro
+B25	Collaboration	presence-stack	Pro
+B25	Collaboration	typing-presence	Pro
+B25	Collaboration	thread-comments	Pro
+B25	Collaboration	approval-routing	Pro
+B25	Collaboration	handoff-teammate	Pro
+B25	Collaboration	agent-in-channel	Pro
+B25	Collaboration	team-activity	Pro
+B25	Collaboration	shared-prompts	Pro
+B25	Collaboration	follow-mode	Pro
+B25	Collaboration	live-cursors	Pro
+B26	Settings	settings-panel	free
+B26	Settings	memory-chip	free
+B26	Settings	memory-manager	free
+B26	Settings	temporary-chat	free
+B26	Settings	custom-instructions	free
+B26	Settings	connectors	free
+B26	Settings	knowledge-base	Pro
+B26	Settings	usage-meter	free
+B26	Settings	rate-limit-banner	free
+B26	Settings	cost-display	free
+B26	Settings	model-status	free
+B26	Settings	share-dialog	free
+B26	Settings	safety-notice	free
+B26	Settings	tool-memory	free
+B26	Settings	agent-permissions-matrix	Pro
+B26	Settings	api-keys	Pro
+B26	Settings	key-reveal-once	Pro
+B26	Settings	billing-overview	Pro
+B26	Settings	invoice-table	Pro
+B26	Settings	usage-breakdown	Pro
+B26	Settings	seat-manager	Pro
+B26	Settings	spend-limits	Pro
+B26	Settings	model-policy	Pro
+B26	Settings	default-models	Pro
+B26	Settings	audit-log	Pro
+B26	Settings	status-page	Pro
+B27	Shell	chat-layout	free
+B27	Shell	chat-sidebar	free
+B27	Shell	thread-list	free
+B27	Shell	project-switcher	Pro
+B27	Shell	app-mode-switcher	free
+B27	Shell	chat-header	free
+B27	Shell	command-palette	free
+B27	Shell	chat-search	free
+B27	Shell	keyboard-shortcuts	free
+B27	Shell	composer-mobile	free
+B27	Shell	onboarding	free
+B27	Shell	sheet-model-picker	Pro
+B27	Shell	artifact-sheet	Pro
+B27	Shell	swipe-actions	Pro
+B27	Shell	long-press-menu	Pro
+B27	Shell	voice-sheet	Pro
+B27	Shell	mobile-shell	Pro
+B27	Shell	camera-capture	Pro
+B27	Shell	mobile-tab-bar	Pro
+B28	Billing	first-run-tour	Pro
+B28	Billing	usage-forecast	Pro
+B28	Billing	low-credit-banner	Pro
+B28	Billing	api-key-setup	Pro
+B28	Billing	byok-keys	Pro
+B28	Billing	trial-countdown	Pro
+B28	Billing	persona-onboarding	Pro
+B28	Billing	capability-card	Pro
+B28	Billing	connect-first-source	Pro
+B28	Billing	training-consent	Pro
+B28	Billing	mobile-paywall	Pro
+B28	Billing	checkout-success	Pro
+B28	Billing	cancel-flow	Pro
+B28	Billing	whats-new	Pro
+B28	Billing	cost-odometer	Pro
+B28	Billing	credit-balance	Pro
+B28	Billing	credit-top-up	Pro
+B28	Billing	limit-paywall	Pro
+B28	Billing	model-upsell	Pro
+B28	Billing	in-app-plan-picker	Pro
+B28	Billing	action-cost-hint	Pro
+B29	Marketing	sticky-device-story	Pro
+B29	Marketing	hero-voice	Pro
+B29	Marketing	hero-composer	Pro
+B29	Marketing	hero-live-chat	Pro
+B29	Marketing	hero-prompt-to-image	Pro
+B29	Marketing	hero-terminal-agent	Pro
+B29	Marketing	hero-ascii	Pro
+B29	Marketing	hero-dithered	Pro
+B29	Marketing	use-case-switcher	Pro
+B29	Marketing	pipeline-diagram	Pro
+B29	Marketing	api-snippet	Pro
+B29	Marketing	usage-price-calculator	Pro
+B30	Apps SDK 1	slides-widget	Pro
+B30	Apps SDK 1	media-widget	Pro
+B30	Apps SDK 1	translation-card	Pro
+B30	Apps SDK 1	location-picker	Pro
+B30	Apps SDK 1	sheet-widget	Pro
+B30	Apps SDK 1	checklist-widget	Pro
+B30	Apps SDK 1	rating-widget	Pro
+B30	Apps SDK 1	file-picker-widget	Pro
+B30	Apps SDK 1	definition-card	Pro
+B30	Apps SDK 1	currency-widget	Pro
+B30	Apps SDK 1	business-profile	Pro
+B30	Apps SDK 1	message-draft	Pro
+B30	Apps SDK 1	doc-card	Pro
+B30	Apps SDK 1	news-stack	Pro
+B30	Apps SDK 1	widget-skeletons	Pro
+B30	Apps SDK 1	availability-picker	Pro
+B30	Apps SDK 1	rsvp-card	Pro
+B30	Apps SDK 1	poll-widget	Pro
+B31	Apps SDK 2	stock-quote	Pro
+B31	Apps SDK 2	email-draft	Pro
+B31	Apps SDK 2	oauth-connect	Pro
+B31	Apps SDK 2	kanban-widget	Pro
+B31	Apps SDK 2	score-card	Pro
+B31	Apps SDK 2	recipe-card	Pro
+B31	Apps SDK 2	countdown-widget	Pro
+B31	Apps SDK 2	chess-board	Pro
+B31	Apps SDK 2	seat-map	Pro
+B31	Apps SDK 2	instant-checkout	Pro
+B31	Apps SDK 2	delegated-payment	Pro
+B31	Apps SDK 2	list-map-widget	Pro
+B31	Apps SDK 2	simulation-widget	Pro
+B31	Apps SDK 2	explorable-lesson	Pro
+B31	Apps SDK 2	widget-display-modes	Pro
+B31	Apps SDK 2	pip-widget	Pro
+B31	Apps SDK 2	fullscreen-widget	Pro
+B31	Apps SDK 2	widget-host-simulator	Pro
+B32	Voice 1	voice-session	free
+B32	Voice 1	voice-orb	free
+B32	Voice 1	waveform	free
+B32	Voice 1	audio-visualizer	free
+B32	Voice 1	voice-controls	free
+B32	Voice 1	transcript	free
+B32	Voice 1	audio-player	free
+B32	Voice 1	voice-picker	free
+B32	Voice 1	use-chatcn-audio-level	free
+B32	Voice 1	voice-type	free
+B32	Voice 1	mic-selector	free
+B32	Voice 1	voice-memo	Pro
+B32	Voice 1	call-log-table	Pro
+B32	Voice 1	voice-agent-config	Pro
+B32	Voice 1	human-transfer	Pro
+B32	Voice 1	sentiment-track	Pro
+B32	Voice 1	call-simulator	Pro
+B32	Voice 1	presence-pill	Pro
+B32	Voice 1	engraved-orb	Pro
+B33	Voice 2	stipple-orb	Pro
+B33	Voice 2	live-captions	Pro
+B33	Voice 2	voice-widget	Pro
+B33	Voice 2	camera-voice-view	Pro
+B33	Voice 2	turn-latency-bar	Pro
+B33	Voice 2	call-detail	Pro
+B33	Voice 2	mic-permission-gate	Pro
+B33	Voice 2	audio-device-test	Pro
+B33	Voice 2	particle-orb	Pro
+B33	Voice 2	pixel-orb	Pro
+B33	Voice 2	wireframe-orb	Pro
+B33	Voice 2	voice-fullscreen	Pro
+B33	Voice 2	call-screen	Pro
+B33	Voice 2	push-to-talk	Pro
+B33	Voice 2	turn-indicator	Pro
+B33	Voice 2	dither-orb	Pro
+B33	Voice 2	halftone-orb	Pro
+B33	Voice 2	ascii-orb	Pro
+B34	Audio	pronunciation-dictionary	Pro
+B34	Audio	lyrics-editor	Pro
+B34	Audio	chapter-waveform	Pro
+B34	Audio	speaker-lanes	Pro
+B34	Audio	lyrics-sync	Pro
+B34	Audio	dubbing-panel	Pro
+B34	Audio	music-composer	Pro
+B34	Audio	song-card	Pro
+B34	Audio	stem-mixer	Pro
+B34	Audio	multitrack-timeline	Pro
+B34	Audio	waveform-region-editor	Pro
+B34	Audio	spectrogram	Pro
+B34	Audio	level-meter	Pro
+B34	Audio	audio-ab-switch	Pro
+B34	Audio	record-button	Pro
+B34	Audio	tts-studio	Pro
+B34	Audio	audio-tags	Pro
+B34	Audio	voice-design	Pro
+B34	Audio	voice-clone-flow	Pro
+B34	Audio	voice-library	Pro
+B34	Audio	speech-settings	Pro
+B34	Audio	sfx-generator	Pro
+B34	Audio	audio-overview	Pro
+B35	Video	timecode	Pro
+B35	Video	loop-card	Pro
+B35	Video	audio-lanes	Pro
+B35	Video	caption-editor	Pro
+B35	Video	reference-elements	Pro
+B35	Video	lipsync-panel	Pro
+B35	Video	video-player-pro	Pro
+B35	Video	frame-scrubber	Pro
+B35	Video	clip-timeline	Pro
+B35	Video	render-filmstrip	Pro
+B35	Video	video-compare	Pro
+B35	Video	shot-storyboard	Pro
+B35	Video	shot-sequencer	Pro
+B35	Video	3d-asset-viewer	Pro
+B35	Video	video-prompt-bar	Pro
+B35	Video	keyframe-strip	Pro
+B35	Video	camera-motion-picker	Pro
+B35	Video	motion-brush	Pro
+B35	Video	motion-path	Pro
+B35	Video	duration-picker	Pro
+B35	Video	extend-clip	Pro
+B35	Video	generation-queue	Pro
+B36	Media	image-generation	free
+B36	Media	image-edit-region	free
+B36	Media	video-generation	free
+B36	Media	media-gallery	free
+B36	Media	tool-image-gen	free
+B36	Media	image-loader	free
+B36	Media	image-compare	free
+B36	Media	aspect-ratio-picker	free
+B36	Media	style-picker	free
+B36	Media	generation-settings	free
+B37	Image studio 1	palette-extract	Pro
+B37	Image studio 1	character-sheet	Pro
+B37	Image studio 1	layer-stack	Pro
+B37	Image studio 1	remix-lineage	Pro
+B37	Image studio 1	describe-image	Pro
+B37	Image studio 1	preference-pair	Pro
+B37	Image studio 1	collection-board	Pro
+B37	Image studio 1	prompt-history	Pro
+B37	Image studio 1	node-canvas	Pro
+B37	Image studio 1	node-card-set	Pro
+B37	Image studio 1	image-export-dialog	Pro
+B37	Image studio 1	mask-overlay	Pro
+B37	Image studio 1	click-segment	Pro
+B37	Image studio 1	background-remover	Pro
+B37	Image studio 1	outpaint-canvas	Pro
+B37	Image studio 1	relight-sphere	Pro
+B37	Image studio 1	camera-angle-gizmo	Pro
+B37	Image studio 1	sketch-pad	Pro
+B37	Image studio 1	realtime-canvas	Pro
+B38	Image studio 2	text-in-image-edit	Pro
+B38	Image studio 2	generation-feed	Pro
+B38	Image studio 2	generation-lightbox	Pro
+B38	Image studio 2	variation-actions	Pro
+B38	Image studio 2	quad-grid-select	Pro
+B38	Image studio 2	edit-history-strip	Pro
+B38	Image studio 2	upscale-compare	Pro
+B38	Image studio 2	inpaint-brush	Pro
+B38	Image studio 2	imagine-bar	Pro
+B38	Image studio 2	prompt-builder	Pro
+B38	Image studio 2	image-model-picker	Pro
+B38	Image studio 2	resolution-picker	Pro
+B38	Image studio 2	batch-stepper	Pro
+B38	Image studio 2	reference-tray	Pro
+B38	Image studio 2	moodboard	Pro
+B38	Image studio 2	generation-metadata	Pro
+B38	Image studio 2	moderation-blur-gate	Pro
+B38	Image studio 2	provenance-badge	Pro
+B39	Frames 1	plain-screen	free
+B39	Frames 1	site-widget	free
+B39	Frames 1	phone-keyboard	free
+B39	Frames 1	search-page	free
+B39	Frames 1	text-thread	free
+B39	Frames 1	issue-thread	free
+B39	Frames 1	control-glow	free
+B39	Frames 1	touch-playback	free
+B39	Frames 1	inbox-frame	free
+B39	Frames 1	home-widgets	free
+B39	Frames 1	meeting-grid	free
+B39	Frames 1	car-display	free
+B39	Frames 1	keyboard	free
+B39	Frames 1	spatial-window	Pro
+B39	Frames 1	team-chat-frame	Pro
+B39	Frames 1	menubar-popover	Pro
+B39	Frames 1	paper-frame	Pro
+B39	Frames 1	device-stack	Pro
+B39	Frames 1	annotated-screenshot	Pro
+B40	Frames 2	zoom-inset	Pro
+B40	Frames 2	og-templates	Pro
+B40	Frames 2	lock-screen-notification	Pro
+B40	Frames 2	editor-window	Pro
+B40	Frames 2	device-preview	Pro
+B40	Frames 2	phone-island	Pro
+B40	Frames 2	exploded-screen	Pro
+B40	Frames 2	fold-frame	Pro
+B40	Frames 2	phone-frame	Pro
+B40	Frames 2	tablet-frame	Pro
+B40	Frames 2	laptop-frame	Pro
+B40	Frames 2	monitor-frame	Pro
+B40	Frames 2	watch-frame	Pro
+B40	Frames 2	browser-frame	Pro
+B40	Frames 2	app-window	Pro
+B40	Frames 2	terminal-window	Pro
+B40	Frames 2	device-tilt	Pro
+B40	Frames 2	screen-recording	Pro
+B40	Frames 2	chat-share-card	Pro
+B41	Effects 1	line-draw-reveal	Pro
+B41	Effects 1	highlight-sweep	Pro
+B41	Effects 1	glyph-morph	Pro
+B41	Effects 1	engrave-image	Pro
+B41	Effects 1	flip-dot-display	Pro
+B41	Effects 1	e-ink-panel	Pro
+B41	Effects 1	contour-field	Pro
+B41	Effects 1	particle-text	Pro
+B41	Effects 1	particle-image	Pro
+B41	Effects 1	wireframe-globe	Pro
+B41	Effects 1	oscilloscope	Pro
+B41	Effects 1	text-scramble	Pro
+B41	Effects 1	text-roll	Pro
+B41	Effects 1	word-sync-captions	Pro
+B41	Effects 1	dither-video	Pro
+B41	Effects 1	ascii-video	Pro
+B41	Effects 1	ascii-3d	Pro
+B41	Effects 1	pixel-image	Pro
+B41	Effects 1	pixel-font	Pro
+B42	Effects 2	threshold-reveal	Pro
+B42	Effects 2	dissolve-transition	Pro
+B42	Effects 2	iris-reveal	Pro
+B42	Effects 2	scanline-loader	Pro
+B42	Effects 2	tile-flip-loader	Pro
+B42	Effects 2	square-morph-loader	Pro
+B42	Effects 2	token-rate-meter	Pro
+B42	Effects 2	skeleton-data-set	Pro
+B42	Effects 2	progress-toast-stack	Pro
+B42	Effects 2	denoise-placeholder	Pro
+B42	Effects 2	dither-progress-placeholder	Pro
+B42	Effects 2	contour-loader	Pro
+B42	Effects 2	halftone-loader	Pro
+B42	Effects 2	ascii-wave-loader	Pro
+B42	Effects 2	blur-up-image	Pro
+B42	Effects 2	variant-crossfade	Pro
+B42	Effects 2	inpaint-reveal	Pro
+B42	Effects 2	upscale-reveal	Pro
+B42	Effects 2	gallery-view-transition	Pro
+B43	Effects 3	dither-reveal	Pro
+B43	Effects 3	error-diffusion-reveal	Pro
+B43	Effects 3	pixelate-reveal	Pro
+B43	Effects 3	interlace-reveal	Pro
+B43	Effects 3	scan-reveal	Pro
+B43	Effects 3	denoise-reveal	Pro
+B43	Effects 3	halftone-reveal	Pro
+B43	Effects 3	ascii-reveal	Pro
+B43	Effects 3	tile-reveal	Pro
+B43	Effects 3	mosaic-shuffle	Pro
+B43	Effects 3	number-flow	Pro
+B43	Effects 3	text-morph	Pro
+B43	Effects 3	progress-ring-eta	Pro
+B43	Effects 3	queue-position	Pro
+B43	Effects 3	stage-label-cycler	Pro
+B43	Effects 3	long-wait-escalation	Pro
+B43	Effects 3	skeleton-media-set	Pro
+B43	Effects 3	favicon-loader	Pro
+B43	Effects 3	batch-progress-grid	Pro
+B44	Effects 4	pixel-grid-loader	Pro
+B44	Effects 4	bayer-loader	Pro
+B44	Effects 4	dot-matrix-loader	Pro
+B44	Effects 4	led-matrix	Pro
+B44	Effects 4	split-flap	Pro
+B44	Effects 4	ascii-spinner-set	Pro
+B44	Effects 4	braille-progress	Pro
+B44	Effects 4	segmented-progress	Pro
+B44	Effects 4	effect-engine	Pro
+B44	Effects 4	dither-image	Pro
+B44	Effects 4	dither-gradient	Pro
+B44	Effects 4	dither-field	Pro
+B44	Effects 4	halftone-image	Pro
+B44	Effects 4	ascii-image	Pro
+B44	Effects 4	ascii-heading	Pro
+B44	Effects 4	film-grain	Pro
+B44	Effects 4	loupe	Pro
+B44	Effects 4	dither-avatar	Pro
+B45	Adapters	adapters	free
+B45	Adapters	ag-ui	free
+B45	Adapters	langgraph	free
+B45	Adapters	assistant-ui	free
+B46	Microinteractions 1	run-check	free
+B46	Microinteractions 1	copy-flight	free
+B46	Microinteractions 1	effort-dial	free
+B46	Microinteractions 1	tool-toggle	free
+B46	Microinteractions 1	thumbs-pour	free
+B46	Microinteractions 1	send-morph	free
+B46	Microinteractions 1	suggestion-fly	free
+B46	Microinteractions 1	attach-bloom	free
+B46	Microinteractions 1	model-coin	free
+B46	Microinteractions 1	kbd-press	free
+B46	Microinteractions 1	retry-spin	free
+B46	Microinteractions 1	cooldown-ring	free
+B46	Microinteractions 1	reconnect-strip	free
+B46	Microinteractions 1	number-scrub	free
+B46	Microinteractions 1	seed-dice	free
+B46	Microinteractions 1	share-fold	free
+B46	Microinteractions 1	lock-grant	free
+B46	Microinteractions 1	pin-drop	free
+B46	Microinteractions 1	auto-title	free
+B47	Microinteractions 2	erase-wipe	free
+B47	Microinteractions 2	chip-reorder	free
+B47	Microinteractions 2	done-bell	free
+B47	Microinteractions 2	pull-refresh	free
+B47	Microinteractions 2	swipe-reply	free
+B47	Microinteractions 2	message-delete	free
+B47	Microinteractions 2	stretch-switch	free
+B47	Microinteractions 2	rubber-tabs	free
+B47	Microinteractions 2	odometer-pager	free
+B47	Microinteractions 2	focus-accordion	free
+B47	Microinteractions 2	dither-upload	free
+B47	Microinteractions 2	hold-to-run	Pro
+B47	Microinteractions 2	slide-to-approve	Pro
+B47	Microinteractions 2	regenerate-stack	Pro
+B47	Microinteractions 2	trace-outline	Pro
+B47	Microinteractions 2	upload-resolve	Pro
+B47	Microinteractions 2	branch-fork	Pro
+B47	Microinteractions 2	remember-flight	Pro
+B47	Microinteractions 2	stop-snap	Pro
+B48	Microinteractions 3	wave-to-text	Pro
+B48	Microinteractions 3	agent-toast	Pro
+B48	Microinteractions 3	citation-bloom	Pro
+B48	Microinteractions 3	apply-to-file	Pro
+B48	Microinteractions 3	approve-stamp	Pro
+B48	Microinteractions 3	auto-run-timer	Pro
+B48	Microinteractions 3	subagent-bud	Pro
+B48	Microinteractions 3	context-pour	Pro
+B48	Microinteractions 3	summarize-squeeze	Pro
+B48	Microinteractions 3	length-drag	Pro
+B48	Microinteractions 3	tone-dial	Pro
+B48	Microinteractions 3	source-stack	Pro
+B48	Microinteractions 3	page-flip-reader	Pro
+B48	Microinteractions 3	budget-brake	Pro
+B48	Microinteractions 3	task-dock	Pro
+B48	Microinteractions 3	rewind	Pro
+B48	Microinteractions 3	barge-in	Pro
+B48	Microinteractions 3	credit-spend	Pro
+B48	Microinteractions 3	thread-bump	Pro
+B49	Microinteractions 4	artifact-expand	Pro
+B49	Microinteractions 4	redact-sweep	Pro
+B49	Microinteractions 4	result-flip-grid	Pro
+B49	Microinteractions 4	rank-climb	Pro
+B49	Microinteractions 4	fan-out-merge	Pro
+B49	Microinteractions 4	plug-connect	Pro
+B49	Microinteractions 4	word-swap	Pro
+B49	Microinteractions 4	file-to-context	Pro
+B49	Microinteractions 4	thinking-handoff	Pro
+B49	Microinteractions 4	drop-refuse	Pro
+B49	Microinteractions 4	model-divider	Pro
+B49	Microinteractions 4	approve-cascade	Pro
+B49	Microinteractions 4	prompt-weight	Pro
+B49	Microinteractions 4	cell-fill-wave	Pro
+B49	Microinteractions 4	slot-drop	Pro
+B49	Microinteractions 4	route-draw	Pro
+B49	Microinteractions 4	cart-fly	Pro
+B49	Microinteractions 4	gen-cancel	Pro
+B49	Microinteractions 4	agent-wake	Pro
+B50	Microinteractions 5	inbox-sweep	Pro
+B50	Microinteractions 5	merge-line	Pro
+B50	Microinteractions 5	define-unfold	Pro
+B50	Microinteractions 5	focus-reader	Pro
+B50	Microinteractions 5	dust-delete	Pro
+B50	Microinteractions 5	matrix-code	Pro
+B50	Microinteractions 5	password-decrypt	Pro
+B50	Microinteractions 5	pixel-like	Pro
+B50	Microinteractions 5	hold-delete	Pro
+B50	Microinteractions 5	card-flip-form	Pro
+B50	Microinteractions 5	presence-fan	Pro
+B50	Microinteractions 5	wave-volume	Pro
+B50	Microinteractions 5	coupon-pricing	Pro
+B50	Microinteractions 5	tick-countdown	Pro
+B50	Microinteractions 5	ink-range	Pro
+B50	Microinteractions 5	ink-checklist	Pro
+B50	Microinteractions 5	feedback-face	Pro
+B50	Microinteractions 5	acting-tab-bar	Pro
+B50	Microinteractions 5	pendulum-bell	Pro
+B51	Templates	observability-app	Pro
+B51	Templates	eval-platform-app	Pro
+B51	Templates	knowledge-workspace-app	Pro
+B51	Templates	video-studio-app	Pro
+B51	Templates	voice-agent-console	Pro
+B51	Templates	tts-studio-app	Pro
+B51	Templates	image-studio-app	Pro
+B51	Templates	ai-saas-starter	Pro
+B51	Templates	ai-product-site	Pro
+B52	Blocks	chatbot	free
+B52	Blocks	ai-product-hero	free
+B52	Blocks	ai-pricing	free
+B52	Blocks	faq	free
+B52	Blocks	coding-agent	free
+B52	Blocks	research-agent	free
+B52	Blocks	agent-ops	free
+B52	Blocks	app-builder	free

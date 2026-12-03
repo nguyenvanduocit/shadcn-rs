@@ -1,0 +1,37 @@
+[package]
+name = "chatcn"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# chatcn's licence forbids redistributing it as a kit; whether this crate ships is the user's call (chatcn-plan.md).
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# Edges point down only (D180): chatcn -> shadcn -> primitives -> gui.
+gui = { path = "../gui" }
+primitives = { path = "../primitives" }
+shadcn = { path = "../shadcn" }
+# Tool input and output and data parts (D183): `chatcn::Json`. Already in the graph through shadcn's irosashi;
+# `preserve_order` is declared here so key order follows the source, not feature unification.
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[features]
+default = []
+# The gallery pages (D181): `chatcn::gallery`, gui types only, linked by the gallery shell and later the docs crate.
+gallery = []
+
+[[example]]
+name = "gallery"
+path = "examples/gallery/main.rs"
+required-features = ["gallery"]
+# Its shell tests (sidebar, planned pages, ⌘K) run with `cargo test -p chatcn`.
+test = true
+
+[dev-dependencies]
+chatcn = { path = ".", features = ["gallery"] }
+gui = { path = "../gui", features = ["testing"] }
