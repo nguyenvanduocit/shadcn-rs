@@ -53,6 +53,9 @@ done
 step "dependency bans (cargo deny)"
 if command -v cargo-deny >/dev/null; then cargo deny --offline -L error check bans || fail=1; else echo "cargo-deny not installed: skipped"; fi
 
+step "Design shape"
+cargo test --locked -p shadcn --lib design::tests::shape -- --exact || fail=1
+
 step "scoreboard ratchets"
 if [ "${1:-}" = "--flows" ]; then python3 tools/score.py --flows --measure || fail=1; else python3 tools/score.py || fail=1; fi
 

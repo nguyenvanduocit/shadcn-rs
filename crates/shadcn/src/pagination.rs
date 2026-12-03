@@ -40,7 +40,7 @@ pub fn pagination<M>(
             gui::row(|lay| controls(&mut PaginationCx { state, lay }))
                 .named("pagination-content")
                 .align_items(Align::Center)
-                .gap(move || design.pagination().gap)
+                .gap(move || design.space().s1)
         }))
 }
 
@@ -103,7 +103,7 @@ impl PaginationCx<'_> {
         let design = crate::use_design();
         let root = button(ButtonVariant::Ghost, ButtonSize::Default)
             .named("pagination-previous")
-            .padding_left(move || design.pagination_step_inset())
+            .padding_left(move || design.pagination().step_inset)
             .child(icon(Icon::ChevronLeft))
             .child(text("Previous"));
         self.step(Step::Previous, root)
@@ -114,7 +114,7 @@ impl PaginationCx<'_> {
         let design = crate::use_design();
         let root = button(ButtonVariant::Ghost, ButtonSize::Default)
             .named("pagination-next")
-            .padding_right(move || design.pagination_step_inset())
+            .padding_right(move || design.pagination().step_inset)
             .child(text("Next"))
             .child(icon(Icon::ChevronRight));
         self.step(Step::Next, root)

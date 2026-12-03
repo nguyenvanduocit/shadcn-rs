@@ -271,7 +271,6 @@ fn render(p: &NativeSelect) -> Div {
             icon(Icon::ChevronDown)
                 .named("native-select-icon")
                 .text_color(move || theme.colors().muted_foreground)
-                .opacity(move || design.select().native_icon_opacity)
                 .pass_through(),
         );
     let (field, chevron) = match &p.class {

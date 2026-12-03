@@ -224,7 +224,12 @@ impl<'s> CarouselCx<'s> {
         let b = button(ButtonVariant::Outline, ButtonSize::IconSm)
             .named(if next { "carousel-next" } else { "carousel-previous" })
             .position(Position::Absolute)
-            .radius(move || theme.corner(design.carousel_arrow_corner()))
+            .radius(move || {
+                theme.corner(match design.corners().control.default_size {
+                    crate::design::Corner::None => crate::design::Corner::None,
+                    _ => crate::design::Corner::Full,
+                })
+            })
             .disabled(move || !carousel.step_availability(next).actionable())
             .margin_left(move || if vertical() { -half() } else { 0.0 })
             .margin_top(move || if vertical() { 0.0 } else { -half() })

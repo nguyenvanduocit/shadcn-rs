@@ -18,7 +18,7 @@ fn bounds(scene: &Scenario, name: &str) -> Bounds {
 #[test]
 fn small_item_derives_horizontal_padding_from_its_vertical_inset() -> Result<(), ScenarioError> {
     let mut design = shadcn::design::MAIA;
-    design.parts.item_small_padding = 7.0;
+    design.parts.item.small_padding = 7.0;
     shadcn::use_design().set(design);
     let mut scene = Scenario::measuring(
         || {

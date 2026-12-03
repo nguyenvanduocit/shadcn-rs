@@ -255,7 +255,7 @@ pub fn render() -> Render {
                         .min(0.0)
                         .format(NumberFormat::currency("EUR", true))
                         .label_style(|label| label.line_height(gui::LineHeight::Relative(1.375)))
-                        .gap(|| shadcn::use_design().density().field_gap),
+                        .gap(|| shadcn::use_design().space().s3),
                     )
                     .child(field_description("Enter value between 10 and 5000."))
                     .child(field_error(move || payment.errors())),

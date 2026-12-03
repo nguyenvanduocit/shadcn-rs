@@ -162,7 +162,7 @@ fn shell(
                         .when(divided, |h| {
                             h.border_bottom(1.0)
                                 .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
-                                .padding_bottom(|| shadcn::use_design().density().card.padding)
+                                .padding_bottom(|| shadcn::use_design().card().spacing)
                         })
                         .title(title.to_owned())
                         .description(description.to_owned())
@@ -174,7 +174,7 @@ fn shell(
                     .when(divided, |f| {
                         f.border_top(1.0)
                             .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
-                            .padding_top(|| shadcn::use_design().density().card.padding)
+                            .padding_top(|| shadcn::use_design().card().spacing)
                     })
                     .child(footer)
             })

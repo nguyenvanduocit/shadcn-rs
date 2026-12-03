@@ -213,7 +213,7 @@ fn attachment_root(p: AttachmentProps, slots: AttachmentSlots) -> Div {
         .max_width(pct(100.0))
         .min_width(0.0)
         .flex_shrink(0.0)
-        .radius(move || t.corner(design.attachment()))
+        .radius(move || t.corner(design.attachment().corner))
         .border(1.0)
         .border_color(move || match p.state {
             AttachmentState::Error => t.color(ColorRole::Destructive).opacity(0.3),
@@ -221,7 +221,7 @@ fn attachment_root(p: AttachmentProps, slots: AttachmentSlots) -> Div {
         })
         .background(move || t.color(ColorRole::Card));
     let insets = move || {
-        let insets = design.attachment_insets();
+        let insets = design.attachment().insets;
         match p.size {
             AttachmentSize::Default => insets.default_size,
             AttachmentSize::Sm => insets.sm,
@@ -235,7 +235,7 @@ fn attachment_root(p: AttachmentProps, slots: AttachmentSlots) -> Div {
             .text_size(12.0)
             .line_height(16.0)
             .gap(6.0)
-            .radius(move || t.corner(design.attachment_media_corner())),
+            .radius(move || t.corner(design.attachment().media_corner)),
     };
     let d = d.text_color(move || t.color(ColorRole::CardForeground));
     // Vue's media rule sorts after its content rule, so media wins.
@@ -274,7 +274,7 @@ fn attachment_media(p: AttachmentProps, variant: AttachmentMediaVariant) -> Div 
         .align_items(Align::Center)
         .justify_content(Justify::Center)
         .overflow(Overflow::Hidden)
-        .radius(move || t.corner(design.attachment_media_corner()))
+        .radius(move || t.corner(design.attachment().media_corner))
         .background(move || {
             if error {
                 t.color(ColorRole::Destructive).opacity(0.1)
@@ -294,7 +294,7 @@ fn attachment_media(p: AttachmentProps, variant: AttachmentMediaVariant) -> Div 
         AttachmentSize::Sm => d.width(32.0),
         AttachmentSize::Xs => d
             .width(28.0)
-            .radius(move || t.corner(design.attachment_media_xs_corner())),
+            .radius(move || t.corner(design.attachment().media_corner.down())),
     };
     let d = d.when(p.orientation == AttachmentOrientation::Vertical, |e| {
         e.width(pct(100.0))

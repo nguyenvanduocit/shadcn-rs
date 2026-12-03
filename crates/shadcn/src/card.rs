@@ -29,15 +29,15 @@ fn card_node(footers: Rc<CardFooters>) -> Div {
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column);
     frame(node, move |style| {
-        let pad = d.density().card;
+        let pad = d.card().spacing;
         let framed = d.card().footer != Footer::Plain && footers.present();
         style
-            .gap(pad.gap)
+            .gap(pad)
             .radius(t.corner(d.card().corner))
-            .ring(Ring::new(1.0, t.ink(d.elevation().card.ring)))
-            .padding_top(pad.padding)
-            .padding_bottom(if framed { 0.0 } else { pad.padding })
-            .shadow(t.shadow(d.elevation().card.shadow))
+            .ring(Ring::new(1.0, t.ink(d.card().elevation.ring)))
+            .padding_top(pad)
+            .padding_bottom(if framed { 0.0 } else { pad })
+            .shadow(t.shadow(d.card().elevation.shadow))
     })
 }
 
@@ -53,7 +53,7 @@ fn card_header() -> Div {
         .grid_columns(vec![Track::Fr(1.0), Track::Auto])
         .align_items(Align::Start)
         .gap(move || design.card().header_gap)
-        .padding_x(move || design.density().card.padding)
+        .padding_x(move || design.card().spacing)
 }
 
 #[must_use]
@@ -99,9 +99,7 @@ fn card_action() -> Div {
 #[must_use]
 fn card_content() -> Div {
     let design = use_design();
-    div()
-        .named("card-content")
-        .padding_x(move || design.density().card.padding)
+    div().named("card-content").padding_x(move || design.card().spacing)
 }
 
 #[must_use]
@@ -114,12 +112,12 @@ fn card_footer() -> Div {
         .align_items(Align::Center);
     frame(node, move |style| {
         let card = design.card();
-        let style = style.padding_x(design.density().card.padding);
+        let style = style.padding_x(design.card().spacing);
         if card.footer == Footer::Plain {
             return style;
         }
         style
-            .padding_y(design.density().card.padding)
+            .padding_y(design.card().spacing)
             .border_top(1.0)
             .border_color(theme.color(ColorRole::Border))
             .when(card.footer == Footer::Bar, |s| {
@@ -331,7 +329,7 @@ mod tests {
         scene.act("Nova", || {
             use_design().update(|d| {
                 d.parts.card.footer = Footer::Bar;
-                d.density.card.padding = 16.0;
+                d.parts.card.spacing = 16.0;
             })
         });
         for shown in [false, true, false, true] {

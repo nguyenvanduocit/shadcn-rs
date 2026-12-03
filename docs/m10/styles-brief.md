@@ -32,6 +32,8 @@ Deliver:
   agents fill in;
 - a unit test that every style const (once they exist) sets every field. A const missing a field does not compile.
 
+Under D186, check every prospective field against the eight pinned React sheets and the existing scale and role in all eight. Put the component's space key in its implementation. A residual needs an architecture decision and a row in `crates/shadcn/src/design/residual.tsv` before it can enter a preset. The shape test checks registry coverage for every built style.
+
 ## Stage 2: STY-<NAME> (one engineer per style, at most three at once)
 
 Each style adds `crates/shadcn/src/design/<name>.rs` with its const, filled from the upstream sheet and the stage 1

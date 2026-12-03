@@ -9,7 +9,7 @@ use gui::{ComponentElement, Computed, Preset, Signal, detached, provide, use_con
 use super::{
     AccordionParts, AlertParts, BadgeParts, BySize, CardParts, CheckParts, ChoiceCardParts, CloseParts, CodeBlockParts,
     ColorUse, CommandParts, Corner, Corners, Density, Design, DialogParts, DrawerParts, Elevation, EmptyParts, Field,
-    Focus, InputGroupParts, KbdParts, MenuParts, MenubarParts, Motion, OtpParts, OverlayParts, SelectParts,
+    Focus, HoverCardParts, InputGroupParts, KbdParts, MenuParts, MenubarParts, Motion, OtpParts, SelectParts,
     SidebarParts, SliderParts, Spacing, SwitchParts, TableParts, TabsParts, TextRoles, TooltipParts, VEGA,
 };
 use crate::theme::handle::{ScopeBody, Whole};
@@ -71,34 +71,27 @@ groups! {
     elevation: Elevation = elevation;
     field: Field = field;
     density: Density = density;
+    space: super::Space = space;
     motion: Motion = motion;
     colors: ColorUse = colors;
+    attachment: super::AttachmentParts = parts.attachment;
+    bubble: super::BubbleParts = parts.bubble;
+    message: super::MessageParts = parts.message;
+    item: super::ItemParts = parts.item;
+    sheet: super::SheetParts = parts.sheet;
+    textarea: super::TextareaParts = parts.textarea;
+    calendar: super::CalendarParts = parts.calendar;
+    chart: super::ChartParts = parts.chart;
+    progress: super::ProgressParts = parts.progress;
+    toast: super::ToastParts = parts.toast;
+    input: super::InputParts = parts.input;
+    label: super::LabelParts = parts.label;
     accordion: AccordionParts = parts.accordion;
     alert: AlertParts = parts.alert;
-    attachment: Corner = parts.attachment;
     pagination: super::PaginationParts = parts.pagination;
-    pagination_step_inset: f32 = parts.pagination_step_inset;
-    carousel_arrow_corner: Corner = parts.carousel_arrow_corner;
-    attachment_media_corner: Corner = parts.attachment_media_corner;
-    attachment_media_xs_corner: Corner = parts.attachment_media_xs_corner;
-    attachment_insets: super::AttachmentInsets = parts.attachment_insets;
     badge: BadgeParts = parts.badge;
-    bubble: Corner = parts.bubble;
-    bubble_padding: [f32; 2] = parts.bubble_padding;
     message_scroller: super::MessageScrollerParts = parts.message_scroller;
-    message_gap: f32 = parts.message_gap;
-    message_content_gap: f32 = parts.message_content_gap;
-    joined_toggle_padding: f32 = parts.joined_toggle_padding;
-    item_small_padding: f32 = parts.item_small_padding;
-    item_small_gap: f32 = parts.item_small_gap;
-    item_xs: super::ItemSizeParts = parts.item_xs;
-    item_image_corner: Corner = parts.item_image_corner;
-    item_title: super::TextRole = parts.item_title;
-    item_description_leading: super::Leading = parts.item_description_leading;
-    joined_toggle_corner: Corner = parts.joined_toggle_corner;
-    calendar: f32 = parts.calendar;
     card: CardParts = parts.card;
-    chart_tooltip: Corner = parts.chart_tooltip;
     check: CheckParts = parts.check;
     choice_card: ChoiceCardParts = parts.choice_card;
     close: CloseParts = parts.close;
@@ -107,19 +100,18 @@ groups! {
     dialog: DialogParts = parts.dialog;
     drawer: DrawerParts = parts.drawer;
     empty: EmptyParts = parts.empty;
-    field_content: f32 = parts.field_content;
-    hover_card: OverlayParts = parts.hover_card;
+    button: super::ButtonParts = parts.button;
+    number_field: super::NumberFieldParts = parts.number_field;
+    field_layout: super::FieldParts = parts.field_layout;
+    hover_card: HoverCardParts = parts.hover_card;
     input_group: InputGroupParts = parts.input_group;
-    item: Corner = parts.item;
     kbd: KbdParts = parts.kbd;
     menu: MenuParts = parts.menu;
     menubar: MenubarParts = parts.menubar;
     nav: super::NavParts = parts.nav;
     toggle: super::ToggleParts = parts.toggle;
-    toggle_padding: BySize<f32> = parts.toggle_padding;
     otp: OtpParts = parts.otp;
-    popover: OverlayParts = parts.popover;
-    progress: f32 = parts.progress;
+    popover: super::PopoverParts = parts.popover;
     questionnaire: super::QuestionnaireParts = parts.questionnaire;
     select: SelectParts = parts.select;
     sidebar: SidebarParts = parts.sidebar;
@@ -127,7 +119,6 @@ groups! {
     switch: SwitchParts = parts.switch;
     table: TableParts = parts.table;
     tabs: TabsParts = parts.tabs;
-    toast: Corner = parts.toast;
     trace: super::TraceParts = parts.trace;
     tooltip: TooltipParts = parts.tooltip;
     @private
@@ -138,10 +129,10 @@ groups! {
     menu_popup_corner: Corner = |d| d.corners.popup;
     menu_popup_ring: crate::theme::Tone = |d| d.elevation.popup.ring;
     @presets
-    table_cell_style = Preset::new(|s| s.padding(move || density.get().table.cell));
+    table_cell_style = Preset::new(|s| s.padding(move || spacing.get().inset));
     table_head_style = Preset::new(|s| {
         s.height(move || table.get().head)
-            .padding_x(move || density.get().table.cell)
+            .padding_x(move || spacing.get().inset)
     });
 }
 

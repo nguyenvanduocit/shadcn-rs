@@ -271,7 +271,7 @@ pub fn command_input(placeholder: &str) -> gui::ComponentElement {
         .display(Display::Flex)
         .height(move || design.command().input_height)
         .align_items(Align::Center)
-        .radius(move || t.corner(design.command().input_corner))
+        .radius(move || design.command().corner.inset(4.0, t))
         .padding_left(move || design.command().input_start)
         .border(move || if design.flush_menu() { 0.0 } else { 1.0 })
         .border_color(move || t.color(ColorRole::Input).opacity(0.3))
@@ -792,7 +792,7 @@ mod tests {
     }
 
     #[test]
-    fn frame_review_unrelated_width_wakes_zero_command_rows() {
+    fn frame_review_panel_inset_wakes_zero_command_rows() {
         for count in [2, 12] {
             let mut s = Scenario::measuring(
                 move || {
@@ -816,10 +816,10 @@ mod tests {
                 s.last().nodes.iter().filter(|n| n.name == Some("command-item")).count(),
                 count
             );
-            s.act("width only", || {
-                crate::use_design().update(|d| d.parts.menu.min_width += 1.0)
+            s.act("panel inset only", || {
+                crate::use_design().update(|d| d.density.menu.content += 1.0)
             });
-            assert_eq!(s.frame("width").unwrap().bindings, 0, "{count} items");
+            assert_eq!(s.frame("panel inset").unwrap().bindings, 0, "{count} items");
         }
     }
 
@@ -861,7 +861,7 @@ mod tests {
         assert!(!scene.last().nodes.iter().any(|n| n.name == Some("first-row")));
         scene.act("unrelated density and corners", || {
             crate::use_design().update(|d| {
-                d.density.field_group += 1.0;
+                d.parts.field_layout.group_gap += 1.0;
                 d.corners.modal = crate::design::Corner::None;
             })
         });

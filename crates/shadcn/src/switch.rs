@@ -132,7 +132,7 @@ fn look(on: gui::Computed<bool>) -> Div {
         if on.get() {
             t.primary
         } else {
-            theme.ink(design.colors().switch_off)
+            theme.ink(design.switch().off)
         }
     };
     let thumb = move || {

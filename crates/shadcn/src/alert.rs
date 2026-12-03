@@ -33,11 +33,11 @@ fn alert_node(variant: AlertVariant, icon_name: Option<Icon>) -> Div {
         .border(1.0)
         .border_color(t.bind_ink(Tone::role(ColorRole::Border)))
         .padding_x(move || {
-            let [x, _] = design.density().alert;
+            let [x, _] = design.alert().padding;
             x
         })
         .padding_y(move || {
-            let [_, y] = design.density().alert;
+            let [_, y] = design.alert().padding;
             y
         })
         .provide_content(t.bind_text(move || design.text().body))

@@ -540,7 +540,7 @@ pub(crate) fn centred_surface() -> Div {
     frame(node, move |style| {
         let style = style
             .radius(t.corner(design.corners().modal))
-            .padding(design.density().dialog.padding)
+            .padding(design.space().s6)
             .shadow(t.shadow(design.elevation().modal.shadow));
         if design.dialog().footer == Footer::Bar {
             style.ring(Ring::new(1.0, t.ink(design.elevation().modal.ring)))
@@ -569,7 +569,7 @@ pub(crate) fn dialog_footer() -> Div {
         if design.dialog().footer != Footer::Bar {
             return style;
         }
-        let pad = design.density().dialog.padding;
+        let pad = design.space().s6;
         style
             .margin_x(-pad)
             .margin_bottom(-pad)
@@ -626,8 +626,8 @@ mod tests {
                     use_design().update(|d| {
                         d.parts.card.footer = frame;
                         d.parts.dialog.footer = if frame == Footer::Bar { frame } else { Footer::Plain };
-                        d.density.card.padding = 16.0;
-                        d.density.dialog.padding = 16.0;
+                        d.parts.card.spacing = 16.0;
+                        d.space.s6 = 16.0;
                     })
                 });
                 scene.settle().expect("switch");

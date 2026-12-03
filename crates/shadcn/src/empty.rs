@@ -27,7 +27,7 @@ fn empty_node() -> Div {
         .gap(16.0)
         .radius(move || t.corner(d.empty().corner))
         .border_color(t.bind_ink(Tone::role(ColorRole::Border)))
-        .padding(move || d.density().empty)
+        .padding(move || d.space().s12)
         .text_wrap(WrapStyle::Balance)
         .text_align(TextAlign::Center)
 }

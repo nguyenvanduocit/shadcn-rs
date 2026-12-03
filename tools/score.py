@@ -253,6 +253,65 @@ def process() -> dict:
             "issues_on_path": str(blocking), "engine_debt": str(engine_debt)}
 
 
+def reads_part(source: str, group: str, members: list[str]) -> bool:
+    """Match a component accessor, including a group or subfield bound to a local name."""
+    if f".{group}()" not in source and f".parts.{group}" not in source:
+        return False
+    receiver = rf"(?:\.\s*{group}\(\)|\.parts\.{group}\b)"
+    for name in members:
+        if not re.search(receiver, source):
+            return False
+        aliases = re.findall(rf"\blet\s+(\w+)\s*=\s*[\w.]*{receiver}\s*;", source)
+        if aliases:
+            receiver = rf"(?:{receiver}|\b(?:{'|'.join(aliases)}))"
+        # Size/variant selectors must read the individual cell in a production match arm.
+        receiver += rf"\s*\.{name}\b(?!\s*\()"
+    return re.search(receiver, source) is not None
+
+
+def reader_source(file: Path) -> str:
+    source = re.split(r"#\[cfg\(test\)\]\s*(?:#\[[^\]]+\]\s*)*mod tests\b", file.read_text())[0]
+    source = re.sub(r"//[^\n]*", "", source)
+    # Local tuple bindings, e.g. (xs, sm) = (parts.button_xs, parts.button_sm).
+    def bindings(match):
+        names, values = (side.split(",") for side in match.groups())
+        return " ".join(f"let {name.strip()} = {value.strip()};" for name, value in zip(names, values))
+    return re.sub(r"\blet \(([\w, ]+)\)\s*=\s*\(([\w., ]+)\);", bindings, source)
+
+
+def design_shape() -> dict:
+    code, output = sh("cargo", "test", "--locked", "-p", "shadcn", "--lib", "design::tests::shape",
+                      "--", "--exact", "--nocapture")
+    if code:
+        raise SystemExit(output)
+    count = re.search(r"^design-leaves (\d+)$", output, re.MULTILINE)
+    if count is None:
+        raise SystemExit("Design shape test produced no inventory")
+    paths = re.findall(r"^residual parts\.(\S+)$", output, re.MULTILINE)
+    root = ROOT / "crates/shadcn/src"
+    readers = [reader_source(file) for file in root.rglob("*.rs")
+               if file != root / "design.rs" and root / "design" not in file.parents]
+    # Private DesignHandle projections and presets are also read through component accessors.
+    handle = (root / "design/handle.rs").read_text()
+    parts = (root / "design/parts.rs").read_text()
+    unread = []
+    for path in paths:
+        group, *members = path.split(".")
+        direct = any(reads_part(source, group, members) for source in readers)
+        projected = re.search(rf"(\w+): [^\n]*d\.parts\.{group}\.{members[0]}\b", handle)
+        preset = re.search(rf"(\w+) = Preset::new\([^;]*?{group}\.get\(\)\.{members[0]}\b", handle)
+        part_type = re.search(rf"\b{group}: (?:super::)?(\w+) = parts\.{group};", handle)
+        impl = "\n".join(re.findall(rf"impl {part_type[1]} \{{(.*?)\n\}}", parts, re.S)) if part_type else ""
+        helper = re.search(rf"pub fn (\w+)\(self[^}}]*self\.{members[0]}\b", impl)
+        indirect = len(members) == 1 and any(match and any(f".{match[1]}(" in source for source in readers)
+                       for match in (projected, preset, helper))
+        if not direct and not indirect:
+            unread.append(path)
+    if unread:
+        print("  parts without a reader:", ", ".join(unread))
+    return {"design-leaves": count[1], "parts-residual": str(len(paths)), "parts-unread": str(len(unread))}
+
+
 def last_row() -> dict:
     if not TSV.exists():
         return {}
@@ -264,6 +323,8 @@ def last_row() -> dict:
 
 def ratchets(row: dict, prev: dict) -> list[str]:
     out = []
+    if re.search(r"\b(?:PORT-\S+|family)\s+done\b", row.get("note", ""), re.I) and row.get("parts-unread") != "0":
+        out.append(f"RATCHET parts-unread {row.get('parts-unread')} (must be 0 at family done)")
     for key, up in (("legacy_total", False), ("tests", True), ("flows_pass", True), ("flows_cold_pass", True)):
         a, b = prev.get(key, ""), row.get(key, "")
         if a.isdigit() and b.isdigit() and (int(b) < int(a) if up else int(b) > int(a)):
@@ -316,6 +377,7 @@ def main(argv: list[str]) -> int:
            "legacy_total": str(sum(len(v) for v in sites.values())), "once_sites": str(once), "tests": str(tests)}
     for f in [*FAMILIES, "docs-app", "stress", "tests", "gui-internal", "unassigned"]:
         row[f"legacy_{f}"] = str(len(sites.get(f, [])))
+    row.update(design_shape())
     row.update(flows("--flows" in argv))
     m, mnotes = measure("--measure" in argv, commit)
     row.update(m)
@@ -331,6 +393,7 @@ def main(argv: list[str]) -> int:
     print("            " + "  ".join(f"{f} {row[f'legacy_{f}']}" for f in FAMILIES))
     print("            " + "  ".join(f"{f} {row[f'legacy_{f}']}" for f in
                                       ("docs-app", "stress", "tests", "gui-internal", "unassigned")))
+    print(f"  design    {row['design-leaves']} leaves, {row['parts-residual']} residuals, {row['parts-unread']} unread")
     print(f"  flows     {row['flows']}" + (f", pass {row['flows_pass']} plain / {row['flows_cold_pass']} cold"
                                           if "flows_pass" in row else " (--flows to run)"))
     print(f"  measures  " + (f"{row['measure_cases']} cases, {row['measure_regress']} regress, "
@@ -354,6 +417,8 @@ def main(argv: list[str]) -> int:
             return 1
 
     if "--write" in argv:
+        if any(problem.startswith("RATCHET parts-unread") for problem in ratchets(row, prev)):
+            return 1
         head = list(row)
         new = not TSV.exists()
         if not new:

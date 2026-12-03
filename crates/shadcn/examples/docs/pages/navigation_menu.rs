@@ -2,8 +2,8 @@ use gui::prelude::*;
 use gui::{Modifiers, NamedKey, ScenarioError, Signal, div, text, text_bound};
 use shadcn::theme::ColorRole;
 use shadcn::{
-    navigation_menu, navigation_menu_content, navigation_menu_item, navigation_menu_link, navigation_menu_link_as,
-    navigation_menu_list, navigation_menu_trigger, navigation_menu_trigger_style, use_theme,
+    navigation_menu, navigation_menu_content, navigation_menu_item, navigation_menu_link_as, navigation_menu_list,
+    navigation_menu_trigger, navigation_menu_trigger_style, use_theme,
 };
 
 use crate::{Render, Shot, demo, motion_frames, page};
@@ -41,8 +41,8 @@ pub fn render() -> Render {
     let go = move |to: &'static str| move |()| visited.set(to.to_owned());
     // `NavigationMenuItem.vue`, the demo's list item.
     let list_item = move |title: &'static str, body: &'static str| {
-        navigation_menu_link(false, go(title))
-            .child(
+        move |link: shadcn::navigation_menu::NavigationLink| {
+            link.child(
                 text(title)
                     .text_size(14.0)
                     .line_height(20.0)
@@ -57,6 +57,7 @@ pub fn render() -> Render {
                     .line_height(20.0)
                     .line_height(LineHeight::Relative(1.375)),
             )
+        }
     };
     let home = navigation_menu_content().body(move |panel| {
         panel.group(
@@ -65,15 +66,21 @@ pub fn render() -> Render {
                 .flex_direction(FlexDirection::Column)
                 .width(384.0),
             [
-                panel.link(list_item(
-                    "Introduction",
-                    "Re-usable components built with Tailwind CSS.",
-                )),
-                panel.link(list_item(
-                    "Installation",
-                    "How to install dependencies and structure your app.",
-                )),
-                panel.link(list_item("Typography", "Styles for headings, paragraphs, lists...etc")),
+                panel.link(
+                    false,
+                    go("Introduction"),
+                    list_item("Introduction", "Re-usable components built with Tailwind CSS."),
+                ),
+                panel.link(
+                    false,
+                    go("Installation"),
+                    list_item("Installation", "How to install dependencies and structure your app."),
+                ),
+                panel.link(
+                    false,
+                    go("Typography"),
+                    list_item("Typography", "Styles for headings, paragraphs, lists...etc"),
+                ),
             ],
         )
     });
@@ -88,7 +95,7 @@ pub fn render() -> Render {
                 })
                 .gap(8.0)
                 .grid_columns(Tracks::repeat(2, Track::Fr(1.0))),
-            COMPONENTS.map(|(title, body)| panel.link(list_item(title, body))),
+            COMPONENTS.map(|(title, body)| panel.link(false, go(title), list_item(title, body))),
         )
     });
     let docs = navigation_menu_link_as(navigation_menu_trigger_style(false), false, go("Docs"));

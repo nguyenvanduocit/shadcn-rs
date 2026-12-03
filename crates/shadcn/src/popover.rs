@@ -96,11 +96,11 @@ pub fn popover(
         .named("popover-content")
         .background(t.bind_ink(crate::theme::Tone::role(ColorRole::Popover)))
         .text_color(t.bind_ink(crate::theme::Tone::role(ColorRole::PopoverForeground)))
-        .width(move || design.popover().width)
+        .width(288.0)
         .radius(move || t.corner(design.popover().corner))
         .border(1.0)
         .border_color(t.bind_ink(crate::theme::Tone::role(ColorRole::Border)))
-        .padding(16.0)
+        .padding(move || design.space().s4)
         .shadow(move || t.shadow(design.elevation().popup.shadow));
     let panel = build(PopoverPanel {
         root,

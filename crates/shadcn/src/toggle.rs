@@ -40,6 +40,25 @@ pub enum ToggleSize {
     Lg,
 }
 
+impl ToggleSize {
+    pub(crate) fn step(self) -> crate::design::Size {
+        match self {
+            Self::Sm => crate::design::Size::Sm,
+            Self::Default => crate::design::Size::Default,
+            Self::Lg => crate::design::Size::Lg,
+        }
+    }
+
+    pub(crate) fn padding(self, design: crate::DesignHandle) -> f32 {
+        let padding = design.toggle().padding;
+        match self {
+            Self::Sm => padding.sm,
+            Self::Default => padding.default_size,
+            Self::Lg => padding.lg,
+        }
+    }
+}
+
 /// A toggle (`<Toggle>`): released and kept by itself until given a value.
 /// A click, or Space while focused, flips it. Add its icon or label with
 /// `.child`.
@@ -145,17 +164,13 @@ pub fn toggle_variants<V, S, O>(
     let outline = gui::Computed::new(move || variant.get() == ToggleVariant::Outline);
     let size = Prop(size.into_value());
     let design = crate::use_design();
-    let size = gui::Computed::new(move || match size.get() {
-        ToggleSize::Sm => crate::design::Size::Sm,
-        ToggleSize::Default => crate::design::Size::Default,
-        ToggleSize::Lg => crate::design::Size::Lg,
-    });
-    let side = gui::Computed::new(move || design.size().get(size.get()));
+    let size = gui::Computed::new(move || size.get());
+    let side = gui::Computed::new(move || design.size().get(size.get().step()));
     let on = Prop(on.into_value());
     let on = gui::Computed::new(move || on.get());
     let t = use_theme();
     let i = Interaction::new();
-    let text = t.bind_text(move || design.text().control.get(size.get()));
+    let text = t.bind_text(move || design.text().control.get(size.get().step()));
     let d = div()
         .named("toggle")
         .interaction(i)
@@ -166,12 +181,12 @@ pub fn toggle_variants<V, S, O>(
         .justify_content(Justify::Center)
         // vega `cn-toggle`: `gap-1 rounded-md` (style-vega.css:1254).
         .gap(4.0)
-        .radius(move || t.corner(design.corners().control.get(size.get())))
+        .radius(move || t.corner(design.corners().control.get(size.get().step())))
         .provide_content(move || {
-            let glyph = if size.get() == crate::design::Size::Sm {
+            let glyph = if size.get() == ToggleSize::Sm {
                 design.toggle().small_glyph
             } else {
-                design.spacing().glyph.get(size.get())
+                design.spacing().glyph.get(size.get().step())
             };
             text().icon_size(Some(glyph))
         })
@@ -223,12 +238,44 @@ pub fn toggle_variants<V, S, O>(
     // Vega cn-toggle-size-* uses px-2.5 at every size.
     d.height(move || side.get())
         .min_width(move || side.get())
-        .padding_x(move || design.toggle_padding().get(size.get()))
+        .padding_x(move || size.get().padding(design))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_supported_size_selects_its_padding() -> Result<(), gui::ScenarioError> {
+        let mut scene = gui::Scenario::measuring(
+            || {
+                div()
+                    .children(
+                        [ToggleSize::Sm, ToggleSize::Default, ToggleSize::Lg]
+                            .map(|size| toggle(ToggleVariant::Default, size)),
+                    )
+                    .into_element()
+            },
+            600,
+            100,
+            1.0,
+        )?;
+        scene.act("set distinct reachable paddings", || {
+            crate::use_design().update(|d| {
+                d.parts.toggle.padding = crate::design::TogglePadding::new(50.0, 60.0, 70.0);
+            })
+        });
+        scene.settle()?;
+        let widths: Vec<_> = scene
+            .last()
+            .nodes
+            .iter()
+            .filter(|n| n.name == Some("toggle"))
+            .map(|n| n.bounds(gui::inspect::OUTSIDE).width)
+            .collect();
+        assert_eq!(widths, [100.0, 120.0, 140.0]);
+        Ok(())
+    }
 
     #[test]
     fn pressed_fill_uses_muted_with_a_distinct_accent() -> Result<(), gui::ScenarioError> {

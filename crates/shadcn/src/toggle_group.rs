@@ -133,14 +133,10 @@ impl<M: ToggleGroupModel> IntoElement for ToggleGroupRoot<M> {
             });
             let theme = crate::use_theme();
             let design = crate::use_design();
-            let step = move || match size.get() {
-                ToggleSize::Sm => crate::design::Size::Sm,
-                ToggleSize::Default => crate::design::Size::Default,
-                ToggleSize::Lg => crate::design::Size::Lg,
-            };
+            let step = move || size.get().step();
             let corner = move || {
                 theme.corner(if joined() {
-                    design.joined_toggle_corner()
+                    design.corners().control.default_size
                 } else {
                     design.corners().control.get(step())
                 })
@@ -161,9 +157,9 @@ impl<M: ToggleGroupModel> IntoElement for ToggleGroupRoot<M> {
                     .flex_shrink(0.0)
                     .padding_x(move || {
                         if joined() {
-                            design.joined_toggle_padding()
+                            design.toggle().joined_padding
                         } else {
-                            design.toggle_padding().get(step())
+                            size.get().padding(design)
                         }
                     })
                     .radius_left(move || if !joined() || first() { corner() } else { 0.0 })

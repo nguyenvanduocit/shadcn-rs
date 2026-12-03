@@ -133,7 +133,7 @@ impl<V: Clone + Default + PartialEq + 'static, K> CalendarRoot<V, K> {
             shown: None,
             options: Prop::fixed(CalendarOptions::default()),
             look: Prop::fixed(CalendarLook::default()),
-            root: div().named(name).padding(move || design.calendar()),
+            root: div().named(name).padding(move || design.calendar().padding),
             kind,
         }
     }

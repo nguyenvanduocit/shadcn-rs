@@ -45,7 +45,7 @@ impl<'s> BreadcrumbCx<'s> {
                 .display(Display::Flex)
                 .flex_wrap(true)
                 .align_items(Align::Center)
-                .gap(move || design.density().breadcrumb_gap)
+                .gap(move || design.space().s2_5)
                 .text_size(move || theme.text(design.text().body).size)
                 .line_height(move || theme.text(design.text().body).line_height),
             self.0,
@@ -62,7 +62,7 @@ impl<'s> BreadcrumbCx<'s> {
                 .display(Display::Flex)
                 .inline(true)
                 .align_items(Align::Center)
-                .gap(move || design.density().breadcrumb_item_gap),
+                .gap(move || design.space().s1_5),
             self.0,
         )
     }

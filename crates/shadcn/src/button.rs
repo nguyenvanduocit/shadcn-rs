@@ -392,11 +392,10 @@ fn sized(d: Div, size: ButtonSize, th: ThemeHandle, design: DesignHandle) -> Div
         .radius(move || th.corner(design.corners().control.get(step)))
         .gap(move || spacing().gap.get(step))
         .icon_size(move || {
-            let spacing = spacing();
             if size == ButtonSize::IconSm {
-                spacing.icon_sm_glyph
+                design.button().icon_sm_glyph
             } else {
-                spacing.glyph.get(step)
+                spacing().glyph.get(step)
             }
         });
     let height = move || design.size().get(step);

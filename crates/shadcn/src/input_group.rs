@@ -407,7 +407,7 @@ impl IntoElement for InputGroup {
             .into_iter()
             .map(|a| {
                 let disabled = disabled.clone();
-                place(a, focus, disabled)
+                place(a, focus, focus.is_some() && !multiline, disabled)
             })
             .collect();
         let control = match body {
@@ -524,7 +524,7 @@ fn ordered(
 }
 
 /// An addon's spacing by its place and content; a click on it focuses the control.
-fn place(addon: InputGroupAddon, focus: Option<FocusHandle>, disabled: Prop<bool>) -> Element {
+fn place(addon: InputGroupAddon, focus: Option<FocusHandle>, direct_input: bool, disabled: Prop<bool>) -> Element {
     let InputGroupAddon {
         align,
         el,
@@ -545,18 +545,25 @@ fn place(addon: InputGroupAddon, focus: Option<FocusHandle>, disabled: Prop<bool
         } else {
             0.0
         };
-        let block = parts.block_y;
         let s = s.when(disabled.get(), |s| s.opacity(0.5));
         let borders = s.border_widths;
         match align.get() {
             InputGroupAlign::InlineStart => s.margin_left(pull),
             InputGroupAlign::InlineEnd => s.margin_right(pull),
             InputGroupAlign::BlockStart => s
-                .padding_top(block)
-                .when(borders.bottom > 0.0, |s| s.padding_bottom(block)),
+                .padding_top(if direct_input {
+                    parts.block_edge
+                } else {
+                    design.spacing().inset
+                })
+                .when(borders.bottom > 0.0, |s| s.padding_bottom(parts.block_edge)),
             InputGroupAlign::BlockEnd => s
-                .padding_bottom(block)
-                .when(borders.top > 0.0, |s| s.padding_top(block)),
+                .padding_bottom(if direct_input {
+                    parts.block_edge
+                } else {
+                    design.spacing().inset
+                })
+                .when(borders.top > 0.0, |s| s.padding_top(parts.block_edge)),
         }
     })
 }
@@ -616,14 +623,14 @@ fn size_button(b: Style, size: InputGroupButtonSize, th: crate::ThemeHandle, des
     match size {
         InputGroupButtonSize::Xs => b
             .height(xs.height)
-            .gap(xs.gap)
+            .gap(4.0)
             .padding_x(xs.padding_x)
             .radius(th.corner(xs.corner)),
         InputGroupButtonSize::Sm => match sm {
             Some(sm) => b
                 .height(sm.height)
                 .padding_x(sm.padding_x)
-                .gap(sm.gap)
+                .gap(4.0)
                 .radius(th.corner(sm.corner)),
             None => b,
         },
@@ -652,6 +659,55 @@ mod tests {
     use super::*;
     use crate::design::{LYRA, MAIA, NOVA, VEGA};
     use gui::{Scenario, Signal};
+
+    #[test]
+    fn block_addon_edges_follow_the_control_and_facing_border() -> Result<(), gui::ScenarioError> {
+        for start in [true, false] {
+            for (kind, outer) in [("input", 14.0), ("textarea", 12.0), ("content", 12.0)] {
+                let mut scene = Scenario::measuring(
+                    move || {
+                        let field = TextField::new("");
+                        let group = match kind {
+                            "input" => input_group(input_group_input(&field)),
+                            "textarea" => input_group(input_group_textarea(&field)),
+                            _ => input_group_content(div().height(20.0)),
+                        };
+                        let addon = if start {
+                            input_group_addon(InputGroupAlign::BlockStart).border_bottom(1.0)
+                        } else {
+                            input_group_addon(InputGroupAlign::BlockEnd).border_top(1.0)
+                        };
+                        group.addon(addon.child(div().height(10.0))).into_element()
+                    },
+                    280,
+                    240,
+                    1.0,
+                )?;
+                scene.act("Luma and Sera block edges", || {
+                    crate::use_design().update(|d| {
+                        d.spacing.inset = 12.0;
+                        d.parts.input_group.block_edge = 14.0;
+                    })
+                });
+                scene.settle()?;
+                let addon = scene
+                    .last()
+                    .nodes
+                    .iter()
+                    .find(|n| n.name == Some("input-group-addon"))
+                    .expect("addon");
+                let b = addon.bounds(gui::inspect::OUTSIDE);
+                let c = addon.content_box(gui::inspect::OUTSIDE);
+                let edges = (c.y - b.y, (b.y + b.height) - (c.y + c.height));
+                assert_eq!(
+                    edges,
+                    if start { (outer, 15.0) } else { (15.0, outer) },
+                    "{kind}, start={start}"
+                );
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn readonly_group_controls_allow_selection_and_follow_bound_mode() {

@@ -21,7 +21,7 @@ pub fn textarea() -> Input {
     look.surface(Input::new("textarea", Style::default()))
         .multiline()
         .text_color(move || t.color(ColorRole::Foreground))
-        .radius(move || t.corner(design.corners().field_multiline))
+        .radius(move || t.corner(design.textarea().corner))
         .display(Display::Flex)
         .min_height(64.0)
         .width(pct(100.0))

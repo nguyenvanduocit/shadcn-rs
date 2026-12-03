@@ -78,7 +78,7 @@ pub fn hover_card(
         .radius(move || theme.corner(design.hover_card().corner))
         .border(1.0)
         .border_color(theme.bind_ink(crate::theme::Tone::role(ColorRole::Border)))
-        .padding(16.0)
+        .padding(move || design.space().s4)
         .shadow(move || theme.shadow(design.elevation().popup.shadow));
     let panel = build(HoverPanel {
         root,

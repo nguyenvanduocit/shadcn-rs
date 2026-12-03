@@ -43,7 +43,7 @@ pub fn progress<M>(value: impl gui::value::IntoValue<f32, M>) -> Div {
     .aria_value_range(move || range().range(ProgressText::default()))
     .named("progress")
     .background(t.bind_ink(Tone::role(ColorRole::Muted)))
-    .height(move || design.progress())
+    .height(move || design.progress().height)
     .width(pct(100.0))
     .overflow(Overflow::Hidden)
     .radius(move || t.corner(design.corners().indicator))

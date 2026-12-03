@@ -239,7 +239,7 @@ pub fn field<O, M>(orientation: impl IntoValue<FieldOrientation, O>, invalid: im
         .named("field")
         .display(Display::Flex)
         .width(pct(100.0))
-        .gap(move || design.density().field_gap)
+        .gap(move || design.space().s3)
         .text_color(move || invalid.get().then(|| t.color(crate::theme::ColorRole::Destructive)));
     let orientation = Prop(orientation.into_value());
     let d = d
@@ -268,7 +268,7 @@ pub fn field_content() -> FieldContent {
             .display(Display::Flex)
             .flex(Flex::grow(1.0))
             .flex_direction(FlexDirection::Column)
-            .gap(move || design.field_content())
+            .gap(move || design.space().s1)
             .line_height(LineHeight::Relative(1.375)),
     ))
 }
@@ -308,7 +308,7 @@ pub fn field_set() -> FieldStack {
             .named("field-set")
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
-            .gap(move || design.density().field_set_gap),
+            .gap(move || design.space().s6),
     )
 }
 
@@ -321,7 +321,7 @@ pub fn field_group() -> Div {
         .width(pct(100.0))
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
-        .gap(move || design.density().field_group)
+        .gap(move || design.field_layout().group_gap)
 }
 
 /// A group of checkbox fields, set close together
@@ -373,25 +373,21 @@ pub fn field_legend<T, V>(
     let design = crate::use_design();
     let d = div()
         .named("field-legend")
-        .margin_bottom(move || design.density().legend_margin)
+        .margin_bottom(move || design.field_layout().legend_margin)
         .font_weight(500)
         .child(Prop(title.into_value()).text());
     // Vue's `variant` defaults to `legend` (`text-base`): with none given the legend is that size too, not the
     // size of what holds it (a card's `text-sm`).
     let choice = variant.clone();
     let t = use_theme();
-    let typography = move || {
+    let d = d.provide_content(t.bind_text(move || {
         let roles = design.text();
         if choice.get() == Some(FieldLegendVariant::Label) {
-            t.text(roles.body)
+            roles.body.weight(500)
         } else {
-            t.text(crate::design::TextRole::step(roles.field_legend, 500))
+            roles.legend
         }
-    };
-    let size = typography.clone();
-    let d = d
-        .text_size(move || size().size)
-        .line_height(move || typography().line_height);
+    }));
     FieldLegend {
         pulls_up: Prop(gui::value::Value::Bound(std::rc::Rc::new(move || {
             variant.get() != Some(FieldLegendVariant::Label)

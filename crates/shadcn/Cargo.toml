@@ -44,6 +44,7 @@ name = "docs"
 test = true
 
 [dev-dependencies]
+syn = { version = "2", features = ["full", "visit"] }
 shadcn = { path = ".", features = ["testing"] }
 gui = { path = "../gui", features = ["testing"] }
 trybuild = "1"

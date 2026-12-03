@@ -5,15 +5,14 @@ use std::time::Duration;
 use gui::Color;
 
 use super::{
-    AccordionFrame, AccordionParts, AlertKind, AlertParts, Backdrop, BadgeKind, BadgeParts, BySize, CardParts,
-    CheckParts, ChoiceCardParts, CloseParts, CodeBlockParts, ColorUse, CommandParts, ControlBox, Corner, Corners,
-    Density, Design, DialogParts, DrawerFrame, DrawerParts, Elevation, EmptyParts, Field, FieldKind, FieldTransition,
-    Focus, Footer, HoverOn, InputGroupParts, KbdParts, Leading, Level, MenuDensity, MenuFrame, MenuParts, MenubarParts,
-    Motion, NavParts, OtpParts, OtpSlots, OverlayParts, Pad, Parts, RadioChecked, SelectPadding, SelectParts,
-    SidebarParts, SliderParts, Spacing, SwitchParts, TableDensity, TableParts, TabsParts, TextRole, TextRoles,
-    TextSize, TooltipParts,
+    AccordionFrame, AccordionParts, AlertParts, Backdrop, BadgeKind, BadgeParts, BySize, CardParts, CheckParts,
+    ChoiceCardParts, CloseParts, CodeBlockParts, ColorUse, CommandParts, ControlBox, Corner, Corners, Density, Design,
+    DialogParts, DrawerFrame, DrawerParts, Elevation, EmptyParts, Field, FieldKind, FieldTransition, Focus, Footer,
+    HoverCardParts, HoverOn, InputGroupParts, KbdParts, Leading, Level, MenuDensity, MenuFrame, MenuParts,
+    MenubarParts, Motion, NavParts, OtpParts, OtpSlots, Parts, RadioChecked, SelectPadding, SelectParts, SidebarParts,
+    SliderParts, Spacing, SwitchParts, TableParts, TabsParts, TextRole, TextRoles, TextSize, TooltipParts,
 };
-use crate::theme::ColorRole::{Border, Foreground, Input, Muted, Primary, Secondary};
+use crate::theme::ColorRole::{Foreground, Input, Muted, Primary, Secondary};
 use crate::theme::RadiusStep::{Lg, Sm, Xl, Xl2, Xl3, Xl4};
 use crate::theme::{Ink, ShadowStep, StateTones, TextStep, Tone};
 
@@ -40,8 +39,21 @@ pub const MAIA: Design = Design {
         default_size: 36.0,
         lg: 40.0,
     },
+    space: super::Space {
+        s0_5: 2.0,
+        s1: 4.0,
+        s1_5: 6.0,
+        s2: 8.0,
+        s2_5: 10.0,
+        s3: 12.0,
+        s4: 16.0,
+        s5: 20.0,
+        s6: 24.0,
+        s7: 28.0,
+        s12: 48.0,
+    },
     spacing: Spacing {
-        icon_sm_glyph: 16.0,
+        inset: 12.0,
         control_x: BySize {
             xs: 10.0,
             sm: 12.0,
@@ -71,7 +83,6 @@ pub const MAIA: Design = Design {
         control: BySize::all(Corner::Step(Xl4)),
         control_in_group: BySize::all(Corner::Step(Xl4)),
         field: Corner::Step(Xl4),
-        field_multiline: Corner::Step(Xl),
         item: Corner::Step(Xl),
         popup: Corner::Step(Xl2),
         modal: Corner::Step(Xl4),
@@ -85,8 +96,7 @@ pub const MAIA: Design = Design {
             lg: TextRole::step(TextStep::Sm, MEDIUM),
         },
         field: TextRole::step(TextStep::Sm, NORMAL),
-        field_narrow: TextSize::Step(TextStep::Base),
-        field_legend: TextStep::Base,
+        legend: TextRole::step(TextStep::Base, MEDIUM),
         item: TextRole::step(TextStep::Sm, NORMAL),
         list_item: TextRole::step(TextStep::Sm, NORMAL),
         body: TextRole::step(TextStep::Sm, NORMAL),
@@ -94,7 +104,6 @@ pub const MAIA: Design = Design {
         title: solid(TextStep::Base, MEDIUM),
         title_large: TextRole::step(TextStep::Lg, MEDIUM),
         label: solid(TextStep::Sm, MEDIUM),
-        label_inline: solid(TextStep::Sm, MEDIUM),
         group_label: TextRole::step(TextStep::Xs, NORMAL),
     },
     focus: Focus {
@@ -102,10 +111,6 @@ pub const MAIA: Design = Design {
         ring_alpha: 0.5,
     },
     elevation: Elevation {
-        card: Level {
-            ring: RING_10,
-            shadow: ShadowStep::None,
-        },
         popup: Level {
             ring: RING_5,
             shadow: ShadowStep::Xl2,
@@ -118,12 +123,9 @@ pub const MAIA: Design = Design {
             ring: RING_5,
             shadow: ShadowStep::None,
         },
-        sheet: ShadowStep::Lg,
         control: ShadowStep::None,
-        number_field: ShadowStep::None,
     },
     field: Field {
-        file_button_height: 28.0,
         kind: FieldKind::Outline,
         invalid_border: Tone {
             light: Ink::Role(crate::theme::ColorRole::Destructive),
@@ -138,48 +140,16 @@ pub const MAIA: Design = Design {
         disabled_fill: Tone::of(Ink::Alpha(Input, 0.3)),
         padding: [12.0, 4.0],
         multiline_padding: [12.0, 12.0],
-        resizable: false,
     },
     density: Density {
-        card: Pad {
-            padding: 24.0,
-            gap: 24.0,
-        },
-        card_small: Pad {
-            padding: 16.0,
-            gap: 16.0,
-        },
-        dialog: Pad {
-            padding: 24.0,
-            gap: 24.0,
-        },
-        alert: [16.0, 12.0],
-        popover: Pad {
-            padding: 16.0,
-            gap: 16.0,
-        },
-        hover_card: 16.0,
-        sheet: 24.0,
-        empty: 48.0,
-        breadcrumb_gap: 10.0,
-        breadcrumb_item_gap: 6.0,
-        field_gap: 12.0,
-        field_set_gap: 24.0,
-        legend_margin: 12.0,
-        field_group: 28.0,
         menu: MenuDensity {
             content: 4.0,
             item: [12.0, 8.0],
-        },
-        table: TableDensity {
-            cell: 12.0,
-            item: [16.0, 14.0],
         },
     },
     motion: Motion {
         duration: Duration::from_millis(150),
         field: FieldTransition::AllColors,
-        drawer_overlay_fades: true,
     },
     colors: ColorUse {
         outline: StateTones {
@@ -199,27 +169,70 @@ pub const MAIA: Design = Design {
             })),
             blur: 4.0,
         },
-        separator: Tone::of(Ink::Alpha(Border, 0.5)),
         unchecked: Tone::role(Input),
-        switch_off: Tone {
-            light: Ink::Role(Input),
-            dark: Ink::Alpha(Input, 0.8),
-        },
-        slider_track: Tone::role(Muted),
         chip: Tone::of(Ink::Alpha(crate::theme::ColorRole::MutedForeground, 0.1)),
-        selected: Tone::of(Ink::Alpha(Primary, 0.1)),
     },
     parts: Parts {
-        pagination: super::PaginationParts { gap: 4.0 },
-        pagination_step_inset: 8.0,
-        carousel_arrow_corner: Corner::Full,
-        attachment_media_corner: Corner::Step(Xl),
-        attachment_media_xs_corner: Corner::Step(Lg),
-        attachment_insets: super::AttachmentInsets {
-            default_size: 8.0,
-            sm: 6.0,
-            xs: 4.0,
+        label: super::LabelParts {
+            inline: solid(TextStep::Sm, MEDIUM),
         },
+        input: super::InputParts { file_button_inset: 4.0 },
+        toast: super::ToastParts {
+            corner: Corner::Step(Xl2),
+        },
+        progress: super::ProgressParts { height: 12.0 },
+        chart: super::ChartParts {
+            tooltip: Corner::Step(Lg),
+        },
+        calendar: super::CalendarParts { padding: 12.0 },
+        textarea: super::TextareaParts {
+            corner: Corner::Step(Xl),
+        },
+        sheet: super::SheetParts { shadow: ShadowStep::Lg },
+        field_layout: super::FieldParts {
+            group_gap: 28.0,
+            legend_margin: 12.0,
+        },
+        number_field: super::NumberFieldParts {
+            shadow: ShadowStep::None,
+        },
+        button: super::ButtonParts { icon_sm_glyph: 16.0 },
+        item: super::ItemParts {
+            padding: [16.0, 14.0],
+            corner: Corner::Step(Xl2),
+            small_padding: 12.0,
+            small_gap: 14.0,
+            xs: super::ItemSizeParts {
+                inset_y: 10.0,
+                gap: 10.0,
+                content_gap: 2.0,
+                description_size: TextStep::Sm,
+            },
+            title: TextRole {
+                leading: Leading::Snug,
+                ..TextRole::step(TextStep::Sm, MEDIUM)
+            },
+            description_leading: Leading::Step,
+            image_corner: Corner::Step(Lg),
+        },
+        message: super::MessageParts {
+            gap: 8.0,
+            content_gap: 10.0,
+        },
+        bubble: super::BubbleParts {
+            corner: Corner::Step(Xl3),
+            padding: [14.0, 10.0],
+        },
+        attachment: super::AttachmentParts {
+            corner: Corner::Step(Xl2),
+            media_corner: Corner::Step(Xl),
+            insets: super::AttachmentInsets {
+                default_size: 8.0,
+                sm: 6.0,
+                xs: 4.0,
+            },
+        },
+        pagination: super::PaginationParts { step_inset: 8.0 },
         accordion: AccordionParts {
             content_bottom: 16.0,
             frame: AccordionFrame::Boxed {
@@ -229,14 +242,12 @@ pub const MAIA: Design = Design {
             },
         },
         alert: AlertParts {
-            paragraph_gap: 16.0,
+            padding: [16.0, 12.0],
             icon_gap: 10.0,
             icon_top: 2.0,
             corner: Corner::Step(Lg),
-            kind: AlertKind::Plain,
             title: TextRole::step(TextStep::Sm, MEDIUM),
         },
-        attachment: Corner::Step(Xl2),
         badge: BadgeParts {
             corner: Corner::Step(Xl4),
             kind: BadgeKind::Box,
@@ -244,36 +255,19 @@ pub const MAIA: Design = Design {
             padding_x: 8.0,
             text: TextRole::step(TextStep::Xs, MEDIUM),
         },
-        bubble: Corner::Step(Xl3),
-        bubble_padding: [14.0, 10.0],
         message_scroller: super::MessageScrollerParts { gap: 32.0 },
-        message_gap: 8.0,
-        message_content_gap: 10.0,
-        joined_toggle_padding: 12.0,
-        item_small_padding: 12.0,
-        item_small_gap: 14.0,
-        item_xs: super::ItemSizeParts {
-            inset_y: 10.0,
-            gap: 10.0,
-            content_gap: 2.0,
-            description_size: TextStep::Sm,
-        },
-        item_image_corner: Corner::Step(Lg),
-        item_title: TextRole {
-            leading: Leading::Snug,
-            ..TextRole::step(TextStep::Sm, MEDIUM)
-        },
-        item_description_leading: Leading::Step,
-        joined_toggle_corner: Corner::Step(Xl3),
-        calendar: 12.0,
         card: CardParts {
+            spacing: 24.0,
+            elevation: Level {
+                ring: RING_10,
+                shadow: ShadowStep::None,
+            },
             corner: Corner::Step(Xl2),
             body: Some(TextRole::step(TextStep::Sm, NORMAL)),
             title: TextRole::step(TextStep::Base, MEDIUM),
             header_gap: 8.0,
             footer: Footer::Plain,
         },
-        chart_tooltip: Corner::Step(Lg),
         choice_card: ChoiceCardParts {
             corner: Corner::Step(Xl),
             padding: 16.0,
@@ -284,14 +278,11 @@ pub const MAIA: Design = Design {
         },
         check: CheckParts {
             radio_gap: 12.0,
-            size: 16.0,
             corner: Corner::Px(6.0),
-            filled: false,
             radio_checked: RadioChecked::Filled(8.0),
         },
         close: CloseParts {
             dialog: 16.0,
-            sheet: 16.0,
             filled: false,
         },
         code_block: CodeBlockParts {
@@ -306,7 +297,6 @@ pub const MAIA: Design = Design {
         },
         command: CommandParts {
             input_height: 36.0,
-            input_corner: Corner::Full,
             corner: Corner::Step(Xl4),
             input_start: 12.0,
             item_padding: [12.0, 8.0],
@@ -314,15 +304,12 @@ pub const MAIA: Design = Design {
             heading_padding: [12.0, 8.0],
             combobox_label_padding: [14.0, 10.0],
             item: Corner::Step(Lg),
-            item_in_dialog: Corner::Step(Xl2),
         },
         dialog: DialogParts {
             max_width: 448.0,
             alert_max_width: 448.0,
             alert_gap: 24.0,
             footer: Footer::Plain,
-            alert_media: 64.0,
-            alert_glyph: 32.0,
         },
         drawer: DrawerParts {
             frame: DrawerFrame::Floating {
@@ -346,12 +333,12 @@ pub const MAIA: Design = Design {
             media: 40.0,
             glyph: 24.0,
         },
-        field_content: 4.0,
-        hover_card: OverlayParts {
+        hover_card: HoverCardParts {
             corner: Corner::Step(Xl2),
             width: 288.0,
         },
         input_group: InputGroupParts {
+            block_edge: 12.0,
             addon_y: 8.0,
             kbd_corner: Corner::Step(Xl4),
             addon_key: super::AddonKey {
@@ -361,19 +348,16 @@ pub const MAIA: Design = Design {
             button_xs: ControlBox {
                 height: 24.0,
                 padding_x: 6.0,
-                gap: 4.0,
                 corner: Corner::Step(Xl4),
             },
             button_sm: None,
             block_x: 12.0,
-            block_y: 12.0,
             textarea_y: 8.0,
             inline_x: 12.0,
             pull_button: -4.0,
             pull_kbd: -2.4,
             control_beside: 6.0,
         },
-        item: Corner::Step(Xl2),
         kbd: KbdParts {
             tooltip_corner: Corner::Step(Xl4),
             corner: Corner::Step(Sm),
@@ -383,7 +367,6 @@ pub const MAIA: Design = Design {
         },
         menu: MenuParts {
             frame: MenuFrame::Padded,
-            min_width: 192.0,
         },
         menubar: MenubarParts {
             gap: 0.0,
@@ -395,7 +378,7 @@ pub const MAIA: Design = Design {
             trigger_corner: Corner::Step(Xl),
         },
         nav: NavParts {
-            link_padding: 12.0,
+            link_padding: [12.0; 2],
             link_gap: 6.0,
             trigger_padding: [18.0, 10.0],
             trigger_text: TextRole::step(TextStep::Sm, MEDIUM),
@@ -404,30 +387,24 @@ pub const MAIA: Design = Design {
             padding_right: 12.0,
             shadow: ShadowStep::Xl2,
         },
-        toggle: super::ToggleParts { small_glyph: 16.0 },
-        toggle_padding: BySize {
-            xs: 10.0,
-            sm: 12.0,
-            default_size: 12.0,
-            lg: 16.0,
+        toggle: super::ToggleParts {
+            small_glyph: 16.0,
+            padding: super::TogglePadding::new(12.0, 12.0, 16.0),
+            joined_padding: 12.0,
         },
         otp: OtpParts {
             slots: OtpSlots::Joined,
             separator_glyph: 16.0,
         },
-        popover: OverlayParts {
+        popover: super::PopoverParts {
             corner: Corner::Step(Xl2),
-            width: 288.0,
         },
-        progress: 12.0,
         questionnaire: super::QuestionnaireParts {
             corner: Corner::Step(Xl4),
-            root_gap: 24.0,
             item_gap: 20.0,
             choices_gap: 12.0,
             choice_gap: 12.0,
             padding: [16.0, 14.0],
-            content_gap: 4.0,
             title: TextRole::step(TextStep::Base, 600),
             shortcut_corner: Corner::Full,
             shortcut_size: 20.0,
@@ -448,7 +425,6 @@ pub const MAIA: Design = Design {
             trigger_end: 12.0,
             native_end: 32.0,
             native_icon_end: 14.0,
-            native_icon_opacity: 1.0,
         },
         sidebar: SidebarParts {
             group_label: TextRole::step(TextStep::Xs, MEDIUM),
@@ -459,11 +435,11 @@ pub const MAIA: Design = Design {
             menu_gap: 4.0,
             focus_ring: 2.0,
             adornment_top: [4.0, 8.0, 10.0],
-            radius_scale: 1.4,
             menu_button: 36.0,
             menu_button_corner: Corner::Step(Lg),
         },
         slider: SliderParts {
+            track_fill: Tone::role(Muted),
             thumb_fill: Tone::of(Ink::Fixed(Color::WHITE)),
             thumb_border: Tone::role(Primary),
             thumb_border_width: 1.0,
@@ -474,13 +450,15 @@ pub const MAIA: Design = Design {
             hit_slop: 0.0,
         },
         switch: SwitchParts {
+            off: Tone {
+                light: Ink::Role(Input),
+                dark: Ink::Alpha(Input, 0.8),
+            },
             thumb_shadow: ShadowStep::None,
             checked_offset: -2.0,
             unchecked_offset: 0.0,
             track: [32.0, 18.4],
-            track_small: [24.0, 14.0],
             thumb: [16.0, 16.0],
-            thumb_small: [12.0, 12.0],
             border: 1.0,
             corner: Corner::Full,
         },
@@ -493,7 +471,6 @@ pub const MAIA: Design = Design {
             list_height: 36.0,
             trigger: Corner::Step(Xl),
         },
-        toast: Corner::Step(Xl2),
         trace: super::TraceParts {
             gap: 12.0,
             body_top: 10.0,

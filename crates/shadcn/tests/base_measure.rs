@@ -206,7 +206,7 @@ fn a_nested_override_builds_the_badge_and_progress_under_its_providers() {
                 move |theme| theme.scheme = if dark.get() { Scheme::Dark } else { Scheme::Light },
                 move || {
                     shadcn::with_design(
-                        move |design| design.parts.progress = if dark.get() { 13.0 } else { 7.0 },
+                        move |design| design.parts.progress.height = if dark.get() { 13.0 } else { 7.0 },
                         || {
                             gui::column(|lay| {
                                 lay.hug(shadcn::badge(BadgeVariant::Secondary).child("Draft"));
@@ -301,7 +301,7 @@ fn disposing_a_provider_drops_late_writes_and_reads_the_defaults() {
     design.update(|_| panic!("late design edit"));
     theme.set(shadcn::Theme::default().scheme(Scheme::Dark));
     let mut changed = shadcn::VEGA;
-    changed.parts.progress = 42.0;
+    changed.parts.progress.height = 42.0;
     design.set(changed);
     assert_eq!(theme.get(), default_theme);
     assert_eq!(design.get(), default_design);

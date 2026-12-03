@@ -49,7 +49,7 @@ pub fn message(p: MessageProps, body: impl for<'s> FnOnce(Parts<'s, MessageProps
         .position(Position::Relative)
         .width(pct(100.0))
         .min_width(0.0)
-        .gap(move || design.message_gap())
+        .gap(move || design.message().gap)
         .provide_content(theme.bind_text(move || design.text().body));
     let root = match p.align {
         BubbleAlign::Start => d.display(Display::Flex),
@@ -119,7 +119,7 @@ fn content_node(p: MessageProps) -> Div {
         .flex_direction(FlexDirection::Column)
         .width(pct(100.0))
         .min_width(0.0)
-        .gap(move || design.message_content_gap())
+        .gap(move || design.message().content_gap)
         .when(p.align == BubbleAlign::End, |e| e.align_items(Align::End))
 }
 
@@ -146,7 +146,7 @@ fn caption(p: MessageProps) -> Div {
         .max_width(pct(100.0))
         .min_width(0.0)
         .when(p.bubble != BubbleVariant::Ghost, |d| {
-            d.padding_x(move || design.bubble_padding()[0])
+            d.padding_x(move || design.bubble().padding[0])
         })
         .text_size(12.0)
         .line_height(16.0)
@@ -160,6 +160,6 @@ pub fn message_group(items: impl FnOnce(&mut gui::Lay<gui::layout::lay::kind::Co
     let design = crate::use_design();
     gui::column(items)
         .named("message-group")
-        .gap(move || design.message_gap())
+        .gap(move || design.message().gap)
         .min_width(0.0)
 }

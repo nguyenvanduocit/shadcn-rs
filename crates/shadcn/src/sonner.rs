@@ -562,7 +562,7 @@ fn toast_style(t: crate::theme::ThemeHandle, design: crate::DesignHandle, store:
         .text_color(t.color(ColorRole::PopoverForeground))
         .border(1.0)
         .border_color(t.color(ColorRole::Border))
-        .radius(t.corner(design.toast()))
+        .radius(t.corner(design.toast().corner))
         .shadow(t.shadow(design.elevation().popup.shadow))
         .translate_x(Calc::px(swipe.map_or(0.0, |o| o.0)))
         .transition(Properties::TRANSFORM | Properties::OPACITY | Properties::HEIGHT | Properties::INSET)

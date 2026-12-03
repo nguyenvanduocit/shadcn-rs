@@ -72,7 +72,7 @@ fn header<'s>(part: CardHeader<'s>, title: &str, description: &str, tight: bool)
     part.when(tight, |h| h.gap(4.0))
         .border_bottom(1.0)
         .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
-        .padding_bottom(move || design.density().card.padding)
+        .padding_bottom(move || design.card().spacing)
         .title(title)
         .description(description)
 }
@@ -112,7 +112,7 @@ fn footer_ruled(part: CardFooter<'_>) -> CardFooter<'_> {
     let design = shadcn::use_design();
     part.border_top(1.0)
         .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
-        .padding_top(move || design.density().card.padding)
+        .padding_top(move || design.card().spacing)
 }
 
 /// The note under a demo: `px-0.5 text-center text-xs text-muted-foreground`.
@@ -161,7 +161,7 @@ fn thread<T: Clone + PartialEq + 'static, M>(
         .child(
             state
                 .viewport(items, meta, row)
-                .viewport(move |v| v.padding(move || design.density().card.padding)),
+                .viewport(move |v| v.padding(move || design.card().spacing)),
         )
         .child(state.button(MessageScrollerDirection::End))
 }
@@ -949,7 +949,7 @@ fn scrollable(messages: Vec<DemoMessage>) -> Div {
                     state
                         .viewport(messages, turn_meta, turn_row)
                         .gap(16.0)
-                        .viewport(move |v| v.padding(move || design.density().card.padding)),
+                        .viewport(move |v| v.padding(move || design.card().spacing)),
                 )
                 .child(state.button(MessageScrollerDirection::End)),
             |card| {

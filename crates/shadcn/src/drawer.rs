@@ -160,7 +160,6 @@ impl ModalRoot<DrawerProps> {
     }
 }
 pub(crate) fn drawer_layer(d: Drawer, overlay: Value<bool>, root: Div, look: ModalLook) -> Element {
-    let design = use_design();
     // The drawer's construction fixes its edge for this panel's lifetime.
     let direction = gui::untracked(|| d.options().direction);
     let mut content = d.content(placed(root, direction, d)).into_element();
@@ -176,26 +175,10 @@ pub(crate) fn drawer_layer(d: Drawer, overlay: Value<bool>, root: Div, look: Mod
         content,
         |frame| d.viewport(frame),
         move |o| {
-            o.animation(move || {
-                design
-                    .motion()
-                    .drawer_overlay_fades
-                    .then(|| Animation::enter().fade(0.0))
-            })
-            .exit_animation(move || {
-                design
-                    .motion()
-                    .drawer_overlay_fades
-                    .then(|| Animation::exit().fade(0.0))
-            })
-            .opacity(move || {
-                if design.motion().drawer_overlay_fades {
-                    1.0 - d.progress()
-                } else {
-                    1.0
-                }
-            })
-            .duration_ms(move || duration(d))
+            o.animation(Animation::enter().fade(0.0))
+                .exit_animation(Animation::exit().fade(0.0))
+                .opacity(move || 1.0 - d.progress())
+                .duration_ms(move || duration(d))
         },
     )
 }
@@ -340,35 +323,26 @@ mod tests {
     }
 
     #[test]
-    fn rhea_overlay_opens_at_full_opacity() {
-        for fades in [true, false] {
-            let mut scene = Scenario::measuring(
-                || {
-                    drawer(DrawerDirection::Down, "Panel", |p| p)
-                        .trigger(div().child("Open"))
-                        .into_element()
-                },
-                600,
-                400,
-                1.0,
-            )
-            .expect("drawer");
-            scene.act("set overlay motion", || {
-                use_design().update(|d| d.motion.drawer_overlay_fades = fades)
-            });
-            scene.settle().expect("closed drawer");
-            scene.play_motion();
-            scene.click_text("Open").expect("trigger");
-            scene.settle().expect("opening");
-            scene.wait(std::time::Duration::from_millis(100));
-            scene.settle().expect("sample during entry");
-            let opacity = node(&scene, "dialog-overlay").look.opacity;
-            if fades {
-                assert!(opacity > 0.0 && opacity < 1.0, "fade at 100 ms: {opacity}");
-            } else {
-                assert_eq!(opacity, 1.0);
-            }
-        }
+    fn drawer_overlay_fades_on_entry() {
+        let mut scene = Scenario::measuring(
+            || {
+                drawer(DrawerDirection::Down, "Panel", |p| p)
+                    .trigger(div().child("Open"))
+                    .into_element()
+            },
+            600,
+            400,
+            1.0,
+        )
+        .expect("drawer");
+        scene.settle().expect("closed drawer");
+        scene.play_motion();
+        scene.click_text("Open").expect("trigger");
+        scene.settle().expect("opening");
+        scene.wait(std::time::Duration::from_millis(100));
+        scene.settle().expect("sample during entry");
+        let opacity = node(&scene, "dialog-overlay").look.opacity;
+        assert!(opacity > 0.0 && opacity < 1.0, "fade at 100 ms: {opacity}");
     }
 
     #[test]
@@ -417,7 +391,6 @@ mod tests {
                         };
                         d.parts.drawer.shadow = shadow;
                         d.parts.drawer.handle = handle;
-                        d.motion.drawer_overlay_fades = name != "rhea";
                     })
                 });
                 scene.settle().expect("floating frame");

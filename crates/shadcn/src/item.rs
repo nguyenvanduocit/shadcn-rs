@@ -56,42 +56,42 @@ impl ItemStyles {
             let role = move || {
                 let body = d.text().body;
                 if xs {
-                    body.size(crate::design::TextSize::Step(d.item_xs().description_size))
+                    body.size(crate::design::TextSize::Step(d.item().xs.description_size))
                 } else {
                     body
                 }
             };
             Preset::new(|s| {
                 s.text_size(move || t.text(role()).size)
-                    .line_height(move || t.text(role().leading(d.item_description_leading())).line_height)
+                    .line_height(move || t.text(role().leading(d.item().description_leading)).line_height)
             })
         };
         Self {
             frame: Preset::new(|s| {
                 s.provide_content(t.bind_text(move || d.text().body))
-                    .radius(move || t.corner(d.item()))
+                    .radius(move || t.corner(d.item().corner))
             }),
             default: Preset::new(|s| {
-                s.padding_y(move || d.density().table.item[1])
-                    .padding_x(move || d.density().table.item[0])
-                    .gap(move || d.density().table.item[1])
+                s.padding_y(move || d.item().padding[1])
+                    .padding_x(move || d.item().padding[0])
+                    .gap(move || d.item().padding[1])
             }),
             small: Preset::new(|s| {
-                s.padding_y(move || d.item_small_padding())
-                    .padding_x(move || d.item_small_padding() + 2.0)
-                    .gap(move || d.item_small_gap())
+                s.padding_y(move || d.item().small_padding)
+                    .padding_x(move || d.item().small_padding + 2.0)
+                    .gap(move || d.item().small_gap)
             }),
             xs: Preset::new(|s| {
-                s.padding_y(move || d.item_xs().inset_y)
-                    .padding_x(move || d.item_xs().inset_y + 2.0)
-                    .gap(move || d.item_xs().gap)
+                s.padding_y(move || d.item().xs.inset_y)
+                    .padding_x(move || d.item().xs.inset_y + 2.0)
+                    .gap(move || d.item().xs.gap)
             }),
-            xs_content: Preset::new(|s| s.gap(move || d.item_xs().content_gap)),
-            title: Preset::new(|s| s.provide_content(t.bind_text(move || d.item_title()))),
+            xs_content: Preset::new(|s| s.gap(move || d.item().xs.content_gap)),
+            title: Preset::new(|s| s.provide_content(t.bind_text(move || d.item().title))),
             description: description(false),
             xs_description: description(true),
-            image: Preset::new(|s| s.radius(move || t.corner(d.item_image_corner()))),
-            xs_image: Preset::new(|s| s.radius(move || t.corner(smaller_image_corner(d.item_image_corner())))),
+            image: Preset::new(|s| s.radius(move || t.corner(d.item().image_corner))),
+            xs_image: Preset::new(|s| s.radius(move || t.corner(d.item().image_corner.down()))),
         }
     }
 
@@ -223,25 +223,6 @@ fn item_media(variant: ItemMediaVariant, size: ItemSize) -> Div {
                 &styles.image
             })
             .overflow(Overflow::Hidden),
-    }
-}
-
-fn smaller_image_corner(corner: crate::design::Corner) -> crate::design::Corner {
-    use crate::design::Corner;
-    use crate::theme::RadiusStep::*;
-    let down = |step| match step {
-        Sm | Md => Sm,
-        Lg => Md,
-        Xl => Lg,
-        Xl2 => Xl,
-        Xl3 => Xl2,
-        Xl4 => Xl3,
-    };
-    match corner {
-        Corner::Step(step) => Corner::Step(down(step)),
-        Corner::Plus(step, offset) => Corner::Plus(down(step), offset),
-        Corner::Capped(step, cap) => Corner::Capped(down(step), cap),
-        fixed => fixed,
     }
 }
 

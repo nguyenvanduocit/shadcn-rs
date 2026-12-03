@@ -208,7 +208,7 @@ fn number_input(field: NumberField) -> gui::TextInput {
     let look = crate::input::FieldLook::new();
     let input = look
         .surface(text_input(&field.field()))
-        .shadow(move || t.shadow(design.elevation().number_field))
+        .shadow(move || t.shadow(design.number_field().shadow))
         .named("number-field-input")
         .placeholder_color(move || t.colors().muted_foreground)
         .selection_color(move || t.colors().primary.opacity(0.35))

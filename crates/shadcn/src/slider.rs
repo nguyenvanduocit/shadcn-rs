@@ -196,7 +196,7 @@ fn track(slider: Slider) -> gui::Element {
             s.width(width)
                 .height(height)
                 .radius(theme.corner(design.corners().indicator))
-                .background(theme.ink(design.colors().slider_track))
+                .background(theme.ink(design.slider().track_fill))
         })
 }
 

@@ -3,26 +3,26 @@
 use gui::prelude::*;
 use gui::{Div, Styled, row, text_bound};
 
-use crate::design::{Case, TextRole, TextRoles};
+use crate::design::{Case, DesignHandle, TextRole};
 use crate::focus::StateLook;
 
 /// A label; `.disabled(true)` dims it beside a disabled control, as
 /// `peer-disabled:opacity-50` and `group-data-[disabled=true]:opacity-50` do.
 #[must_use]
 pub fn label<M>(name: impl gui::value::IntoValue<String, M>) -> Div {
-    styled_label(name.into_value(), |roles| roles.label)
+    styled_label(name.into_value(), |design| design.text().label)
 }
 
 /// The label beside a checkbox, radio button or switch.
 #[must_use]
 pub fn inline_label<M>(name: impl gui::value::IntoValue<String, M>) -> Div {
-    styled_label(name.into_value(), |roles| roles.label_inline)
+    styled_label(name.into_value(), |design| design.label().inline)
 }
 
-fn styled_label(name: gui::value::Value<String>, select: fn(TextRoles) -> TextRole) -> Div {
+fn styled_label(name: gui::value::Value<String>, select: fn(DesignHandle) -> TextRole) -> Div {
     let (theme, design) = (crate::use_theme(), crate::use_design());
     let name = crate::form::Prop(name);
-    let role = move || select(design.text());
+    let role = move || select(design);
     let name = text_bound(move || match role().case {
         Case::AsWritten => name.get(),
         Case::Upper => name.get().to_uppercase(),

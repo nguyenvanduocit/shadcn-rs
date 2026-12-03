@@ -771,7 +771,7 @@ pub fn questionnaire(items: Vec<QuestionnaireItem>) -> QuestionnaireRoot {
         .flex_direction(FlexDirection::Column)
         .width(pct(100.0))
         .min_width(0.0)
-        .gap(move || design.questionnaire().root_gap);
+        .gap(move || design.space().s6);
     QuestionnaireRoot { props, root }
 }
 
@@ -1306,7 +1306,7 @@ fn choice(q: &Questionnaire, name: &str, p: &QuestionnaireChoiceProps) -> Div {
                 .flex_direction(FlexDirection::Column)
                 .flex(Flex::grow(1.0))
                 .min_width(0.0)
-                .gap(move || design.questionnaire().content_gap)
+                .gap(move || design.space().s1)
                 .line_height(LineHeight::Relative(1.375))
                 .child(p.label.clone())
                 .child(description.map(choice_description)),

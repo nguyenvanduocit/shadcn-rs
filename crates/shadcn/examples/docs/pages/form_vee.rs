@@ -138,7 +138,7 @@ impl PasswordCard {
                     header
                         .border_bottom(1.0)
                         .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
-                        .padding_bottom(|| shadcn::use_design().density().card.padding)
+                        .padding_bottom(|| shadcn::use_design().card().spacing)
                         .title("Create Password")
                         .description("Choose a strong password to secure your account.")
                 })
@@ -170,7 +170,7 @@ impl PasswordCard {
                     footer
                         .border_top(1.0)
                         .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
-                        .padding_top(|| shadcn::use_design().density().card.padding)
+                        .padding_top(|| shadcn::use_design().card().spacing)
                         .child(
                             field(FieldOrientation::Vertical, false)
                                 .child(

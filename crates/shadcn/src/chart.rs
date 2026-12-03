@@ -688,7 +688,7 @@ where
         .min_width(128.0)
         .align_items(Align::Start)
         .gap(6.0)
-        .radius(move || t.corner(design.chart_tooltip()))
+        .radius(move || t.corner(design.chart().tooltip))
         .border(1.0)
         .border_color(move || t.colors().border.opacity(0.5))
         .background(move || t.colors().background)

@@ -1,12 +1,14 @@
 //! A style is a [`Design`] (ADR-0022): every value the eight upstream styles disagree on, typed and named by
 //! meaning (research §3.8, §7.4). Components read it, and the [`crate::theme::Theme`], through their defaults.
 //!
-//! No field is an `Option`: each style states every value, so adding a field breaks every style until each has one.
+//! Each preset states every value. The residual registry identifies the optional treatments and their upstream hooks.
 //! Values all eight styles share are not here; the component writes them once. No style const is built from
 //! another; an app's own design may start from one (`..VEGA`).
 
 mod handle;
 mod parts;
+#[cfg(test)]
+mod tests;
 // Declaring a preset here exports its complete Design and exercises it on a mounted component.
 macro_rules! presets {
     ($($module:ident::$preset:ident),+ $(,)?) => {
@@ -39,6 +41,8 @@ pub struct Design {
     pub size: BySize<f32>,
     /// The padding ladder, independent of height.
     pub spacing: Spacing,
+    /// Container spacing keyed by the regular preset’s steps.
+    pub space: Space,
     /// Corners of roles several components share.
     pub corners: Corners,
     /// Typography settings used by this preset.
@@ -70,6 +74,7 @@ impl Design {
         name: &'static str,
         size: BySize<f32>,
         spacing: Spacing,
+        space: Space,
         corners: Corners,
         text: TextRoles,
         focus: Focus,
@@ -159,8 +164,8 @@ impl<T: Copy> BySize<T> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Spacing {
-    /// Glyph inside a small icon-only control.
-    pub icon_sm_glyph: f32,
+    /// Table-cell inset, panel-link padding and the default outer edge of a block addon.
+    pub inset: f32,
     /// Horizontal padding of a control.
     pub control_x: BySize<f32>,
     /// The padding on the side next to a start or end icon.
@@ -179,7 +184,7 @@ impl Default for Spacing {
 
 impl Spacing {
     setters!(const
-        icon_sm_glyph: f32,
+        inset: f32,
         control_x: BySize<f32>,
         beside_icon: BySize<f32>,
         gap: BySize<f32>,
@@ -207,6 +212,36 @@ pub enum Corner {
     Full,
 }
 
+impl Corner {
+    /// Inner radius of a concentric box, in logical pixels in the supplied theme.
+    #[must_use]
+    pub fn inset(self, px: f32, theme: crate::theme::ThemeHandle) -> f32 {
+        (theme.corner(self) - px).max(0.0)
+    }
+
+    /// One radius step smaller, preserving fixed corners, offsets and caps.
+    #[must_use]
+    pub const fn down(self) -> Self {
+        const fn smaller(step: RadiusStep) -> RadiusStep {
+            use RadiusStep::*;
+            match step {
+                Sm | Md => Sm,
+                Lg => Md,
+                Xl => Lg,
+                Xl2 => Xl,
+                Xl3 => Xl2,
+                Xl4 => Xl3,
+            }
+        }
+        match self {
+            Self::Step(step) => Self::Step(smaller(step)),
+            Self::Plus(step, offset) => Self::Plus(smaller(step), offset),
+            Self::Capped(step, cap) => Self::Capped(smaller(step), cap),
+            fixed => fixed,
+        }
+    }
+}
+
 /// Corners of the roles several components share. A surface's own corner (card, alert…) is in its `parts`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
@@ -217,8 +252,6 @@ pub struct Corners {
     pub control_in_group: BySize<Corner>,
     /// Single-line fields: input, select, native select, combobox chips, input group, the OTP group.
     pub field: Corner,
-    /// Textarea.
-    pub field_multiline: Corner,
     /// Rows of menus, select, combobox.
     pub item: Corner,
     /// Content of menus, select, combobox (and nav triggers and links).
@@ -240,7 +273,6 @@ impl Corners {
         control: BySize<Corner>,
         control_in_group: BySize<Corner>,
         field: Corner,
-        field_multiline: Corner,
         item: Corner,
         popup: Corner,
         modal: Corner,
@@ -254,7 +286,6 @@ impl Corners {
         control: BySize::all(Corner::None),
         control_in_group: BySize::all(Corner::None),
         field: Corner::None,
-        field_multiline: Corner::None,
         item: Corner::None,
         popup: Corner::None,
         modal: Corner::None,
@@ -386,10 +417,8 @@ pub struct TextRoles {
     pub control: BySize<TextRole>,
     /// Field text on a wide viewport.
     pub field: TextRole,
-    /// Field text below 768 px, so iOS does not zoom.
-    pub field_narrow: TextSize,
-    /// Type step for a fieldset's legend (label-sized legends use the body step).
-    pub field_legend: TextStep,
+    /// Typography of a fieldset legend (label-sized legends use the body step).
+    pub legend: TextRole,
     /// Menu items.
     pub item: TextRole,
     /// Select, combobox, command and menubar items.
@@ -404,8 +433,6 @@ pub struct TextRoles {
     pub title_large: TextRole,
     /// Form labels.
     pub label: TextRole,
-    /// A label beside a checkbox, radio or switch.
-    pub label_inline: TextRole,
     /// Menu and select group labels.
     pub group_label: TextRole,
 }
@@ -420,8 +447,7 @@ impl TextRoles {
     setters!(const
         control: BySize<TextRole>,
         field: TextRole,
-        field_narrow: TextSize,
-        field_legend: TextStep,
+        legend: TextRole,
         item: TextRole,
         list_item: TextRole,
         body: TextRole,
@@ -429,7 +455,6 @@ impl TextRoles {
         title: TextRole,
         title_large: TextRole,
         label: TextRole,
-        label_inline: TextRole,
         group_label: TextRole,
     );
 }
@@ -469,7 +494,7 @@ pub struct Level {
 
 impl Default for Level {
     fn default() -> Self {
-        crate::design::VEGA.elevation.card
+        crate::design::VEGA.parts.card.elevation
     }
 }
 
@@ -484,20 +509,14 @@ impl Level {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Elevation {
-    /// Ring tone and shadow step applied to card surfaces.
-    pub card: Level,
     /// Ring tone and shadow step applied to popup surfaces.
     pub popup: Level,
     /// Ring tone and shadow step applied to submenu surfaces.
     pub submenu: Level,
     /// Ring tone and shadow step applied to modal surfaces.
     pub modal: Level,
-    /// Shadow scale step painted beneath an open sheet.
-    pub sheet: ShadowStep,
     /// Fields, outline buttons, toggles, checkbox, switch, menubar, OTP.
     pub control: ShadowStep,
-    /// Shadow around a numeric editor.
-    pub number_field: ShadowStep,
 }
 
 impl Default for Elevation {
@@ -508,13 +527,10 @@ impl Default for Elevation {
 
 impl Elevation {
     setters!(const
-        card: Level,
         popup: Level,
         submenu: Level,
         modal: Level,
-        sheet: ShadowStep,
         control: ShadowStep,
-        number_field: ShadowStep,
     );
 }
 
@@ -534,8 +550,6 @@ pub enum FieldKind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Field {
-    /// Height of the file chooser button within its input.
-    pub file_button_height: f32,
     /// Chooses an outline, filled box or underline for field controls.
     pub kind: FieldKind,
     /// Border tone of an invalid field, resolved in the active scheme.
@@ -552,8 +566,6 @@ pub struct Field {
     pub padding: [f32; 2],
     /// Textarea's `[x, y]`.
     pub multiline_padding: [f32; 2],
-    /// Whether a textarea can be resized.
-    pub resizable: bool,
 }
 
 impl Default for Field {
@@ -571,7 +583,6 @@ impl Field {
     }
 
     setters!(const
-        file_button_height: f32,
         kind: FieldKind,
         invalid_border: Tone,
         invalid_ring_at_rest: bool,
@@ -580,30 +591,56 @@ impl Field {
         disabled_fill: Tone,
         padding: [f32; 2],
         multiline_padding: [f32; 2],
-        resizable: bool,
     );
 }
 
-/// A container's padding and gap.
+/// Container spacing in logical pixels, named by the regular Tailwind step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
-pub struct Pad {
-    /// Inset around the content in logical pixels.
-    pub padding: f32,
-    /// Spacing between adjacent children in logical pixels.
-    pub gap: f32,
+pub struct Space {
+    /// Regular step 0.5, in this style.
+    pub s0_5: f32,
+    /// Regular step 1, in this style.
+    pub s1: f32,
+    /// Regular step 1.5, in this style.
+    pub s1_5: f32,
+    /// Regular step 2, in this style.
+    pub s2: f32,
+    /// Regular step 2.5, in this style.
+    pub s2_5: f32,
+    /// Regular step 3, in this style.
+    pub s3: f32,
+    /// Regular step 4, in this style.
+    pub s4: f32,
+    /// Regular step 5, in this style.
+    pub s5: f32,
+    /// Regular step 6, in this style.
+    pub s6: f32,
+    /// Regular step 7, in this style.
+    pub s7: f32,
+    /// Regular step 12, in this style.
+    pub s12: f32,
 }
 
-impl Default for Pad {
+impl Default for Space {
     fn default() -> Self {
-        crate::design::VEGA.density.card
+        VEGA.space
     }
 }
 
-impl Pad {
+impl Space {
     setters!(const
-        padding: f32,
-        gap: f32,
+        s0_5: f32,
+        s1: f32,
+        s1_5: f32,
+        s2: f32,
+        s2_5: f32,
+        s3: f32,
+        s4: f32,
+        s5: f32,
+        s6: f32,
+        s7: f32,
+        s12: f32,
     );
 }
 
@@ -630,65 +667,12 @@ impl MenuDensity {
     );
 }
 
-/// Tables.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
-pub struct TableDensity {
-    /// Cell padding.
-    pub cell: f32,
-    /// Item `[x, y]`.
-    pub item: [f32; 2],
-}
-
-impl Default for TableDensity {
-    fn default() -> Self {
-        crate::design::VEGA.density.table
-    }
-}
-
-impl TableDensity {
-    setters!(const
-        cell: f32,
-        item: [f32; 2],
-    );
-}
-
 /// Container spacing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Density {
-    /// Padding and inter-child spacing for card content.
-    pub card: Pad,
-    /// Padding and inter-child spacing for card small content.
-    pub card_small: Pad,
-    /// Dialog and alert dialog.
-    pub dialog: Pad,
-    /// `[x, y]`.
-    pub alert: [f32; 2],
-    /// Padding and inter-child spacing for popover content.
-    pub popover: Pad,
-    /// Content padding inside hover cards, in logical pixels.
-    pub hover_card: f32,
-    /// Sheet header and footer.
-    pub sheet: f32,
-    /// Content padding around an empty state, in logical pixels.
-    pub empty: f32,
-    /// Space between entries in a breadcrumb trail.
-    pub breadcrumb_gap: f32,
-    /// Space between children of one breadcrumb entry.
-    pub breadcrumb_item_gap: f32,
-    /// Space between the contents of a field.
-    pub field_gap: f32,
-    /// Space between the fields of a fieldset.
-    pub field_set_gap: f32,
-    /// Space below a fieldset legend.
-    pub legend_margin: f32,
-    /// The gap of a field group.
-    pub field_group: f32,
     /// Sets padding around menu content and individual entries.
     pub menu: MenuDensity,
-    /// Sets table cell and item padding.
-    pub table: TableDensity,
 }
 
 impl Default for Density {
@@ -699,22 +683,7 @@ impl Default for Density {
 
 impl Density {
     setters!(const
-        card: Pad,
-        card_small: Pad,
-        dialog: Pad,
-        alert: [f32; 2],
-        popover: Pad,
-        hover_card: f32,
-        sheet: f32,
-        empty: f32,
-        breadcrumb_gap: f32,
-        breadcrumb_item_gap: f32,
-        field_gap: f32,
-        field_set_gap: f32,
-        legend_margin: f32,
-        field_group: f32,
         menu: MenuDensity,
-        table: TableDensity,
     );
 }
 
@@ -740,8 +709,6 @@ pub struct Motion {
     pub duration: Duration,
     /// Chooses which field colours and shadows animate between states.
     pub field: FieldTransition,
-    /// Animates the opacity of the drawer backdrop when enabled.
-    pub drawer_overlay_fades: bool,
 }
 
 impl Default for Motion {
@@ -754,7 +721,6 @@ impl Motion {
     setters!(const
         duration: Duration,
         field: FieldTransition,
-        drawer_overlay_fades: bool,
     );
 }
 
@@ -815,18 +781,10 @@ pub struct ColorUse {
     pub secondary_hover: Tone,
     /// Tint and blur used behind a modal surface.
     pub backdrop: Backdrop,
-    /// Menu separators.
-    pub separator: Tone,
     /// Unchecked checkbox and radio: their border (outline styles) or fill (filled ones).
     pub unchecked: Tone,
-    /// Track colour of an unchecked switch.
-    pub switch_off: Tone,
-    /// Tone of the unfilled slider track.
-    pub slider_track: Tone,
     /// Scheme-dependent colour applied to the color use chip.
     pub chip: Tone,
-    /// A chosen questionnaire choice, a checked field label.
-    pub selected: Tone,
 }
 
 impl Default for ColorUse {
@@ -841,12 +799,8 @@ impl ColorUse {
         default_hover: HoverOn,
         secondary_hover: Tone,
         backdrop: Backdrop,
-        separator: Tone,
         unchecked: Tone,
-        switch_off: Tone,
-        slider_track: Tone,
         chip: Tone,
-        selected: Tone,
     );
 }
 
@@ -1157,7 +1111,7 @@ mod preset_tests {
             scene.act("distinct control size", || {
                 design.update(|d| {
                     d.size.default_size = height + 8.0;
-                    d.parts.toggle_padding.default_size = 64.0;
+                    d.parts.toggle.padding.default_size = 64.0;
                 })
             });
             scene.settle().expect("custom size");

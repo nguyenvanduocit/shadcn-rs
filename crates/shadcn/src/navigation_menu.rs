@@ -350,9 +350,26 @@ pub struct NavigationPanel<'s> {
 pub type NavigationPanelPart<'s> = ScopedPart<'s, NavigationMenuItem>;
 
 impl<'s> NavigationPanel<'s> {
-    /// Place a navigation link in this panel's typed content.
-    pub fn link(self, link: NavigationLink) -> NavigationPanelPart<'s> {
-        ScopedPart::new(link.build(self.item, true))
+    /// Build a link with this panel's inset, then apply the caller's content and styling.
+    pub fn link(
+        self,
+        active: bool,
+        on_click: impl Into<gui::Callback<()>>,
+        customize: impl FnOnce(NavigationLink) -> NavigationLink,
+    ) -> NavigationPanelPart<'s> {
+        let design = crate::use_design();
+        let root = link_look(div(), active)
+            .transition(Properties::COLOR | Properties::SHADOW)
+            .named("navigation-menu-link")
+            .padding(move || design.spacing().inset);
+        ScopedPart::new(
+            customize(NavigationLink {
+                root,
+                active,
+                on_click: on_click.into(),
+            })
+            .build(self.item, true),
+        )
     }
 
     /// Place scoped links or nested groups in a caller-styled container.
@@ -458,7 +475,7 @@ pub fn navigation_menu_link(active: bool, on_click: impl Into<gui::Callback<()>>
     )
 }
 
-/// Apply navigation link behaviour and Vega's link padding to a supplied look.
+/// Apply top-level navigation link behaviour and padding to a supplied look.
 #[must_use]
 pub fn navigation_menu_link_as(
     look: impl Into<Div>,
@@ -467,10 +484,15 @@ pub fn navigation_menu_link_as(
 ) -> NavigationLink {
     let design = crate::use_design();
     NavigationLink {
-        root: look
-            .into()
-            .named("navigation-menu-link")
-            .padding(move || design.nav().link_padding),
+        root: look.into().named("navigation-menu-link").padding(move || {
+            let [x, y] = design.nav().link_padding;
+            gui::style::Edges {
+                left: x,
+                right: x,
+                top: y,
+                bottom: y,
+            }
+        }),
         active,
         on_click: on_click.into(),
     }
@@ -551,6 +573,98 @@ mod tests {
     use super::*;
     use gui::{Scenario, Signal, text};
 
+    #[test]
+    fn rhea_link_axes() -> Result<(), gui::ScenarioError> {
+        let mut scene = Scenario::measuring(
+            || {
+                navigation_menu()
+                    .child(
+                        navigation_menu_list().child(
+                            navigation_menu_item("link")
+                                .child(navigation_menu_link(false, |()| {}).child(div().width(20.0).height(20.0))),
+                        ),
+                    )
+                    .into_element()
+            },
+            400,
+            200,
+            1.0,
+        )?;
+        scene.act("Rhea link padding", || {
+            crate::use_design().update(|d| d.parts.nav.link_padding = [10.0, 6.0])
+        });
+        scene.settle()?;
+        let link = scene
+            .last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some("navigation-menu-link"))
+            .expect("link");
+        let b = link.bounds(gui::inspect::OUTSIDE);
+        assert_eq!((b.width, b.height), (40.0, 32.0));
+        Ok(())
+    }
+
+    #[test]
+    fn rhea_panel_link_uses_the_panel_inset_before_author_padding() -> Result<(), gui::ScenarioError> {
+        let mut scene = Scenario::measuring(
+            || {
+                navigation_menu()
+                    .default_value("open")
+                    .child(
+                        navigation_menu_list().child(
+                            navigation_menu_item("open")
+                                .child(navigation_menu_trigger("Open"))
+                                .child(navigation_menu_content().body(|panel| {
+                                    panel.group(
+                                        div(),
+                                        [
+                                            panel.link(
+                                                false,
+                                                |()| {},
+                                                |link| link.child("Default").map_root(|d| d.named("panel-default")),
+                                            ),
+                                            panel.link(
+                                                false,
+                                                |()| {},
+                                                |link| {
+                                                    link.child("Custom")
+                                                        .map_root(|d| d.named("panel-custom"))
+                                                        .padding(3.0)
+                                                },
+                                            ),
+                                        ],
+                                    )
+                                })),
+                        ),
+                    )
+                    .into_element()
+            },
+            400,
+            200,
+            1.0,
+        )?;
+        scene.act("Rhea top level and panel", || {
+            crate::use_design().update(|d| {
+                d.parts.nav.link_padding = [10.0, 6.0];
+                d.spacing.inset = 8.0;
+            })
+        });
+        scene.settle()?;
+        for (name, inset) in [("panel-default", 8.0), ("panel-custom", 3.0)] {
+            let link = scene
+                .last()
+                .nodes
+                .iter()
+                .find(|n| n.name == Some(name))
+                .expect("panel link");
+            let b = link.bounds(gui::inspect::OUTSIDE);
+            let c = link.content_box(gui::inspect::OUTSIDE);
+            assert_eq!((c.x - b.x, c.y - b.y), (inset, inset), "{name}");
+        }
+        Ok(())
+    }
+
     fn shows(s: &Scenario, what: &str) -> bool {
         s.last().nodes.iter().any(|n| match &n.content {
             gui::layout::Content::Text { content, .. } => &**content == what,
@@ -568,8 +682,9 @@ mod tests {
                     navigation_menu_item(name).child(navigation_menu_trigger(name)).child(
                         navigation_menu_content().body(move |panel| {
                             panel.link(
-                                navigation_menu_link(false, move |()| picked.set(Some(name)))
-                                    .child(format!("Visit {name}")),
+                                false,
+                                move |()| picked.set(Some(name)),
+                                |link| link.child(format!("Visit {name}")),
                             )
                         }),
                     )

@@ -270,7 +270,7 @@ pub fn input_file(chosen: Signal<Option<String>>) -> Div {
     // Align the filename to the file button's baseline.
     let line = || {
         div()
-            .height(move || look.design.field().file_button_height)
+            .height(move || look.design.size().sm - look.design.input().file_button_inset)
             .display(Display::Flex)
             .align_items(Align::Center)
     };

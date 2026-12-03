@@ -67,7 +67,7 @@ fn surface(side: SheetSide) -> Div {
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .gap(16.0)
-        .shadow(move || t.shadow(design.elevation().sheet))
+        .shadow(move || t.shadow(design.sheet().shadow))
         .border_color(t.bind_ink(crate::theme::Tone::role(ColorRole::Border)));
     match side {
         SheetSide::Right => base
