@@ -613,6 +613,8 @@ pub enum Field {
     BorderColor,
     /// Write the upper-left corner radius.
     RadiusTopLeft,
+    /// The curve that a partial radius setter preserves.
+    ShapeCurve,
     /// Write the upper-right corner radius.
     RadiusTopRight,
     /// Write the lower-right corner radius.
@@ -815,6 +817,7 @@ impl Field {
             Self::Backdrop => 1 << 101,
             Self::HitSlop => 1 << 102,
             Self::BackgroundClip => 1 << 103,
+            Self::ShapeCurve => 1 << 104,
         }
     }
 }
@@ -856,6 +859,8 @@ enum Kind {
     Fixed,
     /// A bound setter.
     Bound,
+    /// One subscription to a shared set of resolved writes.
+    Preset,
     /// A parent's tracked restyle of a node
     /// ([`crate::Element::restyle`]): it runs after the node's own writes,
     /// so the properties it writes are the parent's. The fixed style does
@@ -880,6 +885,8 @@ enum Run {
     /// ([`Mounted::eval`]) and writes what it gave there where the writes
     /// replay ([`Mounted::write`]).
     Bound(Rc<dyn Bound>),
+    /// An included preset keeps its own publication and admission state.
+    Preset(Preset),
 }
 
 /// A bound setter, as the element keeps it: what it reads (a closure, or
@@ -898,6 +905,8 @@ enum Run {
 /// with what that mount last gave, and writing it are static calls inside
 /// one dynamic one, with no downcast.
 pub(crate) trait Bound: Any {
+    /// Evaluate under a shared tracker's read and capture a fixed write.
+    fn resolve(&self) -> Rc<dyn Captured>;
     /// A mount of it on one node: the typed cell of what it last gave
     /// there, empty until its first run.
     fn mount(self: Rc<Self>) -> Box<dyn Mounted>;
@@ -972,6 +981,11 @@ where
     R::Out: Clone + PartialEq + 'static,
     W: Fn(&mut Style, R::Out) + Copy + 'static,
 {
+    fn resolve(&self) -> Rc<dyn Captured> {
+        let value = crate::reactive::bind_getter(|| self.read.get());
+        Rc::new(CapturedValue(value, self.write))
+    }
+
     fn mount(self: Rc<Self>) -> Box<dyn Mounted> {
         Box::new(Mount {
             def: self,
@@ -1056,10 +1070,15 @@ where
 }
 
 impl Op {
+    pub(crate) fn is_preset(&self) -> bool {
+        self.kind == Kind::Preset
+    }
+
     /// Its definition, for a bound setter.
     pub(crate) fn bound(&self) -> Option<&Rc<dyn Bound>> {
         match &self.run {
             Run::Bound(b) => Some(b),
+            Run::Preset(p) => Some(&p.0.bound),
             Run::Write(_) => None,
         }
     }
@@ -1076,6 +1095,7 @@ impl Op {
         match &self.run {
             Run::Write(w) => w(style),
             Run::Bound(b) => b.apply(style),
+            Run::Preset(p) => p.0.bound.apply(style),
         }
     }
 }
@@ -1085,6 +1105,183 @@ impl Op {
 /// holds nothing on the heap.
 #[derive(Clone, Default)]
 pub struct Bindings(Option<Rc<Vec<Op>>>);
+
+type FixedWrite = Rc<dyn Fn(&mut Style)>;
+
+/// A setter's typed value and the write that consumes it. Each version belongs
+/// to the same definition, so comparing values requires no style replay.
+pub(crate) trait Captured: Any {
+    fn apply(&self, style: &mut Style);
+    fn same(&self, other: &dyn Captured) -> bool;
+}
+
+struct CapturedValue<T, W>(T, W);
+
+impl<T: Clone + PartialEq + 'static, W: Fn(&mut Style, T) + 'static> Captured for CapturedValue<T, W> {
+    fn apply(&self, style: &mut Style) {
+        (self.1)(style, self.0.clone());
+    }
+
+    fn same(&self, other: &dyn Captured) -> bool {
+        let other: &dyn Any = other;
+        other.downcast_ref::<Self>().is_some_and(|other| self.0 == other.0)
+    }
+}
+
+enum ResolvedWrite {
+    Fixed(FixedWrite),
+    Bound(Rc<dyn Captured>),
+    Nested(Writes),
+}
+
+#[derive(Clone, Default)]
+struct Writes(Rc<[ResolvedWrite]>);
+
+impl PartialEq for Writes {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Writes {
+    fn capture(ops: &[Op], tracked: bool) -> Self {
+        Self(
+            ops.iter()
+                .map(|op| match &op.run {
+                    Run::Write(write) => ResolvedWrite::Fixed(write.clone()),
+                    Run::Bound(def) => {
+                        crate::component::count_binding();
+                        ResolvedWrite::Bound(def.resolve())
+                    }
+                    Run::Preset(p) => {
+                        ResolvedWrite::Nested(if tracked { p.0.read.get() } else { p.0.read.peek(false) })
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    /// Once per provider refresh. Mounts compare only the shared pointer.
+    fn equivalent(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len()
+            && self.0.iter().zip(other.0.iter()).all(|(a, b)| match (a, b) {
+                (ResolvedWrite::Fixed(a), ResolvedWrite::Fixed(b)) => Rc::ptr_eq(a, b),
+                (ResolvedWrite::Bound(a), ResolvedWrite::Bound(b)) => a.same(&**b),
+                (ResolvedWrite::Nested(a), ResolvedWrite::Nested(b)) => a == b,
+                _ => false,
+            })
+    }
+
+    fn apply(&self, style: &mut Style) {
+        for write in self.0.iter() {
+            match write {
+                ResolvedWrite::Fixed(write) => write(style),
+                ResolvedWrite::Bound(value) => value.apply(style),
+                ResolvedWrite::Nested(writes) => writes.apply(style),
+            }
+        }
+    }
+}
+
+/// Typed setters captured by a shared style preset.
+///
+/// Each setter declares the fields it owns. Raw style mutation is unavailable.
+/// ```compile_fail,E0599
+/// use gui::{Preset, Styled};
+/// Preset::new(|mut s| { s.style_mut().opacity = 0.25; s });
+/// ```
+#[derive(Default)]
+pub struct PresetStyle {
+    bindings: Bindings,
+    fixed: Vec<FixedWrite>,
+}
+
+impl PresetStyle {
+    #[track_caller]
+    pub(crate) fn capture<T, M, W>(&mut self, fields: Fields, value: impl IntoValue<T, M>, write: W)
+    where
+        T: Clone + PartialEq + 'static,
+        W: Fn(&mut Style, T) + Copy + 'static,
+    {
+        match value.into_setting(write, true).0 {
+            Given::Fixed(value) => {
+                let apply: FixedWrite = Rc::new(move |s| write(s, value.clone()));
+                self.fixed.push(apply.clone());
+                self.bindings.push(Op {
+                    fields,
+                    kind: Kind::Fixed,
+                    run: Run::Write(apply),
+                });
+            }
+            Given::Bound(def) => self.bindings.bound(fields, def),
+        }
+    }
+
+    /// Include another preset at this position in the setter sequence.
+    #[must_use]
+    pub fn preset(mut self, preset: &Preset) -> Self {
+        self.fixed.extend(preset.0.fixed.iter().cloned());
+        self.bindings.push(preset.op());
+        self
+    }
+}
+
+/// A set of style writes evaluated once for every mounted user.
+#[derive(Clone)]
+pub struct Preset(Rc<PresetDef>);
+
+struct PresetDef {
+    fields: Fields,
+    bound: Rc<dyn Bound>,
+    read: Rc<source::PresetRead>,
+    fixed: Vec<FixedWrite>,
+}
+
+impl Preset {
+    /// Capture the setter definitions. The first mounted user evaluates them
+    /// under the shared hub, which subscribes to their inputs at that point.
+    pub fn new(build: impl FnOnce(PresetStyle) -> PresetStyle) -> Self {
+        let PresetStyle { bindings, fixed } = build(PresetStyle::default());
+        let ops = bindings.0.unwrap_or_default();
+        let fields = Fields(ops.iter().fold(0, |bits, op| bits | op.fields.0));
+        let read = source::PresetRead::new(ops);
+        let bound = Rc::new(BoundWrite::new(read.clone(), |s: &mut Style, writes: Writes| {
+            writes.apply(s)
+        }));
+        Self(Rc::new(PresetDef {
+            fields,
+            bound,
+            read,
+            fixed,
+        }))
+    }
+
+    fn op(&self) -> Op {
+        Op {
+            fields: self.0.fields,
+            kind: Kind::Preset,
+            run: Run::Preset(self.clone()),
+        }
+    }
+
+    /// Live subscriptions, for window-size and teardown checks.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn waiters(&self) -> usize {
+        self.0.read.waiter_count()
+    }
+
+    pub(crate) fn install(&self, style: &mut Style, bindings: Option<&mut Bindings>) {
+        if let Some(bindings) = bindings {
+            for write in &self.0.fixed {
+                write(style);
+            }
+            bindings.push(self.op());
+        } else {
+            self.0.bound.apply(style);
+        }
+    }
+}
 
 impl Bindings {
     /// The writes to replay, shared, for the resolve's memo to know them by
@@ -1147,13 +1344,17 @@ impl Bindings {
     /// `fields` were bound to `def`: it owns what an earlier write of no
     /// more than them wrote, and replays after what is left.
     fn bound(&mut self, fields: Fields, def: Rc<dyn Bound>) {
-        let ops = Rc::make_mut(self.0.get_or_insert_default());
-        ops.retain(|o| !owned(fields, o));
-        ops.push(Op {
+        self.push(Op {
             fields,
             kind: Kind::Bound,
             run: Run::Bound(def),
         });
+    }
+
+    fn push(&mut self, op: Op) {
+        let ops = Rc::make_mut(self.0.get_or_insert_default());
+        ops.retain(|o| !owned(op.fields, o));
+        ops.push(op);
     }
 
     /// Replay `f` after every write the node made, as a parent's restyle
@@ -1293,6 +1494,7 @@ mod tests {
         BorderLeft,
         BorderColor,
         RadiusTopLeft,
+        ShapeCurve,
         RadiusTopRight,
         RadiusBottomRight,
         RadiusBottomLeft,

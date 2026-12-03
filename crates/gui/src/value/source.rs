@@ -913,7 +913,158 @@ impl<T: 'static> Group<T> {
     }
 }
 
-/// `f` of a [`Group`]'s value, as a setter's value (`group.map(f)`).
+/// The Group hub and version shared by every mount of one style preset.
+pub(super) struct PresetRead {
+    ops: Rc<Vec<super::Op>>,
+    hub: Hub,
+    owner: Option<crate::reactive::OwnerId>,
+    value: WorldRefCell<super::Writes>,
+    failed: WorldCell<bool>,
+    retry: WorldCell<bool>,
+    nested: WorldRefCell<Option<Vec<Wait>>>,
+}
+
+impl PresetRead {
+    pub(super) fn new(ops: Rc<Vec<super::Op>>) -> Rc<Self> {
+        Rc::new(Self {
+            ops,
+            hub: Hub::new(),
+            owner: crate::engine::allocating(crate::reactive::owner),
+            value: WorldRefCell::new("a preset's published writes", super::Writes::default()),
+            failed: WorldCell::new("a preset's last evaluation failed", false),
+            retry: WorldCell::new("a preset waits for its provider", false),
+            nested: WorldRefCell::new("a preset's subscriptions to included presets", None),
+        })
+    }
+
+    #[cfg(feature = "testing")]
+    pub(super) fn waiter_count(&self) -> usize {
+        self.hub.waiters.list.with(|list| list.items.len())
+    }
+
+    fn held(&self) -> super::Writes {
+        self.value.with(Clone::clone)
+    }
+
+    /// Composition has one wait per included preset definition, regardless of
+    /// the number of rows. Invalidation follows the immutable inclusion graph.
+    fn connect(self: &Rc<Self>) {
+        if self.nested.with(Option::is_some) {
+            return;
+        }
+        let mut waits = Vec::new();
+        let mark = std::cell::OnceCell::<Mark>::new();
+        for op in self.ops.iter() {
+            if let super::Run::Preset(inner) = &op.run {
+                let mark = mark.get_or_init(|| {
+                    let parent = Rc::downgrade(self);
+                    Rc::new(move || {
+                        if let Some(parent) = parent.upgrade()
+                            && parent.hub.armed.replace(false)
+                        {
+                            parent.hub.waiters.wake(EVERY);
+                        }
+                    })
+                });
+                waits.push(inner.0.read.hub.waiters.wait(mark, EVERY, None, None));
+            }
+        }
+        self.nested.with_mut(|slot| *slot = Some(waits));
+    }
+
+    /// The mount consumes its own wait before evaluating. Keep a single
+    /// provider-owned wake in the engine's held queue until admission resumes.
+    fn wake_on_release(self: &Rc<Self>) {
+        if self.retry.get() {
+            return;
+        }
+        if let Some(admitted) = crate::engine::admit().admitted() {
+            self.retry.set(true);
+            let weak = Rc::downgrade(self);
+            let wake: Box<dyn FnOnce()> = Box::new(move || {
+                if let Some(read) = weak.upgrade() {
+                    read.retry.set(false);
+                    read.hub.armed.set(false);
+                    read.hub.waiters.wake(EVERY);
+                }
+            });
+            crate::component::hold_post(crate::engine::Stored::owned(
+                crate::engine::Site::Binding,
+                self.owner,
+                wake,
+                admitted,
+            ));
+        }
+    }
+
+    fn gate(&self) -> Option<crate::engine::Hold> {
+        crate::engine::hold(crate::engine::Site::Binding, self.owner)
+    }
+
+    fn evaluate(&self, tracked: bool) -> super::Writes {
+        crate::reactive::rendering("preset", || super::Writes::capture(&self.ops, tracked))
+    }
+}
+
+impl Read for Rc<PresetRead> {
+    type Out = super::Writes;
+    const TRACKED: bool = false;
+
+    fn get(&self) -> Self::Out {
+        // A bare style is built in the caller's tracking context.
+        if self.gate().is_some() {
+            self.held()
+        } else {
+            self.evaluate(true)
+        }
+    }
+
+    fn peek(&self, _: bool) -> Self::Out {
+        if let Some(hold) = self.gate() {
+            if hold != crate::engine::Hold::Gone && !cold() {
+                self.wake_on_release();
+            }
+            return self.held();
+        }
+        if cold() {
+            return if self.failed.get() {
+                self.held()
+            } else {
+                crate::reactive::untracked(|| self.evaluate(false))
+            };
+        }
+        crate::reactive::run_owned(self.owner, || {
+            self.hub.arm(|| {
+                self.connect();
+                let previous = self.held();
+                let result = crate::engine::attempt(|| {
+                    let next = self.evaluate(false);
+                    (!previous.equivalent(&next)).then_some(next)
+                });
+                match result {
+                    Ok(next) if self.gate().is_none() => {
+                        if let Some(next) = next {
+                            self.value.with_mut(|value| *value = next);
+                        }
+                        self.failed.set(false);
+                    }
+                    Ok(_) => (),
+                    Err(failed) => {
+                        self.failed.set(true);
+                        crate::component::contain_binding(failed);
+                    }
+                }
+            })
+        });
+        self.held()
+    }
+
+    fn watch(&self, mark: &Mark, wait: &mut Option<Wait>) {
+        keep(wait, &self.hub.waiters, mark, EVERY, || None);
+    }
+}
+
+/// A projection of a shared group.
 pub struct Grouped<T: 'static, F> {
     group: Group<T>,
     f: F,

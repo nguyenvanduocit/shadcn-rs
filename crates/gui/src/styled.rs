@@ -18,7 +18,7 @@ use crate::style::{
     Flex, FlexDirection, FontFamily, GridAutoFlow, GridSpan, Justify, Length, LineHeight, MaskImage, Origin, Overflow,
     Position, Ring, Shadows, Style, TextAlign, Tracks, WrapStyle,
 };
-use crate::value::{Bindings, Field, Fields, IntoValue, set};
+use crate::value::{Bindings, Field, Fields, IntoValue, Preset, PresetStyle, set};
 
 /// Conditional building, for elements and styles.
 pub trait Fluent: Sized {
@@ -61,33 +61,24 @@ macro_rules! props {
     };
 }
 
-/// Anything with a [`Style`]: elements, the types wrapping one, and a bare
-/// [`Style`].
-pub trait Styled: Sized {
-    /// The fixed style the setters write, and where the closures given to
-    /// setters are kept to run where the node resolves. An element returns
-    /// its own bindings, and a type wrapping an element returns the
-    /// element's (`self.el.style_and_bindings()`). `None` runs a closure
-    /// as it is given, tracked by whatever runs the setter: a bare
-    /// [`Style`] and a [`crate::Span`] (its closures are read by the render
-    /// that builds its paragraph).
-    fn style_and_bindings(&mut self) -> (&mut Style, Option<&mut Bindings>);
+macro_rules! preset_props {
+    ($($(#[$doc:meta])* $name:ident: $ty:ty [$($field:ident),+] => |$s:ident, $v:ident| $body:expr;)*) => {
+        $(
+            $(#[$doc])*
+            #[doc = concat!("Capture a shared write of `", stringify!($name), "`.")]
+            #[must_use]
+            #[track_caller]
+            pub fn $name<M>(mut self, value: impl IntoValue<$ty, M>) -> Self {
+                const FIELDS: Fields = Fields::of(&[$(Field::$field),+]);
+                self.capture(FIELDS, value, |$s: &mut Style, $v: $ty| $body);
+                self
+            }
+        )*
+    };
+}
 
-    /// The [`Interaction`](crate::Interaction) the node this styles carries,
-    /// if any: what a caller restyling a part reads to keep the part's
-    /// state look over its own fixed values. A type wrapping an element
-    /// returns the element's.
-    fn node_interaction(&self) -> Option<crate::Interaction> {
-        None
-    }
-
-    /// The fixed style alone. A write through it is the node's fixed
-    /// value; a binding of the same property still replays over it.
-    fn style_mut(&mut self) -> &mut Style {
-        self.style_and_bindings().0
-    }
-
-    props! {
+macro_rules! properties {
+    ($emit:ident) => { $emit! {
         // ── display and position ──
         /// `display`: block, flex, grid, or none (not laid out, not painted).
         display: Display [Display] => |s, v| s.display = v;
@@ -205,11 +196,11 @@ pub trait Styled: Sized {
         /// The node's shape ([`Shape`]): what its background, border, ring,
         /// shadows, clip and hit testing follow; a radius (`f32` or
         /// [`Corners`]) gives round corners.
-        shape: Shape [RadiusTopLeft, RadiusTopRight, RadiusBottomRight, RadiusBottomLeft] => |s, v| s.shape = v;
+        shape: Shape [ShapeCurve, RadiusTopLeft, RadiusTopRight, RadiusBottomRight, RadiusBottomLeft] => |s, v| s.shape = v;
         /// Round corners of these radii in pixels: one for every corner, or
         /// [`Corners`]. Overlapping radii scale down as CSS's do, so
         /// [`Corners::FULL`] is a stadium.
-        radius: Corners [RadiusTopLeft, RadiusTopRight, RadiusBottomRight, RadiusBottomLeft] => |s, v| s.shape = Shape::Rounded(v);
+        radius: Corners [ShapeCurve, RadiusTopLeft, RadiusTopRight, RadiusBottomRight, RadiusBottomLeft] => |s, v| s.shape = Shape::Rounded(v);
         /// The top-left and top-right radii, keeping the shape's curve.
         radius_top: f32 [RadiusTopLeft, RadiusTopRight] => |s, v| s.shape = s.shape.with_radii(|r| { r.top_left = v; r.top_right = v });
         radius_bottom: f32 [RadiusBottomLeft, RadiusBottomRight] => |s, v| s.shape = s.shape.with_radii(|r| { r.bottom_left = v; r.bottom_right = v });
@@ -314,7 +305,44 @@ pub trait Styled: Sized {
         tracking: f32 [Tracking] => |s, v| s.content.text.tracking = Some(v);
         /// Every digit as wide as the others (OpenType `tnum`).
         tabular_nums: bool [TabularNums] => |s, v| s.content.text.tabular_nums = Some(v);
+    } };
+}
+
+/// Anything with a [`Style`]: elements, the types wrapping one, and a bare
+/// [`Style`].
+pub trait Styled: Sized {
+    /// Apply a shared set of typed writes at this position in setter order.
+    #[must_use]
+    fn preset(mut self, preset: &Preset) -> Self {
+        let (style, bindings) = self.style_and_bindings();
+        preset.install(style, bindings);
+        self
     }
+
+    /// The fixed style the setters write, and where the closures given to
+    /// setters are kept to run where the node resolves. An element returns
+    /// its own bindings, and a type wrapping an element returns the
+    /// element's (`self.el.style_and_bindings()`). `None` runs a closure
+    /// as it is given, tracked by whatever runs the setter: a bare
+    /// [`Style`] and a [`crate::Span`] (its closures are read by the render
+    /// that builds its paragraph).
+    fn style_and_bindings(&mut self) -> (&mut Style, Option<&mut Bindings>);
+
+    /// The interaction used to restyle a part over its fixed values.
+    fn node_interaction(&self) -> Option<crate::Interaction> {
+        None
+    }
+
+    /// The fixed style alone. A binding of the same field still replays over it.
+    fn style_mut(&mut self) -> &mut Style {
+        self.style_and_bindings().0
+    }
+
+    properties!(props);
+}
+
+impl PresetStyle {
+    properties!(preset_props);
 }
 
 impl Fluent for Style {}

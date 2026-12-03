@@ -158,3 +158,7 @@ Each class names the question to ask and where it bit us.
     *API r1 (Claude): each CodeBlock built its own 22 grammars in its own setup scope, about 126k allocations
     and 39 MB per block; r2 moved them to a process-wide immutable `OnceLock`, and 20 blocks dropped from 2.7M
     to 181k allocations.*
+30. **A wake consumed by a hold.** When a hold gate postpones a source's shared
+    re-read, does the wake survive until thaw? Edit a frozen provider, revive it
+    with an external consumer still mounted, and check the revival frame and
+    subsequent edits against a cold rebuild.

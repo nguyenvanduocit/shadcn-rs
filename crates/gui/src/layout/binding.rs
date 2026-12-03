@@ -722,7 +722,9 @@ impl StyleBinding {
                     // holds a mount of its write's definition already.
                     let fresh = !(same_ops && run.mounted.is_some()) && run.bind(def);
                     if fresh || run.due() {
-                        crate::component::count_binding();
+                        if !ops.get(k).is_some_and(crate::value::Op::is_preset) {
+                            crate::component::count_binding();
+                        }
                         changed |= run.eval(&self.mark);
                     }
                 }

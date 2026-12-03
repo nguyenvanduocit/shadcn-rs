@@ -192,6 +192,7 @@ pub use style::{
     StopColor, Stops, Style, TextAlign, TextStyle, Track, Tracks, WrapStyle, pct, px,
 };
 pub use styled::{Fluent, Styled};
+pub use value::Preset;
 
 /// The traits a component file needs in scope, and the values its setters take.
 pub mod prelude {

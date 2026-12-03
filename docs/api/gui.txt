@@ -247,6 +247,9 @@ impl !core::marker::Send for gui::scroll::ScrollLayout
 impl !core::marker::Send for gui::style::Style
 impl !core::marker::Send for gui::style::Style
 impl !core::marker::Send for gui::value::Bindings
+impl !core::marker::Send for gui::value::Preset
+impl !core::marker::Send for gui::value::Preset
+impl !core::marker::Send for gui::value::PresetStyle
 impl !core::marker::Sync for gui::Effect
 impl !core::marker::Sync for gui::Effect
 impl !core::marker::Sync for gui::Scope
@@ -319,6 +322,9 @@ impl !core::marker::Sync for gui::scroll::ScrollLayout
 impl !core::marker::Sync for gui::style::Style
 impl !core::marker::Sync for gui::style::Style
 impl !core::marker::Sync for gui::value::Bindings
+impl !core::marker::Sync for gui::value::Preset
+impl !core::marker::Sync for gui::value::Preset
+impl !core::marker::Sync for gui::value::PresetStyle
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::access::Accessibility
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::access::Announcement
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::app::Pipeline
@@ -374,6 +380,9 @@ impl !core::panic::unwind_safe::RefUnwindSafe for gui::text::GlyphUpdate
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::text::Glyphs
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::text::TextSystem
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::value::Bindings
+impl !core::panic::unwind_safe::RefUnwindSafe for gui::value::Preset
+impl !core::panic::unwind_safe::RefUnwindSafe for gui::value::Preset
+impl !core::panic::unwind_safe::RefUnwindSafe for gui::value::PresetStyle
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::window::Offscreen
 impl !core::panic::unwind_safe::UnwindSafe for gui::access::Accessibility
 impl !core::panic::unwind_safe::UnwindSafe for gui::access::Announcement
@@ -428,6 +437,9 @@ impl !core::panic::unwind_safe::UnwindSafe for gui::text::GlyphUpdate
 impl !core::panic::unwind_safe::UnwindSafe for gui::text::Glyphs
 impl !core::panic::unwind_safe::UnwindSafe for gui::text::TextSystem
 impl !core::panic::unwind_safe::UnwindSafe for gui::value::Bindings
+impl !core::panic::unwind_safe::UnwindSafe for gui::value::Preset
+impl !core::panic::unwind_safe::UnwindSafe for gui::value::Preset
+impl !core::panic::unwind_safe::UnwindSafe for gui::value::PresetStyle
 impl !core::panic::unwind_safe::UnwindSafe for gui::window::Offscreen
 impl core::clone::Clone for gui::Effect
 impl core::clone::Clone for gui::Effect
@@ -900,6 +912,8 @@ impl core::clone::Clone for gui::text::settings::TextSettings
 impl core::clone::Clone for gui::value::Bindings
 impl core::clone::Clone for gui::value::Field
 impl core::clone::Clone for gui::value::Fields
+impl core::clone::Clone for gui::value::Preset
+impl core::clone::Clone for gui::value::Preset
 impl core::clone::Clone for gui::window::Input
 impl core::clone::Clone for gui::window::PointerResampler
 impl core::clone::Clone for gui::window::Wake
@@ -2178,6 +2192,7 @@ impl core::default::Default for gui::text::GlyphUpdate
 impl core::default::Default for gui::text::TextSystem
 impl core::default::Default for gui::text::settings::TextSettings
 impl core::default::Default for gui::value::Bindings
+impl core::default::Default for gui::value::PresetStyle
 impl core::default::Default for gui::window::PointerResampler
 impl core::default::Default for gui::window::Wake
 impl core::default::Default for gui::window::decoration::Caption
@@ -3623,6 +3638,9 @@ impl core::marker::Freeze for gui::text::settings::TextSettings
 impl core::marker::Freeze for gui::value::Bindings
 impl core::marker::Freeze for gui::value::Field
 impl core::marker::Freeze for gui::value::Fields
+impl core::marker::Freeze for gui::value::Preset
+impl core::marker::Freeze for gui::value::Preset
+impl core::marker::Freeze for gui::value::PresetStyle
 impl core::marker::Freeze for gui::window::Input
 impl core::marker::Freeze for gui::window::Offscreen
 impl core::marker::Freeze for gui::window::PointerResampler
@@ -5505,6 +5523,9 @@ impl core::marker::Unpin for gui::text::settings::TextSettings
 impl core::marker::Unpin for gui::value::Bindings
 impl core::marker::Unpin for gui::value::Field
 impl core::marker::Unpin for gui::value::Fields
+impl core::marker::Unpin for gui::value::Preset
+impl core::marker::Unpin for gui::value::Preset
+impl core::marker::Unpin for gui::value::PresetStyle
 impl core::marker::Unpin for gui::window::Input
 impl core::marker::Unpin for gui::window::Offscreen
 impl core::marker::Unpin for gui::window::PointerResampler
@@ -6039,6 +6060,9 @@ impl core::marker::UnsafeUnpin for gui::text::settings::TextSettings
 impl core::marker::UnsafeUnpin for gui::value::Bindings
 impl core::marker::UnsafeUnpin for gui::value::Field
 impl core::marker::UnsafeUnpin for gui::value::Fields
+impl core::marker::UnsafeUnpin for gui::value::Preset
+impl core::marker::UnsafeUnpin for gui::value::Preset
+impl core::marker::UnsafeUnpin for gui::value::PresetStyle
 impl core::marker::UnsafeUnpin for gui::window::Input
 impl core::marker::UnsafeUnpin for gui::window::Offscreen
 impl core::marker::UnsafeUnpin for gui::window::PointerResampler
@@ -7604,6 +7628,10 @@ impl gui::value::Convert<gui::style::LineHeight> for f32
 impl gui::value::Convert<gui::style::LineHeight> for f32
 impl gui::value::Convert<gui::style::LineHeight> for f32
 impl gui::value::Fields
+impl gui::value::Preset
+impl gui::value::Preset
+impl gui::value::PresetStyle
+impl gui::value::PresetStyle
 impl gui::window::Offscreen
 impl gui::window::PointerResampler
 impl gui::window::decoration::Caption
@@ -9681,6 +9709,7 @@ pub fn gui::Styled::padding_top<M>(self, impl gui::value::IntoValue<f32, M>) -> 
 pub fn gui::Styled::padding_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::Styled::padding_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::Styled::position<M>(self, impl gui::value::IntoValue<gui::style::Position, M>) -> Self
+pub fn gui::Styled::preset(self, &gui::value::Preset) -> Self
 pub fn gui::Styled::provide_content<M>(self, impl gui::value::IntoValue<gui::style::ContentStyle, M>) -> Self
 pub fn gui::Styled::radius<M>(self, impl gui::value::IntoValue<gui::style::Corners, M>) -> Self
 pub fn gui::Styled::radius_bottom<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
@@ -11277,6 +11306,10 @@ pub fn gui::element::Node<K>::position<M>(self, impl gui::value::IntoValue<gui::
 pub fn gui::element::Node<K>::position<M>(self, impl gui::value::IntoValue<gui::style::Position, M>) -> Self
 pub fn gui::element::Node<K>::position<M>(self, impl gui::value::IntoValue<gui::style::Position, M>) -> Self
 pub fn gui::element::Node<K>::position<M>(self, impl gui::value::IntoValue<gui::style::Position, M>) -> Self
+pub fn gui::element::Node<K>::preset(self, &gui::value::Preset) -> Self
+pub fn gui::element::Node<K>::preset(self, &gui::value::Preset) -> Self
+pub fn gui::element::Node<K>::preset(self, &gui::value::Preset) -> Self
+pub fn gui::element::Node<K>::preset(self, &gui::value::Preset) -> Self
 pub fn gui::element::Node<K>::press_focuses(self, impl core::ops::function::Fn() -> core::option::Option<gui::focus::FocusHandle> + 'static) -> Self
 pub fn gui::element::Node<K>::provide_content<M>(self, impl gui::value::IntoValue<gui::style::ContentStyle, M>) -> Self
 pub fn gui::element::Node<K>::provide_content<M>(self, impl gui::value::IntoValue<gui::style::ContentStyle, M>) -> Self
@@ -11951,6 +11984,11 @@ pub fn gui::element::Span::position<M>(self, impl gui::value::IntoValue<gui::sty
 pub fn gui::element::Span::position<M>(self, impl gui::value::IntoValue<gui::style::Position, M>) -> Self
 pub fn gui::element::Span::position<M>(self, impl gui::value::IntoValue<gui::style::Position, M>) -> Self
 pub fn gui::element::Span::position<M>(self, impl gui::value::IntoValue<gui::style::Position, M>) -> Self
+pub fn gui::element::Span::preset(self, &gui::value::Preset) -> Self
+pub fn gui::element::Span::preset(self, &gui::value::Preset) -> Self
+pub fn gui::element::Span::preset(self, &gui::value::Preset) -> Self
+pub fn gui::element::Span::preset(self, &gui::value::Preset) -> Self
+pub fn gui::element::Span::preset(self, &gui::value::Preset) -> Self
 pub fn gui::element::Span::provide_content<M>(self, impl gui::value::IntoValue<gui::style::ContentStyle, M>) -> Self
 pub fn gui::element::Span::provide_content<M>(self, impl gui::value::IntoValue<gui::style::ContentStyle, M>) -> Self
 pub fn gui::element::Span::provide_content<M>(self, impl gui::value::IntoValue<gui::style::ContentStyle, M>) -> Self
@@ -14100,6 +14138,7 @@ pub fn gui::prelude::Styled::padding_top<M>(self, impl gui::value::IntoValue<f32
 pub fn gui::prelude::Styled::padding_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::prelude::Styled::padding_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::prelude::Styled::position<M>(self, impl gui::value::IntoValue<gui::style::Position, M>) -> Self
+pub fn gui::prelude::Styled::preset(self, &gui::value::Preset) -> Self
 pub fn gui::prelude::Styled::provide_content<M>(self, impl gui::value::IntoValue<gui::style::ContentStyle, M>) -> Self
 pub fn gui::prelude::Styled::radius<M>(self, impl gui::value::IntoValue<gui::style::Corners, M>) -> Self
 pub fn gui::prelude::Styled::radius_bottom<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
@@ -15385,6 +15424,11 @@ pub fn gui::style::Style::position<M>(self, impl gui::value::IntoValue<gui::styl
 pub fn gui::style::Style::position<M>(self, impl gui::value::IntoValue<gui::style::Position, M>) -> Self
 pub fn gui::style::Style::position<M>(self, impl gui::value::IntoValue<gui::style::Position, M>) -> Self
 pub fn gui::style::Style::position<M>(self, impl gui::value::IntoValue<gui::style::Position, M>) -> Self
+pub fn gui::style::Style::preset(self, &gui::value::Preset) -> Self
+pub fn gui::style::Style::preset(self, &gui::value::Preset) -> Self
+pub fn gui::style::Style::preset(self, &gui::value::Preset) -> Self
+pub fn gui::style::Style::preset(self, &gui::value::Preset) -> Self
+pub fn gui::style::Style::preset(self, &gui::value::Preset) -> Self
 pub fn gui::style::Style::provide_content<M>(self, impl gui::value::IntoValue<gui::style::ContentStyle, M>) -> Self
 pub fn gui::style::Style::provide_content<M>(self, impl gui::value::IntoValue<gui::style::ContentStyle, M>) -> Self
 pub fn gui::style::Style::provide_content<M>(self, impl gui::value::IntoValue<gui::style::ContentStyle, M>) -> Self
@@ -15725,6 +15769,7 @@ pub fn gui::styled::Styled::padding_top<M>(self, impl gui::value::IntoValue<f32,
 pub fn gui::styled::Styled::padding_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::styled::Styled::padding_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::styled::Styled::position<M>(self, impl gui::value::IntoValue<gui::style::Position, M>) -> Self
+pub fn gui::styled::Styled::preset(self, &gui::value::Preset) -> Self
 pub fn gui::styled::Styled::provide_content<M>(self, impl gui::value::IntoValue<gui::style::ContentStyle, M>) -> Self
 pub fn gui::styled::Styled::radius<M>(self, impl gui::value::IntoValue<gui::style::Corners, M>) -> Self
 pub fn gui::styled::Styled::radius_bottom<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
@@ -15875,6 +15920,130 @@ pub fn gui::value::Inline<T, N>::repeat(usize, T) -> Self where T: core::clone::
 pub fn gui::value::Inline<T, N>::spilled(&self) -> bool
 pub fn gui::value::IntoValue::into_setting<W>(self, W, bool) -> gui::value::Setting<T> where Self: core::marker::Sized, T: core::clone::Clone + core::cmp::PartialEq + 'static, W: core::ops::function::Fn(&mut gui::style::Style, T) + core::marker::Copy + 'static
 pub fn gui::value::IntoValue::into_value(self) -> gui::value::Value<T>
+pub fn gui::value::Preset::clone(&self) -> gui::value::Preset
+pub fn gui::value::Preset::clone(&self) -> gui::value::Preset
+pub fn gui::value::Preset::new(impl core::ops::function::FnOnce(gui::value::PresetStyle) -> gui::value::PresetStyle) -> Self
+pub fn gui::value::Preset::new(impl core::ops::function::FnOnce(gui::value::PresetStyle) -> gui::value::PresetStyle) -> Self
+pub fn gui::value::PresetStyle::align_content<M>(self, impl gui::value::IntoValue<gui::style::Justify, M>) -> Self
+pub fn gui::value::PresetStyle::align_items<M>(self, impl gui::value::IntoValue<gui::style::Align, M>) -> Self
+pub fn gui::value::PresetStyle::align_self<M>(self, impl gui::value::IntoValue<gui::style::Align, M>) -> Self
+pub fn gui::value::PresetStyle::animation<M>(self, impl gui::value::IntoValue<core::option::Option<gui::motion::Animation>, M>) -> Self
+pub fn gui::value::PresetStyle::aspect_ratio<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::backdrop<M>(self, impl gui::value::IntoValue<core::option::Option<gui::shape::Backdrop>, M>) -> Self
+pub fn gui::value::PresetStyle::background<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::value::PresetStyle::background_clip<M>(self, impl gui::value::IntoValue<gui::style::BackgroundClip, M>) -> Self
+pub fn gui::value::PresetStyle::background_image<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::BackgroundImage>, M>) -> Self
+pub fn gui::value::PresetStyle::border<M>(self, impl gui::value::IntoValue<gui::style::Edges<f32>, M>) -> Self
+pub fn gui::value::PresetStyle::border_bottom<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::border_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::value::PresetStyle::border_left<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::border_right<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::border_top<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::bottom<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::column_gap<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::cursor<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::Cursor>, M>) -> Self
+pub fn gui::value::PresetStyle::default() -> gui::value::PresetStyle
+pub fn gui::value::PresetStyle::delay_ms<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::direction<M>(self, impl gui::value::IntoValue<gui::style::Direction, M>) -> Self
+pub fn gui::value::PresetStyle::display<M>(self, impl gui::value::IntoValue<gui::style::Display, M>) -> Self
+pub fn gui::value::PresetStyle::duration_ms<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::ease<M>(self, impl gui::value::IntoValue<gui::motion::Easing, M>) -> Self
+pub fn gui::value::PresetStyle::edge_bar<M>(self, impl gui::value::IntoValue<core::option::Option<gui::shape::EdgeBar>, M>) -> Self
+pub fn gui::value::PresetStyle::exit_animation<M>(self, impl gui::value::IntoValue<core::option::Option<gui::motion::Animation>, M>) -> Self
+pub fn gui::value::PresetStyle::filters<M>(self, impl gui::value::IntoValue<gui::style::Filters, M>) -> Self
+pub fn gui::value::PresetStyle::flex<M>(self, impl gui::value::IntoValue<gui::style::Flex, M>) -> Self
+pub fn gui::value::PresetStyle::flex_basis<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::flex_direction<M>(self, impl gui::value::IntoValue<gui::style::FlexDirection, M>) -> Self
+pub fn gui::value::PresetStyle::flex_grow<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::flex_shrink<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::flex_wrap<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::value::PresetStyle::font_family<M>(self, impl gui::value::IntoValue<gui::style::FontFamily, M>) -> Self
+pub fn gui::value::PresetStyle::font_weight<M>(self, impl gui::value::IntoValue<u16, M>) -> Self
+pub fn gui::value::PresetStyle::gap<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::grid_auto_flow<M>(self, impl gui::value::IntoValue<gui::style::GridAutoFlow, M>) -> Self
+pub fn gui::value::PresetStyle::grid_auto_rows<M>(self, impl gui::value::IntoValue<gui::style::Tracks, M>) -> Self
+pub fn gui::value::PresetStyle::grid_column<M>(self, impl gui::value::IntoValue<gui::style::GridSpan, M>) -> Self
+pub fn gui::value::PresetStyle::grid_column_span<M>(self, impl gui::value::IntoValue<u16, M>) -> Self
+pub fn gui::value::PresetStyle::grid_column_start<M>(self, impl gui::value::IntoValue<i16, M>) -> Self
+pub fn gui::value::PresetStyle::grid_columns<M>(self, impl gui::value::IntoValue<gui::style::Tracks, M>) -> Self
+pub fn gui::value::PresetStyle::grid_row<M>(self, impl gui::value::IntoValue<gui::style::GridSpan, M>) -> Self
+pub fn gui::value::PresetStyle::grid_row_span<M>(self, impl gui::value::IntoValue<u16, M>) -> Self
+pub fn gui::value::PresetStyle::grid_row_start<M>(self, impl gui::value::IntoValue<i16, M>) -> Self
+pub fn gui::value::PresetStyle::grid_rows<M>(self, impl gui::value::IntoValue<gui::style::Tracks, M>) -> Self
+pub fn gui::value::PresetStyle::height<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::hit_slop<M>(self, impl gui::value::IntoValue<gui::style::Edges<f32>, M>) -> Self
+pub fn gui::value::PresetStyle::icon_size<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::inline<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::value::PresetStyle::inset<M>(self, impl gui::value::IntoValue<gui::style::Edges<gui::style::Length>, M>) -> Self
+pub fn gui::value::PresetStyle::inset_layer<M>(self, impl gui::value::IntoValue<core::option::Option<gui::shape::InsetLayer>, M>) -> Self
+pub fn gui::value::PresetStyle::invisible<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::value::PresetStyle::italic<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::value::PresetStyle::justify_content<M>(self, impl gui::value::IntoValue<gui::style::Justify, M>) -> Self
+pub fn gui::value::PresetStyle::justify_items<M>(self, impl gui::value::IntoValue<gui::style::Align, M>) -> Self
+pub fn gui::value::PresetStyle::justify_self<M>(self, impl gui::value::IntoValue<gui::style::Align, M>) -> Self
+pub fn gui::value::PresetStyle::left<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::line_clamp<M>(self, impl gui::value::IntoValue<u16, M>) -> Self
+pub fn gui::value::PresetStyle::line_height<M>(self, impl gui::value::IntoValue<gui::style::LineHeight, M>) -> Self
+pub fn gui::value::PresetStyle::line_through<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::value::PresetStyle::margin<M>(self, impl gui::value::IntoValue<gui::style::Edges<gui::style::Length>, M>) -> Self
+pub fn gui::value::PresetStyle::margin_bottom<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::margin_end<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::margin_left<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::margin_right<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::margin_start<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::margin_top<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::margin_x<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::margin_y<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::mask<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::MaskImage>, M>) -> Self
+pub fn gui::value::PresetStyle::max_height<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::max_width<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::min_height<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::min_width<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::nowrap<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::value::PresetStyle::opacity<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::origin<M>(self, impl gui::value::IntoValue<gui::style::Origin, M>) -> Self
+pub fn gui::value::PresetStyle::overflow<M>(self, impl gui::value::IntoValue<gui::style::Overflow, M>) -> Self
+pub fn gui::value::PresetStyle::overflow_x<M>(self, impl gui::value::IntoValue<gui::style::Overflow, M>) -> Self
+pub fn gui::value::PresetStyle::overflow_y<M>(self, impl gui::value::IntoValue<gui::style::Overflow, M>) -> Self
+pub fn gui::value::PresetStyle::overlay_border<M>(self, impl gui::value::IntoValue<core::option::Option<gui::shape::OverlayBorder>, M>) -> Self
+pub fn gui::value::PresetStyle::padding<M>(self, impl gui::value::IntoValue<gui::style::Edges<f32>, M>) -> Self
+pub fn gui::value::PresetStyle::padding_bottom<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::padding_left<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::padding_right<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::padding_top<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::padding_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::padding_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::position<M>(self, impl gui::value::IntoValue<gui::style::Position, M>) -> Self
+pub fn gui::value::PresetStyle::preset(self, &gui::value::Preset) -> Self
+pub fn gui::value::PresetStyle::provide_content<M>(self, impl gui::value::IntoValue<gui::style::ContentStyle, M>) -> Self
+pub fn gui::value::PresetStyle::radius<M>(self, impl gui::value::IntoValue<gui::style::Corners, M>) -> Self
+pub fn gui::value::PresetStyle::radius_bottom<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::radius_left<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::radius_right<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::radius_top<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::right<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::ring<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::Ring>, M>) -> Self
+pub fn gui::value::PresetStyle::rotate<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::row_gap<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::scale<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::scrollbar_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::value::PresetStyle::shadow<M>(self, impl gui::value::IntoValue<gui::style::Shadows, M>) -> Self
+pub fn gui::value::PresetStyle::shape<M>(self, impl gui::value::IntoValue<gui::shape::Shape, M>) -> Self
+pub fn gui::value::PresetStyle::size<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::tabular_nums<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::value::PresetStyle::text_align<M>(self, impl gui::value::IntoValue<gui::style::TextAlign, M>) -> Self
+pub fn gui::value::PresetStyle::text_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::value::PresetStyle::text_size<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::text_wrap<M>(self, impl gui::value::IntoValue<gui::style::WrapStyle, M>) -> Self
+pub fn gui::value::PresetStyle::top<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::tracking<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::transition<M>(self, impl gui::value::IntoValue<gui::motion::Properties, M>) -> Self
+pub fn gui::value::PresetStyle::translate_x<M>(self, impl gui::value::IntoValue<gui::style::Calc, M>) -> Self
+pub fn gui::value::PresetStyle::translate_y<M>(self, impl gui::value::IntoValue<gui::style::Calc, M>) -> Self
+pub fn gui::value::PresetStyle::truncate<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::value::PresetStyle::underline<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::value::PresetStyle::underline_offset<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::width<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
 pub fn gui::value::Value<T>::clone(&self) -> gui::value::Value<T>
 pub fn gui::value::source::Group<T>::clone(&self) -> Self
 pub fn gui::value::source::Group<T>::clone(&self) -> Self
@@ -18244,6 +18413,7 @@ pub gui::value::Field::Scale
 pub gui::value::Field::ScrollbarHidden
 pub gui::value::Field::SelectionColor
 pub gui::value::Field::Shadows
+pub gui::value::Field::ShapeCurve
 pub gui::value::Field::StrokeWidth
 pub gui::value::Field::TabularNums
 pub gui::value::Field::TextAlign
@@ -18450,6 +18620,7 @@ pub struct gui::Pixels
 pub struct gui::PixelsError(_)
 pub struct gui::Place
 pub struct gui::Port<M: 'static>
+pub struct gui::Preset(_)
 pub struct gui::Properties(_)
 pub struct gui::Registration(_)
 pub struct gui::Registry<T: 'static>
@@ -18676,6 +18847,8 @@ pub struct gui::value::Group<T: 'static>(_)
 pub struct gui::value::Grouped<T: 'static, F>
 pub struct gui::value::Inline<T, const N: usize>(_)
 pub struct gui::value::Mapped<S: 'static, F>
+pub struct gui::value::Preset(_)
+pub struct gui::value::PresetStyle
 pub struct gui::value::Setting<T>(_)
 pub struct gui::value::Toggle<T>
 pub struct gui::value::source::Group<T: 'static>(_)
@@ -19196,6 +19369,8 @@ shape struct gui::text::settings::TextSettings non_exhaustive
 shape struct gui::value::Bindings opaque private_fields
 shape struct gui::value::Fields opaque private_fields
 shape struct gui::value::Inline opaque private_fields
+shape struct gui::value::Preset opaque private_fields
+shape struct gui::value::PresetStyle opaque private_fields
 shape struct gui::value::Setting opaque private_fields
 shape struct gui::value::source::Group opaque private_fields
 shape struct gui::value::source::Grouped opaque private_fields
@@ -19824,6 +19999,7 @@ shape variant gui::value::Field::Scale exhaustive plain
 shape variant gui::value::Field::ScrollbarHidden exhaustive plain
 shape variant gui::value::Field::SelectionColor exhaustive plain
 shape variant gui::value::Field::Shadows exhaustive plain
+shape variant gui::value::Field::ShapeCurve exhaustive plain
 shape variant gui::value::Field::StrokeWidth exhaustive plain
 shape variant gui::value::Field::TabularNums exhaustive plain
 shape variant gui::value::Field::TextAlign exhaustive plain
