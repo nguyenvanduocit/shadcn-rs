@@ -13,6 +13,7 @@ pub mod agents;
 pub mod composer;
 pub mod content;
 pub mod conversation;
+pub mod planning;
 pub mod primitives;
 
 use gui::prelude::*;
@@ -73,6 +74,10 @@ pub const PAGES: &[Category] = &[
     Category {
         title: "Content",
         pages: content::PAGES,
+    },
+    Category {
+        title: "Planning",
+        pages: planning::PAGES,
     },
 ];
 

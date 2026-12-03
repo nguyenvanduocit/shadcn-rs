@@ -109,6 +109,21 @@ plus those shared files with `guard.py claim`.
 - A gap in gui, primitives or shadcn: do not patch them. File it (`python3 .claude/guard/guard.py issue
   CHATCN-Bnn <milestone> minor|long-term|architectural "<text>"`) and build with what exists.
 
+## Lessons from reviews (each failed a batch once)
+
+- State for a session (an edit, a draft, an open note) lives in a scope the session owns: create it in the setup of
+  the `show`/`dynamic_view` branch that shows it, so ending the session frees it. Never allocate it in the element's
+  own scope per session; that grows until unmount. Test with `s.read(gui::reactive::graph).signals` stable across
+  repeated sessions.
+- A controlled model can change from outside: whatever your own action does when a state turns on (load drafts,
+  focus, start a timer), do it in one watch on the model, not in the action.
+- Generated ids never collide with caller ids. An undo or restore checks the current value and doesn't duplicate.
+- "Hovered or focused" means focus in any modality, not only keyboard.
+- Pointer drag exists (`.on_drag`); a doc that promises dragging gets dragging, not only keys.
+- Streaming input: text present at mount has arrived at mount; a parser of untrusted input has a depth limit and
+  never drops data after a malformed sequence.
+- Keyboard: everything the doc's keyboard table lists is reachable by Tab and works by key, tested by key.
+
 ## Shared-tree hygiene
 
 - Never name a type `Ctx` (`tools/score.py` counts `Ctx<` as a legacy call site and the ratchet fails for everyone).
