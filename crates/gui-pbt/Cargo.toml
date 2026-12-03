@@ -1,0 +1,19 @@
+[package]
+name = "gui-pbt"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Property-based tests of the gui engine with ephyra (D200): test-only, never a dependency of a shipped crate."
+
+[lints]
+workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+# D200: pinned, default features only (json, derive); coverage stays off.
+ephyra = "=0.0.1"
+gui = { path = "../gui", features = ["testing"] }
