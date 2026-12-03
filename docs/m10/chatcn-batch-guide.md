@@ -122,6 +122,11 @@ plus those shared files with `guard.py claim`.
 - Pointer drag exists (`.on_drag`); a doc that promises dragging gets dragging, not only keys.
 - Streaming input: text present at mount has arrived at mount; a parser of untrusted input has a depth limit and
   never drops data after a malformed sequence.
+- An `each` row reads its item only through the row's item signal (in bindings, and at call time in handlers),
+  never as a setup snapshot: the engine panics with "stale snapshot in each" when the item changes under its key.
+- A hidden control (opacity, a11y-hidden) is also not activatable: take it out of the tab order or make it inert.
+- Uncontrolled means the component keeps the value (`default_*`); pass a controlled value only when the caller
+  gave one. Remember positions by id, never by index into a list that can shift.
 - Keyboard: everything the doc's keyboard table lists is reachable by Tab and works by key, tested by key.
 
 ## Shared-tree hygiene
