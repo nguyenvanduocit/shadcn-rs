@@ -142,6 +142,10 @@ plus those shared files with `guard.py claim`.
   delayed report re-checks that the id still exists. Submit validates every required field, whatever path led there.
 - Controlled means the owner decides: a local flag never overrides the controlled value, and model changes flow into
   mounted fields. One timer per behaviour, cancelled on pause or close.
+- Caches keyed by id (measured bounds, per-row state) are pruned when the id leaves the data.
+- Format and parse pairs round-trip for every form the formatter emits. Searches (next runs, matches) are bounded by
+  the data's own structure, not an arbitrary cap that silently returns fewer results. Time zones are typed rules
+  (standard offset plus DST rule), never one fixed offset for a zone that changes.
 
 ## Shared-tree hygiene
 

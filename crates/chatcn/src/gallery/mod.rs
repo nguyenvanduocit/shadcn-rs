@@ -15,6 +15,7 @@ pub mod content;
 pub mod conversation;
 pub mod planning;
 pub mod primitives;
+pub mod runs;
 
 use gui::prelude::*;
 use gui::{Div, Element, Scenario, ScenarioError, div, text};
@@ -78,6 +79,10 @@ pub const PAGES: &[Category] = &[
     Category {
         title: "Planning",
         pages: planning::PAGES,
+    },
+    Category {
+        title: "Runs",
+        pages: runs::PAGES,
     },
 ];
 
