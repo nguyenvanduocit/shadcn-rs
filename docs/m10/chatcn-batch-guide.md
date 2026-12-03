@@ -135,6 +135,13 @@ plus those shared files with `guard.py claim`.
   preedit from any of them. A modifier the doc gives another meaning (Alt+Enter = newline) never selects a menu row.
 - A dismissal (Escape on a trigger menu) is tied to that trigger instance and cleared when its text goes, not
   remembered by byte offset. Matching rules (file extensions) compare the full value, with no length shortcut.
+- A late async answer (a translation, a rewrite) applies only if the state that asked for it is still current.
+- Export/import round-trips are lossless for every part kind (one test over all kinds), and text is kept verbatim.
+- A value with bounds (a playhead and its duration) is re-clamped when either side changes.
+- An action reported to the app (approve, deny, send) is reported once per id until that id leaves the data, and a
+  delayed report re-checks that the id still exists. Submit validates every required field, whatever path led there.
+- Controlled means the owner decides: a local flag never overrides the controlled value, and model changes flow into
+  mounted fields. One timer per behaviour, cancelled on pause or close.
 
 ## Shared-tree hygiene
 
