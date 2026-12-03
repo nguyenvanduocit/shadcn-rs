@@ -31,12 +31,12 @@ migrations/
   └─ 20260920_add_profiles/";
 
 const INVOICE_STACK: &str = "TypeError: Cannot read properties of undefined (reading 'total')
-    at formatInvoice (app/utils/billing.ts:42:31)
-    at setup (app/components/InvoiceRow.vue:18:12)
-    at callWithErrorHandling (node_modules/@vue/runtime-core/dist/runtime-core.cjs.js:200:19)
-    at setupStatefulComponent (node_modules/@vue/runtime-core/dist/runtime-core.cjs.js:7848:25)
-    at setupComponent (node_modules/@vue/runtime-core/dist/runtime-core.cjs.js:7809:36)
-    at mountComponent (node_modules/@vue/runtime-core/dist/runtime-core.cjs.js:5159:7)";
+    at formatInvoice (app/lib/billing.ts:42:31)
+    at InvoiceRow (app/components/invoice-row.tsx:18:12)
+    at renderWithHooks (node_modules/react-dom/cjs/react-dom.development.js:14985:18)
+    at beginWork (node_modules/react-dom/cjs/react-dom.development.js:19049:16)
+    at performUnitOfWork (node_modules/react-dom/cjs/react-dom.development.js:22776:12)
+    at workLoopSync (node_modules/react-dom/cjs/react-dom.development.js:22707:5)";
 
 /// One `at name (file:line:column)` line of a stack.
 struct Frame {

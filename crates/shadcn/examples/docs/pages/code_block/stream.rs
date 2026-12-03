@@ -13,6 +13,7 @@ use shadcn::{
     code_block, code_block_copy_button, message,
 };
 
+use super::super::markdown::{BLOCK_GAP, LEADING};
 use super::super::thread::{Script, frames, replay, user_turn};
 
 struct Block {
@@ -27,21 +28,21 @@ struct Block {
 
 const BLOCKS: [Block; 5] = [
     Block {
-        title: Some("composables/useDebounce.ts"),
+        title: Some("hooks/use-debounce.ts"),
         language: "ts",
         line_numbers: true,
         highlight: &[],
         diff: false,
-        code: "export function useDebounce<T>(value: Ref<T>, delay = 300) {
-  const debounced = shallowRef(value.value)
+        code: r#"export function useDebounce<T>(value: T, delay = 300) {
+  const [debounced, setDebounced] = React.useState(value)
 
-  watch(value, (next, _, onCleanup) => {
-    const timeout = setTimeout(() => (debounced.value = next), delay)
-    onCleanup(() => clearTimeout(timeout))
-  })
+  React.useEffect(() => {
+    const timeout = setTimeout(() => setDebounced(value), delay)
+    return () => clearTimeout(timeout)
+  }, [value, delay])
 
   return debounced
-}",
+}"#,
     },
     Block {
         title: None,
@@ -49,35 +50,33 @@ const BLOCKS: [Block; 5] = [
         line_numbers: false,
         highlight: &[],
         diff: false,
-        code: "pnpm dlx shadcn-vue@latest add code-block",
+        code: "pnpm dlx shadcn@latest add code-block",
     },
     Block {
-        title: Some("components/Search.vue"),
-        language: "vue",
+        title: Some("components/search.tsx"),
+        language: "tsx",
         line_numbers: true,
         highlight: &[],
         diff: true,
-        code: r#" <script setup lang="ts">
- const query = ref("")
--const results = useSearch(query)
-+const debounced = useDebounce(query, 300)
-+const results = useSearch(debounced)
- </script>
+        code: r#" export function Search() {
+   const [query, setQuery] = React.useState("")
+-  const results = useSearch(query)
++  const debounced = useDebounce(query, 300)
++  const results = useSearch(debounced)
 
- <template>
-   <SearchResults :results="results" />
- </template>"#,
+   return <SearchResults results={results} />
+ }"#,
     },
     Block {
-        title: Some("server/api/chat.post.ts"),
+        title: Some("app/api/chat/route.ts"),
         language: "ts",
         line_numbers: true,
         highlight: &[5, 6, 7, 8],
         diff: false,
         code: r#"import { streamText } from "ai"
 
-export default defineEventHandler(async (event) => {
-  const { messages } = await readBody(event)
+export async function POST(request: Request) {
+  const { messages } = await request.json()
 
   const result = streamText({
     model: "anthropic/claude-sonnet-4.5",
@@ -85,10 +84,10 @@ export default defineEventHandler(async (event) => {
   })
 
   return result.toUIMessageStreamResponse()
-})"#,
+}"#,
     },
     Block {
-        title: Some(".env"),
+        title: Some(".env.local"),
         language: "bash",
         line_numbers: false,
         highlight: &[],
@@ -217,17 +216,17 @@ fn streamed(block: &'static Block, start: usize, length: Signal<usize>, end: usi
         .build()
 }
 
-const QUESTION: &str = "How do I debounce a search input in Vue?";
-const RESPONSE: &str = "Wrap the value in a `useDebounce` composable. It returns the latest value once it stops changing for `delay` milliseconds.
+const QUESTION: &str = "How do I debounce a search input in React?";
+const RESPONSE: &str = "Wrap the value in a `useDebounce` hook. It returns the latest value once it stops changing for `delay` milliseconds.
 
-```ts
-export function useDebounce<T>(value: Ref<T>, delay = 300) {
-  const debounced = shallowRef(value.value)
+```tsx
+export function useDebounce<T>(value: T, delay = 300) {
+  const [debounced, setDebounced] = React.useState(value)
 
-  watch(value, (next, _, onCleanup) => {
-    const timeout = setTimeout(() => (debounced.value = next), delay)
-    onCleanup(() => clearTimeout(timeout))
-  })
+  React.useEffect(() => {
+    const timeout = setTimeout(() => setDebounced(value), delay)
+    return () => clearTimeout(timeout)
+  }, [value, delay])
 
   return debounced
 }
@@ -237,11 +236,8 @@ Pass the debounced value to your fetch instead of the raw input.";
 
 /// The demo streams the answer a word at a time, every 30 ms.
 const WORD: u64 = 30;
-/// typeset's `--typeset-leading` and `--typeset-flow` (in ems), at the
-/// message's `text-sm`.
+/// The message container's text-sm font size.
 const SIZE: f32 = 14.0;
-const LEADING: f32 = 1.75;
-const FLOW: f32 = 1.25;
 
 /// `CodeBlockMarkdownDemo`: the answer written so far (`None` before its
 /// first word), while a replay runs.
@@ -394,7 +390,6 @@ fn markdown_blocks(source: &str) -> Vec<MarkdownBlock> {
 
 fn typeset(answer: Rc<MarkdownAnswer>) -> Div {
     let count = answer.visible;
-    let gap = FLOW * SIZE;
     div()
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
@@ -446,7 +441,7 @@ fn typeset(answer: Rc<MarkdownAnswer>) -> Div {
                 };
                 div()
                     .min_width(0.0)
-                    .when(index > 0, |d| d.margin_top(gap))
+                    .when(index > 0, |d| d.margin_top(BLOCK_GAP))
                     .child(content)
             },
         ))
@@ -494,8 +489,8 @@ mod tests {
 
     #[test]
     fn streaming_a_fence_keeps_its_block_and_hides_future_bytes() -> Result<(), gui::ScenarioError> {
-        let header = RESPONSE.find("```ts\n").expect("scripted TypeScript fence");
-        let body = header.saturating_add("```ts\n".len());
+        let header = RESPONSE.find("```tsx\n").expect("scripted TypeScript fence");
+        let body = header.saturating_add("```tsx\n".len());
         let answer = Rc::new(MarkdownAnswer::new());
         answer.reveal(header.saturating_add(4));
         let view = Rc::clone(&answer);
@@ -529,7 +524,7 @@ mod tests {
         assert!(text.contains(&"export"), "visible text after the first chunk: {text:?}");
         assert!(
             text.iter()
-                .all(|s| !s.contains("const debounced") && !s.starts_with("Pass the debounced"))
+                .all(|s| !s.contains("setDebounced") && !s.starts_with("Pass the debounced"))
         );
         Ok(())
     }

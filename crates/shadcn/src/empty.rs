@@ -105,14 +105,14 @@ fn empty_description(description: impl Into<String>) -> Text {
         .named("empty-description")
         .margin_top(move || design.empty().description_top)
         .text_color(t.bind_ink(Tone::role(ColorRole::MutedForeground)))
-        .text_size(14.0)
-        .line_height(20.0)
+        .text_size(move || t.text(design.text().description).size)
         .line_height(LineHeight::Relative(1.625))
 }
 
 /// What to do about it: the actions under the header.
 #[must_use]
 fn empty_content() -> Div {
+    let theme = use_theme();
     let design = use_design();
     div()
         .named("empty-content")
@@ -124,8 +124,7 @@ fn empty_content() -> Div {
         .align_items(Align::Center)
         .gap(move || design.empty().content_gap)
         .text_wrap(WrapStyle::Balance)
-        .text_size(14.0)
-        .line_height(20.0)
+        .provide_content(theme.bind_text(move || design.text().body))
 }
 
 use crate::base_parts::{Content, Parts, build};
@@ -194,7 +193,12 @@ impl EmptyHeader<'_> {
     }
     /// Supplies secondary text describing the component.
     pub fn description(self, value: impl Into<String>) -> Self {
-        self.child(empty_description(value))
+        self.description_with(value, |text| text)
+    }
+
+    /// Styles just the description, for example to limit its line length.
+    pub fn description_with(self, value: impl Into<String>, style: impl FnOnce(Text) -> Text) -> Self {
+        self.child(style(empty_description(value)))
     }
 }
 

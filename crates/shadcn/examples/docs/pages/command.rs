@@ -41,21 +41,7 @@ pub fn render() -> Render {
         .radius(10.0)
         .border(1.0)
         .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
-        .shadow([
-            Shadow::default()
-                .x(0.0)
-                .y(4.0)
-                .blur(6.0)
-                .spread(-1.0)
-                .color(gui::Color::BLACK.opacity(0.1)),
-            Shadow::default()
-                .x(0.0)
-                .y(2.0)
-                .blur(4.0)
-                .spread(-2.0)
-                .color(gui::Color::BLACK.opacity(0.1)),
-        ])
-        .min_width(450.0)
+        .max_width(384.0)
         .child(command_input("Type a command or search..."))
         .child(
             command_list(std::sync::Arc::clone(&sections), move |item, row| {

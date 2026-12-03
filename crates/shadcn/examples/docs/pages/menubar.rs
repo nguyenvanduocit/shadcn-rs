@@ -83,11 +83,13 @@ pub fn render() -> Render {
         gui::column(|lay| {
             lay.hug(demo(
                 "MenubarDemo.vue",
-                menubar()
-                    .child(menubar_menu().child(menubar_trigger("File")).child(file_menu))
-                    .child(menubar_menu().child(menubar_trigger("Edit")).child(edit_menu))
-                    .child(menubar_menu().child(menubar_trigger("View")).child(view_menu))
-                    .child(menubar_menu().child(menubar_trigger("Profiles")).child(profiles_menu)),
+                gui::div().width(288.0).child(
+                    menubar()
+                        .child(menubar_menu().child(menubar_trigger("File")).child(file_menu))
+                        .child(menubar_menu().child(menubar_trigger("Edit")).child(edit_menu))
+                        .child(menubar_menu().child(menubar_trigger("View")).child(view_menu))
+                        .child(menubar_menu().child(menubar_trigger("Profiles")).child(profiles_menu)),
+                ),
             ));
             lay.hug(
                 text_bound(move || {

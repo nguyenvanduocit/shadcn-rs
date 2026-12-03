@@ -36,11 +36,11 @@ pub fn render() -> Render {
             .gap(32.0)
             .child(demo(
                 "SliderDemo.vue",
-                div().width(pct(100.0)).child(
-                    slider(Orientation::Horizontal)
-                        .default_value(vec![50.0])
-                        .width(Length::Fraction(0.6)),
-                ),
+                slider(Orientation::Horizontal)
+                    .default_value(vec![75.0])
+                    .width(pct(100.0))
+                    .max_width(320.0)
+                    .margin_x(Length::Auto),
             ))
             .child(section(
                 "Range, steps of ten, vertical, labelled, disabled",
@@ -95,11 +95,11 @@ pub fn render() -> Render {
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("default")?;
-    // Drag the first slider from its thumb to three quarters along.
+    // Drag the first slider from its thumb to halfway along.
     let (x, y, _) = spot(s, "slider-thumb", 0)?;
     let (cx, _, w) = spot(s, "slider", 0)?;
-    s.drag((x, y), (cx - w / 2.0 + w * 0.75, y));
-    s.frame("dragged to 75")?;
+    s.drag((x, y), (cx - w / 2.0 + w * 0.5, y));
+    s.frame("dragged to 50")?;
     s.hover(0.0, 0.0);
     s.press(NamedKey::Tab, Modifiers::default());
     s.frame("tab focus")?;

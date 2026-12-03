@@ -336,8 +336,14 @@ impl ButtonPaint {
                 d.background(move || self.background(background()))
             })
             .text_color(move || self.foreground(foreground()))
-            .bound_focus_ring(i, move || {
-                if border() == ButtonVariant::Outline {
+            .border_color(move || {
+                if i.focus_visible() {
+                    if border() == ButtonVariant::Destructive {
+                        th.color(ColorRole::Destructive).opacity(0.4)
+                    } else {
+                        th.color(ColorRole::Ring)
+                    }
+                } else if border() == ButtonVariant::Outline {
                     th.color(if th.scheme() == Scheme::Dark {
                         ColorRole::Input
                     } else {
@@ -363,20 +369,18 @@ impl ButtonPaint {
                 .underline_offset(4.0)
                 .underline(move || underline() == ButtonVariant::Link && i.hovered());
         }
-        if fixed.is_none() || fixed == Some(ButtonVariant::Destructive) {
-            d = d.ring(move || {
-                i.focus_visible().then(|| {
-                    let color = if variant() == ButtonVariant::Destructive {
-                        th.color(ColorRole::Destructive)
-                            .opacity(if th.scheme() == Scheme::Dark { 0.4 } else { 0.2 })
-                    } else {
-                        th.color(ColorRole::Ring).opacity(0.5)
-                    };
-                    Ring::new(3.0, color)
-                })
-            });
-        }
-        d
+        d.ring(move || {
+            i.focus_visible().then(|| {
+                let focus = design.focus();
+                let color = if variant() == ButtonVariant::Destructive {
+                    th.color(ColorRole::Destructive)
+                        .opacity(if th.scheme() == Scheme::Dark { 0.4 } else { 0.2 })
+                } else {
+                    th.color(ColorRole::Ring).opacity(focus.ring_alpha)
+                };
+                Ring::new(focus.ring, color)
+            })
+        })
     }
 }
 
@@ -387,7 +391,14 @@ fn sized(d: Div, size: ButtonSize, th: ThemeHandle, design: DesignHandle) -> Div
     let d = d
         .radius(move || th.corner(design.corners().control.get(step)))
         .gap(move || spacing().gap.get(step))
-        .icon_size(move || spacing().glyph.get(step));
+        .icon_size(move || {
+            let spacing = spacing();
+            if size == ButtonSize::IconSm {
+                spacing.icon_sm_glyph
+            } else {
+                spacing.glyph.get(step)
+            }
+        });
     let height = move || design.size().get(step);
     if square {
         d.size(height)
@@ -402,6 +413,109 @@ mod tests {
 
     use super::*;
     use crate::design::VEGA;
+
+    #[test]
+    fn destructive_keyboard_focus_uses_the_destructive_border() -> Result<(), gui::ScenarioError> {
+        let mut scene = gui::Scenario::measuring(
+            || {
+                div()
+                    .child(
+                        button(ButtonVariant::Destructive, ButtonSize::Default)
+                            .child("Delete")
+                            .transition(Properties::NONE),
+                    )
+                    .into_element()
+            },
+            160,
+            60,
+            1.0,
+        )?;
+        scene.settle()?;
+        scene.press(gui::NamedKey::Tab, gui::Modifiers::default());
+        scene.settle()?;
+        assert!(scene.read(gui::focus::focused).is_some());
+        let theme = use_theme();
+        for preset in [&VEGA, &crate::design::NOVA, &crate::design::MAIA, &crate::design::LYRA] {
+            scene.act("select preset", || use_design().set(preset.clone()));
+            for scheme in [Scheme::Light, Scheme::Dark] {
+                scene.act("change scheme", || theme.update(|t| t.scheme = scheme));
+                scene.settle()?;
+                let node = scene
+                    .last()
+                    .nodes
+                    .iter()
+                    .find(|n| n.name == Some("button"))
+                    .expect("button");
+                let expected = theme.color(ColorRole::Destructive).opacity(0.4);
+                assert_eq!(node.look.border_color, Some(expected), "{} {scheme:?}", preset.name);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn primary_secondary_and_link_hover_follow_each_preset() -> Result<(), gui::ScenarioError> {
+        use crate::design::{LYRA, MAIA, NOVA, with_design};
+
+        let palette = crate::theme::Theme::default().colors.light;
+        let primary = gui::Color::from(palette.primary);
+        let secondary = gui::Color::from(palette.secondary);
+        for preset in [&VEGA, &NOVA, &MAIA, &LYRA] {
+            for (variant, rest, hover) in [
+                (ButtonVariant::Default, Some(primary), Some(primary.opacity(0.8))),
+                (
+                    ButtonVariant::Secondary,
+                    Some(secondary),
+                    Some(palette.secondary.mix(palette.foreground, 0.05).into()),
+                ),
+                (ButtonVariant::Link, None, None),
+            ] {
+                let mut scene = gui::Scenario::measuring(
+                    move || {
+                        with_design(
+                            move |d| *d = preset.clone(),
+                            move || {
+                                div().padding(12.0).child(
+                                    Div::from(button(variant, ButtonSize::Default).child("Action"))
+                                        .transition(Properties::NONE),
+                                )
+                            },
+                        )
+                        .into_element()
+                    },
+                    200,
+                    100,
+                    1.0,
+                )?;
+                for (x, y, hovered) in [(190.0, 90.0, false), (20.0, 20.0, true), (190.0, 90.0, false)] {
+                    scene.hover(x, y);
+                    scene.settle()?;
+                    let node = scene
+                        .last()
+                        .nodes
+                        .iter()
+                        .find(|n| n.name == Some("button"))
+                        .expect("button");
+                    assert_eq!(
+                        node.look.background,
+                        if hovered { hover } else { rest },
+                        "{} {variant:?}",
+                        preset.name
+                    );
+                    let underline = scene.last().nodes.iter().any(|n| {
+                        matches!(&n.content, gui::layout::Content::Text { text, .. } if text.decorations.underline())
+                    });
+                    assert_eq!(
+                        underline,
+                        hovered && variant == ButtonVariant::Link,
+                        "{} {variant:?}",
+                        preset.name
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
 
     fn padding_x(b: Button) -> (f32, f32) {
         let b = b.into_element();

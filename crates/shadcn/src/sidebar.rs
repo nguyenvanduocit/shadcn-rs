@@ -344,6 +344,7 @@ impl<'s> SidebarCx<'s> {
     }
     /// Creates the scrolling region between the header and footer.
     pub fn content(self) -> Div {
+        let design = crate::use_design();
         let sb = self.state;
         div()
             .named("sidebar-content")
@@ -351,16 +352,18 @@ impl<'s> SidebarCx<'s> {
             .flex_direction(FlexDirection::Column)
             .min_height(0.0)
             .flex(Flex::grow(1.0))
-            .gap(8.0)
+            .gap(move || design.sidebar().content_gap)
             .overflow_x(Overflow::Hidden)
             .overflow_y(move || if sb.icons() { Overflow::Hidden } else { Overflow::Scroll })
     }
     /// Builds the sidebar group label. Reads `SidebarForeground` from the theme.
     pub fn group_label(self) -> Div {
+        let design = crate::use_design();
         let sb = self.state;
         let t = use_theme();
         div()
             .named("sidebar-group-label")
+            .provide_content(t.bind_text(move || design.sidebar().group_label))
             .transition(Properties::MARGIN | Properties::OPACITY)
             .duration_ms(200.0)
             .ease(Easing::Linear)
@@ -370,10 +373,7 @@ impl<'s> SidebarCx<'s> {
             .flex_shrink(0.0)
             .align_items(Align::Center)
             .radius(8.0)
-            .padding_x(8.0)
-            .text_size(12.0)
-            .line_height(16.0)
-            .font_weight(500)
+            .padding_x(move || design.sidebar().row_padding_x)
             .with_interaction(ring_on)
             .margin_top(move || if sb.icons() { -32.0 } else { 0.0 })
             .opacity(move || if sb.icons() { 0.0 } else { 1.0 })
@@ -506,23 +506,24 @@ pub fn sidebar_group() -> Div {
 /// Creates the body underneath a sidebar group label.
 #[must_use]
 pub fn sidebar_group_content() -> Div {
+    let (theme, design) = (use_theme(), crate::use_design());
     div()
         .named("sidebar-group-content")
         .width(pct(100.0))
-        .text_size(14.0)
-        .line_height(20.0)
+        .provide_content(theme.bind_text(move || design.text().body))
 }
 
 /// Creates a vertical list for sidebar navigation entries.
 #[must_use]
 pub fn sidebar_menu() -> Div {
+    let design = crate::use_design();
     div()
         .named("sidebar-menu")
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .width(pct(100.0))
         .min_width(0.0)
-        .gap(4.0)
+        .gap(move || design.sidebar().menu_gap)
 }
 
 /// Selects the visual treatment applied to the sidebar menu button.
@@ -743,6 +744,7 @@ pub fn sidebar_menu_button<M>(props: impl IntoValue<SidebarMenuButtonProps, M>) 
     menu_button(None, props.into_value())
 }
 fn menu_button(sb: Option<SidebarState>, value: Value<SidebarMenuButtonProps>) -> SidebarMenuButton {
+    let design = crate::use_design();
     let has_tooltip = !matches!(&value,Value::Fixed(v) if v.tooltip.is_none());
     let props = Prop(value);
     let t = use_theme();
@@ -776,7 +778,7 @@ fn menu_button(sb: Option<SidebarState>, value: Value<SidebarMenuButtonProps>) -
         .align_items(Align::Center)
         .gap(8.0)
         .overflow(Overflow::Hidden)
-        .radius(8.0)
+        .radius(move || t.corner(design.sidebar().menu_button_corner))
         .text_align(TextAlign::Left)
         .focusable()
         .width(move || if icons() { px(32.0) } else { pct(100.0) })
@@ -785,17 +787,23 @@ fn menu_button(sb: Option<SidebarState>, value: Value<SidebarMenuButtonProps>) -
                 32.0
             } else {
                 match height() {
-                    SidebarMenuButtonSize::Lg => 48.0,
-                    SidebarMenuButtonSize::Sm => 28.0,
-                    SidebarMenuButtonSize::Default => 32.0,
+                    SidebarMenuButtonSize::Lg => design.sidebar().menu_button_lg,
+                    SidebarMenuButtonSize::Sm => design.sidebar().menu_button_sm,
+                    SidebarMenuButtonSize::Default => design.sidebar().menu_button,
                 }
             }
         })
         .padding(move || {
-            if icons() && size() == SidebarMenuButtonSize::Lg {
-                0.0
+            use gui::style::Edges;
+            if icons() {
+                Edges::all(if size() == SidebarMenuButtonSize::Lg { 0.0 } else { 8.0 })
             } else {
-                8.0
+                let x = design.sidebar().row_padding_x;
+                Edges {
+                    left: x,
+                    right: x,
+                    ..Edges::all(8.0)
+                }
             }
         })
         .text_size({
@@ -804,7 +812,7 @@ fn menu_button(sb: Option<SidebarState>, value: Value<SidebarMenuButtonProps>) -
                 if small() == SidebarMenuButtonSize::Sm {
                     12.0
                 } else {
-                    14.0
+                    t.text(design.text().body).size
                 }
             }
         })
@@ -812,7 +820,7 @@ fn menu_button(sb: Option<SidebarState>, value: Value<SidebarMenuButtonProps>) -
             if small() == SidebarMenuButtonSize::Sm {
                 16.0
             } else {
-                20.0
+                t.text(design.text().body).line_height
             }
         })
         .font_weight(move || if active() { 500 } else { 400 })
@@ -901,6 +909,7 @@ pub fn sidebar_menu_sub_button<S, A>(
     active: impl IntoValue<bool, A>,
 ) -> Div {
     let t = use_theme();
+    let design = crate::use_design();
     let size = Prop(size.into_value());
     let height = size.clone();
     let active = Prop(active.into_value());
@@ -937,14 +946,14 @@ pub fn sidebar_menu_sub_button<S, A>(
             if size.get() == SidebarMenuSubButtonSize::Sm {
                 12.0
             } else {
-                14.0
+                t.text(design.text().body).size
             }
         })
         .line_height(move || {
             if height.get() == SidebarMenuSubButtonSize::Sm {
                 16.0
             } else {
-                20.0
+                t.text(design.text().body).line_height
             }
         })
 }

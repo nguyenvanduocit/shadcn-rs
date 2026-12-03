@@ -42,11 +42,11 @@ pub fn progress<M>(value: impl gui::value::IntoValue<f32, M>) -> Div {
     .role(gui::Role::ProgressIndicator)
     .aria_value_range(move || range().range(ProgressText::default()))
     .named("progress")
-    .background(move || t.color(ColorRole::Primary).opacity(0.2))
+    .background(t.bind_ink(Tone::role(ColorRole::Muted)))
     .height(move || design.progress())
     .width(pct(100.0))
     .overflow(Overflow::Hidden)
-    .radius(9999.0)
+    .radius(move || t.corner(design.corners().indicator))
 }
 
 /// A fraction of the bar as layout takes it.

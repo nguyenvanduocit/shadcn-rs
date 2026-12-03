@@ -4,6 +4,8 @@ use shadcn::{ButtonSize, ButtonVariant, button, spinner};
 
 use crate::{Render, Shot, demo, page, section};
 
+static GIT_BRANCH: gui::SvgIcon = gui::SvgIcon::new("tabler/git-branch", include_str!("icons/git-branch.svg"));
+
 pub fn render() -> Render {
     let clicks = Signal::labeled("clicks", 0_u32);
     let variants = [
@@ -91,7 +93,7 @@ fn demos() -> gui::Div {
                 .child(button(ButtonVariant::Outline, ButtonSize::Icon).child(icon(Icon::ArrowUp))),
         ));
         for child in [
-            ("ButtonDefault.vue", "Default", ButtonVariant::Default),
+            ("ButtonDefault.vue", "Button", ButtonVariant::Default),
             ("ButtonSecondary.vue", "Secondary", ButtonVariant::Secondary),
             ("ButtonDestructive.vue", "Destructive", ButtonVariant::Destructive),
             ("ButtonOutline.vue", "Outline", ButtonVariant::Outline),
@@ -105,7 +107,7 @@ fn demos() -> gui::Div {
         lay.hug(demo(
             "ButtonWithIcon.vue",
             button(ButtonVariant::Outline, ButtonSize::Sm)
-                .child(icon(Icon::GitBranch))
+                .child(icon(Icon::Svg(&GIT_BRANCH)))
                 .child("New Branch"),
         ));
         lay.hug(demo(
@@ -114,10 +116,21 @@ fn demos() -> gui::Div {
         ));
         lay.hug(demo(
             "ButtonLoading.vue",
-            button(ButtonVariant::Outline, ButtonSize::Sm)
-                .disabled(true)
-                .child(spinner())
-                .child("Submit"),
+            gui::row(|lay| {
+                lay.hug(
+                    button(ButtonVariant::Outline, ButtonSize::Default)
+                        .disabled(true)
+                        .icon_start(spinner())
+                        .child("Generating"),
+                );
+                lay.hug(
+                    button(ButtonVariant::Secondary, ButtonSize::Default)
+                        .disabled(true)
+                        .child("Downloading")
+                        .icon_start(spinner()),
+                );
+            })
+            .gap(8.0),
         ));
         lay.hug(demo(
             "ButtonRounded.vue",
@@ -132,26 +145,37 @@ fn demos() -> gui::Div {
         ));
         lay.hug(demo(
             "ButtonSize.vue",
-            // `flex-col sm:flex-row`: a row at the gallery's width.
-            gui::row(|lay| {
-                for child in [
-                    ("Small", ButtonSize::Sm, ButtonSize::IconSm),
-                    ("Default", ButtonSize::Default, ButtonSize::Icon),
-                    ("Large", ButtonSize::Lg, ButtonSize::IconLg),
-                ]
-                .map(|(label, size, icon_size)| {
-                    gui::row(|lay| {
-                        lay.hug(button(ButtonVariant::Outline, size).child(label));
-                        lay.hug(button(ButtonVariant::Outline, icon_size).child(icon(Icon::ArrowUpRight)));
-                    })
-                    .align_items(Align::Start)
-                    .gap(8.0)
-                }) {
-                    lay.hug(child);
-                }
-            })
-            .align_items(Align::Start)
-            .gap(32.0),
+            div()
+                .display(Display::Flex)
+                .flex_direction(|| {
+                    if gui::environment::window_size().is_some_and(|(width, _)| width < 640.0) {
+                        FlexDirection::Column
+                    } else {
+                        FlexDirection::Row
+                    }
+                })
+                .align_items(Align::Start)
+                .gap(32.0)
+                .children(
+                    [
+                        ("Extra Small", ButtonSize::Xs, ButtonSize::IconXs),
+                        ("Small", ButtonSize::Sm, ButtonSize::IconSm),
+                        ("Default", ButtonSize::Default, ButtonSize::Icon),
+                        ("Large", ButtonSize::Lg, ButtonSize::IconLg),
+                    ]
+                    .map(|(label, size, icon_size)| {
+                        gui::row(|lay| {
+                            lay.hug(button(ButtonVariant::Outline, size).child(label));
+                            lay.hug(
+                                button(ButtonVariant::Outline, icon_size)
+                                    .aria_label(Some("Submit".to_owned()))
+                                    .child(icon(Icon::ArrowUpRight)),
+                            );
+                        })
+                        .align_items(Align::Start)
+                        .gap(8.0)
+                    }),
+                ),
         ));
     })
     .gap(16.0)

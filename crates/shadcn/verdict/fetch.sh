@@ -14,6 +14,11 @@ if [ ! -f "$react_tree/apps/v4/public/avatars/02.png" ] || [ "$(git -C "$react_t
   git -C "$react_tree" cat-file -e "$react_pin^{commit}" || git -C "$react_tree" fetch -q origin "$react_pin"
   git -C "$react_tree" reset -q --hard "$react_pin"
 fi
+# Framework examples live outside the Radix examples directory at this pin.
+if [ ! -f "$react_tree/apps/v4/registry/new-york-v4/examples/form-formisch-demo.tsx" ]; then
+  git -C "$react_tree" sparse-checkout add '/apps/v4/registry/new-york-v4/examples/form-formisch-*.tsx' \
+    '/apps/v4/registry/new-york-v4/examples/form-tanstack-*.tsx' '/apps/v4/registry/new-york-v4/examples/form-rhf-*.tsx'
+fi
 PIN=d1bf1b3a2d1a824b19f32d7253a28a43797b8253
 if [ ! -d .shadcn-vue/.git ]; then
   git clone -q --filter=blob:none --no-checkout https://github.com/unovue/shadcn-vue .shadcn-vue

@@ -13,7 +13,7 @@ use crate::form::Prop;
 use crate::toggle::{ToggleSize, ToggleVariant, toggle_variants};
 use gui::prelude::*;
 use gui::value::IntoValue;
-use gui::{Bind, Callback, Color, Div, Element, FocusHandle, Model, Signal, div};
+use gui::{Bind, Callback, Div, Element, FocusHandle, Model, Signal, div};
 pub use primitives::toggle_group::Pressing;
 use primitives::toggle_group::ToggleGroup;
 use primitives::{Availability, use_direction};
@@ -53,13 +53,17 @@ impl<M: ToggleGroupModel> Styled for ToggleGroupRoot<M> {
 
 impl<M: ToggleGroupModel> ToggleGroupRoot<M> {
     fn new() -> Self {
+        let theme = crate::use_theme();
+        let design = crate::use_design();
         Self {
             value: Bind::default(),
             variant: Prop::fixed(ToggleVariant::default()),
             size: Prop::fixed(ToggleSize::default()),
-            spacing: Prop::fixed(0.0),
+            spacing: Prop::fixed(2.0),
             disabled: Prop::fixed(false),
-            root: div().align_items(Align::Center).radius(8.0),
+            root: div()
+                .align_items(Align::Center)
+                .radius(move || theme.corner(design.corners().control.default_size)),
             items: Vec::new(),
         }
     }
@@ -128,6 +132,19 @@ impl<M: ToggleGroupModel> IntoElement for ToggleGroupRoot<M> {
                 }
             });
             let theme = crate::use_theme();
+            let design = crate::use_design();
+            let step = move || match size.get() {
+                ToggleSize::Sm => crate::design::Size::Sm,
+                ToggleSize::Default => crate::design::Size::Default,
+                ToggleSize::Lg => crate::design::Size::Lg,
+            };
+            let corner = move || {
+                theme.corner(if joined() {
+                    design.joined_toggle_corner()
+                } else {
+                    design.corners().control.get(step())
+                })
+            };
             let root = gui::row(|lay| {
                 for item in self.items {
                     let focus = FocusHandle::new();
@@ -142,13 +159,18 @@ impl<M: ToggleGroupModel> IntoElement for ToggleGroupRoot<M> {
                     .named("toggle-group-item")
                     .width(Length::Auto)
                     .flex_shrink(0.0)
-                    // Vega uses px-2 only for joined items and px-2.5 for spaced items.
-                    .padding_x(move || if joined() { 8.0 } else { 10.0 })
-                    .radius_left(move || if !joined() || first() { 8.0 } else { 0.0 })
-                    .radius_right(move || if !joined() || last() { 8.0 } else { 0.0 })
+                    .padding_x(move || {
+                        if joined() {
+                            design.joined_toggle_padding()
+                        } else {
+                            design.toggle_padding().get(step())
+                        }
+                    })
+                    .radius_left(move || if !joined() || first() { corner() } else { 0.0 })
+                    .radius_right(move || if !joined() || last() { corner() } else { 0.0 })
                     .shadow(move || {
                         if !joined() && outline() {
-                            theme.shadow(crate::theme::ShadowStep::Xs)
+                            theme.shadow(design.elevation().control)
                         } else {
                             Shadows::new()
                         }
@@ -178,12 +200,7 @@ impl<M: ToggleGroupModel> IntoElement for ToggleGroupRoot<M> {
                     .gap(move || spacing.get() * 4.0)
                     .shadow(move || {
                         if joined() && outline() {
-                            Shadows::from([Shadow::default()
-                                .x(0.0)
-                                .y(1.0)
-                                .blur(2.0)
-                                .spread(0.0)
-                                .color(Color::BLACK.opacity(0.05))])
+                            theme.shadow(design.elevation().control)
                         } else {
                             Shadows::new()
                         }

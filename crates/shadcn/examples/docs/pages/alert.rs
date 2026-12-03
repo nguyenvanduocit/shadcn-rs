@@ -1,12 +1,11 @@
 use gui::prelude::*;
-use gui::{Icon, ScenarioError, Track, div, text};
+use gui::{Icon, ScenarioError, div};
 use shadcn::AlertVariant;
 
 use crate::{Render, Shot, demo, page, section};
 
 pub fn render() -> Render {
     let destructive = AlertVariant::Destructive;
-    let design = shadcn::use_design();
     page(
         "Alert",
         gui::column(|lay| {
@@ -15,59 +14,28 @@ pub fn render() -> Render {
                 div()
                     .display(Display::Grid)
                     .width(pct(100.0))
-                    .max_width(576.0)
+                    .max_width(448.0)
                     .align_items(Align::Start)
                     .gap(16.0)
                     .child(shadcn::alert(AlertVariant::Default, Some(Icon::CircleCheck), |alert| {
-                        alert
-                            .title("Success! Your changes have been saved")
-                            .description(|description| {
-                                description.child("This is an alert with icon, title and description.")
-                            })
+                        alert.title("Payment successful").description(|description| {
+                            description.child("Your payment of $29.99 has been processed. A receipt has been sent to your email address.")
+                        })
                     }))
-                    .child(shadcn::alert(AlertVariant::Default, Some(Icon::Popcorn), |alert| {
-                        alert.title("This Alert has a title and an icon. No description.")
-                    }))
-                    .child(shadcn::alert(destructive, Some(Icon::CircleAlert), |alert| {
-                        alert
-                            .title("Unable to process your payment.")
-                            .description(|description| {
-                                description
-                                    .child(text("Please verify your billing information and try again."))
-                                    .child(
-                                        // The paragraph margin collapses with the list's 8 px top margin.
-                                        div()
-                                            .margin_top(move || design.alert().paragraph_gap.max(8.0))
-                                            .display(Display::Flex)
-                                            .flex_direction(FlexDirection::Column)
-                                            .gap(4.0)
-                                            .children(
-                                                [
-                                                    "Check your card details",
-                                                    "Ensure sufficient funds",
-                                                    "Verify billing address",
-                                                ]
-                                                .map(|item| {
-                                                    // `list-inside list-disc`: Chrome sets the text 19.5px
-                                                    // after the marker's left edge (measured on its render).
-                                                    div()
-                                                        .display(Display::Grid)
-                                                        .grid_columns(vec![Track::Px(19.5), Track::Fr(1.0)])
-                                                        .child("•")
-                                                        .child(item)
-                                                }),
-                                            ),
-                                    )
-                            })
+                    .child(shadcn::alert(AlertVariant::Default, Some(Icon::Info), |alert| {
+                        alert.title("New feature available").description(|description| {
+                            description.child("We've added dark mode support. You can enable it in your account settings.")
+                        })
                     })),
             ));
             lay.hug(demo(
                 "AlertDestructive.vue",
                 shadcn::alert(destructive, Some(Icon::CircleAlert), |alert| {
-                    alert
-                        .title("Error")
-                        .description(|description| description.child("Your session has expired. Please log in again."))
-                }),
+                    alert.title("Payment failed").description(|description| {
+                        description.child("Your payment could not be processed. Please check your payment method and try again.")
+                    })
+                })
+                .max_width(448.0),
             ));
             lay.hug(section(
                 "Without an icon",

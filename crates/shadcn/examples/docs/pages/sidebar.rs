@@ -46,8 +46,8 @@ struct Demo {
     search: TextField,
 }
 
-pub fn render() -> Render {
-    let demo = Demo {
+fn initial_state() -> Demo {
+    Demo {
         open: Signal::labeled("sidebar open", true),
         variant: Signal::labeled("variant", SidebarVariant::Sidebar),
         collapsible: Signal::labeled("collapsible", SidebarCollapsible::Icon),
@@ -55,7 +55,11 @@ pub fn render() -> Render {
         open_groups: Signal::labeled("open groups", vec!["Playground"]),
         active: Signal::labeled("active", "History"),
         search: TextField::new(""),
-    };
+    }
+}
+
+pub fn render() -> Render {
+    let demo = initial_state();
     let frame = |w: Div| {
         w.height(pct(100.0))
             .border(1.0)
@@ -85,56 +89,37 @@ pub fn render() -> Render {
     )
 }
 
-/// `SidebarDemo.vue`: one group of five links, and a trigger in the inset's
-/// header. Its provider is `min-h-svh`, the reference's 900px viewport.
+/// The gallery sidebar keeps its own disclosure and navigation state.
 fn sidebar_demo() -> Element {
-    let items = [
-        ("Home", Icon::House),
-        ("Inbox", Icon::Inbox),
-        ("Calendar", Icon::Calendar),
-        ("Search", Icon::Search),
-        ("Settings", Icon::Settings),
-    ];
-    sidebar_provider(gui::Bind::default_value(true), SidebarProps::default(), move |cx| {
-        let menu = sidebar_menu().children(items.map(|(title, glyph)| {
-            cx.menu_item().child(
-                cx.menu_button(SidebarMenuButtonProps::default())
-                    .child(icon(glyph))
-                    .child(
-                        text(title)
-                            .truncate(true)
-                            .nowrap(true)
-                            .overflow_x(Overflow::Hidden)
-                            .min_width(0.0),
-                    ),
+    let demo = initial_state();
+    let open = demo.open;
+    sidebar_provider(
+        open,
+        SidebarProps::default().collapsible(SidebarCollapsible::Icon),
+        move |cx| {
+            cx.layout(
+                |d| d.min_height(|| gui::environment::window_size().map_or(0.0, |(_, height)| height)),
+                [
+                    cx.panel(|d| {
+                        d.child(sidebar_header().child(team_switcher(cx)))
+                            .child(cx.content().child(nav_main(cx, &demo)).child(nav_projects(cx, &demo)))
+                            .child(sidebar_footer().child(nav_user(cx)))
+                            .child(cx.rail())
+                    }),
+                    cx.inset(|d| {
+                        d.child(
+                            div()
+                                .display(Display::Flex)
+                                .align_items(Align::Center)
+                                .padding_x(16.0)
+                                .height(move || if open.get() { 64.0 } else { 48.0 })
+                                .child(cx.trigger().margin_left(-4.0)),
+                        )
+                    }),
+                ],
             )
-        }));
-        cx.layout(
-            |d| d.height(900.0),
-            [
-                cx.panel(|d| {
-                    d.child(
-                        cx.content().child(
-                            sidebar_group()
-                                .child(cx.group_label().child("Application"))
-                                .child(sidebar_group_content().child(menu)),
-                        ),
-                    )
-                }),
-                cx.inset(|d| {
-                    d.child(
-                        div()
-                            .display(Display::Flex)
-                            .align_items(Align::Center)
-                            .justify_content(Justify::Between)
-                            .padding_x(16.0)
-                            .height(48.0)
-                            .child(cx.trigger()),
-                    )
-                }),
-            ],
-        )
-    })
+        },
+    )
     .into_element()
 }
 

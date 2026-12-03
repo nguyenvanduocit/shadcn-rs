@@ -226,6 +226,7 @@ const COMBOBOX_NAMES: Names = Names {
     list: "combobox-viewport",
     group: "combobox-group",
     heading: "combobox-group-heading",
+    heading_style: crate::command::GroupHeading::Combobox,
     item: "combobox-item",
     separator: "combobox-separator",
     empty: "combobox-empty",

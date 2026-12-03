@@ -5,8 +5,7 @@ use gui::{
 };
 use shadcn::{
     ButtonSize, ButtonVariant, CalendarDate, CalendarLayout, CalendarLocale, CalendarPicker, CalendarSystem,
-    MonthWidth, PopoverRoot, SelectModel, SelectSize, WeekdayFormat, button, calendar, input, input_time, label,
-    popover, select,
+    PopoverRoot, SelectModel, WeekdayFormat, button, calendar, input_time, label, popover, select,
 };
 
 use crate::{Render, Shot, demo, page, section};
@@ -187,14 +186,17 @@ fn framed<S: Styled>(d: S) -> S {
         ])
 }
 
-/// A labelled column (`flex flex-col gap-3`, the label `px-1`).
-fn labelled(name: &str, control: impl IntoElement) -> gui::Div {
-    div()
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
-        .gap(12.0)
-        .child(label(name).padding_x(4.0))
+fn labelled(name: &str, control: impl IntoElement) -> shadcn::FieldStack {
+    shadcn::field(shadcn::FieldOrientation::Vertical, false)
+        .child(shadcn::field_label(name.to_owned()))
         .child(control)
+}
+
+fn bordered(calendar: CalendarPicker) -> CalendarPicker {
+    calendar
+        .radius(10.0)
+        .border(1.0)
+        .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
 }
 
 /// A date picker's trigger and its popover calendar (`PopoverContent
@@ -222,10 +224,10 @@ pub fn render() -> Render {
     let picked = Signal::labeled("calendar picked", Some(today()));
 
     let date_time_open = Signal::labeled("date time open", false);
-    let date_time = Signal::labeled("date and time", Some(today()));
+    let date_time = Signal::labeled("date and time", None);
 
     let birth_open = Signal::labeled("birth open", false);
-    let birth = Signal::labeled("date of birth", Some(today()));
+    let birth = Signal::labeled("date of birth", None);
 
     let picker_open = Signal::labeled("picker open", false);
     let picker_date = Signal::labeled("picked date", None);
@@ -234,9 +236,7 @@ pub fn render() -> Render {
     let phrase_open = Signal::labeled("phrase open", false);
     let phrase_date = Signal::labeled("phrase date", parse_date(&phrase.text(), today()));
 
-    let persian = Signal::labeled("persian date", Some(today()));
-
-    let layout_select = Signal::labeled("calendar layout", Some("month-and-year".to_owned()));
+    let persian = Signal::labeled("persian date", CalendarDate::new(2025, 6, 12));
 
     let locale_select = Signal::labeled("calendar locale", Some("en-US".to_owned()));
     let system_select = Signal::labeled("calendar system", Some("gregory".to_owned()));
@@ -251,7 +251,6 @@ pub fn render() -> Render {
     };
 
     let _effect = &locale_sets_calendar;
-    let t = shadcn::use_theme();
     let chosen = text_bound(move || {
         picked.get().map_or_else(
             || "No day picked".to_owned(),
@@ -264,9 +263,10 @@ pub fn render() -> Render {
             .gap(8.0)
     };
 
-    let date_time_demo = div()
-        .display(Display::Flex)
-        .gap(16.0)
+    let date_time_demo = shadcn::field_group()
+        .flex_direction(FlexDirection::Row)
+        .max_width(320.0)
+        .margin_x(Length::Auto)
         .child(labelled(
             "Date",
             picker(
@@ -276,39 +276,46 @@ pub fn render() -> Render {
                     .justify_content(Justify::Between)
                     .font_weight(400)
                     .child(gui::text_bound(move || {
-                        date_time.get().map_or_else(|| "Select date".to_owned(), numeric)
+                        date_time.get().map_or_else(|| "Select date".to_owned(), long)
                     }))
                     .child(icon(Icon::ChevronDown)),
                 SideAlign::Start,
-                cal().model(date_time).on_change(move |_| date_time_open.set(false)),
+                cal()
+                    .layout(CalendarLayout::MonthAndYear)
+                    .model(date_time)
+                    .on_change(move |_| date_time_open.set(false)),
             ),
         ))
-        .child(labelled(
-            "Time",
-            input_time()
-                .default_value("10:30:00")
-                .background(crate::palette_color(shadcn::theme::ColorRole::Background)),
-        ));
+        .child(
+            labelled(
+                "Time",
+                input_time()
+                    .default_value("10:30:00")
+                    .background(crate::palette_color(shadcn::theme::ColorRole::Background)),
+            )
+            .width(128.0),
+        );
 
     let birth_demo = labelled(
         "Date of birth",
         picker(
             birth_open,
             button(ButtonVariant::Outline, ButtonSize::Default)
-                .width(192.0)
-                .justify_content(Justify::Between)
+                .width(pct(100.0))
+                .justify_content(Justify::Start)
                 .font_weight(400)
                 .child(gui::text_bound(move || {
                     birth.get().map_or_else(|| "Select date".to_owned(), numeric)
-                }))
-                .child(icon(Icon::ChevronDown)),
+                })),
             SideAlign::Start,
             cal()
                 .model(birth)
                 .on_change(move |_| birth_open.set(false))
                 .layout(CalendarLayout::MonthAndYear),
         ),
-    );
+    )
+    .width(176.0)
+    .margin_x(Length::Auto);
 
     let th = shadcn::use_theme();
     let picker_button = button(ButtonVariant::Outline, ButtonSize::Default);
@@ -316,8 +323,8 @@ pub fn render() -> Render {
     let picker_demo = picker(
         picker_open,
         picker_button
-            .width(240.0)
-            .justify_content(Justify::Start)
+            .width(212.0)
+            .justify_content(Justify::Between)
             .text_align(TextAlign::Left)
             .font_weight(400)
             .text_color(move || {
@@ -330,10 +337,10 @@ pub fn render() -> Render {
                     ColorRole::Foreground
                 })
             })
-            .child(icon(Icon::Calendar))
             .child(gui::text_bound(move || {
                 picker_date.get().map_or_else(|| "Pick a date".to_owned(), long)
-            })),
+            }))
+            .child(icon(Icon::ChevronDown)),
         SideAlign::Start,
         cal()
             .model(picker_date)
@@ -341,143 +348,67 @@ pub fn render() -> Render {
             .layout(CalendarLayout::MonthAndYear),
     );
 
-    let parsed = move || {
-        parse_date(&phrase.text(), today())
-            .map(two_digit_day)
-            .unwrap_or_default()
-    };
-    let sync = phrase;
-    let phrase_demo = div()
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
-        .gap(12.0)
-        .child(label("Schedule Date").padding_x(4.0))
+    let _parsed_phrase = Effect::new(move || {
+        if let Some(date) = parse_date(&phrase.text(), today()) {
+            phrase_date.set(Some(date));
+        }
+    });
+    let phrase_demo = shadcn::field(shadcn::FieldOrientation::Vertical, false)
+        .max_width(320.0)
+        .margin_x(Length::Auto)
+        .child(shadcn::field_label("Schedule Date"))
         .child(
             div()
-                .position(Position::Relative)
-                .display(Display::Flex)
-                .gap(8.0)
-                .child(
-                    input()
-                        .field(phrase)
-                        .background(crate::palette_color(shadcn::theme::ColorRole::Background))
-                        .padding_right(40.0)
-                        .placeholder("Tomorrow or next week"),
-                )
-                .child(
-                    picker(
-                        phrase_open,
-                        button(ButtonVariant::Ghost, ButtonSize::Default)
-                            .size(24.0)
-                            .padding(0.0)
-                            .named("date-picker")
-                            .child(icon(Icon::Calendar).size(14.0))
-                            // The calendar opens on the day the phrase names.
-                            .on_click(move |_| phrase_date.set(parse_date(&sync.text(), today()))),
-                        SideAlign::End,
-                        {
-                            cal()
-                                .model(phrase_date)
-                                .on_change(move |d| {
-                                    if let Some(d) = d {
-                                        phrase.set_text(two_digit_day(d));
-                                    }
-                                    phrase_open.set(false);
-                                })
-                                .initial_focus()
-                        },
-                    )
-                    .position(Position::Absolute)
-                    .top(6.0)
-                    .right(8.0),
-                ),
-        )
-        .child(gui::component::dynamic_view(parsed, move |day| {
-            text("Your post will be published on ")
-                .span(span(day.clone()).font_weight(500))
-                .span(".")
-                .padding_x(4.0)
-                .text_size(14.0)
-                .line_height(20.0)
-                .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
-        }));
-
-    let persian_day = move || persian.get().unwrap_or_else(today);
-    let (system, locale) = (CalendarSystem::Persian, CalendarLocale::FaIr);
-    let persian_demo = div()
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
-        .child(framed(
-            cal()
-                .model(persian)
-                .layout(CalendarLayout::MonthAndYear)
-                .rtl(true)
-                .calendar(system, locale),
-        ))
-        .child(
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .justify_content(Justify::Center)
-                .align_items(Align::Center)
-                .gap(8.0)
-                .child(gui::text_bound(move || {
-                    let fields = system.fields(persian_day());
-                    format!("{}/{}/{}", fields.year(), fields.month(), fields.day())
-                }))
-                .child(gui::text_bound(move || {
-                    format!(
-                        "{} {}",
-                        locale.month(system, persian_day(), MonthWidth::Short),
-                        locale.year(system, persian_day())
-                    )
-                })),
-        );
-
-    let layout = move || match layout_select.get().as_deref() {
-        Some("month-only") => CalendarLayout::MonthOnly,
-        Some("year-only") => CalendarLayout::YearOnly,
-        _ => CalendarLayout::MonthAndYear,
-    };
-    let year_and_month_demo = div()
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
-        .gap(16.0)
-        .child(framed(
-            cal()
-                .default_value(Some(today()))
-                .layout(layout)
-                .disable_days_outside_current_view(true),
-        ))
-        .child(labelled(
-            "Dropdown",
-            select(layout_select, |cx| {
-                vec![
-                    cx.value("Dropdown"),
-                    cx.content(|g| {
-                        vec![
-                            g.item("month-and-year", "Month and Year").finish(),
-                            g.item("month-only", "Month Only").finish(),
-                            g.item("year-only", "Year Only").finish(),
-                        ]
-                    })
-                    .finish(),
-                ]
-            })
-            .size(SelectSize::Sm)
-            .when(true, |s| {
-                // Over the trigger's rest: its dark hover fill stays over it.
-                let i = s.node_interaction();
-                s.background(move || {
-                    if t.colors().dark && i.is_some_and(|i| i.hovered()) {
-                        t.colors().input.opacity(0.5)
+                .on_key_down(move |key| {
+                    if key.is(NamedKey::ArrowDown) {
+                        phrase_open.set(true);
+                        true
                     } else {
-                        t.colors().background
+                        false
                     }
                 })
-            })
-            .width(pct(100.0)),
+                .child(
+                    shadcn::input_group(shadcn::input_group_input(&phrase).placeholder("Tomorrow or next week")).addon(
+                        shadcn::input_group_addon(shadcn::InputGroupAlign::InlineEnd).button(picker(
+                            phrase_open,
+                            shadcn::input_group_button(ButtonVariant::Ghost, shadcn::InputGroupButtonSize::IconXs)
+                                .named("date-picker")
+                                .aria_label("Select date")
+                                .child(icon(Icon::Calendar)),
+                            SideAlign::End,
+                            cal()
+                                .model(phrase_date)
+                                .layout(CalendarLayout::MonthAndYear)
+                                .on_change(move |date: Option<CalendarDate>| {
+                                    phrase.set_text(date.map(two_digit_day).unwrap_or_default());
+                                    phrase_open.set(false);
+                                })
+                                .initial_focus(),
+                        )),
+                    ),
+                ),
+        )
+        .child(gui::component::dynamic_view(
+            move || phrase_date.get().map(two_digit_day).unwrap_or_default(),
+            move |day| {
+                text("Your post will be published on ")
+                    .span(span(day.clone()).font_weight(500))
+                    .span(".")
+                    .padding_x(4.0)
+                    .text_size(14.0)
+                    .line_height(20.0)
+                    .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
+            },
         ));
+
+    let persian_demo = bordered(
+        cal()
+            .model(persian)
+            .font_family(FontFamily::INTER.names(&["Vazirmatn"]))
+            .rtl(true)
+            .calendar(CalendarSystem::Persian, CalendarLocale::FaIr),
+    );
+    let year_and_month_demo = bordered(cal().layout(CalendarLayout::MonthAndYear));
 
     let tag = move || locale_select.get().unwrap_or_default();
     let shown_system = move || {
@@ -575,13 +506,7 @@ pub fn render() -> Render {
                     .gap(8.0)
                     .child(demo(
                         "CalendarDemo.vue",
-                        framed(
-                            cal()
-                                .model(picked)
-                                .min(CalendarDate::new(1925, 1, 1).unwrap_or_else(today))
-                                .max(CalendarDate::new(2035, 1, 1).unwrap_or_else(today))
-                                .layout(CalendarLayout::MonthAndYear),
-                        ),
+                        bordered(cal().model(picked).layout(CalendarLayout::MonthAndYear)),
                     ))
                     .child(
                         chosen
@@ -651,7 +576,6 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("year select to December 2025")?;
     pickers(s)?;
     time_field(s)?;
-    layouts(s)?;
     systems(s)
 }
 
@@ -724,21 +648,6 @@ fn pickers(s: &mut Shot) -> Result<(), ScenarioError> {
     let (x, y) = last_text(s, "3")?;
     s.click(x, y);
     s.frame("phrase is November 03, 2026")?;
-    Ok(())
-}
-
-fn layouts(s: &mut Shot) -> Result<(), ScenarioError> {
-    let (x, y) = reveal(s, "Month and Year")?;
-    s.click(x, y);
-    s.frame("layout select open")?;
-    s.click_text("Month Only")?;
-    place(s, "Dropdown", 560.0)?;
-    s.frame("month only")?;
-    s.click_text("Month Only")?;
-    s.frame("layout select open again")?;
-    let (x, y) = last_text(s, "Year Only")?;
-    s.click(x, y);
-    s.frame("year only")?;
     Ok(())
 }
 

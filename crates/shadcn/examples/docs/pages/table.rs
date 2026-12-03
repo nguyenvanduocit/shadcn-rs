@@ -2,9 +2,8 @@ use gui::prelude::*;
 use gui::{Div, Element, Icon, ScenarioError, SideAlign, Signal, TextField, Track, div, icon};
 use shadcn::{
     ButtonSize, ButtonVariant, CheckedState, MenuItem, button, checkbox, dropdown_menu, dropdown_menu_checkbox_item,
-    dropdown_menu_content, dropdown_menu_item, dropdown_menu_label, dropdown_menu_separator, dropdown_menu_trigger,
-    input, table, table_body, table_caption, table_cell, table_empty, table_footer, table_head, table_header,
-    table_row,
+    dropdown_menu_content, dropdown_menu_group, dropdown_menu_item, dropdown_menu_label, dropdown_menu_trigger, input,
+    table, table_body, table_caption, table_cell, table_empty, table_footer, table_head, table_header, table_row,
 };
 
 use crate::{Render, Shot, demo, page, section};
@@ -21,11 +20,11 @@ const INVOICES: [(&str, &str, &str, &str); 7] = [
 
 /// `DataTableDemo.vue`'s payments: id, amount in dollars, status, email.
 const PAYMENTS: [(&str, u32, &str, &str); 5] = [
-    ("m5gr84i9", 316, "success", "ken99@yahoo.com"),
-    ("3u1reuv4", 242, "success", "Abe45@gmail.com"),
-    ("derv1ws0", 837, "processing", "Monserrat44@gmail.com"),
-    ("5kma53ae", 874, "success", "Silas22@gmail.com"),
-    ("bhqecj4p", 721, "failed", "carmella@hotmail.com"),
+    ("m5gr84i9", 316, "success", "ken99@example.com"),
+    ("3u1reuv4", 242, "success", "Abe45@example.com"),
+    ("derv1ws0", 837, "processing", "Monserrat44@example.com"),
+    ("5kma53ae", 874, "success", "Silas22@example.com"),
+    ("bhqecj4p", 721, "failed", "carmella@example.com"),
 ];
 
 /// TanStack's default `pageSize`.
@@ -43,19 +42,6 @@ enum Column {
 
 impl Column {
     const ALL: [Self; 5] = [Self::Select, Self::Status, Self::Email, Self::Amount, Self::Actions];
-
-    /// Its share of the row. HTML's auto table layout gives each column its
-    /// widest cell and shares the rest by those widths, which gui's grid
-    /// cannot measure; these are the widths Chrome lays the demo out at.
-    fn track(self) -> Track {
-        Track::Fr(match self {
-            Self::Select => 44.0,
-            Self::Status => 164.1,
-            Self::Email => 335.8,
-            Self::Amount => 134.1,
-            Self::Actions => 88.0,
-        })
-    }
 }
 
 /// What the data table keeps: TanStack's filter, sorting, selection,
@@ -150,7 +136,7 @@ fn data_table(dt: &DataTable) -> impl IntoElement {
 fn payments_view(dt: DataTable) -> Div {
     let t = shadcn::use_theme();
     let columns = move || Column::ALL.into_iter().filter(|&c| dt.visible(c)).collect::<Vec<_>>();
-    let tracks = move || columns().into_iter().map(Column::track).collect::<Vec<_>>();
+    let tracks = move || vec![Track::Auto; columns().len()];
     let filtered = gui::Computed::new(move || dt.filtered());
     let page = gui::Computed::new(move || {
         filtered.with(|rows| {
@@ -198,7 +184,7 @@ fn payments_view(dt: DataTable) -> Div {
                     button(ButtonVariant::Ghost, ButtonSize::Default)
                         .on_click(move |_| sorted.update(|s| *s = Some(*s == Some(false))))
                         .child("Email")
-                        .child(icon(Icon::ArrowUpDown).margin_left(8.0).size(16.0)),
+                        .child(icon(Icon::ArrowUpDown)),
                 )
                 .align_items(Align::Start)
                 .into_element()
@@ -238,24 +224,28 @@ fn payments_view(dt: DataTable) -> Div {
                 table_cell(
                     dropdown_menu()
                         .child(dropdown_menu_trigger(
-                            button(ButtonVariant::Ghost, ButtonSize::Default)
-                                .height(32.0)
-                                .width(32.0)
-                                .padding(0.0)
-                                .child(icon(Icon::Ellipsis).size(16.0)),
+                            button(ButtonVariant::Ghost, ButtonSize::IconXs)
+                                .aria_label(Some("Open menu".to_owned()))
+                                .child(icon(Icon::Ellipsis)),
                         ))
                         .child(
                             dropdown_menu_content()
                                 .align(SideAlign::End)
-                                .child(dropdown_menu_label("Actions", false))
+                                .width(160.0)
                                 .child(
-                                    dropdown_menu_item("Copy payment ID", MenuItem::default())
-                                        .on_select(move |_| gui::clipboard::write(id.to_owned(), (), copied))
-                                        .child("Copy payment ID"),
+                                    dropdown_menu_group()
+                                        .child(dropdown_menu_label("Actions", false))
+                                        .child(
+                                            dropdown_menu_item("Copy payment ID", MenuItem::default())
+                                                .on_select(move |_| gui::clipboard::write(id.to_owned(), (), copied))
+                                                .child("Copy payment ID"),
+                                        ),
                                 )
-                                .child(dropdown_menu_separator())
-                                .child(menu_for("View customer"))
-                                .child(menu_for("View payment details")),
+                                .child(
+                                    dropdown_menu_group()
+                                        .child(menu_for("View customer"))
+                                        .child(menu_for("View payment details")),
+                                ),
                         ),
                 )
                 .align_items(Align::Start)
@@ -310,7 +300,7 @@ fn payments_view(dt: DataTable) -> Div {
                         .child(dropdown_menu_trigger(
                             button(ButtonVariant::Outline, ButtonSize::Default)
                                 .child("Columns")
-                                .child(icon(Icon::ChevronDown).margin_left(8.0).size(16.0)),
+                                .child(icon(Icon::ChevronDown)),
                         ))
                         .child(dropdown_menu_content().align(SideAlign::End).children(
                             hideable.map(|(name, shown)| {
@@ -322,6 +312,7 @@ fn payments_view(dt: DataTable) -> Div {
         .child(
             div()
                 .radius(8.0)
+                .overflow(Overflow::Hidden)
                 .border(1.0)
                 .border_color(move || t.color(shadcn::theme::ColorRole::Border))
                 .child(
@@ -433,10 +424,10 @@ pub fn render() -> Render {
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("default")?;
-    let (x, y) = s.locate("monserrat44@gmail.com")?;
+    let (x, y) = s.locate("monserrat44@example.com")?;
     s.hover(x, y);
     s.frame("hover row")?;
-    let (_, y) = s.locate("ken99@yahoo.com")?;
+    let (_, y) = s.locate("ken99@example.com")?;
     let (cx, cy) = s
         .last()
         .nodes
@@ -456,8 +447,8 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("sorted by email descending")?;
     let (fx, fy) = s.locate("Filter emails...")?;
     s.click(fx, fy);
-    s.type_text("gmail");
-    s.frame("filtered to gmail")?;
+    s.type_text("silas");
+    s.frame("filtered to silas")?;
     s.type_text("zzz");
     s.frame("no results")?;
     s.click_text("Columns")?;

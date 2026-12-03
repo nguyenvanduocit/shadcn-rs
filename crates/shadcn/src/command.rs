@@ -24,8 +24,9 @@ use gui::{Bind, Callback, Div, Icon, Model, Text, TextField, div, icon, provide,
 use primitives::command::{Command, CommandList as ListModel, Row, options_of};
 pub use primitives::command::{CommandItem, CommandSection};
 
+use crate::design::TextRole;
 use crate::focus::StateLook;
-use crate::theme::{ColorRole, Tone, use_theme};
+use crate::theme::{ColorRole, TextStep, Tone, use_theme};
 
 /// What the rows of a list are named (`command-item`, `combobox-item`, …).
 #[derive(Clone, Copy)]
@@ -33,6 +34,7 @@ pub(crate) struct Names {
     pub list: &'static str,
     pub group: &'static str,
     pub heading: &'static str,
+    pub heading_style: GroupHeading,
     pub item: &'static str,
     pub separator: &'static str,
     pub empty: &'static str,
@@ -42,10 +44,37 @@ const COMMAND_NAMES: Names = Names {
     list: "command-list",
     group: "command-group",
     heading: "command-group-heading",
+    heading_style: GroupHeading::Command,
     item: "command-item",
     separator: "command-separator",
     empty: "command-empty",
 };
+
+#[derive(Clone, Copy)]
+pub(crate) enum GroupHeading {
+    Command,
+    Combobox,
+}
+
+impl Names {
+    fn group_heading(self, label: &str) -> Div {
+        let (theme, design) = (use_theme(), crate::use_design());
+        let padding = move || match self.heading_style {
+            GroupHeading::Command => design.command().heading_padding,
+            GroupHeading::Combobox => design.command().combobox_label_padding,
+        };
+        div()
+            .named(self.heading)
+            .provide_content(theme.bind_text(move || match self.heading_style {
+                GroupHeading::Command => design.command().heading_text,
+                GroupHeading::Combobox => TextRole::step(TextStep::Xs, 400),
+            }))
+            .text_color(theme.bind_ink(Tone::role(ColorRole::MutedForeground)))
+            .padding_x(move || padding()[0])
+            .padding_y(move || padding()[1])
+            .child(label.to_owned())
+    }
+}
 
 /// What a list joining a command does as it is set up (a combobox reads its
 /// options through it).
@@ -174,7 +203,7 @@ impl CommandRoot {
 /// takes the list's keys. Give it a [`command_input`] and a [`command_list`].
 #[must_use]
 pub fn command() -> CommandRoot {
-    let t = use_theme();
+    let (t, design) = (use_theme(), crate::use_design());
     let root = div()
         .named("command")
         .background(move || t.colors().popover)
@@ -184,7 +213,8 @@ pub fn command() -> CommandRoot {
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .overflow(Overflow::Hidden)
-        .radius(8.0);
+        .padding(move || if design.flush_menu() { 0.0 } else { 4.0 })
+        .radius(move || t.corner(design.command().corner));
     CommandRoot {
         props: CommandProps::default(),
         root,
@@ -221,9 +251,8 @@ impl IntoElement for CommandRoot {
     }
 }
 
-/// The search box: `flex h-9 items-center gap-2 border-b px-3`, a faded
-/// search icon and the input (`h-10 py-3 text-sm`, no outline), focused as
-/// it mounts (`auto-focus`).
+/// The search field and its leading icon, focused on mount. The active design
+/// supplies the field height, corner and inset and the surrounding menu frame.
 #[must_use]
 #[track_caller]
 pub fn command_input(placeholder: &str) -> gui::ComponentElement {
@@ -231,15 +260,22 @@ pub fn command_input(placeholder: &str) -> gui::ComponentElement {
     let placeholder = placeholder.to_owned();
     let t = use_theme();
     let design = crate::use_design();
+    let inset = move || if design.flush_menu() { 0.0 } else { 4.0 };
     let root = div()
         .named("command-input-wrapper")
+        .padding_x(inset)
+        .padding_top(inset)
+        .border_bottom(move || if design.flush_menu() { 1.0 } else { 0.0 })
+        .border_color(move || t.colors().border);
+    let group = div()
         .display(Display::Flex)
-        .height(36.0)
+        .height(move || design.command().input_height)
         .align_items(Align::Center)
-        .gap(8.0)
-        .border_bottom(1.0)
-        .border_color(move || t.colors().border)
-        .padding_x(move || if design.flush_menu() { 0.0 } else { 12.0 })
+        .radius(move || t.corner(design.command().input_corner))
+        .padding_left(move || design.command().input_start)
+        .border(move || if design.flush_menu() { 0.0 } else { 1.0 })
+        .border_color(move || t.color(ColorRole::Input).opacity(0.3))
+        .background(move || t.color(ColorRole::Input).opacity(0.3))
         .child(icon(Icon::Search).flex_shrink(0.0).opacity(0.5));
     once::component(move || {
         let cmd = CommandContext::find_at("command_input", "command", at);
@@ -253,18 +289,16 @@ pub fn command_input(placeholder: &str) -> gui::ComponentElement {
         let t = use_theme();
         let input = text_input(&cmd.search)
             .named("command-input")
+            .provide_content(t.bind_text(move || design.text().field))
             .placeholder(placeholder)
             .placeholder_color(move || t.colors().muted_foreground)
             .selection_color(move || t.colors().primary.opacity(0.35))
             .display(Display::Flex)
-            .height(40.0)
-            .width(pct(100.0))
-            .radius(8.0)
-            .padding_y(12.0)
-            .text_size(14.0)
-            .line_height(20.0)
+            .flex(Flex::grow(1.0))
+            .min_width(0.0)
+            .padding_left(6.0)
             .with_interaction(|d, i| d.cursor_disabled(i).dim_disabled(i, 0.5));
-        root.child(cmd.cmd.field(input)).into_element()
+        root.child(group.child(cmd.cmd.field(input))).into_element()
     })
 }
 
@@ -289,7 +323,7 @@ pub fn command_list(
         footer: Arc::new(Vec::new()),
         on_select: None,
         row: Rc::new(row),
-        max_h: Some(300.0),
+        max_h: Some(288.0),
         names: COMMAND_NAMES,
         reported_as: ("command_list", "command"),
     }
@@ -542,17 +576,7 @@ impl Rows<'_> {
                     .get(section)
                     .and_then(CommandSection::heading)
                     .unwrap_or_default();
-                group_part(section, true, false).child(
-                    div()
-                        .named(names.heading)
-                        .padding_x(8.0)
-                        .padding_y(6.0)
-                        .text_size(12.0)
-                        .line_height(16.0)
-                        .font_weight(500)
-                        .text_color(th.bind_ink(Tone::role(ColorRole::MutedForeground)))
-                        .child(heading.to_owned()),
-                )
+                group_part(section, true, false).child(names.group_heading(heading))
             }
             Row::Item {
                 section,
@@ -607,28 +631,28 @@ impl Rows<'_> {
 }
 
 pub(crate) fn command_empty_box(message: &str) -> Div {
+    let (theme, design) = (use_theme(), crate::use_design());
     div()
         .padding_y(24.0)
         .text_align(TextAlign::Center)
-        .text_size(14.0)
-        .line_height(20.0)
+        .provide_content(theme.bind_text(move || design.text().body))
         .child(message.to_owned())
 }
 
 /// The look of an item: `relative flex cursor-default items-center gap-2
 /// rounded-sm px-2 py-1.5 text-sm select-none`.
 pub(crate) fn command_item_row() -> Div {
+    let (theme, design) = (use_theme(), crate::use_design());
     div()
         .position(Position::Relative)
         .display(Display::Flex)
         .cursor(Cursor::Default)
         .align_items(Align::Center)
         .gap(8.0)
-        .radius(6.0)
-        .padding_x(8.0)
-        .padding_y(6.0)
-        .text_size(14.0)
-        .line_height(20.0)
+        .radius(move || theme.corner(design.command().item))
+        .padding_x(move || design.command().item_padding[0])
+        .padding_y(move || design.command().item_padding[1])
+        .provide_content(theme.bind_text(move || design.text().list_item))
 }
 
 /// `bg-border -mx-1 h-px`.
@@ -667,6 +691,36 @@ mod tests {
     use gui::{KeyEvent, Modifiers, NamedKey, Scenario, Signal, text};
 
     const ITEMS: usize = 10_000;
+
+    #[test]
+    fn command_row_uses_each_presets_insets_without_remounting() {
+        use crate::design::{LYRA, MAIA, NOVA, VEGA};
+        use gui::inspect::OUTSIDE;
+
+        let mut scene = Scenario::measuring(
+            || {
+                div()
+                    .child(command_item_row().named("row").child("Item"))
+                    .into_element()
+            },
+            200,
+            100,
+            1.0,
+        )
+        .unwrap();
+        scene.settle().unwrap();
+        let id = scene.last().nodes.iter().find(|n| n.name == Some("row")).unwrap().id;
+        let counts = gui::component::stats();
+        for (preset, x, y) in [(MAIA, 12.0, 8.0), (NOVA, 8.0, 6.0), (LYRA, 8.0, 8.0), (VEGA, 8.0, 6.0)] {
+            scene.act(preset.name, || crate::use_design().set(preset.clone()));
+            scene.settle().unwrap();
+            let row = scene.last().nodes.iter().find(|n| n.name == Some("row")).unwrap();
+            let bounds = row.bounds(OUTSIDE);
+            let content = row.content_box(OUTSIDE);
+            assert_eq!((row.id, content.x - bounds.x, content.y - bounds.y), (id, x, y));
+            assert_eq!(gui::component::stats(), counts);
+        }
+    }
 
     gui::engine_local! {
         /// The context the probe found (the live frame's: a cold frame's is put back).

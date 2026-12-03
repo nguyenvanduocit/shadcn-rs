@@ -1,9 +1,9 @@
 use gui::prelude::*;
-use gui::{Icon, Modifiers, NamedKey, ScenarioError, Signal, div, icon, text_bound};
+use gui::{Modifiers, NamedKey, ScenarioError, Signal, div, text_bound};
 use shadcn::{
-    MenuItem, context_menu, context_menu_checkbox_item, context_menu_content, context_menu_item, context_menu_label,
-    context_menu_radio_group, context_menu_radio_item, context_menu_separator, context_menu_shortcut, context_menu_sub,
-    context_menu_sub_content, context_menu_sub_trigger, context_menu_trigger,
+    MenuItem, context_menu, context_menu_checkbox_item, context_menu_content, context_menu_group, context_menu_item,
+    context_menu_label, context_menu_radio_group, context_menu_radio_item, context_menu_separator,
+    context_menu_shortcut, context_menu_sub, context_menu_sub_content, context_menu_sub_trigger, context_menu_trigger,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -16,59 +16,56 @@ pub fn render() -> Render {
     let t = shadcn::use_theme();
     let act = |name: &'static str| move |_| last.set(name.to_owned());
     let item = |name: &'static str, opts: MenuItem| context_menu_item(name, opts).on_select(act(name)).child(name);
-    let with_icon = |glyph: Icon, name: &'static str, opts: MenuItem| {
-        let muted = opts.variant == shadcn::MenuItemVariant::Default;
-        context_menu_item(name, opts)
-            .on_select(act(name))
-            .child(icon(glyph).when(muted, |i| {
-                i.text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground))
-            }))
-            .child(name)
-    };
-
-    let content = context_menu_content()
-        .width(208.0)
-        .child(item("Back", MenuItem::INSET).child(context_menu_shortcut("⌘[")))
-        .child(item("Forward", MenuItem::DISABLED.inset(true)).child(context_menu_shortcut("⌘]")))
-        .child(item("Reload", MenuItem::INSET).child(context_menu_shortcut("⌘R")))
+    let submenu = context_menu_sub()
+        .child(context_menu_sub_trigger("More Tools", MenuItem::default()))
         .child(
-            context_menu_sub()
-                .child(context_menu_sub_trigger("More Tools", MenuItem::INSET))
+            context_menu_sub_content()
+                .width(176.0)
                 .child(
-                    context_menu_sub_content()
-                        .width(176.0)
-                        .child(item("Save Page...", MenuItem::INSET).child(context_menu_shortcut("⇧⌘S")))
-                        .child(with_icon(Icon::Plus, "Create Shortcut...", MenuItem::default()))
-                        .child(item("Name Window...", MenuItem::INSET))
-                        .child(context_menu_separator())
-                        .child(with_icon(Icon::Code2, "Developer Tools", MenuItem::default()))
-                        .child(context_menu_separator())
-                        .child(with_icon(Icon::Trash, "Delete", MenuItem::DESTRUCTIVE)),
-                ),
+                    context_menu_group()
+                        .child(item("Save Page...", MenuItem::default()))
+                        .child(item("Create Shortcut...", MenuItem::default()))
+                        .child(item("Name Window...", MenuItem::default())),
+                )
+                .child(context_menu_separator())
+                .child(context_menu_group().child(item("Developer Tools", MenuItem::default())))
+                .child(context_menu_separator())
+                .child(context_menu_group().child(item("Delete", MenuItem::DESTRUCTIVE))),
+        );
+    let content = context_menu_content()
+        .width(192.0)
+        .child(
+            context_menu_group()
+                .child(item("Back", MenuItem::default()).child(context_menu_shortcut("⌘[")))
+                .child(item("Forward", MenuItem::DISABLED).child(context_menu_shortcut("⌘]")))
+                .child(item("Reload", MenuItem::default()).child(context_menu_shortcut("⌘R")))
+                .child(submenu),
         )
         .child(context_menu_separator())
         .child(
-            context_menu_checkbox_item("Show Bookmarks", false)
-                .model(bookmarks)
-                .child(context_menu_shortcut("⌘⇧B")),
+            context_menu_group()
+                .child(context_menu_checkbox_item("Show Bookmarks", false).model(bookmarks))
+                .child(context_menu_checkbox_item("Show Full URLs", false).model(full_urls)),
         )
-        .child(context_menu_checkbox_item("Show Full URLs", false).model(full_urls))
         .child(context_menu_separator())
         .child(
-            context_menu_radio_group()
-                .model(person)
-                .child(context_menu_label("People", true))
-                .child(context_menu_radio_item("Pedro Duarte", "pedro", false))
-                .child(context_menu_radio_item("Colm Tuite", "colm", false)),
+            context_menu_group().child(
+                context_menu_radio_group()
+                    .model(person)
+                    .child(context_menu_label("People", false))
+                    .child(context_menu_radio_item("Pedro Duarte", "pedro", false))
+                    .child(context_menu_radio_item("Colm Tuite", "colm", false)),
+            ),
         );
 
     let area = div()
         .display(Display::Flex)
-        .height(150.0)
-        .width(300.0)
+        .aspect_ratio(16.0 / 9.0)
+        .width(pct(100.0))
+        .max_width(320.0)
         .align_items(Align::Center)
         .justify_content(Justify::Center)
-        .radius(8.0)
+        .radius(14.0)
         // `border-dashed`: gui strokes borders solid only.
         .border(1.0)
         .border_color(move || t.color(shadcn::theme::ColorRole::Border))
@@ -80,7 +77,11 @@ pub fn render() -> Render {
         gui::column(|lay| {
             lay.hug(demo(
                 "ContextMenuDemo.vue",
-                context_menu().child(context_menu_trigger(area)).child(content),
+                context_menu()
+                    .width(pct(100.0))
+                    .max_width(320.0)
+                    .child(context_menu_trigger(area))
+                    .child(content),
             ));
             lay.hug(
                 text_bound(move || {

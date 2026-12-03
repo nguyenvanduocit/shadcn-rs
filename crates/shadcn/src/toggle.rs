@@ -155,6 +155,7 @@ pub fn toggle_variants<V, S, O>(
     let on = gui::Computed::new(move || on.get());
     let t = use_theme();
     let i = Interaction::new();
+    let text = t.bind_text(move || design.text().control.get(size.get()));
     let d = div()
         .named("toggle")
         .interaction(i)
@@ -166,9 +167,14 @@ pub fn toggle_variants<V, S, O>(
         // vega `cn-toggle`: `gap-1 rounded-md` (style-vega.css:1254).
         .gap(4.0)
         .radius(move || t.corner(design.corners().control.get(size.get())))
-        .text_size(14.0)
-        .line_height(20.0)
-        .font_weight(500)
+        .provide_content(move || {
+            let glyph = if size.get() == crate::design::Size::Sm {
+                design.toggle().small_glyph
+            } else {
+                design.spacing().glyph.get(size.get())
+            };
+            text().icon_size(Some(glyph))
+        })
         .nowrap(true)
         .dim_disabled(i, 0.5)
         .border(move || if outline.get() { 1.0 } else { 0.0 })
@@ -193,7 +199,7 @@ pub fn toggle_variants<V, S, O>(
         .background(move || {
             let t = t.colors();
             if on.get() {
-                Some(t.accent)
+                Some(t.muted)
             } else if i.hovered() {
                 Some(if outline.get() { t.accent } else { t.muted })
             } else {
@@ -218,4 +224,57 @@ pub fn toggle_variants<V, S, O>(
     d.height(move || side.get())
         .min_width(move || side.get())
         .padding_x(move || design.toggle_padding().get(size.get()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pressed_fill_uses_muted_with_a_distinct_accent() -> Result<(), gui::ScenarioError> {
+        let mut scene = gui::Scenario::measuring(
+            || {
+                toggle(ToggleVariant::Outline, ToggleSize::Default)
+                    .pressed(true)
+                    .child("On")
+                    .into_element()
+            },
+            160,
+            60,
+            1.0,
+        )?;
+        let theme = use_theme();
+        for preset in [
+            &crate::design::VEGA,
+            &crate::design::NOVA,
+            &crate::design::MAIA,
+            &crate::design::LYRA,
+        ] {
+            scene.act("select preset", || crate::use_design().set(preset.clone()));
+            for scheme in [crate::Scheme::Light, crate::Scheme::Dark] {
+                scene.act("distinct accent", || {
+                    theme.update(|t| {
+                        t.scheme = scheme;
+                        t.colors.light.accent = t.colors.light.destructive;
+                        t.colors.dark.accent = t.colors.dark.destructive;
+                    })
+                });
+                scene.settle()?;
+                let node = scene
+                    .last()
+                    .nodes
+                    .iter()
+                    .find(|n| n.name == Some("toggle") && n.look.background.is_some())
+                    .expect("toggle");
+                assert_ne!(theme.colors().muted, theme.colors().accent);
+                assert_eq!(
+                    node.look.background,
+                    Some(theme.colors().muted),
+                    "{} {scheme:?}",
+                    preset.name
+                );
+            }
+        }
+        Ok(())
+    }
 }

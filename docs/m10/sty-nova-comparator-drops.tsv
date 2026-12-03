@@ -1,0 +1,5 @@
+# Nova, light. Approved D185 floor before the background comparator correction and score after the correction.
+# page	demo	old	new	reason
+bubble	BubbleTooltipDemo.vue	77.1	76.7	comparator background fix
+code-block	CodeBlockAnsiDemo.vue	97.7	97.5	comparator background fix
+message-scroller	MessageScrollerOpeningPositionDemo.vue	68.1	66.3	comparator background fix

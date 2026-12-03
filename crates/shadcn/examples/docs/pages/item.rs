@@ -57,7 +57,7 @@ fn initial(login: &str) -> String {
     login.chars().take(1).collect()
 }
 
-/// `ItemDemo` and `ItemSizeDemo`: a basic item and a small link item.
+/// A basic item and a small link item.
 fn sizes() -> gui::Div {
     div()
         .display(Display::Flex)
@@ -114,29 +114,31 @@ pub fn render() -> Render {
             (
                 ItemVariant::Default,
                 "Default Variant",
-                "Standard styling with subtle background and borders.",
+                "Transparent background with no border.",
             ),
             (
                 ItemVariant::Outline,
                 "Outline Variant",
-                "Outlined style with clear borders and transparent background.",
+                "Outlined style with a visible border.",
             ),
             (
                 ItemVariant::Muted,
                 "Muted Variant",
-                "Subdued appearance with muted colors for secondary content.",
+                "Muted background for secondary content.",
             ),
         ]
         .map(|(v, title, description)| {
             shadcn::item(v, ItemSize::Default, |item| {
-                item.content(|content| content.title(title).description(description))
-                    .actions(|actions| actions.child(open("Open")))
+                item.media_described(ItemMediaVariant::Icon, |media| media.child(icon(Icon::Inbox)))
+                    .content(|content| content.title(title).description(description))
             })
         }) {
             lay.hug(child);
         }
     })
-    .gap(24.0);
+    .gap(24.0)
+    .width(pct(100.0))
+    .max_width(448.0);
 
     let rabbit = image_of("evilrabbit");
     let avatar_demo = div()
@@ -187,80 +189,67 @@ pub fn render() -> Render {
             .actions(|actions| actions.child(open("Invite")))
         }));
 
-    let last = PEOPLE.len().saturating_sub(1);
-    let group = div()
-        .display(Display::Flex)
-        .width(pct(100.0))
-        .max_width(448.0)
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
-        .gap(24.0)
-        .child(shadcn::item_group(|group| {
-            PEOPLE.iter().enumerate().fold(group, |group, (i, (login, email))| {
-                let row = shadcn::item(ItemVariant::Default, ItemSize::Default, |item| {
-                    item.media_described(ItemMediaVariant::Default, |media| {
-                        media.child(person(image_of(login), &initial(login)).filters(Filter::Grayscale(1.0)))
-                    })
-                    .content(|content| content.gap(4.0).title(*login).description(*email))
-                    .actions(|actions| {
-                        actions.child(
-                            button(ButtonVariant::Ghost, ButtonSize::Icon)
-                                .radius(9999.0)
-                                .child(icon(Icon::Plus)),
-                        )
-                    })
-                });
-                group.child(row).when(i != last, |group| group.separator())
-            })
-        }));
+    let group = shadcn::item_group(|group| {
+        PEOPLE.iter().fold(group, |group, (login, email)| {
+            let row = shadcn::item(ItemVariant::Outline, ItemSize::Default, |item| {
+                item.media_described(ItemMediaVariant::Default, |media| {
+                    media.child(person(image_of(login), &initial(login)).filters(Filter::Grayscale(1.0)))
+                })
+                .content(|content| content.gap(4.0).title(*login).description(*email))
+                .actions(|actions| {
+                    actions.child(
+                        button(ButtonVariant::Ghost, ButtonSize::Icon)
+                            .radius(9999.0)
+                            .child(icon(Icon::Plus)),
+                    )
+                })
+            });
+            group.child(row)
+        })
+    })
+    .width(pct(100.0))
+    .max_width(384.0);
 
-    // `--radius: 0.65rem` on the content: its own corners (`rounded-md`),
-    // its rows' (`rounded-sm`) and the items' (`rounded-md`) follow it.
-    let r: f32 = 0.65 * 16.0;
-    let menu = dropdown_menu_content()
-        .align(SideAlign::End)
-        .width(288.0)
-        .radius(r * 0.8)
-        .children(PEOPLE.iter().map(move |(login, email)| {
-            dropdown_menu_item(login, MenuItem::default())
-                .padding(0.0)
-                .radius(r * 0.6)
-                .child(shadcn::item(ItemVariant::Default, ItemSize::Sm, |item| {
-                    item.width(pct(100.0))
-                        .padding(8.0)
-                        .radius(r * 0.8)
-                        .media_described(ItemMediaVariant::Default, |media| {
-                            media.child(
-                                avatar(|a| {
-                                    let load = primitives::avatar::ImageLoad::from(image_of(login));
-                                    a.image_with(move || load.clone(), |_| {}, |i| i.filters(Filter::Grayscale(1.0)));
-                                    a.fallback(initial(login));
-                                })
-                                .size(32.0),
-                            )
-                        })
-                        .content(|content| content.gap(2.0).title(*login).description(*email))
-                }))
-        }));
-    let dropdown = div()
-        .display(Display::Flex)
-        .min_height(256.0)
-        .width(pct(100.0))
-        .max_width(448.0)
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
-        .align_items(Align::Center)
-        .gap(24.0)
-        .child(
-            dropdown_menu()
-                .child(dropdown_menu_trigger(
-                    button(ButtonVariant::Outline, ButtonSize::Sm)
-                        .width(Length::FitContent)
-                        .child("Select")
-                        .child(icon(Icon::ChevronDown)),
-                ))
-                .child(menu),
-        );
+    let menu =
+        dropdown_menu_content()
+            .align(SideAlign::End)
+            .width(192.0)
+            .child(
+                shadcn::dropdown_menu_group().children(PEOPLE.iter().map(move |(login, email)| {
+                    dropdown_menu_item(login, MenuItem::default()).item(ItemVariant::Default, ItemSize::Xs, |item| {
+                        item.width(pct(100.0))
+                            .padding(8.0)
+                            .media_described(ItemMediaVariant::Default, |media| {
+                                media.child(
+                                    avatar(|a| {
+                                        let load = primitives::avatar::ImageLoad::from(image_of(login));
+                                        a.image_with(
+                                            move || load.clone(),
+                                            |_| {},
+                                            |i| i.filters(Filter::Grayscale(1.0)),
+                                        );
+                                        a.fallback(initial(login));
+                                    })
+                                    .size(26.0),
+                                )
+                            })
+                            .content(|content| {
+                                content
+                                    .gap(0.0)
+                                    .title(*login)
+                                    .description_with(*email, |t| t.line_height(LineHeight::Relative(1.0)))
+                            })
+                    })
+                })),
+            );
+    let dropdown = dropdown_menu()
+        .child(dropdown_menu_trigger(
+            button(ButtonVariant::Outline, ButtonSize::Default)
+                .width(Length::FitContent)
+                .child("Select")
+                .child(icon(Icon::ChevronDown)),
+        ))
+        .child(menu);
 
     let header = div()
         .display(Display::Flex)
@@ -369,7 +358,26 @@ pub fn render() -> Render {
             lay.hug(demo("ItemHeaderDemo.vue", header));
             lay.hug(demo("ItemImageDemo.vue", images));
             lay.hug(demo("ItemLinkDemo.vue", links));
-            lay.hug(demo("ItemSizeDemo.vue", sizes()));
+            let sizes = gui::column(|lay| {
+                for (size, title, description) in [
+                    (
+                        ItemSize::Default,
+                        "Default Size",
+                        "The standard size for most use cases.",
+                    ),
+                    (ItemSize::Sm, "Small Size", "A compact size for dense layouts."),
+                    (ItemSize::Xs, "Extra Small Size", "The most compact size available."),
+                ] {
+                    lay.hug(shadcn::item(ItemVariant::Outline, size, |item| {
+                        item.media_described(ItemMediaVariant::Icon, |media| media.child(icon(Icon::Inbox)))
+                            .content(|content| content.title(title).description(description))
+                    }));
+                }
+            })
+            .width(pct(100.0))
+            .max_width(448.0)
+            .gap(24.0);
+            lay.hug(demo("ItemSizeDemo.vue", sizes));
         })
         .gap(32.0),
     )

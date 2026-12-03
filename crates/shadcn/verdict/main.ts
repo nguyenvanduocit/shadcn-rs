@@ -340,6 +340,32 @@ async function mount() {
     await nextTick()
   }
   mounting = false
+  await settleCapture(specimen)
+  await finishImages(specimen, preloads)
+}
+
+async function settleCapture(specimen: HTMLElement) {
+  // Snapshot the mounted carousel before its first autoplay deadline, as in docs/verdict.rs.
+  if (name === "CarouselPlugin") {
+    await freeze()
+    await document.fonts.ready
+    await fetchesQuiet()
+    // React enables Next after Embla initializes. Finish its mount-time opacity transition.
+    for (const animation of specimen.getAnimations({ subtree: true })) {
+      if (animation.timeline === document.timeline && animation.effect?.getTiming().iterations !== Infinity)
+        animation.finish()
+    }
+    const next = specimen.querySelector<HTMLButtonElement>('[data-slot="carousel-next"]')
+    if (!next || next.disabled || Number(getComputedStyle(next).opacity) !== 1)
+      throw new Error("Expected Next enabled on the first carousel slide")
+    const viewport = specimen.querySelector('[data-slot="carousel-content"]')?.getBoundingClientRect()
+    const first = specimen.querySelector('[data-slot="carousel-item"] [data-slot="card"]')
+    const card = first?.getBoundingClientRect()
+    if (!viewport || !card || !card.width || first?.textContent?.trim() !== "1" ||
+        Math.abs((card.left + card.right) / 2 - (viewport.left + viewport.right) / 2) > 1)
+      throw new Error("Expected slide 1 centered in the carousel capture")
+    return
+  }
   await document.fonts.ready
   // Let entrance animations (tw-animate) finish before the shot.
   await new Promise(r => setTimeout(r, 400))
@@ -370,6 +396,9 @@ async function mount() {
     }
   }
   await freeze()
+}
+
+async function finishImages(specimen: HTMLElement, preloads: Set<HTMLImageElement>) {
   // Include images added during the settling period and lazy images outside
   // the viewport, since shoot.mjs captures the full page.
   const images = new Set(document.querySelectorAll("img"))

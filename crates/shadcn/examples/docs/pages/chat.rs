@@ -28,7 +28,7 @@ const CHECKPOINTED: [(bool, &str, Option<&str>); 4] = [
     (true, "Rename the button component to action.", None),
     (
         false,
-        "Renamed Button to Action in components/ui/button/Button.vue.",
+        "Renamed Button to Action in components/ui/button.tsx.",
         Some("Button renamed"),
     ),
     (true, "Update the docs to match.", None),

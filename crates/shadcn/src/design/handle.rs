@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use gui::{ComponentElement, Computed, Signal, detached, provide, use_context};
+use gui::{ComponentElement, Computed, Preset, Signal, detached, provide, use_context};
 
 use super::{
     AccordionParts, AlertParts, BadgeParts, BySize, CardParts, CheckParts, ChoiceCardParts, CloseParts, CodeBlockParts,
@@ -16,23 +16,27 @@ use crate::theme::handle::{ScopeBody, Whole};
 
 macro_rules! groups {
     ($($(#[$doc:meta])* $name:ident: $ty:ty = $($path:ident).+;)*
-     @private $( $projection:ident: $result:ty = $read:expr; )*) => {
+     @private $( $projection:ident: $result:ty = $read:expr; )*
+     @presets $( $preset:ident = $build:expr; )*) => {
         /// The groups of a style in scope.
-        #[derive(Clone, Copy)]
+        #[derive(Clone)]
         struct Groups {
             root: Signal<Design>,
             whole: Whole<Design>,
             $($name: Computed<$ty>,)*
             $($projection: Computed<$result>,)*
+            $($preset: Preset,)*
         }
 
         impl Groups {
             fn new(root: Signal<Design>, whole: Whole<Design>) -> Self {
+                $(let $name: Computed<$ty> = Computed::new(move || whole.with(|d| d.$($path).+));)*
                 Self {
                     root,
                     whole,
-                    $($name: Computed::new(move || whole.with(|d| d.$($path).+)),)*
+                    $($name,)*
                     $($projection: Computed::new(move || whole.with($read)),)*
+                    $($preset: $build,)*
                 }
             }
         }
@@ -43,11 +47,14 @@ macro_rules! groups {
                 /// Reads the current component settings from the active design.
                 #[must_use]
                 pub fn $name(self) -> $ty {
-                    self.groups().$name.get()
+                    self.groups(|g| g.$name).get()
                 }
             )*
             $(pub(crate) fn $projection(self) -> $result {
-                self.groups().$projection.get()
+                self.groups(|g| g.$projection).get()
+            })*
+            $(pub(crate) fn $preset(self) -> Preset {
+                self.groups(|g| g.$preset.clone())
             })*
         }
     };
@@ -69,8 +76,26 @@ groups! {
     accordion: AccordionParts = parts.accordion;
     alert: AlertParts = parts.alert;
     attachment: Corner = parts.attachment;
+    pagination: super::PaginationParts = parts.pagination;
+    pagination_step_inset: f32 = parts.pagination_step_inset;
+    carousel_arrow_corner: Corner = parts.carousel_arrow_corner;
+    attachment_media_corner: Corner = parts.attachment_media_corner;
+    attachment_media_xs_corner: Corner = parts.attachment_media_xs_corner;
+    attachment_insets: super::AttachmentInsets = parts.attachment_insets;
     badge: BadgeParts = parts.badge;
     bubble: Corner = parts.bubble;
+    bubble_padding: [f32; 2] = parts.bubble_padding;
+    message_scroller: super::MessageScrollerParts = parts.message_scroller;
+    message_gap: f32 = parts.message_gap;
+    message_content_gap: f32 = parts.message_content_gap;
+    joined_toggle_padding: f32 = parts.joined_toggle_padding;
+    item_small_padding: f32 = parts.item_small_padding;
+    item_small_gap: f32 = parts.item_small_gap;
+    item_xs: super::ItemSizeParts = parts.item_xs;
+    item_image_corner: Corner = parts.item_image_corner;
+    item_title: super::TextRole = parts.item_title;
+    item_description_leading: super::Leading = parts.item_description_leading;
+    joined_toggle_corner: Corner = parts.joined_toggle_corner;
     calendar: f32 = parts.calendar;
     card: CardParts = parts.card;
     chart_tooltip: Corner = parts.chart_tooltip;
@@ -90,11 +115,12 @@ groups! {
     menu: MenuParts = parts.menu;
     menubar: MenubarParts = parts.menubar;
     nav: super::NavParts = parts.nav;
+    toggle: super::ToggleParts = parts.toggle;
     toggle_padding: BySize<f32> = parts.toggle_padding;
     otp: OtpParts = parts.otp;
     popover: OverlayParts = parts.popover;
     progress: f32 = parts.progress;
-    questionnaire: Corner = parts.questionnaire;
+    questionnaire: super::QuestionnaireParts = parts.questionnaire;
     select: SelectParts = parts.select;
     sidebar: SidebarParts = parts.sidebar;
     slider: SliderParts = parts.slider;
@@ -102,6 +128,7 @@ groups! {
     table: TableParts = parts.table;
     tabs: TabsParts = parts.tabs;
     toast: Corner = parts.toast;
+    trace: super::TraceParts = parts.trace;
     tooltip: TooltipParts = parts.tooltip;
     @private
     flush_menu: bool = |d| d.parts.menu.frame == super::MenuFrame::Flush;
@@ -110,6 +137,12 @@ groups! {
     menu_row_corner: Corner = |d| d.corners.item;
     menu_popup_corner: Corner = |d| d.corners.popup;
     menu_popup_ring: crate::theme::Tone = |d| d.elevation.popup.ring;
+    @presets
+    table_cell_style = Preset::new(|s| s.padding(move || density.get().table.cell));
+    table_head_style = Preset::new(|s| {
+        s.height(move || table.get().head)
+            .padding_x(move || density.get().table.cell)
+    });
 }
 
 /// The style in scope: a `Copy` handle a binding captures. Each accessor subscribes the running reader to its one
@@ -124,29 +157,33 @@ impl std::fmt::Debug for DesignHandle {
 }
 
 impl DesignHandle {
+    pub(crate) fn provider_free() -> Self {
+        DEFAULT.with(|d| *d)
+    }
+
     pub(crate) fn root(design: Design) -> Self {
         let root = Signal::labeled("design", design);
         Self(Signal::new(Groups::new(root, Whole::Root(root))))
     }
 
-    fn groups(self) -> Groups {
+    fn groups<R>(self, read: impl FnOnce(&Groups) -> R) -> R {
         if self.0.is_alive() {
-            self.0.with_untracked(|g| *g)
+            self.0.with_untracked(read)
         } else {
-            DEFAULT.with(|d| d.0.with_untracked(|g| *g))
+            DEFAULT.with(|d| d.0.with_untracked(read))
         }
     }
 
     /// The whole style in scope (subscribing to all of it).
     #[must_use]
     pub fn get(self) -> Design {
-        self.groups().whole.with(Design::clone)
+        self.groups(|g| g.whole).with(Design::clone)
     }
 
     /// Switch the app's style. Each group stops at equality cutoff; a subtree's override applies again on top.
     pub fn set(self, design: Design) {
         if self.0.is_alive() {
-            self.groups().root.set(design);
+            self.groups(|g| g.root).set(design);
         }
     }
 
@@ -155,7 +192,7 @@ impl DesignHandle {
         if !self.0.is_alive() {
             return;
         }
-        let root = self.groups().root;
+        let root = self.groups(|g| g.root);
         let mut design = root.get_untracked();
         f(&mut design);
         if self.0.is_alive() {
@@ -190,7 +227,9 @@ pub fn with_design<K>(edit: impl Fn(&mut Design) + 'static, child: impl ScopeBod
             edit(&mut value);
             value
         });
-        provide(DesignHandle::derived(outer.groups().root, whole));
+        let d = DesignHandle::derived(outer.groups(|g| g.root), whole);
+        provide(d);
+        crate::item::ItemStyles::provide(crate::use_theme(), d);
         child()
     })
 }
@@ -212,7 +251,7 @@ mod tests {
         let subtree = owner.run(gui::Scope::new);
         let derived = subtree.run(|| {
             let whole = Computed::new(move || root.get());
-            DesignHandle::derived(root.groups().root, whole)
+            DesignHandle::derived(root.groups(|g| g.root), whole)
         });
         let first_consumer = subtree.run(gui::Scope::new);
         first_consumer.run(|| {
@@ -222,8 +261,8 @@ mod tests {
         first_consumer.dispose();
         root.update(|d| d.parts.menu.frame = crate::design::MenuFrame::Flush);
         assert!(root.flush_menu() && derived.flush_menu());
-        let parent_projection = root.groups().flush_menu;
-        let child_projection = derived.groups().flush_menu;
+        let parent_projection = root.groups(|g| g.flush_menu);
+        let child_projection = derived.groups(|g| g.flush_menu);
         subtree.dispose();
         assert!(!child_projection.is_alive());
         assert!(parent_projection.is_alive());

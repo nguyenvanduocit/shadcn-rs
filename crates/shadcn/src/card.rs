@@ -76,12 +76,11 @@ fn styled_title(title: gui::Text) -> gui::Element {
 
 #[must_use]
 fn card_description(description: impl Into<String>) -> impl IntoElement {
-    let t = use_theme();
+    let (t, design) = (use_theme(), use_design());
     text(description)
         .named("card-description")
+        .provide_content(t.bind_text(move || design.text().description))
         .text_color(t.bind_ink(Tone::role(ColorRole::MutedForeground)))
-        .text_size(14.0)
-        .line_height(20.0)
         .grid_column_start(1)
 }
 

@@ -218,15 +218,16 @@ impl<'s> CarouselCx<'s> {
     fn arrow(&self, next: bool) -> CarouselPart<'s> {
         let carousel = self.carousel;
         let vertical = move || carousel.options().orientation == Axis::Vertical;
+        let (theme, design) = (crate::use_theme(), crate::use_design());
         let glyph = if next { Icon::ChevronRight } else { Icon::ChevronLeft };
-        let b = button(ButtonVariant::Outline, ButtonSize::Icon)
+        let half = move || design.size().sm / 2.0;
+        let b = button(ButtonVariant::Outline, ButtonSize::IconSm)
             .named(if next { "carousel-next" } else { "carousel-previous" })
             .position(Position::Absolute)
-            .size(32.0)
-            .radius(9999.0)
+            .radius(move || theme.corner(design.carousel_arrow_corner()))
             .disabled(move || !carousel.step_availability(next).actionable())
-            .margin_left(move || if vertical() { -16.0 } else { 0.0 })
-            .margin_top(move || if vertical() { 0.0 } else { -16.0 })
+            .margin_left(move || if vertical() { -half() } else { 0.0 })
+            .margin_top(move || if vertical() { 0.0 } else { -half() })
             .left(move || {
                 if vertical() {
                     pct(50.0)

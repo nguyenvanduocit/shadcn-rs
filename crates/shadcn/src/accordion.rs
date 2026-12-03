@@ -142,8 +142,14 @@ impl<'s> SectionCx<'s> {
             .align_items(Align::Start)
             .justify_content(Justify::Between)
             .gap(move || if divided() { 16.0 } else { 24.0 })
-            .radius(move || if divided() { 8.0 } else { 0.0 })
-            .border(move || if divided() { 1.0 } else { 0.0 })
+            .radius(move || {
+                if divided() {
+                    theme.corner(design.corners().control.default_size)
+                } else {
+                    0.0
+                }
+            })
+            .border(1.0)
             .border_color(gui::Color::TRANSPARENT)
             .padding_x(move || horizontal_padding(design.accordion().frame))
             .padding_y(move || match design.accordion().frame {
@@ -163,7 +169,7 @@ impl<'s> SectionCx<'s> {
                 icon(Icon::ChevronDown)
                     .named("accordion-chevron")
                     .text_color(move || theme.color(ColorRole::MutedForeground))
-                    .margin_top(2.0)
+                    .margin_top(move || (theme.text(design.text().body).line_height - 16.0).max(0.0) / 2.0)
                     .transition(Properties::TRANSFORM)
                     .duration_ms(200.0)
                     .rotate(move || if section.is_open() { 180.0 } else { 0.0 }),
@@ -178,12 +184,17 @@ impl<'s> SectionCx<'s> {
     /// Wraps the body in a panel whose visibility follows the section trigger.
     pub fn content(&self, inner: impl IntoElement) -> SectionPart<'s> {
         let design = use_design();
+        // The body frame follows the shared accordion design projection. Keep its inset inside
+        // the animated clip so both enter and exit measure the padded natural height.
+        let body = crate::base_parts::frame(div(), move |style| {
+            style.padding_bottom(design.accordion().content_bottom)
+        });
         let panel = div()
             .named("accordion-content")
             .overflow(Overflow::Hidden)
             .animation(Animation::accordion_down().after_mount(true))
             .exit_animation(Animation::accordion_up())
-            .child(div().padding_top(0.0).padding_bottom(16.0).child(inner));
+            .child(body.child(inner));
         // The inset belongs to the mounted section. Opening a panel reads
         // only its own state, including when the section's design changed.
         ScopedPart::new(
@@ -283,6 +294,7 @@ mod tests {
             let before = gui::component::stats();
             s.act(name, || {
                 design.update(|d| {
+                    d.parts.accordion.content_bottom = padding + 3.0;
                     d.parts.accordion.frame = AccordionFrame::Boxed {
                         corner: Corner::Step(step),
                         padding,
@@ -299,8 +311,22 @@ mod tests {
             let control = node(&s, "accordion-trigger");
             let body = node(&s, "accordion-content");
             assert_eq!((control.id, body.id), (trigger, panel));
-            assert_eq!(control.content_box(OUTSIDE).y - control.bounds(OUTSIDE).y, padding);
+            assert_eq!(control.look.border.top, 1.0);
+            assert_eq!(
+                control.content_box(OUTSIDE).y - control.bounds(OUTSIDE).y,
+                padding + 1.0
+            );
             assert_eq!(body.bounds(OUTSIDE).x - control.bounds(OUTSIDE).x, padding);
+            let text = s
+                .last()
+                .nodes
+                .iter()
+                .find(|n| matches!(&n.content, gui::layout::Content::Text { content, .. } if content.as_ref() == "Details"))
+                .expect("open panel text");
+            assert_eq!(
+                body.bounds(OUTSIDE).bottom() - text.bounds(OUTSIDE).bottom(),
+                padding + 3.0
+            );
             let rows: Vec<_> = s
                 .last()
                 .nodes

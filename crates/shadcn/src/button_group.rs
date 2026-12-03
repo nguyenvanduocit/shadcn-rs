@@ -2,7 +2,7 @@
 //! control, with a separator and a text cell to put between them.
 
 use gui::prelude::*;
-use gui::{Color, Div, Element, IntoElement, div};
+use gui::{Div, Element, IntoElement, div};
 
 use crate::separator::{Orientation, separator};
 use crate::theme::{ColorRole, Tone, use_theme};
@@ -114,22 +114,13 @@ fn button_group_text() -> Div {
         .display(Display::Flex)
         .align_items(Align::Center)
         .gap(8.0)
-        .radius(8.0)
+        .radius(move || t.corner(design.corners().control.default_size))
         .border(1.0)
         .border_color(t.bind_ink(Tone::role(ColorRole::Border)))
-        // `cn-button-group-text`: a button's inset (`px-2.5` in vega).
-        .padding_x(move || design.spacing().control_x.default_size)
-        .text_size(14.0)
-        .line_height(20.0)
-        .font_weight(500)
-        .shadow(
-            Shadow::default()
-                .x(0.0)
-                .y(1.0)
-                .blur(2.0)
-                .spread(0.0)
-                .color(Color::BLACK.opacity(0.05)),
-        )
+        // All eight presets use px-2.5 for a non-interactive group cell.
+        .padding_x(10.0)
+        .provide_content(t.bind_text(move || design.text().control.default_size))
+        .shadow(move || t.shadow(design.elevation().control))
 }
 
 /// `flex w-fit items-stretch`.

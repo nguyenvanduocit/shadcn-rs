@@ -5,7 +5,7 @@
 //! every part takes the attachment's props so it styles itself as its root does.
 
 use gui::prelude::*;
-use gui::{Div, Icon, IconElement, Image, ImageSource, Text, div, icon, image, text};
+use gui::{Div, Icon, Image, ImageSource, Text, div, icon, image, text};
 
 use crate::button::{ButtonSize, ButtonVariant, button};
 use crate::theme::{ColorRole, use_theme};
@@ -122,6 +122,13 @@ impl Attachment {
     /// Adds the supplied preview in the chosen icon or image frame.
     pub fn media(mut self, variant: AttachmentMediaVariant, content: impl IntoElement) -> Self {
         self.slots.media = true;
+        let content = content.into_element();
+        let content = if self.props.orientation == AttachmentOrientation::Vertical && content.name() == Some("spinner")
+        {
+            content.restyle(|style| style.size(24.0))
+        } else {
+            content
+        };
         self.children
             .push(attachment_media(self.props, variant).child(content).into_element());
         self
@@ -129,8 +136,7 @@ impl Attachment {
 
     /// Adds the glyph in an icon media slot.
     pub fn icon(self, icon: Icon) -> Self {
-        let glyph = attachment_icon(self.props, icon);
-        self.media(AttachmentMediaVariant::Icon, glyph)
+        self.media(AttachmentMediaVariant::Icon, gui::icon(icon))
     }
 
     /// Places the supplied image source in the preview slot.
@@ -196,7 +202,7 @@ impl crate::base_parts::Parts<'_, AttachmentActions> {
 /// [`attachment_content`] and [`attachment_actions`], as `slots` says.
 #[must_use]
 fn attachment_root(p: AttachmentProps, slots: AttachmentSlots) -> Div {
-    let t = use_theme();
+    let (t, design) = (use_theme(), crate::use_design());
     let d = div()
         .named("attachment")
         .transition(Properties::COLORS)
@@ -207,30 +213,36 @@ fn attachment_root(p: AttachmentProps, slots: AttachmentSlots) -> Div {
         .max_width(pct(100.0))
         .min_width(0.0)
         .flex_shrink(0.0)
-        .radius(14.0)
+        .radius(move || t.corner(design.attachment()))
         .border(1.0)
         .border_color(move || match p.state {
             AttachmentState::Error => t.color(ColorRole::Destructive).opacity(0.3),
             _ => t.color(ColorRole::Border),
         })
-        .background(move || t.color(ColorRole::Card))
-        .text_color(move || t.color(ColorRole::CardForeground));
-    // (gap, padding with media, side and top padding with content only)
-    let (gap, even, (x, y)) = match p.size {
-        AttachmentSize::Default => (8.0, 8.0, (10.0, 8.0)),
-        AttachmentSize::Sm => (10.0, 6.0, (8.0, 6.0)),
-        AttachmentSize::Xs => (6.0, 4.0, (6.0, 4.0)),
+        .background(move || t.color(ColorRole::Card));
+    let insets = move || {
+        let insets = design.attachment_insets();
+        match p.size {
+            AttachmentSize::Default => insets.default_size,
+            AttachmentSize::Sm => insets.sm,
+            AttachmentSize::Xs => insets.xs,
+        }
     };
     let d = match p.size {
-        AttachmentSize::Default => d.text_size(14.0).line_height(20.0),
-        AttachmentSize::Sm => d.text_size(12.0).line_height(16.0),
-        AttachmentSize::Xs => d.text_size(12.0).line_height(16.0).radius(10.0),
-    }
-    .gap(gap);
+        AttachmentSize::Default => d.provide_content(t.bind_text(move || design.text().body)).gap(8.0),
+        AttachmentSize::Sm => d.text_size(12.0).line_height(16.0).gap(10.0),
+        AttachmentSize::Xs => d
+            .text_size(12.0)
+            .line_height(16.0)
+            .gap(6.0)
+            .radius(move || t.corner(design.attachment_media_corner())),
+    };
+    let d = d.text_color(move || t.color(ColorRole::CardForeground));
     // Vue's media rule sorts after its content rule, so media wins.
     let d = match (slots.media, slots.content) {
-        (true, _) => d.padding(even),
-        (false, true) => d.padding_x(x).padding_y(y),
+        (true, _) => d.padding(insets),
+        // All eight sheets give content-only cards half a spacing step more on each side.
+        (false, true) => d.padding_x(move || insets() + 2.0).padding_y(insets),
         (false, false) => d,
     };
     match p.orientation {
@@ -246,9 +258,15 @@ fn attachment_root(p: AttachmentProps, slots: AttachmentSlots) -> Div {
 #[must_use]
 fn attachment_media(p: AttachmentProps, variant: AttachmentMediaVariant) -> Div {
     let t = use_theme();
+    let design = crate::use_design();
     let error = p.state == AttachmentState::Error;
     let d = div()
         .named("attachment-media")
+        .icon_size(match (p.orientation, p.size) {
+            (AttachmentOrientation::Vertical, _) => 24.0,
+            (AttachmentOrientation::Horizontal, AttachmentSize::Xs) => 14.0,
+            (AttachmentOrientation::Horizontal, _) => 16.0,
+        })
         .position(Position::Relative)
         .display(Display::Flex)
         .aspect_ratio(1.0)
@@ -256,7 +274,7 @@ fn attachment_media(p: AttachmentProps, variant: AttachmentMediaVariant) -> Div 
         .align_items(Align::Center)
         .justify_content(Justify::Center)
         .overflow(Overflow::Hidden)
-        .radius(10.0)
+        .radius(move || t.corner(design.attachment_media_corner()))
         .background(move || {
             if error {
                 t.color(ColorRole::Destructive).opacity(0.1)
@@ -274,25 +292,15 @@ fn attachment_media(p: AttachmentProps, variant: AttachmentMediaVariant) -> Div 
     let d = match p.size {
         AttachmentSize::Default => d.width(40.0),
         AttachmentSize::Sm => d.width(32.0),
-        AttachmentSize::Xs => d.width(28.0).radius(8.0),
+        AttachmentSize::Xs => d
+            .width(28.0)
+            .radius(move || t.corner(design.attachment_media_xs_corner())),
     };
     let d = d.when(p.orientation == AttachmentOrientation::Vertical, |e| {
         e.width(pct(100.0))
     });
     let settled = matches!(p.state, AttachmentState::Idle | AttachmentState::Done);
     d.when(variant == AttachmentMediaVariant::Image && !settled, |d| d.opacity(0.6))
-}
-
-/// An icon at the size the media gives it (`size-4`, `size-3.5` when extra
-/// small, `size-6` when vertical).
-#[must_use]
-fn attachment_icon(p: AttachmentProps, which: Icon) -> IconElement {
-    let size = match (p.orientation, p.size) {
-        (AttachmentOrientation::Vertical, _) => 24.0,
-        (AttachmentOrientation::Horizontal, AttachmentSize::Xs) => 14.0,
-        (AttachmentOrientation::Horizontal, _) => 16.0,
-    };
-    icon(which).size(size)
 }
 
 /// A preview filling the media square.
@@ -417,4 +425,54 @@ pub fn attachment_group() -> Div {
         .overflow_y(Overflow::Hidden)
         .mask(ScrollFade::new(Axis::Horizontal).start(true).end(true).size(None))
         .scrollbar_hidden(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vertical_media_sizes_its_spinner_and_preserves_an_explicit_icon_size() -> Result<(), gui::ScenarioError> {
+        let mut scene = gui::Scenario::measuring(
+            || {
+                gui::column(|lay| {
+                    for orientation in [AttachmentOrientation::Horizontal, AttachmentOrientation::Vertical] {
+                        let props = AttachmentProps::default()
+                            .orientation(orientation)
+                            .size(AttachmentSize::Xs);
+                        lay.hug(
+                            attachment(props)
+                                .media(AttachmentMediaVariant::Icon, crate::spinner())
+                                .build(),
+                        );
+                        lay.hug(
+                            attachment(props)
+                                .media(
+                                    AttachmentMediaVariant::Icon,
+                                    icon(Icon::Search).named("custom").size(20.0),
+                                )
+                                .build(),
+                        );
+                    }
+                })
+                .into_element()
+            },
+            240,
+            520,
+            1.0,
+        )?;
+        scene.settle()?;
+        let widths = |name| {
+            scene
+                .last()
+                .nodes
+                .iter()
+                .filter(|n| n.name == Some(name))
+                .map(|n| n.bounds(gui::inspect::OUTSIDE).width)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(widths("spinner"), [16.0, 24.0]);
+        assert_eq!(widths("custom"), [20.0, 20.0]);
+        Ok(())
+    }
 }

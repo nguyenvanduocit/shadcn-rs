@@ -1,4 +1,4 @@
-//! The nine cards Formisch, TanStack Form and vee-validate each have a demo
+//! The nine cards Formisch, TanStack Form and React Hook Form each have a demo
 //! of (`Formisch*.vue`, `TanStackForm*.vue`, `VeeValidate*Demo.vue`): the same
 //! fields and words, checked when each library checks them. A card holds
 //! its fields ([`FormField`]) and draws itself with `view`.
@@ -24,6 +24,7 @@ const H: FieldOrientation = FieldOrientation::Horizontal;
 pub enum Library {
     Formisch,
     TanStack,
+    ReactHookForm,
     Vee,
 }
 
@@ -34,7 +35,7 @@ impl Library {
     /// every change.
     pub const fn checks(self) -> Checks {
         match self {
-            Self::Formisch => Checks::new(false, OnChange::Recheck),
+            Self::Formisch | Self::ReactHookForm => Checks::new(false, OnChange::Recheck),
             Self::TanStack => Checks::new(false, OnChange::Clear),
             Self::Vee => Checks::new(true, OnChange::Check),
         }
@@ -575,7 +576,6 @@ fn choice(
 }
 
 pub struct RadioCard {
-    library: Library,
     plan: FormField<Signal<Option<String>>>,
 }
 
@@ -588,7 +588,6 @@ impl RadioCard {
                     "You must select a subscription plan to continue.",
                 )])
             }),
-            library,
         }
     }
 
@@ -607,12 +606,6 @@ impl RadioCard {
                     .child(field_choices(PLANS.iter().fold(
                         radio_group().model(g),
                         |r, (id, title, description)| {
-                            // TanStack's demo words its starter plan as the Complex demo's Basic.
-                            let description = if *id == "starter" && self.library == Library::TanStack {
-                                "For individuals and small teams"
-                            } else {
-                                description
-                            };
                             r.item(*id, choice(g, id, title, description, move || f.invalid()))
                         },
                     )))

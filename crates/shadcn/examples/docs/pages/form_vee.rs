@@ -1,6 +1,5 @@
-//! vee-validate's form demos (`VeeValidate*Demo.vue`): zod schemas checked
-//! on submit, on blur and on every change; and its password demo, whose
-//! meter follows the requirements as they are met.
+//! The React Hook Form examples, including a password strength meter that
+//! follows the requirements as they are met.
 
 use gui::prelude::*;
 use gui::{Color, Div, Icon, InputType, ScenarioError, TextField, div, icon, text};
@@ -75,7 +74,7 @@ struct PasswordCard {
 impl PasswordCard {
     fn new() -> Self {
         Self {
-            password: FormField::new(TextField::new(""), Library::Vee.checks(), |v: &String| {
+            password: FormField::new(TextField::new(""), Library::ReactHookForm.checks(), |v: &String| {
                 let checks: Vec<(bool, &str)> = REQUIREMENTS
                     .iter()
                     .map(|(_, message, test)| (test(v), *message))
@@ -201,10 +200,10 @@ impl PasswordCard {
 }
 
 pub fn render() -> Render {
-    let cards = Cards::new(Library::Vee);
+    let cards = Cards::new(Library::ReactHookForm);
     let password = PasswordCard::new();
     page(
-        "Form (vee-validate)",
+        "Form (React Hook Form)",
         cards
             .view(&FILES)
             .child(demo("VeeValidatePasswordDemo.vue", password.view()))

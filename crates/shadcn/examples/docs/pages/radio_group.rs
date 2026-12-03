@@ -55,7 +55,7 @@ pub fn render() -> Render {
                 lay.hug(pair.label(label(name)));
             })
             .align_items(Align::Center)
-            .gap(8.0)
+            .gap(12.0)
         }
     };
     page(
@@ -67,6 +67,7 @@ pub fn render() -> Render {
             .child(demo(
                 "RadioGroupDemo.vue",
                 radio_group()
+                    .width(Length::FitContent)
                     .model(density)
                     .item("default", row("Default"))
                     .item("comfortable", row("Comfortable"))

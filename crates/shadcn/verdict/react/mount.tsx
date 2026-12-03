@@ -6,7 +6,10 @@ import { loadIcons } from "./icons"
 export async function mountExample(name: string, specimen: HTMLElement) {
   if (!/^[a-z0-9-]+$/.test(name)) throw new Error("Invalid React example name")
   await loadIcons()
-  const path = "/react/.shadcn-ui/apps/v4/examples/radix/" + name + ".tsx"
+  const directory = /^form-(formisch|tanstack|rhf)-[a-z]+$/.test(name)
+    ? "registry/new-york-v4/examples"
+    : "examples/radix"
+  const path = "/react/.shadcn-ui/apps/v4/" + directory + "/" + name + ".tsx"
   const module = await import(/* @vite-ignore */ path)
   const exports = Object.values(module).filter(value => typeof value === "function")
   const Demo = module.default ?? (exports.length === 1 && exports[0])

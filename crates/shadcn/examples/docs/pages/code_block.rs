@@ -11,60 +11,60 @@ use shadcn::{
 use super::thread::{user_turn, wait};
 use crate::{Render, Shot, demo, page};
 
-const COMMAND: &str = "pnpm add ai @ai-sdk/vue zod";
-const INSTALL: &str = "$ pnpm add ai @ai-sdk/vue zod
+const COMMAND: &str = "pnpm add ai @ai-sdk/react zod";
+const INSTALL: &str = "$ pnpm add ai @ai-sdk/react zod
 Packages: +14
 Progress: resolved 412, reused 398, downloaded 14, added 14, done
 Done in 2.8s using pnpm v10.18.0";
-const BUILD: &str = "$ pnpm build
-> nuxt build
+const BUILD: &str = r#"$ pnpm build
+> next build
 
- ✔ Client built in 4215ms
- ✔ Server built in 1803ms
+ ✓ Compiled successfully in 4.2s
+ ✓ Generating static pages (12/12)
 
-Route                      Size  Gzip
-┌ ○ /                    1.9 kB  0.9 kB
-├ ○ /about               993 B   0.5 kB
-└ ƒ /api/chat            141 B   0.1 kB";
+Route (app)                Size  First Load JS
+┌ ○ /                    1.9 kB         112 kB
+├ ○ /_not-found           993 B         103 kB
+└ ƒ /api/chat             141 B         102 kB"#;
 const PACKAGE: &str = r#"{
   "name": "chat",
   "private": true,
   "scripts": {
-    "dev": "nuxt dev",
-    "build": "nuxt build"
+    "dev": "next dev",
+    "build": "next build"
   }
 }"#;
-const PATCH: &str = r#" <template>
--  <p>Hello, {{ name }}</p>
-+  <p class="text-sm text-muted-foreground">
-+    Hello, {{ name }}!
+const PATCH: &str = r#" export function Greeting({ name }: { name: string }) {
+-  return <p>Hello, {name}</p>
++  return <p className="text-sm text-muted-foreground">
++    Hello, {name}!
 +  </p>
- </template>"#;
-const DEPENDENCIES: &str = "$ pnpm add ai @ai-sdk/vue zod
+ }"#;
+const DEPENDENCIES: &str = r#"$ pnpm add ai @ai-sdk/react zod
 Progress: resolved 412, reused 398, downloaded 14, added 14, done
 dependencies:
-+ @ai-sdk/vue 3.0.12
++ @ai-sdk/react 3.0.12
 + ai 6.0.12
 + zod 4.1.12
-Done in 2.8s using pnpm v10.18.0";
-const ERROR: &str = "TypeError: Cannot read properties of undefined (reading 'map')
-    at setup (components/MessageList.vue:18:22)
-    at callWithErrorHandling (runtime-core.esm-bundler.js:199:19)";
-const OUTPUT: &str = "$ pnpm add ai @ai-sdk/vue zod
+Done in 2.8s using pnpm v10.18.0"#;
+const ERROR: &str = r#"TypeError: Cannot read properties of undefined (reading 'map')
+    at MessageList (components/message-list.tsx:18:22)
+    at renderWithHooks (react-dom.development.js:16305:18)"#;
+const OUTPUT: &str = r#"$ pnpm add ai @ai-sdk/react zod
 Progress: resolved 412, reused 398, downloaded 14, added 14, done
-Done in 2.8s using pnpm v10.18.0";
+Done in 2.8s using pnpm v10.18.0"#;
 const TOO_LARGE: &str = "Error: The model \"anthropic/claude-sonnet-4.5\" returned an error: Request too large. The prompt is 212,431 tokens and the context window is 200,000 tokens. Remove some messages or summarize the conversation and try again.";
-const NUXT: &str = r#"export default defineNuxtConfig({
+const NEXT_CONFIG: &str = r#"export default {
   experimental: {
+    reactCompiler: true,
     viewTransition: true,
-    typedPages: true,
   },
-  image: {
-    domains: ["avatars.githubusercontent.com"],
+  images: {
+    remotePatterns: [{ hostname: "avatars.githubusercontent.com" }],
   },
-})"#;
+}"#;
 const PROJECTS: &str = r#"  if (!session) {
-    throw createError({ statusCode: 401 })
+    redirect("/login")
   }
 
   const projects = await db.project.findMany({
@@ -72,12 +72,12 @@ const PROJECTS: &str = r#"  if (!session) {
     orderBy: { updatedAt: "desc" },
   })
 
-  return projects
-})"#;
+  return <ProjectList projects={projects} />
+}"#;
 const CHAT_ROUTE: &str = r#"import { streamText } from "ai"
 
-export default defineEventHandler(async (event) => {
-  const { messages } = await readBody(event)
+export async function POST(request: Request) {
+  const { messages } = await request.json()
 
   const result = streamText({
     model: "anthropic/claude-sonnet-4.5",
@@ -86,11 +86,11 @@ export default defineEventHandler(async (event) => {
   })
 
   return result.toUIMessageStreamResponse()
-})"#;
+}"#;
 const CHAT_ROUTE_SHORT: &str = r#"import { streamText } from "ai"
 
-export default defineEventHandler(async (event) => {
-  const { messages } = await readBody(event)
+export async function POST(request: Request) {
+  const { messages } = await request.json()
 
   const result = streamText({
     model: "anthropic/claude-sonnet-4.5",
@@ -98,21 +98,21 @@ export default defineEventHandler(async (event) => {
   })
 
   return result.toUIMessageStreamResponse()
-})"#;
+}"#;
 const CHAT_ROUTE_ONE_LINE: &str = r#"import { streamText } from "ai"
 
-export default defineEventHandler(async (event) => {
-  const { messages } = await readBody(event)
+export async function POST(request: Request) {
+  const { messages } = await request.json()
   const result = streamText({ model: "anthropic/claude-sonnet-4.5", messages })
 
   return result.toUIMessageStreamResponse()
-})"#;
-const LINT: &str = "$ pnpm lint
-app/components/MessageList.vue
-  18:22  error    'messages' is possibly 'undefined'. Add a guard before calling map  ts/no-unsafe-call
-  42:7   warning  'scrollToBottom' is assigned a value but never used  unused-imports/no-unused-vars
+}"#;
+const LINT: &str = r#"$ pnpm lint
+apps/web/components/message-list.tsx
+  18:22  error  'messages' is possibly 'undefined'. Add a guard before calling map  @typescript-eslint/no-unsafe-call
+  42:7   warning  React Hook React.useEffect has a missing dependency: 'scrollToBottom'  react-hooks/exhaustive-deps
 
-\u{2716} 2 problems (1 error, 1 warning)";
+✖ 2 problems (1 error, 1 warning)"#;
 const TESTS: &str = "$ pnpm test
 \x1B[32m\u{2713}\x1B[39m src/format.test.ts \x1B[2m(4 tests)\x1B[22m
 \x1B[32m\u{2713}\x1B[39m src/parse.test.ts \x1B[2m(7 tests)\x1B[22m
@@ -130,7 +130,7 @@ const WEATHER: &str = r#"{
 const SAMPLES: [(&str, &str, &str); 3] = [
     (
         "css",
-        "assets/css/main.css",
+        "app/globals.css",
         r#"@import "tailwindcss";
 
 :root {
@@ -149,59 +149,60 @@ const SAMPLES: [(&str, &str, &str); 3] = [
         "A language that is not in the list renders as plain text.",
     ),
 ];
-const CHAT_COMPONENT: &str = r#"<script setup lang="ts">
-import { Chat } from "@ai-sdk/vue"
-import { ref } from "vue"
+const CHAT_COMPONENT: &str = r#""use client"
+
+import * as React from "react"
+import { useChat } from "@ai-sdk/react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 
-const input = ref("")
-const chat = new Chat({})
+export function Chat() {
+  const [input, setInput] = React.useState("")
+  const { messages, sendMessage, status } = useChat()
 
-function onSubmit() {
-  chat.sendMessage({ text: input.value })
-  input.value = ""
-}
-</script>
-
-<template>
-  <div class="flex flex-col gap-4">
-    <div v-for="message in chat.messages" :key="message.id">
-      <template v-for="(part, index) in message.parts" :key="index">
-        <p v-if="part.type === 'text'">
-          {{ part.text }}
-        </p>
-      </template>
+  return (
+    <div className="flex flex-col gap-4">
+      {messages.map((message) => (
+        <div key={message.id}>
+          {message.parts.map((part, index) =>
+            part.type === "text" ? <p key={index}>{part.text}</p> : null
+          )}
+        </div>
+      ))}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          sendMessage({ text: input })
+          setInput("")
+        }}
+      >
+        <Input value={input} onChange={(event) => setInput(event.target.value)} />
+        <Button disabled={status !== "ready"}>Send</Button>
+      </form>
     </div>
-    <form @submit.prevent="onSubmit">
-      <Input v-model="input" />
-      <Button :disabled="chat.status !== 'ready'">
-        Send
-      </Button>
-    </form>
-  </div>
-</template>"#;
+  )
+}"#;
 /// `CodeBlockTabsDemo`'s files: value, title, language, code.
 const FILES: [(&str, &str, &str, &str); 3] = [
-    ("route", "server/api/chat.post.ts", "ts", CHAT_ROUTE_ONE_LINE),
+    ("route", "app/api/chat/route.ts", "ts", CHAT_ROUTE_ONE_LINE),
     (
         "chat",
-        "components/Chat.vue",
-        "vue",
-        r#"<script setup lang="ts">
-import { Chat } from "@ai-sdk/vue"
+        "components/chat.tsx",
+        "tsx",
+        r#""use client"
 
-const chat = new Chat({})
-</script>
+import { useChat } from "@ai-sdk/react"
 
-<template>
-  <MessageList :messages="chat.messages" />
-</template>"#,
+export function Chat() {
+  const { messages } = useChat()
+
+  return <MessageList messages={messages} />
+}"#,
     ),
-    ("env", ".env", "bash", "AI_GATEWAY_API_KEY=your-api-key"),
+    ("env", ".env.local", "bash", "AI_GATEWAY_API_KEY=your-api-key"),
 ];
-const INSTALL_AND_RUN: &str = "pnpm add ai @ai-sdk/vue zod
+const INSTALL_AND_RUN: &str = "pnpm add ai @ai-sdk/react zod
 pnpm dev";
 const NODE_VERSION: &str = "$ node --version
 v24.18.0";
@@ -324,7 +325,7 @@ fn show_more(expanded: &Signal<bool>, scroll: bool) -> Div {
     let p = CodeBlockProps::default();
     let expanded = *expanded;
     let block = code_block(p, numbered(), CHAT_COMPONENT)
-        .language("vue")
+        .language("tsx")
         .content_style(move |content| {
             content
                 .max_height(move || {
@@ -352,7 +353,7 @@ fn show_more(expanded: &Signal<bool>, scroll: bool) -> Div {
     let toggle = expanded;
     frame().child(
         block
-            .header(None, "components/Chat.vue", [code_block_copy_button(CHAT_COMPONENT)])
+            .header(None, "components/chat.tsx", [code_block_copy_button(CHAT_COMPONENT)])
             .footer(|footer| {
                 footer.justify_content(Justify::Center).child(
                     button(ButtonVariant::Ghost, ButtonSize::Xs)
@@ -420,7 +421,7 @@ fn typeset() -> Div {
                 .font_weight(600),
         )
         .child(
-            prose(text("Create a server route that calls "))
+            prose(text("Create a route handler that calls "))
                 .span(typeset_code("streamText", SIZE))
                 .span(" and returns the stream to the client.")
                 // `h3 + *`: the heading owns `1em` below it.
@@ -433,17 +434,15 @@ fn typeset() -> Div {
                 .margin_top(1.25 * 14.0)
                 .header(
                     Some(Icon::FileCode),
-                    "server/api/chat.post.ts",
+                    "app/api/chat/route.ts",
                     vec![code_block_copy_button(CHAT_ROUTE_ONE_LINE).into_element()],
                 )
                 .build(),
         )
         .child(
             prose(text("The "))
-                .span(typeset_code("Chat", SIZE))
-                .span(" class from ")
-                .span(typeset_code("@ai-sdk/vue", SIZE))
-                .span(" reads the stream on the client and renders the answer while it is written.")
+                .span(typeset_code("useChat", SIZE))
+                .span(" hook reads the stream on the client and renders the answer while it is written.")
                 .margin_top(flow),
         )
 }
@@ -517,7 +516,7 @@ pub fn render() -> Render {
                                 _ => CodeBlockLineVariant::Default,
                             },
                         )
-                        .header(None, "components/Greeting.vue", [code_block_copy_button(PATCH)])
+                        .header(None, "components/greeting.tsx", [code_block_copy_button(PATCH)])
                         .build(),
                 ),
             ))
@@ -570,7 +569,7 @@ pub fn render() -> Render {
             .child(demo(
                 "CodeBlockHighlightedLinesDemo.vue",
                 frame().child(
-                    code_block(d, numbered(), NUXT)
+                    code_block(d, numbered(), NEXT_CONFIG)
                         .mark(|i, _| {
                             if matches!(i, 2 | 3) {
                                 CodeBlockLineVariant::Highlighted
@@ -586,11 +585,11 @@ pub fn render() -> Render {
                 frame().child(titled(
                     d,
                     None,
-                    "server/api/projects.get.ts",
+                    "app/dashboard/page.tsx",
                     None,
                     numbered().start_line(995),
                     PROJECTS,
-                    "ts",
+                    "tsx",
                 )),
             ))
             .child(demo("CodeBlockDemo.vue", {
@@ -609,7 +608,7 @@ pub fn render() -> Render {
                         .content_style(move |content| wrap_content(content, signal))
                         .header(
                             Some(Icon::FileCode),
-                            "server/api/chat.post.ts",
+                            "app/api/chat/route.ts",
                             vec![
                                 wrap_button(&signal).into_element(),
                                 download_button().into_element(),
@@ -689,17 +688,17 @@ pub fn render() -> Render {
                         root.content(|content| {
                             content
                                 .gap(12.0)
-                                .child(text("Create a server route that returns the stream:"))
+                                .child(text("Create a route handler that returns the stream:"))
                                 .child(titled(
                                     d,
                                     None,
-                                    "server/api/chat.post.ts",
+                                    "app/api/chat/route.ts",
                                     Some(CHAT_ROUTE_SHORT),
                                     plain(),
                                     CHAT_ROUTE_SHORT,
                                     "ts",
                                 ))
-                                .child(text("The client reads it with Chat from @ai-sdk/vue."))
+                                .child(text("The client reads it with useChat."))
                         })
                     }))
             }))
@@ -786,7 +785,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("chat route wrapped")?;
     s.click_text("Show more")?;
     s.frame("shown in full")?;
-    s.click_text("Chat.vue")?;
+    s.click_text("chat.tsx")?;
     s.frame("chat tab")?;
     s.click_text("Ran node --version")?;
     s.frame("output folded")?;

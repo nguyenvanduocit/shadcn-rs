@@ -227,7 +227,10 @@ fn block_node(p: CodeBlockProps) -> Div {
         .width(pct(100.0))
         .min_width(0.0)
         .overflow(Overflow::Hidden)
-        .radius(move || t.corner(design.code_block().corner))
+        .radius(move || {
+            let parts = design.code_block();
+            t.corner(if p.sm() { parts.corner_small } else { parts.corner })
+        })
         .border(1.0);
     let d = if p.sm() {
         d.text_size(12.0).line_height(16.0)
@@ -273,8 +276,7 @@ fn code_block_header(p: CodeBlockProps) -> Div {
 
 /// The file name or label, with an optional icon before it, the style's size.
 ///
-/// Vue's title is one truncated line: the icon an inline `align-middle` box
-/// with `me-1.5`, then the white space the template leaves before the text.
+/// The icon has an end margin and the title preserves the gallery's inline spacing.
 /// The icon's middle sits where `align-middle` puts it on Inter's line (measured
 /// in Chrome for a 14px icon: its top 4.18px down a 20px line, 2.08px down a
 /// 16px one, so its middle 11.18px and 9.08px down).
@@ -303,36 +305,36 @@ fn code_block_title(p: CodeBlockProps, leading: Option<Icon>, title: impl Into<S
             design.code_block().title_glyph
         }
     };
-    let (d, middle) = if p.sm() {
-        (d.text_size(12.0).line_height(16.0), 9.08)
-    } else {
-        (d.text_size(14.0).line_height(20.0), 11.18)
+    let metrics = move || {
+        let role = if p.sm() {
+            crate::design::TextRole::step(crate::theme::TextStep::Xs, 500)
+        } else {
+            design.text().body
+        };
+        t.text(role)
     };
+    let middle = move || if metrics().size <= 12.0 { 9.08 } else { 11.18 };
+    let d = d
+        .text_size(move || metrics().size)
+        .line_height(move || metrics().line_height);
     let title = title.into();
-    match leading {
-        Some(i) => d
-            .child(
-                icon(i)
-                    .size(glyph)
-                    .flex_shrink(0.0)
-                    .margin_end(6.0)
-                    .margin_top(move || middle - glyph() / 2.0),
-            )
-            .child(
-                text(format!(" {title}"))
-                    .truncate(true)
-                    .nowrap(true)
-                    .overflow_x(Overflow::Hidden)
-                    .min_width(0.0),
-            ),
-        None => d.child(
-            text(title)
-                .truncate(true)
-                .nowrap(true)
-                .overflow_x(Overflow::Hidden)
-                .min_width(0.0),
-        ),
-    }
+    let title = if leading.is_some() { format!(" {title}") } else { title };
+    d.when_some(leading, |d, i| {
+        d.child(
+            icon(i)
+                .size(glyph)
+                .flex_shrink(0.0)
+                .margin_end(6.0)
+                .margin_top(move || middle() - glyph() / 2.0),
+        )
+    })
+    .child(
+        text(title)
+            .truncate(true)
+            .nowrap(true)
+            .overflow_x(Overflow::Hidden)
+            .min_width(0.0),
+    )
 }
 
 /// The buttons at the end of the header.
@@ -553,7 +555,10 @@ fn code_block_content(
                 .mask(ScrollFade::new(Axis::Vertical))
         })
         .when(!c.wrap, |d| {
-            d.overflow(Overflow::Scroll).mask(ScrollFade::new(Axis::Horizontal))
+            d.display(Display::Flex)
+                .align_items(Align::Start)
+                .overflow(Overflow::Scroll)
+                .mask(ScrollFade::new(Axis::Horizontal))
         })
         .child(
             div()
@@ -562,6 +567,8 @@ fn code_block_content(
                 .flex_direction(FlexDirection::Column)
                 .align_content(Justify::Start)
                 .min_width(0.0)
+                // The unwrapped code fills its viewport and grows to its longest line.
+                .when(!c.wrap, |code| code.flex_shrink(0.0).min_width(pct(100.0)))
                 .child(lines),
         )
 }

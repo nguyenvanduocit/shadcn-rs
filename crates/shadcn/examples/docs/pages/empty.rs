@@ -7,6 +7,10 @@ use shadcn::{
 
 use crate::{Render, Shot, demo, page, photo};
 
+static FOLDER_CODE: gui::SvgIcon = gui::SvgIcon::new("tabler/folder-code", include_str!("icons/folder-code.svg"));
+static CLOUD: gui::SvgIcon = gui::SvgIcon::new("tabler/cloud", include_str!("icons/cloud.svg"));
+static BELL: gui::SvgIcon = gui::SvgIcon::new("tabler/bell", include_str!("icons/bell.svg"));
+
 /// An avatar with its picture, or its initials until there is one.
 fn person(image: Option<&ImageSource>, initials: &str) -> shadcn::AvatarRoot {
     avatar(|a| {
@@ -16,16 +20,16 @@ fn person(image: Option<&ImageSource>, initials: &str) -> shadcn::AvatarRoot {
 }
 
 pub fn render() -> Render {
-    let zernonia = photo("zernonia");
-    let team = [("ace-of-aces", "AA"), ("sadeghbarati", "SB"), ("zernonia", "ZN")]
-        .map(|(login, initials)| (photo(login), initials));
+    let portrait = photo("shadcn");
+    let team =
+        [("shadcn", "CN"), ("maxleiter", "LR"), ("evilrabbit", "ER")].map(|(login, initials)| (photo(login), initials));
     let search = TextField::new("");
     let t = use_theme();
     let projects = shadcn::empty(|empty| {
         empty
             .header(|header| {
                 header
-                    .media_icon(Icon::FolderCode)
+                    .media_icon(Icon::Svg(&FOLDER_CODE))
                     .title("No Projects Yet")
                     .description("You haven't created any projects yet. Get started by creating your first project.")
             })
@@ -50,20 +54,20 @@ pub fn render() -> Render {
             .border(1.0)
             .header(|header| {
                 header
-                    .media_icon(Icon::Cloud)
+                    .media_icon(Icon::Svg(&CLOUD))
                     .title("Cloud Storage Empty")
                     .description("Upload files to your cloud storage to access them anywhere.")
             })
             .content(|content| content.child(button(ButtonVariant::Outline, ButtonSize::Sm).child("Upload Files")))
     });
     let picture = avatar(|parts| {
-        let load = primitives::avatar::ImageLoad::from(zernonia.as_ref());
+        let load = primitives::avatar::ImageLoad::from(portrait.as_ref());
         parts.image_with(
             move || load.clone(),
             |_| {},
             |image| image.filters(Filter::Grayscale(1.0)),
         );
-        parts.fallback("ZN");
+        parts.fallback("LR");
     })
     .size(48.0);
     let offline = shadcn::empty(|empty| {
@@ -78,37 +82,21 @@ pub fn render() -> Render {
             })
             .content(|content| content.child(button(ButtonVariant::Default, ButtonSize::Sm).child("Leave Message")))
     });
-    let gradient = move || {
-        let muted = t.color(shadcn::theme::ColorRole::Muted).opacity(0.5);
-        let background = t.color(shadcn::theme::ColorRole::Background);
-        LinearGradient::new(
-            180.0,
-            [
-                Stop {
-                    color: StopColor::Color(muted),
-                    at: Calc::fraction(0.3),
-                },
-                Stop {
-                    color: StopColor::Color(background),
-                    at: Calc::fraction(1.0),
-                },
-            ]
-            .into(),
-        )
-    };
     let notifications = shadcn::empty(|empty| {
         empty
             .height(pct(100.0))
-            .background_image(gradient)
+            .background(move || t.color(shadcn::theme::ColorRole::Muted).opacity(0.3))
             .header(|header| {
                 header
-                    .media_icon(Icon::Bell)
+                    .media_icon(Icon::Svg(&BELL))
                     .title("No Notifications")
-                    .description("You're all caught up. New notifications will appear here.")
+                    .description_with("You're all caught up. New notifications will appear here.", |text| {
+                        text.max_width(320.0).text_wrap(WrapStyle::Pretty)
+                    })
             })
             .content(|content| {
                 content.child(
-                    button(ButtonVariant::Outline, ButtonSize::Sm)
+                    button(ButtonVariant::Outline, ButtonSize::Default)
                         .child(icon(Icon::RefreshCcw))
                         .child("Refresh"),
                 )

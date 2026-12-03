@@ -6,7 +6,6 @@
 //! `order-first`/`order-last`. [`InputGroup`] knows its control and addons,
 //! so it lays them out in that order and applies those rules itself.
 
-use gui::Properties;
 use gui::prelude::*;
 use gui::{Color, Div, Element, FocusHandle, InputType, NamedKey, Style, TextField, div};
 
@@ -79,12 +78,20 @@ impl InputGroupControl {
         }
     }
 
-    /// Disable the control alone (`<InputGroupInput disabled>`); the addons
-    /// keep their colour, as they dim only for [`InputGroup::disabled`].
+    /// Disable the editor. The active design determines the frame's disabled appearance.
     #[must_use]
     pub fn disabled<M>(self, disabled: impl IntoValue<bool, M>) -> Self {
         Self {
             disabled: Prop(disabled.into_value()),
+            ..self
+        }
+    }
+
+    /// Keep the control focusable and selectable while preventing edits.
+    #[must_use]
+    pub fn read_only<M>(self, value: impl IntoValue<bool, M>) -> Self {
+        Self {
+            el: self.el.read_only(value),
             ..self
         }
     }
@@ -215,12 +222,17 @@ impl InputGroupAddon {
         }
     }
 
-    /// A key (`has-[>kbd]`: pulled 0.35rem towards the edge, its corners
-    /// `rounded-[calc(var(--radius)-5px)]`).
+    /// A key styled for the addon and pulled towards the frame's edge.
     #[must_use]
     pub fn kbd(self, kbd: Div) -> Self {
+        let design = use_design();
+        let t = use_theme();
         Self {
-            el: self.el.child(kbd.radius(5.0)),
+            el: self.el.child(
+                kbd.radius(move || t.corner(design.input_group().kbd_corner))
+                    .background(move || t.ink(design.input_group().addon_key.fill))
+                    .padding_x(move || design.input_group().addon_key.padding_x),
+            ),
             has_kbd: true,
             ..self
         }
@@ -252,9 +264,9 @@ pub fn input_group_addon<M>(align: impl IntoValue<InputGroupAlign, M>) -> InputG
         .align_items(Align::Center)
         .justify_content(Justify::Center)
         .gap(8.0)
-        .padding_y(6.0)
-        .text_size(14.0)
-        .line_height(20.0)
+        .padding_y(move || design.input_group().addon_y)
+        .text_size(move || t.text(design.text().body).size)
+        .line_height(move || t.text(design.text().body).line_height)
         .font_weight(500);
     let el = el
         .width(align.map(|a| if a.block() { pct(100.0) } else { Length::Auto }))
@@ -318,7 +330,6 @@ fn frame(body: Body) -> InputGroup {
             .edge_bar(move || look.edge(false, false))
             .background(move || look.fill(control_disabled.get(), false))
             .named("input-group")
-            .transition(Properties::COLOR | Properties::SHADOW)
             .position(Position::Relative)
             .display(Display::Flex)
             .width(pct(100.0))
@@ -385,10 +396,13 @@ impl IntoElement for InputGroup {
             Prop(gui::value::Value::Bound(std::rc::Rc::new(read)))
         };
         let multiline = matches!(&body, Body::Control(c) if c.multiline);
-        let focus = match &body {
-            Body::Control(c) => Some(c.focus),
-            Body::Content(_) => None,
+        let (focus, control_off) = match &body {
+            Body::Control(c) => (Some(c.focus), c.disabled.clone()),
+            Body::Content(_) => (None, Prop::fixed(false)),
         };
+        let design = use_design();
+        let group_off = disabled.clone();
+        let dim = move || (group_off.get() || control_off.get()) && design.field().dims_disabled_group();
         let mut children: Vec<Element> = addons
             .into_iter()
             .map(|a| {
@@ -400,7 +414,7 @@ impl IntoElement for InputGroup {
             Body::Control(control) => *control,
             Body::Content(content) => {
                 children.push((*content).into_element());
-                return ordered(root, children, positions, true, false);
+                return ordered(root, children, positions, true, false, dim);
             }
         };
         let one_line = !control.multiline;
@@ -425,7 +439,6 @@ impl IntoElement for InputGroup {
             .ring(move || look.ring(focus.is_focused(), invalid.get()));
         let InputGroupControl { el, made_with, .. } = control;
         let placement = positions.clone();
-        let design = use_design();
         let group_disabled = disabled;
         let field = el
             .disabled(move || group_disabled.get() || control.disabled.get())
@@ -462,7 +475,7 @@ impl IntoElement for InputGroup {
             field
         };
         children.push(field);
-        ordered(root, children, positions, false, multiline)
+        ordered(root, children, positions, false, multiline, dim)
     }
 }
 
@@ -473,6 +486,7 @@ fn ordered(
     positions: Prop<Vec<InputGroupAlign>>,
     content: bool,
     multiline: bool,
+    dim: impl Fn() -> bool + 'static,
 ) -> Element {
     let order = move |positions: &[InputGroupAlign]| {
         let mut ids: Vec<_> = (0..=positions.len()).collect();
@@ -503,6 +517,7 @@ fn ordered(
     root.restyle(move |style| {
         let block = frame.get().iter().any(|a| a.block());
         style
+            .when(dim(), |s| s.opacity(0.5))
             .when(block || multiline, |s| s.height(Length::Auto))
             .when(block, |s| s.flex_direction(FlexDirection::Column))
     })
@@ -572,8 +587,6 @@ pub fn input_group_button<V, S>(
     let mut b = button(variant, ButtonSize::Default)
         .into_div()
         .named("input-group-button")
-        .text_size(14.0)
-        .line_height(20.0)
         .shadow(Shadows::new())
         .display(Display::Flex)
         .gap(8.0)
@@ -623,12 +636,145 @@ fn size_button(b: Style, size: InputGroupButtonSize, th: crate::ThemeHandle, des
 #[must_use]
 pub fn input_group_text() -> Div {
     let t = use_theme();
+    let design = use_design();
     div()
         .named("input-group-text")
         .text_color(move || t.colors().muted_foreground)
         .display(Display::Flex)
         .align_items(Align::Center)
         .gap(8.0)
-        .text_size(14.0)
-        .line_height(20.0)
+        .text_size(move || t.text(design.text().body).size)
+        .line_height(move || t.text(design.text().body).line_height)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design::{LYRA, MAIA, NOVA, VEGA};
+    use gui::{Scenario, Signal};
+
+    #[test]
+    fn readonly_group_controls_allow_selection_and_follow_bound_mode() {
+        for multiline in [false, true] {
+            let field = TextField::new("copy");
+            let locked = Signal::new(true);
+            let mut scene = Scenario::measuring(
+                move || {
+                    let control = if multiline {
+                        input_group_textarea(&field)
+                    } else {
+                        input_group_input(&field)
+                    };
+                    input_group(control.read_only(locked)).into_element()
+                },
+                280,
+                100,
+                1.0,
+            )
+            .expect("mount");
+            scene.settle().expect("mount controls");
+            scene.press(NamedKey::Tab, gui::Modifiers::default());
+            scene.settle().expect("focus");
+            assert!(
+                scene.read(|| field.focus.is_focused()),
+                "Tab focuses the read-only control"
+            );
+            scene.press(NamedKey::End, gui::Modifiers::default());
+            scene.press(NamedKey::ArrowLeft, gui::Modifiers::default().shift(true));
+            scene.settle().expect("selection");
+            assert_eq!(field.edit.with_untracked(|e| e.selected_text().to_owned()), "y");
+            scene.type_text("!");
+            scene.press(NamedKey::Backspace, gui::Modifiers::default());
+            scene.settle().expect("read only");
+            assert_eq!(field.text(), "copy");
+            scene.act("allow edits", || locked.set(false));
+            scene.settle().expect("editable");
+            scene.type_text("!");
+            scene.settle().expect("replace selection");
+            assert_eq!(field.text(), "cop!");
+        }
+    }
+
+    #[test]
+    fn addon_key_tracks_design_and_theme_without_remounting() {
+        use crate::theme::{ColorRole, Scheme};
+
+        let mut scene = Scenario::measuring(
+            || {
+                input_group(input_group_input(&TextField::new("")))
+                    .addon(input_group_addon(InputGroupAlign::InlineEnd).kbd(crate::kbd().child(div().width(30.0))))
+                    .into_element()
+            },
+            280,
+            72,
+            1.0,
+        )
+        .expect("mount");
+        let design = use_design();
+        let theme = use_theme();
+        let mut id = None;
+        for (style, scheme, role, alpha, width) in [
+            (VEGA, Scheme::Light, ColorRole::Muted, 1.0, 38.0),
+            (MAIA, Scheme::Light, ColorRole::MutedForeground, 0.1, 42.0),
+            (MAIA, Scheme::Dark, ColorRole::MutedForeground, 0.1, 42.0),
+            (NOVA, Scheme::Dark, ColorRole::Muted, 1.0, 38.0),
+            (LYRA, Scheme::Light, ColorRole::Muted, 1.0, 38.0),
+        ] {
+            scene.act("set key design and palette", || {
+                design.set(style);
+                theme.update(|theme| theme.scheme = scheme);
+            });
+            scene.settle().expect("settled");
+            let key = scene.last().nodes.iter().find(|n| n.name == Some("kbd")).expect("key");
+            assert_eq!(key.id, *id.get_or_insert(key.id));
+            assert_eq!(key.bounds(gui::inspect::OUTSIDE).width, width);
+            assert_eq!(key.look.background, Some(theme.color(role).opacity(alpha)));
+        }
+    }
+
+    #[test]
+    fn disabled_editor_and_group_follow_the_live_design() {
+        let group_off = Signal::new(false);
+        let editor_off = Signal::new(false);
+        let mut scene = Scenario::measuring(
+            move || {
+                input_group(input_group_input(&TextField::new("")).disabled(editor_off))
+                    .disabled(group_off)
+                    .addon(
+                        input_group_addon(InputGroupAlign::InlineEnd)
+                            .button(input_group_button(ButtonVariant::Ghost, InputGroupButtonSize::Xs).disabled(true)),
+                    )
+                    .into_element()
+            },
+            280,
+            72,
+            1.0,
+        )
+        .expect("mount");
+        let design = use_design();
+        let mut id = None;
+        for (style, group, editor, opacity) in [
+            (NOVA, false, false, 1.0),
+            (NOVA, false, true, 0.5),
+            (VEGA, false, true, 1.0),
+            (LYRA, true, false, 0.5),
+            (MAIA, true, false, 1.0),
+            (LYRA, false, false, 1.0),
+        ] {
+            scene.act("set disabled state and style", || {
+                design.set(style);
+                group_off.set(group);
+                editor_off.set(editor);
+            });
+            scene.settle().expect("settled");
+            let root = scene
+                .last()
+                .nodes
+                .iter()
+                .find(|node| node.name == Some("input-group"))
+                .expect("group");
+            assert_eq!(root.id, *id.get_or_insert(root.id));
+            assert_eq!(root.look.opacity, opacity);
+        }
+    }
 }

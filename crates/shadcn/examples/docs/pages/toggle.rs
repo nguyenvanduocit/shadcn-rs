@@ -17,6 +17,19 @@ fn spot(s: &Shot, name: &str, nth: usize) -> Result<(f32, f32), ScenarioError> {
 }
 
 pub fn render() -> Render {
+    // Lucide Bookmark, ISC. The filled state follows the pressed control.
+    const OUTLINE: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>"#;
+    const FILLED: &str = r#"<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>"#;
+    static BOOKMARK: gui::SvgIcon = gui::SvgIcon::new("lucide/bookmark", OUTLINE);
+    static FILLED_BOOKMARK: gui::SvgIcon = gui::SvgIcon::new("lucide/bookmark-filled", FILLED);
+    let saved = gui::Signal::new(false);
+    let group = || {
+        div()
+            .display(Display::Flex)
+            .flex_wrap(true)
+            .align_items(Align::Center)
+            .gap(8.0)
+    };
     page(
         "Toggle",
         div()
@@ -25,17 +38,28 @@ pub fn render() -> Render {
             .gap(24.0)
             .child(demo(
                 "ToggleDemo.vue",
-                toggle(ToggleVariant::Default, ToggleSize::Default).child(icon(Icon::Bold)),
+                toggle(ToggleVariant::Outline, ToggleSize::Sm)
+                    .model(saved)
+                    .child(gui::component::dynamic_view(
+                        move || saved.get(),
+                        |on| icon(Icon::Svg(if *on { &FILLED_BOOKMARK } else { &BOOKMARK })),
+                    ))
+                    .child("Bookmark"),
             ))
             .child(demo(
                 "ToggleOutlineDemo.vue",
-                toggle(ToggleVariant::Outline, ToggleSize::Default).child(icon(Icon::Bold)),
+                group().children([(Icon::Italic, "Italic"), (Icon::Bold, "Bold")].map(|(glyph, title)| {
+                    toggle(ToggleVariant::Outline, ToggleSize::Default)
+                        .child(icon(glyph))
+                        .child(title)
+                })),
             ))
             .child(demo(
                 "ToggleDisabledDemo.vue",
-                toggle(ToggleVariant::Default, ToggleSize::Default)
-                    .disabled(true)
-                    .child(icon(Icon::Underline)),
+                group().children(
+                    [ToggleVariant::Default, ToggleVariant::Outline]
+                        .map(|variant| toggle(variant, ToggleSize::Default).disabled(true).child("Disabled")),
+                ),
             ))
             .child(demo(
                 "ToggleSmallDemo.vue",
@@ -67,7 +91,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.click(x, y);
     s.hover(0.0, 0.0);
     s.frame("pressed outline")?;
-    let (x, y) = spot(s, "toggle", 2)?;
+    let (x, y) = spot(s, "toggle", 3)?;
     s.click(x, y);
     s.frame("disabled ignores click")?;
     s.click(0.0, 0.0);
@@ -77,7 +101,8 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.press(NamedKey::Tab, Modifiers::default());
     s.press(NamedKey::Space, Modifiers::default());
     s.frame("space presses small")?;
-    s.click_text("Italic")?;
+    let (x, y) = spot(s, "toggle", 7)?;
+    s.click(x, y);
     s.frame("text toggle pressed")?;
     Ok(())
 }

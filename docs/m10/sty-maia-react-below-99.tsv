@@ -1,0 +1,95 @@
+score	page	demo	class	grade	source	reference	native ink	reference ink	evidence
+0.0	calendar	CalendarDemo.vue	component investigation	FAIL	react	calendar-demo.tsx	314×293	250×293	The native and React dropdown-caption calendars have equal heights. Native is 64 px wider. Routed to STY-API.
+0.0	calendar	CalendarPersianDemo.vue	component investigation	FAIL	react	calendar-hijri.tsx	250×321	250×333	The label-caption calendar is 12 px shorter than the reference. Routed to STY-API.
+0.0	calendar	CalendarYearAndMonthSelector.vue	component investigation	FAIL	react	calendar-caption.tsx	314×293	250×293	The dropdown caption is 64 px wider than the reference. Routed to STY-API.
+0.0	chart	ChartBarDemo.vue	component investigation	FAIL	react	chart-example.tsx	758×432	732×402	The public chart differs in axis/grid spacing or bar corners. See the chart component entries in demo-diff.tsv.
+0.0	chart	ChartDemo.vue	component investigation	FAIL	react	chart-demo.tsx	623×440	768×437	The public chart differs in axis/grid spacing or bar corners. See the chart component entries in demo-diff.tsv.
+0.0	combobox	ComboboxDemo.vue	component investigation	FAIL	react	combobox-demo.tsx	200×36	218×36	The public native trigger opens a separate search editor. React renders an inline editable input. See the demo-diff inventory.
+0.0	combobox	ComboboxMultipleDemo.vue	component investigation	FAIL	react	combobox-multiple.tsx	94×36	320×36	React displays an inline editable chips input. See the demo-diff inventory.
+2.5	bubble	BubbleVariantsDemo.vue	component investigation	FAIL	react	bubble-variants.tsx	384×770	384×788	The six framed bubbles end at y574 on both sides. In the ghost bubble the gallery Markdown helper uses 20 px leading. The React bubble inherits 22.75 px. The last ink ends at y778 and y796. Same-reference A/B held in all four styles. Shared Markdown is tracked by STY-API issue 327.
+5.2	chart	ChartBarDemoAxis.vue	component investigation	FAIL	react	chart-example-axis.tsx	762×432	758×420	The public chart differs in axis/grid spacing or bar corners. See the chart component entries in demo-diff.tsv.
+23.2	chart	ChartBarDemoTooltip.vue	component investigation	FAIL	react	chart-example-tooltip.tsx	762×428	758×420	The public chart differs in axis/grid spacing or bar corners. See the chart component entries in demo-diff.tsv.
+35.4	chart	ChartBarDemoLegend.vue	component investigation	FAIL	react	chart-example-legend.tsx	762×428	758×421	The public chart differs in axis/grid spacing or bar corners. See the chart component entries in demo-diff.tsv.
+38.2	form_stepper	StepperForm.vue	docs fixture	FAIL	vue	StepperForm.vue	768×324	768×334	The mapped Vue form uses snug FieldLabel leading. Native uses the shared React label role.
+62.7	message-scroller	MessageScrollerOpeningPositionDemo.vue	component investigation	BETTER	react	message-scroller-opening-position.tsx	385×607	385×606	The viewport and transcript changed in the fixture migration. The same-reference toggle-group control ruled out spacing as the cause. better.tsv records the intentional previous-item peek.
+64.3	message-scroller	MessageScrollerPreviousContextDemo.vue	component investigation	BETTER	react	message-scroller-previous-context.tsx	385×591	385×591	The native viewport opens about 72 px farther down. STY-API owns the scroll-position investigation. better.tsv records the intentional end anchoring.
+65.3	form	NativeSelectFormDemo.vue	docs fixture	FAIL	vue	NativeSelectFormDemo.vue	384×156	384×158	The mapped Vue form uses snug FieldLabel leading. Native uses the shared React label role.
+74.8	table	DataTableDemo.vue	component investigation	FAIL	react	data-table-demo.tsx	768×395	768×395	The updated fixture uses the React emails and frame. The filed table-layout issue covers column widths across separate row grids.
+76.0	button-group	ButtonGroupWithSelectDemo.vue	component investigation	WARN	react	button-group-select.tsx	294×36	291×36	The migrated fixture uses intrinsic width. At 2× the currency glyph starts at x27 on both sides, while the native chevron, placeholder and arrow are 5, 4 and 5 physical pixels farther right. Issue 333.
+76.0	message-scroller	MessageScrollerCommandsDemo.vue	component investigation	WARN	react	message-scroller-commands.tsx	385×591	385×591	Residual for component investigation.
+80.0	message-scroller	MessageScrollerLoadHistoryDemo.vue	component investigation	WARN	react	message-scroller-load-history.tsx	385×591	385×590	Residual for component investigation.
+87.8	message-scroller	MessageScrollerScrollableDemo.vue	component investigation	WARN	react	message-scroller-scrollable.tsx	386×591	386×590	Residual for component investigation.
+87.8	trace	TraceCommitDemo.vue	component investigation	WARN	react	trace-commit.tsx	306×78	306×78	Residual for component investigation.
+88.5	table	TableDemo.vue	component investigation	WARN	react	table-demo.tsx	768×424	768×424	Row heights match. The table uses fixed tracks because GUI cannot share intrinsic column widths across the row grids. See the STY-MAIA POST-RELEASE issue.
+88.8	command	CommandDemo.vue	component investigation	WARN	react	command-demo.tsx	384×338	384×338	Residual for component investigation.
+90.2	combobox	ComboboxTimezoneDemo.vue	component investigation	PASS	vue	ComboboxTimezoneDemo.vue	200×48	200×48	Residual for component investigation.
+91.4	number-field	NumberFieldCurrencyDemo.vue	component investigation	PASS	vue	NumberFieldCurrencyDemo.vue	192×54	192×54	Residual for component investigation.
+92.0	textarea	TextareaDisabled.vue	component investigation	PASS	react	textarea-disabled.tsx	768×88	768×88	Residual for component investigation.
+92.8	button-group	ButtonGroupInputGroupDemo.vue	component investigation	PASS	react	button-group-input-group.tsx	262×36	262×36	The corrected voice icon restored 92.8 and closed issue 334. The remaining placeholder alignment is tracked under S9D.
+92.8	button-group	ButtonGroupNestedDemo.vue	component investigation	PASS	react	button-group-nested.tsx	258×36	258×36	Residual for component investigation.
+93.4	input-group	InputGroupWithDropdown.vue	component investigation	PASS	react	input-group-dropdown.tsx	384×88	384×88	Both radius cases had 891 mismatches. The union ink shrank from 13,871 to 13,475. See the STY-NOVA POST-RELEASE scorer issue.
+93.7	message-scroller	MessageScrollerVisibilityDemo.vue	component investigation	PASS	react	message-scroller-visibility.tsx	422×591	422×590	Residual for component investigation.
+94.0	sidebar	SidebarDemo.vue	component investigation	PASS	react	sidebar-demo.tsx	271×900	271×900	Residual for component investigation.
+94.8	input-group	InputGroupWithSpinner.vue	component investigation	PASS	react	input-group-spinner.tsx	384×192	384×192	Residual for component investigation.
+94.9	button-group	ButtonGroupWithInputDemo.vue	component investigation	PASS	react	button-group-input.tsx	233×36	233×36	Residual for component investigation.
+95.1	input-group	InputGroupWithIcon.vue	component investigation	PASS	react	input-group-icon.tsx	384×216	384×216	Residual for component investigation.
+95.2	input-otp	InputOTPFormDemo.vue	docs fixture	PASS	react	input-otp-form.tsx	370×353	370×353	The gallery has the Card and text from React. Its description flattens the medium-weight email span into the surrounding text.
+95.3	code-block	CodeBlockTraceDemo.vue	component investigation	PASS	react	code-block-trace.tsx	442×260	442×261	The reference and native code wrap the port number onto different lines. See the filed code-wrapping issue.
+95.3	input	InputDisabled.vue	component investigation	PASS	react	input-disabled.tsx	768×92	768×92	Residual for component investigation.
+95.4	terminal	TerminalErrorDemo.vue	component investigation	PASS	react	terminal-error.tsx	378×316	378×316	Residual for component investigation.
+95.7	message-scroller	MessageScrollerGroupChatDemo.vue	component investigation	PASS	react	message-scroller-group-chat.tsx	385×604	385×604	Residual for component investigation.
+95.8	number-field	NumberFieldDecimalDemo.vue	component investigation	PASS	vue	NumberFieldDecimalDemo.vue	192×54	192×54	Residual for component investigation.
+95.9	message	MessagePatternDemo.vue	component investigation	PASS	react	message-pattern.tsx	448×388	448×388	The gallery now uses site-header.tsx, as React does. A residual remains after the text migration.
+96.0	code-block	CodeBlockHeaderDemo.vue	component investigation	PASS	react	code-block-header.tsx	448×153	448×153	Residual for component investigation.
+96.0	questionnaire	QuestionnaireCardDemo.vue	component investigation	PASS	react	questionnaire-card.tsx	450×382	450×382	Residual for component investigation.
+96.1	calendar	CalendarDateAndTimePicker.vue	component investigation	PASS	react	date-picker-time.tsx	320×61	320×61	Residual for component investigation.
+96.1	field	FieldGroupDemo.vue	component investigation	PASS	react	field-group.tsx	320×292	320×292	Residual for component investigation.
+96.2	tabs	TabsDemo.vue	component investigation	PASS	react	tabs-demo.tsx	401×208	401×208	Residual for component investigation.
+96.4	input	InputWithLabel.vue	component investigation	PASS	vue	InputWithLabel.vue	384×55	384×55	Residual for component investigation.
+96.6	form_formisch	FormischDemo.vue	component investigation	PASS	react	form-formisch-demo.tsx	449×492	449×492	Residual for component investigation.
+96.6	form_tanstack	TanStackFormDemo.vue	component investigation	PASS	react	form-tanstack-demo.tsx	449×492	449×492	Residual for component investigation.
+96.6	form_vee	VeeValidateDemo.vue	component investigation	PASS	react	form-rhf-demo.tsx	449×492	449×492	Residual for component investigation.
+96.6	input	InputWithButton.vue	component investigation	PASS	react	input-button-group.tsx	768×60	768×60	Residual for component investigation.
+96.6	input-group	InputGroupDemo.vue	component investigation	PASS	react	input-group-demo.tsx	320×36	320×36	Residual for component investigation.
+96.7	form	InputForm.vue	component investigation	PASS	react	input-form.tsx	384×428	384×428	Residual for component investigation.
+96.7	input-group	InputGroupWithButton.vue	component investigation	PASS	react	input-group-button.tsx	384×156	384×156	Residual for component investigation.
+96.8	native-select	NativeSelectInvalidDemo.vue	component investigation	PASS	react	native-select-invalid.tsx	118×36	119×36	The migrated fixture uses the reference options. The public control width is under investigation by STY-API.
+96.9	code-block	CodeBlockRTLDemo.vue	component investigation	PASS	react	code-block-rtl.tsx	448×138	448×138	Residual for component investigation.
+96.9	number-field	NumberFieldPercentageDemo.vue	component investigation	PASS	vue	NumberFieldPercentageDemo.vue	192×54	192×54	Residual for component investigation.
+97.1	input	InputWithText.vue	component investigation	PASS	react	input-field.tsx	768×92	768×92	Residual for component investigation.
+97.2	form_formisch	FormischCheckbox.vue	component investigation	PASS	react	form-formisch-checkbox.tsx	449×447	449×447	Residual for component investigation.
+97.2	form_tanstack	TanStackFormCheckbox.vue	component investigation	PASS	react	form-tanstack-checkbox.tsx	449×447	449×447	Residual for component investigation.
+97.2	form_vee	VeeValidateCheckboxDemo.vue	component investigation	PASS	react	form-rhf-checkbox.tsx	449×447	449×447	Residual for component investigation.
+97.3	code-block	CodeBlockSizeDemo.vue	component investigation	PASS	react	code-block-size.tsx	448×295	448×295	Residual for component investigation.
+97.3	kbd	KbdWithInputGroup.vue	component investigation	PASS	react	kbd-input-group.tsx	320×36	320×36	S9D. Shifting only the native placeholder down 1 px cuts grayscale error by 77.5%. The key and search glyphs align at their original position.
+97.4	code-block	CodeBlockTypesetDemo.vue	component investigation	PASS	react	code-block-typeset.tsx	448×422	448×423	Residual for component investigation.
+97.4	input-group	InputGroupWithText.vue	component investigation	PASS	react	input-group-text.tsx	384×282	384×282	Residual for component investigation.
+97.4	test-results	TestResultsDemo.vue	component investigation	PASS	react	test-results-demo.tsx	384×455	384×455	A code line wraps at a different character in otherwise equally sized captures. See the filed code-wrapping issue.
+97.6	code-block	CodeBlockAnsiDemo.vue	component investigation	PASS	react	code-block-ansi.tsx	448×267	448×267	Accepted subpixel variation. The native ink height changed by 1 px. The reference held at 267 px. See issue 321.
+97.6	field	FieldFieldsetDemo.vue	component investigation	PASS	react	field-fieldset.tsx	384×224	384×224	Residual for component investigation.
+97.6	message	MessageActionsDemo.vue	component investigation	PASS	react	message-actions.tsx	384×218	384×217	Residual for component investigation.
+97.7	number-field	NumberFieldDemo.vue	component investigation	PASS	vue	NumberFieldDemo.vue	192×54	192×54	Residual for component investigation.
+97.8	code-block	CodeBlockActionsDemo.vue	component investigation	PASS	react	code-block-actions.tsx	448×290	448×290	Residual for component investigation.
+97.8	input-group	InputGroupWithTooltip.vue	component investigation	PASS	react	input-group-with-tooltip.tsx	768×462	768×461	Residual for component investigation.
+97.9	calendar	CalendarNaturalLanguagePicker.vue	component investigation	PASS	react	date-picker-natural-language.tsx	320×108	320×108	Residual for component investigation.
+97.9	code-block	CodeBlockTabsDemo.vue	component investigation	PASS	react	code-block-tabs.tsx	448×288	448×288	Residual for component investigation.
+97.9	kbd	KbdGroupDemo.vue	docs fixture	PASS	react	kbd-group.tsx	333×20	333×20	The native row centers its key group between two text nodes. React uses an inline group in a paragraph. Routed to DOCS-REACT.
+98.1	form_formisch	FormischArray.vue	component investigation	PASS	react	form-formisch-array.tsx	449×435	449×435	Residual for component investigation.
+98.1	form_vee	VeeValidateArrayDemo.vue	component investigation	PASS	react	form-rhf-array.tsx	449×435	449×435	Residual for component investigation.
+98.3	calendar	CalendarSystems.vue	component investigation	PASS	vue	CalendarSystems.vue	251×444	251×444	Residual for component investigation.
+98.3	spinner	SpinnerInputGroupDemo.vue	component investigation	PASS	react	spinner-input-group.tsx	448×162	448×162	Residual for component investigation.
+98.4	field	FieldInputDemo.vue	component investigation	PASS	react	field-input.tsx	320×212	320×212	Residual for component investigation.
+98.4	form	InputFormAutoAnimate.vue	component investigation	PASS	vue	InputFormAutoAnimate.vue	512×254	512×254	Residual for component investigation.
+98.4	number-field	NumberFieldDisabledDemo.vue	component investigation	PASS	vue	NumberFieldDisabledDemo.vue	192×54	192×54	Residual for component investigation.
+98.4	trace	TraceStaticDemo.vue	component investigation	PASS	react	trace-static.tsx	247×14	247×14	The native and pinned React Lucide git-branch paths differ.
+98.6	attachment	AttachmentTriggerDemo.vue	component investigation	PASS	react	attachment-trigger.tsx	384×58	384×58	Residual for component investigation.
+98.6	field	FieldDemo.vue	component investigation	PASS	react	field-demo.tsx	448×681	448×681	Residual for component investigation.
+98.6	spinner	SpinnerDemo.vue	component investigation	PASS	react	spinner-demo.tsx	284×16	284×15	Residual for component investigation.
+98.7	code-block	CodeBlockBasicDemo.vue	component investigation	PASS	react	code-block-basic.tsx	448×262	448×262	Residual for component investigation.
+98.7	message-scroller	MessageScrollerAnimationDemo.vue	component investigation	PASS	react	message-scroller-animation.tsx	385×588	385×588	Residual for component investigation.
+98.8	avatar	AvatarDemo.vue	component investigation	PASS	react	avatar-demo.tsx	264×32	264×32	Residual for component investigation.
+98.8	field	FieldResponsiveDemo.vue	component investigation	PASS	react	field-responsive.tsx	512×174	511×174	Residual for component investigation.
+98.8	input-group	InputGroupWithLabel.vue	component investigation	PASS	react	input-group-label.tsx	384×131	384×131	Residual for component investigation.
+98.8	marker	MarkerLinkButtonDemo.vue	component investigation	PASS	react	marker-link-button.tsx	162×68	162×67	Residual for component investigation.
+98.9	code-block	CodeBlockFloatingActionsDemo.vue	component investigation	PASS	react	code-block-floating-actions.tsx	448×194	448×193	Residual for component investigation.
+98.9	form_tanstack	TanStackFormArray.vue	component investigation	PASS	react	form-tanstack-array.tsx	449×383	449×383	Residual for component investigation.

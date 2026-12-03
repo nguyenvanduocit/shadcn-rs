@@ -1,5 +1,8 @@
 # shadcn-rs — Nghiên cứu: hành vi mà `primitives` phải giữ
 
+Theo D185, verdict hiện so sánh với ví dụ React Radix của shadcn trong Chrome và dùng Vue
+cho các trường hợp đã ghi trong `crates/shadcn/verdict/react/demos.tsv`.
+
 2026-11-21. Đầu vào cho S6 của M10 ([ADR-0022](adr/0022-a-style-is-a-typed-value-components-read.md),
 [kế hoạch](plan-2026-11-21.md)). Tài liệu ghi lại những gì reka-ui bảo đảm cho người dùng và cho công nghệ hỗ trợ, đọc
 từ nguồn. Mục đích là để `primitives` giữ đúng giá trị đó trên hạ tầng của Rust và `gui`, không phải để chép reka.

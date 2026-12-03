@@ -800,7 +800,7 @@ fn status_badge(status: &str) -> Div {
         "processing" => BadgeVariant::Secondary,
         _ => BadgeVariant::Outline,
     };
-    badge(variant).child(status.to_owned())
+    badge(variant).child(status.to_owned()).into_div()
 }
 
 fn data_table() -> Render {

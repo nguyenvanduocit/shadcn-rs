@@ -77,8 +77,6 @@ fn submit_button(on_submit: impl Fn() + 'static) -> Button {
 pub fn render() -> Render {
     // FormDemo.vue
     let (demo_user, demo_email, demo_bio) = (text_field(username), text_field(email), text_field(bio));
-    // InputForm.vue
-    let input_user = text_field(username);
     // InputFormAutoAnimate.vue
     let (animate_user, animate_email) = (text_field(username), text_field(email));
     // NativeSelectFormDemo.vue
@@ -144,22 +142,47 @@ pub fn render() -> Render {
             )
     };
     let input_form = {
-        let u = input_user;
-        div()
-            .width(Length::Fraction(2.0 / 3.0))
-            .display(Display::Flex)
-            .flex_direction(FlexDirection::Column)
-            .gap(24.0)
-            .child(text_item(
-                "Username",
-                &input_user,
-                "shadcn",
-                "This is your public display name.",
-                false,
-            ))
-            .child(submit_button(move || {
-                form_submit(&[&u]);
-            }))
+        let entry = |title: &'static str, hint: &'static str| {
+            field(FieldOrientation::Vertical, false)
+                .child(field_label(title))
+                .child(input().placeholder(hint))
+        };
+        field_group()
+            .width(pct(100.0))
+            .max_width(384.0)
+            .child(entry("Name", "Evil Rabbit"))
+            .child(
+                entry("Email", "john@example.com")
+                    .child(field_description("We'll never share your email with anyone.")),
+            )
+            .child(
+                div()
+                    .display(Display::Grid)
+                    .grid_columns(Tracks::repeat(2, Track::Fr(1.0)))
+                    .gap(16.0)
+                    .child(entry("Phone", "+1 (555) 123-4567"))
+                    .child(
+                        field(FieldOrientation::Vertical, false)
+                            .child(field_label("Country"))
+                            .child(shadcn::select(gui::Bind::default_value(Some("us".to_owned())), |cx| {
+                                vec![
+                                    cx.value("Country"),
+                                    cx.content(|parts| {
+                                        [("us", "United States"), ("uk", "United Kingdom"), ("ca", "Canada")]
+                                            .map(|(value, name)| parts.item(value, name).finish())
+                                            .into()
+                                    })
+                                    .finish(),
+                                ]
+                            })),
+                    ),
+            )
+            .child(entry("Address", "123 Main St"))
+            .child(
+                field(FieldOrientation::Horizontal, false)
+                    .child(button(ButtonVariant::Outline, ButtonSize::Default).child("Cancel"))
+                    .child(button(ButtonVariant::Default, ButtonSize::Default).child("Submit")),
+            )
     };
     let animate_form = {
         let (u, e) = (animate_user, animate_email);

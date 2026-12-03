@@ -679,6 +679,7 @@ where
     C: IntoValue<Option<Color>, M>,
 {
     let t = crate::use_theme();
+    let design = crate::use_design();
     let nest_label = items.len() == 1 && indicator != ChartIndicator::Dot;
     let mut nested = if nest_label { label.take() } else { None };
     div()
@@ -687,7 +688,7 @@ where
         .min_width(128.0)
         .align_items(Align::Start)
         .gap(6.0)
-        .radius(10.0)
+        .radius(move || t.corner(design.chart_tooltip()))
         .border(1.0)
         .border_color(move || t.colors().border.opacity(0.5))
         .background(move || t.colors().background)

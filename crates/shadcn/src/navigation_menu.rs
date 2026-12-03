@@ -220,7 +220,8 @@ fn trigger_look(d: Div, open: impl Fn() -> bool + Copy + 'static) -> Div {
     d.provide_content(t.bind_text(move || design.nav().trigger_text))
         .display(Display::Flex)
         .inline(true)
-        .height(move || design.size().default_size)
+        // The base navigation trigger sets h-9 in every style.
+        .height(36.0)
         .align_items(Align::Center)
         .justify_content(Justify::Center)
         .radius(move || t.corner(design.corners().popup))
@@ -240,8 +241,10 @@ fn trigger_look(d: Div, open: impl Fn() -> bool + Copy + 'static) -> Div {
             })
             .text_color(move || (i.hovered() || i.focused() || open()).then(|| t.color(ColorRole::AccentForeground)))
             .ring(move || {
-                i.focus_visible()
-                    .then(|| Ring::new(3.0, t.color(ColorRole::Ring).opacity(0.5)))
+                i.focus_visible().then(|| {
+                    let focus = design.focus();
+                    Ring::new(focus.ring, t.color(ColorRole::Ring).opacity(focus.ring_alpha))
+                })
             })
             .dim_disabled(i, 0.5)
         })
@@ -462,9 +465,12 @@ pub fn navigation_menu_link_as(
     active: bool,
     on_click: impl Into<gui::Callback<()>>,
 ) -> NavigationLink {
-    // Vega applies the link's p-2 after the trigger style, including on as-child links.
+    let design = crate::use_design();
     NavigationLink {
-        root: look.into().named("navigation-menu-link").padding(8.0),
+        root: look
+            .into()
+            .named("navigation-menu-link")
+            .padding(move || design.nav().link_padding),
         active,
         on_click: on_click.into(),
     }
@@ -515,10 +521,9 @@ fn link_look(d: Div, active: bool) -> Div {
     let design = crate::use_design();
     d.display(Display::Flex)
         .flex_direction(FlexDirection::Column)
-        .gap(4.0)
+        .gap(move || design.nav().link_gap)
         .radius(move || t.corner(design.corners().item))
-        .text_size(14.0)
-        .line_height(20.0)
+        .provide_content(t.bind_text(move || design.text().item))
         .focusable()
         .with_interaction(|d, i| {
             d.background(move || {

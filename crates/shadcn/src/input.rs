@@ -267,9 +267,13 @@ pub fn input_time() -> TimeInput {
 #[must_use]
 pub fn input_file(chosen: Signal<Option<String>>) -> Div {
     let look = FieldLook::new();
-    // One line from the content box's top: the 28px button overhangs the
-    // 26px box below, and the name sits on the button's baseline.
-    let line = || div().height(28.0).display(Display::Flex).align_items(Align::Center);
+    // Align the filename to the file button's baseline.
+    let line = || {
+        div()
+            .height(move || look.design.field().file_button_height)
+            .display(Display::Flex)
+            .align_items(Align::Center)
+    };
     frame(div().named("input-file"))
         .display(Display::Flex)
         .align_items(Align::Start)
@@ -292,14 +296,13 @@ fn frame<S: Styled>(el: S) -> S {
     let look = FieldLook::new();
     let design = look.design;
     look.surface(el)
-        .transition(Properties::COLOR | Properties::SHADOW)
         .text_color(move || t.color(ColorRole::Foreground))
         .height(move || design.size().default_size)
         .width(pct(100.0))
         .min_width(0.0)
         .padding(move || look.padding(false))
-        .text_size(14.0)
-        .line_height(20.0)
+        .text_size(move || t.text(design.text().field).size)
+        .line_height(move || t.text(design.text().field).line_height)
 }
 
 #[derive(Clone, Copy)]
@@ -400,6 +403,15 @@ impl FieldLook {
 
     pub(crate) fn surface<S: Styled>(self, el: S) -> S {
         el.border(1.0)
+            .transition(move || {
+                use crate::design::FieldTransition;
+                match self.design.motion().field {
+                    FieldTransition::AllColors => Properties::COLORS,
+                    FieldTransition::TextAndRing => Properties::COLOR | Properties::SHADOW,
+                    FieldTransition::TextRingAndFill => Properties::COLOR | Properties::SHADOW | Properties::BACKGROUND,
+                    FieldTransition::TextAndBorder => Properties::COLOR | Properties::BORDER_COLOR,
+                }
+            })
             .border_color(move || self.border(false, false))
             .radius(move || self.theme.corner(self.design.corners().field))
             .background(move || self.fill(false, false))

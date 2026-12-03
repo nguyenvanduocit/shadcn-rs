@@ -28,6 +28,7 @@ pub fn range_calendar() -> RangeCalendarPicker {
         "range-calendar",
         RangeCalendarSettings(Prop::fixed(RangeOptions::default())),
     )
+    .padding(12.0) // RangeCalendar.vue sets p-3 in the base component.
 }
 impl RangeCalendarPicker {
     /// Configures how the picker accepts range endpoints.

@@ -4,17 +4,21 @@ use shadcn::{ButtonSize, ButtonVariant, CollapsibleOptions, button, collapsible}
 
 use crate::{Render, Shot, demo, page};
 
-fn repository(name: &str) -> gui::Div {
+fn panel() -> gui::Div {
     div()
         .radius(8.0)
         .border(1.0)
         .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
         .padding_x(16.0)
         .padding_y(8.0)
-        .font_family(FontFamily::GEIST_MONO)
         .text_size(14.0)
         .line_height(20.0)
-        .child(name.to_owned())
+}
+
+fn detail(title: &'static str, value: &'static str) -> gui::Div {
+    panel()
+        .child(text(title).font_weight(500))
+        .child(text(value).text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)))
 }
 
 pub fn render() -> Render {
@@ -25,6 +29,7 @@ pub fn render() -> Render {
             collapsible(gui::Bind::default_value(false), CollapsibleOptions::default(), |cx| {
                 let button = button(ButtonVariant::Ghost, ButtonSize::Icon)
                     .size(32.0)
+                    .aria_label(Some("Toggle details".to_owned()))
                     .child(icon(Icon::ChevronsUpDown));
                 let heading = cx.trigger_in(button, |trigger| {
                     div()
@@ -33,21 +38,26 @@ pub fn render() -> Render {
                         .justify_content(Justify::Between)
                         .gap(16.0)
                         .padding_x(16.0)
-                        .child(
-                            text("@peduarte starred 3 repositories")
-                                .text_size(14.0)
-                                .line_height(20.0)
-                                .font_weight(600),
-                        )
+                        .child(text("Order #4189").text_size(14.0).line_height(20.0).font_weight(600))
                         .child(trigger)
                 });
                 cx.column([
                     heading,
-                    cx.child(repository("@radix-ui/primitives")),
+                    cx.child(
+                        panel()
+                            .display(Display::Flex)
+                            .align_items(Align::Center)
+                            .justify_content(Justify::Between)
+                            .child(
+                                text("Status")
+                                    .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
+                            )
+                            .child(text("Shipped").font_weight(500)),
+                    ),
                     cx.content(
                         gui::column(|rows| {
-                            rows.hug(repository("@radix-ui/colors"));
-                            rows.hug(repository("@stitches/react"));
+                            rows.hug(detail("Shipping address", "100 Market St, San Francisco"));
+                            rows.hug(detail("Items", "2x Studio Headphones"));
                         })
                         .gap(8.0),
                     ),
@@ -62,7 +72,7 @@ pub fn render() -> Render {
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("closed")?;
     // The toggle is the icon button at the right end of the heading's row.
-    let (_, y) = s.locate("@peduarte starred 3 repositories")?;
+    let (_, y) = s.locate("Order #4189")?;
     s.click(32.0 + 350.0 - 16.0 - 16.0, y);
     s.frame("clicked open")?;
     s.press(NamedKey::Tab, Modifiers::default());

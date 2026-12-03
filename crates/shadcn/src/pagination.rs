@@ -24,6 +24,7 @@ pub fn pagination<M>(
     let page = page.into();
     let options = options.into_value();
     let controls = std::rc::Rc::new(controls);
+    let design = crate::use_design();
     div()
         .named("pagination")
         .role(gui::Role::Navigation)
@@ -39,7 +40,7 @@ pub fn pagination<M>(
             gui::row(|lay| controls(&mut PaginationCx { state, lay }))
                 .named("pagination-content")
                 .align_items(Align::Center)
-                .gap(4.0)
+                .gap(move || design.pagination().gap)
         }))
 }
 
@@ -99,10 +100,10 @@ impl PaginationCx<'_> {
 
     /// Back one page; disabled on the first.
     pub fn previous(&mut self) {
-        // vega `cn-pagination-previous`: `pl-2!` (style-vega.css:873).
+        let design = crate::use_design();
         let root = button(ButtonVariant::Ghost, ButtonSize::Default)
             .named("pagination-previous")
-            .padding_left(8.0)
+            .padding_left(move || design.pagination_step_inset())
             .child(icon(Icon::ChevronLeft))
             .child(text("Previous"));
         self.step(Step::Previous, root)
@@ -110,10 +111,10 @@ impl PaginationCx<'_> {
 
     /// On one page; disabled on the last.
     pub fn next(&mut self) {
-        // vega `cn-pagination-next`: `pr-2!` (style-vega.css:877).
+        let design = crate::use_design();
         let root = button(ButtonVariant::Ghost, ButtonSize::Default)
             .named("pagination-next")
-            .padding_right(8.0)
+            .padding_right(move || design.pagination_step_inset())
             .child(text("Next"))
             .child(icon(Icon::ChevronRight));
         self.step(Step::Next, root)
@@ -139,10 +140,11 @@ impl PaginationCx<'_> {
 }
 
 fn ellipsis() -> Div {
+    let design = crate::use_design();
     div()
         .named("pagination-ellipsis")
         .display(Display::Flex)
-        .size(36.0)
+        .size(move || design.size().default_size)
         .align_items(Align::Center)
         .justify_content(Justify::Center)
         .child(icon(Icon::Ellipsis))

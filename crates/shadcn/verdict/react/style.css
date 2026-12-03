@@ -26,5 +26,6 @@
 
 /* The sources live in a git-ignored checkout, so name them explicitly. */
 @source "./.shadcn-ui/apps/v4/examples/radix";
+@source "./.shadcn-ui/apps/v4/registry/new-york-v4/examples";
 @source "./.shadcn-ui/apps/v4/registry/bases";
 @source "../main.ts";

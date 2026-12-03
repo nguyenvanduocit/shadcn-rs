@@ -15,20 +15,16 @@ pub fn render() -> Render {
             .gap(32.0)
             .child(demo(
                 "PaginationDemo.vue",
-                div()
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .gap(24.0)
-                    .child(pagination(
-                        Model::bind(shown),
-                        PaginationOptions::default().total(30).items_per_page(10).siblings(1),
-                        |p| {
-                            p.previous();
-                            p.pages();
-                            p.ellipsis();
-                            p.next();
-                        },
-                    )),
+                pagination(
+                    Model::bind(shown),
+                    PaginationOptions::default().total(30).items_per_page(10).siblings(1),
+                    |p| {
+                        p.previous();
+                        p.pages();
+                        p.ellipsis();
+                        p.next();
+                    },
+                ),
             ))
             .child(section(
                 "20 pages, edges shown",

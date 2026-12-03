@@ -6,7 +6,7 @@ use gui::prelude::*;
 use gui::{Div, Element, Icon, Model, ScenarioError, Signal, div, icon, text};
 use shadcn::{
     BadgeVariant, ButtonSize, ButtonVariant, CodeBlockContentProps, CodeBlockLineVariant, CodeBlockProps,
-    CodeBlockSize, CodeBlockVariant, SheetSide, TraceStatus, badge, button, code_block, dialog, sheet, spinner, trace,
+    CodeBlockSize, CodeBlockVariant, SheetSide, TraceStatus, badge, button, code_block, dialog, sheet, trace,
     trace_action, trace_collapsible, trace_description, trace_end_icon, trace_icon, trace_line, trace_title,
 };
 
@@ -198,7 +198,7 @@ struct Changed {
 
 const CHANGED: [Changed; 2] = [
     Changed {
-        path: "pages/login.vue",
+        path: "app/login/page.tsx",
         added: false,
         additions: 2,
         deletions: 2,
@@ -405,7 +405,11 @@ pub fn render() -> Render {
                 icon(Icon::CircleAlert),
                 "Failed to run pnpm lint",
             ))
-            .child(step(Some(TraceStatus::Running), spinner(), "Running pnpm build"))
+            .child(step(
+                Some(TraceStatus::Running),
+                icon(Icon::LoaderCircle).animation(Animation::spin()),
+                "Running pnpm build",
+            ))
             .child(step(Some(TraceStatus::Pending), icon(Icon::Circle), "Run pnpm test")),
     );
     let described = demo(
@@ -416,7 +420,7 @@ pub fn render() -> Render {
                 step(
                     None,
                     icon(Icon::FilePen),
-                    "Edited components/settings/NotificationPreferencesForm.vue",
+                    "Edited components/settings/notification-preferences-form.tsx",
                 )
                 .child(trace_description("+48 \u{2212}12").font_family(FontFamily::GEIST_MONO)),
             )
@@ -477,7 +481,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.click(x, y);
     s.frame("node closed")?;
 
-    s.click_text("Edited pages/login.vue")?;
+    s.click_text("Edited app/login/page.tsx")?;
     s.frame("commit diff sheet")?;
     s.press(gui::NamedKey::Escape, gui::Modifiers::default());
     s.settle()?;

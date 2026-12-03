@@ -26,10 +26,10 @@ fn slide(n: usize, square: bool, number: impl FnOnce(gui::Text) -> gui::Text) ->
 }
 
 /// `<Carousel>` with its `<CarouselContent>` of numbered slides and both arrows.
-fn numbered(
+fn numbered<M>(
     index: gui::Bind<usize>,
-    props: CarouselProps,
-    max_width: f32,
+    props: impl gui::value::IntoValue<CarouselProps, M>,
+    max_width: impl Fn() -> f32 + Copy + 'static,
     track: impl FnOnce(Div) -> Div + Clone + 'static,
     item: impl Fn(Div) -> Div + Clone + 'static,
     content: impl Fn(usize) -> Div + Clone + 'static,
@@ -51,25 +51,48 @@ fn big(n: usize) -> Div {
     slide(n, true, |t: gui::Text| t.text_size(36.0).line_height(40.0))
 }
 
+fn max_width(small: f32, medium: f32, wide: f32) -> f32 {
+    match gui::environment::window_size() {
+        Some((width, _)) if width < 640.0 => small,
+        Some((width, _)) if width < 768.0 => medium,
+        _ => wide,
+    }
+}
+
+fn multiple_slides() -> CarouselProps {
+    let half = gui::environment::window_size().is_some_and(|(width, _)| width < 1024.0);
+    CarouselProps::default().basis(if half { 0.5 } else { 1.0 / 3.0 })
+}
+
 pub fn render() -> Render {
     // The API demo shows the snap, so it keeps it.
     let api = Signal::labeled("carousel index", 0_usize);
     let demos: [Element; 6] = [
         demo(
             "CarouselDemo.vue",
-            numbered(Default::default(), CarouselProps::default(), 320.0, |d| d, |d| d, big),
+            numbered(
+                Default::default(),
+                CarouselProps::default(),
+                || max_width(192.0, 320.0, 320.0),
+                |d| d,
+                |d| d,
+                big,
+            ),
         )
         .into_element(),
         demo(
             "CarouselApi.vue",
             div()
+                .width(pct(100.0))
+                .max_width(|| max_width(160.0, 320.0, 320.0))
+                .margin_x(Length::Auto)
                 .child(numbered(
                     gui::Bind::model(api),
                     CarouselProps::default(),
-                    320.0,
+                    || 320.0,
                     |d| d,
                     |d| d,
-                    big,
+                    |n| slide(n, true, |t| t.text_size(36.0).line_height(40.0)).padding(1.0),
                 ))
                 .child(
                     div()
@@ -96,7 +119,7 @@ pub fn render() -> Render {
                 CarouselProps::default()
                     .autoplay(Some(Duration::from_secs(2)))
                     .stop_on_mouse_enter(true),
-                320.0,
+                || max_width(160.0, 320.0, 320.0),
                 |d| d,
                 |d| d,
                 big,
@@ -107,8 +130,8 @@ pub fn render() -> Render {
             "CarouselSize.vue",
             numbered(
                 Default::default(),
-                CarouselProps::default().basis(1.0 / 3.0),
-                320.0,
+                multiple_slides,
+                || max_width(192.0, 320.0, 384.0),
                 |d| d,
                 |d| d,
                 |n| slide(n, true, |t: gui::Text| t.text_size(30.0).line_height(36.0)),
@@ -119,8 +142,8 @@ pub fn render() -> Render {
             "CarouselSpacing.vue",
             numbered(
                 Default::default(),
-                CarouselProps::default().basis(1.0 / 3.0),
-                384.0,
+                multiple_slides,
+                || max_width(192.0, 320.0, 384.0),
                 |d| d.margin_left(-4.0),
                 |d| d.padding_left(4.0),
                 |n| slide(n, true, |t: gui::Text| t.text_size(24.0).line_height(32.0)),
@@ -132,9 +155,9 @@ pub fn render() -> Render {
             numbered(
                 Default::default(),
                 CarouselProps::default().orientation(Orientation::Vertical).basis(0.5),
-                320.0,
-                |d| d.margin_top(-4.0).height(200.0),
-                |d| d.padding(4.0),
+                || 320.0,
+                |d| d.margin_top(-4.0).height(270.0),
+                |d| d.padding_top(4.0),
                 |n| slide(n, false, |t: gui::Text| t.text_size(30.0).line_height(36.0)),
             ),
         )

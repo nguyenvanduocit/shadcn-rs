@@ -156,8 +156,13 @@ fn thread<T: Clone + PartialEq + 'static, M>(
     meta: impl for<'a> Fn(&'a T) -> (&'a str, bool) + 'static,
     row: impl Fn(gui::list::ListRow, gui::Computed<T>) -> Div + 'static,
 ) -> Div {
+    let design = shadcn::use_design();
     message_scroller()
-        .child(state.viewport(items, meta, row))
+        .child(
+            state
+                .viewport(items, meta, row)
+                .viewport(move |v| v.padding(move || design.density().card.padding)),
+        )
         .child(state.button(MessageScrollerDirection::End))
 }
 
@@ -431,7 +436,7 @@ impl Context {
                     },
                 ))
             }))
-            .child(caption("Adjust the slider and send. Observe the previous message peek"))
+            .child(caption("Adjust the slider and send. Observe the previous message peak"))
     }
 }
 
@@ -929,17 +934,23 @@ fn scrollable(messages: Vec<DemoMessage>) -> Div {
     let props = MessageScrollerProps::default().default_scroll_position(MessageScrollerDefaultScrollPosition::Start);
     let card = move |state: &MessageScroller| {
         let scroller = state.clone();
+        let design = shadcn::use_design();
         shell(
             |part| {
                 header(
                     part,
                     "Scroll Status",
-                    "Where the reader can scroll to based on current scroll position.",
+                    "Where the reader can go scroll to based on current scroll position.",
                     true,
                 )
             },
             message_scroller()
-                .child(state.viewport(messages, turn_meta, turn_row).gap(16.0))
+                .child(
+                    state
+                        .viewport(messages, turn_meta, turn_row)
+                        .gap(16.0)
+                        .viewport(move |v| v.padding(move || design.density().card.padding)),
+                )
                 .child(state.button(MessageScrollerDirection::End)),
             |card| {
                 card.footer(|footer| {

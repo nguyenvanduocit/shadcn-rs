@@ -111,9 +111,6 @@ impl FieldStack {
             StackKind::Set if holds_choices => self.root.gap(12.0),
             _ => self.root,
         };
-        // A fieldset draws its legend above its content box, outside the
-        // flex column's gap: take the gap back from the legend's `mb-3`.
-        let legend_mb = if is_set { 12.0 - root.style_mut().row_gap } else { 12.0 };
         let count = self.children.len();
         // Empty error lists occupy no slot. Only descriptions with at most one
         // unconditional sibling after them can become the next-to-last child.
@@ -143,15 +140,17 @@ impl FieldStack {
                 Kind::Description(d) => match (after_legend.take(), tails.get_mut(i).and_then(Option::take)) {
                     (legend, Some((fixed, errors))) => d
                         .margin_top(move || {
-                            if legend.as_ref().is_some_and(Prop::get) {
-                                return -6.0;
-                            }
                             let visible = errors
                                 .iter()
                                 .filter(|p| p.get().iter().any(|s| !s.is_empty()))
                                 .take(2)
                                 .count();
-                            if fixed.saturating_add(visible) == 1 { -4.0 } else { 0.0 }
+                            match fixed.saturating_add(visible) {
+                                0 => 0.0,
+                                1 => -4.0,
+                                _ if legend.as_ref().is_some_and(Prop::get) => -6.0,
+                                _ => 0.0,
+                            }
                         })
                         .into_element(),
                     (Some(legend), None) => d
@@ -160,7 +159,23 @@ impl FieldStack {
                     (None, None) => d.into_element(),
                 },
                 Kind::Errors(errors) => FieldError(errors).into_element(),
-                Kind::Legend { el, .. } => el.margin_bottom(legend_mb).into_element(),
+                Kind::Legend { el, .. } if is_set => {
+                    // A fieldset's legend sits outside the flex layout. Discount the
+                    // resolved gap, including an app override, from its bottom margin.
+                    let (style, bindings) = root.style_and_bindings();
+                    let base = style.clone();
+                    let bindings = bindings.cloned().unwrap_or_default();
+                    el.into_element().restyle(move |style| {
+                        let mut parent = base.clone();
+                        bindings.apply_to(&mut parent);
+                        let margin = style.margin.bottom;
+                        match margin {
+                            Length::Px(px) => style.margin_bottom(px - parent.row_gap),
+                            _ => style,
+                        }
+                    })
+                }
+                Kind::Legend { el, .. } => el.into_element(),
                 Kind::Content(el) => el.into_element(),
                 Kind::Choices(el) => el,
                 Kind::Other(el) => el,
@@ -218,12 +233,13 @@ impl IntoElement for FieldStack {
 #[must_use]
 pub fn field<O, M>(orientation: impl IntoValue<FieldOrientation, O>, invalid: impl IntoValue<bool, M>) -> FieldStack {
     let t = crate::use_theme();
+    let design = crate::use_design();
     let invalid = crate::form::Prop(invalid.into_value());
     let d = div()
         .named("field")
         .display(Display::Flex)
         .width(pct(100.0))
-        .gap(12.0)
+        .gap(move || design.density().field_gap)
         .text_color(move || invalid.get().then(|| t.color(crate::theme::ColorRole::Destructive)));
     let orientation = Prop(orientation.into_value());
     let d = d
@@ -285,13 +301,14 @@ impl IntoFieldChild for FieldContent {
 /// A `<fieldset>`: a legend, a description and the fields they head.
 #[must_use]
 pub fn field_set() -> FieldStack {
+    let design = crate::use_design();
     FieldStack::new(
         StackKind::Set,
         div()
             .named("field-set")
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
-            .gap(24.0),
+            .gap(move || design.density().field_set_gap),
     )
 }
 
@@ -353,33 +370,31 @@ pub fn field_legend<T, V>(
     variant: impl IntoValue<Option<FieldLegendVariant>, V>,
 ) -> FieldLegend {
     let variant = Prop(variant.into_value());
+    let design = crate::use_design();
     let d = div()
         .named("field-legend")
-        .margin_bottom(12.0)
+        .margin_bottom(move || design.density().legend_margin)
         .font_weight(500)
         .child(Prop(title.into_value()).text());
     // Vue's `variant` defaults to `legend` (`text-base`): with none given the legend is that size too, not the
     // size of what holds it (a card's `text-sm`).
-    let size = variant.clone();
-    let line = variant.clone();
+    let choice = variant.clone();
+    let t = use_theme();
+    let typography = move || {
+        let roles = design.text();
+        if choice.get() == Some(FieldLegendVariant::Label) {
+            t.text(roles.body)
+        } else {
+            t.text(crate::design::TextRole::step(roles.field_legend, 500))
+        }
+    };
+    let size = typography.clone();
     let d = d
-        .text_size(move || {
-            if size.get() == Some(FieldLegendVariant::Label) {
-                14.0
-            } else {
-                16.0
-            }
-        })
-        .line_height(move || {
-            if line.get() == Some(FieldLegendVariant::Label) {
-                20.0
-            } else {
-                24.0
-            }
-        });
+        .text_size(move || size().size)
+        .line_height(move || typography().line_height);
     FieldLegend {
         pulls_up: Prop(gui::value::Value::Bound(std::rc::Rc::new(move || {
-            variant.get() == Some(FieldLegendVariant::Legend)
+            variant.get() != Some(FieldLegendVariant::Label)
         }))),
         el: d,
     }
@@ -413,12 +428,12 @@ impl IntoFieldChild for FieldLegend {
 #[must_use]
 pub fn field_description<M>(description: impl IntoValue<String, M>) -> FieldDescription {
     let t = use_theme();
+    let design = crate::use_design();
     FieldDescription {
         el: div()
             .named("field-description")
             .text_color(move || t.colors().muted_foreground)
-            .text_size(14.0)
-            .line_height(20.0)
+            .text_size(move || t.text(design.text().description).size)
             .line_height(LineHeight::Relative(1.5))
             .font_weight(400),
         prefix: Prop(description.into_value()),
@@ -507,11 +522,7 @@ impl IntoFieldChild for FieldDescription {
 /// A field's label.
 #[must_use]
 pub fn field_label<M>(name: impl gui::value::IntoValue<String, M>) -> Div {
-    label(name)
-        .named("field-label")
-        .display(Display::Flex)
-        .gap(8.0)
-        .line_height(LineHeight::Relative(1.375))
+    label(name).named("field-label").display(Display::Flex).gap(8.0)
 }
 
 /// A label that is a card around a whole `field` (a choice card):
@@ -528,11 +539,10 @@ pub fn field_label_card<M>(field: FieldStack, checked: impl gui::value::IntoValu
         .width(pct(100.0))
         .flex_direction(FlexDirection::Column)
         .gap(8.0)
-        .text_size(14.0)
-        .line_height(20.0)
+        .text_size(move || t.text(design.text().label).size)
         .line_height(LineHeight::Relative(1.375))
         .font_weight(500)
-        .radius(8.0)
+        .radius(move || t.corner(design.choice_card().corner))
         .border(1.0)
         .border_color(move || {
             if border.get() {
@@ -553,13 +563,14 @@ pub fn field_label_card<M>(field: FieldStack, checked: impl gui::value::IntoValu
 /// A title inside a [`field_content`], for a label that is not a `<label>`.
 #[must_use]
 pub fn field_title<M>(title: impl IntoValue<String, M>) -> Div {
+    let design = crate::use_design();
+    let t = use_theme();
     div()
         .named("field-title")
         .display(Display::Flex)
         .align_items(Align::Center)
         .gap(8.0)
-        .text_size(14.0)
-        .line_height(20.0)
+        .text_size(move || t.text(design.text().label).size)
         .line_height(LineHeight::Relative(1.375))
         .font_weight(500)
         .child(Prop(title.into_value()).text())
@@ -569,6 +580,7 @@ pub fn field_title<M>(title: impl IntoValue<String, M>) -> Div {
 #[must_use]
 pub fn field_separator<M>(content: impl IntoValue<Option<String>, M>) -> Div {
     let t = use_theme();
+    let design = crate::use_design();
     let content = Prop(content.into_value());
     let label = move |words: gui::Text| {
         div()
@@ -601,8 +613,8 @@ pub fn field_separator<M>(content: impl IntoValue<Option<String>, M>) -> Div {
         .justify_content(Justify::Center)
         .margin_y(-8.0)
         .height(20.0)
-        .text_size(14.0)
-        .line_height(20.0)
+        .text_size(move || t.text(design.text().body).size)
+        .line_height(move || t.text(design.text().body).line_height)
         .child(
             separator(Orientation::Horizontal)
                 .position(Position::Absolute)
@@ -649,11 +661,12 @@ fn error_list(errors: Vec<String>) -> Option<Div> {
         }
     }
     let t = crate::use_theme();
+    let design = crate::use_design();
     let root = div()
         .named("field-error")
         .text_color(move || t.color(crate::theme::ColorRole::Destructive))
-        .text_size(14.0)
-        .line_height(20.0)
+        .text_size(move || t.text(design.text().body).size)
+        .line_height(move || t.text(design.text().body).line_height)
         .font_weight(400);
     match unique.as_slice() {
         [] => None,
@@ -672,5 +685,116 @@ fn error_list(errors: Vec<String>) -> Option<Div> {
                     ),
             ),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn field_label_keeps_the_label_roles_line_height() {
+        let mut scene = gui::Scenario::measuring(
+            || {
+                div()
+                    .child(label("Account").named("role-label"))
+                    .child(field_label("Account"))
+                    .into_element()
+            },
+            200,
+            100,
+            1.0,
+        )
+        .expect("field label scene");
+        let design = crate::use_design();
+        let mut snug = crate::design::NOVA;
+        snug.text.label.leading = crate::design::Leading::Snug;
+        for preset in [crate::VEGA, snug] {
+            scene.act("set label role", || design.set(preset));
+            scene.settle().expect("label layout");
+            let height = |name| {
+                scene
+                    .last()
+                    .nodes
+                    .iter()
+                    .find(|n| n.name == Some(name))
+                    .expect("label")
+                    .bounds(gui::inspect::OUTSIDE)
+                    .height
+            };
+            assert_eq!(height("field-label"), height("role-label"));
+        }
+    }
+
+    #[test]
+    fn legend_description_margin_follows_its_visible_sibling_position() {
+        let messages = gui::Signal::new(Vec::<String>::new());
+        let mut scene = gui::Scenario::measuring(
+            move || {
+                field_set()
+                    .child(field_legend("Profile", None))
+                    .child(field_description("Account details"))
+                    .child(div().height(8.0))
+                    .child(field_error(move || messages.get()))
+                    .into_element()
+            },
+            240,
+            160,
+            1.0,
+        )
+        .expect("fieldset scene");
+        let design = crate::use_design();
+        scene.act("nova", || design.set(crate::design::NOVA));
+        for (errors, expected) in [(vec![], 2.0), (vec!["Required".to_owned()], 0.0), (vec![], 2.0)] {
+            scene.act("change visible siblings", || messages.set(errors));
+            scene.settle().expect("fieldset layout");
+            let bounds = |name| {
+                scene
+                    .last()
+                    .nodes
+                    .iter()
+                    .find(|n| n.name == Some(name))
+                    .expect("field part")
+                    .bounds(gui::inspect::OUTSIDE)
+            };
+            let legend = bounds("field-legend");
+            assert_eq!(bounds("field-description").y - (legend.y + legend.height), expected);
+        }
+    }
+
+    #[test]
+    fn style_switch_updates_legend_spacing_with_an_app_supplied_gap() {
+        let mut scene = gui::Scenario::measuring(
+            || {
+                field_set()
+                    .gap(30.0)
+                    .child(field_legend("Account", None))
+                    .child(div().named("first").height(10.0))
+                    .child(div().named("second").height(10.0))
+                    .into_element()
+            },
+            200,
+            160,
+            1.0,
+        )
+        .expect("fieldset scene");
+        let design = crate::use_design();
+        for (preset, margin) in [(crate::VEGA, 12.0), (crate::design::NOVA, 6.0)] {
+            scene.act(preset.name, || design.set(preset));
+            scene.settle().expect("fieldset layout");
+            let bounds = |name| {
+                scene
+                    .last()
+                    .nodes
+                    .iter()
+                    .find(|n| n.name == Some(name))
+                    .expect("field part")
+                    .bounds(gui::inspect::OUTSIDE)
+            };
+            let legend = bounds("field-legend");
+            let first = bounds("first");
+            assert_eq!(first.y - (legend.y + legend.height), margin);
+            assert_eq!(bounds("second").y - (first.y + first.height), 30.0);
+        }
     }
 }

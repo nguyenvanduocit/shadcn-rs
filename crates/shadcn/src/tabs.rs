@@ -384,11 +384,9 @@ fn trigger_look(root: Div, selected: gui::Computed<bool>) -> Div {
         .gap(6.0)
         .radius(move || th.corner(design.tabs().trigger))
         .border(1.0)
-        .padding_x(8.0)
-        .padding_y(4.0)
-        .text_size(14.0)
-        .line_height(20.0)
-        .font_weight(500)
+        .padding_x(move || design.tabs().trigger_padding[0])
+        .padding_y(move || design.tabs().trigger_padding[1])
+        .provide_content(th.bind_text(move || design.text().control.default_size))
         .nowrap(true)
         .text_color(move || {
             if dark() && !a() {

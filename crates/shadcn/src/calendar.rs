@@ -127,12 +127,13 @@ pub(crate) fn update<T: Clone + 'static, U: Clone + 'static>(
 
 impl<V: Clone + Default + PartialEq + 'static, K> CalendarRoot<V, K> {
     pub(crate) fn new(name: &'static str, kind: K) -> Self {
+        let design = crate::use_design();
         Self {
             value: Bind::default(),
             shown: None,
             options: Prop::fixed(CalendarOptions::default()),
             look: Prop::fixed(CalendarLook::default()),
-            root: div().named(name).padding(12.0),
+            root: div().named(name).padding(move || design.calendar()),
             kind,
         }
     }

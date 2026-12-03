@@ -30,6 +30,7 @@ pub enum TraceStatus {
 /// A column of steps.
 #[must_use]
 pub fn trace() -> Div {
+    let d = crate::use_design();
     let t = use_theme();
     div()
         .named("trace")
@@ -37,13 +38,14 @@ pub fn trace() -> Div {
         .flex_direction(FlexDirection::Column)
         .width(pct(100.0))
         .min_width(0.0)
-        .gap(8.0)
+        .gap(move || d.trace().gap)
         .text_color(move || t.color(ColorRole::MutedForeground))
 }
 
 /// One step: a [`trace_icon`], a [`trace_title`] and maybe a [`trace_description`].
 #[must_use]
 pub fn trace_line(status: Option<TraceStatus>) -> Div {
+    let d = crate::use_design();
     let t = use_theme();
     div()
         .named("trace-line")
@@ -53,8 +55,7 @@ pub fn trace_line(status: Option<TraceStatus>) -> Div {
         .min_width(0.0)
         .align_items(Align::Center)
         .gap(8.0)
-        .text_size(14.0)
-        .line_height(20.0)
+        .provide_content(t.bind_text(move || d.text().body))
         .transition(Properties::COLORS)
         .when(status == Some(TraceStatus::Error), |d| {
             d.text_color(move || t.color(ColorRole::Destructive))
@@ -68,6 +69,7 @@ pub fn trace_line(status: Option<TraceStatus>) -> Div {
 /// Give it `.on_click`.
 #[must_use]
 pub fn trace_action(failed: bool, line: impl IntoElement) -> Div {
+    let design = crate::use_design();
     let t = use_theme();
     div()
         .named("trace-action")
@@ -75,7 +77,7 @@ pub fn trace_action(failed: bool, line: impl IntoElement) -> Div {
         .align_self(Align::Start)
         .max_width(pct(100.0))
         .min_width(0.0)
-        .radius(8.0)
+        .radius(move || t.corner(design.trace().corner))
         .text_align(TextAlign::Left)
         .focusable()
         .cursor(Cursor::Pointer)
@@ -91,6 +93,7 @@ pub fn trace_action(failed: bool, line: impl IntoElement) -> Div {
 /// The 16px slot an icon or spinner sits in.
 #[must_use]
 pub fn trace_icon(child: impl IntoElement) -> Div {
+    let design = crate::use_design();
     use gui::layout::engine::typed::{Align as StackAlign, Place};
     gui::stack(|lay| {
         lay.child(
@@ -102,7 +105,8 @@ pub fn trace_icon(child: impl IntoElement) -> Div {
         );
     })
     .named("trace-icon")
-    .size(16.0)
+    .size(move || design.trace().icon)
+    .icon_size(move || design.trace().icon)
     .flex_shrink(0.0)
 }
 
@@ -227,16 +231,17 @@ impl TraceTrigger {
     /// Assembles the clickable trace line and the details revealed when expanded.
     pub fn content(self, body: impl FnOnce(Div) -> Div) -> gui::ComponentElement {
         let t = crate::theme::use_theme();
+        let design = crate::use_design();
         let ruled = body(
             div()
                 .min_width(0.0)
-                .margin_top(8.0)
+                .margin_top(move || design.trace().body_top)
                 .margin_bottom(4.0)
-                .margin_left(7.0)
+                .margin_left(move || design.trace().icon / 2.0 - 1.0)
                 .border_left(1.0)
                 .border_color(move || t.color(ColorRole::Border))
                 .padding_right(4.0)
-                .padding_left(16.0)
+                .padding_left(move || design.trace().body_padding)
                 .line_height(LineHeight::Relative(1.625))
                 .text_color(move || t.color(ColorRole::MutedForeground)),
         );
@@ -258,7 +263,7 @@ impl TraceTrigger {
                 .min_width(0.0)
                 .align_items(Align::Center)
                 .gap(4.0)
-                .radius(8.0)
+                .radius(move || t.corner(design.trace().corner))
                 .cursor(Cursor::Pointer)
                 .text_align(TextAlign::Left)
                 .transition(Properties::COLORS)

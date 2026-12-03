@@ -138,8 +138,8 @@ impl<C> CodeSlot<C> {
                 .border_top(1.0)
                 .border_bottom(1.0)
                 .border_right(1.0)
-                .text_size(14.0)
-                .line_height(20.0)
+                .text_size(move || theme.text(design.text().field).size)
+                .line_height(move || theme.text(design.text().field).line_height)
                 .shadow(move || theme.shadow(design.elevation().control))
                 .background(move || look.fill(false, false)),
         }

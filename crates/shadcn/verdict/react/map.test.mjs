@@ -7,8 +7,10 @@ const here = path => new URL(path, import.meta.url)
 const rows = path => readFileSync(here(path), "utf8").trim().split("\n")
   .filter(line => !line.startsWith("#")).map(line => line.split("\t"))
 
-test("every native fixture and every pinned Radix example are accounted for", () => {
+test("every native fixture and supported React example are accounted for", () => {
   const examples = readdirSync(here("./.shadcn-ui/apps/v4/examples/radix/")).filter(file => file.endsWith(".tsx"))
+  examples.push(...readdirSync(here("./.shadcn-ui/apps/v4/registry/new-york-v4/examples/"))
+    .filter(file => /^form-(formisch|tanstack|rhf)-[a-z]+\.tsx$/.test(file)))
   const mappings = rows("./demos.tsv")
   const keys = mappings.map(([page, file]) => page + "/" + file)
   assert.deepEqual(keys.sort(), rows("../baseline/vega.tsv").map(([page, file]) => page + "/" + file).sort())
@@ -82,15 +84,16 @@ test("every Vega drop has an owner and every fixture difference names its React 
     assert.ok(details && native, id)
   }
   const classified = new Set()
-  for (const [page, demo, oldFloor, , score, , , , , , , owner, evidence] of rows("./vega-drops.tsv")) {
+  for (const [page, demo, oldFloor, , score, , , , , , , owner, evidence, status] of rows("./vega-drops.tsv")) {
     const id = key(page, demo)
     assert.ok(!classified.has(id) && mappings.has(id), id)
     classified.add(id)
+    assert.ok(status === undefined || (owner === "b" && status === "migrated"), id)
     if (owner === "a") {
       assert.ok(Number(score) >= Number(oldFloor), id)
     } else {
       assert.ok(Number(score) < Number(oldFloor), id)
-      assert.ok(owner === "c" || (owner === "b" && differences.has(id)), id)
+      assert.ok(owner === "c" || (owner === "b" && differences.has(id) !== (status === "migrated")), id)
     }
     assert.ok(evidence, id)
   }

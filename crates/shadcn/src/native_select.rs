@@ -6,7 +6,6 @@
 
 use std::rc::Rc;
 
-use gui::Properties;
 use gui::prelude::*;
 use gui::{Bind, Div, Element, FocusHandle, Icon, Model, NamedKey, div, icon, text_bound};
 
@@ -247,7 +246,6 @@ fn render(p: &NativeSelect) -> Div {
     let look = crate::input::FieldLook::new();
     let field = look
         .state(look.surface(div()), move || i.focus_visible(), move || invalid.get())
-        .transition(Properties::COLOR | Properties::SHADOW)
         .display(Display::Grid)
         .height(move || design.size().default_size)
         .width(pct(100.0))
@@ -256,8 +254,8 @@ fn render(p: &NativeSelect) -> Div {
         .padding_left(move || design.field().padding[0])
         .padding_y(move || design.field().padding[1])
         .padding_right(move || design.select().native_end)
-        .text_size(14.0)
-        .line_height(20.0)
+        .text_size(move || theme.text(design.text().field).size)
+        .line_height(move || theme.text(design.text().field).line_height)
         .align_items(Align::Center)
         .child(labels);
     // Vue's `top-1/2 -translate-y-1/2`: centred on the box whatever its height.

@@ -136,11 +136,11 @@ fn choices() -> Div {
 
 fn failed(details: Signal<bool>) -> Div {
     let t = shadcn::use_theme();
-    let info = button(ButtonVariant::Ghost, ButtonSize::IconSm);
+    let info = button(ButtonVariant::Ghost, ButtonSize::IconXs);
     let i = info.interaction();
     // The ghost button's hover text over the destructive colour.
     let info = info
-        .radius(9999.0)
+        .aria_label(Some("Show error details".to_owned()))
         .text_color(move || {
             if i.hovered() {
                 t.colors().accent_foreground
@@ -185,9 +185,7 @@ fn read_receipt() -> Div {
                 BubbleReactionsSide::Bottom,
                 End,
                 tooltip(
-                    button(ButtonVariant::Ghost, ButtonSize::IconSm)
-                        .radius(9999.0)
-                        .child(icon(Icon::Check)),
+                    button(ButtonVariant::Ghost, ButtonSize::IconXs).child(icon(Icon::Check)),
                     text("Read on Jan 5, 2026 at 4:32 PM"),
                 ),
             ),
@@ -247,14 +245,9 @@ pub fn render() -> Render {
             .child(
                 said(V::Destructive, End, "Or a destructive variant with a reaction.").reactions(bottom, End, ["🔥"]),
             )
-            // One text run: gui draws neither the <b> nor the <code> inline.
-            .child(said(
-                V::Ghost,
-                Start,
-                "Ghost bubbles work for assistant text, markdown, and other content that should not be framed. \
-                     This is perfect for assistant messages that should not have a frame and can take the full width \
-                     of the container. You can also render code in it. Ghost bubbles are full width and can take the \
-                     full width of the container.",
+            .child(bubble(
+                BubbleProps::default().variant(V::Ghost).align(Start),
+                super::markdown::markdown("Ghost bubbles work for assistant text, **markdown**, and other content that should not be framed.\n\nThis is perfect for assistant messages that should not have a frame and can take the full width of the container. You can also render `code` in it.\n\nGhost bubbles are full width and can take the full width of the container.", 14.0),
             )),
     );
     let r = ran;
@@ -284,7 +277,7 @@ pub fn render() -> Render {
                 said(V::Destructive, Start, "Are you sure I can run this command?").reaction_button(
                     bottom,
                     End,
-                    button(ButtonVariant::Ghost, ButtonSize::Sm)
+                    button(ButtonVariant::Ghost, ButtonSize::Xs)
                         .child("Yes, run it")
                         .on_click(move |_| r.set(true)),
                 ),

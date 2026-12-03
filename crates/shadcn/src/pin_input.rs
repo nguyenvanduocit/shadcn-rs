@@ -119,7 +119,13 @@ impl IntoElement for PinInputRoot {
 
 /// Creates a PIN cell bound to one position in the input model.
 pub fn pin_input_slot(index: usize) -> CodeSlot<PinInput> {
+    // The base PIN slot declares h-9 w-9, text-sm and shadow-xs directly.
+    let theme = crate::use_theme();
     CodeSlot::new(index)
+        .size(36.0)
+        .text_size(14.0)
+        .line_height(20.0)
+        .shadow(move || theme.shadow(crate::theme::ShadowStep::Xs))
 }
 
 fn pin_slot(pin: PinInput, slot: CodeSlot<PinInput>) -> Div {

@@ -7,6 +7,9 @@ has a machine check, and each check is a ratchet: once it passes, later changes 
 
 `python3 tools/score.py --release` prints criteria R1–R7. The RELEASE task checks R8.
 
+D185 sets the visual reference for R5 and the component checks. Chrome renders the pinned shadcn React
+Radix example for each gallery demo, with the Vue fallbacks recorded in `crates/shadcn/verdict/react/demos.tsv`.
+
 ## R. Release criteria (the toolkit as a whole)
 
 | # | Criterion | Machine check | Why it is a release criterion |

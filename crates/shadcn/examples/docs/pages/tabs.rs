@@ -1,90 +1,70 @@
 use gui::prelude::*;
-use gui::{Bind, Modifiers, NamedKey, ScenarioError, TextField, div};
-use shadcn::{ButtonSize, ButtonVariant, button, input, label, tabs};
+use gui::{Bind, Modifiers, NamedKey, ScenarioError};
+use shadcn::tabs;
 
 use crate::{Render, Shot, demo, page};
 
-fn field(name: &str, field: &TextField) -> gui::Div {
-    div()
-        .display(Display::Grid)
-        .gap(12.0)
-        .child(label(name))
-        .child(input().field(*field))
-}
-
 pub fn render() -> Render {
-    let name = TextField::new("Pedro Duarte");
-    let username = TextField::new("@peduarte");
-    let current = TextField::new("");
-    let new = TextField::new("");
+    const PANELS: [(&str, &str, &str, &str); 4] = [
+        (
+            "overview",
+            "Overview",
+            "View your key metrics and recent project activity. Track progress across all your active projects.",
+            "You have 12 active projects and 3 pending tasks.",
+        ),
+        (
+            "analytics",
+            "Analytics",
+            "Track performance and user engagement metrics. Monitor trends and identify growth opportunities.",
+            "Page views are up 25% compared to last month.",
+        ),
+        (
+            "reports",
+            "Reports",
+            "Generate and download your detailed reports. Export data in multiple formats for analysis.",
+            "You have 5 reports ready and available to export.",
+        ),
+        (
+            "settings",
+            "Settings",
+            "Manage your account preferences and options. Customize your experience to fit your needs.",
+            "Configure notifications, security, and themes.",
+        ),
+    ];
     page(
         "Tabs",
         demo(
             "TabsDemo.vue",
-            div()
-                .display(Display::Flex)
-                .flex_direction(FlexDirection::Column)
-                .width(pct(100.0))
-                .max_width(384.0)
-                .gap(24.0)
-                .child(tabs(Bind::default_value("account".to_owned()), move |cx| {
-                    vec![
-                        cx.list(|l| vec![l.trigger("account", "Account"), l.trigger("password", "Password")]),
-                        cx.content("account")
-                            .child(shadcn::card(|card| {
-                                card.header(|header| {
-                                    header
-                                        .title("Account")
-                                        .description("Make changes to your account here. Click save when you're done.")
-                                })
+            tabs(Bind::default_value("overview"), |cx| {
+                let mut parts = vec![cx.list(|l| PANELS.map(|(key, title, _, _)| l.trigger(key, title)).into())];
+                parts.extend(PANELS.map(|(key, title, description, body)| {
+                    cx.content(key)
+                        .child(shadcn::card(|card| {
+                            card.header(|header| header.title(title).description(description))
                                 .content(|content| {
                                     content
-                                        .display(Display::Grid)
-                                        .gap(24.0)
-                                        .child(field("Name", &name))
-                                        .child(field("Username", &username))
+                                        .text_size(14.0)
+                                        .line_height(20.0)
+                                        .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
+                                        .child(body)
                                 })
-                                .footer(|footer| {
-                                    footer.child(
-                                        button(ButtonVariant::Default, ButtonSize::Default).child("Save changes"),
-                                    )
-                                })
-                            }))
-                            .finish(),
-                        cx.content("password")
-                            .child(shadcn::card(|card| {
-                                card.header(|header| {
-                                    header
-                                        .title("Password")
-                                        .description("Change your password here. After saving, you'll be logged out.")
-                                })
-                                .content(|content| {
-                                    content
-                                        .display(Display::Grid)
-                                        .gap(24.0)
-                                        .child(field("Current password", &current))
-                                        .child(field("New password", &new))
-                                })
-                                .footer(|footer| {
-                                    footer.child(
-                                        button(ButtonVariant::Default, ButtonSize::Default).child("Save password"),
-                                    )
-                                })
-                            }))
-                            .finish(),
-                    ]
-                })),
+                        }))
+                        .finish()
+                }));
+                parts
+            })
+            .width(400.0),
         ),
     )
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
-    s.frame("account")?;
-    s.click_text("Password")?;
-    s.frame("clicked password")?;
+    s.frame("overview")?;
+    s.click_text("Analytics")?;
+    s.frame("clicked analytics")?;
     s.press(NamedKey::ArrowRight, Modifiers::default());
-    s.frame("arrow right wraps to account")?;
+    s.frame("arrow right selects reports")?;
     s.press(NamedKey::End, Modifiers::default());
-    s.frame("end selects password")?;
+    s.frame("end selects settings")?;
     Ok(())
 }

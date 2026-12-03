@@ -115,6 +115,10 @@ impl std::fmt::Debug for ThemeHandle {
 }
 
 impl ThemeHandle {
+    pub(crate) fn provider_free() -> Self {
+        DEFAULT.with(|t| *t)
+    }
+
     fn root(theme: Theme) -> Self {
         let root = Signal::labeled("theme", theme);
         Self(Signal::new(Groups::new(root, Whole::Root(root))))
@@ -328,7 +332,9 @@ impl ThemeHandle {
         };
         let line_height = match role.leading {
             Leading::Step => step_line,
+            Leading::Normal => size * scale.leading.normal,
             Leading::Relaxed => size * scale.leading.relaxed,
+            Leading::Snug => size * scale.leading.snug,
             Leading::None => size,
         };
         let t = scale.tracking;
@@ -464,6 +470,7 @@ pub fn install(theme: Theme, design: Design) -> (ThemeHandle, DesignHandle) {
     let d = DesignHandle::root(design);
     provide(t);
     provide(d);
+    crate::item::ItemStyles::provide(t, d);
     (t, d)
 }
 
@@ -505,7 +512,9 @@ pub fn with_theme<K>(edit: impl Fn(&mut Theme) + 'static, child: impl ScopeBody<
             edit(&mut value);
             value
         });
-        provide(ThemeHandle::derived(outer.groups(|g| g.root), whole));
+        let t = ThemeHandle::derived(outer.groups(|g| g.root), whole);
+        provide(t);
+        crate::item::ItemStyles::provide(t, crate::use_design());
         child()
     })
 }

@@ -5,7 +5,7 @@
 //! newline.
 
 use gui::prelude::*;
-use gui::{Properties, Style, Styled};
+use gui::{Style, Styled};
 
 use crate::design::use_design;
 use crate::input::Input;
@@ -20,7 +20,6 @@ pub fn textarea() -> Input {
     let look = crate::input::FieldLook::new();
     look.surface(Input::new("textarea", Style::default()))
         .multiline()
-        .transition(Properties::COLOR | Properties::SHADOW)
         .text_color(move || t.color(ColorRole::Foreground))
         .radius(move || t.corner(design.corners().field_multiline))
         .display(Display::Flex)
@@ -28,6 +27,6 @@ pub fn textarea() -> Input {
         .width(pct(100.0))
         .padding(move || look.padding(true))
         // `text-base md:text-sm`: a desktop window is taken to be past `md`.
-        .text_size(14.0)
-        .line_height(20.0)
+        .text_size(move || t.text(design.text().field).size)
+        .line_height(move || t.text(design.text().field).line_height)
 }

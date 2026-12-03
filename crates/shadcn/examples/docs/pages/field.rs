@@ -100,8 +100,8 @@ pub fn render() -> Render {
             ),
     );
 
-    let input_demo = div().width(pct(100.0)).max_width(448.0).child(
-        field_set().child(
+    let input_demo = field_set()
+        .child(
             field_group()
                 .child(
                     field(V, false)
@@ -113,72 +113,70 @@ pub fn render() -> Render {
                     field(V, false)
                         .child(field_label("Password"))
                         .child(field_description("Must be at least 8 characters long."))
-                        .child(input().placeholder("********")),
+                        .child(input().input_type(gui::InputType::Password).placeholder("••••••••")),
                 ),
-        ),
-    );
+        )
+        .width(pct(100.0))
+        .max_width(320.0);
 
-    let fieldset_demo = div().width(pct(100.0)).max_width(448.0).child(
-        field_set()
-            .child(field_legend("Address Information", None))
-            .child(field_description("We need your address to deliver your order."))
-            .child(
-                field_group()
-                    .child(
-                        field(V, false)
-                            .child(field_label("Street Address"))
-                            .child(input().placeholder("123 Main St")),
-                    )
-                    .child(
-                        div()
-                            .display(Display::Grid)
-                            .grid_columns(Tracks::repeat(2, Track::Fr(1.0)))
-                            .gap(16.0)
-                            .child(
-                                field(V, false)
-                                    .child(field_label("City"))
-                                    .child(input().placeholder("New York")),
-                            )
-                            .child(
-                                field(V, false)
-                                    .child(field_label("Postal Code"))
-                                    .child(input().placeholder("90502")),
-                            ),
-                    ),
-            ),
-    );
-
-    let group_demo = div().width(pct(100.0)).max_width(448.0).child(
+    let fieldset_demo = field_set()
+        .child(field_legend("Address Information", None))
+        .child(field_description("We need your address to deliver your order."))
+        .child(
             field_group()
                 .child(
-                    field_set()
-                        .child(field_label("Responses"))
-                        .child(field_description(
-                            "Get notified when ChatGPT responds to requests that take time, like research or image generation.",
-                        ))
-                        .child(
-                            field_checkbox_group().child(
-                                field(H, false)
-                                    .child(checkbox().model(b[1]).disabled(true))
-                                    .child(field_label("Push notifications").font_weight(400)),
-                            ),
-                        ),
+                    field(V, false)
+                        .child(field_label("Street Address"))
+                        .child(input().placeholder("123 Main St")),
                 )
-                .child(field_separator(None))
                 .child(
-                    field_set()
-                        .child(field_label("Tasks"))
+                    div()
+                        .display(Display::Grid)
+                        .grid_columns(Tracks::repeat(2, Track::Fr(1.0)))
+                        .gap(16.0)
                         .child(
-                            field_description("Get notified when tasks you've created have updates. ")
-                                .link("Manage tasks"),
+                            field(V, false)
+                                .child(field_label("City"))
+                                .child(input().placeholder("New York")),
                         )
                         .child(
-                            field_checkbox_group()
-                                .child(check("Push notifications", &b[2]))
-                                .child(check("Email notifications", &b[3])),
+                            field(V, false)
+                                .child(field_label("Postal Code"))
+                                .child(input().placeholder("90502")),
                         ),
                 ),
-        );
+        )
+        .width(pct(100.0))
+        .max_width(384.0);
+
+    let group_demo = field_group()
+        .child(
+            field_set()
+                .child(field_label("Responses"))
+                .child(field_description(
+                    "Get notified when ChatGPT responds to requests that take time, like research or image generation.",
+                ))
+                .child(
+                    field_checkbox_group().child(
+                        field(H, false)
+                            .child(checkbox().model(b[1]).disabled(true))
+                            .child(field_label("Push notifications").font_weight(400)),
+                    ),
+                ),
+        )
+        .child(field_separator(None))
+        .child(
+            field_set()
+                .child(field_label("Tasks"))
+                .child(field_description("Get notified when tasks you've created have updates. ").link("Manage tasks"))
+                .child(
+                    field_checkbox_group()
+                        .child(check("Push notifications", &b[2]))
+                        .child(check("Email notifications", &b[3])),
+                ),
+        )
+        .width(pct(100.0))
+        .max_width(320.0);
 
     let card = move |value: &'static str, title: &'static str, description: &'static str| {
         move |control, pair: shadcn::ControlLabel| {
@@ -194,36 +192,28 @@ pub fn render() -> Render {
             ))
         }
     };
-    let choice_demo = div().width(pct(100.0)).max_width(448.0).child(
-        field_group().child(
+    let choice_demo = field_group()
+        .child(
             field_set()
-                .child(field_label("Compute Environment"))
+                .child(field_legend("Compute Environment", Some(FieldLegendVariant::Label)))
                 .child(field_description("Select the compute environment for your cluster."))
                 .child(field_choices(
                     radio_group()
                         .model(compute)
                         .item(
                             "kubernetes",
-                            card(
-                                "kubernetes",
-                                "Kubernetes",
-                                "Run GPU workloads on a K8s configured cluster.",
-                            ),
+                            card("kubernetes", "Kubernetes", "Run GPU workloads on a K8s cluster."),
                         )
                         .item(
                             "vm",
-                            card(
-                                "vm",
-                                "Virtual Machine",
-                                "Access a VM configured cluster to run GPU workloads.",
-                            ),
+                            card("vm", "Virtual Machine", "Access a cluster to run GPU workloads."),
                         ),
                 )),
-        ),
-    );
+        )
+        .width(pct(100.0))
+        .max_width(320.0);
 
-    let checkbox_demo = div().width(pct(100.0)).max_width(448.0).child(
-            field_group()
+    let checkbox_demo = field_group()
                 .child(
                     field_set()
                         .child(field_legend("Show these items on the desktop", Some(FieldLegendVariant::Label)))
@@ -246,8 +236,7 @@ pub fn render() -> Render {
                                 "Your Desktop & Documents folders are being synced with iCloud Drive. You can access them from other devices.",
                             )),
                     ),
-                ),
-        );
+                ).width(pct(100.0)).max_width(320.0);
 
     let radio = |name: &'static str| {
         move |control, pair: shadcn::ControlLabel| {
@@ -256,44 +245,43 @@ pub fn render() -> Render {
                 .child(pair.label(field_label(name).font_weight(400)))
         }
     };
-    let radio_demo = div().width(pct(100.0)).max_width(448.0).child(
-        field_set()
-            .child(field_label("Subscription Plan"))
-            .child(field_description(
-                "Yearly and lifetime plans offer significant savings.",
-            ))
-            .child(field_choices(
-                radio_group()
-                    .item("monthly", radio("Monthly ($9.99/month)"))
-                    .item("yearly", radio("Yearly ($99.99/year)"))
-                    .item("lifetime", radio("Lifetime ($299.99)")),
-            )),
-    );
+    let radio_demo = field_set()
+        .child(field_legend("Subscription Plan", Some(FieldLegendVariant::Label)))
+        .child(field_description(
+            "Yearly and lifetime plans offer significant savings.",
+        ))
+        .child(field_choices(
+            radio_group()
+                .default_value("monthly")
+                .item("monthly", radio("Monthly ($9.99/month)"))
+                .item("yearly", radio("Yearly ($99.99/year)"))
+                .item("lifetime", radio("Lifetime ($299.99)")),
+        ))
+        .width(pct(100.0))
+        .max_width(320.0);
 
-    let switch_demo = div().width(pct(100.0)).max_width(448.0).child(
-            field(H, false)
-                .child(field_content().child(field_label("Multi-factor authentication")).child(field_description(
-                    "Enable multi-factor authentication. If you do not have a two-factor device, you can use a one-time code sent to your email.",
-                )))
-                .child(switch()),
-        );
+    let switch_pair = shadcn::ControlLabel::new();
+    let switch_demo = field(H, false)
+        .width(Length::Auto)
+        .child(switch_pair.label(field_label("Multi-factor authentication")))
+        .child(switch().class(move |node| switch_pair.control(node)));
 
-    let textarea_demo = div().width(pct(100.0)).max_width(448.0).child(
-        field_set().child(
+    let textarea_demo = field_set()
+        .child(
             field_group().child(
                 field(V, false)
                     .child(field_label("Feedback"))
                     .child(textarea().placeholder("Your feedback helps us improve..."))
                     .child(field_description("Share your thoughts about our service.")),
             ),
-        ),
-    );
+        )
+        .width(pct(100.0))
+        .max_width(320.0);
 
-    let responsive_demo = div().width(pct(100.0)).max_width(896.0).child(
+    let responsive_demo = div().width(pct(100.0)).max_width(512.0).child(
         field_set()
             .child(field_legend("Profile", None))
             .child(field_description("Fill in your profile information."))
-            .child(field_separator(None))
             .child(
                 field_group()
                     .child(
@@ -305,20 +293,6 @@ pub fn render() -> Render {
                             )
                             .child(input().placeholder("Evil Rabbit")),
                     )
-                    .child(field_separator(None))
-                    .child(
-                        field(R, false)
-                            .child(field_content().child(field_label("Message")).child(field_description(
-                                "You can write your message here. Keep it short, preferably under 100 characters.",
-                            )))
-                            .child(
-                                textarea()
-                                    .placeholder("Hello, world!")
-                                    .min_height(100.0)
-                                    .min_width(300.0),
-                            ),
-                    )
-                    .child(field_separator(None))
                     .child(
                         field(R, false)
                             .child(button(ButtonVariant::Default, ButtonSize::Default).child("Submit"))
@@ -327,45 +301,45 @@ pub fn render() -> Render {
             ),
     );
 
-    let slider_demo = div().width(pct(100.0)).max_width(448.0).child(
-        field(V, false)
-            .child(field_title("Price Range"))
-            .child(
-                div()
-                    .named("field-description")
-                    .margin_top(-4.0)
-                    .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
-                    .text_size(14.0)
-                    .line_height(LineHeight::Relative(1.5))
-                    .font_weight(400)
-                    .child(gui::component::dynamic_view(
-                        move || price.with(|values| values.iter().map(f64::to_string).collect::<Vec<_>>()),
-                        |range| {
-                            gui::text("Set your budget range ($ ")
-                                .span(
-                                    gui::span(range.first().cloned().unwrap_or_default())
-                                        .font_weight(500)
-                                        .tabular_nums(true),
-                                )
-                                .span(" - ")
-                                .span(
-                                    gui::span(range.get(1).cloned().unwrap_or_default())
-                                        .font_weight(500)
-                                        .tabular_nums(true),
-                                )
-                                .span(").")
-                        },
-                    )),
-            )
-            .child(
-                slider(Orientation::Horizontal)
-                    .model(price)
-                    .max(1000.0)
-                    .step(10.0)
-                    .margin_top(8.0)
-                    .width(pct(100.0)),
-            ),
-    );
+    let slider_demo = field(V, false)
+        .child(field_title("Price Range"))
+        .child(
+            div()
+                .named("field-description")
+                .margin_top(-4.0)
+                .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
+                .text_size(14.0)
+                .line_height(LineHeight::Relative(1.5))
+                .font_weight(400)
+                .child(gui::component::dynamic_view(
+                    move || price.with(|values| values.iter().map(f64::to_string).collect::<Vec<_>>()),
+                    |range| {
+                        gui::text("Set your budget range ($")
+                            .span(
+                                gui::span(range.first().cloned().unwrap_or_default())
+                                    .font_weight(500)
+                                    .tabular_nums(true),
+                            )
+                            .span(" - ")
+                            .span(
+                                gui::span(range.get(1).cloned().unwrap_or_default())
+                                    .font_weight(500)
+                                    .tabular_nums(true),
+                            )
+                            .span(").")
+                    },
+                )),
+        )
+        .child(
+            slider(Orientation::Horizontal)
+                .model(price)
+                .max(1000.0)
+                .step(10.0)
+                .margin_top(8.0)
+                .width(pct(100.0)),
+        )
+        .width(pct(100.0))
+        .max_width(320.0);
 
     let departments = [
         "Engineering",
@@ -377,12 +351,12 @@ pub fn render() -> Render {
         "Finance",
         "Operations",
     ];
-    let select_demo = div().width(pct(100.0)).max_width(448.0).child(
-        field(V, false)
-            .child(field_label("Department"))
-            .child(pick("Choose department", &departments))
-            .child(field_description("Select your department or area of work.")),
-    );
+    let select_demo = field(V, false)
+        .child(field_label("Department"))
+        .child(pick("Choose department", &departments))
+        .child(field_description("Select your department or area of work."))
+        .width(pct(100.0))
+        .max_width(320.0);
 
     page(
         "Field",

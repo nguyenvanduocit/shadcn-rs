@@ -1,8 +1,8 @@
 use gui::prelude::*;
 use gui::{Modifiers, NamedKey, ScenarioError, Signal, div};
 use shadcn::{
-    ButtonSize, ButtonVariant, FieldOrientation, OtpPattern, button, field, field_description, field_error,
-    field_group, field_label, input_otp, input_otp_group, input_otp_separator, input_otp_slot,
+    ButtonSize, ButtonVariant, FieldOrientation, OtpPattern, button, field, field_description, field_label, input_otp,
+    input_otp_group, input_otp_separator, input_otp_slot,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -28,10 +28,7 @@ pub fn render() -> Render {
             .gap(32.0)
             .child(demo(
                 "InputOTPDemo.vue",
-                input_otp()
-                    .child(slots(0..3))
-                    .child(input_otp_separator())
-                    .child(slots(3..6)),
+                input_otp().default_value("123456").child(slots(0..6)),
             ))
             .child(demo(
                 "InputOTPSeparatorDemo.vue",
@@ -65,37 +62,85 @@ pub fn render() -> Render {
             ))
             .child(demo(
                 "InputOTPPatternDemo.vue",
-                input_otp().pattern(OtpPattern::DigitsAndChars).child(slots(0..6)),
+                field(FieldOrientation::Vertical, false)
+                    .width(Length::FitContent)
+                    .child(field_label("Digits Only"))
+                    .child(input_otp().pattern(OtpPattern::Digits).child(slots(0..6))),
             ))
             .child(demo(
                 "InputOTPFormDemo.vue",
-                div()
-                    .width(384.0)
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .gap(24.0)
-                    .child(
-                        field_group().child(
-                            field(FieldOrientation::Vertical, move || form_error().is_some())
-                                .child(field_label("One-Time Password"))
-                                .child(input_otp().model(form).child(input_otp_group(
-                                    (0..6).map(|i| input_otp_slot(i).invalid(move || form_error().is_some())),
-                                )))
-                                .child(field_description(
-                                    "Please enter the one-time password sent to your phone.",
-                                ))
-                                .child(field_error(move || {
-                                    form_error().into_iter().map(str::to_owned).collect::<Vec<_>>()
-                                })),
-                        ),
-                    )
-                    .child(
-                        div().child(
-                            button(ButtonVariant::Default, ButtonSize::Default)
-                                .child("Submit")
-                                .on_click(move |_| submit.set(true)),
-                        ),
-                    ),
+                shadcn::card(|card| {
+                    const SLOT_WIDTH: f32 = 44.0;
+                    let group = |range: std::ops::Range<usize>| {
+                        input_otp_group(range.map(|i| {
+                            input_otp_slot(i)
+                                .height(48.0)
+                                .width(SLOT_WIDTH)
+                                .text_size(20.0)
+                                .invalid(move || form_error().is_some())
+                        }))
+                    };
+                    card.width(Length::FitContent)
+                        .max_width(448.0)
+                        .margin_x(Length::Auto)
+                        .header(|header| {
+                            header.title("Verify your login").description(
+                                "Enter the verification code we sent to your email address: m@example.com.",
+                            )
+                        })
+                        .content(|content| {
+                            content.child(
+                                field(FieldOrientation::Vertical, move || form_error().is_some())
+                                    .child(
+                                        div()
+                                            .display(Display::Flex)
+                                            .align_items(Align::Center)
+                                            .justify_content(Justify::Between)
+                                            .child(field_label("Verification code"))
+                                            .child(
+                                                button(ButtonVariant::Outline, ButtonSize::Xs)
+                                                    .child(gui::icon(gui::Icon::RefreshCw))
+                                                    .child("Resend Code"),
+                                            ),
+                                    )
+                                    .child(
+                                        input_otp()
+                                            .model(form)
+                                            .child(group(0..3))
+                                            .child(shadcn::input_otp::CodePart::Separator(
+                                                div()
+                                                    .named("input-otp-separator")
+                                                    .margin_x(8.0)
+                                                    .child(gui::icon(gui::Icon::Minus).size(24.0)),
+                                            ))
+                                            .child(group(3..6)),
+                                    )
+                                    .child(
+                                        field_description("").link("I no longer have access to this email address."),
+                                    ),
+                            )
+                        })
+                        .footer(|footer| {
+                            footer.child(
+                                field(FieldOrientation::Vertical, false)
+                                    .child(
+                                        button(ButtonVariant::Default, ButtonSize::Default)
+                                            .width(pct(100.0))
+                                            .child("Verify")
+                                            .on_click(move |_| submit.set(true)),
+                                    )
+                                    .child(
+                                        gui::text("Having trouble signing in? ")
+                                            .span(gui::span("Contact support").underline(true))
+                                            .text_size(14.0)
+                                            .line_height(20.0)
+                                            .text_color(crate::palette_color(
+                                                shadcn::theme::ColorRole::MutedForeground,
+                                            )),
+                                    ),
+                            )
+                        })
+                }),
             )),
     )
 }
@@ -119,7 +164,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("backspace")?;
     s.type_text("34567");
     s.frame("full")?;
-    s.click_text("Submit")?;
+    s.click_text("Verify")?;
     s.frame("form invalid")?;
     Ok(())
 }

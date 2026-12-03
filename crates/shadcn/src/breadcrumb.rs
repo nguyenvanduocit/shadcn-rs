@@ -35,6 +35,7 @@ impl<'s> BreadcrumbCx<'s> {
     /// Arranges trail entries in a wrapping row with muted-foreground text.
     pub fn list(self) -> BreadcrumbList<'s> {
         let theme = use_theme();
+        let design = crate::use_design();
         // A long trail wraps at item boundaries.
         BreadcrumbList(
             div()
@@ -44,15 +45,16 @@ impl<'s> BreadcrumbCx<'s> {
                 .display(Display::Flex)
                 .flex_wrap(true)
                 .align_items(Align::Center)
-                .gap(10.0)
-                .text_size(14.0)
-                .line_height(20.0),
+                .gap(move || design.density().breadcrumb_gap)
+                .text_size(move || theme.text(design.text().body).size)
+                .line_height(move || theme.text(design.text().body).line_height),
             self.0,
         )
     }
 
     /// Creates a trail entry that can hold a link or current-page label.
     pub fn item(self) -> BreadcrumbItem<'s> {
+        let design = crate::use_design();
         BreadcrumbItem(
             div()
                 .named("breadcrumb-item")
@@ -60,7 +62,7 @@ impl<'s> BreadcrumbCx<'s> {
                 .display(Display::Flex)
                 .inline(true)
                 .align_items(Align::Center)
-                .gap(6.0),
+                .gap(move || design.density().breadcrumb_item_gap),
             self.0,
         )
     }

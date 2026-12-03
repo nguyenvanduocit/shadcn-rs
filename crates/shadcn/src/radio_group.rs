@@ -21,11 +21,12 @@ type MakeRow = std::rc::Rc<dyn Fn(RadioGroup<String>, Prop<bool>) -> Element>;
 /// A radio group. Each item supplies its own control to its row builder.
 #[must_use]
 pub fn radio_group() -> RadioGroupRoot {
+    let design = crate::use_design();
     RadioGroupRoot {
         value: Bind::default(),
         disabled: Prop::fixed(false),
         required: Prop::fixed(false),
-        root: div().gap(12.0),
+        root: div().gap(move || design.check().radio_gap),
         name: "radio-group",
         rows: Vec::new(),
     }

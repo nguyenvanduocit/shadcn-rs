@@ -44,23 +44,12 @@ fn departments() -> Vec<NativeSelectEntry> {
     ]
 }
 
-fn priorities() -> Vec<NativeSelectEntry> {
+fn fruits(placeholder: &'static str) -> Vec<NativeSelectEntry> {
     vec![
-        option("", "Select priority"),
-        option("low", "Low"),
-        option("medium", "Medium"),
-        option("high", "High"),
-        option("critical", "Critical"),
-    ]
-}
-
-fn roles() -> Vec<NativeSelectEntry> {
-    vec![
-        option("", "Select role"),
-        option("admin", "Admin"),
-        option("editor", "Editor"),
-        option("viewer", "Viewer"),
-        option("guest", "Guest"),
+        option("", placeholder),
+        option("apple", "Apple"),
+        option("banana", "Banana"),
+        option("blueberry", "Blueberry"),
     ]
 }
 
@@ -80,11 +69,11 @@ pub fn render() -> Render {
             ))
             .child(demo(
                 "NativeSelectDisabledDemo.vue",
-                native_select(priorities()).disabled(true),
+                native_select(fruits("Disabled")).disabled(true),
             ))
             .child(demo(
                 "NativeSelectInvalidDemo.vue",
-                native_select(roles()).invalid(true),
+                native_select(fruits("Error state")).invalid(true),
             ))
             // shadcn-vue has not written this one yet: its demo is the
             // line below, in the page's text.

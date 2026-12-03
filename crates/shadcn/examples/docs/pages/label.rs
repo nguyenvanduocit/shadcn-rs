@@ -1,23 +1,20 @@
+use gui::div;
 use gui::prelude::*;
-use gui::{Signal, div};
 use shadcn::{checkbox, label};
 
 use crate::{Render, Shot, demo, page};
 
 pub fn render() -> Render {
-    let terms = Signal::labeled("terms", false);
-    let flip = terms;
+    let pair = shadcn::ControlLabel::new();
     page(
         "Label",
         demo(
             "LabelDemo.vue",
             div()
                 .display(Display::Flex)
-                .align_items(Align::Center)
                 .gap(8.0)
-                .child(checkbox().model(terms))
-                // `for="terms"`: a click on the label flips the checkbox.
-                .child(label("Accept terms and conditions").on_click(move |_| flip.update(|v| *v = !*v))),
+                .child(checkbox().class(move |node| pair.control(node)))
+                .child(pair.label(label("Accept terms and conditions"))),
         ),
     )
 }

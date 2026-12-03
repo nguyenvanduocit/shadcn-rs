@@ -1,5 +1,5 @@
 use gui::prelude::*;
-use gui::{Icon, ScenarioError, div, icon, text};
+use gui::{ScenarioError, div, text};
 use shadcn::{
     ChartCrosshair, ChartIndicator, ChartMark, ChartPie, ChartRow, ChartSeries, ChartXy, chart_container,
     chart_legend_content, chart_pie, chart_summary, chart_xy,
@@ -225,12 +225,158 @@ pub fn render() -> Render {
     )
 }
 
-/// shadcn-vue's chart demos, one for one, for the verdict.
+/// The React chart-demo dataset, in order from April 1 through April 30, 2024.
+const APRIL: [[u16; 2]; 30] = [
+    [222, 150],
+    [97, 180],
+    [167, 120],
+    [242, 260],
+    [373, 290],
+    [301, 340],
+    [245, 180],
+    [409, 320],
+    [59, 110],
+    [261, 190],
+    [327, 350],
+    [292, 210],
+    [342, 380],
+    [137, 220],
+    [120, 170],
+    [138, 190],
+    [446, 360],
+    [364, 410],
+    [243, 180],
+    [89, 150],
+    [137, 200],
+    [224, 170],
+    [138, 230],
+    [387, 290],
+    [215, 250],
+    [75, 130],
+    [383, 420],
+    [122, 180],
+    [315, 240],
+    [454, 380],
+];
+
+fn interactive_bar_chart() -> gui::Div {
+    use shadcn::theme::ColorRole::{Border, Muted, MutedForeground};
+    let mobile_active = gui::Signal::new(false);
+    let theme = shadcn::use_theme();
+    let selectors = gui::row(|lay| {
+        for (mobile, label) in [(false, "Desktop"), (true, "Mobile")] {
+            let sum: u32 = APRIL
+                .iter()
+                .map(|&[desktop, phone]| u32::from(if mobile { phone } else { desktop }))
+                .sum();
+            lay.hug(
+                shadcn::button(shadcn::ButtonVariant::Ghost, shadcn::ButtonSize::Default)
+                    .on_click(move |_| mobile_active.set(mobile))
+                    .height(Length::Auto)
+                    .radius(0.0)
+                    .padding_y(24.0)
+                    .padding_x(32.0)
+                    .border_left(1.0)
+                    .border_color(move || theme.color(Border))
+                    .background(move || {
+                        theme
+                            .color(Muted)
+                            .opacity(if mobile_active.get() == mobile { 0.5 } else { 0.0 })
+                    })
+                    .child(
+                        gui::column(|lay| {
+                            lay.hug(
+                                text(label)
+                                    .text_size(12.0)
+                                    .text_color(move || theme.color(MutedForeground)),
+                            );
+                            lay.hug(
+                                text(format!("{},{:03}", sum / 1000, sum % 1000))
+                                    .text_size(30.0)
+                                    .line_height(30.0)
+                                    .font_weight(700),
+                            );
+                        })
+                        .align_items(Align::Start)
+                        .gap(4.0),
+                    ),
+            );
+        }
+    });
+    shadcn::card(|card| {
+        card.padding_top(0.0)
+            .padding_bottom(16.0)
+            .header(|header| {
+                header
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Row)
+                    .align_items(Align::Center)
+                    .justify_content(Justify::Between)
+                    .padding(0.0)
+                    .border_bottom(1.0)
+                    .border_color(move || theme.color(Border))
+                    .child(
+                        gui::column(|lay| {
+                            lay.hug(text("Bar Chart - Interactive").font_weight(600));
+                            lay.hug(
+                                text("Showing total visitors for the last 3 months")
+                                    .text_size(14.0)
+                                    .text_color(move || theme.color(MutedForeground)),
+                            );
+                        })
+                        .padding_x(24.0)
+                        .gap(4.0),
+                    )
+                    .child(selectors)
+            })
+            .content(|content| {
+                content.padding(24.0).child(
+                    chart_container(|lay| {
+                        lay.fill(
+                            1.0,
+                            chart_xy(move || {
+                                let mobile = mobile_active.get();
+                                let (label, role) = if mobile {
+                                    ("Mobile", Chart1)
+                                } else {
+                                    ("Desktop", Chart2)
+                                };
+                                let data = APRIL
+                                    .iter()
+                                    .zip(0u16..)
+                                    .map(|(&[desktop, phone], i)| {
+                                        let day = i.saturating_add(1);
+                                        ChartRow::new(
+                                            f32::from(i),
+                                            format!("Apr {day}"),
+                                            format!("Apr {day}, 2024"),
+                                            vec![f32::from(if mobile { phone } else { desktop })],
+                                        )
+                                    })
+                                    .collect();
+                                ChartXy::new(
+                                    ChartMark::Bar {
+                                        group_padding: 0.2,
+                                        bar_padding: 0.0,
+                                    },
+                                    vec![series(label, theme.color(role))],
+                                    data,
+                                )
+                                .axes(true)
+                                .crosshair(Some(ChartCrosshair::default()))
+                            }),
+                        );
+                    })
+                    .width(pct(100.0))
+                    .height(250.0),
+                )
+            })
+    })
+}
+
+/// The gallery plots judged against their mapped examples.
 fn demos() -> gui::Div {
-    let t = shadcn::use_theme();
-    let [c1, c2, ..] = t.colors().chart;
     let months = rows(true);
-    let themed = [series("Desktop", c1), series("Mobile", c2)];
     let fixed = [
         series("Desktop", gui::Color::hex(0x25_63_eb)),
         series("Mobile", gui::Color::hex(0x60_a5_fa)),
@@ -249,13 +395,6 @@ fn demos() -> gui::Div {
         .y_ticks(None)
         .crosshair(crosshair.then(ChartCrosshair::default))
     };
-    // `VisGroupedBar`'s defaults: `group-padding` 0.05, `bar-padding` 0.
-    let in_card = full(true, true)
-        .mark(ChartMark::Bar {
-            group_padding: 0.05,
-            bar_padding: 0.0,
-        })
-        .config(themed.to_vec());
     let plain = full(false, false);
     let axes = full(true, false);
     let tooltip = full(true, true);
@@ -265,42 +404,7 @@ fn demos() -> gui::Div {
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .gap(32.0)
-        .child(demo(
-            "ChartDemo.vue",
-            shadcn::card(|card| {
-                card.width(pct(100.0))
-                    .max_width(448.0)
-                    .header(|header| header.title("Bar Chart - Multiple").description("January - June 2024"))
-                    .content(|content| {
-                        content.child(chart_container(|lay| {
-                            lay.hug(themed_chart(in_card, &[Chart1, Chart2]));
-                        }))
-                    })
-                    .footer(|section| {
-                        section
-                            .display(Display::Flex)
-                            .flex_direction(FlexDirection::Column)
-                            .align_items(Align::Start)
-                            .gap(8.0)
-                            .text_size(14.0)
-                            .line_height(20.0)
-                            .child(
-                                div()
-                                    .display(Display::Flex)
-                                    .gap(8.0)
-                                    .font_weight(500)
-                                    .line_height(LineHeight::Relative(1.0))
-                                    .child("Trending up by 5.2% this month")
-                                    .child(icon(Icon::TrendingUp).size(16.0)),
-                            )
-                            .child(
-                                text("Showing total visitors for the last 6 months")
-                                    .line_height(LineHeight::Relative(1.0))
-                                    .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
-                            )
-                    })
-            }),
-        ))
+        .child(demo("ChartDemo.vue", interactive_bar_chart()))
         .child(demo(
             "ChartBarDemo.vue",
             chart_container(|lay| {

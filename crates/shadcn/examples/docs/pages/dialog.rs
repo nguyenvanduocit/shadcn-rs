@@ -47,7 +47,7 @@ pub fn render() -> Render {
                 "DialogDemo.vue",
                 dialog("Edit profile", |p| {
                     p.description("Make changes to your profile here. Click save when you're done.")
-                        .max_width(425.0)
+                        .max_width(384.0)
                         .child(
                             div()
                                 .display(Display::Grid)
@@ -79,7 +79,7 @@ pub fn render() -> Render {
                         )
                         .footer(|f| {
                             f.justify_content(Justify::Start)
-                                .close(button(ButtonVariant::Secondary, ButtonSize::Default).child("Close"))
+                                .close(button(ButtonVariant::Default, ButtonSize::Default).child("Close"))
                         })
                 })
                 .display(Display::Flex)

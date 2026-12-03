@@ -20,7 +20,7 @@ macro_rules! presets {
     };
 }
 
-presets!(vega::VEGA);
+presets!(vega::VEGA, nova::NOVA, maia::MAIA, lyra::LYRA);
 
 use std::time::Duration;
 
@@ -159,6 +159,8 @@ impl<T: Copy> BySize<T> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Spacing {
+    /// Glyph inside a small icon-only control.
+    pub icon_sm_glyph: f32,
     /// Horizontal padding of a control.
     pub control_x: BySize<f32>,
     /// The padding on the side next to a start or end icon.
@@ -177,6 +179,7 @@ impl Default for Spacing {
 
 impl Spacing {
     setters!(const
+        icon_sm_glyph: f32,
         control_x: BySize<f32>,
         beside_icon: BySize<f32>,
         gap: BySize<f32>,
@@ -275,8 +278,12 @@ pub enum TextSize {
 pub enum Leading {
     /// The size step's own (a size in pixels takes the normal leading, as text inheriting the body's does).
     Step,
+    /// Uses the theme's normal line height (1.5 by default).
+    Normal,
     /// `leading-relaxed`.
     Relaxed,
+    /// Uses the theme's snug line height (1.375 by default).
+    Snug,
     /// `leading-none`: the font size.
     None,
 }
@@ -381,6 +388,8 @@ pub struct TextRoles {
     pub field: TextRole,
     /// Field text below 768 px, so iOS does not zoom.
     pub field_narrow: TextSize,
+    /// Type step for a fieldset's legend (label-sized legends use the body step).
+    pub field_legend: TextStep,
     /// Menu items.
     pub item: TextRole,
     /// Select, combobox, command and menubar items.
@@ -412,6 +421,7 @@ impl TextRoles {
         control: BySize<TextRole>,
         field: TextRole,
         field_narrow: TextSize,
+        field_legend: TextStep,
         item: TextRole,
         list_item: TextRole,
         body: TextRole,
@@ -486,6 +496,8 @@ pub struct Elevation {
     pub sheet: ShadowStep,
     /// Fields, outline buttons, toggles, checkbox, switch, menubar, OTP.
     pub control: ShadowStep,
+    /// Shadow around a numeric editor.
+    pub number_field: ShadowStep,
 }
 
 impl Default for Elevation {
@@ -502,6 +514,7 @@ impl Elevation {
         modal: Level,
         sheet: ShadowStep,
         control: ShadowStep,
+        number_field: ShadowStep,
     );
 }
 
@@ -521,6 +534,8 @@ pub enum FieldKind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Field {
+    /// Height of the file chooser button within its input.
+    pub file_button_height: f32,
     /// Chooses an outline, filled box or underline for field controls.
     pub kind: FieldKind,
     /// Border tone of an invalid field, resolved in the active scheme.
@@ -548,7 +563,15 @@ impl Default for Field {
 }
 
 impl Field {
+    /// Nova and Lyra pair a distinct disabled fill with `has-disabled:opacity-50`.
+    /// Vega, Maia, Mira, Luma, Rhea and Sera omit both treatments in the React sheets.
+    /// A sheet that varies them independently will need a separate input-group setting.
+    pub(crate) fn dims_disabled_group(self) -> bool {
+        self.disabled_fill != self.fill
+    }
+
     setters!(const
+        file_button_height: f32,
         kind: FieldKind,
         invalid_border: Tone,
         invalid_ring_at_rest: bool,
@@ -650,6 +673,16 @@ pub struct Density {
     pub sheet: f32,
     /// Content padding around an empty state, in logical pixels.
     pub empty: f32,
+    /// Space between entries in a breadcrumb trail.
+    pub breadcrumb_gap: f32,
+    /// Space between children of one breadcrumb entry.
+    pub breadcrumb_item_gap: f32,
+    /// Space between the contents of a field.
+    pub field_gap: f32,
+    /// Space between the fields of a fieldset.
+    pub field_set_gap: f32,
+    /// Space below a fieldset legend.
+    pub legend_margin: f32,
     /// The gap of a field group.
     pub field_group: f32,
     /// Sets padding around menu content and individual entries.
@@ -674,6 +707,11 @@ impl Density {
         hover_card: f32,
         sheet: f32,
         empty: f32,
+        breadcrumb_gap: f32,
+        breadcrumb_item_gap: f32,
+        field_gap: f32,
+        field_set_gap: f32,
+        legend_margin: f32,
         field_group: f32,
         menu: MenuDensity,
         table: TableDensity,

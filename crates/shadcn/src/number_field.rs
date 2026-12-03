@@ -13,7 +13,7 @@ use std::rc::Rc;
 use gui::layout::engine::typed::{Align as StackAlign, Anchor, Edge, Offset, Place};
 use gui::prelude::*;
 use gui::value::IntoValue;
-use gui::{Bind, Color, Div, Element, Icon, Model, div, icon, text_input};
+use gui::{Bind, Div, Element, Icon, Model, div, icon, text_input};
 use primitives::Availability;
 use primitives::number_field::{NumberConfig, NumberField, StepDirection};
 pub use primitives::number_format::{NumberFormat, NumberStyle, SignDisplay, UnitWidth};
@@ -205,51 +205,25 @@ impl IntoElement for NumberFieldRoot {
 fn number_input(field: NumberField) -> gui::TextInput {
     let t = crate::use_theme();
     let design = crate::use_design();
-    let input = text_input(&field.field())
+    let look = crate::input::FieldLook::new();
+    let input = look
+        .surface(text_input(&field.field()))
+        .shadow(move || t.shadow(design.elevation().number_field))
         .named("number-field-input")
-        .transition(Properties::COLORS)
         .placeholder_color(move || t.colors().muted_foreground)
         .selection_color(move || t.colors().primary.opacity(0.35))
         .text_color(move || t.colors().foreground)
         .display(Display::Flex)
-        .height(36.0)
+        .height(move || design.size().default_size)
         .width(pct(100.0))
-        .radius(8.0)
-        .border(1.0)
-        .border_color(move || t.colors().input)
-        .background(Color::TRANSPARENT)
-        // `cn-input`'s inset: Chrome's input keeps its `size=20` width inside it.
-        .padding_x(move || design.field().padding[0])
-        .padding_y(4.0)
-        .text_size(14.0)
-        .line_height(20.0)
+        .padding(move || look.padding(false))
+        .text_size(move || t.text(design.text().field).size)
+        .line_height(move || t.text(design.text().field).line_height)
         .text_align(TextAlign::Center)
-        .shadow([
-            Shadow::default()
-                .x(0.0)
-                .y(1.0)
-                .blur(3.0)
-                .spread(0.0)
-                .color(Color::BLACK.opacity(0.1)),
-            Shadow::default()
-                .x(0.0)
-                .y(1.0)
-                .blur(2.0)
-                .spread(-1.0)
-                .color(Color::BLACK.opacity(0.1)),
-        ])
-        .with_interaction(|mut d, i| {
-            let base = d.style_mut().ring;
-
-            d.ring(move || {
-                if i.focus_visible() {
-                    Some(Ring::new(1.0, t.colors().ring))
-                } else {
-                    base
-                }
-            })
-            .dim_disabled(i, 0.5)
-            .cursor_disabled(i)
+        .with_interaction(|d, i| {
+            look.state(d, move || i.focus_visible(), || false)
+                .dim_disabled(i, 0.5)
+                .cursor_disabled(i)
         });
 
     field.input(input)

@@ -13,22 +13,13 @@ pub fn render() -> Render {
         gui::column(|lay| {
             lay.hug(demo(
                 "ShimmerDemo.vue",
-                div()
-                    .display(Display::Flex)
-                    .align_items(Align::Center)
-                    .justify_content(Justify::Center)
-                    .height(pct(100.0))
-                    .width(pct(100.0))
-                    .child(
-                        text(LABEL)
-                            .text_size(14.0)
-                            .line_height(20.0)
-                            .text_color(
-                                use_theme()
-                                    .bind_ink(shadcn::theme::Tone::role(shadcn::theme::ColorRole::MutedForeground)),
-                            )
-                            .shimmer(Shimmer::default()),
-                    ),
+                text(LABEL)
+                    .text_size(14.0)
+                    .line_height(20.0)
+                    .text_color(
+                        use_theme().bind_ink(shadcn::theme::Tone::role(shadcn::theme::ColorRole::MutedForeground)),
+                    )
+                    .shimmer(Shimmer::default()),
             ));
             lay.hug(demo(
                 "ShimmerAngleDemo.vue",

@@ -5,7 +5,8 @@
 //! `data-align`; [`bubble`](fn@crate::bubble) gives its required content the enclosing [`BubbleProps`].
 
 use gui::prelude::*;
-use gui::{Color, Div, div, px};
+use gui::style::Calc;
+use gui::{Color, Div, div};
 
 use crate::focus::StateLook;
 use crate::theme::{ColorRole, ThemeHandle, use_theme};
@@ -93,18 +94,12 @@ impl Bubble {
         align: BubbleAlign,
         items: impl IntoIterator<Item = impl IntoElement>,
     ) -> Self {
-        Self(self.0.child(reactions(side, align, REACTIONS_HEIGHT).children(items)))
+        Self(self.0.child(reactions(side, align).children(items)))
     }
 
     /// Attach a small button in the reaction pill.
     pub fn reaction_button(self, side: BubbleReactionsSide, align: BubbleAlign, control: impl IntoElement) -> Self {
-        Self(
-            self.0.child(
-                reactions(side, align, REACTIONS_BUTTON_HEIGHT)
-                    .padding(0.0)
-                    .child(control),
-            ),
-        )
+        Self(self.0.child(reactions(side, align).padding(0.0).child(control)))
     }
 }
 
@@ -126,17 +121,17 @@ fn bubble_node(p: BubbleProps) -> Div {
 /// The bubble's body; add its text with `.child`.
 #[must_use]
 fn bubble_content(p: BubbleProps) -> Div {
+    let design = crate::use_design();
     let t = use_theme();
     let d = div()
         .named("bubble-content")
         .transition(Properties::COLORS)
-        .radius(14.0)
+        .radius(move || t.corner(design.bubble()))
         .border(1.0)
         .border_color(Color::TRANSPARENT)
-        .padding_x(12.0)
-        .padding_y(8.0)
-        .text_size(14.0)
-        .line_height(20.0)
+        .padding_x(move || design.bubble_padding()[0])
+        .padding_y(move || design.bubble_padding()[1])
+        .text_size(move || t.text(design.text().body).size)
         .line_height(LineHeight::Relative(1.625))
         .max_width(pct(100.0))
         .min_width(0.0)
@@ -266,15 +261,8 @@ pub enum BubbleReactionsSide {
     Bottom,
 }
 
-/// The height of a reactions pill holding text: `text-sm` (20px) and `py-0.5`.
-const REACTIONS_HEIGHT: f32 = 24.0;
-
-/// The height of a small button (`size="sm"` or `"icon-sm"`): 32px.
-const REACTIONS_BUTTON_HEIGHT: f32 = 32.0;
-
-fn reactions(side: BubbleReactionsSide, align: BubbleAlign, height: f32) -> Div {
+fn reactions(side: BubbleReactionsSide, align: BubbleAlign) -> Div {
     let t = use_theme();
-    let overhang = px(-0.75 * height);
     let d = div()
         .named("bubble-reactions")
         .position(Position::Absolute)
@@ -291,8 +279,8 @@ fn reactions(side: BubbleReactionsSide, align: BubbleAlign, height: f32) -> Div 
         .text_size(14.0)
         .line_height(20.0);
     let d = match side {
-        BubbleReactionsSide::Top => d.top(overhang),
-        BubbleReactionsSide::Bottom => d.bottom(overhang),
+        BubbleReactionsSide::Top => d.top(0.0).translate_y(Calc::fraction(-0.75)),
+        BubbleReactionsSide::Bottom => d.bottom(0.0).translate_y(Calc::fraction(0.75)),
     };
     match align {
         BubbleAlign::Start => d.left(12.0),

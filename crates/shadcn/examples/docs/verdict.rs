@@ -136,12 +136,26 @@ const REST: std::time::Duration = std::time::Duration::from_secs(3);
 /// laid out once to measure, then again at the content's height; each at
 /// rest, as the reference is shot ([`Shot::rest`]).
 pub fn scenario(page: &Page, dir: &Path) -> Result<Shot, gui::ScenarioError> {
-    const WIDTH: u32 = 1280;
+    // shoot.mjs sets this logical browser viewport independently of the full-page capture height.
+    const VIEWPORT: (u16, u16) = (1280, 900);
     const PROBE: u32 = 2400;
+    // Capture the carousel at mount, with slide 1 visible before its first autoplay tick.
+    let rest = if page.name == "carousel" {
+        std::time::Duration::ZERO
+    } else {
+        REST
+    };
     // The page starts with its own timers only, not a page's judged before it.
-    gui::clock::cancel_all();
-    let mut s = Shot::new(page.scenario_root(), dir, WIDTH, PROBE, 2.0)?;
-    s.rest(REST)?;
+    let capture = |height| -> Result<Shot, gui::ScenarioError> {
+        gui::clock::cancel_all();
+        let mut s = Shot::new(page.scenario_root(), dir, VIEWPORT.0.into(), height, 2.0)?;
+        s.act("reference viewport", || {
+            gui::environment::set_window_size((VIEWPORT.0.into(), VIEWPORT.1.into()));
+        });
+        s.rest(rest)?;
+        Ok(s)
+    };
+    let s = capture(PROBE)?;
     let bottom = s
         .last()
         .nodes
@@ -153,10 +167,7 @@ pub fn scenario(page: &Page, dir: &Path) -> Result<Shot, gui::ScenarioError> {
     if height <= PROBE {
         return Ok(s);
     }
-    gui::clock::cancel_all();
-    let mut s = Shot::new(page.scenario_root(), dir, WIDTH, height, 2.0)?;
-    s.rest(REST)?;
-    Ok(s)
+    capture(height)
 }
 
 /// How one demo compares.
@@ -428,10 +439,9 @@ pub fn judge(
         return Err(VerdictError::NoReference(demo));
     };
     let theirs_box = parse_rect(&rect).ok_or_else(|| bad(format!("{demo}: ref.rect {rect:?}")))?;
-    let theirs = crop(&full, theirs_box, scale).ok_or_else(|| bad(format!("{demo}: their box is off the shot")))?;
+    let (theirs, bg) = reference_crop(&full, theirs_box, scale).map_err(|reason| bad(format!("{demo}: {reason}")))?;
     theirs.save_png(dir.join("ref.png")).map_err(bad)?;
 
-    let bg = at(&theirs, 0, 0, [255, 255, 255, 255]);
     let (Some(ink_t), Some(ink_o)) = (ink_box(&theirs, bg), ink_box(&ours, bg)) else {
         return Err(bad(format!("{demo}: one side paints nothing")));
     };
@@ -545,6 +555,56 @@ fn crop(p: &Pixels, b: Bounds, scale: f32) -> Option<Pixels> {
 
 type Rgba = [u8; 4];
 
+fn reference_crop(full: &Pixels, bounds: Bounds, scale: f32) -> Result<(Pixels, Rgba), &'static str> {
+    const OFF_SHOT: &str = "reference box is off the shot";
+    let specimen = crop(full, bounds, scale).ok_or(OFF_SHOT)?;
+    let x = u32::try_from(physical_pos(bounds.x, scale)).map_err(|_| OFF_SHOT)?;
+    let y = u32::try_from(physical_pos(bounds.y, scale)).map_err(|_| OFF_SHOT)?;
+    let right = x.checked_add(specimen.width()).ok_or(OFF_SHOT)?;
+    let bottom = y.checked_add(specimen.height()).ok_or(OFF_SHOT)?;
+    // A crop may touch any page edge. Only pixels outside the actual crop can establish its background.
+    let left = x.saturating_sub(1);
+    let top = y.saturating_sub(1);
+    let last_x = right.min(full.width().saturating_sub(1));
+    let last_y = bottom.min(full.height().saturating_sub(1));
+    let mid_x = x.midpoint(right.saturating_sub(1));
+    let mid_y = y.midpoint(bottom.saturating_sub(1));
+    // Prefer the four corners. A page edge may leave only one side available, so also try its midpoint.
+    let mut outside = Vec::with_capacity(4);
+    for (sx, sy) in [
+        (left, top),
+        (last_x, top),
+        (left, last_y),
+        (last_x, last_y),
+        (mid_x, top),
+        (mid_x, last_y),
+        (left, mid_y),
+        (last_x, mid_y),
+    ] {
+        if (!(x..right).contains(&sx) || !(y..bottom).contains(&sy)) && !outside.contains(&(sx, sy)) {
+            outside.push((sx, sy));
+            if outside.len() == 4 {
+                break;
+            }
+        }
+    }
+    if outside.is_empty() {
+        return Err("reference crop covers the whole page");
+    }
+    let samples = outside.iter().filter_map(|&(sx, sy)| full.straight(sx, sy));
+    let background = samples
+        .clone()
+        .find(|candidate| {
+            samples
+                .clone()
+                .filter(|sample| distance(*candidate, *sample) <= INK)
+                .count()
+                >= 3
+        })
+        .ok_or("reference background differs around the crop")?;
+    Ok((specimen, background))
+}
+
 fn at(p: &Pixels, x: u32, y: u32, bg: Rgba) -> Rgba {
     p.straight(x, y).unwrap_or(bg)
 }
@@ -590,7 +650,7 @@ struct Comparison<'a> {
     theirs: &'a Pixels,
     ours: &'a Pixels,
     size: (u32, u32),
-    /// The page background, taken from theirs' top-left pixel.
+    /// The background of the reference page.
     bg: Rgba,
     /// 255 where the two differ, row-major over `size`.
     mask: Vec<u8>,
@@ -674,11 +734,74 @@ fn stacked(panels: &[&Pixels], bg: Rgba) -> Option<Pixels> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_square_specimen_keeps_the_uncropped_page_background() {
+        for page in [[255, 255, 255, 255], [23, 23, 23, 255]] {
+            let mut full = Pixels::new(6, 4).unwrap();
+            full.fill(page);
+            let mut badge = Pixels::new(3, 2).unwrap();
+            badge.fill([128, 128, 128, 255]);
+            full.draw(&badge, 2, 1, 1.0);
+            let bounds = parse_rect("2 1 3 2").unwrap();
+            let (specimen, bg) = reference_crop(&full, bounds, 1.0).unwrap();
+            assert_eq!(bg, page);
+            assert_eq!(ink_box(&specimen, bg).unwrap().logical_size(1.0), (3.0, 2.0));
+        }
+    }
+
     fn choices(style: &'static str, spec: &str, dark: bool) -> Choices {
         Choices {
             style,
             spec: ThemeSpec::parse(spec).unwrap(),
             dark,
+        }
+    }
+
+    #[test]
+    fn reference_background_excludes_an_origin_specimen() {
+        for page in [[255, 255, 255, 255], [23, 23, 23, 255]] {
+            let mut full = Pixels::new(6, 4).unwrap();
+            full.fill(page);
+            let mut tile = Pixels::new(2, 2).unwrap();
+            tile.fill([128, 128, 128, 255]);
+            full.draw(&tile, 0, 0, 1.0);
+            let (specimen, bg) = reference_crop(&full, parse_rect("0 0 2 2").unwrap(), 1.0).unwrap();
+            assert_eq!(bg, page);
+            assert_eq!(ink_box(&specimen, bg).unwrap().logical_size(1.0), (2.0, 2.0));
+            let (_, edge_bg) = reference_crop(&full, parse_rect("0 0 6 2").unwrap(), 1.0).unwrap();
+            assert_eq!(edge_bg, page);
+        }
+    }
+
+    #[test]
+    fn three_exterior_corners_keep_one_decoration_out_of_the_background() {
+        let bounds = parse_rect("2 2 2 2").unwrap();
+        for (x, y) in [(1, 1), (4, 1), (1, 4), (4, 4)] {
+            let mut full = Pixels::new(6, 6).unwrap();
+            full.fill([255; 4]);
+            let mut decoration = Pixels::new(1, 1).unwrap();
+            decoration.fill([230, 230, 230, 255]);
+            full.draw(&decoration, x, y, 1.0);
+            let (_, bg) = reference_crop(&full, bounds, 1.0).unwrap();
+            assert_eq!(bg, [255; 4], "decoration at {x},{y}");
+        }
+    }
+
+    #[test]
+    fn reference_background_rejects_disagreement_and_a_full_page_crop() {
+        let mut full = Pixels::new(8, 6).unwrap();
+        full.fill([255; 4]);
+        let mut dark_half = Pixels::new(4, 6).unwrap();
+        dark_half.fill([23, 23, 23, 255]);
+        full.draw(&dark_half, 4, 0, 1.0);
+        for (rect, reason) in [
+            ("2 1 4 4", "reference background differs around the crop"),
+            ("0 0 8 6", "reference crop covers the whole page"),
+        ] {
+            assert_eq!(
+                reference_crop(&full, parse_rect(rect).unwrap(), 1.0).err(),
+                Some(reason)
+            );
         }
     }
 

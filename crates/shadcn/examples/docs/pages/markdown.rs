@@ -8,10 +8,9 @@ use gui::{Div, Element, Span, Text, div, span, text};
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use shadcn::{CodeBlockContentProps, CodeBlockProps, code_block, code_block_copy_button};
 
-/// typeset's `--typeset-leading`.
-const LEADING: f32 = 1.75;
-/// typeset's `--typeset-flow`, in ems: the space above every block but the first.
-const FLOW: f32 = 1.25;
+/// Streamdown inherits the fixture's text-sm line height and separates blocks with space-y-4.
+pub(super) const LEADING: f32 = 20.0 / 14.0;
+pub(super) const BLOCK_GAP: f32 = 16.0;
 
 /// A block being built: its kind, and the inline runs gathered so far.
 enum Open {
@@ -116,7 +115,6 @@ pub fn markdown(source: &str, size: f32) -> Div {
             .min_width(0.0)
             .overflow(Overflow::Hidden),
         blocks,
-        size,
     )
     .text_size(size)
     .line_height(size * LEADING)
@@ -136,10 +134,8 @@ fn place(stack: &mut [Open], blocks: &mut Vec<Element>, el: Element) {
     }
 }
 
-/// `blocks` stacked with the flow between them (typeset's
-/// `margin-block-start`, trimmed on the first).
-fn flow(column: Div, blocks: Vec<Element>, size: f32) -> Div {
-    let gap = FLOW * size;
+/// Stack Streamdown's block children in document order.
+fn flow(column: Div, blocks: Vec<Element>) -> Div {
     column
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
@@ -147,7 +143,7 @@ fn flow(column: Div, blocks: Vec<Element>, size: f32) -> Div {
             blocks
                 .into_iter()
                 .enumerate()
-                .map(|(i, b)| div().min_width(0.0).when(i > 0, |d| d.margin_top(gap)).child(b)),
+                .map(|(i, b)| div().min_width(0.0).when(i > 0, |d| d.margin_top(BLOCK_GAP)).child(b)),
         )
 }
 

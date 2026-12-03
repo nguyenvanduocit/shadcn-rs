@@ -7,6 +7,7 @@ use crate::{Render, demo, page};
 pub fn render() -> Render {
     let email = TextField::new("");
     let password = TextField::new("");
+    let link = Interaction::new();
     page(
         "Card",
         demo(
@@ -25,36 +26,39 @@ pub fn render() -> Render {
                     .content(|content| {
                         content.child(
                             div()
-                                .display(Display::Grid)
-                                .width(pct(100.0))
-                                .align_items(Align::Center)
-                                .gap(16.0)
+                                .display(Display::Flex)
+                                .flex_direction(FlexDirection::Column)
+                                .gap(24.0)
                                 .child(
                                     gui::column(|lay| {
                                         lay.hug(label("Email"));
                                         lay.hug(input().field(email).placeholder("m@example.com"));
                                     })
-                                    .gap(6.0),
+                                    .gap(8.0),
                                 )
                                 .child(
                                     div()
                                         .display(Display::Flex)
                                         .flex_direction(FlexDirection::Column)
-                                        .gap(6.0)
+                                        .gap(8.0)
                                         .child(
                                             div()
                                                 .display(Display::Flex)
                                                 .align_items(Align::Center)
                                                 .child(label("Password"))
                                                 .child(
-                                                    text("Forgot your password?")
+                                                    div()
+                                                        .interaction(link)
+                                                        .child(
+                                                            text("Forgot your password?")
+                                                                .underline(move || link.hovered()),
+                                                        )
                                                         .margin_left(Length::Auto)
                                                         .text_size(14.0)
-                                                        .line_height(20.0)
-                                                        .underline(true),
+                                                        .line_height(20.0),
                                                 ),
                                         )
-                                        .child(input().field(password)),
+                                        .child(input().field(password).input_type(gui::InputType::Password)),
                                 ),
                         )
                     })

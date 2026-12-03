@@ -52,23 +52,9 @@ pub fn render() -> Render {
             ));
             lay.hug(demo(
                 "KbdWithButton.vue",
-                div()
-                    .display(Display::Flex)
-                    .flex_wrap(true)
-                    .align_items(Align::Center)
-                    .gap(16.0)
-                    .child(
-                        button(ButtonVariant::Outline, ButtonSize::Sm)
-                            .padding_right(8.0)
-                            .child("Accept")
-                            .child(kbd().child("⏎")),
-                    )
-                    .child(
-                        button(ButtonVariant::Outline, ButtonSize::Sm)
-                            .padding_right(8.0)
-                            .child("Cancel")
-                            .child(kbd().child("Esc")),
-                    ),
+                button(ButtonVariant::Outline, ButtonSize::Default)
+                    .child("Accept")
+                    .icon_end(kbd().child("⏎").translate_x(2.0)),
             ));
             lay.hug(demo(
                 "KbdWithInputGroup.vue",
@@ -102,7 +88,7 @@ pub fn render() -> Render {
                         Orientation::Horizontal,
                         [
                             tooltip(
-                                button(ButtonVariant::Outline, ButtonSize::Sm)
+                                button(ButtonVariant::Outline, ButtonSize::Default)
                                     .radius_right(0.0)
                                     .child("Save"),
                                 gui::row(|lay| {
@@ -113,7 +99,7 @@ pub fn render() -> Render {
                                 .gap(8.0),
                             ),
                             tooltip(
-                                button(ButtonVariant::Outline, ButtonSize::Sm)
+                                button(ButtonVariant::Outline, ButtonSize::Default)
                                     .radius_left(0.0)
                                     .border_left(0.0)
                                     .child("Print"),

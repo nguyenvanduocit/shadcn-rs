@@ -1,6 +1,9 @@
 use gui::prelude::*;
-use gui::{Color, Modifiers, NamedKey, ScenarioError, Signal, div, text};
-use shadcn::{checkbox, inline_label as label};
+use gui::{Modifiers, NamedKey, ScenarioError, Signal, div};
+use shadcn::{
+    ControlLabel, FieldOrientation, checkbox, field, field_content, field_description, field_group, field_label,
+    field_label_card, field_title, label,
+};
 
 use crate::{Render, Shot, demo, page};
 
@@ -17,33 +20,15 @@ fn spot(s: &Shot, name: &str, nth: usize) -> Result<(f32, f32), ScenarioError> {
 }
 
 pub fn render() -> Render {
-    let terms = Signal::labeled("terms", false);
-    let terms2 = Signal::labeled("terms-2", true);
-    let notify2 = Signal::labeled("toggle-2", true);
-    let t = shadcn::use_theme();
-    // Tailwind's blue-600/700 and blue-50/900/950.
-    let blue = move || {
-        if t.colors().dark {
-            Color::oklch(0.488, 0.243, 264.376)
-        } else {
-            Color::oklch(0.546, 0.245, 262.881)
-        }
+    let card_checked = Signal::labeled("notifications", false);
+    let [terms, described, card] = std::array::from_fn(|_| ControlLabel::new());
+    let row = || field(FieldOrientation::Horizontal, false);
+    let disabled = || {
+        let pair = ControlLabel::new();
+        row()
+            .child(checkbox().disabled(true).class(move |d| pair.control(d)))
+            .child(pair.label(field_label("Enable notifications").disabled(true)))
     };
-    let card_border = move || {
-        if t.colors().dark {
-            Color::oklch(0.379, 0.146, 265.522)
-        } else {
-            blue()
-        }
-    };
-    let card_bg = move || {
-        if t.colors().dark {
-            Color::oklch(0.282, 0.091, 267.935)
-        } else {
-            Color::oklch(0.97, 0.014, 254.604)
-        }
-    };
-    let (a, b, c) = (terms, terms2, notify2);
     page(
         "Checkbox",
         div()
@@ -52,119 +37,38 @@ pub fn render() -> Render {
             .gap(32.0)
             .child(demo(
                 "CheckboxDemo.vue",
-                div()
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .gap(24.0)
+                field_group()
+                    .max_width(384.0)
                     .child(
-                        div()
-                            .display(Display::Flex)
-                            .align_items(Align::Center)
-                            .gap(12.0)
-                            .child(checkbox().model(terms))
-                            .child(label("Accept terms and conditions").on_click(move |_| a.update(|v| *v = !*v))),
+                        row()
+                            .child(checkbox().class(move |d| terms.control(d)))
+                            .child(terms.label(label("Accept terms and conditions"))),
                     )
                     .child(
-                        div()
-                            .display(Display::Flex)
-                            .align_items(Align::Start)
-                            .gap(12.0)
-                            .child(checkbox().model(terms2))
+                        row()
+                            .child(checkbox().default_checked(true).class(move |d| described.control(d)))
                             .child(
-                                div()
-                                    .display(Display::Grid)
-                                    .gap(8.0)
-                                    .child(
-                                        label("Accept terms and conditions").on_click(move |_| b.update(|v| *v = !*v)),
-                                    )
-                                    .child(
-                                        text("By clicking this checkbox, you agree to the terms and conditions.")
-                                            .text_size(14.0)
-                                            .line_height(20.0)
-                                            .text_color(crate::palette_color(
-                                                shadcn::theme::ColorRole::MutedForeground,
-                                            )),
-                                    ),
+                                field_content()
+                                    .child(described.label(field_label("Accept terms and conditions")))
+                                    .child(field_description("By clicking this checkbox, you agree to the terms.")),
                             ),
                     )
+                    .child(disabled())
                     .child(
-                        div()
-                            .display(Display::Flex)
-                            .align_items(Align::Start)
-                            .gap(12.0)
-                            .child(checkbox().disabled(true))
-                            .child(label("Enable notifications").disabled(true)),
-                    )
-                    .child(
-                        div()
-                            .named("checkbox-card")
-                            .display(Display::Flex)
-                            .align_items(Align::Start)
-                            .gap(12.0)
-                            .radius(10.0)
-                            .border(1.0)
-                            .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
-                            .padding(12.0)
-                            .text_size(14.0)
-                            .line_height(20.0)
-                            .line_height(LineHeight::Relative(1.0))
-                            .font_weight(500)
-                            .border_color(move || {
-                                if notify2.get() {
-                                    card_border()
-                                } else {
-                                    t.colors().border
-                                }
-                            })
-                            .with_interaction(|d, i| {
-                                d.background(move || {
-                                    if notify2.get() {
-                                        Some(card_bg())
-                                    } else if i.hovered() {
-                                        Some(t.colors().accent.opacity(0.5))
-                                    } else {
-                                        None
-                                    }
-                                })
-                            })
-                            .on_click(move |_| c.update(|v| *v = !*v))
-                            .child(checkbox().model(notify2).class(move |d| {
-                                d.when(notify2.get(), |d| {
-                                    d.border_color(blue).background(blue).text_color(Color::WHITE)
-                                })
-                            }))
-                            .child(
-                                div()
-                                    .display(Display::Grid)
-                                    .gap(6.0)
-                                    .font_weight(400)
-                                    .child(
-                                        text("Enable notifications")
-                                            .text_size(14.0)
-                                            .line_height(20.0)
-                                            .line_height(LineHeight::Relative(1.0))
-                                            .font_weight(500),
-                                    )
-                                    .child(
-                                        text("You can enable or disable notifications at any time.")
-                                            .text_size(14.0)
-                                            .line_height(20.0)
-                                            .text_color(crate::palette_color(
-                                                shadcn::theme::ColorRole::MutedForeground,
-                                            )),
-                                    ),
-                            ),
+                        card.label(field_label_card(
+                            row()
+                                .child(checkbox().model(card_checked).class(move |d| card.control(d)))
+                                .child(field_content().child(field_title("Enable notifications")).child(
+                                    field_description("You can enable or disable notifications at any time."),
+                                )),
+                            move || card_checked.get(),
+                        ))
+                        .named("checkbox-card"),
                     ),
             ))
             .child(demo(
                 "CheckboxDisabled.vue",
-                // `space-x-2`: the label 0.5rem after the box.
-                div()
-                    .display(Display::Flex)
-                    .align_items(Align::Center)
-                    .gap(8.0)
-                    .child(checkbox().disabled(true))
-                    .child(label("Accept terms and conditions").disabled(true)),
+                field_group().width(224.0).margin_x(Length::Auto).child(disabled()),
             )),
     )
 }
@@ -187,6 +91,6 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("disabled ignores click")?;
     let (x, y) = spot(s, "checkbox-card", 0)?;
     s.click(x, y);
-    s.frame("card click unchecks")?;
+    s.frame("card click checks")?;
     Ok(())
 }

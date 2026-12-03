@@ -5,8 +5,7 @@ use gui::{Div, div};
 
 use crate::theme::{ColorRole, Tone, use_theme};
 
-/// One key; put its label (text, or an icon at `.size(12.0)` as shadcn's
-/// `[&_svg]:size-3`) in with `.child`.
+/// One key. An unsized child icon uses the keycap's 12 px glyph size.
 #[must_use]
 pub fn kbd() -> Div {
     let t = use_theme();
@@ -17,6 +16,7 @@ pub fn kbd() -> Div {
             ..crate::design::TextRole::step(crate::theme::TextStep::Xs, 500)
         }))
         .named("kbd")
+        .icon_size(12.0)
         .background(t.bind_ink(Tone::role(ColorRole::Muted)))
         .text_color(t.bind_ink(Tone::role(ColorRole::MutedForeground)))
         .pass_through()
@@ -48,7 +48,9 @@ pub fn kbd_group() -> Div {
 #[must_use]
 pub fn kbd_on_tooltip() -> Div {
     let t = use_theme();
+    let design = crate::use_design();
     kbd()
+        .radius(move || t.corner(design.kbd().tooltip_corner))
         .background(move || {
             t.color(ColorRole::Background)
                 .opacity(if t.colors().dark { 0.1 } else { 0.2 })

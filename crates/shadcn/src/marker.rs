@@ -68,6 +68,8 @@ pub fn marker_column(
 
 fn marker_box(d: Div, variant: MarkerVariant) -> Div {
     let t = use_theme();
+    let design = crate::use_design();
+    let words = t.bind_text(move || design.text().body);
     let d = d
         .named("marker")
         .position(Position::Relative)
@@ -75,8 +77,12 @@ fn marker_box(d: Div, variant: MarkerVariant) -> Div {
         .align_items(Align::Center)
         .gap(8.0)
         .min_height(16.0)
-        .text_size(14.0)
-        .line_height(20.0)
+        .provide_content(move || {
+            let mut content = words();
+            // Marker and trace use the same thread glyph size in every preset.
+            content.icon_size = Some(design.trace().icon);
+            content
+        })
         .text_align(TextAlign::Left)
         .text_color(t.bind_ink(Tone::role(ColorRole::MutedForeground)));
     match variant {
@@ -119,21 +125,21 @@ pub fn marker_button(marker: Div) -> Div {
         })
 }
 
-/// The 16px slot an icon or spinner sits in.
+/// The slot for a thread marker's icon or spinner.
 #[must_use]
 fn marker_icon(child: impl IntoElement) -> Option<Div> {
     let child = child.into_element();
     if matches!(child, gui::Element::Empty) {
         return None;
     }
+    let design = crate::use_design();
     Some(
         gui::row(|lay| {
             lay.hug(child);
         })
         .named("marker-icon")
-        .align_items(Align::Center)
-        .justify_content(Justify::Center)
-        .size(16.0)
+        .align_items(Align::Start)
+        .size(move || design.trace().icon)
         .flex_shrink(0.0),
     )
 }

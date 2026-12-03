@@ -20,8 +20,8 @@ const COMMANDS: [(&str, &[&str]); 3] = [
             "> acme-chat@0.1.0 test",
             "> vitest run",
             "",
-            " ✓ utils/ai.test.ts (6 tests) 41ms",
-            " ✓ components/Chat.test.ts (9 tests) 212ms",
+            " ✓ lib/ai.test.ts (6 tests) 41ms",
+            " ✓ components/chat.test.tsx (9 tests) 212ms",
             "",
             " Test Files  2 passed (2)",
             "      Tests  15 passed (15)",
@@ -31,17 +31,16 @@ const COMMANDS: [(&str, &[&str]); 3] = [
         "pnpm build",
         &[
             "> acme-chat@0.1.0 build",
-            "> nuxt build",
+            "> next build",
             "",
-            "Nuxt 4.2.0 with Nitro 2.12.0",
-            "ℹ Building client...",
-            "✔ Client built in 4210ms",
-            "ℹ Building server...",
-            "✔ Server built in 1180ms",
+            "   ▲ Next.js 16.3.0",
+            "   Creating an optimized production build ...",
+            " ✓ Compiled successfully in 4.2s",
+            " ✓ Generating static pages (12/12)",
             "",
-            "✔ Generated public .output/public",
-            "├─ .output/server/chunks/routes/index.mjs (1.9 kB)",
-            "└─ .output/server/chunks/routes/api/chat.post.mjs (141 B)",
+            "Route (app)                Size  First Load JS",
+            "┌ ○ /                     1.9 kB       112 kB",
+            "└ ƒ /api/chat              141 B       102 kB",
         ],
     ),
 ];
@@ -49,11 +48,11 @@ const COMMANDS: [(&str, &[&str]); 3] = [
 const LINT_OUTPUT: &str = "> acme-chat@0.1.0 lint
 > eslint .
 
-server/api/chat.post.ts
+app/api/chat/route.ts
   14:7  error  'model' is assigned a value but never used  no-unused-vars
 
-components/Chat.vue
-  42:5  error  'messages' is defined but never used  vue/no-unused-vars
+components/chat.tsx
+  42:5  error  React Hook useEffect has a missing dependency: 'messages'  react-hooks/exhaustive-deps
 
 ✖ 2 problems (2 errors, 0 warnings)
 

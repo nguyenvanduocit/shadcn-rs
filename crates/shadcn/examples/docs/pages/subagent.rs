@@ -53,7 +53,11 @@ fn details(open: &Signal<bool>) -> Div {
 }
 
 fn running(open: &Signal<bool>) -> Div {
-    let head = line(Some(TraceStatus::Running), spinner(), "Running the research agent");
+    let head = line(
+        Some(TraceStatus::Running),
+        icon(Icon::LoaderCircle).animation(Animation::spin()),
+        "Running the research agent",
+    );
     trace().max_width(384.0).child(
         trace_collapsible()
             .model(Model::bind(*open))
@@ -61,7 +65,7 @@ fn running(open: &Signal<bool>) -> Div {
             .content(|c| {
                 c.child(trace().child(done("Ran grep -rn cacheKey scripts")).child(line(
                     Some(TraceStatus::Running),
-                    spinner(),
+                    icon(Icon::LoaderCircle).animation(Animation::spin()),
                     "Running sed -n 13,15p scripts/optimize-images.ts",
                 )))
             }),

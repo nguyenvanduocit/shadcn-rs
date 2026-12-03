@@ -1,11 +1,15 @@
 use gui::prelude::*;
-use gui::{ScenarioError, Signal, div, text};
-use shadcn::{ButtonSize, ButtonVariant, button, input, input_file, label};
+use gui::{ScenarioError, Signal, div};
+use shadcn::{
+    ButtonSize, ButtonVariant, FieldOrientation, Orientation, button, button_group, field, field_description,
+    field_label, input, input_file, label,
+};
 
 use crate::{Render, Shot, demo, page, section};
 
 pub fn render() -> Render {
     let picture = Signal::labeled("picture", None::<String>);
+    let api_key = shadcn::ControlLabel::new();
     // `grid w-full max-w-sm items-center gap-1.5`.
     let stack = || {
         div()
@@ -15,13 +19,25 @@ pub fn render() -> Render {
             .align_items(Align::Center)
             .gap(6.0)
     };
+    let vertical = || field(FieldOrientation::Vertical, false);
     page(
         "Input",
         div()
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
             .gap(24.0)
-            .child(demo("InputDemo.vue", input().placeholder("Email")))
+            .child(demo(
+                "InputDemo.vue",
+                vertical()
+                    .child(api_key.label(field_label("API Key")))
+                    .child(
+                        input()
+                            .input_type(gui::InputType::Password)
+                            .placeholder("sk-...")
+                            .map(move |node| api_key.control(node)),
+                    )
+                    .child(field_description("Your API key is encrypted and stored securely.")),
+            ))
             .child(
                 div()
                     .display(Display::Grid)
@@ -36,22 +52,34 @@ pub fn render() -> Render {
                     .display(Display::Flex)
                     .flex_direction(FlexDirection::Column)
                     .gap(24.0)
-                    .child(demo("InputDisabled.vue", input().placeholder("Email").disabled(true)))
+                    .child(demo(
+                        "InputDisabled.vue",
+                        vertical()
+                            .child(field_label("Email"))
+                            .child(input().placeholder("Email").disabled(true))
+                            .child(field_description("This field is currently disabled.")),
+                    ))
                     .child(demo(
                         "InputFile.vue",
-                        stack().child(label("Picture")).child(input_file(picture)),
+                        vertical()
+                            .child(field_label("Picture"))
+                            .child(input_file(picture))
+                            .child(field_description("Select a picture to upload.")),
                     ))
                     .child(demo(
                         "InputWithButton.vue",
-                        // `space-x-2`: the button 0.5rem after the input.
-                        div()
-                            .display(Display::Flex)
-                            .width(pct(100.0))
-                            .max_width(384.0)
-                            .align_items(Align::Center)
-                            .gap(8.0)
-                            .child(input().placeholder("Email"))
-                            .child(button(ButtonVariant::Default, ButtonSize::Default).child("Subscribe")),
+                        vertical().child(field_label("Search")).child(
+                            button_group(
+                                Orientation::Horizontal,
+                                [
+                                    input().placeholder("Type to search...").into_element(),
+                                    button(ButtonVariant::Outline, ButtonSize::Default)
+                                        .child("Search")
+                                        .into_element(),
+                                ],
+                            )
+                            .width(pct(100.0)),
+                        ),
                     ))
                     .child(demo(
                         "InputWithLabel.vue",
@@ -59,12 +87,10 @@ pub fn render() -> Render {
                     ))
                     .child(demo(
                         "InputWithText.vue",
-                        stack().child(label("Email")).child(input().placeholder("Email")).child(
-                            text("Enter your email address.")
-                                .text_size(14.0)
-                                .line_height(20.0)
-                                .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground)),
-                        ),
+                        vertical()
+                            .child(field_label("Username"))
+                            .child(input().placeholder("Enter your username"))
+                            .child(field_description("Choose a unique username for your account.")),
                     )),
             )),
     )
@@ -72,9 +98,9 @@ pub fn render() -> Render {
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("default")?;
-    let (x, y) = s.locate("Email")?;
+    let (x, y) = s.locate("sk-...")?;
     s.click(x, y);
-    s.type_text("hello@example.com");
+    s.type_text("demo-key");
     s.frame("typed")?;
     Ok(())
 }

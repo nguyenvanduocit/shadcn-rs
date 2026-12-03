@@ -32,10 +32,24 @@ pub fn render() -> Render {
             ))
             .child(demo(
                 "SpinnerDemo.vue",
-                button(ButtonVariant::Default, ButtonSize::Default)
-                    .disabled(true)
-                    .child(spinner())
-                    .child("Processing Payment"),
+                gui::column(|lay| {
+                    lay.hug(shadcn::item(ItemVariant::Muted, ItemSize::Default, |item| {
+                        item.radius(16.0 * 0.8)
+                            .media(ItemMediaVariant::Default, |media| media.child(spinner()))
+                            .content(|content| content.title("Processing payment..."))
+                            .content(|content| {
+                                content.flex(Flex::NONE).justify_content(Justify::End).child(
+                                    gui::text("$100.00")
+                                        .text_size(14.0)
+                                        .line_height(20.0)
+                                        .tabular_nums(true),
+                                )
+                            })
+                    }));
+                })
+                .width(pct(100.0))
+                .max_width(320.0)
+                .gap(16.0),
             ))
             .child(demo(
                 "SpinnerSizeDemo.vue",
@@ -66,9 +80,9 @@ pub fn render() -> Render {
             .child(demo(
                 "SpinnerBadgeDemo.vue",
                 gui::row(|lay| {
-                    lay.hug(badge(BadgeVariant::Default).child(spinner()).child("Syncing"));
-                    lay.hug(badge(BadgeVariant::Secondary).child(spinner()).child("Updating"));
-                    lay.hug(badge(BadgeVariant::Outline).child(spinner()).child("Processing"));
+                    lay.hug(badge(BadgeVariant::Default).icon_start(spinner()).child("Syncing"));
+                    lay.hug(badge(BadgeVariant::Secondary).icon_start(spinner()).child("Updating"));
+                    lay.hug(badge(BadgeVariant::Outline).icon_start(spinner()).child("Processing"));
                 })
                 .align_items(Align::Center)
                 .gap(16.0),
@@ -84,7 +98,7 @@ pub fn render() -> Render {
                     .map(|(variant, label)| {
                         button(variant, ButtonSize::Sm)
                             .disabled(true)
-                            .child(spinner())
+                            .icon_start(spinner())
                             .child(label)
                     }) {
                         lay.hug(child);
@@ -110,7 +124,14 @@ pub fn render() -> Render {
                         })
                 }),
             ))
-            .child(demo("SpinnerCustomDemo.vue", spinner_of(Icon::Loader)))
+            .child(demo(
+                "SpinnerCustomDemo.vue",
+                gui::row(|lay| {
+                    lay.hug(spinner_of(Icon::Loader));
+                })
+                .align_items(Align::Center)
+                .gap(16.0),
+            ))
             .child(demo(
                 "SpinnerInputGroupDemo.vue",
                 div()

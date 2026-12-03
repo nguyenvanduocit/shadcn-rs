@@ -44,14 +44,13 @@ pub fn render() -> Render {
     let account_menu = dropdown_menu().child(dropdown_menu_trigger(open("Open"))).child(
         dropdown_menu_content()
             .align(SideAlign::Start)
-            .width(224.0)
+            .width(160.0)
             .child(dropdown_menu_label("My Account", false))
             .child(
                 dropdown_menu_group()
                     .child(with_shortcut("Profile", "⇧⌘P"))
                     .child(with_shortcut("Billing", "⌘B"))
-                    .child(with_shortcut("Settings", "⌘S"))
-                    .child(with_shortcut("Keyboard shortcuts", "⌘K")),
+                    .child(with_shortcut("Settings", "⌘S")),
             )
             .child(dropdown_menu_separator())
             .child(

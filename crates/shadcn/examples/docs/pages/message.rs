@@ -26,16 +26,23 @@ fn said(p: MessageProps, variant: BubbleVariant, words: &str) -> shadcn::Bubble 
     bubble(b, words.to_owned())
 }
 
-/// The demos' avatars have no picture here (`/avatars/*.png` are the docs
-/// site's), so their initials show, as reka shows them until a picture loads.
-fn face(initials: &str) -> shadcn::AvatarRoot {
-    avatar(|a| a.fallback(initials))
+fn face(initials: &str, portrait: &str) -> shadcn::AvatarRoot {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("verdict/react/.shadcn-ui/apps/v4/public/avatars")
+        .join(portrait);
+    let picture = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| gui::ImageSource::from_png(&bytes));
+    avatar(|a| {
+        a.image(picture.as_ref());
+        a.fallback(initials);
+    })
 }
 
-fn turn(align: BubbleAlign, footer: bool, initials: &str, body: impl IntoElement) -> Div {
+fn turn(align: BubbleAlign, footer: bool, initials: &str, portrait: &str, body: impl IntoElement) -> Div {
     let p = MessageProps::default().align(align).footer(footer);
     message(p, |root| {
-        root.avatar(|a| a.child(face(initials)))
+        root.avatar(|a| a.child(face(initials, portrait)))
             .content(|content| content.child(body))
     })
 }
@@ -88,7 +95,7 @@ fn actions() -> Div {
                                     .font_weight(400)
                                     .text_color(crate::palette_color(shadcn::theme::ColorRole::Destructive)),
                             )
-                            .child(ghost_icon(ButtonSize::IconSm, Icon::RefreshCcw))
+                            .child(ghost_icon(ButtonSize::IconXs, Icon::RefreshCcw))
                     })
             })
         }))
@@ -102,7 +109,7 @@ fn grouped() -> Div {
                 .content(|content| content.child(said(p, BubbleVariant::Muted, "I checked the registry addresses.")))
         }));
         lay.hug(message(p, |root| {
-            root.avatar(|a| a.child(face("CN"))).content(|content| {
+            root.avatar(|a| a.child(face("CN", "02.png"))).content(|content| {
                 content.child(said(
                     p,
                     BubbleVariant::Muted,
@@ -114,10 +121,10 @@ fn grouped() -> Div {
 }
 
 /// MessagePatternDemo's reply, in Markdown.
-const REPLY: &str = "Install Dialog, then open it from the gear button in `SiteHeader.vue`.
+const REPLY: &str = "Install Dialog, then open it from the gear button in `site-header.tsx`.
 
 ```bash
-npx shadcn-vue@latest add dialog
+npx shadcn@latest add dialog
 ```
 
 Wrap the button in a `DialogTrigger` and put the settings form in `DialogContent`. Focus moves into the dialog when it opens, and **Esc** closes it.";
@@ -232,16 +239,18 @@ pub fn render() -> Render {
                 End,
                 false,
                 "ME",
+                "10.png",
                 said(mine(false), BubbleVariant::Default, "Deploying to prod real quick."),
             ))
             .child(turn(
                 Start,
                 false,
                 "R",
+                "02.png",
                 said(theirs(), BubbleVariant::Muted, "It's 4:55 PM. On a Friday."),
             ))
             .child(message(delivered, |root| {
-                root.avatar(|a| a.child(face("ME"))).content(|content| {
+                root.avatar(|a| a.child(face("ME", "10.png"))).content(|content| {
                     content
                         .child(said(delivered, BubbleVariant::Default, "It's a one-line change."))
                         .footer(|footer| footer.child("Delivered"))
@@ -251,6 +260,7 @@ pub fn render() -> Render {
                 Start,
                 false,
                 "R",
+                "02.png",
                 bubble_group()
                     .child(said(
                         theirs(),
@@ -278,14 +288,14 @@ pub fn render() -> Render {
                 .child(turn(
                     Start,
                     false,
-                    "R",
+                    "R", "03.png",
                     said(theirs(), BubbleVariant::Muted, "The build failed during dependency installation."),
                 ))
-                .child(turn(End, false, "R", said(mine(false), BubbleVariant::Default, "Can you share the exact error?")))
+                .child(turn(End, false, "R", "10.png", said(mine(false), BubbleVariant::Default, "Can you share the exact error?")))
                 .child(turn(
                     Start,
                     false,
-                    "R",
+                    "R", "03.png",
                     bubble_group()
                         .child(said(theirs(), BubbleVariant::Muted, "Here's the error from the logs"))
                         .child(said(

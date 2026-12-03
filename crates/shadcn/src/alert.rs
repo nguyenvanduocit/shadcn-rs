@@ -40,11 +40,10 @@ fn alert_node(variant: AlertVariant, icon_name: Option<Icon>) -> Div {
             let [_, y] = design.density().alert;
             y
         })
-        .text_size(14.0)
-        .line_height(20.0)
+        .provide_content(t.bind_text(move || design.text().body))
         .display(Display::Grid)
         .grid_columns(vec![Track::Px(icon_column), Track::Fr(1.0)])
-        .when(icon_name.is_some(), |d| d.column_gap(10.0))
+        .when(icon_name.is_some(), |d| d.column_gap(move || design.alert().icon_gap))
         .row_gap(2.0)
         .align_items(Align::Start)
         .background(t.bind_ink(Tone::role(ColorRole::Card)));
@@ -58,7 +57,12 @@ fn alert_node(variant: AlertVariant, icon_name: Option<Icon>) -> Div {
     // down is a top margin, which moves it the same without growing the 20px
     // first row.
     d.when_some(icon_name, |d, i| {
-        d.child(icon(i).named("alert-icon").grid_row_span(2).margin_top(2.0))
+        d.child(
+            icon(i)
+                .named("alert-icon")
+                .grid_row_span(2)
+                .margin_top(move || design.alert().icon_top),
+        )
     })
 }
 
@@ -82,16 +86,16 @@ fn alert_title(title: impl Into<String>) -> Text {
 #[must_use]
 fn alert_description(variant: AlertVariant) -> Div {
     let t = use_theme();
+    let design = crate::use_design();
     let color = move || match variant {
         AlertVariant::Default => t.color(ColorRole::MutedForeground),
         AlertVariant::Destructive => t.color(ColorRole::Destructive).opacity(0.9),
     };
     div()
         .named("alert-description")
+        .provide_content(t.bind_text(move || design.text().description))
         .text_color(color)
         .grid_column_start(2)
-        .text_size(14.0)
-        .line_height(20.0)
 }
 
 use crate::base_parts::{Content, Parts, build};

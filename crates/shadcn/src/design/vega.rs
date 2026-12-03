@@ -41,6 +41,7 @@ pub const VEGA: Design = Design {
         lg: 40.0,
     },
     spacing: Spacing {
+        icon_sm_glyph: 16.0,
         control_x: BySize {
             xs: 8.0,
             sm: 10.0,
@@ -90,6 +91,7 @@ pub const VEGA: Design = Design {
         },
         field: TextRole::step(TextStep::Sm, NORMAL),
         field_narrow: TextSize::Step(TextStep::Base),
+        field_legend: TextStep::Base,
         item: TextRole::step(TextStep::Sm, NORMAL),
         list_item: TextRole::step(TextStep::Sm, NORMAL),
         body: TextRole::step(TextStep::Sm, NORMAL),
@@ -125,8 +127,10 @@ pub const VEGA: Design = Design {
         },
         sheet: ShadowStep::Lg,
         control: ShadowStep::Xs,
+        number_field: ShadowStep::Sm,
     },
     field: Field {
+        file_button_height: 28.0,
         kind: FieldKind::Outline,
         invalid_border: Tone::role(crate::theme::ColorRole::Destructive),
         invalid_ring_at_rest: false,
@@ -167,6 +171,11 @@ pub const VEGA: Design = Design {
         hover_card: 16.0,
         sheet: 16.0,
         empty: 48.0,
+        breadcrumb_gap: 10.0,
+        breadcrumb_item_gap: 6.0,
+        field_gap: 12.0,
+        field_set_gap: 24.0,
+        legend_margin: 12.0,
         field_group: 28.0,
         menu: MenuDensity {
             content: 4.0,
@@ -200,7 +209,7 @@ pub const VEGA: Design = Design {
             },
         },
         default_hover: HoverOn::All,
-        secondary_hover: Tone::of(Ink::Alpha(Secondary, 0.8)),
+        secondary_hover: Tone::of(Ink::Mix(Secondary, Foreground, 0.05)),
         // `bg-black/10 supports-backdrop-filter:backdrop-blur-xs`.
         backdrop: Backdrop {
             tint: Tone::of(Ink::Fixed(Color {
@@ -222,10 +231,24 @@ pub const VEGA: Design = Design {
         selected: Tone::role(Muted),
     },
     parts: Parts {
+        pagination: super::PaginationParts { gap: 4.0 },
+        pagination_step_inset: 8.0,
+        carousel_arrow_corner: Corner::Full,
+        attachment_media_corner: Corner::Step(Lg),
+        attachment_media_xs_corner: Corner::Step(Md),
+        attachment_insets: super::AttachmentInsets {
+            default_size: 8.0,
+            sm: 6.0,
+            xs: 4.0,
+        },
         accordion: AccordionParts {
+            content_bottom: 16.0,
             frame: AccordionFrame::Divided { trigger_y: 16.0 },
         },
         alert: AlertParts {
+            paragraph_gap: 16.0,
+            icon_gap: 10.0,
+            icon_top: 2.0,
             corner: Corner::Step(Lg),
             kind: AlertKind::Plain,
             title: TextRole::step(TextStep::Sm, MEDIUM),
@@ -239,6 +262,26 @@ pub const VEGA: Design = Design {
             text: TextRole::step(TextStep::Xs, MEDIUM),
         },
         bubble: Corner::Step(Xl),
+        bubble_padding: [12.0, 8.0],
+        message_scroller: super::MessageScrollerParts { gap: 32.0 },
+        message_gap: 8.0,
+        message_content_gap: 10.0,
+        joined_toggle_padding: 8.0,
+        item_small_padding: 10.0,
+        item_small_gap: 10.0,
+        item_xs: super::ItemSizeParts {
+            inset_y: 8.0,
+            gap: 8.0,
+            content_gap: 0.0,
+            description_size: TextStep::Xs,
+        },
+        item_image_corner: Corner::Step(Sm),
+        item_title: TextRole {
+            leading: Leading::Snug,
+            ..TextRole::step(TextStep::Sm, MEDIUM)
+        },
+        item_description_leading: Leading::Normal,
+        joined_toggle_corner: Corner::Step(Md),
         calendar: 12.0,
         card: CardParts {
             corner: Corner::Step(Xl),
@@ -254,6 +297,7 @@ pub const VEGA: Design = Design {
         // `cn-field-label`: `*:data-[slot=field]:p-3`, `has-data-checked:border-primary/30
         // dark:has-data-checked:border-primary/20`.
         choice_card: ChoiceCardParts {
+            corner: Corner::Step(Md),
             padding: 12.0,
             checked_border: Tone {
                 light: Ink::Alpha(Primary, 0.3),
@@ -261,6 +305,7 @@ pub const VEGA: Design = Design {
             },
         },
         check: CheckParts {
+            radio_gap: 12.0,
             size: 16.0,
             corner: Corner::Px(4.0),
             filled: false,
@@ -274,6 +319,7 @@ pub const VEGA: Design = Design {
         },
         // `cn-code-block-content`: `px-4 py-4`, `size=sm`: `px-3 py-3`.
         code_block: CodeBlockParts {
+            corner_small: Corner::Step(Lg),
             action_inset: 8.0,
             action_inset_small: 6.0,
             corner: Corner::Step(Lg),
@@ -284,6 +330,14 @@ pub const VEGA: Design = Design {
             title_glyph_small: 14.0,
         },
         command: CommandParts {
+            input_height: 32.0,
+            input_corner: Corner::Step(Lg),
+            corner: Corner::Step(Xl),
+            input_start: 8.0,
+            item_padding: [8.0, 6.0],
+            heading_text: TextRole::step(TextStep::Xs, MEDIUM),
+            heading_padding: [8.0, 6.0],
+            combobox_label_padding: [8.0, 6.0],
             item: Corner::Step(Sm),
             item_in_dialog: Corner::Step(Lg),
         },
@@ -324,6 +378,12 @@ pub const VEGA: Design = Design {
         // `cn-input-group-button-size-xs`: `h-6 gap-1 rounded-[calc(var(--radius)-5px)] px-1.5`. Vega writes no
         // `size-sm`: the button's own default size, at `cn-input-group-button`'s `gap-2`.
         input_group: InputGroupParts {
+            addon_y: 6.0,
+            kbd_corner: Corner::Plus(Lg, -5.0),
+            addon_key: super::AddonKey {
+                fill: Tone::role(Muted),
+                padding_x: 4.0,
+            },
             button_xs: ControlBox {
                 height: 24.0,
                 padding_x: 6.0,
@@ -345,6 +405,7 @@ pub const VEGA: Design = Design {
         },
         item: Corner::Step(Md),
         kbd: KbdParts {
+            tooltip_corner: Corner::Step(Sm),
             corner: Corner::Step(Sm),
             height: 20.0,
             padding_x: 4.0,
@@ -355,12 +416,17 @@ pub const VEGA: Design = Design {
             min_width: 128.0,
         },
         menubar: MenubarParts {
+            gap: 4.0,
+            padding: 4.0,
+            corner: Corner::Step(Md),
             height: 36.0,
             trigger_text: TextRole::step(TextStep::Sm, MEDIUM),
             trigger_padding: [8.0, 4.0],
             trigger_corner: Corner::Step(Sm),
         },
         nav: NavParts {
+            link_padding: 8.0,
+            link_gap: 4.0,
             trigger_padding: [16.0, 8.0],
             trigger_text: TextRole::step(TextStep::Sm, MEDIUM),
             viewport: Corner::Step(Lg),
@@ -368,6 +434,7 @@ pub const VEGA: Design = Design {
             padding_right: 10.0,
             shadow: ShadowStep::Sm,
         },
+        toggle: super::ToggleParts { small_glyph: 16.0 },
         toggle_padding: BySize::all(10.0),
         otp: OtpParts {
             slots: OtpSlots::Joined,
@@ -379,8 +446,33 @@ pub const VEGA: Design = Design {
             width: 288.0,
         },
         progress: 6.0,
-        questionnaire: Corner::Step(Md),
+        questionnaire: super::QuestionnaireParts {
+            corner: Corner::Step(Md),
+            root_gap: 24.0,
+            item_gap: 20.0,
+            choices_gap: 12.0,
+            choice_gap: 12.0,
+            padding: [16.0, 14.0],
+            content_gap: 4.0,
+            title: TextRole::step(TextStep::Base, 600),
+            shortcut_corner: Corner::Step(Md),
+            shortcut_size: 20.0,
+            action_gap: 8.0,
+            shadow: ShadowStep::Xs,
+            rest: Tone {
+                light: Ink::Clear,
+                dark: Ink::Alpha(Input, 0.2),
+            },
+            hover: Tone::of(Ink::Alpha(Muted, 0.5)),
+            checked: Tone::role(Muted),
+            checked_border: Tone::of(Ink::Alpha(Primary, 0.4)),
+            shortcut_fill: Tone::role(crate::theme::ColorRole::Background),
+        },
         select: SelectParts {
+            min_width: 144.0,
+            small_corner: Corner::Step(Md),
+            label_y: 6.0,
+            item_gap: 8.0,
             trigger_x: SelectPadding::AsField,
             // `cn-select-trigger`: `pl-2.5 pr-2`; `cn-native-select`: `pr-8`, its icon `right-2.5`.
             trigger_end: 8.0,
@@ -389,6 +481,12 @@ pub const VEGA: Design = Design {
             native_icon_opacity: 1.0,
         },
         sidebar: SidebarParts {
+            group_label: TextRole::step(TextStep::Xs, MEDIUM),
+            row_padding_x: 8.0,
+            menu_button_sm: 28.0,
+            menu_button_lg: 48.0,
+            content_gap: 8.0,
+            menu_gap: 4.0,
             focus_ring: 2.0,
             adornment_top: [4.0, 6.0, 10.0],
             radius_scale: 1.0,
@@ -418,6 +516,7 @@ pub const VEGA: Design = Design {
         },
         table: TableParts { head: 40.0 },
         tabs: TabsParts {
+            trigger_padding: [8.0, 4.0],
             list_corner: Corner::Step(Lg),
             list_padding: 3.0,
             active_shadow: ShadowStep::Sm,
@@ -425,6 +524,13 @@ pub const VEGA: Design = Design {
             trigger: Corner::Step(Md),
         },
         toast: Corner::Step(Xl2),
+        trace: super::TraceParts {
+            gap: 8.0,
+            body_top: 8.0,
+            body_padding: 16.0,
+            icon: 16.0,
+            corner: Corner::Step(Md),
+        },
         tooltip: TooltipParts {
             side_shift: 0.0,
             corner: Corner::Step(Md),

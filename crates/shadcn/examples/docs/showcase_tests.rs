@@ -30,6 +30,78 @@ fn fixture(page: &'static str) -> Scenario {
     scene
 }
 
+fn gallery_fixture(page: &str, width: u16, height: u16) -> Scenario {
+    let page = crate::pages::ALL.iter().find(|p| p.name == page).expect("page");
+    let mut scene = Scenario::measuring(page.scenario_root(), width.into(), height.into(), 1.0).expect("gallery");
+    gallery_resize(&mut scene, width, height);
+    scene
+}
+
+fn gallery_resize(scene: &mut Scenario, width: u16, height: u16) {
+    scene.resize(width.into(), height.into()).expect("resize");
+    scene.act("window size", || {
+        gui::environment::set_window_size((width.into(), height.into()));
+    });
+    settle(scene);
+}
+
+#[test]
+fn gallery_api_key_label_focuses_password_input() {
+    let mut scene = gallery_fixture("input", 480, 800);
+    click_text(&mut scene, "API Key");
+    assert!(scene.last().nodes.iter().any(|node| {
+        matches!(&node.content, Content::Input { placeholder, focused: true, .. } if placeholder == "sk-...")
+    }));
+}
+
+#[test]
+fn gallery_sidebar_follows_window_height() {
+    let mut scene = gallery_fixture("sidebar", 1280, 900);
+    for height in [900, 720] {
+        gallery_resize(&mut scene, 1280, height);
+        let nodes = &scene.last().nodes;
+        let demo = nodes
+            .iter()
+            .position(|n| n.name == Some("SidebarDemo.vue"))
+            .expect("demo");
+        let (_, wrapper) = nodes
+            .iter()
+            .enumerate()
+            .find(|(i, n)| n.name == Some("sidebar-wrapper") && within(nodes, *i, demo))
+            .expect("sidebar wrapper");
+        assert_eq!(wrapper.bounds(OUTSIDE).height, f32::from(height));
+    }
+}
+
+#[test]
+fn gallery_button_size_switches_at_sm() {
+    let mut scene = gallery_fixture("button", 639, 900);
+    for width in [639, 640] {
+        gallery_resize(&mut scene, width, 900);
+        let nodes = &scene.last().nodes;
+        let demo = nodes
+            .iter()
+            .position(|n| n.name == Some("ButtonSize.vue"))
+            .expect("demo");
+        let groups = ["Extra Small", "Small", "Default", "Large"].map(|label| {
+            nodes
+                .iter()
+                .enumerate()
+                .find(|(i, n)| text_of(n) == Some(label) && within(nodes, *i, demo))
+                .expect("button label")
+                .1
+                .bounds(OUTSIDE)
+        });
+        for [a, b] in groups.array_windows() {
+            if width < 640 {
+                assert!(a.bottom() < b.y);
+            } else {
+                assert!(a.right() < b.x && a.bottom() > b.y);
+            }
+        }
+    }
+}
+
 fn every_customer() -> Vec<Customer> {
     (0..ROWS).map(customer).collect()
 }
@@ -85,6 +157,27 @@ fn text_in(s: &Scenario, name: &str) -> String {
         .filter_map(|(_, n)| text_of(n))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[test]
+fn verdict_captures_the_autoplay_carousel_before_its_first_tick() {
+    let page = crate::pages::ALL
+        .iter()
+        .find(|p| p.name == "carousel")
+        .expect("carousel");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/shadcn-verdict");
+    let mut s = crate::verdict::scenario(page, &dir).expect("capture");
+    assert_eq!(s.read(gui::environment::window_size), Some((1280.0, 900.0)));
+    assert_eq!(text_in(&s, "CarouselPlugin.vue"), "1");
+    // The plugin is below the reference viewport. Show the whole capture to let autoplay resume.
+    let canvas = s.last().viewport(OUTSIDE);
+    s.act("show the carousel", || {
+        gui::environment::set_window_size((canvas.width, canvas.height));
+    });
+    settle(&mut s);
+    s.rest(Duration::from_millis(2500)).expect("first autoplay tick");
+    let moving = text_in(&s, "CarouselPlugin.vue");
+    assert!(moving.split_whitespace().any(|slide| slide == "2"));
 }
 
 /// Whether node `i` is node `at` or inside it.

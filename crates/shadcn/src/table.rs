@@ -24,6 +24,8 @@ use gui::value::{IntoValue, Value};
 /// caption last as `caption-bottom` puts it.
 #[must_use]
 pub fn table() -> Div {
+    let d = crate::use_design();
+    let theme = use_theme();
     div()
         .named("table")
         .role(gui::Role::Table)
@@ -33,8 +35,7 @@ pub fn table() -> Div {
         .overflow_y(Overflow::Hidden)
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
-        .text_size(14.0)
-        .line_height(20.0)
+        .provide_content(theme.bind_text(move || d.text().body))
 }
 
 /// `<thead>`: every row keeps its bottom border.
@@ -249,6 +250,7 @@ where
 /// `<th>`: a column heading, left-aligned until a class says otherwise.
 #[must_use]
 pub fn table_head(content: impl IntoElement) -> Div {
+    let d = crate::use_design();
     let t = use_theme();
     div()
         .named("table-head")
@@ -256,8 +258,7 @@ pub fn table_head(content: impl IntoElement) -> Div {
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .justify_content(Justify::Center)
-        .height(40.0)
-        .padding_x(8.0)
+        .preset(&d.table_head_style())
         .text_align(TextAlign::Left)
         .text_color(move || t.color(ColorRole::Foreground))
         .font_weight(500)
@@ -268,13 +269,14 @@ pub fn table_head(content: impl IntoElement) -> Div {
 /// `<td>`.
 #[must_use]
 pub fn table_cell(content: impl IntoElement) -> Div {
+    let d = crate::use_design();
     div()
         .named("table-cell")
         .role(gui::Role::Cell)
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .justify_content(Justify::Center)
-        .padding(8.0)
+        .preset(&d.table_cell_style())
         .nowrap(true)
         .child(content)
 }
@@ -282,6 +284,7 @@ pub fn table_cell(content: impl IntoElement) -> Div {
 /// A row with one cell across every column, for a table with no rows.
 #[must_use]
 pub fn table_empty(columns: &[Track], content: impl IntoElement) -> TableRow {
+    let design = crate::use_design();
     let t = use_theme();
     let span = u16::try_from(columns.len()).unwrap_or(u16::MAX);
     table_row(columns, false).child(
@@ -295,8 +298,7 @@ pub fn table_empty(columns: &[Track], content: impl IntoElement) -> TableRow {
         )
         .grid_column_span(span)
         .padding(16.0)
-        .text_size(14.0)
-        .line_height(20.0)
+        .provide_content(t.bind_text(move || design.text().body))
         .text_color(move || t.color(ColorRole::Foreground)),
     )
 }
@@ -304,6 +306,7 @@ pub fn table_empty(columns: &[Track], content: impl IntoElement) -> TableRow {
 /// `<caption>`: centred under the table.
 #[must_use]
 pub fn table_caption<M>(caption: impl IntoValue<String, M>) -> impl IntoElement {
+    let design = crate::use_design();
     let t = use_theme();
     let caption = match caption.into_value() {
         Value::Fixed(label) => text(label),
@@ -312,8 +315,8 @@ pub fn table_caption<M>(caption: impl IntoValue<String, M>) -> impl IntoElement 
     caption
         .named("table-caption")
         .margin_top(16.0)
-        .text_size(14.0)
-        .line_height(20.0)
+        .text_size(move || t.text(design.text().body).size)
+        .line_height(move || t.text(design.text().body).line_height)
         .text_align(TextAlign::Center)
         .text_color(move || t.color(ColorRole::MutedForeground))
 }

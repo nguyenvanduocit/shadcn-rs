@@ -189,7 +189,7 @@ pub fn render() -> Render {
                         .font_family(FontFamily::GEIST_MONO)
                         .text_size(14.0).line_height(20.0)
                         .font_weight(600)
-                        .child(text("reka-ui")),
+                        .child(text("@radix-ui/react-alert-dialog")),
                 ))
                 .child(demo(
                     "TypographyLead.vue",

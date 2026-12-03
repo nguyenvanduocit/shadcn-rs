@@ -27,7 +27,6 @@
 use std::rc::Rc;
 
 use gui::Color;
-use gui::Properties;
 use gui::component::{once, show};
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
@@ -158,12 +157,12 @@ pub fn select<M: SelectModel>(
 
 fn trigger_box() -> Div {
     let design = use_design();
+    let theme = use_theme();
     let i = Interaction::new();
     let look = crate::input::FieldLook::new();
     look.state(look.surface(div()), move || i.focus_visible(), || false)
         .named("select-trigger")
         .interaction(i)
-        .transition(Properties::COLOR | Properties::SHADOW)
         .background(move || look.fill(false, i.hovered()))
         .display(Display::Flex)
         .align_items(Align::Center)
@@ -178,8 +177,8 @@ fn trigger_box() -> Div {
                 bottom: 8.0,
             }
         })
-        .text_size(14.0)
-        .line_height(20.0)
+        .text_size(move || theme.text(design.text().field).size)
+        .line_height(move || theme.text(design.text().field).line_height)
         .nowrap(true)
         .cursor_disabled(i)
         .dim_disabled(i, 0.5)
@@ -209,9 +208,14 @@ impl<M: SelectModel> SelectRoot<M> {
     /// The trigger's height (`size="sm"`: 32px; 36px by default).
     pub fn size(self, size: SelectSize) -> Self {
         let design = use_design();
+        let theme = use_theme();
         match size {
-            SelectSize::Default => self.height(move || design.size().default_size),
-            SelectSize::Sm => self.height(move || design.size().sm),
+            SelectSize::Default => self
+                .height(move || design.size().default_size)
+                .radius(move || theme.corner(design.corners().field)),
+            SelectSize::Sm => self
+                .height(move || design.size().sm)
+                .radius(move || theme.corner(design.select().small_corner)),
         }
     }
 
@@ -367,12 +371,30 @@ impl<'s, M: SelectModel> SelectCx<'s, M> {
             root: content_box(),
             position: SelectPosition::default(),
             items: Box::new(move |select, position| {
+                let design = use_design();
+                let theme = use_theme();
+                let row_style = gui::Preset::new(|style| {
+                    style
+                        .padding(move || {
+                            let [left, y] = design.menu_row_padding();
+                            gui::style::Edges {
+                                left,
+                                right: 32.0,
+                                top: y,
+                                bottom: y,
+                            }
+                        })
+                        .gap(move || design.select().item_gap)
+                        .radius(move || theme.corner(design.menu_row_corner()))
+                });
                 let cx = ContentCx {
                     select,
                     position,
+                    row_style: &row_style,
                     brand: Default::default(),
                 };
                 column(|lay| items(cx, &mut SelectSlots { cx, lay }))
+                    .provide_content(theme.bind_text(move || design.text().item))
             }),
         }
     }
@@ -380,12 +402,13 @@ impl<'s, M: SelectModel> SelectCx<'s, M> {
 
 fn content_box() -> Div {
     let th = use_theme();
+    let design = use_design();
     crate::dropdown_menu::menu_surface(th)
         .named("select-content")
         .position(Position::Relative)
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
-        .min_width(128.0)
+        .min_width(move || design.select().min_width)
         .overflow(Overflow::Hidden)
         .shadow([
             Shadow::default()
@@ -514,6 +537,7 @@ pub struct ContentCx<'s, M: SelectModel> {
     brand: Brand<'s>,
     select: Select<String, M>,
     position: SelectPosition,
+    row_style: &'s gui::Preset,
 }
 
 impl<'s, M: SelectModel> Clone for ContentCx<'s, M> {
@@ -537,6 +561,7 @@ impl<'s, M: SelectModel> ContentCx<'s, M> {
             let cx = ContentCx {
                 select: self.select,
                 position: self.position,
+                row_style: self.row_style,
                 brand: Default::default(),
             };
             items(cx, &mut SelectSlots { cx, lay: r });
@@ -584,11 +609,13 @@ impl<'s, M: SelectModel> SelectSlots<'_, 's, M> {
         view: impl for<'r> Fn(ContentCx<'r, M>, &mut SelectSlots<'_, 'r, M>) + 'static,
     ) {
         let (select, position) = (self.cx.select, self.cx.position);
+        let row_style = self.cx.row_style.clone();
         self.lay.hug(show(when, move || {
             column(|lay| {
                 let cx = ContentCx {
                     select,
                     position,
+                    row_style: &row_style,
                     brand: Default::default(),
                 };
                 view(cx, &mut SelectSlots { cx, lay });
@@ -606,10 +633,12 @@ impl<'s, M: SelectModel> SelectSlots<'_, 's, M> {
         K: Clone + Eq + std::hash::Hash + std::fmt::Debug + 'static,
     {
         let (select, position) = (self.cx.select, self.cx.position);
+        let row_style = self.cx.row_style.clone();
         self.lay.each(items, key, move |lay, row| {
             let cx = ContentCx {
                 select,
                 position,
+                row_style: &row_style,
                 brand: Default::default(),
             };
             view(cx, &mut SelectSlots { cx, lay }, row);
@@ -622,10 +651,12 @@ impl<'s, M: SelectModel> SelectSlots<'_, 's, M> {
         view: impl for<'r> Fn(ContentCx<'r, M>, &mut SelectSlots<'_, 'r, M>, &K) + 'static,
     ) {
         let (select, position) = (self.cx.select, self.cx.position);
+        let row_style = self.cx.row_style.clone();
         self.lay.dynamic_view(which, move |lay, k| {
             let cx = ContentCx {
                 select,
                 position,
+                row_style: &row_style,
                 brand: Default::default(),
             };
             view(cx, &mut SelectSlots { cx, lay }, k);
@@ -642,11 +673,12 @@ fn label_text(label: Value<String>) -> gui::Text {
 
 fn group_label(label: Value<String>, target: gui::NodeRef) -> Div {
     let th = use_theme();
+    let design = use_design();
     div()
         .named("select-label")
         .text_color(th.bind_ink(Tone::role(ColorRole::MutedForeground)))
-        .padding_x(8.0)
-        .padding_y(6.0)
+        .padding_x(move || design.menu_row_padding()[0])
+        .padding_y(move || design.select().label_y)
         .text_size(12.0)
         .line_height(16.0)
         .child(primitives::select::group_label(label_text(label), target))
@@ -711,6 +743,8 @@ impl<'s, M: SelectModel> SelectItem<'s, M> {
         };
         let color_lit = lit.clone();
         let mut d = menu_row(menu_item)
+            .provide_content(gui::style::ContentStyle::default())
+            .preset(cx.row_style)
             .background(move || lit().then(|| th.color(ColorRole::Accent)))
             .text_color(move || color_lit().then(|| th.color(ColorRole::AccentForeground)));
         if let Value::Bound(f) = &disabled {
@@ -727,8 +761,6 @@ impl<'s, M: SelectModel> SelectItem<'s, M> {
         let d = d
             .named("select-item")
             .width(pct(100.0))
-            .padding_left(8.0)
-            .padding_right(32.0)
             .child(
                 div()
                     .position(Position::Absolute)
@@ -801,6 +833,51 @@ mod tests {
     }
 
     #[test]
+    fn narrow_trigger_keeps_the_design_minimum_after_a_switch() {
+        let mut scene = Scenario::measuring(
+            || {
+                div()
+                    .child(
+                        select(Bind::default_value(None::<String>), |cx| {
+                            vec![cx.value("A"), cx.content(|c| vec![c.item("a", "A").finish()]).finish()]
+                        })
+                        .width(80.0)
+                        .default_open(true),
+                    )
+                    .into_element()
+            },
+            320,
+            200,
+            1.0,
+        )
+        .expect("mount select");
+        let design = use_design();
+        let mut narrow = crate::design::NOVA;
+        narrow.parts.select.min_width = 128.0;
+        let mut node = None;
+        let mut counts = None;
+        for (style, expected) in [
+            (crate::design::VEGA, 144.0),
+            (narrow, 128.0),
+            (crate::design::NOVA, 144.0),
+        ] {
+            scene.act("set style", || design.set(style));
+            scene.settle().expect("open popup");
+            let content = scene
+                .last()
+                .nodes
+                .iter()
+                .find(|n| n.name == Some("select-content"))
+                .expect("popup");
+            assert_eq!(content.id, *node.get_or_insert(content.id));
+            assert_eq!(content.bounds(gui::inspect::OUTSIDE).width, expected);
+            let stats = gui::component::stats();
+            let current = (stats.setups, stats.unmounts);
+            assert_eq!(current, *counts.get_or_insert(current));
+        }
+    }
+
+    #[test]
     fn frame_review_open_select_switches_to_square_ring() {
         let mut scene = Scenario::measuring(
             || {
@@ -819,24 +896,32 @@ mod tests {
         )
         .unwrap();
         scene.settle().unwrap();
-        let popup = |scene: &Scenario| {
+        let part = |scene: &Scenario, name| {
             scene
                 .last()
                 .nodes
                 .iter()
-                .find(|n| n.name == Some("select-content"))
+                .find(|n| n.name == Some(name))
                 .unwrap()
                 .clone()
         };
-        let before = popup(&scene);
+        let before = part(&scene, "select-content");
+        let row = part(&scene, "select-item");
         scene.act("flush", || {
             use_design().update(|d| {
                 d.parts.menu.frame = crate::design::MenuFrame::Flush;
                 d.corners.popup = crate::design::Corner::None;
+                d.density.menu.item[1] += 4.0;
             })
         });
         scene.settle().unwrap();
-        let after = popup(&scene);
+        let after = part(&scene, "select-content");
+        let padded = part(&scene, "select-item");
+        assert_eq!(padded.id, row.id);
+        assert_eq!(
+            padded.bounds(gui::inspect::OUTSIDE).height,
+            row.bounds(gui::inspect::OUTSIDE).height + 8.0
+        );
         assert_eq!(after.id, before.id);
         assert_eq!(after.look.shape.radii(), gui::style::Corners::all(0.0));
         assert_eq!(after.look.border, gui::style::Edges::all(0.0));

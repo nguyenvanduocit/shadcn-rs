@@ -611,6 +611,27 @@ pub struct MenuEntry<F, V> {
     family: std::marker::PhantomData<F>,
 }
 
+impl<V> MenuEntry<DropdownMenu, V> {
+    /// Adds an Item in the dropdown content slot. Its XS size has no default
+    /// inset here. The caller can still set padding on the Item parts.
+    /// Passing a constructed Item to [`Self::child`] keeps its standalone geometry.
+    pub fn item(
+        self,
+        variant: crate::ItemVariant,
+        size: crate::ItemSize,
+        parts: impl for<'s> FnOnce(
+            crate::base_parts::Parts<'s, crate::item::ItemScope>,
+        ) -> crate::base_parts::Parts<'s, crate::item::ItemScope>,
+    ) -> Self {
+        self.child(crate::item::item_at(
+            variant,
+            size,
+            crate::item::ItemPlacement::Dropdown,
+            parts,
+        ))
+    }
+}
+
 impl<F, V> MenuEntry<F, V> {
     /// Append visible content to this selectable row.
     pub fn child(mut self, node: impl IntoElement) -> Self {

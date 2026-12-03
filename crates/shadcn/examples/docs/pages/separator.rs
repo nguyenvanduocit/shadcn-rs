@@ -14,37 +14,28 @@ pub fn render() -> Render {
                 lay.hug(
                     gui::column(|lay| {
                         lay.hug(
-                            text("Radix Primitives")
+                            text("shadcn/ui")
                                 .text_size(14.0)
                                 .line_height(20.0)
                                 .font_weight(500)
                                 .line_height(LineHeight::Relative(1.0)),
                         );
                         lay.hug(
-                            text("An open-source UI component library.")
+                            text("The Foundation for your Design System")
                                 .text_size(14.0)
                                 .line_height(20.0)
                                 .text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground)),
                         );
                     })
-                    .gap(4.0),
+                    .gap(6.0),
                 );
-                lay.hug(separator(Orientation::Horizontal).margin_y(16.0));
-                lay.hug(
-                    gui::row(|lay| {
-                        lay.hug("Blog");
-                        lay.hug(separator(Orientation::Vertical));
-                        lay.hug("Docs");
-                        lay.hug(separator(Orientation::Vertical));
-                        lay.hug("Source");
-                    })
-                    .height(20.0)
-                    .align_items(Align::Center)
-                    .gap(16.0)
-                    .text_size(14.0)
-                    .line_height(20.0),
-                );
-            }),
+                lay.hug(separator(Orientation::Horizontal));
+                lay.hug("A set of beautifully designed components that you can customize, extend, and build on.");
+            })
+            .max_width(384.0)
+            .text_size(14.0)
+            .line_height(20.0)
+            .gap(16.0),
         ),
     )
 }

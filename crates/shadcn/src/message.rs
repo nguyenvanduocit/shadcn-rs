@@ -42,14 +42,15 @@ impl MessageProps {
 /// ```
 #[must_use]
 pub fn message(p: MessageProps, body: impl for<'s> FnOnce(Parts<'s, MessageProps>) -> Parts<'s, MessageProps>) -> Div {
+    let design = crate::use_design();
+    let theme = use_theme();
     let d = div()
         .named("message")
         .position(Position::Relative)
         .width(pct(100.0))
         .min_width(0.0)
-        .gap(8.0)
-        .text_size(14.0)
-        .line_height(20.0);
+        .gap(move || design.message_gap())
+        .provide_content(theme.bind_text(move || design.text().body));
     let root = match p.align {
         BubbleAlign::Start => d.display(Display::Flex),
         BubbleAlign::End => d.display(Display::Flex).flex_direction(FlexDirection::RowReverse),
@@ -111,13 +112,14 @@ fn avatar_node(p: MessageProps) -> Div {
 /// The column of header, bubbles and footer.
 #[must_use]
 fn content_node(p: MessageProps) -> Div {
+    let design = crate::use_design();
     div()
         .named("message-content")
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .width(pct(100.0))
         .min_width(0.0)
-        .gap(10.0)
+        .gap(move || design.message_content_gap())
         .when(p.align == BubbleAlign::End, |e| e.align_items(Align::End))
 }
 
@@ -136,13 +138,16 @@ fn footer_node(p: MessageProps) -> Div {
 }
 
 fn caption(p: MessageProps) -> Div {
+    let design = crate::use_design();
     let t = use_theme();
     div()
         .display(Display::Flex)
         .align_items(Align::Center)
         .max_width(pct(100.0))
         .min_width(0.0)
-        .padding_x(if p.bubble == BubbleVariant::Ghost { 0.0 } else { 12.0 })
+        .when(p.bubble != BubbleVariant::Ghost, |d| {
+            d.padding_x(move || design.bubble_padding()[0])
+        })
         .text_size(12.0)
         .line_height(16.0)
         .font_weight(500)
@@ -152,5 +157,9 @@ fn caption(p: MessageProps) -> Div {
 /// Consecutive messages, stacked.
 #[must_use]
 pub fn message_group(items: impl FnOnce(&mut gui::Lay<gui::layout::lay::kind::Column>)) -> Div {
-    gui::column(items).named("message-group").gap(8.0).min_width(0.0)
+    let design = crate::use_design();
+    gui::column(items)
+        .named("message-group")
+        .gap(move || design.message_gap())
+        .min_width(0.0)
 }

@@ -114,7 +114,7 @@ fn framework_tick(selected: Signal<Vec<String>>, value: &str) -> gui::Div {
 
 pub fn render() -> Render {
     let framework = Signal::labeled("framework", None::<String>);
-    let frameworks = Signal::labeled("frameworks", Vec::<String>::new());
+    let frameworks = Signal::labeled("frameworks", vec![String::from("Next.js")]);
     let timezone = Signal::labeled("timezone", Some(TIMEZONES[0].1[0].to_owned()));
     let user = Signal::labeled("user", None::<String>);
     let photos: Rc<Vec<(&str, Option<ImageSource>)>> = Rc::new(USERS.iter().map(|u| (*u, photo(u))).collect());
@@ -122,7 +122,7 @@ pub fn render() -> Render {
     let listbox_value = Signal::labeled("listbox framework", None::<String>);
     // The lists' data, once: the items are their values.
     let frameworks_list = Arc::new(vec![
-        CommandSection::empty("No framework found."),
+        CommandSection::empty("No items found."),
         CommandSection::group(None, FRAMEWORKS.map(CommandItem::new)),
     ]);
     let timezones_list: Arc<Vec<CommandSection>> = Arc::new(
@@ -178,7 +178,8 @@ pub fn render() -> Render {
 
     let many_combobox = combobox(
         outline()
-            .width(280.0)
+            .width(pct(100.0))
+            .max_width(320.0)
             .justify_content(Justify::Between)
             .child(
                 gui::text_bound(move || {
@@ -204,7 +205,7 @@ pub fn render() -> Render {
             }),
         )
         .align(SideAlign::Start)
-        .width(280.0),
+        .width(320.0),
     )
     .model(frameworks);
 
@@ -388,14 +389,14 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     key(s, NamedKey::Escape);
     s.frame("escape closes")?;
     // `multiple`: each pick toggles its box and the list stays open.
-    s.click_text("Select frameworks...")?;
+    s.click_text("Next.js")?;
     s.settle()?;
     s.click_text("SvelteKit")?;
     s.settle()?;
     s.click_text("Astro")?;
-    s.frame("multiple: two ticked, still open")?;
+    s.frame("multiple: three ticked, still open")?;
     key(s, NamedKey::Escape);
-    s.frame("multiple trigger lists both")?;
+    s.frame("multiple trigger lists all three")?;
     s.click_text("(GMT-5) New York")?;
     s.frame("timezones open on new york")?;
     s.type_text("tok");

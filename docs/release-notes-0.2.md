@@ -77,7 +77,7 @@ fails the gate unless the snapshot is updated on purpose.
 ## Numbers
 
 - about 3,170 `#[test]` functions;
-- 389 demos scored against shadcn-vue in Chrome, 99/100;
+- 389 demos scored 99/100 on the Vue reference used for this release. D185 moves subsequent verdicts to shadcn React with Vue fallbacks.
 - 85 benchmark pages with recorded baselines (timings are recorded, not gated, per D114).
 
 ## Using it

@@ -74,7 +74,7 @@ pub fn grade_badge(mode: Option<&str>, j: &Judged) -> Div {
         Some(m) => format!("{m} {} {:.0}", j.grade, j.score),
         None => format!("{} {:.1}", j.grade, j.score),
     };
-    badge(variant).child(icon(glyph)).child(label)
+    badge(variant).child(icon(glyph)).child(label).into_div()
 }
 
 fn mean(run: &[Judged]) -> f64 {

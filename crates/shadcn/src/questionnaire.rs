@@ -12,13 +12,13 @@
 use std::fmt;
 use std::rc::Rc;
 
+use gui::Properties;
 use gui::prelude::*;
 use gui::style::Align;
 use gui::{
     Bind, Callback, ComponentElement, Div, Element, FocusHandle, Icon, KeyEvent, Model, NamedKey, Signal, Text,
     TextField, div, icon, provide, text,
 };
-use gui::{Color, Properties};
 
 use crate::button::{ButtonSize, ButtonVariant, button};
 use crate::focus::{StateLook, destructive_ring};
@@ -763,6 +763,7 @@ const PROGRESS_MIN_WIDTH: f32 = 108.406;
 /// keys. `items` are its questions in order (Vue's `items`).
 #[must_use]
 pub fn questionnaire(items: Vec<QuestionnaireItem>) -> QuestionnaireRoot {
+    let design = crate::use_design();
     let props = QuestionnaireProps::new(items);
     let root = div()
         .named("questionnaire")
@@ -770,7 +771,7 @@ pub fn questionnaire(items: Vec<QuestionnaireItem>) -> QuestionnaireRoot {
         .flex_direction(FlexDirection::Column)
         .width(pct(100.0))
         .min_width(0.0)
-        .gap(24.0);
+        .gap(move || design.questionnaire().root_gap);
     QuestionnaireRoot { props, root }
 }
 
@@ -1146,6 +1147,7 @@ impl PartialEq for QuestionnaireChoiceProps {
 
 fn choice(q: &Questionnaire, name: &str, p: &QuestionnaireChoiceProps) -> Div {
     let t = crate::theme::use_theme();
+    let design = crate::use_design();
     let (value, description) = (p.value.as_str(), p.description.as_deref());
     let i = q.index(name).unwrap_or_default();
     let item = q.items.get(i).cloned();
@@ -1180,7 +1182,13 @@ fn choice(q: &Questionnaire, name: &str, p: &QuestionnaireChoiceProps) -> Div {
         .align_items(Align::Center)
         .justify_content(Justify::Center)
         .border(1.0)
-        .radius(if multiple { 4.0 } else { 9999.0 })
+        .radius(move || {
+            if multiple {
+                t.corner(design.check().corner)
+            } else {
+                9999.0
+            }
+        })
         .border_color(move || {
             t.color(if checked.get() {
                 ColorRole::Primary
@@ -1216,25 +1224,18 @@ fn choice(q: &Questionnaire, name: &str, p: &QuestionnaireChoiceProps) -> Div {
             div()
                 .named("questionnaire-choice-shortcut")
                 .display(Display::Flex)
-                .size(20.0)
+                .size(move || design.questionnaire().shortcut_size)
                 .flex_shrink(0.0)
                 .position(Position::Relative)
                 .top(nudge)
                 .margin_left(Length::Auto)
                 .align_items(Align::Center)
                 .justify_content(Justify::Center)
-                .radius(8.0)
+                .radius(move || t.corner(design.questionnaire().shortcut_corner))
                 .border(1.0)
                 .border_color(move || t.color(ColorRole::Input))
-                .background(move || t.color(ColorRole::Background))
-                .shadow(
-                    Shadow::default()
-                        .x(0.0)
-                        .y(1.0)
-                        .blur(2.0)
-                        .spread(0.0)
-                        .color(Color::BLACK.opacity(0.05)),
-                )
+                .background(move || t.ink(design.questionnaire().shortcut_fill))
+                .shadow(move || t.shadow(design.questionnaire().shadow))
                 .font_family(FontFamily::GEIST_MONO)
                 .font_weight(500)
                 .text_size(10.0)
@@ -1254,38 +1255,31 @@ fn choice(q: &Questionnaire, name: &str, p: &QuestionnaireChoiceProps) -> Div {
         .position(Position::Relative)
         .display(Display::Flex)
         .align_items(Align::Start)
-        .gap(12.0)
+        .gap(move || design.questionnaire().choice_gap)
         .min_height(44.0)
-        .padding_x(16.0)
-        .padding_y(14.0)
-        .radius(8.0)
+        .padding_x(move || design.questionnaire().padding[0])
+        .padding_y(move || design.questionnaire().padding[1])
+        .radius(move || t.corner(design.questionnaire().corner))
         .border(1.0)
-        .shadow(
-            Shadow::default()
-                .x(0.0)
-                .y(1.0)
-                .blur(2.0)
-                .spread(0.0)
-                .color(Color::BLACK.opacity(0.05)),
-        )
-        .text_size(14.0)
-        .line_height(20.0)
+        .shadow(move || t.shadow(design.questionnaire().shadow))
+        .text_size(move || t.text(design.text().body).size)
+        .line_height(move || t.text(design.text().body).line_height)
         .text_align(TextAlign::Left)
         .cursor(Cursor::Pointer)
         .bound_focus_ring(it, move || match (invalid.get(), checked.get()) {
             (true, _) => t.color(ColorRole::Destructive),
-            (false, true) => t.color(ColorRole::Primary).opacity(0.4),
+            (false, true) => t.ink(design.questionnaire().checked_border),
             (false, false) => t.color(ColorRole::Input),
         })
         .background(move || {
-            let t = t.colors();
-            if checked.get() {
-                Some(t.muted)
+            let part = design.questionnaire();
+            t.ink(if checked.get() {
+                part.checked
             } else if it.hovered() {
-                Some(t.muted.opacity(0.5))
+                part.hover
             } else {
-                t.dark.then(|| t.input.opacity(0.2))
-            }
+                part.rest
+            })
         })
         .when_some(focus, Div::track_focus)
         .on_click(move |_| q2.choose(&name2, &value2))
@@ -1312,7 +1306,7 @@ fn choice(q: &Questionnaire, name: &str, p: &QuestionnaireChoiceProps) -> Div {
                 .flex_direction(FlexDirection::Column)
                 .flex(Flex::grow(1.0))
                 .min_width(0.0)
-                .gap(4.0)
+                .gap(move || design.questionnaire().content_gap)
                 .line_height(LineHeight::Relative(1.375))
                 .child(p.label.clone())
                 .child(description.map(choice_description)),
@@ -1620,11 +1614,12 @@ impl<'s> QuestionnaireParts<'s> {
     /// it with title, description, choices and error: they belong to it.
     #[track_caller]
     pub fn item(&self, name: &str) -> QuestionnaireNode<'s, QuestionnaireItemView> {
+        let design = crate::use_design();
         let root = div()
             .named("questionnaire-item")
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
-            .gap(20.0)
+            .gap(move || design.questionnaire().item_gap)
             .min_width(0.0);
         QuestionnaireNode::new(QuestionnaireItemView {
             name: name.to_owned(),
@@ -1640,6 +1635,7 @@ impl<'s> QuestionnaireParts<'s> {
             crate::base_parts::Parts<'a, QuestionnaireActions>,
         ) -> crate::base_parts::Parts<'a, QuestionnaireActions>,
     ) -> QuestionnaireNode<'s> {
+        let design = crate::use_design();
         let grid = div()
             .named("questionnaire-actions")
             .display(Display::Grid)
@@ -1649,7 +1645,7 @@ impl<'s> QuestionnaireParts<'s> {
             // The base's `min-h-11` is a utility: it wins over the style's `sm:min-h-9`, which sits in the
             // components layer (Chrome measures the row 44 tall in every style).
             .min_height(44.0)
-            .gap(8.0);
+            .gap(move || design.questionnaire().action_gap);
         QuestionnaireNode::new(crate::base_parts::build(grid, QuestionnaireActions, parts))
     }
 }
@@ -1735,12 +1731,14 @@ impl<'s> QuestionParts<'s> {
 
     /// The question.
     pub fn title(&self, title: impl Into<String>) -> QuestionnaireNode<'s, Text> {
+        let design = crate::use_design();
+        let t = crate::use_theme();
         QuestionnaireNode::new(
             text(title)
                 .named("questionnaire-title")
-                .text_size(16.0)
-                .line_height(24.0)
-                .font_weight(600)
+                .text_size(move || t.text(design.questionnaire().title).size)
+                .line_height(move || t.text(design.questionnaire().title).line_height)
+                .font_weight(move || design.questionnaire().title.weight)
                 .text_wrap(WrapStyle::Pretty),
         )
     }
@@ -1748,12 +1746,14 @@ impl<'s> QuestionParts<'s> {
     /// Help under the question. The title is the item's legend, outside the
     /// item's gap, so the description sits straight under it.
     pub fn description(&self, description: impl Into<String>) -> QuestionnaireNode<'s, Text> {
+        let design = crate::use_design();
+        let t = crate::use_theme();
         QuestionnaireNode::new(
             text(description)
                 .named("questionnaire-description")
-                .margin_top(-20.0)
-                .text_size(14.0)
-                .line_height(20.0)
+                .margin_top(move || -design.questionnaire().item_gap)
+                .text_size(move || t.text(design.text().description).size)
+                .line_height(move || t.text(design.text().description).line_height)
                 .text_wrap(WrapStyle::Pretty)
                 .text_color(|| theme().muted_foreground),
         )
@@ -1761,11 +1761,12 @@ impl<'s> QuestionParts<'s> {
 
     /// The column of [`Self::choice`]s and the [`QuestionParts::input`].
     pub fn choices(&self) -> QuestionnaireNode<'s> {
+        let design = crate::use_design();
         QuestionnaireNode::new(
             div()
                 .named("questionnaire-choices")
                 .display(Display::Grid)
-                .gap(12.0)
+                .gap(move || design.questionnaire().choices_gap)
                 .min_width(0.0),
         )
     }

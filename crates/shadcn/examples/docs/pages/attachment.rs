@@ -92,7 +92,7 @@ pub fn render() -> Render {
             .child(file(
                 attachment(plain),
                 Some(Icon::FileCode),
-                "message-renderer.vue",
+                "message-renderer.tsx",
                 Some("TypeScript · 12 KB"),
                 &[Icon::X],
             )),
@@ -153,7 +153,7 @@ pub fn render() -> Render {
         ("briefing-notes.pdf", "PDF · 1.4 MB", Some(Icon::FileText)),
         ("workspace.png", "PNG · 820 KB", None),
         ("customers.csv", "CSV · 18 KB", Some(Icon::Table)),
-        ("renderer.vue", "Vue · 12 KB", Some(Icon::FileCode)),
+        ("renderer.tsx", "TSX · 12 KB", Some(Icon::FileCode)),
     ];
     let group = demo(
         "AttachmentGroupDemo.vue",

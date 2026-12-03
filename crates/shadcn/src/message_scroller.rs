@@ -43,8 +43,7 @@ type IsAnchor = Rc<dyn Fn(u64) -> bool>;
 
 const SCROLL_EPSILON: f64 = 0.5;
 const AUTOSCROLLING_TIMEOUT: Duration = Duration::from_millis(180);
-/// The thread's gap between messages, in pixels.
-const DEFAULT_GAP: f32 = 32.0;
+
 /// How tall a message is taken to be until one is measured.
 const ROW_ESTIMATE: f32 = 96.0;
 
@@ -800,7 +799,7 @@ impl MessageScroller {
                 scrollable,
                 visibility,
                 autoscrolling,
-                gap: DEFAULT_GAP,
+                gap: 0.0,
                 len: 0,
                 first: None,
                 last: None,
@@ -963,7 +962,7 @@ impl MessageScroller {
             items: items.into_value(),
             meta: Rc::new(meta),
             row: Rc::new(row),
-            gap: DEFAULT_GAP,
+            gap: None,
             viewport: Rc::new(|v| v),
         }
     }
@@ -975,7 +974,7 @@ pub struct MessageScrollerViewport<T: 'static> {
     items: gui::value::Value<Vec<T>>,
     meta: Meta<T>,
     row: Row<T>,
-    gap: f32,
+    gap: Option<f32>,
     viewport: Rc<dyn Fn(Div) -> Div>,
     state: MessageScroller,
 }
@@ -984,7 +983,7 @@ impl<T: 'static> MessageScrollerViewport<T> {
     /// Set the gap between consecutive message rows in logical pixels.
     #[must_use]
     pub fn gap(mut self, gap: f32) -> Self {
-        self.gap = gap;
+        self.gap = Some(gap);
         self
     }
 
@@ -1012,6 +1011,8 @@ impl<T: Clone + PartialEq + 'static> MessageScrollerViewport<T> {
             gap,
             state,
         } = self;
+        let design = crate::use_design();
+        let row_gap = move || gap.unwrap_or_else(|| design.message_scroller().gap);
         let items = gui::Computed::new(move || match &items {
             gui::value::Value::Fixed(rows) => rows.clone(),
             gui::value::Value::Bound(f) => f(),
@@ -1038,6 +1039,7 @@ impl<T: Clone + PartialEq + 'static> MessageScrollerViewport<T> {
         Effect::new(move || {
             items.with(|_| ());
             let len = count.get();
+            let gap = row_gap();
             gui::untracked(|| {
                 if let Some(engine) = engine.upgrade() {
                     engine.try_with_mut(|e| e.data(len, gap, &|i| data(i).0, &|i| data(i).1));
@@ -1075,7 +1077,7 @@ impl<T: Clone + PartialEq + 'static> MessageScrollerViewport<T> {
                     .flex_shrink(0.0)
                     .padding_bottom(move || {
                         if handle.index().saturating_add(1) < count.get() {
-                            gap
+                            row_gap()
                         } else {
                             0.0
                         }
@@ -1334,6 +1336,38 @@ mod tests {
             state.visibility().current_anchor.is_some(),
             "the new viewport's anchors are still read"
         );
+    }
+
+    #[test]
+    fn a_mounted_thread_follows_the_preset_gap_unless_overridden() {
+        for fixed_gap in [None, Some(16.0)] {
+            let messages = Signal::new(thread_of(3));
+            let mut scene = Scenario::measuring(
+                move || {
+                    message_scroller_provider(MessageScrollerProps::default(), move |state| {
+                        let rows = test_viewport(state, messages);
+                        let rows = match fixed_gap {
+                            Some(px) => rows.gap(px),
+                            None => rows,
+                        };
+                        message_scroller().child(rows)
+                    })
+                    .into_element()
+                },
+                WIDTH,
+                600,
+                1.0,
+            )
+            .expect("message scroller scene");
+            let design = crate::use_design();
+            for (preset, gap) in [(crate::VEGA, 32.0), (crate::design::NOVA, 24.0)] {
+                scene.act(preset.name, || design.set(preset));
+                scene.settle().expect("preset applied");
+                let first = top_of(&scene, "m0").expect("first message");
+                let second = top_of(&scene, "m1").expect("second message");
+                assert_eq!(second - first, 40.0 + fixed_gap.unwrap_or(gap));
+            }
+        }
     }
 
     #[test]

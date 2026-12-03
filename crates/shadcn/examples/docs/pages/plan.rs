@@ -367,20 +367,21 @@ const TASKS: [TaskScript; 2] = [
         title: ["Finding the project files", "Found the project files"],
         steps: &[
             ["Searching for useSeoMeta", "Searched for useSeoMeta"],
-            ["Reading app/app.vue", "Read app/app.vue"],
-            ["Reading app/pages/index.vue", "Read app/pages/index.vue"],
+            ["Reading app/layout.tsx", "Read app/layout.tsx"],
+            ["Reading app/page.tsx", "Read app/page.tsx"],
         ],
     },
     TaskScript {
         title: ["Updating the page metadata", "Updated the page metadata"],
         steps: &[
-            ["Editing app/app.vue", "Edited app/app.vue"],
-            ["Editing app/pages/index.vue", "Edited app/pages/index.vue"],
+            ["Editing app/layout.tsx", "Edited app/layout.tsx"],
+            ["Editing app/page.tsx", "Edited app/page.tsx"],
         ],
     },
 ];
 const TASK_QUESTION: &str = "Add Open Graph metadata to the home page.";
-const TASK_ANSWER: &str = "Added Open Graph defaults to app/app.vue and a title, description and image for the home page in app/pages/index.vue.";
+const TASK_ANSWER: &str =
+    "Added Open Graph defaults to app/layout.tsx and a title, description and image for the home page in app/page.tsx.";
 
 /// TaskDemo: tasks that open while they run and fold once done.
 #[derive(Clone)]

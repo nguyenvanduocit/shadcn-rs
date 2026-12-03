@@ -2,13 +2,216 @@
 //! that differ between styles (research §3.8.2, §3.8.9, §3.8.10). A component's port adds the fields it needs, to
 //! every style at once.
 
-use super::{BySize, Corner, TextRole, TextSize};
-use crate::theme::Tone;
+use super::{BySize, Corner, Leading, TextRole, TextSize};
+use crate::theme::{TextStep, Tone};
+
+/// Insets, gaps and description size for a compact Item.
+///
+/// | XS, logical pixels | Vega | Nova | Maia | Lyra | Mira | Luma | Rhea | Sera |
+/// |---|---|---|---|---|---|---|---|---|
+/// | Vertical inset | 8 | 8 | 10 | 8 | 8 | 10 | 8 | 10 |
+/// | Row gap | 8 | 8 | 10 | 8 | 10 | 10 | 8 | 10 |
+/// | Content gap | 0 | 0 | 2 | 0 | 2 | 2 | 2 | 2 |
+/// | Description | xs | xs | sm | xs | xs | sm | sm | sm |
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ItemSizeParts {
+    /// Ladder: space s2. Horizontal padding is two pixels wider on each side.
+    pub inset_y: f32,
+    /// Ladder: space s2. Space between media, content and actions.
+    pub gap: f32,
+    /// Ladder: space s0. Space between the title and its description.
+    pub content_gap: f32,
+    /// Size of the description on the theme's type scale.
+    pub description_size: TextStep,
+}
+
+impl Default for ItemSizeParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.item_xs
+    }
+}
+
+impl ItemSizeParts {
+    setters!(const inset_y: f32, gap: f32, content_gap: f32, description_size: TextStep);
+}
+
+/// Spacing between messages in a scrollable thread.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct MessageScrollerParts {
+    /// Ladder: space s8. Gap between consecutive message rows.
+    pub gap: f32,
+}
+
+impl Default for MessageScrollerParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.message_scroller
+    }
+}
+
+impl MessageScrollerParts {
+    setters!(const gap: f32);
+}
+
+/// Spacing and icon geometry for trace steps and their expanded content.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct TraceParts {
+    /// Space between successive steps.
+    pub gap: f32,
+    /// Space above the expanded body.
+    pub body_top: f32,
+    /// Space after the border inside the expanded body.
+    pub body_padding: f32,
+    /// Size of a step icon.
+    pub icon: f32,
+    /// Corner of a focusable step.
+    pub corner: Corner,
+}
+
+impl Default for TraceParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.trace
+    }
+}
+
+impl TraceParts {
+    setters!(const gap: f32, body_top: f32, body_padding: f32, icon: f32, corner: Corner);
+}
+
+/// Spacing, text, shortcut geometry and colour states of a questionnaire.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct QuestionnaireParts {
+    /// Choice outline.
+    pub corner: Corner,
+    /// Space between sections.
+    pub root_gap: f32,
+    /// Space between blocks in a question.
+    pub item_gap: f32,
+    /// Space between choices.
+    pub choices_gap: f32,
+    /// Space between an indicator, label and shortcut.
+    pub choice_gap: f32,
+    /// Horizontal and vertical choice padding.
+    pub padding: [f32; 2],
+    /// Space between a label and its description.
+    pub content_gap: f32,
+    /// Question legend typography.
+    pub title: TextRole,
+    /// Shortcut box corner.
+    pub shortcut_corner: Corner,
+    /// Side length of the shortcut box.
+    pub shortcut_size: f32,
+    /// Space between navigation actions.
+    pub action_gap: f32,
+    /// Shadow on choices and shortcuts.
+    pub shadow: crate::theme::ShadowStep,
+    /// Unchecked choice fill.
+    pub rest: Tone,
+    /// Hovered choice fill.
+    pub hover: Tone,
+    /// Checked choice fill.
+    pub checked: Tone,
+    /// Checked choice border.
+    pub checked_border: Tone,
+    /// Shortcut box fill.
+    pub shortcut_fill: Tone,
+}
+
+impl Default for QuestionnaireParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.questionnaire
+    }
+}
+
+impl QuestionnaireParts {
+    setters!(const
+        corner: Corner,
+        root_gap: f32,
+        item_gap: f32,
+        choices_gap: f32,
+        choice_gap: f32,
+        padding: [f32; 2],
+        content_gap: f32,
+        title: TextRole,
+        shortcut_corner: Corner,
+        shortcut_size: f32,
+        action_gap: f32,
+        shadow: crate::theme::ShadowStep,
+        rest: Tone,
+        hover: Tone,
+        checked: Tone,
+        checked_border: Tone,
+        shortcut_fill: Tone,
+    );
+}
+
+/// Padding around attachment media, also used vertically for content-only cards.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct AttachmentInsets {
+    /// Padding for a default-size attachment.
+    pub default_size: f32,
+    /// Padding for a small attachment.
+    pub sm: f32,
+    /// Padding for an extra-small attachment.
+    pub xs: f32,
+}
+
+/// Glyph sizing specific to toggle controls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ToggleParts {
+    /// Glyph side length for the small control, in logical pixels.
+    pub small_glyph: f32,
+}
+
+impl Default for ToggleParts {
+    fn default() -> Self {
+        super::VEGA.parts.toggle
+    }
+}
+
+impl ToggleParts {
+    setters!(const small_glyph: f32);
+}
+
+/// Spacing between page controls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct PaginationParts {
+    /// Ladder: space s1. Vega/Nova/Maia/Lyra/Mira/Luma/Rhea/Sera use 4/2/4/2/2/4/4/4 px.
+    pub gap: f32,
+}
+
+impl Default for PaginationParts {
+    fn default() -> Self {
+        crate::design::VEGA.parts.pagination
+    }
+}
+
+impl PaginationParts {
+    setters!(const gap: f32);
+}
 
 /// Per-component values.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Parts {
+    /// Pagination layout.
+    pub pagination: PaginationParts,
+    /// Outer icon inset on previous and next page buttons.
+    pub pagination_step_inset: f32,
+    /// Corner of carousel direction buttons.
+    pub carousel_arrow_corner: Corner,
+    /// Corner of attachment media and extra-small cards.
+    pub attachment_media_corner: Corner,
+    /// Corner of extra-small attachment media.
+    pub attachment_media_xs_corner: Corner,
+    /// Padding around media or content, by attachment size.
+    pub attachment_insets: AttachmentInsets,
     /// Divider spacing and optional frames for expanded sections.
     pub accordion: AccordionParts,
     /// Alert frame, accent stripe and title typography.
@@ -19,6 +222,30 @@ pub struct Parts {
     pub badge: BadgeParts,
     /// Corner treatment for the bubble surface.
     pub bubble: Corner,
+    /// Horizontal and vertical padding of a message bubble.
+    pub bubble_padding: [f32; 2],
+    /// Layout of the virtualized message thread.
+    pub message_scroller: MessageScrollerParts,
+    /// Space between consecutive messages and between avatar and content.
+    pub message_gap: f32,
+    /// Space between the header, body and footer of a message.
+    pub message_content_gap: f32,
+    /// Horizontal padding of a joined toggle group item.
+    pub joined_toggle_padding: f32,
+    /// Small Item vertical inset. Horizontal inset adds 2 px. Ladder: space s2.5.
+    pub item_small_padding: f32,
+    /// Space between parts of a small item.
+    pub item_small_gap: f32,
+    /// Geometry and description size of an extra-small item.
+    pub item_xs: ItemSizeParts,
+    /// Corner of an item image.
+    pub item_image_corner: Corner,
+    /// Typography of an item title.
+    pub item_title: TextRole,
+    /// Line height of the item description.
+    pub item_description_leading: Leading,
+    /// Corner at the outer ends of joined toggle items.
+    pub joined_toggle_corner: Corner,
     /// Calendar padding.
     pub calendar: f32,
     /// Title and body typography, header spacing and footer frame.
@@ -57,6 +284,8 @@ pub struct Parts {
     pub menubar: MenubarParts,
     /// Geometry and elevation of navigation panels.
     pub nav: NavParts,
+    /// Toggle-specific glyph sizing.
+    pub toggle: ToggleParts,
     /// Horizontal padding of toggles by size.
     pub toggle_padding: BySize<f32>,
     /// Slot grouping and separator glyph size for one-time codes.
@@ -66,7 +295,7 @@ pub struct Parts {
     /// Progress height.
     pub progress: f32,
     /// A questionnaire choice.
-    pub questionnaire: Corner,
+    pub questionnaire: QuestionnaireParts,
     /// Trigger and native-select padding and chevron placement.
     pub select: SelectParts,
     /// Navigation corner scale and menu button dimensions.
@@ -81,6 +310,8 @@ pub struct Parts {
     pub tabs: TabsParts,
     /// Corner treatment for the toast surface.
     pub toast: Corner,
+    /// Spacing and controls in a trace.
+    pub trace: TraceParts,
     /// Corner treatment for both the floating tip and its arrow.
     pub tooltip: TooltipParts,
 }
@@ -93,11 +324,29 @@ impl Default for Parts {
 
 impl Parts {
     setters!(const
+        pagination: PaginationParts,
+        pagination_step_inset: f32,
+        carousel_arrow_corner: Corner,
+        attachment_media_corner: Corner,
+        attachment_media_xs_corner: Corner,
+        attachment_insets: AttachmentInsets,
         accordion: AccordionParts,
         alert: AlertParts,
         attachment: Corner,
         badge: BadgeParts,
         bubble: Corner,
+        bubble_padding: [f32; 2],
+        message_scroller: MessageScrollerParts,
+        message_gap: f32,
+        message_content_gap: f32,
+        joined_toggle_padding: f32,
+        item_small_padding: f32,
+        item_small_gap: f32,
+        item_xs: ItemSizeParts,
+        item_image_corner: Corner,
+        item_title: TextRole,
+        item_description_leading: Leading,
+        joined_toggle_corner: Corner,
         calendar: f32,
         card: CardParts,
         choice_card: ChoiceCardParts,
@@ -117,11 +366,12 @@ impl Parts {
         menu: MenuParts,
         menubar: MenubarParts,
         nav: NavParts,
+        toggle: ToggleParts,
         toggle_padding: BySize<f32>,
         otp: OtpParts,
         popover: OverlayParts,
         progress: f32,
-        questionnaire: Corner,
+        questionnaire: QuestionnaireParts,
         select: SelectParts,
         sidebar: SidebarParts,
         slider: SliderParts,
@@ -129,6 +379,7 @@ impl Parts {
         table: TableParts,
         tabs: TabsParts,
         toast: Corner,
+        trace: TraceParts,
         tooltip: TooltipParts,
     );
 }
@@ -157,6 +408,8 @@ pub enum AccordionFrame {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct AccordionParts {
+    /// Bottom inset of an open panel.
+    pub content_bottom: f32,
     /// Selects divided rows or individually boxed sections.
     pub frame: AccordionFrame,
 }
@@ -169,6 +422,7 @@ impl Default for AccordionParts {
 
 impl AccordionParts {
     setters!(const
+        content_bottom: f32,
         frame: AccordionFrame,
     );
 }
@@ -190,6 +444,12 @@ pub enum AlertKind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct AlertParts {
+    /// Space between the icon and text.
+    pub icon_gap: f32,
+    /// Vertical offset of the icon.
+    pub icon_top: f32,
+    /// Space following a paragraph that has another description block after it.
+    pub paragraph_gap: f32,
     /// Corner treatment for the alert.
     pub corner: Corner,
     /// Chooses the alert frame, including the optional leading accent stripe.
@@ -206,6 +466,9 @@ impl Default for AlertParts {
 
 impl AlertParts {
     setters!(const
+        paragraph_gap: f32,
+        icon_gap: f32,
+        icon_top: f32,
         corner: Corner,
         kind: AlertKind,
         title: TextRole,
@@ -302,6 +565,8 @@ impl CardParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ChoiceCardParts {
+    /// Radius of the frame around a choice field.
+    pub corner: Corner,
     /// Around the field inside (`*:data-[slot=field]:p-*`).
     pub padding: f32,
     /// The border while its choice is checked (`has-data-checked:border-*`).
@@ -316,6 +581,7 @@ impl Default for ChoiceCardParts {
 
 impl ChoiceCardParts {
     setters!(const
+        corner: Corner,
         padding: f32,
         checked_border: Tone,
     );
@@ -325,6 +591,8 @@ impl ChoiceCardParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct CheckParts {
+    /// Gap between radio choices.
+    pub radio_gap: f32,
     /// Size used to lay out the check.
     pub size: f32,
     /// The checkbox's corner (a radio is round in every style).
@@ -343,6 +611,7 @@ impl Default for CheckParts {
 
 impl CheckParts {
     setters!(const
+        radio_gap: f32,
         size: f32,
         corner: Corner,
         filled: bool,
@@ -391,6 +660,22 @@ impl CloseParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct CommandParts {
+    /// Height of the command search field.
+    pub input_height: f32,
+    /// Corner of the search field.
+    pub input_corner: Corner,
+    /// Corner of the command surface.
+    pub corner: Corner,
+    /// Inset before the search icon.
+    pub input_start: f32,
+    /// Horizontal and vertical option padding.
+    pub item_padding: [f32; 2],
+    /// Typography of a command group heading.
+    pub heading_text: TextRole,
+    /// Horizontal and vertical padding of a command group heading.
+    pub heading_padding: [f32; 2],
+    /// Horizontal and vertical padding of a grouped combobox label.
+    pub combobox_label_padding: [f32; 2],
     /// Corner treatment for the item surface.
     pub item: Corner,
     /// Corner treatment for the item in dialog surface.
@@ -405,6 +690,14 @@ impl Default for CommandParts {
 
 impl CommandParts {
     setters!(const
+        input_height: f32,
+        input_corner: Corner,
+        corner: Corner,
+        input_start: f32,
+        item_padding: [f32; 2],
+        heading_text: TextRole,
+        heading_padding: [f32; 2],
+        combobox_label_padding: [f32; 2],
         item: Corner,
         item_in_dialog: Corner,
     );
@@ -584,10 +877,42 @@ impl ControlBox {
     );
 }
 
+/// Fill and horizontal padding of a key in an input-group addon.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct AddonKey {
+    /// Key background resolved in the current theme.
+    pub fill: Tone,
+    /// Horizontal padding on each side, in logical pixels.
+    pub padding_x: f32,
+}
+
+impl Default for AddonKey {
+    fn default() -> Self {
+        crate::design::VEGA.parts.input_group.addon_key
+    }
+}
+
+impl AddonKey {
+    setters!(const fill: Tone, padding_x: f32);
+}
+
 /// Input group: its addon button by size (`cn-input-group-button-size-*` over the button's own).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct InputGroupParts {
+    /// Vertical padding of an inline addon.
+    pub addon_y: f32,
+    /// Corner of a keyboard hint inside an addon.
+    pub kbd_corner: Corner,
+    /// Ladder: space s1. Fill and horizontal padding of an addon keycap.
+    ///
+    /// | React sheets | Fill | Padding (px) |
+    /// |---|---|---|
+    /// | Vega, Nova, Lyra | muted | 4 |
+    /// | Maia, Luma, Rhea, Sera | muted-foreground/10 | 6 |
+    /// | Mira | muted-foreground/10 | 4 |
+    pub addon_key: AddonKey,
     /// `size="xs"`; `icon-xs` is a square of its height, with its corner.
     pub button_xs: ControlBox,
     /// `size="sm"`; `None` keeps the button's own default size (its height,
@@ -617,6 +942,9 @@ impl Default for InputGroupParts {
 
 impl InputGroupParts {
     setters!(const
+        addon_y: f32,
+        kbd_corner: Corner,
+        addon_key: AddonKey,
         button_xs: ControlBox,
         button_sm: Option<ControlBox>,
         block_x: f32,
@@ -637,6 +965,8 @@ pub struct CodeBlockParts {
     pub action_inset: f32,
     /// Floating action inset in a small block.
     pub action_inset_small: f32,
+    /// Corner of the small code block.
+    pub corner_small: Corner,
     /// Corner treatment for the code block.
     pub corner: Corner,
     /// `px-4 py-4`, the header's `px-4 pt-4` and the footer's `px-4 pb-4`.
@@ -659,6 +989,7 @@ impl CodeBlockParts {
     setters!(const
         action_inset: f32,
         action_inset_small: f32,
+        corner_small: Corner,
         corner: Corner,
         inset: f32,
         inset_small: f32,
@@ -671,6 +1002,8 @@ impl CodeBlockParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct KbdParts {
+    /// Corner of a key embedded in a tooltip.
+    pub tooltip_corner: Corner,
     /// Corner treatment for the kbd.
     pub corner: Corner,
     /// Height of the styled part in logical pixels.
@@ -689,6 +1022,7 @@ impl Default for KbdParts {
 
 impl KbdParts {
     setters!(const
+        tooltip_corner: Corner,
         corner: Corner,
         height: f32,
         padding_x: f32,
@@ -733,6 +1067,12 @@ impl MenuParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct MenubarParts {
+    /// Space between triggers.
+    pub gap: f32,
+    /// Bar inset.
+    pub padding: f32,
+    /// Outer bar corner.
+    pub corner: Corner,
     /// Typography of a top-level trigger.
     pub trigger_text: TextRole,
     /// Horizontal and vertical insets of a trigger.
@@ -751,6 +1091,9 @@ impl Default for MenubarParts {
 
 impl MenubarParts {
     setters!(const
+        gap: f32,
+        padding: f32,
+        corner: Corner,
         trigger_text: TextRole,
         trigger_padding: [f32; 2],
         trigger_corner: Corner,
@@ -808,6 +1151,14 @@ pub enum SelectPadding {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SelectParts {
+    /// Ladder: residual. Popup minimum width in pixels: Mira 128, Vega, Nova, Maia, Lyra, Luma, Rhea and Sera 144.
+    pub min_width: f32,
+    /// Corner of the small select trigger.
+    pub small_corner: Corner,
+    /// Vertical padding of a group label.
+    pub label_y: f32,
+    /// Space between the contents of an option.
+    pub item_gap: f32,
     /// Chooses field-derived or fixed horizontal padding for the trigger.
     pub trigger_x: SelectPadding,
     /// The trigger's end padding, before its chevron (`cn-select-trigger`'s `pr-*`).
@@ -828,6 +1179,10 @@ impl Default for SelectParts {
 
 impl SelectParts {
     setters!(const
+        min_width: f32,
+        small_corner: Corner,
+        label_y: f32,
+        item_gap: f32,
         trigger_x: SelectPadding,
         trigger_end: f32,
         native_end: f32,
@@ -851,6 +1206,18 @@ impl SelectParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SidebarParts {
+    /// Typography of the label above a navigation group.
+    pub group_label: TextRole,
+    /// Horizontal padding of group labels and expanded menu buttons.
+    pub row_padding_x: f32,
+    /// Height of a small menu button.
+    pub menu_button_sm: f32,
+    /// Height of a large menu button.
+    pub menu_button_lg: f32,
+    /// Ladder: space s2. Vega/Nova/Maia/Lyra/Mira/Luma/Rhea/Sera use 8/0/8/0/0/8/8/8 px between groups.
+    pub content_gap: f32,
+    /// Space between menu rows.
+    pub menu_gap: f32,
     /// Width of the sidebar focus ring.
     pub focus_ring: f32,
     /// Action and badge top offsets for small, default and large buttons.
@@ -871,6 +1238,12 @@ impl Default for SidebarParts {
 
 impl SidebarParts {
     setters!(const
+        group_label: TextRole,
+        row_padding_x: f32,
+        menu_button_sm: f32,
+        menu_button_lg: f32,
+        content_gap: f32,
+        menu_gap: f32,
         focus_ring: f32,
         adornment_top: [f32; 3],
         radius_scale: f32,
@@ -988,6 +1361,10 @@ impl TableParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct NavParts {
+    /// Inset around a navigation link.
+    pub link_padding: f32,
+    /// Space between link contents.
+    pub link_gap: f32,
     /// Horizontal and vertical insets of the trigger.
     pub trigger_padding: [f32; 2],
     /// Navigation trigger label.
@@ -1010,6 +1387,8 @@ impl Default for NavParts {
 
 impl NavParts {
     setters!(const
+        link_padding: f32,
+        link_gap: f32,
         trigger_padding: [f32; 2],
         trigger_text: TextRole,
         viewport: Corner,
@@ -1023,6 +1402,8 @@ impl NavParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TabsParts {
+    /// Horizontal and vertical trigger padding.
+    pub trigger_padding: [f32; 2],
     /// Horizontal list corner.
     pub list_corner: Corner,
     /// Inset around the triggers.
@@ -1043,6 +1424,7 @@ impl Default for TabsParts {
 
 impl TabsParts {
     setters!(const
+        trigger_padding: [f32; 2],
         list_corner: Corner,
         list_padding: f32,
         active_shadow: crate::theme::ShadowStep,

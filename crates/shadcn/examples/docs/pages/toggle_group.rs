@@ -26,8 +26,13 @@ const BIU: [(&str, Icon); 3] = [
 ];
 
 /// The bold, italic and underline items with their icons.
-fn icons<M: ToggleGroupModel>(group: ToggleGroupRoot<M>) -> ToggleGroupRoot<M> {
-    group.children(BIU.map(|(v, i)| toggle_group_item(v).child(icon(i))))
+fn icons<M: ToggleGroupModel>(group: ToggleGroupRoot<M>, last: &'static str) -> ToggleGroupRoot<M> {
+    group.children(BIU.map(|(v, i)| {
+        let value = if v == "underline" { last } else { v };
+        toggle_group_item(value)
+            .class(move |d| d.aria_label(Some(format!("Toggle {value}"))))
+            .child(icon(i).size(16.0))
+    }))
 }
 
 pub fn render() -> Render {
@@ -39,21 +44,27 @@ pub fn render() -> Render {
             .gap(20.0)
             .child(demo(
                 "ToggleGroupDemo.vue",
-                icons(toggle_group_multiple().variant(ToggleVariant::Outline)),
+                icons(toggle_group_multiple().variant(ToggleVariant::Outline), "strikethrough"),
             ))
-            .child(demo("ToggleGroupSingleDemo.vue", icons(toggle_group())))
-            .child(demo("ToggleGroupDefaultDemo.vue", icons(toggle_group_multiple())))
+            .child(demo(
+                "ToggleGroupSingleDemo.vue",
+                icons(toggle_group().spacing(0.0), "underline"),
+            ))
+            .child(demo(
+                "ToggleGroupDefaultDemo.vue",
+                icons(toggle_group_multiple().spacing(0.0), "underline"),
+            ))
             .child(demo(
                 "ToggleGroupDisabledDemo.vue",
-                icons(toggle_group_multiple().disabled(true)),
+                icons(toggle_group_multiple().disabled(true), "strikethrough"),
             ))
             .child(demo(
                 "ToggleGroupLargeDemo.vue",
-                icons(toggle_group_multiple().size(ToggleSize::Lg)),
+                icons(toggle_group_multiple().size(ToggleSize::Lg).spacing(0.0), "underline"),
             ))
             .child(demo(
                 "ToggleGroupSmallDemo.vue",
-                icons(toggle_group().size(ToggleSize::Sm)),
+                icons(toggle_group().size(ToggleSize::Sm).spacing(0.0), "underline"),
             ))
             .child(section(
                 "Text items, joined and spaced",
@@ -64,6 +75,7 @@ pub fn render() -> Render {
                     .child(
                         toggle_group()
                             .variant(ToggleVariant::Outline)
+                            .spacing(0.0)
                             .default_value(Some("all".to_owned()))
                             .child(toggle_group_item("all").class(|d| d.width(80.0)).child("All"))
                             .child(toggle_group_item("missed").class(|d| d.width(80.0)).child("Missed")),

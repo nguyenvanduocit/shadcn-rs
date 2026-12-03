@@ -1,8 +1,8 @@
 use gui::prelude::*;
 use gui::{Div, Icon, ScenarioError, SideAlign, Signal, div, icon, text};
 use shadcn::{
-    MenuItem, breadcrumb, breadcrumb_ellipsis, breadcrumb_link, breadcrumb_page, dropdown_menu, dropdown_menu_content,
-    dropdown_menu_item, dropdown_menu_trigger,
+    ButtonSize, ButtonVariant, MenuItem, breadcrumb, breadcrumb_ellipsis, breadcrumb_link, breadcrumb_page, button,
+    dropdown_menu, dropdown_menu_content, dropdown_menu_item, dropdown_menu_trigger,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -44,7 +44,15 @@ pub fn render() -> Render {
                     cx.list()
                         .child(cx.item().child(link("Home")))
                         .child(cx.separator())
-                        .child(cx.item().child(trigger().child(breadcrumb_ellipsis().size(16.0))))
+                        .child(
+                            cx.item().child(menu(
+                                button(ButtonVariant::Ghost, ButtonSize::IconSm)
+                                    .aria_label(Some("Toggle menu".to_owned()))
+                                    .child(breadcrumb_ellipsis())
+                                    .into_div(),
+                                &["Documentation", "Themes", "GitHub"],
+                            )),
+                        )
                         .child(cx.separator())
                         .child(cx.item().child(link("Components")))
                         .child(cx.separator())
@@ -69,9 +77,9 @@ pub fn render() -> Render {
                 breadcrumb(move |cx| {
                     cx.list()
                         .child(cx.item().child(link("Home")))
-                        .child(cx.separator_of(Icon::Slash))
+                        .child(cx.separator_of(Icon::Dot))
                         .child(cx.item().child(link("Components")))
-                        .child(cx.separator_of(Icon::Slash))
+                        .child(cx.separator_of(Icon::Dot))
                         .child(cx.item().child(breadcrumb_page("Breadcrumb")))
                 }),
             ))
@@ -80,7 +88,7 @@ pub fn render() -> Render {
                 breadcrumb(move |cx| {
                     cx.list()
                         .child(cx.item().child(link("Home")))
-                        .child(cx.separator_of(Icon::Slash))
+                        .child(cx.separator_of(Icon::Dot))
                         .child(
                             cx.item().child(menu(
                                 // `[&_svg:not([class*='size-'])]:size-3.5`.
@@ -90,7 +98,7 @@ pub fn render() -> Render {
                                 &["Documentation", "Themes", "GitHub"],
                             )),
                         )
-                        .child(cx.separator_of(Icon::Slash))
+                        .child(cx.separator_of(Icon::Dot))
                         .child(cx.item().child(breadcrumb_page("Breadcrumb")))
                 }),
             ))

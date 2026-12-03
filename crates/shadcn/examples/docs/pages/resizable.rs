@@ -38,7 +38,7 @@ pub fn render() -> Render {
             )
         });
         cx.group(
-            |d| frame(d).max_width(448.0).min_width(450.0),
+            |d| frame(d).max_width(384.0),
             [
                 cx.panel(0, PanelConstraints::default(), label("One").height(200.0)),
                 cx.handle(0, false, false),

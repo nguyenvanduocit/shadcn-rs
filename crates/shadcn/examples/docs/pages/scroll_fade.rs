@@ -109,27 +109,15 @@ pub fn render() -> Render {
             ))
             .child(demo(
                 "ScrollFadeRTLDemo.vue",
-                div()
+                frame()
                     .margin_x(Length::Auto)
-                    .display(Display::Grid)
                     .width(pct(100.0))
-                    .max_width(512.0)
-                    .gap(24.0)
-                    .grid_columns(Tracks::repeat(2, Track::Fr(1.0)))
-                    .child(labelled(
-                        frame().direction(Direction::Ltr).child(
-                            tags(TEAMS.iter().take(10), Tag::Chip)
-                                .mask(ScrollFade::new(Axis::Horizontal).start(true).end(true).size(None)),
-                        ),
-                        "dir=\"ltr\"",
-                    ))
-                    .child(labelled(
-                        frame().direction(Direction::Rtl).child(
-                            tags(RTL_TEAMS.iter(), Tag::Chip)
-                                .mask(ScrollFade::new(Axis::Horizontal).start(true).end(true).size(None)),
-                        ),
-                        "dir=\"rtl\"",
-                    )),
+                    .max_width(320.0)
+                    .direction(Direction::Rtl)
+                    .child(
+                        tags(RTL_TEAMS.iter(), Tag::Chip)
+                            .mask(ScrollFade::new(Axis::Horizontal).start(true).end(true).size(None)),
+                    ),
             ))
             .child(demo(
                 "ScrollFadeNoneDemo.vue",

@@ -28,12 +28,12 @@ const FILES: &[Node] = &[
         path: "app",
         children: &[
             Node::File {
-                name: "app.vue",
-                path: "app/app.vue",
+                name: "layout.tsx",
+                path: "app/layout.tsx",
             },
             Node::File {
-                name: "error.vue",
-                path: "app/error.vue",
+                name: "page.tsx",
+                path: "app/page.tsx",
             },
         ],
     },
@@ -45,13 +45,13 @@ const FILES: &[Node] = &[
                 name: "ui",
                 path: "components/ui",
                 children: &[Node::File {
-                    name: "Button.vue",
-                    path: "components/ui/Button.vue",
+                    name: "button.tsx",
+                    path: "components/ui/button.tsx",
                 }],
             },
             Node::File {
-                name: "LoginForm.vue",
-                path: "components/LoginForm.vue",
+                name: "login-form.tsx",
+                path: "components/login-form.tsx",
             },
         ],
     },
@@ -158,7 +158,7 @@ pub fn render() -> Render {
             .into_iter()
             .map(|p| (p, Signal::labeled("folder open", true)))
             .collect(),
-        selected: Signal::labeled("selected file", "components/ui/Button.vue"),
+        selected: Signal::labeled("selected file", "components/ui/button.tsx"),
     };
     page(
         "File tree",
@@ -179,11 +179,11 @@ pub fn render() -> Render {
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("default")?;
-    let (x, y) = s.locate("app.vue")?;
+    let (x, y) = s.locate("layout.tsx")?;
     s.hover(x, y);
-    s.frame("hover app.vue")?;
+    s.frame("hover layout.tsx")?;
     s.click(x, y);
-    s.frame("app.vue selected")?;
+    s.frame("layout.tsx selected")?;
     s.click_text("components")?;
     s.frame("components closed")?;
     Ok(())

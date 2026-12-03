@@ -113,7 +113,9 @@ pub fn render() -> Render {
             .gap(24.0)
             .child(demo(
                 "SelectDemo.vue",
-                select(fruit, |cx| vec![cx.value("Select a fruit"), fruits(cx).finish()]).width(180.0),
+                select(fruit, |cx| vec![cx.value("Select a fruit"), fruits(cx).finish()])
+                    .width(pct(100.0))
+                    .max_width(192.0),
             ))
             .child(demo(
                 "SelectMultipleDemo.vue",
@@ -136,7 +138,8 @@ pub fn render() -> Render {
                         .finish(),
                     ]
                 })
-                .width(280.0),
+                .width(pct(100.0))
+                .max_width(256.0),
             ))
             .child(section(
                 "Small, groups, separator, disabled item",

@@ -19,6 +19,13 @@ The table gives logical pixels and named radius/shadow steps. An equals sign rep
 
 | Field | Vega | Nova | Maia | Lyra | Mira | Luma | Rhea | Sera |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| input_group.addon_key (fill, padding_x) | muted, 4 | = | muted-foreground/10, 6 | = | muted-foreground/10, 4 | muted-foreground/10, 6 | muted-foreground/10, 6 | muted-foreground/10, 6 |
+| select.min_width | 144 | 144 | 144 | 144 | 128 | 144 | 144 | 144 |
+| item_small_padding (vertical px, horizontal adds 2) | 10 | 10 | 12 | 10 | 10 | 12 | 12 | 12 |
+| item_xs.inset_y (x = y + 2) | 8 | 8 | 10 | 8 | 8 | 10 | 8 | 10 |
+| item_xs.gap | 8 | 8 | 10 | 8 | 10 | 10 | 8 | 10 |
+| item_xs.content_gap | 0 | 0 | 2 | 0 | 2 | 2 | 2 | 2 |
+| item_xs.description_size | xs | xs | sm | xs | xs | sm | sm | sm |
 | nav.viewport / shadow | lg/sm | = | 2xl/2xl | none/sm | xl/md | 3xl/lg | 2xl/lg | none/md |
 | nav.padding / padding_right | 8/10 | 4/4 | 10/12 | 4/4 | 6/6 | 10/12 | 6/6 | 10/12 |
 | nav.trigger_padding | 16/8 | 10/6 | 18/10 | 10/6 | 10/6 | 18/10 | 10/6 | 18/10 |
