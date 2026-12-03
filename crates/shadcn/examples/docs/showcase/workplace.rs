@@ -1,4 +1,4 @@
-use crate::shell::frame;
+use super::frame;
 use gui::prelude::*;
 use gui::{Bind, Div, Element, Icon, Signal, TextField, div, text, text_bound};
 use shadcn::*;
@@ -552,5 +552,6 @@ pub fn onboarding() -> Element {
                 })
             })),
     )
+    .child(crate::page_toaster())
     .into_element()
 }

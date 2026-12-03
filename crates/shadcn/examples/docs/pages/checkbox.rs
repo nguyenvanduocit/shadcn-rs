@@ -1,6 +1,6 @@
 use gui::prelude::*;
 use gui::{Color, Modifiers, NamedKey, ScenarioError, Signal, div, text};
-use shadcn::{checkbox, label};
+use shadcn::{checkbox, inline_label as label};
 
 use crate::{Render, Shot, demo, page};
 

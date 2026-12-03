@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use gui::prelude::*;
 use gui::{ScenarioError, div};
-use shadcn::{ButtonSize, ButtonVariant, Toast, ToastKind, button, dialog, toast, toaster};
+use shadcn::{ButtonSize, ButtonVariant, Toast, ToastKind, button, dialog, toast};
 
 use crate::{Render, Shot, demo, motion_frames, page};
 
@@ -71,7 +71,7 @@ pub fn render() -> Render {
                     .trigger(outline("Dialog with toast")),
                 ),
             ));
-            column.hug(toaster());
+            column.hug(crate::page_toaster());
         })
         .gap(32.0),
     )

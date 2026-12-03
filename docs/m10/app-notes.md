@@ -292,3 +292,66 @@ Filed POST-RELEASE issue 261 for the missing pointer option picker in native sel
 Round-two verification ran the commands above. The app tests passed 26 plain and 26 cold. Smoke visited all eight routes, all 69 measure cases passed with zero regressions, and `tools/check.sh` passed. The release recorder and ffmpeg both exited 0. The replacement `target/app-video/app.mp4` contains 5,534 frames at 1920×1200 and 30 fps (3:04.47).
 
 Inspected the refreshed `app-show-stills.jpg` contact sheet from the encoded video, including all eight pages, the shortcut and the notification sheet. The refreshed `app-show-detail.jpg` shows the full chart baseline with ticks 0k–800k at 2:00.7, the zoomed baseline with ticks 250k–450k at 2:11.3, and both arrows centered beside the dark slide card at 3:00.3.
+
+## Superseded by APP-DOCS (D178)
+
+The docs window is the sample app. The component pages below expose their worked examples through “On this page”. The original sample had 26 ordinary tests and one ignored measurement. The docs target carries 26 corresponding ordinary tests and one ignored measurement.
+
+| Previous flow | Docs page and coverage |
+|---|---|
+| Root, sidebar navigation, breadcrumb and sidebar width | Introduction, Theming, Form and Table. The shell scenarios read the eight route links, introduction text, member form, initial customer count and main-column bounds. |
+| Dashboard tabs and activity context menu | Tabs → Revenue dashboard. Scenarios check panel content, action feedback and Escape. |
+| Account dropdown | Dropdown Menu. Billing shows its toast, Escape dismisses the reopened menu, and Profile opens the member form for editing. |
+| Command search and toast expiry | Header search and Sonner. Scenarios check filtering, closure, the route announcement, both action toasts and reopening via the shortcut while a toast is visible. |
+| Validate, submit, reset, current calendar month and email rule | Form → Member profile. Tests drive all controls, read accessibility state and check errors, focus, submission and reset. |
+| Field incident | The isolated driver opens the docs window, clicks Form in the sidebar and Member profile in the table of contents, types Ada and submits. Replay checks the value, source location, incident signature and report line. |
+| Customer window, stable sort, filtering, row detail and formatting | Table → Customer directory. Scenarios compare visible cells to independently derived records, scroll the 100,000-row window and dismiss two different customers' dialogs. Unit tests check deterministic generation and money formatting. |
+| Inbox triage and reply | Input Group → Inbox triage. Filter priority mail, reply and read the sent message. |
+| Streaming | Chat → Streaming summary. Advance the scenario clock through loading, first output and the completed reply. |
+| Telemetry interval and tick visibility | Chart → Telemetry explorer. Test the million-sample range, next interval, reset and both ends of the axis. |
+| Pair, revoke, change theme and preserve the selected palette | Input OTP → Device pairing. Tests enter six digits, confirm revocation in an alert dialog, and leave and return through the docs search. |
+| Onboarding and control placement | Carousel → Launch plan. Tests advance through all three steps and compare arrow centers to the card in light and dark schemes. |
+
+The DOCS-MEASURE mutation run used the same assertions as the release harness. Each of eight independent broken runs exited 101. A keyed remount on navigation tripped the shell setup check. Routing during the steady frame ran 721 bindings against zero. Opening the role selector during typing ran 11 extra bindings. Suppressing sort or filter left the wrong header or customer names. Suppressing either the row click or Escape broke the corresponding dialog assertion. Cloning one string per record raised comparison allocations from 10,003 to 100,003 across the two dataset sizes. The mutation hooks were removed after the run.
+
+The original app file references in issues 251–261 identify the historical implementation. Current equivalents for the controls and scrolling helpers are `examples/docs/showcase/form.rs` and `examples/docs/showcase_tests.rs`. Windowing and bound dialog titles are in `showcase/data.rs`, the shortcut and grouped command list are in `docs/mod.rs`, context actions are in `showcase/dashboard.rs`, the isolated field recorder is in `tests/support/field_submission.rs`, telemetry is in `showcase/workplace.rs`, and the pointer-and-key appearance walkthrough is in `examples/docs/record.rs`. Issue numbers and dispositions remain in the issue ledger.
+
+After the successful recording and still inspection, APP-DOCS removed `crates/shadcn/examples/app` and its Cargo target. `cargo metadata --locked --no-deps` lists `docs` and `stress` as the shadcn examples.
+
+`cargo run --release --locked -p shadcn --example docs -- --record` piped to ffmpeg with 1920×1200 RGBA input at 30 fps produced `target/app-video/docs.mp4`. Both processes exited 0. ffprobe reported 6,719 H.264 frames and 223.966667 seconds. The contact sheet `target/app-video/docs-stills.jpg` samples frames 100, 780, 1500, 2640, 3510, 4500, 5350 and 6380. They show the introduction, form errors, selected customer, open editor, open account menu, completed Calendar command, zoomed chart and Ocean blue in dark mode. Captions and key badges are visible in each scene.
+
+Verification ran locally on master. The 46 ordinary docs tests passed plain and cold, including all 26 migrated tests. After the concurrent motion referee was added, the unfiltered docs target reported those 46 passing and two motion tests failing. The cold rerun with `--skip motion_check::` passed all 46. `docs --inspect docs -e 'tree #docs-header'` rendered the shell and returned its 29 header nodes. The final `python3 tools/score.py --measure` exited 0 with 69 cases, zero regressions and zero failed commands. A transient overlay/toast-open rise to 12 returned to 11 in the isolated overlay harness. Formatting passed for the APP-DOCS files. The workspace-wide `tools/check.sh` retry exited 1 on other tasks' changes, including missing menu/popover methods in the chatcn gallery, public API snapshot drift and Clippy errors. See `docs/m10/app-docs-check-retry.log`.
+
+### APP-DOCS review verification
+
+| Mutation | Observed failure |
+|---|---|
+| Keep only the account menu's status update | Billing's toast was missing. Independently disabling Profile left the header on Dropdown Menu. |
+| Navigate from the palette without posting feedback | The expected “Opened Carousel” toast was missing. Independently disabling either action failed the check for its toast. |
+| Remove the Form worked section | Navigation failed to find “New member”. The field driver failed to find the “Member profile” table-of-contents link before it could record. |
+| Remove the Table worked section | The initial customer count was empty where the test expected “100000 of 100000 customers”. |
+
+Each broken run exited 101. The restored plain and cold suites each passed all 46 ordinary tests with `--skip motion_check`. Both also checked the chart ticks inside the docs reader at the worked example's actual height. The plain scoreboard passed its test-count ratchet with 3,321 tests.
+
+The earlier field failure occurred before submit during replay. The live session submitted Ada, but a frame between focus and typing replayed with one extra repaint. Waiting for that frame made the result sensitive to presentation timing. The driver now waits for the displayed page and the scroll into the form, then sends focus, edit and submit against that layout. The real submit callback checks the value in both runs. The revised sequence passed 12 cold runs at concurrency three and 32 at concurrency four. Engine issue 292 records the remaining divergence for inputs spaced across those presentations, with the sealed report and both digests.
+
+The docs measurement passed its assertions in debug and release builds. Compared with the 22:46 round-one baseline, the joint tree ran 394 bindings on navigation (previously 387), 571 on sort (406) and 1,692 on filter (1,197). Steady and typing stayed at zero. Sort and filter mount the table directly. The increases match the new reactive padding on its five cells per row across 33 and 99 replaced rows, respectively. Issue 293 records those counts for the style and performance owners.
+
+The first aggregate `python3 tools/score.py --measure` exited 1 with 37 cases, four regressions and three failed commands. The fourth regression was accordion opening, from three bindings to four. The retry completed all 69 cases and exited 0 against the appended rows, with one command still failing. Running the fifteen registered commands individually identified `data_measure::open_accordion_panel` as the only failure (exit 101, issue 310). The release docs command passed all six of its cases.
+
+The navigation control kept the round-two shell, sidebar click and Theming content identical in all four runs. It substituted the table constructors from `9855736b` at the token table on the Theming page.
+
+| Token table on the Theming page | Navigation bindings |
+|---|---:|
+| Current table and headers | 394 |
+| Previous table text styling | 393 |
+| Previous height and padding on all three headers | 388 |
+| Both previous constructors | 387 |
+
+All four runs recorded 34 setups and 42 unmounts. The table's text style accounts for one extra binding. Height and horizontal padding on Token, Light and Dark account for six. Removing the temporary control left the Theming page identical to its starting source.
+
+The 01:19 run had 68 distinct cases. Its single missing case, `relocate/four-flips`, comes from the GUI `components` test target. The `relocate` target emits `relocate/sibling-writes`, and `layer_policy` emits its own four-flips case. All three registration lines match `9855736b`. APP-DOCS changed only the registry's final app-to-docs command. Each GUI command passed independently, and the 01:31 aggregate contained all three rows. The earlier run's command stderr was unavailable.
+
+The 02:21 follow-up aggregate emitted 42 cases and reported four failed commands. The four commands missing rows (overflow, base, components and relocate) each passed on direct rerun. My final `python3 tools/score.py --measure` at `c748bbd7` exited 0 with 72 cases, zero regressions against the latest rows and zero failed commands. The registry had gained the GUI preset measurement. Both four-flips cases recorded 0 setups, 0 unmounts and 4 bindings. Sibling writes recorded 2 on lift and 2 on dock. Docs navigation still recorded 394 bindings against the round-one 387.
+
+On the resumed verification, the 46 ordinary docs tests passed again in both plain and cold modes, including the field replay. The eight overlay motion tests also passed in `tools/check.sh`. APP-DOCS files passed a separate rustfmt check. The full workspace check exited 1. It reported formatting differences in chatcn and gui, a compositor pattern missing `endpoint_time` and `endpoint_chunks` in `crates/gui/src/compositor/mod.rs` (E0027), and conflicting borrows in `crates/gui/src/paint.rs` (E0502).

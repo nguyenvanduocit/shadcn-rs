@@ -13,7 +13,7 @@ use shadcn::{
     table_row, theme,
 };
 
-use crate::shell::frame;
+use super::frame;
 
 /// How many customers the table holds.
 pub const ROWS: u32 = 100_000;
@@ -105,11 +105,6 @@ pub fn customer(id: u32) -> Customer {
     }
 }
 
-/// Every customer, in id order.
-pub fn customers() -> Vec<Customer> {
-    (0..ROWS).map(customer).collect()
-}
-
 /// `$1,234.56` for `cents`.
 pub fn money(cents: u64) -> String {
     let dollars = cents.checked_div(100).unwrap_or(0);
@@ -184,11 +179,11 @@ pub fn shown(all: &[Customer], query: &str, sort: Sort) -> Vec<u32> {
 /// The columns: ID, Name, Email, Spent, Status.
 fn tracks() -> [Track; 5] {
     [
-        Track::Px(96.0),
-        Track::Fr(1.5),
+        Track::Px(72.0),
+        Track::Fr(1.0),
         Track::Fr(2.0),
-        Track::Px(140.0),
-        Track::Px(120.0),
+        Track::Px(100.0),
+        Track::Px(88.0),
     ]
 }
 

@@ -4,9 +4,9 @@
 //! [`docs`]); `-- --docs-trace <dir>` walks them headless into `<dir>`;
 //! `-- --shots <dir> [page…] [--dark]` renders each page's script headless
 //! into `<dir>/<page>/` (PNG per step, overlay and layout dump beside it);
-//! `-- --demos [page…]` lists the shadcn-vue demos each page reproduces and
+//! `-- --demos [page…]` lists the native gallery fixtures on each page and
 //! `-- --verdict <dir> [page…] [--dark] [--color=N --shift=N --size=N --no-coverage]`
-//! judges them against shadcn-vue's own, forgiving what [`verdict::Tolerance`]
+//! judges them against the mapped React Radix or Vue example, forgiving what [`verdict::Tolerance`]
 //! says (`crates/shadcn/verdict/run.sh` runs both steps around the browser);
 //! `-- --clock` prints the instant the docs are at and its time zone
 //! ("<ms since the epoch> <IANA zone>", [`verdict::CLOCK_MS`]), which the
@@ -47,7 +47,16 @@
 
 mod bench;
 mod docs;
+#[cfg(test)]
+#[path = "../../tests/support/field_submission.rs"]
+mod field_submission;
+#[cfg(test)]
+mod motion_check;
 mod pages;
+mod record;
+mod showcase;
+#[cfg(test)]
+mod showcase_tests;
 mod text_sample;
 mod verdict;
 
@@ -111,6 +120,15 @@ fn host() -> Host {
     use_context::<Host>().unwrap_or_default()
 }
 
+/// Standalone pages own their notifications. Inside the docs the shell
+/// keeps one toaster mounted across route changes.
+fn page_toaster() -> Element {
+    match host() {
+        Host::Gallery => shadcn::toaster(),
+        Host::Docs => Element::Empty,
+    }
+}
+
 /// The name [`section`] gives its box; the docs drop a section whose content
 /// was only demos.
 pub const SECTION: &str = "section";
@@ -161,10 +179,9 @@ fn section_heading(title: gui::Text, content: impl IntoElement) -> Element {
         .into_element()
 }
 
-/// One shadcn-vue demo reproduced: `file` is its source,
-/// `apps/v4/components/demo/<file>` (e.g. `"ButtonDemo.vue"`). The verdict
-/// finds it by that name and lays it out at the width shadcn-vue's is shot at;
-/// the docs find it by that name too and centre it in its preview.
+/// One gallery fixture. Its stable name (e.g. `"ButtonDemo.vue"`) identifies
+/// the reference in `verdict/react/demos.tsv`. The verdict supplies the frame
+/// width shared with Chrome. The docs centre the fixture in their preview.
 pub fn demo(file: &'static str, content: impl IntoElement) -> Element {
     let d = div().named(file);
     match host() {
@@ -313,9 +330,9 @@ fn verdicts(
 /// [`Design`] const, and the const once it is built (M10 S9 builds vega's, S11 the other seven).
 pub const STYLES: [(&str, &str, Option<&Design>); 8] = [
     ("vega", "VEGA", Some(&VEGA)),
-    ("nova", "NOVA", None),
-    ("maia", "MAIA", None),
-    ("lyra", "LYRA", None),
+    ("nova", "NOVA", Some(&shadcn::design::NOVA)),
+    ("maia", "MAIA", Some(&shadcn::design::MAIA)),
+    ("lyra", "LYRA", Some(&shadcn::design::LYRA)),
     ("mira", "MIRA", None),
     ("luma", "LUMA", None),
     ("rhea", "RHEA", None),
@@ -546,6 +563,9 @@ fn main() {
         theme_signal();
     }
     match rest.split_first() {
+        Some((flag, _)) if flag == "--record" => {
+            record::record().unwrap_or_else(|e| fail(e.to_string()));
+        }
         Some((flag, tail)) if flag == "--shots" => {
             let Some((dir, only)) = tail.split_first() else {
                 eprintln!("usage: docs --shots <dir> [page…] [--style <name>] [--theme <spec>] [--dark]");

@@ -2,7 +2,7 @@ use gui::prelude::*;
 use gui::{Element, Modifiers, NamedKey, ScenarioError, TextField, div};
 use shadcn::{
     ButtonSize, ButtonVariant, Checks, FieldOrientation, FormEntry, FormField, OnChange, button, dialog, field,
-    field_description, field_error, field_group, field_label, form_submit, input, label, toaster,
+    field_description, field_error, field_group, field_label, form_submit, input, label,
 };
 
 use super::form_cards::{Json, Pre, submitted};
@@ -113,7 +113,7 @@ pub fn render() -> Render {
                         .child("Open Dialog"),
                 ),
             ));
-            column.hug(toaster());
+            column.hug(crate::page_toaster());
         })
         .gap(32.0),
     )

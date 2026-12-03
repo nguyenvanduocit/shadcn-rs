@@ -1,6 +1,6 @@
 use gui::prelude::*;
 use gui::{Color, Modifiers, NamedKey, ScenarioError, Signal, div, text};
-use shadcn::{label, switch};
+use shadcn::{inline_label as label, switch};
 
 use crate::{MOTION_MS, Render, Shot, demo, motion_frames, page, section};
 

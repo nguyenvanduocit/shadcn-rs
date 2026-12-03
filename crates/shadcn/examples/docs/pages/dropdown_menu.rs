@@ -16,15 +16,26 @@ pub fn render() -> Render {
     let panel = Signal::labeled("panel", false);
     let position = Signal::labeled("position", String::from("bottom"));
     let t = shadcn::use_theme();
-    let item = |name: &'static str| {
-        dropdown_menu_item(name, MenuItem::default())
-            .on_select(move |_| last.set(name.to_owned()))
-            .child(name)
+    let profile = gui::use_context::<crate::docs::MemberProfileLink>();
+    let action_item = |name: &'static str| {
+        let profile = profile.clone();
+        dropdown_menu_item(name, MenuItem::default()).on_select(move |_| {
+            last.set(name.to_owned());
+            if let Some(link) = &profile {
+                match name {
+                    "Billing" => {
+                        shadcn::toast::info("Billing is up to date");
+                    }
+                    "Profile" => link.open(),
+                    _ => {}
+                }
+            }
+        })
     };
+    let item = |name: &'static str| action_item(name).child(name);
     let with_shortcut = |name: &'static str, keys: &str| item(name).child(dropdown_menu_shortcut(keys));
     let with_icon = |glyph: Icon, name: &'static str| {
-        dropdown_menu_item(name, MenuItem::default())
-            .on_select(move |_| last.set(name.to_owned()))
+        action_item(name)
             .child(icon(glyph).text_color(move || t.color(shadcn::theme::ColorRole::MutedForeground)))
             .child(name)
     };

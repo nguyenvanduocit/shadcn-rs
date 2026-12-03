@@ -2,11 +2,9 @@
 
 shadcn/ui for `gui`, a native GUI in Rust (`crates/gui`): each shadcn/ui component, ported to Rust
 with the same look and behaviour in the vega style, shadcn/ui's default (ADR-0022 retired new-york-v4 as the
-reference). The source of truth is shadcn-vue's Reka base, `apps/v4/registry/bases/reka/ui/<name>/`, under the
-style sheet `apps/v4/registry/styles/style-vega.css`,
-in [unovue/shadcn-vue](https://github.com/unovue/shadcn-vue) (`verdict/fetch.sh`
-keeps a pinned sparse clone in `verdict/.shadcn-vue/`); its demos, which the gallery pages follow, are
-in `apps/v4/components/demo/<Name>Demo.vue` and `apps/v4/components/_internal/sink/`.
+reference). D185 takes the visual reference from shadcn React's `apps/v4/registry/bases/radix/ui`
+and `apps/v4/registry/styles/style-<name>.css`. The [demo map](verdict/react/demos.tsv) pairs
+gallery identifiers with React examples and records the shadcn-vue fallbacks.
 
 ## How a component is ported
 
@@ -131,6 +129,7 @@ own when it has no module, so every page starts with one.
 ```sh
 cargo run -p shadcn --example docs                          # the docs, in a window
 cargo run -p shadcn --example docs -- --docs-trace target/docs  # walked headless, a PNG per step
+cargo run --release -p shadcn --example docs -- --record | ffmpeg -f rawvideo -pixel_format rgba -video_size 1920x1200 -framerate 30 -i - -c:v libx264 -pix_fmt yuv420p docs.mp4
 ```
 
 The window is ui.shadcn.com/docs for this crate: Getting Started (this
@@ -262,7 +261,7 @@ signals made with `Signal::labeled` are read; numbers, `bool`, `char` and
 `String` are written. A failed command prints `error: …` and makes the run
 exit with 1.
 
-## Judging it against shadcn-vue
+## Judging the gallery against shadcn
 
 Wrap each shadcn-vue demo a page reproduces in `demo("<File>.vue", …)` (the
 file in `apps/v4/components/demo/`), one for one (`docs --demos [page…]`
@@ -272,7 +271,7 @@ lists them), then:
 crates/shadcn/verdict/run.sh button          # or several pages; --dark for dark
 ```
 
-`verdict/` is a small Vite app that mounts shadcn-vue's own demo (pinned
+`verdict/` is a small Vite app that mounts the mapped React example or Vue fallback (pinned
 checkout from `verdict/fetch.sh`, its `themes.ts` neutral tokens, the GUI's
 Inter and Geist Mono) at the same 768px width; `shoot.mjs` shoots it with
 agent-browser at 2×, and `docs --verdict` crops both to the ink, lays ours
@@ -295,7 +294,7 @@ score, grade, sizes) for tools. `side.png`, per demo under
 theirs, and theirs faded with differing pixels magenta, top to bottom.
 `run.sh --style <name> --theme <spec>` judges a style (vega by default) in a theme
 (`baseColor=zinc,theme=blue,radius=large`: shadcn's picker choices); the reference
-renders the base components under `.style-<name>`, as shadcn-vue's previews do, and
+renders the base components under `.style-<name>`, as shadcn's previews do, and
 `target/shadcn-verdict/index.html` (under `$CARGO_TARGET_DIR` when set) sets every style's report side by side
 (`run.sh --help`).
 

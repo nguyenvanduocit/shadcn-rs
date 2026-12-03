@@ -14,7 +14,7 @@ use shadcn::{
     select, slider, switch, textarea, theme, toast,
 };
 
-use crate::shell::frame;
+use super::frame;
 
 const DEFAULT_SEATS: f64 = 5.0;
 const DEFAULT_NEWSLETTER: bool = true;
@@ -70,7 +70,7 @@ pub fn body() -> Element {
             toast::error("Fix the errors in the form");
         }
         #[cfg(test)]
-        crate::tests::field_submit_probe(&name.control().text());
+        crate::field_submission::field_submit_probe(&name.control().text());
     };
     let reset = move || {
         form_reset(&[&name, &email, &bio, &role, &framework, &plan, &terms, &start]);

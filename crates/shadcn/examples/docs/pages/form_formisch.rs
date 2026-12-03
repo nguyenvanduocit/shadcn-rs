@@ -2,7 +2,6 @@
 //! submit and again on every input after it.
 
 use gui::ScenarioError;
-use shadcn::toaster;
 
 use super::form_cards::{self, Cards, Files, Library};
 use crate::{Render, Shot, page};
@@ -21,7 +20,7 @@ const FILES: Files = Files {
 
 pub fn render() -> Render {
     let cards = Cards::new(Library::Formisch);
-    page("Form (Formisch)", cards.view(&FILES).child(toaster()))
+    page("Form (Formisch)", cards.view(&FILES).child(crate::page_toaster()))
 }
 
 pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {

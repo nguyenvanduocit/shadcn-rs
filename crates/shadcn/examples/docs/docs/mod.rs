@@ -114,6 +114,22 @@ impl Nav {
     }
 }
 
+/// The link from the account menu into the Form page's worked example.
+#[derive(Clone)]
+pub(crate) struct MemberProfileLink {
+    nav: Nav,
+    route: Route,
+    shell: gui::component::Owner,
+}
+
+impl MemberProfileLink {
+    pub(crate) fn open(&self) {
+        self.nav.go(self.route);
+        let nav = self.nav.clone();
+        self.shell.after_layout(move || nav.reveal(key_of("worked-example")));
+    }
+}
+
 /// The search palette: a command list over every page, in a dialog. Each
 /// opening mounts a fresh command, its search empty and focused.
 #[derive(Clone)]
@@ -168,6 +184,22 @@ impl Docs {
     }
 
     fn render(&self) -> Element {
+        let docs = self.clone();
+        gui::component::once::component(move || docs.shell())
+            .named("docs-shell")
+            .into_element()
+    }
+
+    fn shell(&self) -> Element {
+        if let Some(i) = self.catalog.entries.iter().position(|entry| entry.page.name == "form")
+            && let Some(shell) = gui::component::Owner::current()
+        {
+            gui::provide(MemberProfileLink {
+                nav: self.nav.clone(),
+                route: Route::Page(i),
+                shell,
+            });
+        }
         let app = self.clone();
         let current = self.nav.route;
         let reload = self.reload;
@@ -206,6 +238,7 @@ impl Docs {
                 },
             ))
             .child(self.palette())
+            .child(shadcn::toaster())
             .into_element()
     }
 
@@ -404,6 +437,7 @@ impl Docs {
             CommandSection::group(Some("Getting Started"), titled(&self.catalog.getting_started)),
             CommandSection::Separator,
             CommandSection::group(Some("Components"), titled(&self.catalog.components)),
+            CommandSection::group(Some("Actions"), ["Show a toast", "Sign out"].map(CommandItem::new)),
             CommandSection::empty("No results found."),
         ]);
         let routes: Vec<(String, Route)> = self
@@ -427,8 +461,13 @@ impl Docs {
         let on_select = move |item: CommandItem| {
             if let Some(&(_, route)) = routes.iter().find(|(t, _)| *t == item.value) {
                 nav.go(route);
-                open.set(false);
+                shadcn::toast(format!("Opened {}", item.value));
+            } else if item.value == "Show a toast" {
+                shadcn::toast::success("Hello from the command palette");
+            } else if item.value == "Sign out" {
+                shadcn::toast("Signed out");
             }
+            open.set(false);
         };
         let row = move |item: &CommandItem, row: Div| {
             let glyph = glyphs
@@ -461,7 +500,12 @@ impl Docs {
 /// `setup` runs first on the UI thread, where the app's state lives
 /// (ADR-0015), to provide what the docs read (the theme).
 pub fn run(debug: gui::DebugTools, setup: impl FnOnce() + Send + 'static) -> ! {
-    let options = RunOptions::default().debug(debug);
+    // gui::run's environment fallback has no calling-crate identity. An
+    // explicit config replaces that fallback in the same recorder.
+    let field = std::env::var_os("GUI_FIELD")
+        .filter(|directory| !directory.is_empty())
+        .map(|directory| gui::field::FieldConfig::new(directory, gui::field::app!()));
+    let options = RunOptions::default().debug(debug).field(field);
     gui::run(
         "shadcn-rs docs",
         move || {
@@ -499,6 +543,12 @@ fn click_node(s: &mut Scenario, what: &str, pick: impl Fn(&[FrameNode], usize) -
         .ok_or_else(|| ScenarioError::TextNotFound(what.to_owned()))?;
     s.click(b.x + b.width / 2.0, b.y + b.height / 2.0);
     Ok(())
+}
+
+/// Click a section in the reader's table of contents.
+#[cfg(test)]
+pub(super) fn click_toc(s: &mut Scenario, label: &str) -> Result<(), ScenarioError> {
+    click_node(s, label, |n, i| within(n, i, "docs-toc") && shows(n, i, label))
 }
 
 /// Whether node `i` is, or is inside, the node named `name`.
@@ -684,6 +734,13 @@ fn page_view(catalog: Rc<Catalog>, nav: Nav, verdicts: Signal<Rc<Verdicts>>, i: 
         };
         let lifted = lift::lift((entry.page.render)());
         let mut parts = component::parts(entry, lifted, verdicts);
+        if let Some((title, render)) = crate::showcase::example(entry.page.name) {
+            parts.push(PageSection::new(
+                "worked-example",
+                Some(title),
+                div().height(680.0).child(gui::component::once::component(render)),
+            ));
+        }
         parts.push(PageSection::new("pager", None, pager(&catalog, &nav, Route::Page(i))));
         body(&nav, parts).into_element()
     })

@@ -1,6 +1,6 @@
 use gui::prelude::*;
 use gui::{Color, Modifiers, NamedKey, ScenarioError, Signal, div, text};
-use shadcn::{label, radio_group};
+use shadcn::{inline_label as label, radio_group};
 
 use crate::{Render, Shot, demo, page, section};
 

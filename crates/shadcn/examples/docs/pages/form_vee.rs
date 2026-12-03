@@ -6,7 +6,7 @@ use gui::prelude::*;
 use gui::{Color, Div, Icon, InputType, ScenarioError, TextField, div, icon, text};
 use shadcn::{
     ButtonSize, ButtonVariant, FieldOrientation, FormField, InputGroupAlign, button, field, field_error, field_group,
-    field_label, form_reset, form_submit, input_group, input_group_addon, input_group_input, progress, toaster,
+    field_label, form_reset, form_submit, input_group, input_group_addon, input_group_input, progress,
 };
 
 use super::form_cards::{self, Cards, Files, Json, Library, Pre, failing, submitted};
@@ -139,7 +139,7 @@ impl PasswordCard {
                     header
                         .border_bottom(1.0)
                         .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
-                        .padding_bottom(24.0)
+                        .padding_bottom(|| shadcn::use_design().density().card.padding)
                         .title("Create Password")
                         .description("Choose a strong password to secure your account.")
                 })
@@ -171,7 +171,7 @@ impl PasswordCard {
                     footer
                         .border_top(1.0)
                         .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
-                        .padding_top(24.0)
+                        .padding_top(|| shadcn::use_design().density().card.padding)
                         .child(
                             field(FieldOrientation::Vertical, false)
                                 .child(
@@ -208,7 +208,7 @@ pub fn render() -> Render {
         cards
             .view(&FILES)
             .child(demo("VeeValidatePasswordDemo.vue", password.view()))
-            .child(toaster()),
+            .child(crate::page_toaster()),
     )
 }
 

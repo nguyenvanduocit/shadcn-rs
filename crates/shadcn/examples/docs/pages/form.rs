@@ -7,7 +7,7 @@ use gui::{ScenarioError, Signal, TextField, div};
 use shadcn::{
     Button, ButtonSize, ButtonVariant, FieldOrientation, FormField, NumberFormat, Unset, button, field,
     field_description, field_error, field_group, field_label, form_control, form_description, form_item, form_label,
-    form_message, form_submit, input, native_select, native_select_option, number_field, textarea, toaster,
+    form_message, form_submit, input, native_select, native_select_option, number_field, textarea,
 };
 
 use super::form_cards::{Json, Library, Pre, failing, is_email, submitted};
@@ -232,7 +232,7 @@ pub fn render() -> Render {
                         .min(0.0)
                         .format(NumberFormat::currency("EUR", true))
                         .label_style(|label| label.line_height(gui::LineHeight::Relative(1.375)))
-                        .gap(12.0),
+                        .gap(|| shadcn::use_design().density().field_gap),
                     )
                     .child(field_description("Enter value between 10 and 5000."))
                     .child(field_error(move || payment.errors())),
@@ -257,7 +257,7 @@ pub fn render() -> Render {
             .child(demo("InputFormAutoAnimate.vue", animate_form))
             .child(demo("NativeSelectFormDemo.vue", native_select_form))
             .child(demo("NumberFieldFormDemo.vue", number_form))
-            .child(toaster()),
+            .child(crate::page_toaster()),
     )
 }
 

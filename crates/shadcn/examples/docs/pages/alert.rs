@@ -6,6 +6,7 @@ use crate::{Render, Shot, demo, page, section};
 
 pub fn render() -> Render {
     let destructive = AlertVariant::Destructive;
+    let design = shadcn::use_design();
     page(
         "Alert",
         gui::column(|lay| {
@@ -34,10 +35,9 @@ pub fn render() -> Render {
                                 description
                                     .child(text("Please verify your billing information and try again."))
                                     .child(
-                                        // The paragraph's `mb-4` (style-vega.css:62) and the
-                                        // list's `mt-2` collapse to 16.
+                                        // The paragraph margin collapses with the list's 8 px top margin.
                                         div()
-                                            .margin_top(16.0)
+                                            .margin_top(move || design.alert().paragraph_gap.max(8.0))
                                             .display(Display::Flex)
                                             .flex_direction(FlexDirection::Column)
                                             .gap(4.0)

@@ -105,33 +105,31 @@ pub fn render() -> Render {
                             ),
                         ),
                     )
-                    .child(
-                        // `--radius: 9999px`: the group (`rounded-md`) and its
-                        // first button (`calc(var(--radius) - 5px)`) follow it.
-                        input_group(input_group_input(&f[13]))
-                            .radius(9999.0 * 0.8)
-                            .addon(
-                                input_group_addon(START).button(
-                                    input_group_button(ButtonVariant::Secondary, InputGroupButtonSize::IconXs)
-                                        .radius(9999.0 - 5.0)
-                                        .child(icon(Icon::Info)),
-                                ),
-                            )
-                            .addon(
-                                input_group_addon(START)
-                                    .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
-                                    .padding_left(6.0)
-                                    .child("https://"),
-                            )
-                            .addon(
-                                input_group_addon(END).button(
-                                    input_group_button(ButtonVariant::Ghost, InputGroupButtonSize::IconXs)
-                                        .radius(9999.0)
-                                        .on_click(move |_| fav.update(|v| *v = !*v))
-                                        .child(icon(Icon::Star)),
-                                ),
-                            ),
-                    )
+                    .child(shadcn::with_theme(|theme| theme.radius = 9999.0, {
+                        let secure = f[13];
+                        move || {
+                            input_group(input_group_input(&secure))
+                                .addon(
+                                    input_group_addon(START).button(
+                                        input_group_button(ButtonVariant::Secondary, InputGroupButtonSize::IconXs)
+                                            .child(icon(Icon::Info)),
+                                    ),
+                                )
+                                .addon(
+                                    input_group_addon(START)
+                                        .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
+                                        .padding_left(6.0)
+                                        .child("https://"),
+                                )
+                                .addon(
+                                    input_group_addon(END).button(
+                                        input_group_button(ButtonVariant::Ghost, InputGroupButtonSize::IconXs)
+                                            .on_click(move |_| fav.update(|v| *v = !*v))
+                                            .child(icon(Icon::Star)),
+                                    ),
+                                )
+                        }
+                    }))
                     .child(
                         input_group(input_group_input(&f[14]).placeholder("Type to search...")).addon(
                             input_group_addon(END).button(
@@ -193,15 +191,12 @@ pub fn render() -> Render {
                         input_group(input_group_input(&f[20]).placeholder("Enter file name"))
                             .addon(input_group_addon(END).button(ghost_icon(Icon::Ellipsis))),
                     )
-                    .child(
-                        // `--radius: 1rem`: the group (`rounded-md`) and its
-                        // button (`calc(var(--radius) - 5px)`) follow it.
-                        input_group(input_group_input(&f[21]).placeholder("Enter search query"))
-                            .radius(16.0 * 0.8)
-                            .addon(
+                    .child(shadcn::with_theme(|theme| theme.radius = 16.0, {
+                        let query = f[21];
+                        move || {
+                            input_group(input_group_input(&query).placeholder("Enter search query")).addon(
                                 input_group_addon(END).button(
                                     input_group_button(ButtonVariant::Ghost, InputGroupButtonSize::Xs)
-                                        .radius(16.0 - 5.0)
                                         // `!pr-1.5`: important, so it beats `has-[>svg]:px-2`
                                         // too (the `xs` size pads the same with an icon).
                                         .padding_right(6.0)
@@ -210,8 +205,9 @@ pub fn render() -> Render {
                                         .child("Search In...")
                                         .child(icon(Icon::ChevronDown).size(12.0)),
                                 ),
-                            ),
-                    ),
+                            )
+                        }
+                    })),
             ))
             .child(demo(
                 "InputGroupWithSpinner.vue",
@@ -221,20 +217,15 @@ pub fn render() -> Render {
                     .max_width(384.0)
                     .gap(16.0)
                     .child(
-                        input_group(input_group_input(&f[23]).placeholder("Searching...").disabled(true))
+                        input_group(input_group_input(&f[23]).placeholder("Searching..."))
                             .addon(input_group_addon(END).child(spinner())),
                     )
                     .child(
-                        input_group(input_group_input(&f[24]).placeholder("Processing...").disabled(true))
+                        input_group(input_group_input(&f[24]).placeholder("Processing..."))
                             .addon(input_group_addon(START).child(spinner())),
                     )
                     .child(
-                        input_group(
-                            input_group_input(&f[25])
-                                .placeholder("Saving changes...")
-                                .disabled(true),
-                        )
-                        .addon(
+                        input_group(input_group_input(&f[25]).placeholder("Saving changes...")).addon(
                             input_group_addon(END)
                                 .child(input_group_text().child("Saving..."))
                                 .child(spinner()),
@@ -242,19 +233,15 @@ pub fn render() -> Render {
                     )
                     .child(
                         // `<LoaderIcon class="animate-spin" />`: one linear turn per second.
-                        input_group(
-                            input_group_input(&f[26])
-                                .placeholder("Refreshing data...")
-                                .disabled(true),
-                        )
-                        .addon(input_group_addon(START).child(spinner_of(Icon::Loader)))
-                        .addon(
-                            input_group_addon(END).child(
-                                input_group_text()
-                                    .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
-                                    .child("Please wait..."),
+                        input_group(input_group_input(&f[26]).placeholder("Refreshing data..."))
+                            .addon(input_group_addon(START).child(spinner_of(Icon::Loader)))
+                            .addon(
+                                input_group_addon(END).child(
+                                    input_group_text()
+                                        .text_color(crate::palette_color(shadcn::theme::ColorRole::MutedForeground))
+                                        .child("Please wait..."),
+                                ),
                             ),
-                        ),
                     ),
             ))
             .child(demo(

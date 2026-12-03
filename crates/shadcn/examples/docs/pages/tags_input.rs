@@ -89,7 +89,7 @@ pub fn render() -> Render {
                 .width(pct(100.0))
                 .suffix(trigger)
         });
-    let with_listbox = command().search(search).child(picker);
+    let with_listbox = command().padding(0.0).search(search).child(picker);
     page(
         "Tags Input",
         div()

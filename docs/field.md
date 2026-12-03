@@ -16,6 +16,8 @@ Close the window normally to seal the report. An unexplained missing trailer can
 
 ## Replay
 
+To record the docs app, run `GUI_FIELD=field-reports cargo run --release -p shadcn --example docs`, interact with a form, and close the window. Use the same docs executable when replaying its report.
+
 Run the same build on a machine with the same fonts and locale.
 
 ```sh

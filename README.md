@@ -27,11 +27,12 @@ list costs what a screenful does. A steady frame runs no bindings. Time and rand
 
 ```sh
 cargo run --release -p shadcn --example docs     # the docs and every component, in a window
+cargo run --release -p shadcn --example docs -- --record | ffmpeg -f rawvideo -pixel_format rgba -video_size 1920x1200 -framerate 30 -i - -c:v libx264 -pix_fmt yuv420p docs.mp4
 ```
 
 ## Proving it
 
-Each port is judged against shadcn-vue's own demo rendered in a browser, and each page is timed headless:
+Each port is judged against its mapped shadcn React example or Vue fallback rendered in Chrome, and each page is timed headless:
 
 ```sh
 crates/shadcn/verdict/run.sh button              # a score from 0 to 100 per demo (Node, agent-browser)

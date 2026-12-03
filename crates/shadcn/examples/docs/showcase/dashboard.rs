@@ -9,7 +9,7 @@ use shadcn::{
     context_menu_label, context_menu_separator, context_menu_shortcut, context_menu_trigger, tabs, theme, toast,
 };
 
-use crate::shell::frame;
+use super::frame;
 
 /// Each month: its first day (days since Jan 1), tick, label, this year and last.
 const MONTHS: [(f32, &str, &str, f32, f32); 6] = [
@@ -63,6 +63,7 @@ pub fn body() -> Element {
             .child(figures)
             .child(tabs),
     )
+    .child(crate::page_toaster())
     .into_element()
 }
 

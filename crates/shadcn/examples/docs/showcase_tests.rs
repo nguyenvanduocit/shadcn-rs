@@ -1,39 +1,38 @@
-//! The app's flows, each a scenario read from the real output: the frame's
-//! nodes and their text, never the app's signals. Every scenario runs with
-//! the cold check on (each step matches a cold build); `GUI_COLD_CHECK=1`
-//! turns it on for the scenarios' own frames as well.
-
-use std::time::Duration;
-
+mod measure;
+use crate::showcase::data::{Customer, ROWS, customer, money};
 use gui::inspect::OUTSIDE;
 use gui::layout::{Content, FrameNode};
-use gui::{Bounds, Modifiers, NamedKey, Scenario};
+use gui::prelude::*;
+use gui::{Bounds, Modifiers, NamedKey, Scenario, div};
+use std::time::Duration;
+const SIZE: (u32, u32) = (1280, 800);
 
-use crate::data::{Customer, ROWS, customer, money};
-use crate::shell::Route;
-use crate::{SIZE, shell};
-
-#[global_allocator]
-static HEAP: gui::heap::Counting = gui::heap::COUNTING;
-
-// ---------------------------------------------------------------- helpers
-
-/// The app in a scenario. Scenarios run side by side: ENGFIX (issue 114) fixed
-/// the chunk cold check under parallel tests, so no process-wide lock is needed.
-fn scenario() -> Scenario {
-    let mut s = Scenario::measuring(shell::app, SIZE.0, SIZE.1, 1.0).expect("a scenario");
-    s.check_cold(true);
-    s.settle().expect("settled");
-    s
+fn fixture(page: &'static str) -> Scenario {
+    let (_, body) = crate::showcase::example(page).expect("worked example");
+    let mut scene = Scenario::measuring(
+        move || {
+            gui::component::once::component(move || {
+                div()
+                    .size(pct(100.0))
+                    .child(body())
+                    .when(page == "form", |d| d.child(shadcn::toaster()))
+                    .into_element()
+            })
+            .into_element()
+        },
+        SIZE.0,
+        SIZE.1,
+        1.0,
+    )
+    .expect("page");
+    scene.check_cold(true);
+    settle(&mut scene);
+    scene
 }
 
-/// ⌘ on macOS, Ctrl elsewhere.
-fn primary() -> Modifiers {
-    Modifiers::default()
-        .command(cfg!(target_os = "macos"))
-        .control(!cfg!(target_os = "macos"))
+fn every_customer() -> Vec<Customer> {
+    (0..ROWS).map(customer).collect()
 }
-
 fn settle(s: &mut Scenario) {
     s.settle().expect("settled");
 }
@@ -115,7 +114,7 @@ fn reveal(s: &mut Scenario, name: &str) {
         } else {
             return;
         };
-        let page = bounds_of(s, "page");
+        let page = bounds_of(s, "showcase");
         s.hover(page.x + 8.0, page.y + page.height / 2.0);
         s.wheel(dy);
         settle(s);
@@ -176,181 +175,10 @@ fn built_rows(s: &Scenario) -> usize {
     s.last().nodes.iter().filter(|n| n.name == Some("data-row")).count()
 }
 
-fn go(s: &mut Scenario, route: Route) {
-    click_named(s, route.id());
-}
-
-/// Counts include dispatch and the following real frame.
-#[derive(Default)]
-struct Work {
-    setups: u64,
-    unmounts: u64,
-    bindings: u64,
-    alloc: u64,
-}
-
-impl Work {
-    fn step(&mut self, s: &mut Scenario, edit: impl FnOnce(&mut Scenario)) {
-        let before = gui::component::stats();
-        let (report, heap) = gui::heap::measure(|| {
-            edit(s);
-            s.frame("edit").expect("frame")
-        });
-        let after = gui::component::stats();
-        self.setups = self
-            .setups
-            .checked_add(after.setups.checked_sub(before.setups).expect("monotonic setups"))
-            .expect("setup count");
-        self.unmounts = self
-            .unmounts
-            .checked_add(after.unmounts.checked_sub(before.unmounts).expect("monotonic unmounts"))
-            .expect("unmount count");
-        self.bindings = self.bindings.checked_add(report.bindings).expect("binding count");
-        self.alloc = self
-            .alloc
-            .checked_add(heap.expect("counting allocator").allocations)
-            .expect("allocation count");
-        assert!(!report.setups.contains(&"app-shell"), "shell remounted");
-    }
-
-    fn print(&self, case: &str) {
-        println!(
-            "\nAPP-MEASURE {case}: setups {} unmounts {} bindings {} alloc {}",
-            self.setups, self.unmounts, self.bindings, self.alloc
-        );
-    }
-}
-
-fn measure_app(rows: u32, print: bool) -> [u64; 2] {
-    let mut s = Scenario::measuring(move || shell::with_customers(rows), SIZE.0, SIZE.1, 1.0).expect("app");
-    assert!(s.frame("mount").expect("frame").setups.contains(&"app-shell"));
-    let mut nav = Work::default();
-    let mut route = |s: &mut Scenario, title| nav.step(s, |s| s.click_text(title).expect("route"));
-    route(&mut s, "Form");
-    click_named(&mut s, "name");
-    let mut typing = Work::default();
-    typing.step(&mut s, |s| s.type_text("A"));
-    assert!(shows(&s, "A"));
-    assert_eq!((typing.setups, typing.unmounts, typing.bindings), (0, 0, 0));
-    route(&mut s, "Data");
-    let mut sort = Work::default();
-    sort.step(&mut s, |s| s.click_text("Name").expect("sort"));
-    assert!(shows(&s, "Name ↑"));
-    click_named(&mut s, "filter");
-    let mut filter = Work::default();
-    filter.step(&mut s, |s| s.type_text("Olivia Smith"));
-    assert!(built_rows(&s) > 0 && built_rows(&s) < 100);
-    let row = table_rows(&s)[0][2].clone();
-    let mut dialog = Work::default();
-    dialog.step(&mut s, |s| s.click_text(&row).expect("row"));
-    assert!(shows(&s, "Close"));
-    dialog.step(&mut s, |s| s.press(NamedKey::Escape, Modifiers::default()));
-    assert!(!shows(&s, "Close"));
-    route(&mut s, "Dashboard");
-    assert!(shows(&s, "Revenue"));
-    settle(&mut s);
-    let mut steady = Work::default();
-    steady.step(&mut s, |_| {});
-    assert_eq!(steady.bindings, 0);
-    let [sort_alloc, filter_alloc] = [sort.alloc, filter.alloc];
-    if print {
-        for (case, work) in [
-            ("navigate", nav),
-            ("type", typing),
-            ("sort", sort),
-            ("filter", filter),
-            ("dialog", dialog),
-            ("steady", steady),
-        ] {
-            work.print(case);
-        }
-    }
-    [sort_alloc, filter_alloc]
-}
-
-#[test]
-#[ignore = "score.py --measure"]
-fn app_measure() {
-    // The view scans records for matches. Its allocation count must be
-    // identical at both scales, independently of which visible rows move.
-    let all = every_customer();
-    for query in ["", "Olivia Smith"] {
-        let allocations = |records: &[Customer]| {
-            let (_, heap) = gui::heap::measure(|| {
-                crate::data::shown(
-                    records,
-                    query,
-                    crate::data::Sort {
-                        column: crate::data::Column::Name,
-                        ascending: true,
-                    },
-                )
-            });
-            heap.expect("counting allocator").allocations
-        };
-        assert_eq!(allocations(&all[..10_000]), allocations(&all));
-    }
-    let small = measure_app(10_000, false);
-    let large = measure_app(ROWS, true);
-    for (a, b) in small.into_iter().zip(large) {
-        assert!(a.abs_diff(b) < 1000, "viewport work changed with row count: {a} -> {b}");
-    }
-}
-
-/// The referee's table: every customer, made again here.
-fn every_customer() -> Vec<Customer> {
-    (0..ROWS).map(customer).collect()
-}
-
-// ---------------------------------------------------------------- shell
-
-/// The window's root builds: the shell, its sidebar and the dashboard.
-#[test]
-fn the_root_builds() {
-    let s = scenario();
-    for r in Route::ALL {
-        assert!(shows(&s, r.title()), "{} in the sidebar", r.title());
-    }
-    assert!(shows(&s, "Total Revenue"), "the dashboard is the first page");
-}
-
-/// The sidebar goes to every page and back; the breadcrumb follows.
-#[test]
-fn sidebar_navigates_between_all_pages() {
-    let mut s = scenario();
-    go(&mut s, Route::Form);
-    assert!(shows(&s, "New member"), "the form page");
-    assert!(!shows(&s, "Total Revenue"), "the dashboard is gone");
-    assert!(text_in(&s, "app-header").contains("Form"), "the breadcrumb names it");
-    go(&mut s, Route::Data);
-    assert!(shows(&s, "Customers"), "the data page");
-    assert_eq!(text_in(&s, "data-count"), format!("{ROWS} of {ROWS} customers"));
-    assert!(text_in(&s, "app-header").contains("Data"));
-    go(&mut s, Route::Dashboard);
-    assert!(shows(&s, "Total Revenue"));
-    assert!(!shows(&s, "Customers"));
-}
-
-#[test]
-fn collapsing_and_expanding_the_sidebar_resizes_the_page() {
-    let mut s = scenario();
-    let width = bounds_of(&s, "page").width;
-    click_named(&mut s, "sidebar-trigger");
-    s.wait(Duration::from_millis(500));
-    settle(&mut s);
-    assert!(bounds_of(&s, "page").width > width);
-    click_named(&mut s, "sidebar-trigger");
-    s.wait(Duration::from_millis(500));
-    settle(&mut s);
-    assert_eq!(bounds_of(&s, "page").width, width);
-}
-
-// ---------------------------------------------------------------- dashboard
-
 /// The dashboard's tabs: Overview shows the chart, Activity the list.
 #[test]
 fn tabs_switch_between_overview_and_activity() {
-    let mut s = scenario();
+    let mut s = fixture("tabs");
     assert!(shows(&s, "Revenue") && !shows(&s, "Recent Activity"));
     click_text(&mut s, "Activity");
     assert!(shows(&s, "Recent Activity"), "the activity panel");
@@ -369,7 +197,7 @@ fn open_context_menu(s: &mut Scenario) {
 /// choice runs and closes it, Escape closes it.
 #[test]
 fn context_menu_opens_chooses_and_closes() {
-    let mut s = scenario();
+    let mut s = fixture("tabs");
     click_text(&mut s, "Activity");
     assert!(!shows(&s, "Export CSV"));
     open_context_menu(&mut s);
@@ -385,95 +213,193 @@ fn context_menu_opens_chooses_and_closes() {
     assert!(shows(&s, "Last action: Export CSV"), "nothing else ran");
 }
 
-// ---------------------------------------------------------------- header
+fn docs_scene() -> Scenario {
+    let root = std::rc::Rc::<dyn Fn() -> gui::Element>::from(crate::docs::app());
+    let mut scene = Scenario::measuring(move || root(), 1440, 900, 1.0).expect("docs");
+    settle(&mut scene);
+    scene
+}
 
-/// The account menu: opens, a choice runs and closes it, Escape closes it.
+fn named_click(s: &mut Scenario, name: &str) {
+    let b = bounds_of(s, name);
+    s.click(b.x + b.width / 2.0, b.y + b.height / 2.0);
+    settle(s);
+}
+
+fn shortcut(s: &mut Scenario) {
+    s.shortcut(
+        'k',
+        Modifiers::default()
+            .command(cfg!(target_os = "macos"))
+            .control(!cfg!(target_os = "macos")),
+    );
+    settle(s);
+}
+
+fn search_page(s: &mut Scenario, name: &str) {
+    shortcut(s);
+    type_text(s, name);
+    key(s, NamedKey::Enter);
+    assert!(text_in(s, "docs-header").contains(name));
+}
+
 #[test]
-fn dropdown_menu_opens_chooses_and_closes() {
-    let mut s = scenario();
+fn introduction_links_to_component_pages() {
+    let s = docs_scene();
+    assert!(text_in(&s, "docs-header").contains("Introduction"));
+    assert!(text_in(&s, "docs-main").contains("The colour tokens every component reads"));
+    for name in [
+        "Tabs",
+        "Form",
+        "Table",
+        "Input Group",
+        "Chat",
+        "Chart",
+        "Input OTP",
+        "Carousel",
+    ] {
+        assert!(text_in(&s, "sidebar").contains(name), "{name}");
+    }
+}
+
+#[test]
+fn dropdown_menu_selects_billing_then_escape_keeps_the_selection() {
+    let mut s = docs_scene();
+    search_page(&mut s, "Dropdown Menu");
+    crate::docs::click_toc(&mut s, "Demo").expect("account menu demo");
+    settle(&mut s);
     assert!(!shows(&s, "My Account"));
-    click_named(&mut s, "account");
-    assert!(shows(&s, "My Account") && shows(&s, "Billing"), "the menu is open");
+    click_text(&mut s, "Open");
+    assert!(shows(&s, "My Account") && shows(&s, "Billing"));
     click_text(&mut s, "Billing");
-    assert!(!shows(&s, "My Account"), "a choice closes the menu");
-    assert!(shows(&s, "Billing is up to date"), "the choice raised its toast");
-    click_named(&mut s, "account");
+    assert!(shows_part(&s, "Last action: Billing."));
+    assert!(!shows(&s, "My Account"));
+    assert!(shows(&s, "Billing is up to date"));
+    click_text(&mut s, "Open");
     assert!(shows(&s, "My Account"));
     key(&mut s, NamedKey::Escape);
-    assert!(!shows(&s, "My Account"), "Escape closes it");
-    click_named(&mut s, "account");
+    assert!(!shows(&s, "My Account"));
+    assert!(shows_part(&s, "Last action: Billing."));
+    click_text(&mut s, "Open");
     click_text(&mut s, "Profile");
-    assert!(shows(&s, "New member"), "Profile goes to the form");
+    assert!(text_in(&s, "docs-header").contains("Form"));
+    assert!(shows(&s, "New member"));
+    named_click(&mut s, "name");
+    type_text(&mut s, "Ada");
+    assert!(shows(&s, "Ada"));
 }
 
-/// ⌘K opens the palette; typing filters it; Enter runs the command (it
-/// navigates and raises a toast); Escape closes it.
 #[test]
-fn command_palette_filters_runs_and_closes() {
-    let mut s = scenario();
-    assert!(!shows(&s, "Command palette"));
-    s.shortcut('k', primary());
+fn sidebar_navigates_and_updates_breadcrumb() {
+    let mut s = docs_scene();
+    let sidebar_link = |s: &mut Scenario, label| {
+        let panel = bounds_of(s, "sidebar-content");
+        let middle = panel.y + panel.height / 2.0;
+        let (_, y) = s.locate(label).expect("sidebar link");
+        if y < panel.y || y >= panel.y + panel.height {
+            s.hover(panel.x + panel.width / 2.0, middle);
+            assert!(s.wheel(y - middle));
+            settle(s);
+        }
+        click_text(s, label);
+    };
+    for name in ["Theming", "Introduction", "Button"] {
+        sidebar_link(&mut s, name);
+        assert!(text_in(&s, "docs-header").contains(name));
+    }
+    sidebar_link(&mut s, "Form");
+    assert!(shows(&s, "New member"));
+    sidebar_link(&mut s, "Table");
+    assert_eq!(text_in(&s, "data-count"), "100000 of 100000 customers");
+    assert!(!shows(&s, "New member"));
+    sidebar_link(&mut s, "Introduction");
+    assert!(text_in(&s, "docs-main").contains("The colour tokens every component reads"));
+    assert!(!shows(&s, "Customers"));
+}
+
+#[test]
+fn collapsing_and_expanding_resizes_the_page() {
+    let mut s = docs_scene();
+    let width = bounds_of(&s, "docs-main").width;
+    named_click(&mut s, "sidebar-trigger");
+    s.wait(Duration::from_millis(500));
     settle(&mut s);
-    assert!(shows(&s, "Command palette"), "⌘K opens it");
-    assert!(shows(&s, "Go to Form") && shows(&s, "Go to Data") && shows(&s, "Show a toast"));
-    type_text(&mut s, "data");
-    assert!(shows(&s, "Go to Data"), "the match stays");
-    assert!(
-        !shows(&s, "Go to Form") && !shows(&s, "Show a toast"),
-        "the rest is filtered out"
-    );
+    assert!(bounds_of(&s, "docs-main").width > width);
+    named_click(&mut s, "sidebar-trigger");
+    s.wait(Duration::from_millis(500));
+    settle(&mut s);
+    assert_eq!(bounds_of(&s, "docs-main").width, width);
+}
+
+#[test]
+fn command_palette_filters_runs_and_reopens_empty() {
+    let mut s = docs_scene();
+    shortcut(&mut s);
+    type_text(&mut s, "Carousel");
+    let matches = text_in(&s, "docs-palette");
+    assert!(matches.contains("Carousel") && !matches.contains("Introduction") && !matches.contains("Show a toast"));
     key(&mut s, NamedKey::Enter);
-    assert!(!shows(&s, "Command palette"), "running a command closes it");
-    assert!(shows(&s, "Customers"), "it went to the data page");
-    assert!(shows(&s, "Opened Data"), "and said so");
-    s.shortcut('k', primary());
-    settle(&mut s);
-    assert!(shows(&s, "Command palette"));
-    assert!(shows(&s, "Go to Form"), "it opens with its search empty");
-    key(&mut s, NamedKey::Escape);
-    assert!(!shows(&s, "Command palette"), "Escape closes it");
-    // The header's search button opens it too.
-    click_named(&mut s, "search");
-    assert!(shows(&s, "Command palette"));
-    type_text(&mut s, "zzz");
+    assert!(text_in(&s, "docs-palette").is_empty());
+    assert!(shows(&s, "Opened Carousel"));
+    assert!(text_in(&s, "docs-header").contains("Carousel"));
+    for (command, feedback) in [
+        ("Show a toast", "Hello from the command palette"),
+        ("Sign out", "Signed out"),
+    ] {
+        shortcut(&mut s);
+        type_text(&mut s, command);
+        assert!(text_in(&s, "docs-palette").contains(command));
+        key(&mut s, NamedKey::Enter);
+        assert!(text_in(&s, "docs-palette").is_empty());
+        assert!(shows(&s, feedback));
+    }
+    named_click(&mut s, "docs-search");
+    assert!(text_in(&s, "docs-palette").contains("Introduction"));
+    type_text(&mut s, "zzzzzz");
     assert!(shows(&s, "No results found."));
     key(&mut s, NamedKey::Escape);
-    assert!(!shows(&s, "Command palette"));
+    assert!(!shows(&s, "No results found."));
 }
 
-/// A toast comes when an action runs and goes once its time is up.
 #[test]
-fn a_toast_appears_and_goes_away() {
-    let mut s = scenario();
-    s.shortcut('k', primary());
+fn round_trip_preserves_the_displayed_palette() {
+    let mut s = docs_scene();
+    search_page(&mut s, "Input OTP");
+    click_text(&mut s, "Device pairing");
+    let (x, y) = s.locate("Neutral").expect("theme selector");
+    s.click(x, y);
     settle(&mut s);
-    type_text(&mut s, "toast");
-    key(&mut s, NamedKey::Enter);
-    assert!(shows(&s, "Hello from the command palette"), "the toast is up");
-    s.wait(Duration::from_millis(3000));
-    settle(&mut s);
-    assert!(shows(&s, "Hello from the command palette"), "still up after 3s");
-    s.wait(Duration::from_millis(3000));
-    settle(&mut s);
-    assert!(
-        !shows(&s, "Hello from the command palette"),
-        "gone after its 4s and its exit"
-    );
+    key(&mut s, NamedKey::ArrowDown);
+    assert!(shows(&s, "Ocean blue"));
+    search_page(&mut s, "Carousel");
+    search_page(&mut s, "Input OTP");
+    assert!(shows(&s, "Ocean blue"));
 }
 
-// ---------------------------------------------------------------- form
+#[test]
+fn a_toast_appears_and_expires_while_a_shortcut_opens_the_palette() {
+    let mut s = docs_scene();
+    search_page(&mut s, "Sonner");
+    click_text(&mut s, "Show Toast");
+    assert!(shows(&s, "Event has been created"));
+    shortcut(&mut s);
+    assert!(text_in(&s, "docs-palette").contains("Introduction"));
+    s.wait(Duration::from_secs(3));
+    settle(&mut s);
+    assert!(shows(&s, "Event has been created"));
+    s.wait(Duration::from_secs(3));
+    settle(&mut s);
+    assert!(!shows(&s, "Event has been created"));
+}
 
 /// Submitting the empty form shows every rule's error and a toast; fixing
 /// each control (text, long text, select, combobox, radio, checkbox, switch,
 /// slider, date) and submitting again sends it.
 #[test]
 fn form_validates_then_submits() {
-    let mut s = scenario();
-    // Mid-November 2026 in every local time zone.
-    s.act("November calendar fixture", || {
-        gui::clock::set_wall_time(std::time::UNIX_EPOCH + Duration::from_secs(1_795_204_800))
-    });
-    go(&mut s, Route::Form);
+    let mut s = fixture("form");
+    let today = s.read(shadcn::CalendarDate::today);
+
     click_named(&mut s, "submit");
     for error in [
         "Name must be at least 2 characters.",
@@ -531,7 +457,7 @@ fn form_validates_then_submits() {
     click_text(&mut s, "Pick a date");
     assert!(shows(&s, "12"), "the calendar is open");
     click_text(&mut s, "12");
-    assert!(shows(&s, "November 12, 2026"));
+    assert!(shows(&s, &format!("{} 12, {}", today.month_name(), today.year())));
     assert!(!shows(&s, "Pick a start date."));
 
     // Slider: a press halfway along moves the value.
@@ -576,157 +502,18 @@ fn form_validates_then_submits() {
 
 #[test]
 fn picker_opens_at_the_current_month() {
-    let mut s = scenario();
+    let mut s = fixture("form");
     let day = s.read(shadcn::CalendarDate::today);
-    go(&mut s, Route::Form);
+
     click_text(&mut s, "Pick a date");
     assert!(shows(&s, &format!("{} {}", day.month_name(), day.year())));
 }
 
-#[derive(Debug)]
-struct Submitted(String);
-
-/// A clean report has no incident to reproduce. The isolated field fixture
-/// faults only after the typed value reaches the real submit handler.
-pub(super) fn field_submit_probe(name: &str) {
-    if std::env::var_os("APP_FIELD_FIXTURE").is_some() {
-        std::panic::panic_any(Submitted(name.to_owned()));
-    }
-}
-
-#[test]
-#[expect(
-    clippy::disallowed_methods,
-    clippy::disallowed_types,
-    reason = "test driver isolates the replay clock and reads the recorder's sealed disk output"
-)]
-fn field_replays_a_form_submission() {
-    use gui::compositor::input_log::Event;
-    use std::{fs, path::Path, process::Command, time::Instant};
-
-    if std::env::var_os("APP_FIELD_FIXTURE").is_none() {
-        let output = Command::new(std::env::current_exe().expect("test executable"))
-            .args(["--exact", "tests::field_replays_a_form_submission", "--nocapture"])
-            .env("APP_FIELD_FIXTURE", "1")
-            .output()
-            .expect("isolated replay process");
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        return;
-    }
-    // The isolated child owns this hook. Signatures omit both the panic
-    // payload and the source line, so observe them independently in each run.
-    let (send, observed) = std::sync::mpsc::channel();
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        if let Some(value) = info.payload().downcast_ref::<Submitted>()
-            && let Some(at) = info.location()
-        {
-            // A hook can outlive the driver during process teardown.
-            drop(send.send((value.0.clone(), format!("{}:{}", at.file(), at.line()))));
-        }
-        previous(info);
-    }));
-    let submit_location = |phase: &str| {
-        let (value, location) = observed
-            .try_recv()
-            .unwrap_or_else(|_| panic!("{phase} did not reach the submit probe"));
-        assert_eq!(value, "Ada", "{phase} submitted a different value");
-        assert!(observed.try_recv().is_err(), "{phase} submitted twice");
-        location
-    };
-    let size = (1280, 1100);
-    let mut reference = Scenario::measuring(shell::app, size.0, size.1, 1.0).expect("reference");
-    settle(&mut reference);
-    let form = reference.locate("Form").expect("route");
-    reference.click(form.0, form.1);
-    settle(&mut reference);
-    let name = reference.locate("Ada Lovelace").expect("name");
-    let submit = reference.locate("Submit").expect("submit");
-    drop(reference);
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../target/app-field-{}", std::process::id()));
-    fs::create_dir(&dir).expect("new fixture directory");
-    let config = gui::field::FieldConfig::new(&dir, gui::field::app!()).with_full_content();
-    let mut app = gui::offscreen(
-        || shell::app,
-        gui::RunOptions::default().field(Some(config)),
-        size,
-        1.0,
-        Duration::from_millis(16),
-    )
-    .expect("offscreen recorder");
-    let wait = |ready: &mut dyn FnMut() -> bool| {
-        let start = Instant::now();
-        while !ready() {
-            assert!(start.elapsed() < Duration::from_secs(15), "field recording timed out");
-            std::thread::sleep(Duration::from_millis(8));
-        }
-    };
-    wait(&mut || app.presented().commit > 0);
-    let click = |app: &mut gui::window::Offscreen, (x, y)| {
-        app.send(Event::Moved(x, y));
-        app.send(Event::Primary(true));
-        app.send(Event::Primary(false));
-    };
-    click(&mut app, form);
-    wait(&mut || {
-        app.presented()
-            .texts
-            .iter()
-            .any(|(_, text)| matches!(text.as_ref(), gui::compositor::ShownText::Field { multiline: true, .. }))
-    });
-    click(&mut app, name);
-    app.send(Event::Commit("Ada".to_owned()));
-    wait(&mut || {
-        app.presented().texts.iter().any(|(_, text)| {
-            matches!(
-                text.as_ref(), gui::compositor::ShownText::Field { content, .. } if content.as_ref() == "Ada"
-            )
-        })
-    });
-    click(&mut app, submit);
-    let report = || {
-        fs::read_dir(&dir).expect("reports").flatten().find_map(|entry| {
-            fs::read_to_string(entry.path())
-                .ok()
-                .filter(|log| log.contains(" incident panic "))
-        })
-    };
-    wait(&mut || report().is_some());
-    drop(app);
-    wait(&mut || report().is_some_and(|log| log.lines().last() == Some("end clean")));
-    let log = report().expect("sealed report");
-    fs::remove_dir_all(dir).expect("remove owned fixture");
-    let location = submit_location("recording");
-    let (offset, incident) = log
-        .lines()
-        .enumerate()
-        .find(|(_, line)| line.contains(" incident panic "))
-        .expect("panic incident");
-    assert!(
-        incident.contains(&format!(" location \"{location}\"")),
-        "unexpected panic: {incident}"
-    );
-    let signature =
-        u64::from_str_radix(incident.split_whitespace().nth(3).expect("signature"), 16).expect("hex signature");
-    let result = gui::field::replay(&log, || shell::app);
-    assert_eq!(submit_location("replay"), location);
-    assert_eq!(
-        result,
-        gui::field::Replayed::Reproduced {
-            signature,
-            line: offset.checked_add(1).expect("log line")
-        },
-        "{log}"
-    );
-}
-
-// ---------------------------------------------------------------- data
-
 /// The table holds 100,000 rows but builds only a window of them.
 #[test]
 fn data_table_windows_its_rows() {
-    let mut s = scenario();
-    go(&mut s, Route::Data);
+    let mut s = fixture("table");
+
     let rows = table_rows(&s);
     assert!(!rows.is_empty(), "rows are shown");
     assert!(built_rows(&s) < 100, "{} rows built of {ROWS}", built_rows(&s));
@@ -763,8 +550,8 @@ fn data_table_windows_its_rows() {
 /// orders every customer itself.
 #[test]
 fn data_table_sorts_by_column() {
-    let mut s = scenario();
-    go(&mut s, Route::Data);
+    let mut s = fixture("table");
+
     let all = every_customer();
     click_text(&mut s, "Name");
     let rows = table_rows(&s);
@@ -812,8 +599,8 @@ fn data_table_sorts_by_column() {
 /// is the referee's own.
 #[test]
 fn data_table_filters_by_text() {
-    let mut s = scenario();
-    go(&mut s, Route::Data);
+    let mut s = fixture("table");
+
     click_named(&mut s, "filter");
     type_text(&mut s, "Olivia Smith");
     let expected = every_customer()
@@ -839,8 +626,8 @@ fn data_table_filters_by_text() {
 /// Close button.
 #[test]
 fn data_row_opens_a_dialog_that_closes() {
-    let mut s = scenario();
-    go(&mut s, Route::Data);
+    let mut s = fixture("table");
+
     let c = customer(3);
     click_text(&mut s, &c.email);
     assert!(shows(&s, "Customer #3"), "the dialog is open on the row");
@@ -856,8 +643,8 @@ fn data_row_opens_a_dialog_that_closes() {
 
 #[test]
 fn triage_and_reply() {
-    let mut s = scenario();
-    go(&mut s, Route::Inbox);
+    let mut s = fixture("input-group");
+
     click_text(&mut s, "Priority");
     assert!(!shows(&s, "Welcome packet"));
     click_text(&mut s, "Release window");
@@ -869,8 +656,8 @@ fn triage_and_reply() {
 
 #[test]
 fn stream_finance_summary() {
-    let mut s = scenario();
-    go(&mut s, Route::Assistant);
+    let mut s = fixture("chat");
+
     click_text(&mut s, "Generate summary");
     assert!(shows(&s, "Reading the ledger…"));
     s.wait(Duration::from_secs(1));
@@ -884,8 +671,8 @@ fn stream_finance_summary() {
 
 #[test]
 fn change_telemetry_window() {
-    let mut s = scenario();
-    go(&mut s, Route::Analytics);
+    let mut s = fixture("chart");
+
     click_text(&mut s, "Zoom in");
     click_text(&mut s, "Next interval");
     assert!(shows(&s, "Requests 250001 through 500000"));
@@ -895,8 +682,8 @@ fn change_telemetry_window() {
 
 #[test]
 fn pair_device_and_revoke() {
-    let mut s = scenario();
-    go(&mut s, Route::Settings);
+    let mut s = fixture("input-otp");
+
     click_named(&mut s, "dark-switch");
     click_named(&mut s, "input-otp-slot");
     type_text(&mut s, "832451");
@@ -908,8 +695,8 @@ fn pair_device_and_revoke() {
 
 #[test]
 fn walk_launch_plan() {
-    let mut s = scenario();
-    go(&mut s, Route::Onboarding);
+    let mut s = fixture("carousel");
+
     click_named(&mut s, "carousel-next");
     assert!(shows(&s, "Step 2 of 3"));
     click_named(&mut s, "carousel-next");
@@ -917,34 +704,23 @@ fn walk_launch_plan() {
 }
 
 #[test]
-fn round_trip_preserves_the_displayed_palette() {
-    let mut s = scenario();
-    go(&mut s, Route::Settings);
-    let (x, y) = s.locate("Neutral").expect("initial theme");
-    s.click(x, y);
-    key(&mut s, NamedKey::ArrowDown);
-    assert!(shows(&s, "Ocean blue"));
-    go(&mut s, Route::Inbox);
-    go(&mut s, Route::Settings);
-    assert!(
-        shows(&s, "Ocean blue"),
-        "returning to Settings must show the active palette"
-    );
-}
-
-#[test]
 fn recorded_chart_ticks_fit_in_the_viewport() {
-    let mut s = scenario();
-    go(&mut s, Route::Analytics);
+    let mut s = docs_scene();
+    search_page(&mut s, "Chart");
+    crate::docs::click_toc(&mut s, "Telemetry explorer").expect("telemetry example");
+    settle(&mut s);
+
     let check = |s: &Scenario, labels: [&str; 2]| {
-        let page = bounds_of(s, "page");
+        let page = bounds_of(s, "showcase");
+        let viewport = bounds_of(s, "docs-main");
         for label in labels {
             let tick = gui::inspect::find_text(&s.last().nodes, label)
                 .expect("request tick")
                 .bounds(OUTSIDE);
             assert!(
-                tick.y >= page.y && tick.y + tick.height <= page.y + page.height,
-                "tick {label} at {tick:?} outside page {page:?}"
+                tick.y >= page.y.max(viewport.y)
+                    && tick.y + tick.height <= (page.y + page.height).min(viewport.y + viewport.height),
+                "tick {label} at {tick:?} outside chart {page:?} or reader {viewport:?}"
             );
         }
     };
@@ -956,13 +732,18 @@ fn recorded_chart_ticks_fit_in_the_viewport() {
 
 #[test]
 fn carousel_controls_flank_the_visible_card_in_both_schemes() {
-    let mut s = scenario();
+    let mut s = fixture("carousel");
     for dark in [false, true] {
-        if dark {
-            go(&mut s, Route::Settings);
-            click_named(&mut s, "dark-switch");
-        }
-        go(&mut s, Route::Onboarding);
+        s.act("scheme", move || {
+            shadcn::use_theme().update(|t| {
+                t.scheme = if dark {
+                    shadcn::Scheme::Dark
+                } else {
+                    shadcn::Scheme::Light
+                }
+            })
+        });
+        settle(&mut s);
         let card = bounds_of(&s, "card");
         let previous = bounds_of(&s, "carousel-previous");
         let next = bounds_of(&s, "carousel-next");

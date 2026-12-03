@@ -4,7 +4,7 @@ use shadcn::{
     ButtonSize, ButtonVariant, DialogProps, QuestionParts, Questionnaire, QuestionnaireAnswer, QuestionnaireItem,
     QuestionnaireItemView, QuestionnaireNode, QuestionnaireParts, QuestionnaireProgressState, QuestionnaireRoot,
     QuestionnaireShortcuts, QuestionnaireStatus, Toast, ToastKind, button, dialog, native_select, native_select_option,
-    questionnaire, toaster,
+    questionnaire,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -1085,7 +1085,7 @@ pub fn render() -> Render {
                 "QuestionnaireValidationDemo.vue",
                 validation_demo(validation(&validation_error), &validation_error),
             ))
-            .child(toaster()),
+            .child(crate::page_toaster()),
     )
 }
 

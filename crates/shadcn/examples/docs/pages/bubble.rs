@@ -2,7 +2,7 @@ use gui::prelude::*;
 use gui::{Div, Icon, ScenarioError, Signal, div, icon, text};
 use shadcn::{
     BubbleAlign, BubbleProps, BubbleReactionsSide, BubbleVariant, ButtonSize, ButtonVariant, CollapsibleOptions,
-    bubble, bubble_button, bubble_group, button, collapsible, popover, toast, toaster, tooltip,
+    bubble, bubble_button, bubble_group, button, collapsible, popover, toast, tooltip,
 };
 
 use crate::{Render, Shot, demo, page};
@@ -309,7 +309,7 @@ pub fn render() -> Render {
             .child(demo("BubbleLinksAndButtonsDemo.vue", choices()))
             .child(demo("BubblePopoverDemo.vue", failed(details)))
             .child(demo("BubbleTooltipDemo.vue", read_receipt()))
-            .child(toaster()),
+            .child(crate::page_toaster()),
     )
 }
 

@@ -3,9 +3,9 @@
 //! raw RGBA8 for a video encoder:
 //!
 //! ```text
-//! cargo run --release -p shadcn --example app -- --record \
+//! cargo run --release -p shadcn --example docs -- --record \
 //!   | ffmpeg -f rawvideo -pix_fmt rgba -s 1920x1200 -r 30 -i - \
-//!       -c:v libx264 -pix_fmt yuv420p -crf 18 app.mp4
+//!       -c:v libx264 -pix_fmt yuv420p -crf 18 docs.mp4
 //! ```
 //!
 //! The pointer is drawn over each frame, since a headless frame has none.
@@ -16,8 +16,7 @@ use std::time::Duration;
 use gui::inspect::OUTSIDE;
 use gui::{Modifiers, NamedKey, Pixels, Scenario, ScenarioError};
 
-use crate::SIZE;
-use crate::shell;
+const SIZE: (u32, u32) = (1280, 800);
 
 /// Physical pixels per logical pixel: 1280×800 records as 1920×1200.
 pub const SCALE: f32 = 1.5;
@@ -212,7 +211,13 @@ impl Recorder {
                     .child(gui::text(title).text_size(18.0).font_weight(600))
                     .child(gui::text(detail).text_size(14.0));
                 if shortcut {
-                    panel.child(shadcn::kbd().child(if cfg!(target_os = "macos") { "⌘ K" } else { "Ctrl K" }))
+                    panel.child(
+                        shadcn::kbd()
+                            .align_self(Align::Start)
+                            .background(gui::Color::WHITE)
+                            .text_color(gui::Color::hex(0x172839))
+                            .child(if cfg!(target_os = "macos") { "⌘ K" } else { "Ctrl K" }),
+                    )
                 } else {
                     panel
                 }
@@ -268,6 +273,21 @@ impl Recorder {
         self.click_at(at)
     }
 
+    fn click_in(&mut self, region: &str, label: &str) -> Result {
+        let nodes = &self.s.last().nodes;
+        let item = nodes
+            .iter()
+            .enumerate()
+            .find(|(i, node)| {
+                matches!(&node.content, gui::layout::Content::Text { content, .. } if content.as_ref() == label)
+                    && std::iter::successors(Some(*i), |index| nodes.get(*index)?.parent)
+                        .any(|index| nodes.get(index).is_some_and(|node| node.name == Some(region)))
+            })
+            .ok_or_else(|| RecordError::Missing(format!("{label} in {region}")))?;
+        let b = item.1.bounds(OUTSIDE);
+        self.click_at((b.x + b.width / 2.0, b.y + b.height / 2.0))
+    }
+
     fn named(&self, name: &str) -> Result<(f32, f32)> {
         self.s
             .last()
@@ -308,7 +328,7 @@ impl Recorder {
         reason = "The eight trackpad steps are exactly representable"
     )]
     fn scroll(&mut self, dy: f32) -> Result {
-        let page = self.named("page")?;
+        let page = self.named("docs-main")?;
         if (self.pointer.0 - page.0).abs() > 300.0 {
             self.glide((page.0 + 120.0, page.1), 0.4)?;
         }
@@ -338,7 +358,9 @@ impl Recorder {
 
 /// The walk: dashboard, menus, the palette, the form, then 100,000 rows.
 pub fn record() -> Result {
-    let mut s = Scenario::measuring(shell::app, SIZE.0, SIZE.1, SCALE)?;
+    let docs = crate::docs::app();
+    let docs = std::rc::Rc::<dyn Fn() -> gui::Element>::from(docs);
+    let mut s = Scenario::measuring(move || docs(), SIZE.0, SIZE.1, SCALE)?;
     s.play_motion();
     s.settle()?;
     let mut r = Recorder {
@@ -349,165 +371,88 @@ pub fn record() -> Result {
         ring: None,
         caption: None,
     };
-    r.chapter("Dashboard", "June revenue and recent account activity", false)?;
-    r.hold(3.0)?;
-
-    // Dashboard: the chart, the tabs, the context menu.
-    let chart = r.s.locate("Revenue")?;
-    r.glide((chart.0 + 200.0, chart.1 + 140.0), 0.8)?;
-    r.glide((chart.0 + 420.0, chart.1 + 150.0), 1.0)?;
-    r.click_text("Activity")?;
-    let area = r.named("activity-area")?;
-    r.glide(area, 0.6)?;
-    r.s.secondary_click(area.0, area.1);
-    r.ring = Some((12, area));
-    r.hold(1.0)?;
-    r.click_text("Export CSV")?;
-    r.hold(1.0)?;
-    r.click_text("Overview")?;
-
-    // The account menu and the sidebar.
-    r.click_named("account")?;
-    r.hold(0.6)?;
-    r.click_text("Billing")?;
-    r.hold(0.8)?;
-    r.click_named("sidebar-trigger")?;
-    r.hold(0.8)?;
-    r.click_named("sidebar-trigger")?;
-    r.hold(0.6)?;
-
-    // ⌘K: the palette filters, Enter runs.
-    r.chapter("Quick navigation", "Search workspace pages and actions", true)?;
-    r.s.shortcut('k', primary());
-    r.hold(0.8)?;
-    r.type_slow("form")?;
-    r.key(NamedKey::Enter)?;
-    r.hold(0.6)?;
-
-    r.chapter("Member profile", "Validation follows each edit", false)?;
-    r.hold(2.5)?;
-    // The form: errors first, then every control.
-    r.click_named("submit")?;
-    r.hold(1.2)?;
-    r.click_named("name")?;
-    r.type_slow("Ada Lovelace")?;
-    r.click_named("email")?;
-    r.type_slow("ada@example.com")?;
-    r.click_named("bio")?;
-    r.type_slow("Mathematician and writer.")?;
-    r.click_text("Select a role")?;
-    r.click_text("Editor")?;
-    r.click_named("combobox-trigger")?;
-    r.type_slow("svel")?;
-    r.click_text("SvelteKit")?;
-    r.click_text("Pro")?;
-    r.click_text("Pick a date")?;
-    r.hold(0.4)?;
-    r.click_text("12")?;
-    let seats = r.named("seats")?;
-    r.click_named("seats")?;
-    r.click_at((seats.0 + 60.0, seats.1))?;
-    r.click_text("Accept the terms and conditions")?;
-    r.click_named("submit")?;
-    r.hold(1.6)?;
-
-    // 100,000 rows: sort, scroll, filter, a row's dialog.
-    r.click_named("nav-data")?;
-    r.chapter("Customer ledger", "100,000 rows, only visible rows mounted", false)?;
-    r.hold(0.8)?;
-    r.click_text("Name")?;
-    r.hold(0.4)?;
-    r.click_text("Spent")?;
-    r.hold(0.4)?;
-    let page = r.named("page")?;
-    r.glide((page.0, page.1 + 80.0), 0.5)?;
-    for _ in 0..4 {
-        r.scroll(1500.0)?;
+    r.chapter(
+        "Component documentation",
+        "Browse the gallery and search by keyboard",
+        true,
+    )?;
+    r.hold(8.0)?;
+    for (page, example, title, detail) in [
+        ("Form", "Member profile", "Forms", "Validate a new member profile"),
+        (
+            "Table",
+            "Customer directory",
+            "Customer directory",
+            "Filter and inspect 100,000 records",
+        ),
+        ("Dialog", "Demo", "Dialogs", "Open an editor in a modal layer"),
+        ("Dropdown Menu", "Demo", "Menus", "Explore actions and nested menus"),
+        ("Command", "Demo", "Commands", "Filter the available commands"),
+        (
+            "Chart",
+            "Telemetry explorer",
+            "Telemetry",
+            "Inspect a window of a million samples",
+        ),
+        (
+            "Input OTP",
+            "Device pairing",
+            "Appearance and pairing",
+            "Choose an accent and switch to dark mode",
+        ),
+    ] {
+        r.chapter(title, detail, true)?;
+        r.s.shortcut('k', primary());
+        r.hold(0.7)?;
+        r.type_slow(page)?;
+        r.click_in("docs-palette", page)?;
+        r.click_in("docs-toc", example)?;
+        r.hold(5.0)?;
+        match page {
+            "Form" => {
+                r.click_named("name")?;
+                r.type_slow("Ada Lovelace")?;
+                r.click_named("submit")?;
+                r.s.locate("Enter a valid email address.")?;
+            }
+            "Table" => {
+                r.click_named("filter")?;
+                r.type_slow("Olivia Smith")?;
+                r.click_named("data-row")?;
+                r.s.locate("Close")?;
+                r.hold(3.0)?;
+                r.key(NamedKey::Escape)?;
+            }
+            "Dialog" => {
+                r.click_text("Open Dialog")?;
+                r.s.locate("Save changes")?;
+                r.hold(4.0)?;
+            }
+            "Dropdown Menu" => {
+                r.click_text("Open")?;
+                r.s.locate("Billing")?;
+                r.hold(4.0)?;
+            }
+            "Command" => {
+                r.click_text("Type a command or search...")?;
+                r.type_slow("calendar")?;
+                r.hold(3.0)?;
+                r.key(NamedKey::Enter)?;
+            }
+            "Chart" => {
+                r.click_text("Zoom in")?;
+                r.click_text("Next interval")?;
+            }
+            _ => {
+                r.click_text("Neutral")?;
+                r.key(NamedKey::ArrowDown)?;
+                r.click_named("dark-switch")?;
+            }
+        }
+        r.hold(17.0)?;
+        if matches!(page, "Dialog" | "Dropdown Menu") {
+            r.key(NamedKey::Escape)?;
+        }
     }
-    r.hold(0.4)?;
-    r.click_named("filter")?;
-    r.type_slow("olivia")?;
-    r.hold(0.6)?;
-    let first =
-        r.s.last()
-            .nodes
-            .iter()
-            .find(|n| n.name == Some("data-row"))
-            .map(|n| {
-                let b = n.bounds(OUTSIDE);
-                (b.x + b.width / 2.0, b.y + b.height / 2.0)
-            })
-            .ok_or_else(|| RecordError::Missing("data-row".to_owned()))?;
-    r.click_at(first)?;
-    r.hold(1.6)?;
-    r.key(NamedKey::Escape)?;
-
-    r.click_named("nav-inbox")?;
-    r.chapter("Operations inbox", "Read, triage and reply in split panes", false)?;
-    r.hold(3.5)?;
-    r.click_text("Priority")?;
-    r.hold(2.0)?;
-    r.click_text("Release window")?;
-    r.hold(3.0)?;
-    r.click_named("input-group-control")?;
-    r.type_slow("Tuesday is confirmed. Please notify the team.")?;
-    r.click_text("Send reply")?;
-    r.hold(3.0)?;
-    r.click_text("Notifications")?;
-    r.hold(3.0)?;
-    r.key(NamedKey::Escape)?;
-
-    r.click_named("nav-assistant")?;
-    r.chapter("Finance assistant", "A reply streams on the replay clock", false)?;
-    r.hold(4.0)?;
-    r.click_text("Generate summary")?;
-    r.hold(6.0)?;
-    r.glide((850.0, 500.0), 1.2)?;
-    r.hold(3.0)?;
-
-    r.click_named("nav-analytics")?;
-    r.chapter("Production telemetry", "Peak latency over one million requests", false)?;
-    r.hold(4.0)?;
-    r.click_text("Zoom in")?;
-    r.hold(2.5)?;
-    r.click_text("Next interval")?;
-    r.hold(2.5)?;
-    r.click_text("Chart view")?;
-    r.hold(0.7)?;
-    r.click_text("Line chart")?;
-    r.hold(2.5)?;
-    r.click_text("Full series")?;
-    r.hold(3.0)?;
-
-    r.click_named("nav-settings")?;
-    r.chapter("Workspace settings", "Appearance and two-factor pairing", false)?;
-    r.hold(3.0)?;
-    r.click_named("dark-switch")?;
-    r.hold(3.5)?;
-    r.click_text("Neutral")?;
-    r.key(NamedKey::ArrowDown)?;
-    r.hold(2.5)?;
-    r.s.locate("Ocean blue")?;
-    r.click_named("input-otp-slot")?;
-    r.type_slow("832451")?;
-    r.hold(3.5)?;
-    r.s.locate("Device paired")?;
-    r.click_text("Revoke pairing")?;
-    r.hold(2.5)?;
-    r.click_text("Cancel")?;
-    r.hold(2.0)?;
-
-    r.click_named("nav-onboarding")?;
-    r.chapter("Workspace launch", "Track the steps to the first finance report", false)?;
-    r.hold(4.0)?;
-    r.click_named("carousel-next")?;
-    r.hold(3.0)?;
-    r.click_named("carousel-next")?;
-    r.hold(3.5)?;
-    // Back home.
-    r.click_named("nav-dashboard")?;
-    r.chapter("Dashboard", "Acme workspace · June close", false)?;
-    r.hold(2.0)?;
-    r.out.flush()?;
     Ok(())
 }

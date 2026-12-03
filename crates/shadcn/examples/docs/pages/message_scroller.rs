@@ -18,7 +18,7 @@ use shadcn::{
     MessageScrollerScrollable, Orientation, Toast, ToastKind, ToggleGroupItem, bubble, button, dropdown_menu,
     dropdown_menu_content, dropdown_menu_group, dropdown_menu_item, dropdown_menu_label, dropdown_menu_separator,
     dropdown_menu_trigger, hover_card, input_group_addon, input_group_button, input_group_content, marker, message,
-    message_scroller, message_scroller_provider, select, slider, tabs, theme, toast, toaster, toggle_group_item,
+    message_scroller, message_scroller_provider, select, slider, tabs, theme, toast, toggle_group_item,
     toggle_group_multiple, tooltip,
 };
 
@@ -68,10 +68,11 @@ fn bump(key: Signal<u32>) {
 
 /// `CardHeader class="border-b"`, with `gap-1` when `tight`.
 fn header<'s>(part: CardHeader<'s>, title: &str, description: &str, tight: bool) -> CardHeader<'s> {
+    let design = shadcn::use_design();
     part.when(tight, |h| h.gap(4.0))
         .border_bottom(1.0)
         .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
-        .padding_bottom(24.0)
+        .padding_bottom(move || design.density().card.padding)
         .title(title)
         .description(description)
 }
@@ -108,9 +109,10 @@ fn centred(card: Div) -> Div {
 
 /// `CardFooter class="border-t"`.
 fn footer_ruled(part: CardFooter<'_>) -> CardFooter<'_> {
+    let design = shadcn::use_design();
     part.border_top(1.0)
         .border_color(crate::palette_color(shadcn::theme::ColorRole::Border))
-        .padding_top(24.0)
+        .padding_top(move || design.density().card.padding)
 }
 
 /// The note under a demo: `px-0.5 text-center text-xs text-muted-foreground`.
@@ -1330,7 +1332,7 @@ pub fn render() -> Render {
                 visibility.view(visible_messages),
             ))
             .child(demo("MessageScrollerGroupChatDemo.vue", group.view()))
-            .child(toaster()),
+            .child(crate::page_toaster()),
     )
 }
 

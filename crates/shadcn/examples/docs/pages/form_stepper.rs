@@ -6,7 +6,6 @@ use gui::{InputType, ScenarioError, Signal, TextField, div};
 use shadcn::{
     ButtonSize, ButtonVariant, FieldOrientation, FormEntry, FormField, StepOptions, StepperOptions, Unset, button,
     field, field_error, field_group, field_label, form_control, form_submit, input, select, stepper as stepper_root,
-    toaster,
 };
 
 use super::form_cards::{Json, Library, Pre, failing, is_email, submitted};
@@ -221,7 +220,7 @@ pub fn render() -> Render {
                             ),
                     ),
             ))
-            .child(toaster()),
+            .child(crate::page_toaster()),
     )
 }
 
