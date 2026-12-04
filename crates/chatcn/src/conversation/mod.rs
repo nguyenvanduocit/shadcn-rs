@@ -90,8 +90,7 @@ pub use answer_tabs::{
     cite_links,
 };
 pub use artifact_card_inline::{
-    ArtifactCardInline, ArtifactCardInlineLabels, ArtifactChanges, ArtifactKind, ArtifactStatus, InlineArtifactVersion,
-    artifact_card_inline, changes_of,
+    ArtifactCardInline, ArtifactCardInlineLabels, InlineArtifactVersion, artifact_card_inline,
 };
 pub use compare_responses::{
     Candidate, CandidateBody, CandidateStatus, Choice, CompareHotkeys, CompareResponses, CompareResponsesLabels,

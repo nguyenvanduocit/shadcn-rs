@@ -2980,7 +2980,8 @@ mod structured_answer {
 
 mod artifact_card_inline {
     use super::*;
-    use chatcn::conversation::{ArtifactStatus, InlineArtifactVersion, artifact_card_inline, changes_of};
+    use chatcn::conversation::{InlineArtifactVersion, artifact_card_inline};
+    use chatcn::workspace::{ArtifactStatus, diff_lines as changes_of};
 
     const V1: &str = "a\nb\nc\nd";
     const V2: &str = "a\nB\nc\nd\ne";

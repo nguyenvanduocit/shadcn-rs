@@ -5,8 +5,8 @@
 //! card says Writing with a live line count; finishing is announced once (Artifact ready). A stopped version says
 //! so in red, with Retry in place of Open.
 //!
-//! The free Artifact card it shares geometry with (Workspace, a later batch) is not built yet, so the card, its
-//! minimap and [`changes_of`] live here.
+//! It is built from the Workspace artifact's pieces (`chatcn::workspace`): the kind and status, the minimap, the
+//! status glyph, the compact version switcher and [`crate::workspace::diff_lines`].
 //!
 //! Keyboard: Tab reaches the switcher (one stop; Left and Right step the version), then Open, a toggle button
 //! pressed while the panel shows the card. A click anywhere on the card opens it too. The minimap and the status
@@ -16,68 +16,18 @@ use gui::component::once::{self, UseModel};
 use gui::component::{dynamic_view, show};
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
-use gui::{
-    Bind, Callback, Computed, Div, Element, Icon, ImageSource, KeyEvent, Model, NamedKey, Role, Signal, SvgIcon,
-    Toggled, div, icon, text_bound,
+use gui::{Bind, Callback, Computed, Element, Icon, ImageSource, Model, Role, Signal, Toggled, div, icon, text_bound};
+
+use crate::conversation::parts::{announcer, call};
+use crate::motion;
+use crate::theme::use_chatcn;
+use crate::workspace::{
+    ArtifactKind, ArtifactStatus, ArtifactVersionsLabels, PANEL, StepperNames, diff_lines, diff_stat, map_box,
+    map_rows, minimap, status_glyph, stepper,
 };
 
-use crate::conversation::conversation_divider::group_digits;
-use crate::conversation::parts::{announcer, call};
-use crate::conversation::paste_chip::wide;
-use crate::motion;
-use crate::theme::{ChatcnHandle, use_chatcn};
-
-static CODE: SvgIcon = SvgIcon::new(
-    "lucide/code",
-    r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>"#,
-);
-static PANEL: SvgIcon = SvgIcon::new(
-    "lucide/panel-right",
-    r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>"#,
-);
-
-/// Rows in the minimap.
-const MAP_ROWS: usize = 12;
-/// The minimap's inner width, px.
-const MAP_WIDTH: f32 = 28.0;
-/// Past this many line pairs a diff counts lines instead of aligning them.
-const DIFF_CELLS: usize = 1 << 22;
 /// Narrower than this, Open shows its glyph alone.
 const COMPACT: f32 = 400.0;
-
-/// What the artifact is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-pub enum ArtifactKind {
-    /// Source code.
-    #[default]
-    Code,
-    /// A document.
-    Document,
-    /// A web page.
-    Html,
-    /// A picture.
-    Image,
-}
-
-impl ArtifactKind {
-    fn glyph(self) -> Icon {
-        match self {
-            Self::Code => Icon::Svg(&CODE),
-            Self::Document => Icon::FileText,
-            Self::Html => Icon::Globe,
-            Self::Image => Icon::Image,
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Code => "Code",
-            Self::Document => "Document",
-            Self::Html => "HTML",
-            Self::Image => "Image",
-        }
-    }
-}
 
 /// One version of the artifact.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -111,88 +61,6 @@ impl InlineArtifactVersion {
     }
 }
 
-/// Where the newest version is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-pub enum ArtifactStatus {
-    /// Being written.
-    Streaming,
-    /// Finished.
-    #[default]
-    Done,
-    /// Stopped before it finished.
-    Error,
-}
-
-/// What one version changed over the one before.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub struct ArtifactChanges {
-    /// Lines added.
-    pub added: usize,
-    /// Lines removed.
-    pub removed: usize,
-    /// For each line of the newer version, whether it is new.
-    pub new_lines: Vec<bool>,
-}
-
-/// The lines `after` added over `before` and the lines it removed, by a longest common run of lines. Past about four
-/// million line pairs it counts lines in and out instead (every line not in the other text is new).
-#[must_use]
-pub fn changes_of(before: &str, after: &str) -> ArtifactChanges {
-    let a: Vec<&str> = before.lines().collect();
-    let b: Vec<&str> = after.lines().collect();
-    if a.len().saturating_mul(b.len()) > DIFF_CELLS {
-        let new_lines: Vec<bool> = b.iter().map(|l| !a.contains(l)).collect();
-        let added = new_lines.iter().filter(|n| **n).count();
-        let removed = a.iter().filter(|l| !b.contains(l)).count();
-        return ArtifactChanges {
-            added,
-            removed,
-            new_lines,
-        };
-    }
-    // The longest common subsequence table, from the ends.
-    let w = b.len().saturating_add(1);
-    let mut t = vec![0_usize; a.len().saturating_add(1).saturating_mul(w)];
-    let at = |i: usize, j: usize| i.saturating_mul(w).saturating_add(j);
-    let cell = |t: &[usize], i: usize, j: usize| t.get(at(i, j)).copied().unwrap_or(0);
-    for i in (0..a.len()).rev() {
-        let i1 = i.saturating_add(1);
-        for j in (0..b.len()).rev() {
-            let j1 = j.saturating_add(1);
-            let v = if a.get(i) == b.get(j) {
-                cell(&t, i1, j1).saturating_add(1)
-            } else {
-                cell(&t, i1, j).max(cell(&t, i, j1))
-            };
-            if let Some(c) = t.get_mut(at(i, j)) {
-                *c = v;
-            }
-        }
-    }
-    let mut new_lines = vec![true; b.len()];
-    let (mut i, mut j) = (0_usize, 0_usize);
-    while i < a.len() && j < b.len() {
-        let (i1, j1) = (i.saturating_add(1), j.saturating_add(1));
-        if a.get(i) == b.get(j) {
-            if let Some(n) = new_lines.get_mut(j) {
-                *n = false;
-            }
-            (i, j) = (i1, j1);
-        } else if cell(&t, i1, j) >= cell(&t, i, j1) {
-            i = i1;
-        } else {
-            j = j1;
-        }
-    }
-    let kept = new_lines.iter().filter(|n| !**n).count();
-    ArtifactChanges {
-        added: b.len().saturating_sub(kept),
-        removed: a.len().saturating_sub(kept),
-        new_lines,
-    }
-}
-
 /// Every string the card says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -217,7 +85,7 @@ pub struct ArtifactCardInlineLabels {
     pub line: String,
     /// "lines".
     pub lines: String,
-    /// "{added} lines added, {removed} lines removed".
+    /// "{added} added, {removed} removed", each count with its unit ("1 line", "6 lines").
     pub changes: String,
 }
 
@@ -234,7 +102,7 @@ impl Default for ArtifactCardInlineLabels {
             next: "Next version".to_owned(),
             line: "line".to_owned(),
             lines: "lines".to_owned(),
-            changes: "{added} lines added, {removed} lines removed".to_owned(),
+            changes: "{added} added, {removed} removed".to_owned(),
         }
     }
 }
@@ -256,7 +124,18 @@ impl ArtifactCardInlineLabels {
 
     fn count(&self, n: usize) -> String {
         let unit = if n == 1 { &self.line } else { &self.lines };
-        format!("{} {unit}", group_digits(wide(n)))
+        format!("{} {unit}", crate::workspace::parts::group_digits(n))
+    }
+
+    /// The switcher's and the diff's words.
+    fn versions(&self) -> ArtifactVersionsLabels {
+        ArtifactVersionsLabels::default()
+            .version(self.version.clone())
+            .previous(self.previous.clone())
+            .next(self.next.clone())
+            .changes(self.changes.clone())
+            .line(self.line.clone())
+            .lines(self.lines.clone())
     }
 }
 
@@ -372,73 +251,6 @@ impl ArtifactCardInline {
     }
 }
 
-/// A minimap row: its start and width in px and whether its lines are new, or `None` when it is empty.
-fn map_row(content: &str, new_lines: &[bool], r: usize) -> Option<(f32, f32, bool)> {
-    let lines: Vec<&str> = content.lines().collect();
-    let n = lines.len();
-    if n == 0 {
-        return None;
-    }
-    // A row covers its share of the lines when there are more lines than rows.
-    let (from, to) = if n <= MAP_ROWS {
-        (r, r.saturating_add(1))
-    } else {
-        (
-            r.saturating_mul(n) / MAP_ROWS,
-            r.saturating_add(1).saturating_mul(n) / MAP_ROWS,
-        )
-    };
-    let line = lines.get(from..to.min(n))?;
-    let first = line.iter().find(|l| !l.trim().is_empty())?;
-    let indent: usize = first
-        .chars()
-        .take_while(|c| c.is_whitespace())
-        .map(|c| if c == '\t' { 4 } else { 1 })
-        .sum();
-    let len = first.trim().chars().count();
-    let px = |n: usize| u16::try_from(n).map_or(f32::from(u16::MAX), f32::from);
-    let start = (px(indent.min(16)) / 16.0) * 10.0;
-    let width = (px(len.min(36)) / 36.0).max(0.2) * (MAP_WIDTH - start);
-    let added = (from..to.min(n)).any(|i| new_lines.get(i).copied().unwrap_or(false));
-    Some((start, width, added))
-}
-
-/// The minimap rows of the version shown.
-type MapRows = Computed<Vec<Option<(f32, f32, bool)>>>;
-
-/// The minimap: the version's lines, the new ones in green, each row bound (a version being written grows in place).
-fn minimap(c: ChatcnHandle, map: MapRows) -> Div {
-    let mut rows = div()
-        .display(Display::Flex)
-        .flex_direction(FlexDirection::Column)
-        .gap(1.5)
-        .padding_x(6.0)
-        .padding_y(6.0);
-    for r in 0..MAP_ROWS {
-        let row = move || map.with(|m| m.get(r).copied().flatten());
-        rows = rows.child(
-            div()
-                .flex_shrink(0.0)
-                .height(1.5)
-                .radius(9999.0)
-                .margin_left(move || row().map_or(0.0, |s| s.0))
-                .width(move || row().map_or(0.0, |s| s.1))
-                .opacity(move || if row().is_some() { 1.0 } else { 0.0 })
-                .background(move || {
-                    let t = c.get();
-                    if row().is_some_and(|s| s.2) {
-                        t.status.green.fg
-                    } else {
-                        t.fg_faint
-                    }
-                }),
-        );
-    }
-    rows.named("artifact-card-inline-minimap")
-        .aria_hidden(true)
-        .animation(motion::swap_in(0.96))
-}
-
 impl IntoElement for ArtifactCardInline {
     fn into_element(self) -> Element {
         let Self {
@@ -491,7 +303,7 @@ impl IntoElement for ArtifactCardInline {
                         .and_then(|v| v.content.as_deref())
                         .unwrap_or("");
                     let after = a.get(k).and_then(|v| v.content.as_deref()).unwrap_or("");
-                    Some(changes_of(before, after))
+                    Some(diff_lines(before, after))
                 })
             });
             let lines = Computed::new(move || {
@@ -534,38 +346,17 @@ impl IntoElement for ArtifactCardInline {
                 None => kind.label().to_owned(),
             };
             // The minimap, swapped as the version changes.
-            let rows: MapRows = Computed::new(move || {
+            let rows = Computed::new(move || {
                 let new = changes.with(|ch| ch.as_ref().map(|ch| ch.new_lines.clone()).unwrap_or_default());
-                content.with(|text| (0..MAP_ROWS).map(|r| map_row(text, &new, r)).collect())
+                content.with(|text| map_rows(text, &new, true, false))
             });
-            let map = div()
-                .width(42.0)
-                .height(48.0)
-                .flex_shrink(0.0)
-                .radius(move || c.get().radius.md)
-                .overflow(Overflow::Hidden)
-                .background(move || c.get().bg_subtle)
-                .border(1.0)
-                .border_color(move || c.get().border)
-                .child(dynamic_view(move || shown.get(), move |_| minimap(c, rows)));
+            let map = map_box(c).child(dynamic_view(
+                move || shown.get(),
+                move |_| minimap(c, "artifact-card-inline-minimap", rows),
+            ));
             let meta_l = l.clone();
             let count_l = l.clone();
-            let changes_l = l.clone();
-            let status_glyph = dynamic_view(
-                move || (writing.get(), stopped.get()),
-                move |&(w, s)| {
-                    let el = if w {
-                        div().child(shadcn::spinner().size(12.0).named("artifact-card-inline-writing"))
-                    } else if s {
-                        div().child(icon(Icon::CircleX).text_color(move || c.get().status.red.fg))
-                    } else {
-                        div().child(icon(kind.glyph()))
-                    };
-                    el.display(Display::Flex)
-                        .aria_hidden(true)
-                        .animation(motion::swap_in(0.9))
-                },
-            );
+            let versions_l = l.versions();
             let stopped_words = error_text.clone();
             let meta = div()
                 .named("artifact-card-inline-meta")
@@ -580,7 +371,9 @@ impl IntoElement for ArtifactCardInline {
                     let t = c.get();
                     if stopped.get() { t.status.red.fg } else { t.fg_subtle }
                 })
-                .child(status_glyph)
+                .child(status_glyph(c, "artifact-card-inline-writing", move || {
+                    (writing.get(), stopped.get(), kind)
+                }))
                 .child(
                     text_bound(move || {
                         if writing.get() {
@@ -614,33 +407,18 @@ impl IntoElement for ArtifactCardInline {
                         !stopped.get()
                             && changes.with(|ch| ch.as_ref().is_some_and(|ch| ch.added > 0 || ch.removed > 0))
                     },
-                    move || {
-                        let l = changes_l.clone();
-                        let counts = move || changes.get().map_or((0, 0), |ch| (ch.added, ch.removed));
-                        div()
-                            .named("artifact-card-inline-changes")
-                            .display(Display::Flex)
-                            .gap(4.0)
-                            .flex_shrink(0.0)
-                            .aria_label(move || {
-                                let (a, r) = counts();
-                                Some(
-                                    l.changes
-                                        .replace("{added}", &group_digits(wide(a)))
-                                        .replace("{removed}", &group_digits(wide(r))),
-                                )
-                            })
-                            .child(gui::text("\u{b7}").aria_hidden(true))
-                            .child(
-                                text_bound(move || format!("+{}", counts().0))
-                                    .aria_hidden(true)
-                                    .text_color(move || c.get().status.green.fg),
-                            )
-                            .child(
-                                text_bound(move || format!("\u{2212}{}", counts().1))
-                                    .aria_hidden(true)
-                                    .text_color(move || c.get().status.red.fg),
-                            )
+                    {
+                        let vl = versions_l.clone();
+                        move || {
+                            let counts =
+                                move || changes.with(|ch| ch.as_ref().map_or((0, 0), |ch| (ch.added, ch.removed)));
+                            div()
+                                .display(Display::Flex)
+                                .gap(6.0)
+                                .flex_shrink(0.0)
+                                .child(gui::text("\u{b7}").aria_hidden(true))
+                                .child(diff_stat(c, "artifact-card-inline-changes", true, counts, &vl))
+                        }
                     },
                 ));
             let words = div()
@@ -660,93 +438,14 @@ impl IntoElement for ArtifactCardInline {
                         .truncate(true),
                 )
                 .child(meta);
-            // The switcher: one tab stop, Left and Right step; the arrows are for the pointer.
-            let sw = Interaction::new();
-            let arrow = move |name: &'static str, glyph: Icon, by: isize, words: String| {
-                let a = Interaction::new();
-                let can = move || {
-                    let at = shown.get();
-                    if by < 0 {
-                        at > 0
-                    } else {
-                        at.saturating_add(1) < total.get()
-                    }
-                };
-                div()
-                    .named(name)
-                    .interaction(a)
-                    .role(Role::Button)
-                    .aria_label(words)
-                    .unavailable(move || !can() || off.get())
-                    .size(20.0)
-                    .hit_slop(6.0)
-                    .display(Display::Flex)
-                    .align_items(Align::Center)
-                    .justify_content(Justify::Center)
-                    .radius(move || c.get().radius.xs)
-                    .icon_size(14.0)
-                    .cursor(move || can().then_some(Cursor::Pointer))
-                    .opacity(move || if can() { 1.0 } else { 0.4 })
-                    .text_color(move || if a.hovered() { c.get().fg } else { c.get().fg_subtle })
-                    .on_click(move |_| step_by(by))
-                    .child(icon(glyph))
+            let names = StepperNames {
+                root: "artifact-card-inline-switcher",
+                previous: "artifact-card-inline-previous",
+                next: "artifact-card-inline-next",
             };
-            let version_words = l.version.clone();
             let switcher = show(
                 move || total.get() > 1,
-                move || {
-                    let words = version_words.clone();
-                    div()
-                        .named("artifact-card-inline-switcher")
-                        .interaction(sw)
-                        .role(Role::Group)
-                        .focusable()
-                        .aria_label(move || {
-                            Some(
-                                words
-                                    .replace("{n}", &shown.get().saturating_add(1).to_string())
-                                    .replace("{total}", &total.get().to_string()),
-                            )
-                        })
-                        .display(Display::Flex)
-                        .align_items(Align::Center)
-                        .gap(4.0)
-                        .padding_x(2.0)
-                        .flex_shrink(0.0)
-                        .radius(move || c.get().radius.sm)
-                        .text_size(12.0)
-                        .tabular_nums(true)
-                        .text_color(move || c.get().fg_muted)
-                        .ring(move || sw.focus_visible().then(|| Ring::new(2.0, c.get().accent)))
-                        .on_key_down(move |ev: &KeyEvent| {
-                            if ev.is(NamedKey::ArrowLeft) {
-                                step_by(-1);
-                                true
-                            } else if ev.is(NamedKey::ArrowRight) {
-                                step_by(1);
-                                true
-                            } else {
-                                false
-                            }
-                        })
-                        .child(arrow(
-                            "artifact-card-inline-previous",
-                            Icon::ChevronLeft,
-                            -1,
-                            l.previous.clone(),
-                        ))
-                        .child(
-                            text_bound(move || format!("{} / {}", shown.get().saturating_add(1), total.get()))
-                                .aria_hidden(true)
-                                .padding_x(4.0),
-                        )
-                        .child(arrow(
-                            "artifact-card-inline-next",
-                            Icon::ChevronRight,
-                            1,
-                            l.next.clone(),
-                        ))
-                },
+                move || stepper(c, names, shown, total, off, step_by, &versions_l),
             );
             let action = |name: &'static str, glyph: Icon, words: String| {
                 let a = Interaction::new();

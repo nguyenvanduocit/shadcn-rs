@@ -7,8 +7,9 @@ use gui::prelude::*;
 use gui::{Div, Element, Scenario, ScenarioError, Signal, clock, div};
 
 use super::stack;
-use crate::conversation::{ArtifactKind, ArtifactStatus, InlineArtifactVersion, artifact_card_inline};
+use crate::conversation::{InlineArtifactVersion, artifact_card_inline};
 use crate::gallery::{example, page_frame};
+use crate::workspace::{ArtifactKind, ArtifactStatus};
 
 /// The first version.
 pub const V1: &str = "export function AppointmentReminder({ visit }) {
