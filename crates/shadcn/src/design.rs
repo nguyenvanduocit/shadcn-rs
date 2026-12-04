@@ -22,7 +22,15 @@ macro_rules! presets {
     };
 }
 
-presets!(vega::VEGA, nova::NOVA, maia::MAIA, lyra::LYRA, mira::MIRA, luma::LUMA);
+presets!(
+    vega::VEGA,
+    nova::NOVA,
+    maia::MAIA,
+    lyra::LYRA,
+    mira::MIRA,
+    luma::LUMA,
+    rhea::RHEA,
+);
 
 use std::time::Duration;
 
@@ -914,6 +922,178 @@ impl ButtonColors {
 mod preset_tests {
     use super::*;
     use gui::prelude::*;
+
+    #[test]
+    fn rhea_updates_mounted_controls_and_surfaces() -> Result<(), gui::ScenarioError> {
+        use crate::{ButtonSize, ButtonVariant, Orientation, ToggleSize, ToggleVariant};
+        use gui::inspect::OUTSIDE;
+
+        let mut scene = gui::Scenario::measuring(
+            || {
+                let mut root = gui::div()
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .align_items(Align::Start);
+                for size in [ButtonSize::Xs, ButtonSize::Sm, ButtonSize::Default, ButtonSize::Lg] {
+                    root = root
+                        .child(crate::button(ButtonVariant::Secondary, size).child(gui::div().width(40.0).height(4.0)));
+                }
+                for size in [ToggleSize::Sm, ToggleSize::Default, ToggleSize::Lg] {
+                    root = root.child(
+                        crate::toggle_variants(ToggleVariant::Default, size, false)
+                            .child(gui::div().width(40.0).height(4.0)),
+                    );
+                }
+                root.child(crate::input().named("rhea-input"))
+                    .child(crate::switch())
+                    .child(crate::slider(Orientation::Horizontal).default_value(vec![25.0]))
+                    .child(
+                        crate::card(|card| {
+                            card.content(|body| body.child(gui::div().named("rhea-card-body").height(12.0)))
+                        })
+                        .width(200.0),
+                    )
+                    .child(crate::dialog("Surface", |dialog| dialog).default_open(true))
+                    .into_element()
+            },
+            640,
+            480,
+            1.0,
+        )?;
+        scene.settle()?;
+        let counts = gui::component::stats();
+        let controls = |scene: &gui::Scenario| {
+            scene
+                .last()
+                .nodes
+                .iter()
+                .filter(|n| {
+                    matches!(
+                        n.name,
+                        Some("button" | "toggle" | "rhea-input" | "card" | "dialog-content")
+                    )
+                })
+                .map(|n| n.id)
+                .collect::<Vec<_>>()
+        };
+        let mounted = controls(&scene);
+        let theme = crate::theme::use_theme();
+        scene.act("Rhea preset with a large custom radius", || {
+            use_design().set(RHEA);
+            theme.update(|t| t.radius = 16.0);
+        });
+        scene.settle()?;
+        let node = |name| scene.last().nodes.iter().find(|n| n.name == Some(name)).expect(name);
+        let dimensions = |name| {
+            scene
+                .last()
+                .nodes
+                .iter()
+                .filter(|n| n.name == Some(name))
+                .map(|n| {
+                    let bounds = n.bounds(OUTSIDE);
+                    (bounds.width, bounds.height)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            dimensions("button").get(..4),
+            Some([(62.0, 24.0), (66.0, 28.0), (66.0, 32.0), (74.0, 36.0)].as_slice())
+        );
+        assert_eq!(dimensions("toggle"), [(60.0, 28.0), (60.0, 32.0), (60.0, 36.0)]);
+        let input = node("rhea-input");
+        assert_eq!(input.bounds(OUTSIDE).height, 32.0);
+        assert_eq!(input.look.background, Some(theme.colors().input.opacity(0.5)));
+        assert_eq!(input.look.border_color, Some(gui::Color::TRANSPARENT));
+        for surface in ["card", "dialog-content"] {
+            assert_eq!(node(surface).look.shape.radii(), gui::style::Corners::all(24.0));
+        }
+        let card = node("card").bounds(OUTSIDE);
+        let body = node("rhea-card-body").bounds(OUTSIDE);
+        assert_eq!(
+            (body.x - card.x, body.y - card.y, card.right() - body.right()),
+            (20.0, 20.0, 20.0)
+        );
+        let slider = node("slider-thumb");
+        assert_eq!(
+            (slider.bounds(OUTSIDE).width, slider.bounds(OUTSIDE).height),
+            (16.0, 16.0)
+        );
+        assert_eq!(slider.look.shadows, theme.shadow(ShadowStep::Md));
+        assert_eq!(
+            slider.look.ring,
+            Some(gui::style::Ring::new(1.0, gui::Color::BLACK.opacity(0.1)))
+        );
+        assert_eq!(node("switch-thumb").look.shadows, theme.shadow(ShadowStep::Sm));
+        assert_eq!(gui::component::stats(), counts);
+        assert_eq!(controls(&scene), mounted);
+        Ok(())
+    }
+
+    #[test]
+    fn rhea_switch_changes_field_and_slider_transition_time() -> Result<(), gui::ScenarioError> {
+        use gui::inspect::OUTSIDE;
+
+        let input = gui::TextField::new("");
+        for (name, is_input, expected_width) in [("rhea-input", true, 3.0), ("slider-thumb", false, 4.0)] {
+            let mut scene = gui::Scenario::measuring(
+                move || {
+                    let control = if is_input {
+                        crate::input().field(input).named("rhea-input").into_element()
+                    } else {
+                        crate::slider(crate::Orientation::Horizontal)
+                            .default_value(vec![25.0])
+                            .into_element()
+                    };
+                    gui::div().padding(16.0).child(control)
+                },
+                320,
+                160,
+                1.0,
+            )?;
+            let target = |scene: &gui::Scenario| {
+                let node = scene.last().nodes.iter().find(|n| n.name == Some(name)).expect(name);
+                (node.id, node.bounds(OUTSIDE), node.look.ring)
+            };
+            scene.settle()?;
+            let mounted = target(&scene).0;
+            let before = gui::component::stats();
+            for preset in [VEGA, RHEA, VEGA] {
+                let style = preset.name;
+                scene.still_motion();
+                scene.leave();
+                scene.act("switch preset at rest", || {
+                    if is_input {
+                        input.focus.blur();
+                    }
+                    use_design().set(preset);
+                });
+                scene.settle()?;
+                let (id, bounds, _) = target(&scene);
+                assert_eq!(id, mounted);
+                scene.play_motion();
+                if is_input {
+                    scene.press(gui::NamedKey::Tab, gui::Modifiers::default());
+                } else {
+                    scene.hover(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+                }
+                scene.settle()?;
+                scene.wait(Duration::from_millis(175));
+                scene.settle()?;
+                let width = target(&scene).2.expect(name).width;
+                scene.wait(Duration::from_millis(50));
+                scene.settle()?;
+                assert_eq!(target(&scene).2.expect(name).width, expected_width, "{style} {name}");
+                if style == "rhea" {
+                    assert!(width < expected_width, "{style} {name} ended early at width {width}");
+                } else {
+                    assert_eq!(width, expected_width, "{style} {name}");
+                }
+            }
+            assert_eq!(gui::component::stats(), before);
+        }
+        Ok(())
+    }
 
     #[test]
     fn rectangular_slider_thumb_follows_its_track() {

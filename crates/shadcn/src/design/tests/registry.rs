@@ -397,6 +397,14 @@ fn decode(path: &str, ty: &str, cell: &str, d: Option<&Design>, body: Option<Tex
             "leading-relaxed" => repr(Some(Leading::Relaxed)),
             _ => return None,
         },
+        "nav.link_padding" => {
+            let top_level = cell
+                .split_whitespace()
+                .filter(|utility| !utility.contains(':'))
+                .collect::<Vec<_>>()
+                .join(" ");
+            repr(pair(&top_level)?)
+        }
         "calendar.caption_padding" => repr([dimension(cell, "pl-")?, dimension(cell, "pr-")?]),
         "command.separator_margin" => {
             let mut margin = [0.0, 0.0];
@@ -568,6 +576,15 @@ pub(super) fn upstream(key: &str, ty: &str, cell: &str, body_cell: Option<&str>)
     let body = body_cell.and_then(|cell| text_role("text.body", cell, None));
     let path = key.strip_prefix("parts.").unwrap_or(key);
     decode(path, ty, cell, None, body)
+}
+
+#[test]
+fn nav_link_padding_ignores_the_panel_override() {
+    let cell = "px-2.5 py-1.5 in-data-[slot=navigation-menu-content]:p-2";
+    assert_eq!(
+        decode("nav.link_padding", "[f32; 2]", cell, None, None),
+        Some(repr([10.0_f32, 6.0]))
+    );
 }
 
 #[test]

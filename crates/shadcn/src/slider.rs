@@ -236,6 +236,7 @@ fn thumb(slider: Slider, i: usize) -> gui::Element {
         };
         s.width(width)
             .height(height)
+            .duration_ms(design.motion().duration.as_secs_f32() * 1000.0)
             .inset(gui::style::Edges {
                 left,
                 right,

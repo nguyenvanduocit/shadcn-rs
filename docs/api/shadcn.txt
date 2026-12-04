@@ -8330,6 +8330,7 @@ pub const shadcn::design::LYRA: shadcn::design::Design
 pub const shadcn::design::MAIA: shadcn::design::Design
 pub const shadcn::design::MIRA: shadcn::design::Design
 pub const shadcn::design::NOVA: shadcn::design::Design
+pub const shadcn::design::RHEA: shadcn::design::Design
 pub const shadcn::design::VEGA: shadcn::design::Design
 pub const shadcn::icons::IconRole::ALL: &'static [shadcn::icons::IconRole]
 pub const shadcn::icons::IconRole::ALL: &'static [shadcn::icons::IconRole]

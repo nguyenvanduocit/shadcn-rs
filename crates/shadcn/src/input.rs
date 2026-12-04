@@ -403,6 +403,7 @@ impl FieldLook {
 
     pub(crate) fn surface<S: Styled>(self, el: S) -> S {
         el.border(1.0)
+            .duration_ms(move || self.design.motion().duration.as_secs_f32() * 1000.0)
             .transition(move || {
                 use crate::design::FieldTransition;
                 match self.design.motion().field {
