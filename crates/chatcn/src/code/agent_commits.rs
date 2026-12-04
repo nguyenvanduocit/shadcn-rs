@@ -500,7 +500,8 @@ impl IntoElement for AgentCommits {
     }
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
+/// `n` with the word for one or many: `1 file`, `3 files`.
+pub(crate) fn plural(n: usize, one: &str, many: &str) -> String {
     if n == 1 {
         format!("1 {one}")
     } else {

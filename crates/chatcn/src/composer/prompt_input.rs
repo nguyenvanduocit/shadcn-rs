@@ -70,6 +70,9 @@ pub struct PromptInputProps {
     pub disabled: Value<bool>,
     /// Allow sending with no text (files are attached).
     pub has_content: Value<bool>,
+    /// Whether the app takes a send now (a required choice is made, say). False keeps the text and turns the
+    /// send off without making the text read-only; the composer clears only a send the app took.
+    pub ready: Value<bool>,
     /// The placeholder.
     pub placeholder: Value<String>,
     /// The text area's name for a reader.
@@ -106,6 +109,7 @@ impl Default for PromptInputProps {
             status: Value::Fixed(SendStatus::Idle),
             disabled: Value::Fixed(false),
             has_content: Value::Fixed(false),
+            ready: Value::Fixed(true),
             placeholder: Value::Fixed("Ask anything\u{2026}".to_owned()),
             label: "Message".to_owned(),
             variant: PromptInputVariant::default(),
@@ -153,6 +157,13 @@ impl PromptInputProps {
     #[must_use]
     pub fn has_content<M>(mut self, has_content: impl IntoValue<bool, M>) -> Self {
         self.has_content = has_content.into_value();
+        self
+    }
+
+    /// Set [`ready`](Self::ready): a value or a closure.
+    #[must_use]
+    pub fn ready<M>(mut self, ready: impl IntoValue<bool, M>) -> Self {
+        self.ready = ready.into_value();
         self
     }
 
@@ -417,12 +428,14 @@ impl PromptInputHandle {
         self.0.field.with_value(|t| t.trim().is_empty()) && !crate::read(&self.0.props.has_content)
     }
 
-    /// Whether a send now would go (tracked): something to send, enabled, idle, and no input method composing
-    /// (its preedit is not text yet). Every send path (keys, the button, this handle) asks here.
+    /// Whether a send now would go (tracked): something to send, enabled, the app [`ready`](PromptInputProps::ready),
+    /// idle, and no input method composing (its preedit is not text yet). Every send path (keys, the button, this
+    /// handle) asks here, so a send the app would refuse never clears the text.
     #[must_use]
     pub fn can_submit(&self) -> bool {
         !self.is_empty()
             && !self.disabled()
+            && crate::read(&self.0.props.ready)
             && self.status() == SendStatus::Idle
             && !self.0.field.edit.with(|e| e.preedit().is_some())
     }

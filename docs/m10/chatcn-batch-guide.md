@@ -161,6 +161,13 @@ plus those shared files with `guard.py claim`.
 - A deferred edit carries its target's content or a rebased range; it never applies a stale line range. Save keeps each
   line's own ending. Anything read once at setup (a script's length, a list being empty) must still work when data
   arrives after mount. An input clears its draft only when the submit was accepted.
+- A controlled status does not lift the component's own in-flight guard: pay/submit/confirm are reported once until
+  the status changes. Expiry is judged by the deadline, not by whether its timer still runs.
+- Rendered trees key a node by its id when it has one, never by index alone. The latest update for an id wins.
+- Parsers: combine UTF-16 surrogate pairs; every input path goes through one entry point with the same limits; a
+  wrong shape shows a visible error, never an empty render. Map every validation key the spec allows in one place.
+- Submitted sets come from the current options (selected and enabled). Money uses the currency's ISO 4217 minor units.
+  ICS: URI-valued properties are not TEXT-escaped.
 - Format and parse pairs round-trip for every form the formatter emits. Searches (next runs, matches) are bounded by
   the data's own structure, not an arbitrary cap that silently returns fewer results. Time zones are typed rules
   (standard offset plus DST rule), never one fixed offset for a zone that changes.

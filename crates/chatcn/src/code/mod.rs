@@ -72,8 +72,77 @@ pub use review_comment::{
     ReviewCommentState, ReviewReply, ReviewSeverity, excerpt_rows, review_comment,
 };
 mod request_inspector;
+pub use parts::{format_cents, format_clock, format_tokens};
 pub use request_inspector::{
     HttpRequest, HttpResponse, RequestInspector, RequestInspectorProps, RequestPhase, RequestStatus, RequestTab,
     RequestTiming, SECRET_HEADERS, WaterfallBar, curl_command, duration, reason_phrase, request_inspector, split_url,
     waterfall,
+};
+mod session_cost_footer;
+pub use session_cost_footer::{
+    BudgetLevel, SessionCostFooter, SessionCostFooterProps, SessionCostLine, SessionStatus, session_cost_footer,
+};
+mod sandbox_meters;
+pub use sandbox_meters::{
+    MeterKind, MeterLevel, MetersState, MetersVariant, SandboxMeterData, SandboxMeters, SandboxMetersProps,
+    sandbox_meters,
+};
+mod deploy_status;
+pub use deploy_status::{
+    DeployEnvironment, DeployState, DeployStatus, DeployStatusInline, DeployStatusProps, DeployStatusVariant,
+    DeployStep, PreviousDeploy, StepStatus, deploy_status, deploy_status_inline, format_seconds,
+};
+mod environment_picker;
+pub use environment_picker::{
+    EnvironmentKind, EnvironmentOption, EnvironmentPicker, EnvironmentPickerProps, EnvironmentSize, EnvironmentStatus,
+    environment_picker,
+};
+mod git_graph;
+pub use git_graph::{GitCommit, GitGraph, GitGraphProps, GitGraphVariant, GraphRow, LaneEdge, git_graph, graph_rows};
+mod pull_request_card;
+pub use pull_request_card::{
+    Mergeable, PrAuthor, PrReview, PrReviewState, PrStats, PrStatus, PullRequestCard, PullRequestCardProps,
+    PullRequestCardVariant, PullRequestCheck, merge_gate, pull_request_card, sort_checks, summarize_checks,
+};
+mod inline_hunk_review;
+pub use inline_hunk_review::{FileBlock, InlineHunkReview, InlineHunkReviewProps, file_blocks, inline_hunk_review};
+mod merge_conflict;
+pub use merge_conflict::{
+    ConflictChoice, ConflictHunk, ConflictResolution, ConflictResolutions, MergeConflict, MergeConflictProps,
+    MergeSuggestion, merge_conflict,
+};
+mod pr_review;
+pub use pr_review::{
+    PrComment, PrCommentStatus, PrFix, PrRisk, PullRequestReview, PullRequestReviewProps, ReviewPhase, RiskLevel,
+    SeverityFilter, comments_by_file, pr_review,
+};
+mod best_of_n;
+pub use best_of_n::{
+    AttemptStatus, BestMarks, BestOfN, BestOfNAttempt, BestOfNProps, best_marks, best_of_n, compared_files,
+};
+mod worktree_switcher;
+pub use worktree_switcher::{Worktree, WorktreeAgent, WorktreeSwitcher, WorktreeSwitcherProps, worktree_switcher};
+mod task_composer;
+pub use task_composer::{TaskComposer, TaskComposerProps, TaskMode, TaskRepo, TaskSubmission, task_composer};
+mod cli_agent_replica;
+pub use cli_agent_replica::{
+    CliActivity, CliAgentReplica, CliAgentReplicaProps, CliLine, CliLineKind, CliStep, CliTodoState, CliToolState,
+    CliVariant, cli_agent_replica, played_lines,
+};
+mod error_fix_card;
+pub use error_fix_card::{
+    ErrorFixCard, ErrorFixCardProps, ErrorFixPhase, ErrorKind, ErrorLocation, FrameLine, FrameMark, error_fix_card,
+    frame_lines,
+};
+mod next_edit_ghost;
+pub use next_edit_ghost::{
+    Caret, EditStage, EditorRow, NextEdit, NextEditGhost, NextEditGhostProps, RowLook, SegLook, apply_next_edit,
+    editor_rows, is_far, next_edit_ghost, rebase_next_edit, shown_cursor, status_words, word_diff,
+};
+mod repo_map;
+pub use repo_map::{RepoMap, RepoMapProps, RepoMetric, RepoNode, RepoTile, Touched, repo_map, repo_tiles};
+mod agents_window;
+pub use agents_window::{
+    ActivityKind, AgentActivity, AgentLocation, AgentRequest, AgentRunState, AgentsView, AgentsWindow,
+    AgentsWindowProps, LocationKind, RenderPane, WorkspaceAgent, agents_window,
 };

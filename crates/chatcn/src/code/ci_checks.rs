@@ -54,7 +54,7 @@ impl CheckStatus {
     }
 
     /// Where it sorts: failures first, then running, queued, passed and the rest.
-    const fn rank(self) -> u8 {
+    pub(crate) const fn rank(self) -> u8 {
         match self {
             Self::Failed => 0,
             Self::Running => 1,
@@ -310,7 +310,7 @@ impl CiChecks {
 }
 
 /// A status's glyph in its tint, its word heard.
-fn status_mark(c: ChatcnHandle, s: impl Fn() -> CheckStatus + Copy + 'static) -> Div {
+pub(crate) fn status_mark(c: ChatcnHandle, s: impl Fn() -> CheckStatus + Copy + 'static) -> Div {
     div()
         .named("ci-check-status")
         .role(Role::Image)

@@ -499,24 +499,66 @@ pub fn parse_patch(text: &str, streaming: bool) -> Vec<DiffFile> {
     files
 }
 
+/// A line without its ending (`\n` or `\r\n`).
+fn bare_line(piece: &str) -> &str {
+    let piece = piece.strip_suffix('\n').unwrap_or(piece);
+    piece.strip_suffix('\r').unwrap_or(piece)
+}
+
 /// The file after review: accepted hunks take their new lines; rejected and pending ones keep the old. With
 /// the old text in full (`old_text`, else the file's own) the lines outside hunks come from it; without it,
 /// only the hunks' own lines are joined.
+///
+/// Every line keeps its own ending: a line copied from the old text, or taken from the new text the hunk was
+/// cut from, comes back byte for byte (`\r\n` stays `\r\n`). Only a line neither text holds gets the old
+/// text's ending (that of its first line).
 #[must_use]
 pub fn apply_hunks(file: &DiffFile, decisions: &HunkDecisions, old_text: Option<&str>) -> String {
     let take = |h: &DiffHunk| decisions.get(&h.id) == Some(&HunkDecision::Accepted);
+    let Some(old) = old_text.or(file.old_text.as_deref()) else {
+        let side = |h: &DiffHunk| -> Vec<String> {
+            let keep = if take(h) { DiffKind::Removed } else { DiffKind::Added };
+            h.lines
+                .iter()
+                .filter(|l| l.kind != keep)
+                .map(|l| l.text.clone())
+                .collect()
+        };
+        return file.hunks.iter().flat_map(side).collect::<Vec<_>>().join("\n");
+    };
+    // Each line with its own ending, so unchanged lines are copied as they were.
+    let old_lines: Vec<&str> = old.split_inclusive('\n').collect();
+    let new_lines: Vec<&str> = file
+        .new_text
+        .as_deref()
+        .map(|t| t.split_inclusive('\n').collect())
+        .unwrap_or_default();
+    let eol = if old_lines.first().is_some_and(|l| l.ends_with("\r\n")) {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    // The line of a side as it was written there, when that side holds the same text at that number.
+    let verbatim = |lines: &[&str], at: Option<usize>, text: &str| -> String {
+        at.and_then(|n| lines.get(n.checked_sub(1)?))
+            .filter(|p| bare_line(p) == text)
+            .map_or_else(|| format!("{text}{eol}"), |p| (*p).to_owned())
+    };
     let side = |h: &DiffHunk| -> Vec<String> {
-        let keep = if take(h) { DiffKind::Removed } else { DiffKind::Added };
+        let accepted = take(h);
+        let keep = if accepted { DiffKind::Removed } else { DiffKind::Added };
         h.lines
             .iter()
             .filter(|l| l.kind != keep)
-            .map(|l| l.text.clone())
+            .map(|l| {
+                if accepted && l.kind != DiffKind::Removed {
+                    verbatim(&new_lines, l.new_line, &l.text)
+                } else {
+                    verbatim(&old_lines, l.old_line, &l.text)
+                }
+            })
             .collect()
     };
-    let Some(old) = old_text.or(file.old_text.as_deref()) else {
-        return file.hunks.iter().flat_map(side).collect::<Vec<_>>().join("\n");
-    };
-    let old_lines: Vec<&str> = old.lines().collect();
     let mut out: Vec<String> = Vec::new();
     // The next old line (1-based) not yet copied.
     let mut next = 1_usize;
@@ -551,10 +593,15 @@ pub fn apply_hunks(file: &DiffFile, decisions: &HunkDecisions, old_text: Option<
         newline_at_end = old.ends_with('\n');
     }
     out.extend(rest);
-    let mut s = out.join("\n");
+    let mut s = out.concat();
     // Lines were written (a lone empty line too): the last one ends as its side does.
-    if newline_at_end && !out.is_empty() {
-        s.push('\n');
+    if newline_at_end {
+        if !out.is_empty() && !s.ends_with('\n') {
+            s.push_str(eol);
+        }
+    } else if let Some(cut) = s.strip_suffix('\n') {
+        let cut = cut.strip_suffix('\r').unwrap_or(cut);
+        s.truncate(cut.len());
     }
     s
 }

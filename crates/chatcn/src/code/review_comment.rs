@@ -54,7 +54,7 @@ impl ReviewSeverity {
         }
     }
 
-    fn glyph(self) -> Icon {
+    pub(crate) fn glyph(self) -> Icon {
         match self {
             Self::Critical => Icon::CircleAlert,
             Self::Warning => Icon::TriangleAlert,
@@ -63,7 +63,7 @@ impl ReviewSeverity {
         }
     }
 
-    fn tone(self, c: ChatcnHandle) -> StatusTone {
+    pub(crate) fn tone(self, c: ChatcnHandle) -> StatusTone {
         let t = c.get();
         match self {
             Self::Critical => t.status.red,

@@ -2,9 +2,9 @@
 //! dimmed, `+12 -3` counts and the five-cell bar, a polite announcer, a copy button, a ghost action, a chevron,
 //! the card surface and skeleton bars.
 
-use gui::component::dynamic_view;
+use gui::component::{Row, dynamic_view, each};
 use gui::prelude::*;
-use gui::{Div, Icon, Live, Role, Span, Text, Toggled, div, icon, span, text_spans};
+use gui::{Div, Icon, Live, Role, Span, Text, Toggled, div, icon, span, text, text_bound, text_spans};
 use shadcn::{ButtonSize, ButtonVariant, button};
 
 use crate::hooks::Copier;
@@ -229,6 +229,36 @@ pub(crate) fn cells(c: ChatcnHandle, f: impl Fn() -> (usize, usize) + Clone + 's
     )
 }
 
+/// An action reported to the app once per state: after [`Once::take`] it reads as sent until `state()` changes,
+/// which is the host's answer (it set `applying`, an error, a new status). Two presses before the host answers are
+/// one report, and an answer that ends where it began still lets the next press through. Make it in setup.
+#[derive(Clone, Copy)]
+pub(crate) struct Once {
+    sent: gui::Signal<bool>,
+}
+
+pub(crate) fn once_per<K: Clone + PartialEq + 'static>(state: impl Fn() -> K + 'static) -> Once {
+    let sent = gui::Signal::new(false);
+    let _answered = gui::watch(state, move |_, _| sent.set(false));
+    Once { sent }
+}
+
+impl Once {
+    /// Whether it was reported for the state now (tracked): the control reads unavailable.
+    pub(crate) fn sent(self) -> bool {
+        self.sent.get()
+    }
+
+    /// Mark it reported, if it was not yet for the state now; whether the caller should report it.
+    pub(crate) fn take(self) -> bool {
+        if self.sent.get_untracked() {
+            return false;
+        }
+        self.sent.set(true);
+        true
+    }
+}
+
 /// A polite live region out of sight, saying what `words` gives (nothing while it is empty).
 pub(crate) fn announcer(name: &'static str, words: impl Fn() -> String + 'static) -> Div {
     div()
@@ -385,9 +415,98 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// Cents as dollars: `$3.92`, `$10.00`, `$1,204.50`.
+#[must_use]
+pub fn format_cents(cents: u64) -> String {
+    format!(
+        "${}.{:02}",
+        crate::agents::parts::format_count(cents / 100),
+        cents % 100
+    )
+}
+
+/// A token count as a status bar shows it: `812`, `96k`, `3.2M`.
+#[must_use]
+pub fn format_tokens(n: u64) -> String {
+    crate::agents::parts::format_tokens_compact(n).replace('K', "k")
+}
+
+/// Seconds as a clock: `6:42`, `31:02`, `1:05:02`.
+#[must_use]
+pub fn format_clock(s: u64) -> String {
+    let (h, m, sec) = (s / 3_600, (s / 60) % 60, s % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{sec:02}")
+    } else {
+        format!("{m}:{sec:02}")
+    }
+}
+
+/// Text whose digits roll to their new value over 300 ms when it changes (a cost, an estimate), set in
+/// tabular figures `size` px high. Nothing moves when it first shows, and under reduced motion a digit just
+/// changes. Each digit is a strip of 0 to 9 in a one-line window, moved by a transition, so only a change
+/// animates. Other characters (`$`, `.`, `:`) sit as they are. Positions count from the end, so a new leading
+/// digit leaves the others in place. The whole is heard as `value()`.
+pub(crate) fn rolling(size: f32, value: impl Fn() -> String + Clone + 'static) -> Div {
+    let line = (size * 1.3).round();
+    let heard = value.clone();
+    div()
+        .named("rolling")
+        .aria_label(move || Some(heard()))
+        .display(Display::Flex)
+        .text_size(size)
+        .line_height(line)
+        .tabular_nums(true)
+        .nowrap(true)
+        .child(each(
+            move || {
+                let v = value();
+                let n = v.chars().count();
+                v.chars()
+                    .enumerate()
+                    .map(|(i, ch)| (n.saturating_sub(i), ch))
+                    .collect::<Vec<(usize, char)>>()
+            },
+            |(at, ch): &(usize, char)| (*at, ch.is_ascii_digit()),
+            move |row: Row<(usize, char), (usize, bool)>| {
+                let digit = move || row.with_item(|(_, ch)| ch.to_digit(10).unwrap_or(0));
+                if row.key().1 {
+                    div().aria_hidden(true).height(line).overflow(Overflow::Hidden).child(
+                        (0..10_u32)
+                            .fold(
+                                div().display(Display::Flex).flex_direction(FlexDirection::Column),
+                                |col, d| col.child(text(d.to_string()).height(line)),
+                            )
+                            .translate_y(move || -f32::from(u8::try_from(digit()).unwrap_or(0)) * line)
+                            .transition(Properties::TRANSFORM)
+                            .duration_ms(if motion::reduced() { 0.0 } else { 300.0 })
+                            .ease(motion::EASE_OUT),
+                    )
+                } else {
+                    div()
+                        .aria_hidden(true)
+                        .child(text_bound(move || row.with_item(|(_, ch)| ch.to_string())))
+                }
+            },
+        ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn money_tokens_and_clocks_read_as_a_status_bar_shows_them() {
+        assert_eq!(format_cents(392), "$3.92");
+        assert_eq!(format_cents(1_000), "$10.00");
+        assert_eq!(format_cents(120_450), "$1,204.50");
+        assert_eq!(format_tokens(812), "812");
+        assert_eq!(format_tokens(96_000), "96k");
+        assert_eq!(format_tokens(3_200_000), "3.2M");
+        assert_eq!(format_clock(402), "6:42");
+        assert_eq!(format_clock(1_862), "31:02");
+        assert_eq!(format_clock(3_902), "1:05:02");
+    }
 
     #[test]
     fn the_bar_splits_five_cells_by_share() {
