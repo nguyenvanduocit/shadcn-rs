@@ -192,6 +192,7 @@ pub const MIRA: Design = Design {
             tooltip: Corner::Step(Lg),
         },
         calendar: super::CalendarParts {
+            cell_size: 24.0,
             padding: 12.0,
             caption_padding: [8.0, 6.0],
             caption_height: 28.0,

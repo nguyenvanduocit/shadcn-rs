@@ -97,7 +97,52 @@ pub fn calendar() -> CalendarPicker {
             heading: None,
         },
     )
-    .cell_size(move || design.size().sm)
+    .cell_size(move || design.calendar().cell_size)
+}
+
+#[cfg(test)]
+mod cell_size_tests {
+    use super::*;
+
+    #[test]
+    fn preset_cell_size_updates_the_single_calendar_and_preserves_overrides() -> Result<(), gui::ScenarioError> {
+        for (kind, node_name, nova, rhea) in [
+            ("single", "calendar-cell-trigger", 28.0, 32.0),
+            ("explicit", "calendar-cell-trigger", 26.0, 26.0),
+            ("range", "range-calendar-trigger", 32.0, 32.0),
+        ] {
+            let mut scene = gui::Scenario::measuring(
+                // Constrain the calendar so the row measures its minimum cell widths.
+                move || {
+                    div().child(match kind {
+                        "single" => calendar().width(160.0).into_element(),
+                        "explicit" => calendar().width(160.0).cell_size(26.0).into_element(),
+                        _ => crate::range_calendar().width(160.0).into_element(),
+                    })
+                },
+                480,
+                420,
+                1.0,
+            )?;
+            let cell = |s: &gui::Scenario| {
+                let node = s
+                    .last()
+                    .nodes
+                    .iter()
+                    .find(|n| n.name == Some(node_name))
+                    .expect(node_name);
+                (node.id, node.bounds(gui::inspect::OUTSIDE).width)
+            };
+            scene.act("Nova", || crate::use_design().set(crate::design::NOVA));
+            scene.settle()?;
+            let (id, width) = cell(&scene);
+            assert_eq!(width, nova, "{kind}");
+            scene.act("Rhea", || crate::use_design().set(crate::design::RHEA));
+            scene.settle()?;
+            assert_eq!(cell(&scene), (id, rhea), "{kind}");
+        }
+        Ok(())
+    }
 }
 
 impl<V: 'static, K> Fluent for CalendarRoot<V, K> {}

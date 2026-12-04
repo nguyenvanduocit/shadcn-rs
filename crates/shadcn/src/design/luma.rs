@@ -194,6 +194,7 @@ pub const LUMA: Design = Design {
             tooltip: Corner::Step(Xl),
         },
         calendar: super::CalendarParts {
+            cell_size: 32.0,
             padding: 12.0,
             caption_padding: [12.0, 8.0],
             caption_height: 32.0,

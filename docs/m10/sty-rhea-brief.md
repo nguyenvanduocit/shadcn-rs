@@ -33,4 +33,24 @@ The shared reader check judged 172 demos on 32 affected pages for each of the si
 
 The orchestrator started one default precommit check and one canonical measurement from `dd61b63d` after the Rhea code, baseline and floor settled. The shared logs are `docs/m10/sty-rhea-r1-check.log` and `docs/m10/sty-rhea-r1-measure.log`.
 
+## Round 2
+
+The card header has one explicit grid track. The action slot places a mounted action in the implicit second track. On the 448 px Rhea adapter card, the native description grows from 402 × 40 to 408 × 20 px and the textarea stays 408 × 120 px. In `CardDemo` the 78 × 32 px Sign Up action and 260 × 40 px description keep their bounds.
+
+D207 gives the single calendar its own default day cell metric. The eight pinned values are 32/28/32/28/24/32/32/32 px in registry order. The production gate decodes all eight registry cells and compares the seven built presets. The explicit `.cell_size(...)` path and the separately constructed range calendar retain their sizing behavior.
+
+The same-reference, light sweep of 76 demos on 12 pages rose from **85.6526** to **92.2118**. Exactly five demo scores changed. `CalendarDemo` rose from 0 to 98.6 and `CalendarYearAndMonthSelector` from 0 to 99.9. Both now match the 250 × 293 px reference bounds. The three form-adapter textarea demos rose from 0 to 100.0 and match the 450 × 365 px reference bounds. The focused sweep meets all 76 Rhea demo floors. The [r1 control](../../target/shadcn-verdict/sty-rhea-r2/rhea/before/verdict.json) and [scoped r2 report](../../target/shadcn-verdict/sty-rhea-r2/rhea/candidate/verdict.json) share the same reference specimens.
+
+The Rhea `CardDemo`, `CalendarCustomCellSize` and `CalendarRangeDemo` native images match r1 byte for byte. The other six presets each judged the same 76 fixtures. Mira and Luma met every scoped floor. All 42 misses in Vega (5), Nova (2), Maia (7) and Lyra (28) reproduced at the same scores with byte-identical native images from the r1 executable and the same references. The [control comparisons](../../target/shadcn-verdict/sty-rhea-r2/) retain their image hashes and scores.
+
+Nine targeted tests passed plain and cold. Both mounted filters ran in each mode. The card test inserts and removes a real action and checks the description's dimensions and node identity. The calendar test switches from Nova to Rhea on the same day cells and checks the explicit override and the unchanged range default. The existing title and role textcase scenarios pass. No workspace check or canonical measure was launched for this round.
+
+### Full checkpoint verdict
+
+One full light candidate report from the retained r2 release executable judged **389 of 389** demos against React `45bbf9ba` and Vue `d1bf1b3a`. The mean is **96.4835/100**, with 354 PASS, 20 WARN, 2 BETTER and 13 FAIL. Every baseline row matches that report exactly and the rounded floor rises from 95 to **96**. Five of the six gains match the scoped fix comparison. `MessageScrollerGroupChatDemo` also rose from 85.5 in the r1 full report to 94.6 on the new specimen. Both scoped binaries already scored 94.6 on the same references, so this gain is outside the R2 fixes. [Full report](../../target/shadcn-verdict/sty-rhea-r2-checkpoint/verdict.json)
+
+The full report SHA-256 is `f571936fd5abd83c035655eb122dac4ca505a590088bf630e874655d02c4fb13`. The coverage audit matches each of the **73** remaining sub-99 rows to existing open issues by exact demo name, following the shared Luma audit. [Per-demo issue coverage](../../target/shadcn-verdict/sty-rhea-r2-checkpoint/sub99-issues.tsv)
+
 Codex passed round-one review after 33 focused tests in each mode and comparison of all 389 baseline rows. The canonical measurement appended 342 counters across 75 cases with zero gated regressions and zero failed commands. The shared workspace check failed on an unresolved ChatCN `REVIEW_END`, formatting differences and two denied indexing operations in the GUI reactive runtime. Its design shape and scoreboard checks passed.
+
+Round-two independent review passed both mounted regressions, with nine tests each plain and cold. The round-two canonical measurement recorded 342 counters across 75 cases with zero gated regressions or failed commands. The shared precommit check finished with a formatting difference in ChatCN's playground and two denied indexing operations in gui. The workspace build, shape gate and scoreboard completed. See `sty-rhea-r2-check.log` and `sty-rhea-r2-measure.log`.

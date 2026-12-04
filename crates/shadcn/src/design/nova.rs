@@ -207,6 +207,7 @@ pub const NOVA: Design = Design {
             tooltip: Corner::Step(Lg),
         },
         calendar: super::CalendarParts {
+            cell_size: 28.0,
             padding: 8.0,
             caption_padding: [6.0, 4.0],
             caption_height: 24.0,

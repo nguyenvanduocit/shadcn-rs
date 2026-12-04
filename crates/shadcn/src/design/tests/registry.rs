@@ -406,6 +406,7 @@ fn decode(path: &str, ty: &str, cell: &str, d: Option<&Design>, body: Option<Tex
             repr(pair(&top_level)?)
         }
         "calendar.caption_padding" => repr([dimension(cell, "pl-")?, dimension(cell, "pr-")?]),
+        "calendar.cell_size" => repr(px(cell.strip_prefix("[--cell-size:--spacing(")?.strip_suffix(")]")?)?),
         "command.separator_margin" => {
             let mut margin = [0.0, 0.0];
             for utility in tokens(cell) {
@@ -627,6 +628,19 @@ pub(super) fn check(
     presets: &[BTreeMap<String, String>],
     columns: &[usize],
 ) {
+    if let Some(row) = rows.get("parts.calendar.cell_size") {
+        // Check the approved upstream values even before every preset is built.
+        for (cell, expected) in row[2..10]
+            .iter()
+            .zip([32.0_f32, 28.0, 32.0, 28.0, 24.0, 32.0, 32.0, 32.0])
+        {
+            assert_eq!(
+                decode("calendar.cell_size", "f32", cell, None, None),
+                Some(repr(expected)),
+                "{cell}"
+            );
+        }
+    }
     let mut errors = Vec::new();
     for (i, (style, design)) in built.iter().enumerate() {
         for (&key, row) in rows {

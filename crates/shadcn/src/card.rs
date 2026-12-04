@@ -50,7 +50,8 @@ fn card_header() -> Div {
         .named("card-header")
         .display(Display::Grid)
         .grid_auto_rows(Track::MinContent)
-        .grid_columns(vec![Track::Fr(1.0), Track::Auto])
+        // A mounted action starts in column two and creates its implicit auto track.
+        .grid_columns(vec![Track::Fr(1.0)])
         .align_items(Align::Start)
         .gap(move || design.card().header_gap)
         .padding_x(move || design.card().spacing)
@@ -302,6 +303,69 @@ impl Parts<'_, CardHeaderScope> {
 mod tests {
     use super::*;
     use gui::{Scenario, Signal};
+
+    #[test]
+    fn header_uses_the_action_track_only_while_the_action_is_mounted() -> Result<(), gui::ScenarioError> {
+        let visible = Signal::new(false);
+        let mut scene = Scenario::measuring(
+            move || {
+                div().child(
+                    card(|c| {
+                        c.header(|h| {
+                            h.title("Personalization")
+                                .description("Customize your experience by telling us more about yourself.")
+                                .child(gui::component::show(
+                                    move || visible.get(),
+                                    || {
+                                        card_action().child(
+                                            crate::button(crate::ButtonVariant::Link, crate::ButtonSize::Default)
+                                                .child("Sign Up"),
+                                        )
+                                    },
+                                ))
+                        })
+                    })
+                    .width(448.0),
+                )
+            },
+            480,
+            240,
+            1.0,
+        )?;
+        scene.act("Rhea", || use_design().set(crate::design::RHEA));
+        scene.settle()?;
+        let desc = |s: &Scenario| {
+            let node = s
+                .last()
+                .nodes
+                .iter()
+                .find(|n| n.name == Some("card-description"))
+                .expect("description");
+            (node.id, node.bounds(gui::inspect::OUTSIDE))
+        };
+        let initial = desc(&scene).0;
+        for shown in [false, true, false, true] {
+            scene.act("toggle card action", || visible.set(shown));
+            scene.settle()?;
+            let (id, bounds) = desc(&scene);
+            assert_eq!(id, initial);
+            let action = scene
+                .last()
+                .nodes
+                .iter()
+                .find(|n| n.name == Some("card-action"))
+                .map(|n| n.bounds(gui::inspect::OUTSIDE));
+            assert_eq!(action.is_some(), shown);
+            if let Some(action) = action {
+                assert!(action.width > 0.0);
+                assert!((action.x - bounds.right() - 6.0).abs() < 0.01);
+                assert!((bounds.width + 6.0 + action.width - 408.0).abs() < 0.01);
+            } else {
+                assert_eq!((bounds.width, bounds.height), (408.0, 20.0));
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn app_text_in_design_roles_keeps_source_on_a_case_switch() -> Result<(), gui::ScenarioError> {

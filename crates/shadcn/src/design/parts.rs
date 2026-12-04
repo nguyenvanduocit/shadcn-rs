@@ -420,6 +420,8 @@ impl TextareaParts {
 pub struct CalendarParts {
     /// The component's padding treatment.
     pub padding: f32,
+    /// Default day cell size of the single-date calendar.
+    pub cell_size: f32,
     /// Ladder: the selected month or year's label has independent left and right insets.
     pub caption_padding: [f32; 2],
     /// Ladder: the caption label can be taller or shorter than the day cell.
@@ -433,7 +435,7 @@ impl Default for CalendarParts {
 }
 
 impl CalendarParts {
-    setters!(const padding: f32, caption_padding: [f32; 2], caption_height: f32);
+    setters!(const padding: f32, cell_size: f32, caption_padding: [f32; 2], caption_height: f32);
 }
 
 /// Chart styling.

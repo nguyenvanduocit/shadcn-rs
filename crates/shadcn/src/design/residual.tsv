@@ -22,6 +22,7 @@ parts.bubble.padding	cn-bubble-content	px-3 py-2	px-3 py-2	px-3.5 py-2.5	px-2.5 
 parts.bubble.reaction_ring	cn-bubble-reactions	ring-3	ring-3	ring-3	ring-2	ring-2	ring-3	ring-3	ring-3	focus.ring	D196	React lines 1496/1496/1493/1471/1498/1492/1492/1483.
 parts.button.icon_sm_glyph	cn-button-size-icon-sm	no override	no override	no override	no override	[&_svg:not([class*='size-'])]:size-3	no override	no override	no override	spacing.glyph.sm	D186	—
 parts.calendar.padding	cn-calendar	p-3	p-2	p-3	p-2	p-3	p-3	p-3	p-3	spacing.inset, spacing.beside_icon, density.menu.item	D186	—
+parts.calendar.cell_size	cn-calendar	[--cell-size:--spacing(8)]	[--cell-size:--spacing(7)]	[--cell-size:--spacing(8)]	[--cell-size:--spacing(7)]	[--cell-size:--spacing(6)]	[--cell-size:--spacing(8)]	[--cell-size:--spacing(8)]	[--cell-size:--spacing(8)]	size.sm, parts.calendar.caption_height	D207	—
 parts.calendar.caption_padding	cn-calendar-caption-label	pl-2 pr-1	pl-1.5 pr-1	pl-3 pr-2	pl-1.5 pr-1	pl-2 pr-1.5	pl-3 pr-2	pl-3 pr-2	pl-3 pr-2	field.padding	D194	React @apply lines 236/240/240/228/240/1419/1419/236
 parts.calendar.caption_height	cn-calendar-caption-label	h-8	h-6	h-8	h-6	h-7	h-8	h-8	h-8	size.sm	D194	React @apply lines 236/240/240/228/240/1419/1419/236
 parts.card.body	cn-card	text-sm	text-sm	text-sm	text-xs/relaxed	text-xs/relaxed	text-sm	text-sm	text-sm	text.body, text.item, text.label	D186	—

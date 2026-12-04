@@ -176,6 +176,7 @@ pub const LYRA: Design = Design {
         progress: super::ProgressParts { height: 4.0 },
         chart: super::ChartParts { tooltip: Corner::None },
         calendar: super::CalendarParts {
+            cell_size: 28.0,
             padding: 8.0,
             caption_padding: [6.0, 4.0],
             caption_height: 24.0,

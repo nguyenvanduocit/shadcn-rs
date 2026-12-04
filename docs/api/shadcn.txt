@@ -7925,6 +7925,7 @@ pub const fn shadcn::design::BySize<T>::get(&self, shadcn::design::Size) -> T
 pub const fn shadcn::design::BySize<T>::new(T, T, T, T) -> Self
 pub const fn shadcn::design::CalendarParts::caption_height(self, f32) -> Self
 pub const fn shadcn::design::CalendarParts::caption_padding(self, [f32; 2]) -> Self
+pub const fn shadcn::design::CalendarParts::cell_size(self, f32) -> Self
 pub const fn shadcn::design::CalendarParts::padding(self, f32) -> Self
 pub const fn shadcn::design::CardParts::body(self, core::option::Option<shadcn::design::TextRole>) -> Self
 pub const fn shadcn::design::CardParts::corner(self, shadcn::design::Corner) -> Self
@@ -12851,6 +12852,7 @@ pub shadcn::design::BySize::sm: T
 pub shadcn::design::BySize::xs: T
 pub shadcn::design::CalendarParts::caption_height: f32
 pub shadcn::design::CalendarParts::caption_padding: [f32; 2]
+pub shadcn::design::CalendarParts::cell_size: f32
 pub shadcn::design::CalendarParts::padding: f32
 pub shadcn::design::CardParts::body: core::option::Option<shadcn::design::TextRole>
 pub shadcn::design::CardParts::corner: shadcn::design::Corner

@@ -55,8 +55,8 @@ button-group	ButtonGroupWithPopoverDemo.vue	100.0
 button-group	ButtonGroupWithDropdownMenuDemo.vue	100.0
 button-group	ButtonGroupInputGroupDemo.vue	98.4
 button-group	ButtonGroupWithSelectDemo.vue	99.8
-calendar	CalendarDemo.vue	0.0
-calendar	CalendarYearAndMonthSelector.vue	0.0
+calendar	CalendarDemo.vue	98.6
+calendar	CalendarYearAndMonthSelector.vue	99.9
 calendar	CalendarPersianDemo.vue	72.3
 calendar	CalendarSystems.vue	100.0
 calendar	CalendarCustomCellSize.vue	100.0
@@ -151,7 +151,7 @@ form	NativeSelectFormDemo.vue	75.7
 form	NumberFieldFormDemo.vue	99.9
 form_formisch	FormischDemo.vue	99.4
 form_formisch	FormischInput.vue	99.8
-form_formisch	FormischTextarea.vue	0.0
+form_formisch	FormischTextarea.vue	100.0
 form_formisch	FormischSelect.vue	100.0
 form_formisch	FormischSwitch.vue	100.0
 form_formisch	FormischRadioGroup.vue	99.9
@@ -161,7 +161,7 @@ form_formisch	FormischComplex.vue	99.9
 form_stepper	StepperForm.vue	46.8
 form_tanstack	TanStackFormDemo.vue	99.4
 form_tanstack	TanStackFormInput.vue	99.8
-form_tanstack	TanStackFormTextarea.vue	0.0
+form_tanstack	TanStackFormTextarea.vue	100.0
 form_tanstack	TanStackFormSelect.vue	100.0
 form_tanstack	TanStackFormSwitch.vue	100.0
 form_tanstack	TanStackFormRadioGroup.vue	99.9
@@ -170,7 +170,7 @@ form_tanstack	TanStackFormArray.vue	99.5
 form_tanstack	TanStackFormComplex.vue	99.9
 form_vee	VeeValidateDemo.vue	99.4
 form_vee	VeeValidateInputDemo.vue	99.8
-form_vee	VeeValidateTextareaDemo.vue	0.0
+form_vee	VeeValidateTextareaDemo.vue	100.0
 form_vee	VeeValidateSelectDemo.vue	100.0
 form_vee	VeeValidateSwitchDemo.vue	100.0
 form_vee	VeeValidateRadioGroupDemo.vue	99.9
@@ -242,7 +242,7 @@ message-scroller	MessageScrollerLoadHistoryDemo.vue	87.3
 message-scroller	MessageScrollerOpeningPositionDemo.vue	66.1
 message-scroller	MessageScrollerScrollableDemo.vue	88.1
 message-scroller	MessageScrollerVisibilityDemo.vue	83.1
-message-scroller	MessageScrollerGroupChatDemo.vue	85.5
+message-scroller	MessageScrollerGroupChatDemo.vue	94.6
 native-select	NativeSelectDemo.vue	100.0
 native-select	NativeSelectGroupsDemo.vue	100.0
 native-select	NativeSelectDisabledDemo.vue	100.0
