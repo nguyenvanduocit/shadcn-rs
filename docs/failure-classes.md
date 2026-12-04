@@ -165,3 +165,9 @@ Each class names the question to ask and where it bit us.
 31. **A retained identity transform picks a different raster path at rest.** When nested transforms retire
     independently, compare clipped edges and glyphs on the projected deadline frame with the next UI commit.
     A retained matrix can map every point identically while still selecting a different drawing primitive.
+32. **A source grapheme spans several display units.** When text expands, can a display cursor land
+    inside the original grapheme? Can a bounded output run split a character before all its geometry
+    has been counted? Compare editing against the source and accessible geometry against an
+    independently shaped display literal at both sides of a run boundary.
+    *GUI-TEXTCASE r2: forward Delete removed only ß from ß plus an acute accent. After 254 preceding
+    characters, the 255-entry AccessKit run limit discarded half the advance of uppercase ß.*

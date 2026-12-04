@@ -3,7 +3,7 @@
 use gui::prelude::*;
 use gui::{Div, Styled, row, text_bound};
 
-use crate::design::{Case, DesignHandle, TextRole};
+use crate::design::{DesignHandle, TextRole};
 use crate::focus::StateLook;
 
 /// A label; `.disabled(true)` dims it beside a disabled control, as
@@ -23,10 +23,7 @@ fn styled_label(name: gui::value::Value<String>, select: fn(DesignHandle) -> Tex
     let (theme, design) = (crate::use_theme(), crate::use_design());
     let name = crate::form::Prop(name);
     let role = move || select(design);
-    let name = text_bound(move || match role().case {
-        Case::AsWritten => name.get(),
-        Case::Upper => name.get().to_uppercase(),
-    });
+    let name = text_bound(move || name.get());
     row(|lay| {
         lay.hug(name);
     })
@@ -77,6 +74,83 @@ impl ControlLabel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::design::Case;
+    use crate::{BadgeVariant, ButtonSize, ButtonVariant, badge, button, card};
+    use gui::style::TextCase;
+
+    fn check_role_cases(scene: &gui::Scenario, ancestor: TextCase, roles: [TextCase; 3]) {
+        let actual = ["Sibling", "Button", "Badge", "Label", "Reset", "Title"].map(|source| {
+            scene.last().nodes.iter().find_map(|node| match &node.content {
+                gui::layout::Content::Text { content, text, .. } if content.as_ref() == source => Some(text.case),
+                _ => None,
+            })
+        });
+        let [button, badge, label] = roles;
+        assert_eq!(
+            actual,
+            [ancestor, button, badge, label, TextCase::None, TextCase::None].map(Some)
+        );
+    }
+
+    #[test]
+    fn ordinary_roles_inherit_and_explicit_case_resets_survive() -> Result<(), gui::ScenarioError> {
+        let parent = gui::Signal::new(TextCase::Upper);
+        let mut scene = gui::Scenario::measuring(
+            move || {
+                gui::div()
+                    .text_case(move || parent.get())
+                    .child(gui::text("Sibling"))
+                    .child(button(ButtonVariant::Default, ButtonSize::Default).child(gui::text("Button")))
+                    .child(
+                        badge(BadgeVariant::Default)
+                            .child(gui::text("Badge"))
+                            .child(gui::text("Reset").text_case(TextCase::None)),
+                    )
+                    .child(label("Label"))
+                    .child(card(|c| {
+                        c.header(|h| h.title_text(gui::text("Title").text_case(TextCase::None)))
+                    }))
+                    .into_element()
+            },
+            320,
+            200,
+            1.0,
+        )?;
+        scene.settle()?;
+        check_role_cases(&scene, TextCase::Upper, [TextCase::Upper; 3]);
+        let mounted = gui::component::stats();
+        let switches = [(TextCase::Lower, [true; 3]), (TextCase::Lower, [false; 3])];
+        let generated = gui::testing::seeds(16, &[]).into_iter().map(|seed| {
+            let mut rng = gui::testing::Rng::new(seed);
+            let ancestor = match rng.index(4) {
+                0 => TextCase::Upper,
+                1 => TextCase::Lower,
+                2 => TextCase::Capitalize,
+                _ => TextCase::None,
+            };
+            (ancestor, std::array::from_fn(|_| rng.chance(0.5)))
+        });
+        for (ancestor, upper) in switches.into_iter().chain(generated) {
+            let [button, badge, label] = upper.map(|on| if on { Case::Upper } else { Case::AsWritten });
+            scene.act("change role case", || {
+                parent.set(ancestor);
+                crate::use_design().update(|d| {
+                    d.text.control.default_size.case = button;
+                    d.parts.badge.text.case = badge;
+                    d.text.label.case = label;
+                    d.parts.card.title.case = label;
+                });
+            });
+            scene.settle()?;
+            check_role_cases(
+                &scene,
+                ancestor,
+                upper.map(|on| if on { TextCase::Upper } else { ancestor }),
+            );
+        }
+        assert_eq!(gui::component::stats(), mounted);
+        Ok(())
+    }
 
     #[test]
     fn standalone_and_inline_labels_follow_their_own_roles() -> Result<(), gui::ScenarioError> {
@@ -95,11 +169,11 @@ mod tests {
         scene.settle()?;
         let mounted = gui::component::stats();
         scene.act("uppercase standalone labels", || {
-            crate::use_design().update(|design| design.text.label.case = Case::Upper);
+            crate::use_design().update(|design| design.text.label.case = crate::design::Case::Upper);
             name.set(String::from("News"));
         });
         scene.settle()?;
-        scene.locate("ACCOUNT")?;
+        scene.locate("Account")?;
         scene.locate("News")?;
         assert_eq!(mounted, gui::component::stats());
         Ok(())

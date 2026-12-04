@@ -159,7 +159,7 @@ pub fn menubar_trigger(label: &str) -> MenuTrigger<MenubarMenu> {
         .radius(move || theme.corner(design.menubar().trigger_corner))
         .padding_x(move || design.menubar().trigger_padding[0])
         .padding_y(move || design.menubar().trigger_padding[1])
-        .child(crate::theme::handle::role_label(label, role));
+        .child(gui::text(label));
     let label = label.to_owned();
     MenuTrigger::new(root, move |menu: MenubarMenu, root| {
         let t = crate::use_theme();

@@ -890,6 +890,7 @@ impl core::clone::Clone for gui::style::Style
 impl core::clone::Clone for gui::style::TextAlign
 impl core::clone::Clone for gui::style::TextAlign
 impl core::clone::Clone for gui::style::TextAlign
+impl core::clone::Clone for gui::style::TextCase
 impl core::clone::Clone for gui::style::TextDecoration
 impl core::clone::Clone for gui::style::TextDecorations
 impl core::clone::Clone for gui::style::TextStyle
@@ -1228,6 +1229,7 @@ impl core::clone::TrivialClone for gui::style::StopColor
 impl core::clone::TrivialClone for gui::style::TextAlign
 impl core::clone::TrivialClone for gui::style::TextAlign
 impl core::clone::TrivialClone for gui::style::TextAlign
+impl core::clone::TrivialClone for gui::style::TextCase
 impl core::clone::TrivialClone for gui::style::TextDecoration
 impl core::clone::TrivialClone for gui::style::TextStyle
 impl core::clone::TrivialClone for gui::style::TextStyle
@@ -1483,6 +1485,7 @@ impl core::cmp::Eq for gui::style::RingCorners
 impl core::cmp::Eq for gui::style::TextAlign
 impl core::cmp::Eq for gui::style::TextAlign
 impl core::cmp::Eq for gui::style::TextAlign
+impl core::cmp::Eq for gui::style::TextCase
 impl core::cmp::Eq for gui::style::TextDecorations
 impl core::cmp::Eq for gui::style::WrapStyle
 impl core::cmp::Eq for gui::style::WrapStyle
@@ -1921,6 +1924,7 @@ impl core::cmp::PartialEq for gui::style::Style
 impl core::cmp::PartialEq for gui::style::TextAlign
 impl core::cmp::PartialEq for gui::style::TextAlign
 impl core::cmp::PartialEq for gui::style::TextAlign
+impl core::cmp::PartialEq for gui::style::TextCase
 impl core::cmp::PartialEq for gui::style::TextDecoration
 impl core::cmp::PartialEq for gui::style::TextDecorations
 impl core::cmp::PartialEq for gui::style::TextStyle
@@ -2180,6 +2184,7 @@ impl core::default::Default for gui::style::Style
 impl core::default::Default for gui::style::TextAlign
 impl core::default::Default for gui::style::TextAlign
 impl core::default::Default for gui::style::TextAlign
+impl core::default::Default for gui::style::TextCase
 impl core::default::Default for gui::style::TextDecorations
 impl core::default::Default for gui::style::TextStyle
 impl core::default::Default for gui::style::TextStyle
@@ -2653,6 +2658,7 @@ impl core::fmt::Debug for gui::style::Style
 impl core::fmt::Debug for gui::style::TextAlign
 impl core::fmt::Debug for gui::style::TextAlign
 impl core::fmt::Debug for gui::style::TextAlign
+impl core::fmt::Debug for gui::style::TextCase
 impl core::fmt::Debug for gui::style::TextDecoration
 impl core::fmt::Debug for gui::style::TextDecorations
 impl core::fmt::Debug for gui::style::TextStyle
@@ -2794,6 +2800,7 @@ impl core::hash::Hash for gui::style::GenericFamily
 impl core::hash::Hash for gui::style::TextAlign
 impl core::hash::Hash for gui::style::TextAlign
 impl core::hash::Hash for gui::style::TextAlign
+impl core::hash::Hash for gui::style::TextCase
 impl core::hash::Hash for gui::style::TextDecorations
 impl core::hash::Hash for gui::style::WrapStyle
 impl core::hash::Hash for gui::style::WrapStyle
@@ -3105,6 +3112,7 @@ impl core::marker::Copy for gui::style::StopColor
 impl core::marker::Copy for gui::style::TextAlign
 impl core::marker::Copy for gui::style::TextAlign
 impl core::marker::Copy for gui::style::TextAlign
+impl core::marker::Copy for gui::style::TextCase
 impl core::marker::Copy for gui::style::TextDecoration
 impl core::marker::Copy for gui::style::TextStyle
 impl core::marker::Copy for gui::style::TextStyle
@@ -3615,6 +3623,7 @@ impl core::marker::Freeze for gui::style::Style
 impl core::marker::Freeze for gui::style::TextAlign
 impl core::marker::Freeze for gui::style::TextAlign
 impl core::marker::Freeze for gui::style::TextAlign
+impl core::marker::Freeze for gui::style::TextCase
 impl core::marker::Freeze for gui::style::TextDecoration
 impl core::marker::Freeze for gui::style::TextDecorations
 impl core::marker::Freeze for gui::style::TextStyle
@@ -4082,6 +4091,7 @@ impl core::marker::Send for gui::style::StopColor
 impl core::marker::Send for gui::style::TextAlign
 impl core::marker::Send for gui::style::TextAlign
 impl core::marker::Send for gui::style::TextAlign
+impl core::marker::Send for gui::style::TextCase
 impl core::marker::Send for gui::style::TextDecoration
 impl core::marker::Send for gui::style::TextDecorations
 impl core::marker::Send for gui::style::TextStyle
@@ -4510,6 +4520,7 @@ impl core::marker::StructuralPartialEq for gui::style::Style
 impl core::marker::StructuralPartialEq for gui::style::TextAlign
 impl core::marker::StructuralPartialEq for gui::style::TextAlign
 impl core::marker::StructuralPartialEq for gui::style::TextAlign
+impl core::marker::StructuralPartialEq for gui::style::TextCase
 impl core::marker::StructuralPartialEq for gui::style::TextDecoration
 impl core::marker::StructuralPartialEq for gui::style::TextStyle
 impl core::marker::StructuralPartialEq for gui::style::TextStyle
@@ -4966,6 +4977,7 @@ impl core::marker::Sync for gui::style::StopColor
 impl core::marker::Sync for gui::style::TextAlign
 impl core::marker::Sync for gui::style::TextAlign
 impl core::marker::Sync for gui::style::TextAlign
+impl core::marker::Sync for gui::style::TextCase
 impl core::marker::Sync for gui::style::TextDecoration
 impl core::marker::Sync for gui::style::TextDecorations
 impl core::marker::Sync for gui::style::TextStyle
@@ -5499,6 +5511,7 @@ impl core::marker::Unpin for gui::style::Style
 impl core::marker::Unpin for gui::style::TextAlign
 impl core::marker::Unpin for gui::style::TextAlign
 impl core::marker::Unpin for gui::style::TextAlign
+impl core::marker::Unpin for gui::style::TextCase
 impl core::marker::Unpin for gui::style::TextDecoration
 impl core::marker::Unpin for gui::style::TextDecorations
 impl core::marker::Unpin for gui::style::TextStyle
@@ -6036,6 +6049,7 @@ impl core::marker::UnsafeUnpin for gui::style::Style
 impl core::marker::UnsafeUnpin for gui::style::TextAlign
 impl core::marker::UnsafeUnpin for gui::style::TextAlign
 impl core::marker::UnsafeUnpin for gui::style::TextAlign
+impl core::marker::UnsafeUnpin for gui::style::TextCase
 impl core::marker::UnsafeUnpin for gui::style::TextDecoration
 impl core::marker::UnsafeUnpin for gui::style::TextDecorations
 impl core::marker::UnsafeUnpin for gui::style::TextStyle
@@ -6527,6 +6541,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::style::StopColor
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::TextAlign
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::TextAlign
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::TextAlign
+impl core::panic::unwind_safe::RefUnwindSafe for gui::style::TextCase
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::TextDecoration
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::TextDecorations
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::TextStyle
@@ -7007,6 +7022,7 @@ impl core::panic::unwind_safe::UnwindSafe for gui::style::StopColor
 impl core::panic::unwind_safe::UnwindSafe for gui::style::TextAlign
 impl core::panic::unwind_safe::UnwindSafe for gui::style::TextAlign
 impl core::panic::unwind_safe::UnwindSafe for gui::style::TextAlign
+impl core::panic::unwind_safe::UnwindSafe for gui::style::TextCase
 impl core::panic::unwind_safe::UnwindSafe for gui::style::TextDecoration
 impl core::panic::unwind_safe::UnwindSafe for gui::style::TextDecorations
 impl core::panic::unwind_safe::UnwindSafe for gui::style::TextStyle
@@ -8880,6 +8896,7 @@ pub const fn gui::style::LinearGradient::angle(self, f32) -> Self
 pub const fn gui::style::LinearGradient::angle(self, f32) -> Self
 pub const fn gui::style::LinearGradient::angle(self, f32) -> Self
 pub const fn gui::style::ResolvedText::align(self, gui::style::TextAlign) -> Self
+pub const fn gui::style::ResolvedText::case(self, gui::style::TextCase) -> Self
 pub const fn gui::style::ResolvedText::color(self, gui::color::Color) -> Self
 pub const fn gui::style::ResolvedText::direction(self, gui::style::Direction) -> Self
 pub const fn gui::style::ResolvedText::family(self, gui::style::FontFamily) -> Self
@@ -8964,6 +8981,9 @@ pub const fn gui::style::TextDecoration::weight(self, u16) -> Self
 pub const fn gui::style::TextStyle::align(self, core::option::Option<gui::style::TextAlign>) -> Self
 pub const fn gui::style::TextStyle::align(self, core::option::Option<gui::style::TextAlign>) -> Self
 pub const fn gui::style::TextStyle::align(self, core::option::Option<gui::style::TextAlign>) -> Self
+pub const fn gui::style::TextStyle::case(self, core::option::Option<gui::style::TextCase>) -> Self
+pub const fn gui::style::TextStyle::case(self, core::option::Option<gui::style::TextCase>) -> Self
+pub const fn gui::style::TextStyle::case(self, core::option::Option<gui::style::TextCase>) -> Self
 pub const fn gui::style::TextStyle::family(self, core::option::Option<gui::style::FontFamily>) -> Self
 pub const fn gui::style::TextStyle::family(self, core::option::Option<gui::style::FontFamily>) -> Self
 pub const fn gui::style::TextStyle::family(self, core::option::Option<gui::style::FontFamily>) -> Self
@@ -9344,6 +9364,7 @@ pub enum gui::style::Position
 pub enum gui::style::RingCorners
 pub enum gui::style::StopColor
 pub enum gui::style::TextAlign
+pub enum gui::style::TextCase
 pub enum gui::style::Track
 pub enum gui::style::WrapStyle
 pub enum gui::text::Coverage
@@ -9729,6 +9750,7 @@ pub fn gui::Styled::style_and_bindings(&mut self) -> (&mut gui::style::Style, co
 pub fn gui::Styled::style_mut(&mut self) -> &mut gui::style::Style
 pub fn gui::Styled::tabular_nums<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::Styled::text_align<M>(self, impl gui::value::IntoValue<gui::style::TextAlign, M>) -> Self
+pub fn gui::Styled::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
 pub fn gui::Styled::text_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
 pub fn gui::Styled::text_size<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::Styled::text_wrap<M>(self, impl gui::value::IntoValue<gui::style::WrapStyle, M>) -> Self
@@ -11390,6 +11412,10 @@ pub fn gui::element::Node<K>::text_align<M>(self, impl gui::value::IntoValue<gui
 pub fn gui::element::Node<K>::text_align<M>(self, impl gui::value::IntoValue<gui::style::TextAlign, M>) -> Self
 pub fn gui::element::Node<K>::text_align<M>(self, impl gui::value::IntoValue<gui::style::TextAlign, M>) -> Self
 pub fn gui::element::Node<K>::text_align<M>(self, impl gui::value::IntoValue<gui::style::TextAlign, M>) -> Self
+pub fn gui::element::Node<K>::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
+pub fn gui::element::Node<K>::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
+pub fn gui::element::Node<K>::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
+pub fn gui::element::Node<K>::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
 pub fn gui::element::Node<K>::text_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
 pub fn gui::element::Node<K>::text_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
 pub fn gui::element::Node<K>::text_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
@@ -12084,6 +12110,11 @@ pub fn gui::element::Span::text_align<M>(self, impl gui::value::IntoValue<gui::s
 pub fn gui::element::Span::text_align<M>(self, impl gui::value::IntoValue<gui::style::TextAlign, M>) -> Self
 pub fn gui::element::Span::text_align<M>(self, impl gui::value::IntoValue<gui::style::TextAlign, M>) -> Self
 pub fn gui::element::Span::text_align<M>(self, impl gui::value::IntoValue<gui::style::TextAlign, M>) -> Self
+pub fn gui::element::Span::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
+pub fn gui::element::Span::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
+pub fn gui::element::Span::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
+pub fn gui::element::Span::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
+pub fn gui::element::Span::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
 pub fn gui::element::Span::text_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
 pub fn gui::element::Span::text_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
 pub fn gui::element::Span::text_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
@@ -14158,6 +14189,7 @@ pub fn gui::prelude::Styled::style_and_bindings(&mut self) -> (&mut gui::style::
 pub fn gui::prelude::Styled::style_mut(&mut self) -> &mut gui::style::Style
 pub fn gui::prelude::Styled::tabular_nums<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::prelude::Styled::text_align<M>(self, impl gui::value::IntoValue<gui::style::TextAlign, M>) -> Self
+pub fn gui::prelude::Styled::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
 pub fn gui::prelude::Styled::text_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
 pub fn gui::prelude::Styled::text_size<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::prelude::Styled::text_wrap<M>(self, impl gui::value::IntoValue<gui::style::WrapStyle, M>) -> Self
@@ -15528,6 +15560,11 @@ pub fn gui::style::Style::text_align<M>(self, impl gui::value::IntoValue<gui::st
 pub fn gui::style::Style::text_align<M>(self, impl gui::value::IntoValue<gui::style::TextAlign, M>) -> Self
 pub fn gui::style::Style::text_align<M>(self, impl gui::value::IntoValue<gui::style::TextAlign, M>) -> Self
 pub fn gui::style::Style::text_align<M>(self, impl gui::value::IntoValue<gui::style::TextAlign, M>) -> Self
+pub fn gui::style::Style::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
+pub fn gui::style::Style::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
+pub fn gui::style::Style::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
+pub fn gui::style::Style::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
+pub fn gui::style::Style::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
 pub fn gui::style::Style::text_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
 pub fn gui::style::Style::text_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
 pub fn gui::style::Style::text_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
@@ -15616,6 +15653,12 @@ pub fn gui::style::TextAlign::fmt(&self, &mut core::fmt::Formatter<'_>) -> core:
 pub fn gui::style::TextAlign::hash<__H: core::hash::Hasher>(&self, &mut __H)
 pub fn gui::style::TextAlign::hash<__H: core::hash::Hasher>(&self, &mut __H)
 pub fn gui::style::TextAlign::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn gui::style::TextCase::assert_fields_are_eq(&self)
+pub fn gui::style::TextCase::clone(&self) -> gui::style::TextCase
+pub fn gui::style::TextCase::default() -> gui::style::TextCase
+pub fn gui::style::TextCase::eq(&self, &gui::style::TextCase) -> bool
+pub fn gui::style::TextCase::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::style::TextCase::hash<__H: core::hash::Hasher>(&self, &mut __H)
 pub fn gui::style::TextDecoration::clone(&self) -> gui::style::TextDecoration
 pub fn gui::style::TextDecoration::eq(&self, &gui::style::TextDecoration) -> bool
 pub fn gui::style::TextDecoration::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -15789,6 +15832,7 @@ pub fn gui::styled::Styled::style_and_bindings(&mut self) -> (&mut gui::style::S
 pub fn gui::styled::Styled::style_mut(&mut self) -> &mut gui::style::Style
 pub fn gui::styled::Styled::tabular_nums<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::styled::Styled::text_align<M>(self, impl gui::value::IntoValue<gui::style::TextAlign, M>) -> Self
+pub fn gui::styled::Styled::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
 pub fn gui::styled::Styled::text_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
 pub fn gui::styled::Styled::text_size<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::styled::Styled::text_wrap<M>(self, impl gui::value::IntoValue<gui::style::WrapStyle, M>) -> Self
@@ -16032,6 +16076,7 @@ pub fn gui::value::PresetStyle::shape<M>(self, impl gui::value::IntoValue<gui::s
 pub fn gui::value::PresetStyle::size<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
 pub fn gui::value::PresetStyle::tabular_nums<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::value::PresetStyle::text_align<M>(self, impl gui::value::IntoValue<gui::style::TextAlign, M>) -> Self
+pub fn gui::value::PresetStyle::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
 pub fn gui::value::PresetStyle::text_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
 pub fn gui::value::PresetStyle::text_size<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::value::PresetStyle::text_wrap<M>(self, impl gui::value::IntoValue<gui::style::WrapStyle, M>) -> Self
@@ -16744,6 +16789,7 @@ pub gui::TextEdit::caret: usize
 pub gui::TextField::edit: gui::Signal<gui::edit::TextEdit>
 pub gui::TextField::focus: gui::focus::FocusHandle
 pub gui::TextStyle::align: core::option::Option<gui::style::TextAlign>
+pub gui::TextStyle::case: core::option::Option<gui::style::TextCase>
 pub gui::TextStyle::family: core::option::Option<gui::style::FontFamily>
 pub gui::TextStyle::italic: core::option::Option<bool>
 pub gui::TextStyle::line_clamp: core::option::Option<u16>
@@ -17844,6 +17890,7 @@ pub gui::prelude::TextAlign::Left
 pub gui::prelude::TextAlign::Right
 pub gui::prelude::TextAlign::Start
 pub gui::prelude::TextStyle::align: core::option::Option<gui::style::TextAlign>
+pub gui::prelude::TextStyle::case: core::option::Option<gui::style::TextCase>
 pub gui::prelude::TextStyle::family: core::option::Option<gui::style::FontFamily>
 pub gui::prelude::TextStyle::italic: core::option::Option<bool>
 pub gui::prelude::TextStyle::line_clamp: core::option::Option<u16>
@@ -18162,6 +18209,7 @@ pub gui::style::Painted::scale: f32
 pub gui::style::Position::Absolute
 pub gui::style::Position::Relative
 pub gui::style::ResolvedText::align: gui::style::TextAlign
+pub gui::style::ResolvedText::case: gui::style::TextCase
 pub gui::style::ResolvedText::color: gui::color::Color
 pub gui::style::ResolvedText::decorations: gui::style::TextDecorations
 pub gui::style::ResolvedText::direction: gui::style::Direction
@@ -18262,6 +18310,10 @@ pub gui::style::TextAlign::End
 pub gui::style::TextAlign::Left
 pub gui::style::TextAlign::Right
 pub gui::style::TextAlign::Start
+pub gui::style::TextCase::Capitalize
+pub gui::style::TextCase::Lower
+pub gui::style::TextCase::None
+pub gui::style::TextCase::Upper
 pub gui::style::TextDecoration::color: gui::color::Color
 pub gui::style::TextDecoration::family: gui::style::FontFamily
 pub gui::style::TextDecoration::italic: bool
@@ -18270,6 +18322,7 @@ pub gui::style::TextDecoration::offset: core::option::Option<f32>
 pub gui::style::TextDecoration::size: f32
 pub gui::style::TextDecoration::weight: u16
 pub gui::style::TextStyle::align: core::option::Option<gui::style::TextAlign>
+pub gui::style::TextStyle::case: core::option::Option<gui::style::TextCase>
 pub gui::style::TextStyle::family: core::option::Option<gui::style::FontFamily>
 pub gui::style::TextStyle::italic: core::option::Option<bool>
 pub gui::style::TextStyle::line_clamp: core::option::Option<u16>
@@ -18417,6 +18470,7 @@ pub gui::value::Field::ShapeCurve
 pub gui::value::Field::StrokeWidth
 pub gui::value::Field::TabularNums
 pub gui::value::Field::TextAlign
+pub gui::value::Field::TextCase
 pub gui::value::Field::TextColor
 pub gui::value::Field::TextSize
 pub gui::value::Field::TextWrap
@@ -19077,6 +19131,7 @@ shape enum gui::style::Position exhaustive
 shape enum gui::style::RingCorners exhaustive
 shape enum gui::style::StopColor exhaustive
 shape enum gui::style::TextAlign exhaustive
+shape enum gui::style::TextCase exhaustive
 shape enum gui::style::Track exhaustive
 shape enum gui::style::WrapStyle exhaustive
 shape enum gui::text::Coverage exhaustive
@@ -19880,6 +19935,10 @@ shape variant gui::style::TextAlign::End exhaustive plain
 shape variant gui::style::TextAlign::Left exhaustive plain
 shape variant gui::style::TextAlign::Right exhaustive plain
 shape variant gui::style::TextAlign::Start exhaustive plain
+shape variant gui::style::TextCase::Capitalize exhaustive plain
+shape variant gui::style::TextCase::Lower exhaustive plain
+shape variant gui::style::TextCase::None exhaustive plain
+shape variant gui::style::TextCase::Upper exhaustive plain
 shape variant gui::style::Track::Auto exhaustive plain
 shape variant gui::style::Track::Fr exhaustive tuple 0:public
 shape variant gui::style::Track::MaxContent exhaustive plain
@@ -20003,6 +20062,7 @@ shape variant gui::value::Field::ShapeCurve exhaustive plain
 shape variant gui::value::Field::StrokeWidth exhaustive plain
 shape variant gui::value::Field::TabularNums exhaustive plain
 shape variant gui::value::Field::TextAlign exhaustive plain
+shape variant gui::value::Field::TextCase exhaustive plain
 shape variant gui::value::Field::TextColor exhaustive plain
 shape variant gui::value::Field::TextSize exhaustive plain
 shape variant gui::value::Field::TextWrap exhaustive plain

@@ -73,7 +73,7 @@ fn alert_title(title: impl Into<String>) -> Text {
     let role = move || design.alert().title;
     // `cn-alert-title`: `font-medium` only, no `tracking-tight`, `line-clamp-1` or
     // `min-h-4` (style-vega.css:57-59).
-    crate::theme::handle::role_label(title, role)
+    gui::text(title)
         .provide_content(theme.bind_text(role))
         .named("alert-title")
         .grid_column_start(2)

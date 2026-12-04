@@ -1301,6 +1301,8 @@ dependencies = [
  "gui",
  "gui-display",
  "gui-tls",
+ "icu_casemap",
+ "icu_locale_core",
  "insta",
  "libproc",
  "memory-stats",

@@ -92,9 +92,7 @@ fn empty_title(title: impl Into<String>) -> Text {
     let design = use_design();
     let theme = use_theme();
     let role = move || design.empty().title;
-    crate::theme::handle::role_label(title, role)
-        .named("empty-title")
-        .provide_content(theme.bind_text(role))
+    text(title).named("empty-title").provide_content(theme.bind_text(role))
 }
 
 #[must_use]

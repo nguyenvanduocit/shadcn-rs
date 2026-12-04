@@ -251,8 +251,7 @@ fn trigger_look(d: Div, open: impl Fn() -> bool + Copy + 'static) -> Div {
 }
 
 fn trigger(item: NavigationMenuItem, label: String) -> Div {
-    let design = crate::use_design();
-    let label = crate::theme::handle::role_label(label, move || design.nav().trigger_text);
+    let label = gui::text(label);
     let root = trigger_look(
         div().named("navigation-menu-trigger").child(label.nowrap(true)),
         move || item.is_open(),

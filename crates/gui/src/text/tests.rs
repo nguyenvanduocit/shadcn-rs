@@ -974,6 +974,51 @@ fn run(range: Range<usize>, text: ResolvedText) -> Run {
 }
 
 #[test]
+fn inherited_case_remaps_inline_runs_boxes_and_selection() {
+    use crate::style::TextCase;
+    let base = style(16.0, 24.0, 400);
+    let upper = base.clone().case(TextCase::Upper);
+    // Dotless i shrinks by one byte. The mixed-case span and the icon
+    // after it must still start at their respective source positions.
+    let source = "ıMiX\u{fffc}ß";
+    let displayed = "IMiX\u{fffc}SS";
+    let slot = |at| InlineSlot {
+        at,
+        width: 12.0,
+        height: 9.0,
+        baseline: None,
+        id: 3,
+    };
+    let source_runs = [run(2..5, base.clone())];
+    let display_runs = [run(1..4, base.clone())];
+    let source_boxes = [slot(5)];
+    let display_boxes = [slot(4)];
+    let original = Paragraph {
+        content: source,
+        runs: &source_runs,
+        boxes: &source_boxes,
+    };
+    let literal = Paragraph {
+        content: displayed,
+        runs: &display_runs,
+        boxes: &display_boxes,
+    };
+    let mut system = TextSystem::new();
+    assert_eq!(
+        system.measure(original, &upper, None),
+        system.measure(literal, &base, None)
+    );
+    assert_eq!(
+        system.placed_inline_boxes(original, &upper, None),
+        system.placed_inline_boxes(literal, &base, None)
+    );
+    assert_eq!(
+        system.selection(original, &upper, None, 2, 5),
+        system.selection(literal, &base, None, 1, 4)
+    );
+}
+
+#[test]
 fn a_paragraphs_underline_keeps_its_font_under_a_bigger_run() {
     // A 16px underlined paragraph with a 24px run that declares no
     // underline: one line under both, its thickness and offset the
@@ -2470,8 +2515,20 @@ fn a_grapheme_of_more_pieces_than_a_run_holds_spans_runs() {
     };
     let mut ts = TextSystem::new();
     check_runs(&content, &ts.text_runs(&content, &t, Some(400.0)), "hidden");
+    let upper = t.case(crate::style::TextCase::Upper);
+    check_runs(
+        &content,
+        &ts.text_runs(&content, &upper, Some(400.0)),
+        "hidden uppercase",
+    );
     // And shown, laid out.
     let content = format!("x {grapheme}b");
+    let upper = style(16.0, 24.0, 400).case(crate::style::TextCase::Upper);
+    check_runs(
+        &content,
+        &ts.text_runs(&content, &upper, Some(400.0)),
+        "shown uppercase",
+    );
     check_runs(
         &content,
         &ts.text_runs(&content, &style(16.0, 24.0, 400), Some(400.0)),

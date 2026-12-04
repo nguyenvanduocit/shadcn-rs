@@ -1033,30 +1033,25 @@ mod preset_tests {
             let expected = use_theme().text(custom);
             for label in [
                 "Navigation label text",
-                "NAVIGATION TRIGGER",
-                "MENUBAR LABEL",
+                "Navigation trigger",
+                "Menubar label",
                 "Button label",
                 "Badge label",
-                "ALERT TITLE",
-                "CARD TITLE",
+                "Alert title",
+                "Card title",
                 "Card body",
-                "EMPTY TITLE",
+                "Empty title",
             ] {
-                let actual = scene
+                let text = scene
                     .last()
                     .nodes
                     .iter()
                     .find_map(|n| match &n.content {
-                        gui::layout::Content::Text { content, text, .. } if content.eq_ignore_ascii_case(label) => {
-                            Some((content.as_ref(), text))
-                        }
+                        gui::layout::Content::Text { content, text, .. } if content.as_ref() == label => Some(text),
                         _ => None,
                     })
                     .unwrap_or_else(|| panic!("missing shaped label {label}"));
-                let (content, text) = actual;
-                if label == label.to_uppercase() {
-                    assert_eq!(content, label);
-                }
+                assert_eq!(text.case, gui::style::TextCase::Upper, "{name} {label}");
                 assert_eq!(
                     (text.size, text.line_height, text.weight, text.tracking, text.family),
                     (

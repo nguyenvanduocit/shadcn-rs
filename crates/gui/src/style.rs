@@ -978,12 +978,28 @@ impl Convert<LineHeight> for f32 {
     }
 }
 
+/// Display casing applied before shaping. Editing uses source text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextCase {
+    /// Display the source spelling.
+    #[default]
+    None,
+    /// Uppercase the text.
+    Upper,
+    /// Lowercase the text.
+    Lower,
+    /// Titlecase word initials.
+    Capitalize,
+}
+
 /// The type of text a container provides (ADR-0022's `ContentStyle::text`):
 /// each field it sets is its subtree's, `None` leaves the enclosing
 /// provider's. Only paragraphs and text fields read it.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 #[non_exhaustive]
 pub struct TextStyle {
+    /// Display casing. An absent value inherits the enclosing provider.
+    pub case: Option<TextCase>,
     /// Override the inherited font size in logical pixels.
     pub size: Option<f32>,
     /// Override the inherited line spacing.
@@ -1020,6 +1036,8 @@ pub struct TextStyle {
 
 impl TextStyle {
     gui_api!(
+        /// Set the inherited display casing.
+        case: Option<TextCase> => [const],
         /// Set [`size`](Self::size).
         size: Option<f32> => [const],
         /// Set [`line_height`](Self::line_height).
@@ -1454,6 +1472,8 @@ impl std::fmt::Debug for TextDecorations {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ResolvedText {
+    /// Display casing after inheritance.
+    pub case: TextCase,
     /// Resolved colour used to draw glyphs.
     pub color: Color,
     /// Resolved font size in logical pixels.
@@ -1493,6 +1513,8 @@ pub struct ResolvedText {
 
 impl ResolvedText {
     gui_api!(
+        /// Set the resolved display casing.
+        case: TextCase => [const],
         /// Set [`color`](Self::color).
         color: Color => [const],
         /// Set [`size`](Self::size).
@@ -1554,6 +1576,7 @@ impl ResolvedText {
             decorations: TextDecorations::NONE,
             underline_offset: None,
             tracking: 0.0,
+            case: TextCase::None,
             tabular_nums: false,
             line_clamp: None,
             wrap_style: WrapStyle::Auto,
@@ -1615,6 +1638,7 @@ impl ResolvedText {
             decorations: self.decorations.clone(),
             underline_offset,
             tracking: t.tracking.unwrap_or(self.tracking),
+            case: t.case.unwrap_or(self.case),
             tabular_nums: t.tabular_nums.unwrap_or(self.tabular_nums),
             line_clamp: t.line_clamp.or(self.line_clamp),
             wrap_style: t.wrap_style.unwrap_or(self.wrap_style),

@@ -13,6 +13,8 @@
 //! keystroke in a long text reshapes the one piece it changed.
 
 mod access;
+mod case;
+use case::DisplayText;
 mod color_glyph;
 mod fonts;
 pub mod gamma;
@@ -473,6 +475,7 @@ struct Piece {
 
 /// Fonts, shaped text and how glyphs are rasterized, kept across frames.
 pub struct TextSystem {
+    cases: case::CaseCache,
     fonts: Fonts,
     shaped: HashMap<u64, Shaped>,
     frame: u64,
@@ -544,6 +547,7 @@ impl Default for TextSystem {
 /// it, so it shifts no id live text gets ([`fonts::Fonts::forget_since`]).
 #[cfg(debug_assertions)]
 pub(crate) struct LiveCaches {
+    cases: case::CaseCache,
     shaped: HashMap<u64, Shaped>,
     shapes: u64,
     drawn: Scratch<u64>,
@@ -571,6 +575,7 @@ impl TextSystem {
     /// live ones, set aside.
     pub(crate) fn enter_cold(&mut self) -> LiveCaches {
         LiveCaches {
+            cases: std::mem::take(&mut self.cases),
             shaped: std::mem::take(&mut self.shaped),
             shapes: std::mem::take(&mut self.shapes),
             drawn: std::mem::take(&mut self.drawn),
@@ -596,6 +601,7 @@ impl TextSystem {
     /// The live caches back, the cold frame's dropped.
     pub(crate) fn exit_cold(&mut self, live: LiveCaches) {
         let LiveCaches {
+            cases,
             shaped,
             shapes,
             drawn,
@@ -616,6 +622,7 @@ impl TextSystem {
             ink,
             interned,
         } = live;
+        self.cases = cases;
         self.shaped = shaped;
         self.shapes = shapes;
         self.drawn = drawn;
@@ -753,6 +760,7 @@ impl TextSystem {
         Self {
             fonts: Fonts::new(),
             shaped: HashMap::default(),
+            cases: case::CaseCache::default(),
             frame: 0,
             shapes: 0,
             table: std::sync::Arc::new(MaskGamma::new(&gamma)),
@@ -1652,6 +1660,8 @@ impl TextSystem {
     /// to align it by.
     pub fn metrics<'p>(&mut self, p: impl Into<Paragraph<'p>>, t: &ResolvedText, width: Option<f32>) -> TextMetrics {
         let p = p.into();
+        let display = self.cases.get(p, t.case, self.frame);
+        let p = display.as_deref().map_or(p, DisplayText::paragraph);
         if t.truncate || t.line_clamp.is_some() {
             return self.measure_cut(p, t, width);
         }
@@ -1768,6 +1778,8 @@ impl TextSystem {
         if t.nowrap || t.truncate {
             return self.measure(p, t, None).0;
         }
+        let display = self.cases.get(p, t.case, self.frame);
+        let p = display.as_deref().map_or(p, DisplayText::paragraph);
         let pieces = self.pieces(p, t);
         let mut min = 0.0_f32;
         for piece in &pieces {
@@ -1788,6 +1800,25 @@ impl TextSystem {
     /// ellipsis's start ([`TextSystem::text_runs`]), so a point over the
     /// ellipsis is past the end of the last run.
     pub fn hit(&mut self, content: &str, t: &ResolvedText, width: Option<f32>, x: f32, y: f32) -> usize {
+        if let Some(display) = self.cases.get(content.into(), t.case, self.frame) {
+            let at = self.hit_display(&display.content, t, width, x, y);
+            let before = display.source(at, false);
+            let after = display.source(at, true);
+            if before != after {
+                let distance =
+                    |caret: Caret| (caret.x - x).hypot((caret.y - y).max(0.0).max(y - caret.y - caret.height));
+                let left = self.caret_display(&display.content, t, width, display.display(before));
+                let right = self.caret_display(&display.content, t, width, display.display(after));
+                if distance(right) < distance(left) {
+                    return after;
+                }
+            }
+            return before;
+        }
+        self.hit_display(content, t, width, x, y)
+    }
+
+    fn hit_display(&mut self, content: &str, t: &ResolvedText, width: Option<f32>, x: f32, y: f32) -> usize {
         let p = Paragraph::from(content);
         let laid = self.laid_out(p, t, width);
         let cut = self.cut(p, &laid, t, width);
@@ -1866,6 +1897,14 @@ impl TextSystem {
     /// offset in the text the cut hides (or below it), at the kept text's
     /// end, by the ellipsis.
     pub fn caret(&mut self, content: &str, t: &ResolvedText, width: Option<f32>, at: usize) -> Caret {
+        let display = self.cases.get(content.into(), t.case, self.frame);
+        let (content, at) = display
+            .as_ref()
+            .map_or((content, at), |d| (d.content.as_str(), d.display(at)));
+        self.caret_display(content, t, width, at)
+    }
+
+    fn caret_display(&mut self, content: &str, t: &ResolvedText, width: Option<f32>, at: usize) -> Caret {
         let p = Paragraph::from(content);
         let laid = self.laid_out(p, t, width);
         let cut = self.cut(p, &laid, t, width);
@@ -1986,6 +2025,10 @@ impl TextSystem {
         to: usize,
     ) -> Vec<Bounds> {
         let p = p.into();
+        let display = self.cases.get(p, t.case, self.frame);
+        let (p, from, to) = display
+            .as_ref()
+            .map_or((p, from, to), |d| (d.paragraph(), d.display(from), d.display(to)));
         let laid = self.laid_out(p, t, width);
         let cut = self.cut(p, &laid, t, width);
         let mut boxes = Vec::new();
@@ -2138,6 +2181,8 @@ impl TextSystem {
         width: Option<f32>,
     ) -> Vec<PlacedBox> {
         let p = p.into();
+        let display = self.cases.get(p, t.case, self.frame);
+        let p = display.as_deref().map_or(p, DisplayText::paragraph);
         let laid = self.laid_out(p, t, width);
         let cut = self.cut(p, &laid, t, width);
         let clamp = if t.truncate {
@@ -2269,6 +2314,20 @@ impl TextSystem {
     /// Where the caret at byte `at` goes by `step` (in a field of `width`),
     /// by the grapheme clusters, words and lines of the laid out text.
     pub fn step(&mut self, content: &str, t: &ResolvedText, width: Option<f32>, at: usize, step: Step) -> usize {
+        if let Some(display) = self.cases.get(content.into(), t.case, self.frame) {
+            let start = display.display(at);
+            let end = self.step_display(&display.content, t, width, start, step);
+            // Backspace removes one scalar of an ordinary combining sequence;
+            // Parley already groups emoji and hard breaks for this operation.
+            if step == Step::DeleteBack {
+                return display.source_scalar(end, false);
+            }
+            return display.source(end, end > start);
+        }
+        self.step_display(content, t, width, at, step)
+    }
+
+    fn step_display(&mut self, content: &str, t: &ResolvedText, width: Option<f32>, at: usize, step: Step) -> usize {
         let laid = self.laid_out(content.into(), t, width);
         let Some(pi) = laid.iter().position(|(p, _)| at <= p.end).or(laid.len().checked_sub(1)) else {
             return at;
@@ -2320,7 +2379,7 @@ impl TextSystem {
                 if (up && pi == 0) || (!up && pi.saturating_add(1) >= laid.len()) {
                     return if up { 0 } else { content.len() };
                 }
-                self.hit(content, t, width, x, y)
+                self.hit_display(content, t, width, x, y)
             }
             Step::DeleteBack => {
                 if local == 0 {
@@ -2369,8 +2428,11 @@ impl TextSystem {
     /// prefetched rows) is in use, so it is not shaped again when it
     /// scrolls in (ADR-0008's two-frame rule, ADR-0014).
     pub fn keep<'p>(&mut self, p: impl Into<Paragraph<'p>>, t: &ResolvedText, width: Option<f32>) {
+        let p = p.into();
+        let display = self.cases.get(p, t.case, self.frame);
+        let p = display.as_deref().map_or(p, DisplayText::paragraph);
         let mut laid = std::mem::take(&mut self.scratch.laid);
-        self.lay_out_into(p.into(), t, width, laid.reuse());
+        self.lay_out_into(p, t, width, laid.reuse());
         self.scratch.laid = laid;
     }
 
@@ -2393,6 +2455,8 @@ impl TextSystem {
     ) {
         let p = p.into();
         let mut sc = std::mem::take(&mut self.scratch);
+        let display = self.cases.get(p, t.case, self.frame);
+        let p = display.as_deref().map_or(p, DisplayText::paragraph);
         self.lay_out_into(p, t, width, sc.laid.reuse());
         let laid = &sc.laid.buf;
         let cut = self.cut(p, laid, t, width);
@@ -2855,6 +2919,7 @@ impl TextSystem {
     pub fn end_frame(&mut self) {
         let frame = self.frame;
         let pinned = &self.pinned;
+        self.cases.end_frame(frame);
         self.shaped
             .retain(|hash, s| frame.saturating_sub(s.used) < 2 || pinned.contains_key(hash));
         self.fits.retain(|_, f| frame.saturating_sub(f.1) < 2);
@@ -2989,6 +3054,7 @@ impl TextSystem {
         // Its room too: a pool thread that shaped a big table once does
         // not keep a table's worth of slots while idle.
         self.shaped = HashMap::default();
+        self.cases = case::CaseCache::default();
         // And where clamps kept their lines to: a worker never ends a
         // frame, so nothing else would let these go.
         self.fits = HashMap::default();

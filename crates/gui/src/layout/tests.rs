@@ -1071,13 +1071,14 @@ impl Rng {
 /// An element tree as data, mutated step by step.
 #[derive(Clone, Debug)]
 struct Spec {
+    case: Option<crate::style::TextCase>,
     look: u8,
     key: Option<u64>,
     text: Option<String>,
     kids: Vec<Spec>,
 }
 
-const WORDS: [&str; 8] = ["a", "box", "several", "words", "that", "wrap", "longer-word", "x"];
+const WORDS: [&str; 8] = ["a", "Box", "ß\u{301}z", "Straße", "that", "wrap", "longer-word", "İ"];
 
 fn words(r: &mut Rng) -> String {
     (0..=r.below(6))
@@ -1091,6 +1092,7 @@ fn spec(r: &mut Rng, depth: usize) -> Spec {
         // A paragraph, now and then holding elements in its lines.
         let inline = if depth > 0 && r.below(3) == 0 { r.below(3) } else { 0 };
         return Spec {
+            case: None,
             look: u8::try_from(r.below(8)).unwrap(),
             key: None,
             text: Some(words(r)),
@@ -1098,6 +1100,7 @@ fn spec(r: &mut Rng, depth: usize) -> Spec {
         };
     }
     Spec {
+        case: None,
         look: u8::try_from(r.below(64)).unwrap(),
         key: (r.below(3) == 0).then(|| r.next() % 5),
         text: None,
@@ -1111,13 +1114,15 @@ fn element(s: &Spec) -> Element {
 }
 
 fn built(s: &Spec, keyed: bool) -> Element {
+    let mut content = crate::style::ContentStyle::default();
+    content.text.case = s.case;
     if let Some(t) = &s.text {
         let mut seen = HashSet::new();
         let p = s.kids.iter().fold(text(t.clone()), |p, k| {
             p.child(built(k, k.key.is_none_or(|key| seen.insert(key))))
                 .span(" and more")
         });
-        let d = div().child(p);
+        let d = div().provide_content(content).child(p);
         return match s.look % 4 {
             0 => d.width(50.0),
             1 => d.flex(Flex::grow(1.0)),
@@ -1158,12 +1163,13 @@ fn built(s: &Spec, keyed: bool) -> Element {
         d = d.key(k);
     }
     let mut seen = HashSet::new();
-    d.children(
-        s.kids
-            .iter()
-            .map(|k| built(k, k.key.is_none_or(|key| seen.insert(key)))),
-    )
-    .into_element()
+    d.provide_content(content)
+        .children(
+            s.kids
+                .iter()
+                .map(|k| built(k, k.key.is_none_or(|key| seen.insert(key)))),
+        )
+        .into_element()
 }
 
 /// One random change somewhere in `s`.
@@ -1172,7 +1178,17 @@ fn mutate(s: &mut Spec, r: &mut Rng) {
         let i = r.below(s.kids.len() as u64);
         return mutate(&mut s.kids[i], r);
     }
-    match r.below(7) {
+    match r.below(8) {
+        7 => {
+            use crate::style::TextCase;
+            s.case = [
+                None,
+                Some(TextCase::None),
+                Some(TextCase::Upper),
+                Some(TextCase::Lower),
+                Some(TextCase::Capitalize),
+            ][r.below(5)];
+        }
         0 => s.look = u8::try_from(r.below(64)).unwrap(),
         1 if s.text.is_some() => s.text = Some(words(r)),
         2 => {
@@ -1197,6 +1213,7 @@ fn check(seed: u64, schedule: Schedule) {
     let mut s = spec(&mut r, 4);
     let mut tree = LayoutTree::with_schedule(schedule);
     let mut ts = TextSystem::new();
+    let mut cold_text = TextSystem::new();
     let state = UiState::default();
     for step in 0..40 {
         let el = div().width(pct(100.0)).child(element(&s)).into_element();
@@ -1206,7 +1223,16 @@ fn check(seed: u64, schedule: Schedule) {
             .clone();
         // As the cold check builds: a node standing for a live one carries
         // its id, one with none a cold id, which the diff shows.
-        let cold = layout_carrying(&el, width, 300.0, &state, &mut Motion::default(), &mut ts, Some(&tree));
+        cold_text.forget_shaped();
+        let cold = layout_carrying(
+            &el,
+            width,
+            300.0,
+            &state,
+            &mut Motion::default(),
+            &mut cold_text,
+            Some(&tree),
+        );
         let d = crate::inspect::diff(&cold.nodes, &warm.nodes);
         assert!(
             d.is_empty() && warm.nodes.len() == cold.nodes.len(),

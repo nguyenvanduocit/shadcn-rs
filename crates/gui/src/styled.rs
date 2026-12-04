@@ -16,7 +16,7 @@ use crate::shape::{Backdrop, EdgeBar, InsetLayer, OverlayBorder, Shape};
 use crate::style::{
     Align, BackgroundClip, BackgroundImage, Calc, ContentStyle, Corners, Cursor, Direction, Display, Edges, Filters,
     Flex, FlexDirection, FontFamily, GridAutoFlow, GridSpan, Justify, Length, LineHeight, MaskImage, Origin, Overflow,
-    Position, Ring, Shadows, Style, TextAlign, Tracks, WrapStyle,
+    Position, Ring, Shadows, Style, TextAlign, TextCase, Tracks, WrapStyle,
 };
 use crate::value::{Bindings, Field, Fields, IntoValue, Preset, PresetStyle, set};
 
@@ -262,7 +262,7 @@ macro_rules! properties {
         /// Everything it provides to the text and icons of its subtree at
         /// once ([`ContentStyle`]): each field set replaces the enclosing
         /// provider's, `None` leaves it.
-        provide_content: ContentStyle [TextColor, TextSize, LineHeight, FontWeight, FontFamily, TextAlign, Nowrap, Truncate, LineClamp, TextWrap, Italic, Underline, UnderlineOffset, LineThrough, Tracking, TabularNums, IconSize] => |s, v| s.content = v;
+        provide_content: ContentStyle [TextColor, TextSize, LineHeight, FontWeight, FontFamily, TextAlign, Nowrap, Truncate, LineClamp, TextWrap, Italic, Underline, UnderlineOffset, LineThrough, Tracking, TabularNums, TextCase, IconSize] => |s, v| s.content = v;
         /// The colour it provides to its text and icons, and its
         /// `currentColor`; `None` leaves the enclosing provider's. Read
         /// where they paint: a change repaints them and lays out nothing.
@@ -305,6 +305,8 @@ macro_rules! properties {
         tracking: f32 [Tracking] => |s, v| s.content.text.tracking = Some(v);
         /// Every digit as wide as the others (OpenType `tnum`).
         tabular_nums: bool [TabularNums] => |s, v| s.content.text.tabular_nums = Some(v);
+        /// The display casing supplied to descendant text.
+        text_case: TextCase [TextCase] => |s, v| s.content.text.case = Some(v);
     } };
 }
 

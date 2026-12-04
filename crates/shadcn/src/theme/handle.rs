@@ -421,16 +421,9 @@ impl TextStyle {
         text.weight = Some(self.weight);
         text.tracking = Some(self.tracking);
         text.family = Some(self.family);
+        // An ordinary role inherits. A case set on caller-supplied text takes precedence.
+        text.case = text.case.or(self.uppercase.then_some(gui::style::TextCase::Upper));
     }
-}
-
-/// Apply the role's case to a component-owned label at its text leaf.
-pub(crate) fn role_label(label: impl Into<String>, role: impl Fn() -> TextRole + 'static) -> gui::Text {
-    let label = label.into();
-    gui::text_bound(move || match role().case {
-        Case::AsWritten => label.clone(),
-        Case::Upper => label.to_uppercase(),
-    })
 }
 
 /// The painted palette of a scheme and whether it is dark, as a render reads it ([`super::theme`]): token by name

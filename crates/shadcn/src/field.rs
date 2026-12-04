@@ -563,14 +563,7 @@ pub fn field_title<M>(title: impl IntoValue<String, M>) -> Div {
         .align_items(Align::Center)
         .gap(8.0)
         .provide_content(t.bind_text(move || design.field_layout().title))
-        .child(gui::text_bound(move || {
-            let value = title.get();
-            if t.text(design.field_layout().title).uppercase {
-                value.to_uppercase()
-            } else {
-                value
-            }
-        }))
+        .child(gui::text_bound(move || title.get()))
 }
 
 /// A rule between fields, with optional words on it ("Or continue with").

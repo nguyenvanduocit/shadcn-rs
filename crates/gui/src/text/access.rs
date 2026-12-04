@@ -485,6 +485,9 @@ impl TextSystem {
     /// what is hidden there too (the whole value stays readable) but zero
     /// wide at the ellipsis, where the caret stands at a hidden offset.
     pub fn text_runs(&mut self, content: &str, t: &ResolvedText, width: Option<f32>) -> Vec<TextRun> {
+        let source = content;
+        let display = self.cases.get(content.into(), t.case, self.frame);
+        let content = display.as_ref().map_or(source, |d| d.content.as_str());
         let p = super::Paragraph::from(content);
         let laid = self.laid_out(p, t, width);
         let cut = self.cut(p, &laid, t, width);
@@ -702,10 +705,6 @@ impl TextSystem {
                 }
             }
         }
-        // Of what is hidden, the last run alone has a box: over the ellipsis.
-        if let Some(r) = out.iter_mut().rev().find(|r| r.hidden) {
-            hidden.over_ellipsis(r);
-        }
         if out.is_empty() {
             out.push(TextRun {
                 range: 0..0,
@@ -724,6 +723,106 @@ impl TextSystem {
                 hidden: false,
             });
         }
+        if let Some(display) = display.filter(|d| d.needs_source_mapping()) {
+            out = restore_source(&out, &display, source);
+        }
+        // Of what is hidden, the last source run alone has a box: over the ellipsis.
+        if let Some(r) = out.iter_mut().rev().find(|r| r.hidden) {
+            hidden.over_ellipsis(r);
+        }
         out
     }
+}
+
+/// Keep all fragments of a source grapheme on the same visual line together
+/// while translating. AccessKit's run size limit applies to source entries.
+fn restore_source(runs: &[TextRun], display: &super::DisplayText, source: &str) -> Vec<TextRun> {
+    let mut out = Vec::with_capacity(runs.len());
+    for group in runs.chunk_by(|a, b| {
+        a.line == b.line
+            && a.rtl == b.rtl
+            && a.hidden == b.hidden
+            && a.range.end == b.range.start
+            && display.source(b.range.start, false) != display.source(b.range.start, true)
+    }) {
+        let (Some(first), Some(last)) = (group.first(), group.last()) else {
+            continue;
+        };
+        let bounds = group.iter().skip(1).fold(first.bounds, |b, r| b.union(&r.bounds));
+        let mut from = display.source(first.range.start, true);
+        let empty = |at| TextRun {
+            range: at..at,
+            bounds,
+            rtl: first.rtl,
+            line: first.line,
+            hidden: first.hidden,
+            lengths: Vec::new(),
+            positions: Vec::new(),
+            widths: Vec::new(),
+            word_starts: Vec::new(),
+        };
+        let mut run = empty(from);
+        let mut start = None;
+        let mut advance = 0.0;
+        let mut word = false;
+        for r in group {
+            let offset = if first.rtl {
+                bounds.right() - r.bounds.right()
+            } else {
+                r.bounds.x - bounds.x
+            };
+            let mut at = r.range.start;
+            for (index, ((len, pos), width)) in r.lengths.iter().zip(&r.positions).zip(&r.widths).enumerate() {
+                at = at.saturating_add(usize::from(*len));
+                // A grapheme wrapping across visual lines belongs to its
+                // first fragment. The next character has its own position.
+                if at <= display.display(from) {
+                    continue;
+                }
+                let end = display.source(at, at == last.range.end);
+                start.get_or_insert(pos + offset);
+                advance += width;
+                word |= u8::try_from(index).is_ok_and(|i| r.word_starts.contains(&i));
+                if end == from {
+                    continue;
+                }
+                let pos = start.take().unwrap_or(pos + offset);
+                for (i, piece) in character_pieces(source.get(from..end), end.saturating_sub(from)).enumerate() {
+                    if run.lengths.len() == MAX_CHARACTERS {
+                        let next = empty(run.range.end);
+                        out.push(source_bounds(std::mem::replace(&mut run, next)));
+                    }
+                    if i == 0 && word {
+                        run.word_starts.push(u8::try_from(run.lengths.len()).unwrap_or(u8::MAX));
+                    }
+                    run.positions.push(if i == 0 { pos } else { pos + advance });
+                    run.widths.push(if i == 0 { advance } else { 0.0 });
+                    run.lengths.push(piece);
+                    run.range.end = run.range.end.saturating_add(usize::from(piece));
+                }
+                from = end;
+                word = false;
+                advance = 0.0;
+            }
+        }
+        out.push(source_bounds(run));
+    }
+    out
+}
+
+/// Positions accumulated relative to the visual group's leading edge become
+/// relative to this bounded AccessKit run's leading edge.
+fn source_bounds(mut run: TextRun) -> TextRun {
+    if !run.hidden
+        && let (Some(start), Some(end), Some(width)) =
+            (run.positions.first().copied(), run.positions.last(), run.widths.last())
+    {
+        let end = end + width;
+        run.bounds.x += if run.rtl { run.bounds.width - end } else { start };
+        run.bounds.width = end - start;
+        for pos in &mut run.positions {
+            *pos -= start;
+        }
+    }
+    run
 }

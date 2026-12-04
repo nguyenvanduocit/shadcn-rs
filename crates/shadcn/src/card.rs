@@ -58,8 +58,7 @@ fn card_header() -> Div {
 
 #[must_use]
 fn card_title(title: impl Into<String>) -> impl IntoElement {
-    let design = use_design();
-    styled_title(crate::theme::handle::role_label(title, move || design.card().title))
+    styled_title(text(title))
 }
 
 fn styled_title(title: gui::Text) -> gui::Element {
@@ -303,6 +302,45 @@ impl Parts<'_, CardHeaderScope> {
 mod tests {
     use super::*;
     use gui::{Scenario, Signal};
+
+    #[test]
+    fn app_text_in_design_roles_keeps_source_on_a_case_switch() -> Result<(), gui::ScenarioError> {
+        use crate::design::Case;
+        use crate::{BadgeVariant, ButtonSize, ButtonVariant, badge, button, navigation_menu_trigger_style};
+        let mut scene = Scenario::measuring(
+            || {
+                div()
+                    .child(button(ButtonVariant::Default, ButtonSize::Default).child(text("Button words")))
+                    .child(badge(BadgeVariant::Default).child(text("Badge words")))
+                    .child(navigation_menu_trigger_style(false).child(text("Nav words")))
+                    .child(card(|c| {
+                        c.header(|h| h.title_text(text("Title words")))
+                            .content(|b| b.child(text("Body words")))
+                    }))
+                    .into_element()
+            },
+            400,
+            300,
+            1.0,
+        )?;
+        scene.settle()?;
+        scene.act("uppercase roles", || {
+            use_design().update(|d| {
+                d.text.control.default_size.case = Case::Upper;
+                d.parts.badge.text.case = Case::Upper;
+                d.parts.nav.trigger_text.case = Case::Upper;
+                d.parts.card.title.case = Case::Upper;
+                d.parts.card.body = Some(d.parts.card.title);
+            })
+        });
+        scene.settle()?;
+        for source in ["Button words", "Badge words", "Nav words", "Title words", "Body words"] {
+            assert!(scene.last().nodes.iter().any(|n| matches!(&n.content,
+                gui::layout::Content::Text { content, text, .. } if content.as_ref() == source && text.case == gui::style::TextCase::Upper
+            )), "{source}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn conditional_footer_owns_the_bottom_inset_only_while_mounted() {

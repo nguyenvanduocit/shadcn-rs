@@ -689,6 +689,8 @@ pub enum Field {
     Tracking,
     /// Binding slot written by [`Styled::tabular_nums`](crate::styled::Styled::tabular_nums).
     TabularNums,
+    /// Binding slot written by the inherited display case setter.
+    TextCase,
     /// Write the stroke thickness used when painting the node.
     StrokeWidth,
     /// Write the foreground colour of a field's placeholder.
@@ -808,6 +810,7 @@ impl Field {
             Self::LineThrough => 1 << 92,
             Self::Tracking => 1 << 93,
             Self::TabularNums => 1 << 94,
+            Self::TextCase => 1 << 105,
             Self::StrokeWidth => 1 << 95,
             Self::PlaceholderColor => 1 << 96,
             Self::SelectionColor => 1 << 97,
@@ -1532,6 +1535,7 @@ mod tests {
         LineThrough,
         Tracking,
         TabularNums,
+        TextCase,
         StrokeWidth,
         PlaceholderColor,
         SelectionColor,
