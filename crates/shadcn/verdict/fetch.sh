@@ -37,6 +37,16 @@ git -C .shadcn-vue reset -q --hard "$PIN"
 # avatars as JPEG or PNG, so each is converted (sips, macOS, as shoot.mjs's
 # browser is); a photo is written whole or not at all.
 mkdir -p .photos
+# SidebarDemo uses the React registry's local portrait.
+sidebar_photo=.photos/react-sidebar-shadcn.png
+if [ ! -f "$sidebar_photo" ]; then
+  tmp="$(mktemp -d .photos/download.XXXXXX)"
+  trap 'rm -rf "$tmp"' EXIT
+  sips -s format png "$react_tree/apps/v4/public/avatars/shadcn.jpg" --out "$tmp/sidebar.png" >/dev/null
+  mv "$tmp/sidebar.png" "$sidebar_photo"
+  rmdir "$tmp"
+  trap - EXIT
+fi
 # Pin the exact reference bytes of the React aspect-ratio example's gradient.
 gradient_sha=82a889804014e7d2669ca3ccb9a0d44985c08dfacafb719195d97de423d25cc3
 gradient=.photos/react-aspect-ratio.png

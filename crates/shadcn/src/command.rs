@@ -550,8 +550,8 @@ struct Rows<'a> {
 }
 
 impl Rows<'_> {
-    /// One row: a group's part (`text-foreground overflow-hidden p-1` spread
-    /// over its rows), a separator or the empty state.
+    /// One row: a group's part (its padding spread over the rows), a
+    /// separator or the empty state.
     fn build(&self, sections: &[CommandSection], r: &Row, set: Option<(usize, usize)>) -> Div {
         let th = use_theme();
         let names = self.names;
@@ -565,7 +565,11 @@ impl Rows<'_> {
                 .text_color(th.bind_ink(Tone::role(ColorRole::Foreground)))
                 .overflow(Overflow::Hidden)
                 .padding(move || {
-                    let inset = if design.flush_menu() { 0.0 } else { 4.0 };
+                    let inset = match (names.kind, grouped) {
+                        (ListKind::Command, true) => design.menu_panel_padding(),
+                        _ if design.flush_menu() => 0.0,
+                        _ => 4.0,
+                    };
                     let horizontal = if grouped { inset } else { 0.0 };
                     gui::style::Edges {
                         left: horizontal,
@@ -723,6 +727,47 @@ mod tests {
     use gui::{KeyEvent, Modifiers, NamedKey, Scenario, Signal, text};
 
     const ITEMS: usize = 10_000;
+
+    #[test]
+    fn command_group_follows_the_preset_panel_inset() {
+        use crate::design::{LUMA, LYRA, VEGA};
+        use gui::inspect::OUTSIDE;
+
+        let mut scene = Scenario::measuring(
+            || {
+                command()
+                    .child(command_list(
+                        vec![CommandSection::group(
+                            Some("Suggestions"),
+                            [CommandItem::new("Calendar")],
+                        )],
+                        |item, row| row.child(item.value.clone()),
+                    ))
+                    .into_element()
+            },
+            300,
+            200,
+            1.0,
+        )
+        .unwrap();
+        scene.settle().unwrap();
+        let heading = |s: &Scenario| {
+            let nodes = &s.last().nodes;
+            let group = nodes.iter().find(|n| n.name == Some("command-group")).unwrap();
+            let heading = nodes.iter().find(|n| n.name == Some("command-group-heading")).unwrap();
+            let group = group.bounds(OUTSIDE);
+            let bounds = heading.bounds(OUTSIDE);
+            (heading.id, bounds.x - group.x, bounds.y - group.y)
+        };
+        let (id, _, _) = heading(&scene);
+        let counts = gui::component::stats();
+        for (preset, inset) in [(VEGA, 4.0), (LUMA, 6.0), (LYRA, 0.0)] {
+            scene.act(preset.name, || crate::use_design().set(preset.clone()));
+            scene.settle().unwrap();
+            assert_eq!(heading(&scene), (id, inset, inset), "{}", preset.name);
+            assert_eq!(gui::component::stats(), counts);
+        }
+    }
 
     #[test]
     fn command_row_uses_each_presets_insets_without_remounting() {

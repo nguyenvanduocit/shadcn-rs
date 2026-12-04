@@ -24,7 +24,7 @@ The first full light draft scored 96.325/100 across 389 demos. RadioGroupDemo, S
 
 D203 adds `parts.slider.thumb_rest_ring`. In registry order, Vega, Nova, Maia, Lyra, Mira and Sera omit it, and Luma and Rhea use a one-pixel black/10 ring. The existing border paints inside the thumb, the interaction ring uses its own width and focus tone, and the md shadow is blurred. The regression scenario failed before the fix with a missing resting ring after confirming the 24 × 16 px thumb. It checks the resting ring, hover and keyboard focus on the same slider.
 
-Issue 457 records the shared CodeBlock surface gap. The pinned Luma and Rhea rules add a muted background and exterior foreground ring where the component currently uses an inset border and a transparent light background. The draft report is retained in `target/shadcn-verdict/luma/draft-before-rest-ring/`.
+Issue 456 records the shared CodeBlock surface gap. The pinned Luma and Rhea rules add a muted background and exterior foreground ring where the component currently uses an inset border and a transparent light background. The draft report is retained in `target/shadcn-verdict/luma/draft-before-rest-ring/`.
 
 ## Six-preset design shape gate
 
@@ -75,7 +75,7 @@ The final report scored **96.3766/100** across 389 demos (351 React, 38 mapped V
 
 The 389 baseline rows and the rounded floor of 96 come from `target/shadcn-verdict/luma/all/verdict.json`, SHA-256 `d00a3009900434f136f9eb04d2e48e7a16d5b68f6b73923093f20bbb29cf5829`. The full manifest and per-demo baseline comparison both passed. The capture checked the Vite root, both reference pins, exact demo manifest, theme and clock. It reused fetched sources and left the pinned checkouts in place.
 
-Across the 120 scoped comparisons on `field`, `slider` and `message-scroller`, Nova, Maia, Lyra and Mira met every floor. Vega met 23 of 24. Its PreviousContext demo scored 64.4 against 69.5 on both the pre-fix and final native binaries with identical Chrome references and byte-identical native PNGs. Issue 465 records that existing variance.
+Across the 120 scoped comparisons on `field`, `slider` and `message-scroller`, Nova, Maia, Lyra and Mira met every floor. Vega met 23 of 24. Its PreviousContext demo scored 64.4 against 69.5 on both the pre-fix and final native binaries with identical Chrome references and byte-identical native PNGs. Issue 464 records that existing variance.
 
 The mounted preset switch, horizontal and vertical slider geometry, slider rest/hover/keyboard focus, and small switch geometry and no-remount scenarios passed plain and with `GUI_COLD_CHECK=1`. The canonical scoreboard command stopped before starting its harnesses because the six-preset shape gate failed.
 
@@ -129,3 +129,135 @@ The single canonical `python3 tools/score.py --measure` exited **0** on the shar
 The source input digest was `c50ca4b8a75ab3b5fa30e5e9c62e9c00c37a4c9a31f79d3e1f5901ab53708927` at launch and `cebb168614d817714ac08f19660da8d53b92501cdc16a6dc6c222c5897efd772` at completion. The shared checkout changed during the run. The scoreboard also reported an increase in workspace engine debt from its previous recorded row.
 
 `tools/check.sh` exited 1 on the shared checkout. Its motion scenarios, compile-fail doctests, design shape, and scoreboard ratchets passed. It reported a SHAPE-6 API snapshot mismatch during concurrent edits, GUI formatting differences, ChatCN Clippy failures, a SHAPE-6 test-only delimiter lint subsequently corrected by its owner, and unavailable offline dependencies. Formatting and diff checks passed on the Luma-owned changes.
+
+## Round 3 Command groups and Sidebar portrait
+
+The eight pinned `cn-command-group` cells resolve to 4/4/4/0/4/6/4/6 px in registry order, matching the menu panel inset. The mounted regression measured 4 px on both edges of a Luma group heading before the change. Command group rows now read `menu_panel_padding()`. The mount keeps the heading ID while its inset follows Vega, Luma and Lyra. All seven Command tests passed plain and with `GUI_COLD_CHECK=1`. The Command and Sidebar gallery scripts rendered 46 frames in each mode.
+
+The React Sidebar fixture uses the local `/avatars/shadcn.jpg` from pin `45bbf9ba`. The fetch script converts it to the gallery's existing PNG cache using the pinned file bytes. Running just that block created a valid 400 × 400 PNG from an empty entry. The Luma gallery inspector confirmed the image occupies the same 32 × 32 px slot as the `CN` fallback when the cache is absent.
+
+All 12 scoped comparisons met the committed floors and the same-reference round-2 control. Five established Command crops are byte-identical. Mira's Sidebar grade remains FAIL while its score rises above the established floor. The paired reports are in `target/shadcn-verdict/<style>/sty-luma-round3{,-control}/`, with Luma's control in `target/shadcn-verdict/luma/round3-control/`.
+
+| Style | Command round 2 → round 3 | Sidebar round 2 → round 3 |
+| --- | ---: | ---: |
+| Vega | 98.0 → 98.0 | 94.6 → 98.9 |
+| Nova | 98.0 → 98.0 | 94.6 → 98.9 |
+| Maia | 98.1 → 98.1 | 94.0 → 98.3 |
+| Lyra | 97.9 → 97.9 | 93.7 → 98.2 |
+| Mira | 97.8 → 97.8 | 63.4 → 67.2 |
+| Luma | 89.3 → 98.9 | 90.5 → 94.8 |
+
+## Round 3 final light verdict
+
+The 389-demo Luma report scores **96.5087/100**, up from 96.4730. The native scorer exited 1 with 356 PASS, 19 WARN, two BETTER and 12 FAIL. The 99 target remains open. Only Command and Sidebar changed. The round-2 executable from checkpoint `aa4ee394` reproduced the round-2 JSON byte for byte on the same 389 Chrome PNGs and crop rectangles. The other 387 native crops are also byte-identical between the control and candidate.
+
+The final report is `target/shadcn-verdict/luma/round3/verdict.json`, SHA-256 `11056b85c002f50976220fe4cda98e5db686e0a814d086a57b149af5f32635f4`. Both pinned checkouts, Vite root on port 5750, manifest, clock, theme, and capture count were verified. The candidate gallery SHA-256 is `abef82c17e97239b27346f2f2a770988658c6d9092a004ecf38a4d785b056ad4`. The full baseline and same-reference comparisons both exited 0. All 389 rows in `baseline/luma.tsv` match this report, and the rounded floor rose from 96 to 97.
+
+## Below 99 at the round cap
+
+Every row below 99 in the final report is listed here. The observations come from the paired crops and difference masks in the final report directory. For the CodeBlock page, the native inset border and transparent light fill differ from the pinned muted fill and exterior ring in #456. Its rows also record the local ink differences. Issue numbers identify follow-up rows in [the issue ledger](../issues.tsv).
+
+| Demo | Score | Observed difference | Issue |
+| --- | ---: | --- | --- |
+| `AttachmentTriggerDemo` | 98.5 | File and preview glyph pixels differ inside equal trigger bounds. | #391 |
+| `AvatarDemo` | 98.8 | The +3 group count is darker than the reference. | #468 |
+| `ButtonGroupNestedDemo` | 98.6 | The message placeholder's ink shifts inside the joined field. | #392 |
+| `ButtonGroupInputGroupDemo` | 98.6 | The message placeholder's ink shifts inside the input group. | #392 |
+| `CalendarDemo` | 98.6 | Selected-day paint differs while the calendar bounds match. | #388 |
+| `CalendarPersianDemo` | 72.3 | Caption and Persian day numeral pixels differ at equal bounds. | #388 |
+| `CalendarDateAndTimePicker` | 95.3 | Date chevrons and time text differ. Native ink is 1 px wider. | #388 |
+| `ChartDemo` | 0.0 | Interactive card is 622 px wide against 770 px. Bar positions, heights and header labels differ. | #389, #362 |
+| `ChartBarDemo` | 0.0 | Native is 748 × 426 against 732 × 402. Bar spacing and heights differ. | #389, #362 |
+| `ChartBarDemoAxis` | 47.4 | Bar tops and category positions disagree. Native is 6 px taller. | #389, #362 |
+| `ChartBarDemoLegend` | 64.3 | Bar tops and category positions disagree above the legend. Native is 4 px shorter. | #389, #362 |
+| `ChartBarDemoTooltip` | 67.9 | Bar tops and category positions disagree. Native is 2 px taller. | #389, #362 |
+| `CodeBlockHeaderDemo` | 90.7 | Title, action and code ink differ within matching heights. | #456 |
+| `CodeBlockBasicDemo` | 91.3 | Code lines and surface treatment differ within matching heights. | #456 |
+| `CodeBlockLineNumbersDemo` | 93.0 | The line-number gutter and code ink differ. | #456 |
+| `CodeBlockDiffDemo` | 90.8 | Tinted diff lines and title ink differ. | #456 |
+| `CodeBlockFloatingActionsDemo` | 90.6 | Floating action glyphs and code ink differ. | #456 |
+| `CodeBlockDestructiveDemo` | 90.0 | Destructive treatment and code ink differ. | #456 |
+| `CodeBlockSizeDemo` | 84.8 | The two size specimens show different code and title positions. | #456 |
+| `CodeBlockWrapDemo` | 84.1 | Wrapped code line positions differ. | #456, #314 |
+| `CodeBlockHighlightedLinesDemo` | 92.4 | Highlighted code rows and their contents differ. | #456 |
+| `CodeBlockStartLineDemo` | 90.9 | Offset line numbers and code ink differ. | #456 |
+| `CodeBlockDemo` | 90.9 | Header actions and code ink differ at equal heights. | #456 |
+| `CodeBlockActionsDemo` | 89.5 | Action glyphs and code ink differ. | #456 |
+| `CodeBlockAnsiDemo` | 91.8 | ANSI-colored code and its surface differ. | #456 |
+| `CodeBlockHeightDemo` | 89.2 | The clipped code window and action ink differ. | #456 |
+| `CodeBlockHighlightingDemo` | 92.1 | Syntax token ink and title pixels differ. | #456 |
+| `CodeBlockLanguagesDemo` | 76.8 | Title and token rows shift through the language examples. Native is 4 px taller. | #456 |
+| `CodeBlockChatDemo` | 85.8 | Code output and following chat text differ. Native is 2 px taller. | #456 |
+| `CodeBlockShowMoreDemo` | 90.9 | Code ink and the Show more affordance differ. | #456 |
+| `CodeBlockShowMoreScrollDemo` | 90.9 | Code ink and the scroll reveal affordance differ. | #456 |
+| `CodeBlockTabsDemo` | 90.6 | Tab labels and code ink differ. Native is 1 px taller. | #456 |
+| `CodeBlockTraceDemo` | 86.4 | The code line wrapping differs. Native is 2 px taller. | #456, #314 |
+| `CodeBlockRTLDemo` | 95.2 | The RTL title and code pixels differ. | #456 |
+| `CodeBlockTypesetDemo` | 89.6 | Wrapped source and frame paint differ. Native is 1 px taller. | #456 |
+| `CodeBlockStreamingDemo` | 48.0 | Streaming code wraps differently across output sections. Native is 9 px taller. | #456, #314 |
+| `CodeBlockMarkdownDemo` | 83.3 | Token runs and the answer around the markdown output differ. Native is 2 px taller. | #456 |
+| `ComboboxDemo` | 98.6 | The framework placeholder text shifts inside equal trigger bounds. | #392 |
+| `ComboboxTimezoneDemo` | 89.7 | Both label baselines and the trailing chevron differ inside equal 200 × 48 px bounds. | #469 |
+| `CommandDemo` | 98.9 | Group text aligns after the inset fix. Search and item icon outlines still differ. | #393, #312 |
+| `FieldGroupDemo` | 96.3 | The Push notifications label differs inside equal field-group bounds. | #395 |
+| `NativeSelectFormDemo` | 77.5 | Country label, select and submit sit at different vertical positions. Native is 2 px shorter. | #396 |
+| `FormischCheckbox` | 97.8 | The Push notifications checkbox label differs inside equal form bounds. | #395 |
+| `StepperForm` | 46.9 | Input rows and the Next action drift relative to aligned step headers. Native is 11 px shorter. | #396 |
+| `TanStackFormCheckbox` | 97.8 | The same Push notifications label differs in the TanStack adapter. | #395 |
+| `VeeValidateCheckboxDemo` | 97.8 | The same Push notifications label differs in the VeeValidate adapter. | #395 |
+| `InputOTPFormDemo` | 0.0 | Native card is 450 px wide against 370 px. Card inset and Verify row positions diverge. | #397, #311 |
+| `KbdGroupDemo` | 92.2 | Inline prose moves vertically around aligned keycaps. | #394 |
+| `MarkerLinkButtonDemo` | 98.8 | Link icon strokes differ. Native ink is 1 px taller. | #391, #312 |
+| `MessageActionsDemo` | 97.6 | Action icons and footer status pixels differ. Native ink is 1 px taller. | #399 |
+| `MessagePatternDemo` | 86.6 | Inline actions, code box and the response below it differ. Native is 2 px taller. | #399, #456 |
+| `MessageScrollerPreviousContextDemo` | 77.4 | Visible prior transcript lines occupy different vertical positions at equal viewport size. | #400 |
+| `MessageScrollerCommandsDemo` | 77.1 | The command transcript lines and message offsets differ at equal viewport size. | #400 |
+| `MessageScrollerLoadHistoryDemo` | 80.8 | The older transcript lines sit at different offsets above Load older. | #400 |
+| `MessageScrollerOpeningPositionDemo` | 64.2 | The visible transcript and jump controls differ at equal viewport size. | #400 |
+| `MessageScrollerScrollableDemo` | 88.3 | The scrollable transcript lines sit at different offsets at equal viewport size. | #400 |
+| `MessageScrollerVisibilityDemo` | 94.2 | Visibility labels and visible transcript lines differ at equal viewport size. | #400 |
+| `MessageScrollerGroupChatDemo` | 95.9 | Chat bubbles and end-of-viewport transcript lines sit at different offsets. | #400 |
+| `NumberFieldDisabledDemo` | 96.4 | The centered disabled number differs. Native ink is 1 px shorter. | #401 |
+| `NumberFieldCurrencyDemo` | 98.3 | The currency run differs inside equal field bounds. | #401 |
+| `QuestionnaireCardDemo` | 96.8 | The description wraps “handled” onto a different line at equal card width. | #402 |
+| `SidebarDemo` | 94.8 | Subnavigation text, tile and portrait corners, and a few glyph strokes still differ. | #403 |
+| `SpinnerDemo` | 98.6 | Spinner and payment status ink differ in a row that is 1 px taller natively. | #394 |
+| `DataTableDemo` | 74.1 | Header and body columns shift horizontally at equal table bounds. | #404, #290 |
+| `TableDemo` | 88.5 | The Method column moves horizontally at equal table bounds. | #404, #290 |
+| `TabsDemo` | 96.8 | Inactive labels differ while the active tab and panel align. | #405 |
+| `TerminalDemo` | 0.0 | Output wrapping and surface paint differ. Native is 20 px taller. | #390, #314, #456 |
+| `TerminalErrorDemo` | 95.9 | Error code output and its border differ, with bounds within 1 px. | #390, #456 |
+| `TestResultsDemo` | 86.6 | Failure output wraps differently and shifts the text below it. Native is 2 px taller. | #390, #314 |
+| `ToolDemo` | 87.6 | The expanded CodeBlock output has an inset border and a shifted code line. The answer and Replay action move down. | #456, #390 |
+| `TraceOpenDemo` | 90.3 | The open output block, command status line and lower action differ. Native is 2 px taller. | #406, #456 |
+| `TraceStaticDemo` | 98.4 | The branch glyph differs within equal bounds. | #406, #312 |
+| `TraceCommitDemo` | 87.8 | The last added-file row differs from the filename through its line-count marks. | #406 |
+| `TraceDemo` | 0.0 | The expanded trace output and text below it shift. Native is 22 px taller. | #406, #314, #456 |
+
+## Round 3 integrated measurement
+
+The single canonical `python3 tools/score.py --measure` exited 0. It ran 75 cases, appended 342 counters at 09:26, and reported zero gated regressions or failed commands. The design gate passed with 478 leaves, 220 residuals and zero unread fields. Setup, unmount, binding and layout counters had zero increases compared with round 2.
+
+The scoreboard started at `aa4ee39439c87dcf69d2fabfeb4be60f45644e41` with 42 tracked files dirty and finished after the shared HEAD advanced to `9e378e2f94ad5f2a8c0d931d2045672ac5dc7d37`. The workspace input digest changed from `71d0342c76251b48ea9c62cb7db7b7bf7867e1c10e43dc3356989b12798df185` to `253b5a517d22c5fc590779be59ce58873cb5bba5c4e014df072176e5d2d7d55f`. These counts describe the integrated workspace. The scoreboard also reported an increase in engine debt against its last saved row.
+
+| Case | Counter | Round 2 | Round 3 |
+| --- | --- | ---: | ---: |
+| docs/dialog | Allocations | 3,763 | 3,754 |
+| docs/filter | Allocations | 29,899 | 29,900 |
+| docs/navigate | Allocations | 15,218 | 15,220 |
+| slice/options mount n=1000 | Instructions | 513,415,000 | 525,024,000 |
+| slice/options mount n=10000 | Instructions | 4,934,440,000 | 5,009,050,000 |
+| slice/select close n=10 | Instructions | 2,329,830 | 2,328,290 |
+| slice/select close n=1000 | Instructions | 155,502,000 | 160,053,000 |
+| slice/select open n=1000 | Allocations | 31,780 | 31,781 |
+| slice/select open n=1000 | Bytes | 25,322,900 | 25,323,000 |
+| slice/select open n=1000 | Instructions | 207,858,000 | 211,654,000 |
+| slice/tab change kept n=500 | Allocations | 1,294 | 1,304 |
+| slice/tab change kept n=500 | Bytes | 830,040 | 830,929 |
+| slice/tab change kept n=500 | Instructions | 18,659,900 | 19,168,700 |
+| slice/tab change not kept n=5 | Allocations | 352 | 346 |
+| slice/tab change not kept n=5 | Bytes | 133,644 | 133,339 |
+| slice/tab change not kept n=5 | Instructions | 1,680,080 | 1,621,090 |
+| slice/tab change not kept n=500 | Instructions | 24,727,100 | 25,109,100 |
+
+The default `tools/check.sh` run exited 1 on the shared checkout. The locked all-targets build, motion scenarios, API snapshot, typed-part doctests, shadcn Clippy, dependency bans, Design shape and scoreboard ratchets passed. Formatting and Clippy failed in shared GUI and ChatCN files. The complete log is `target/shadcn-verdict/luma/round3/check.log`.

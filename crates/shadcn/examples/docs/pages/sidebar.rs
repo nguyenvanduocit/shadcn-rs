@@ -267,8 +267,12 @@ fn team_switcher(cx: SidebarCx<'_>) -> Div {
 }
 
 fn nav_user(cx: SidebarCx<'_>) -> Div {
-    let initials = avatar(|a| a.fallback_with("CN", None, |d| d.radius(10.0))).radius(10.0);
-    identity(cx, initials, "shadcn", "m@example.com")
+    let portrait = avatar(|a| {
+        a.image(crate::photo("react-sidebar-shadcn").as_ref());
+        a.fallback_with("CN", None, |d| d.radius(10.0));
+    })
+    .radius(10.0);
+    identity(cx, portrait, "shadcn", "m@example.com")
 }
 
 fn nav_main(cx: SidebarCx<'_>, demo: &Demo) -> Div {

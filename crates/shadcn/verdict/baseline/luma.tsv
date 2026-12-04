@@ -115,7 +115,7 @@ combobox	ComboboxMultipleDemo.vue	100.0
 combobox	ComboboxTimezoneDemo.vue	89.7
 combobox	ComboboxUserDemo.vue	100.0
 combobox	ComboboxWithListboxDemo.vue	100.0
-command	CommandDemo.vue	89.3
+command	CommandDemo.vue	98.9
 context-menu	ContextMenuDemo.vue	100.0
 dialog	DialogDemo.vue	100.0
 dialog	DialogCloseButton.vue	100.0
@@ -306,7 +306,7 @@ shimmer	ShimmerDurationDemo.vue	100.0
 shimmer	ShimmerPlayOnceDemo.vue	100.0
 shimmer	ShimmerRTLDemo.vue	100.0
 shimmer	ShimmerSpreadDemo.vue	100.0
-sidebar	SidebarDemo.vue	90.5
+sidebar	SidebarDemo.vue	94.8
 skeleton	SkeletonDemo.vue	100.0
 slider	SliderDemo.vue	100.0
 sonner	SonnerDemo.vue	100.0
