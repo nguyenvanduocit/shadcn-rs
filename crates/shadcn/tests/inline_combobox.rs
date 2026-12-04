@@ -69,6 +69,29 @@ fn clearing_the_selected_text_clears_the_model_even_after_dismissal() -> Result<
 }
 
 #[test]
+fn selected_chips_change_the_inline_editors_inset() -> Result<(), ScenarioError> {
+    let values = Signal::new(Vec::<String>::new());
+    let mut scene = editor(values)?;
+    let right = |scene: &Scenario| -> Result<f32, ScenarioError> {
+        let bounds = editor_node(scene)?.bounds(gui::inspect::OUTSIDE);
+        Ok(bounds.x + bounds.width)
+    };
+    scene.settle()?;
+    let empty = right(&scene)?;
+    scene.act("select Alpha", || values.set(vec![String::from("Alpha")]));
+    scene.settle()?;
+    let design = shadcn::design::VEGA;
+    assert_eq!(
+        right(&scene)? - empty,
+        design.field.padding[0] - design.parts.combobox.chips_inset
+    );
+    scene.act("clear chips", || values.set(Vec::new()));
+    scene.settle()?;
+    assert_eq!(right(&scene)?, empty);
+    Ok(())
+}
+
+#[test]
 fn backspace_in_an_empty_editor_removes_only_the_last_chip() -> Result<(), ScenarioError> {
     let values = Signal::new(vec![String::from("Alpha"), String::from("Beta")]);
     let mut scene = editor(values)?;

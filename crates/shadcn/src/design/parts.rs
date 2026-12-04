@@ -58,6 +58,8 @@ impl MessageScrollerParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TraceParts {
+    /// Ladder: expanded details can inherit their caller's leading independently of the trace line.
+    pub body_leading: Option<Leading>,
     /// Space between successive steps.
     pub gap: f32,
     /// Space above the expanded body.
@@ -77,7 +79,7 @@ impl Default for TraceParts {
 }
 
 impl TraceParts {
-    setters!(const gap: f32, body_top: f32, body_padding: f32, icon: f32, corner: Corner);
+    setters!(const gap: f32, body_top: f32, body_padding: f32, body_leading: Option<Leading>, icon: f32, corner: Corner);
 }
 
 /// Spacing, text, shortcut geometry and colour states of a questionnaire.
@@ -246,6 +248,8 @@ impl AttachmentParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct BubbleParts {
+    /// Ladder: width of the card-colored ring around reactions, distinct from the focus ring.
+    pub reaction_ring: f32,
     /// Corner treatment for the bubble surface.
     pub corner: Corner,
     /// Horizontal and vertical padding of a message bubble.
@@ -260,6 +264,7 @@ impl Default for BubbleParts {
 
 impl BubbleParts {
     setters!(const
+        reaction_ring: f32,
         corner: Corner,
         padding: [f32; 2],
     );
@@ -269,6 +274,8 @@ impl BubbleParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct MessageParts {
+    /// Ladder: sender and delivery captions have their own size, leading and case.
+    pub caption: TextRole,
     /// Space between consecutive messages and between avatar and content.
     pub gap: f32,
     /// Space between the header, body and footer of a message.
@@ -283,6 +290,7 @@ impl Default for MessageParts {
 
 impl MessageParts {
     setters!(const
+        caption: TextRole,
         gap: f32,
         content_gap: f32,
     );
@@ -433,6 +441,10 @@ impl TextareaParts {
 pub struct CalendarParts {
     /// The component's padding treatment.
     pub padding: f32,
+    /// Ladder: the selected month or year's label has independent left and right insets.
+    pub caption_padding: [f32; 2],
+    /// Ladder: the caption label can be taller or shorter than the day cell.
+    pub caption_height: f32,
 }
 
 impl Default for CalendarParts {
@@ -442,7 +454,7 @@ impl Default for CalendarParts {
 }
 
 impl CalendarParts {
-    setters!(const padding: f32);
+    setters!(const padding: f32, caption_padding: [f32; 2], caption_height: f32);
 }
 
 /// Chart styling.
@@ -535,6 +547,28 @@ impl LabelParts {
     setters!(const inline: TextRole);
 }
 
+/// Insets for the editable multiple-selection combobox.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ComboboxParts {
+    /// Ladder: inset of the chip label, independent of the surrounding field.
+    pub chip_padding_start: f32,
+    /// Ladder: the chip surface and its icon-xs remove button have distinct heights.
+    pub chip_height: f32,
+    /// Ladder: space s1_5. Horizontal inset when the chips container has a selected chip.
+    pub chips_inset: f32,
+}
+
+impl Default for ComboboxParts {
+    fn default() -> Self {
+        super::VEGA.parts.combobox
+    }
+}
+
+impl ComboboxParts {
+    setters!(const chips_inset: f32, chip_padding_start: f32, chip_height: f32);
+}
+
 /// Per-component values.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
@@ -589,6 +623,8 @@ pub struct Parts {
     pub close: CloseParts,
     /// Frame radius, content insets and title glyph sizes.
     pub code_block: CodeBlockParts,
+    /// Insets of the multiple-selection control when it contains chips.
+    pub combobox: ComboboxParts,
     /// Corner treatment for command entries inside and outside dialogs.
     pub command: CommandParts,
     /// Footer layout and alert-dialog media dimensions.
@@ -668,6 +704,7 @@ impl Parts {
         check: CheckParts,
         close: CloseParts,
         code_block: CodeBlockParts,
+        combobox: ComboboxParts,
         command: CommandParts,
         dialog: DialogParts,
         drawer: DrawerParts,
@@ -973,6 +1010,8 @@ pub struct CommandParts {
     pub heading_text: TextRole,
     /// Horizontal and vertical padding of a command group heading.
     pub heading_padding: [f32; 2],
+    /// Ladder: horizontal and vertical separator margins vary independently of the menu panel inset.
+    pub separator_margin: [f32; 2],
     /// Horizontal and vertical padding of a grouped combobox label.
     pub combobox_label_padding: [f32; 2],
     /// Corner treatment for the item surface.
@@ -994,6 +1033,7 @@ impl CommandParts {
         item_padding: [f32; 2],
         heading_text: TextRole,
         heading_padding: [f32; 2],
+        separator_margin: [f32; 2],
         combobox_label_padding: [f32; 2],
         item: Corner,
     );

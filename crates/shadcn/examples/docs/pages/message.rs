@@ -202,7 +202,9 @@ impl Pattern {
             }))
             .child(message(reply, |root| {
                 root.content(|content| {
-                    let reply = markdown(REPLY, || 14.0).line_height(20.0);
+                    let theme = shadcn::use_theme();
+                    let design = shadcn::use_design();
+                    let reply = markdown(REPLY, move || theme.text(design.text().body).size);
                     content.gap(8.0).child(reply).footer(|footer| {
                         footer
                             .child(tooltip(

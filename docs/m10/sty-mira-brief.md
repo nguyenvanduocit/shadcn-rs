@@ -126,3 +126,104 @@ The settled harness captured and judged all **389** demos on port 5740. Their me
 Every per-demo minimum comes from `target/shadcn-verdict/mira/all/verdict.json` (SHA-256 `891d980272436a4e5cb4df8d504ca04c6af035973ec69284da73ca310091bba8`). Against the uncommitted round-1 baseline, 54 entries rose, 331 held and four fell. Those four were CalendarPersian 78.0 → 77.9, CodeBlockWrap 100 → 99.2, CodeBlockHighlightedLines 100 → 99.8 and ComboboxMultiple 93.0 → 92.0. The full manifest comparison against the rebuilt file exited 0, and an independent regeneration produced no difference in either the 389 rows or the aggregate floor.
 
 The full verdict command exited 1. Grades were 345 PASS, 16 WARN, two BETTER and 26 FAIL. **104** scores were below 99, so the target remains open. Seven demos scored zero: CalendarDemo, CalendarYearAndMonthSelector, ChartDemo, ChartBarDemo, InputOTPFormDemo, MessagePatternDemo and MessageScrollerAnimationDemo. The residual combobox chip-container padding is filed to STY-MIRA as issue 380 for its next round. The final shadcn library-and-test Clippy run passed with warnings denied. The shared measurement precedes the chip paint and scorer corrections; the orchestrator ruled out a second run this round.
+
+## Round 3
+
+Issue 380 is fixed. With no selection the multiple editor uses the field inset. Selecting a chip switches that same binding to the chips inset. The regression test observed 0 px of movement before the fix and the expected 4 px after it in Vega, then recovered the original editor edge on clearing. The eight styles also distinguish the chip’s own leading inset and height from its container and remove button. Maia and Mira both reached 100 on ComboboxMultiple.
+
+The built-in calendar sizes its heading from the day cell and the two caption labels. Days grow into square columns when the heading is wider than seven minimum cells. The stand-alone weekday format follows the pinned locale tables for all seven days in English, Farsi and Vietnamese. The Persian DayPicker requests narrow names for Farsi. Explicit caller formats, full options and custom headings keep control of the labels.
+
+Command uses the menu separator color and its own two-axis margins. The Mira separator contributed the missing 8 px, taking CommandDemo from 308 to React’s 316 px. The search addon inherits the input-group start inset when the sheet supplies no override. Command glyphs use the default control glyph size.
+
+Mira’s message markdown takes its type size from the message body. Message headers and footers use the caption role. Bubble reactions take the body size with step leading and the sheet’s ring thickness. Mira’s expanded trace details inherit the caller’s leading, including the tested 37 px custom value. The other seven sheets explicitly request relaxed leading.
+
+The chart examples still need the tracked GPU bar-corner contract (#362), and the interactive chart and empty scroller card expose intrinsic-width differences (#311). The pinned animation example’s outer flex column shrinks to its content in Chrome. Its Card remains `w-full max-w-sm`. The native empty card reaches the 384 px cap. Table column sizing (#290), virtual-list content inset (#363) and glyph placement (#378) remain with their engine owners.
+
+The design registry covers all 228 residuals for each of the five built presets. The 24 design tests include the nine exact-source uppercase labels. The four inline-combobox tests, three calendar-heading tests, command tests, custom trace leading and the locale-table test passed plain and cold.
+
+| Preset | CalendarDemo | CalendarYearAndMonthSelector | CalendarPersianDemo | ComboboxMultiple |
+|---|---:|---:|---:|---:|
+| Vega | 97.7 | 99.8 | 72.3 | 100 |
+| Nova | 98.3 | 99.3 | 70.6 | 100 |
+| Maia | 97.7 | 99.8 | 72.3 | 100 |
+| Lyra | 97.5 | 99.7 | 80.7 | 100 |
+| Mira | 97.2 | 99.7 | 78.2 | 100 |
+
+All calendar and combobox floors held. The eight touched pages account for 54 demos in each preset. In the narrow comparison, all 54 held their floors in Mira and Lyra. Vega, Nova and Maia scored 99.9 against 100 for BubbleAlignment and MessageAvatar. Vega and Nova scored 95.8 against 96 for MessagePattern. Those eight results were identical before and after the source changes. Nova TraceThinking and TraceToolCalls both scored 99.2 against 100. Their initial scenes show only the trigger. The pre-round executable archived by STY-API at `f7e07737` scored both at 99.2 against the same Nova reference images. All ten misses were reproduced before the changes.
+
+The archived pre-round and round-3 JSON reports have identical rows for `TraceThinkingDemo.vue` and `TraceToolCallsDemo.vue`. Each records 99.2, 0.83% differing ink, and 112 × 28 px bounds for both renderers. Both judgments used the Nova light references in the same capture directory. Its capture log identifies `trace-thinking.tsx` and `trace-tool-calls.tsx`. The reference PNGs were removed during cleanup, so their pixels cannot be independently hashed now.
+
+| Evidence | Repository-relative artifact path | SHA-256 |
+|---|---|---|
+| Pre-round executable, archived by STY-API at `f7e07737` | `target/sty-api-r3-verdict-bin` | `dd2c8ea0ce771ea0c7f276498a40768bd54d62a11356e2d60bc9e0c842fa54d0` |
+| Pre-round executable’s Nova trace judgment | `target/sty-mira-input-group/r3-pages/nova/verdict.json` | `22b1249dd1657902b51371608d379170f99964bcf96d109afe99d488676ef5c4` |
+| Round-3 Nova judgment | `target/sty-mira-input-group/r3-pages/nova/r3-check.json` | `d108460a87f1f9f8ace09736fdcfde0df0bd7971ab2dc814e303e255e4c3e2e3` |
+| Nova trace reference capture log | `target/sty-mira-input-group/r3-pages/nova/trace-shoot.output` | `257a985a778c667f852c2752d70749def4cdbcb2c347b1e54d1452e1578b425b` |
+
+### Final Mira light verdict
+
+The final port-5740 run captured and judged all 389 demos. The mean rose from 94.7473 to **96.0483**, raising the aggregate floor from **95 to 96**. All 16 improved per-demo minima come from this one verdict. The other 373 matched the committed minima exactly. The full manifest comparison exited 0. The verdict itself exited 1 on 19 FAIL grades. It also returned 352 PASS, 16 WARN and two D192 BETTER.
+
+| Demo | Round 2 | Round 3 |
+|---|---:|---:|
+| BubbleDemo | 92.1 | 99.3 |
+| BubbleGroupDemo | 99.8 | 99.9 |
+| BubbleTooltipDemo | 99.7 | 100.0 |
+| CalendarDemo | 0.0 | 97.2 |
+| CalendarYearAndMonthSelector | 0.0 | 99.7 |
+| CalendarPersianDemo | 77.9 | 78.2 |
+| ComboboxMultipleDemo | 92.0 | 100.0 |
+| CommandDemo | 49.2 | 97.8 |
+| MessageDemo | 65.4 | 65.7 |
+| MessageHeaderAndFooterDemo | 96.2 | 99.9 |
+| MessageActionsDemo | 97.3 | 97.6 |
+| MessagePatternDemo | 0.0 | 96.0 |
+| MessageScrollerGroupChatDemo | 93.3 | 94.4 |
+| PlanDescriptionDemo | 34.8 | 99.5 |
+| SubagentDetailsDemo | 49.9 | 100.0 |
+| TraceTurnDemo | 71.5 | 100.0 |
+
+The ≥99 target remains open for **97 demos**, down from 104. ChartDemo, ChartBarDemo, InputOTPFormDemo and MessageScrollerAnimationDemo still score zero. The chart's bar positions and scale differ from Recharts in addition to the tracked corner limitation. InputOTPForm and the empty scroller card have width penalties of 96 px and 59 px before tolerance. Every sub-99 demo has its final score and observed cause in the following POST-RELEASE issues. For paint-only differences the ticket names the affected part of the comparison image. Some underlying renderer causes still need isolation.
+
+| Issue | Component or shared cause | Demos below 99 |
+|---|---|---:|
+| 386 | Alert | 2 |
+| 387 | Breadcrumb | 1 |
+| 388 | Calendar | 3 |
+| 389 | Chart | 5 |
+| 390 | Code block, terminal and test output | 13 |
+| 391 | Inline icons and text triggers | 5 |
+| 392 | Joined controls and combobox trigger | 5 |
+| 393 | Command | 1 |
+| 394 | Input groups and accessories | 14 |
+| 395 | Field labels and adapters | 10 |
+| 396 | Native select and stepper forms | 5 |
+| 397 | Intrinsic card widths | 2 |
+| 398 | Item image rows | 1 |
+| 399 | Message | 3 |
+| 400 | Message scroller | 7 |
+| 401 | Number field | 5 |
+| 402 | Questionnaire | 9 |
+| 403 | Sidebar | 1 |
+| 404 | Table | 2 |
+| 405 | Tabs | 1 |
+| 406 | Trace | 2 |
+
+The retained report is `target/shadcn-verdict/mira/all/verdict.json`, SHA-256 `0440f29e2b482e0575bc943cc541497a8161dd7671a80747c22babe4f66ec1d6`. The capture manifest and text reports remain beside it. After recording the results, 2,334 final PNGs and 2,100 narrow-comparison PNGs were removed.
+
+### Shared measurement and checks
+
+The single `score.py --measure` exited **0**. The 75 cases produced 342 counters, zero failed commands and zero gated regressions. All setup, unmount, binding and layout counters held or fell. The eight increases relative to the preceding measurement were:
+
+| Component and interaction | Counter | Previous | Round 3 |
+|---|---|---:|---:|
+| Select, mount 1,000 options | Instructions | 492,897,000 | 527,972,000 |
+| Select, close with 10 options | Instructions | 2,327,340 | 2,345,100 |
+| Select, open with 1,000 options | Allocations | 31,780 | 31,781 |
+| Select, open with 1,000 options | Instructions | 207,663,000 | 208,706,000 |
+| Select, close with 1,000 options | Instructions | 154,288,000 | 156,825,000 |
+| Tabs, change with inactive content kept, n=500 | Instructions | 18,622,100 | 18,644,700 |
+| Tabs, change with inactive content unmounted, n=500 | Instructions | 24,666,400 | 24,742,000 |
+| Docs, filter | Allocations | 29,894 | 29,899 |
+
+The scoreboard found 494 design leaves, 228 residuals and zero unread fields. The shape test decoded all five presets with zero skipped rows. Primitives and shadcn passed Clippy with warnings denied. Their public API snapshots matched pinned rustdoc. The shared `tools/check.sh` exited 1. It observed a GUI API snapshot mismatch that the observer owner subsequently corrected and verified, ChatCN formatting and an unresolved `gui::Value` import in `conversation/message_reactions.rs` owned by B02. The offline dependency check also lacked `windows-sys 0.52.0` and `accesskit_atspi_common 0.21.1`.

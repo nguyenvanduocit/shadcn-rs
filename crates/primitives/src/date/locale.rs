@@ -29,6 +29,8 @@ pub enum WeekdayFormat {
     /// "S" (reka-ui's default).
     #[default]
     Narrow,
+    /// Short stand-alone weekday used in a day-picker grid, such as "Su".
+    ShortStandalone,
     /// "Sun".
     Short,
     /// "Sunday".
@@ -268,12 +270,14 @@ impl CalendarLocale {
     pub fn weekday(self, weekday: u8, format: WeekdayFormat) -> &'static str {
         let names = match (self, format) {
             (Self::EnUs, WeekdayFormat::Narrow) => &EN_WEEKDAYS_NARROW,
+            (Self::EnUs, WeekdayFormat::ShortStandalone) => &["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"],
             (Self::EnUs, WeekdayFormat::Short) => &EN_WEEKDAYS_SHORT,
             (Self::EnUs, WeekdayFormat::Long) => &EN_WEEKDAYS_LONG,
             (Self::FaIr, WeekdayFormat::Narrow) => &FA_WEEKDAYS_NARROW,
+            (Self::FaIr, WeekdayFormat::ShortStandalone) => &["1ش", "2ش", "3ش", "4ش", "5ش", "ج", "ش"],
             (Self::FaIr, WeekdayFormat::Short | WeekdayFormat::Long) => &FA_WEEKDAYS,
             (Self::Vi, WeekdayFormat::Narrow) => &VI_WEEKDAYS_NARROW,
-            (Self::Vi, WeekdayFormat::Short) => &VI_WEEKDAYS_SHORT,
+            (Self::Vi, WeekdayFormat::Short | WeekdayFormat::ShortStandalone) => &VI_WEEKDAYS_SHORT,
             (Self::Vi, WeekdayFormat::Long) => &VI_WEEKDAYS_LONG,
         };
         names.get(usize::from(weekday)).copied().unwrap_or_default()
@@ -637,5 +641,26 @@ fn en_era(era: Era) -> &'static str {
         Era::Ah => "AH",
         Era::Era0 => "ERA0",
         Era::Era1 => "ERA1",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CalendarLocale, WeekdayFormat};
+
+    #[test]
+    fn standalone_weekdays_match_each_locales_seven_short_names() {
+        for (locale, expected) in [
+            (CalendarLocale::EnUs, ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]),
+            (CalendarLocale::FaIr, ["1ش", "2ش", "3ش", "4ش", "5ش", "ج", "ش"]),
+            (
+                CalendarLocale::Vi,
+                ["CN", "Th 2", "Th 3", "Th 4", "Th 5", "Th 6", "Th 7"],
+            ),
+        ] {
+            for (weekday, name) in (0..7).zip(expected) {
+                assert_eq!(locale.weekday(weekday, WeekdayFormat::ShortStandalone), name);
+            }
+        }
     }
 }

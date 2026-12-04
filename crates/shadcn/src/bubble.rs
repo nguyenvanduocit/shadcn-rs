@@ -263,6 +263,7 @@ pub enum BubbleReactionsSide {
 
 fn reactions(side: BubbleReactionsSide, align: BubbleAlign) -> Div {
     let t = use_theme();
+    let design = crate::use_design();
     let d = div()
         .named("bubble-reactions")
         .position(Position::Absolute)
@@ -273,11 +274,19 @@ fn reactions(side: BubbleReactionsSide, align: BubbleAlign) -> Div {
         .gap(4.0)
         .padding_x(6.0)
         .padding_y(2.0)
-        .radius(9999.0)
-        .ring(move || Ring::new(3.0, t.color(ColorRole::Card)))
+        .radius(move || {
+            if design.bubble().corner == crate::design::Corner::None {
+                0.0
+            } else {
+                9999.0
+            }
+        })
+        .ring(move || Ring::new(design.bubble().reaction_ring, t.color(ColorRole::Card)))
         .background(move || t.color(ColorRole::Muted))
-        .text_size(14.0)
-        .line_height(20.0);
+        .provide_content(t.bind_text(move || crate::design::TextRole {
+            leading: crate::design::Leading::Step,
+            ..design.text().body
+        }));
     let d = match side {
         BubbleReactionsSide::Top => d.top(0.0).translate_y(Calc::fraction(-0.75)),
         BubbleReactionsSide::Bottom => d.bottom(0.0).translate_y(Calc::fraction(0.75)),

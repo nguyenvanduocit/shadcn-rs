@@ -184,7 +184,11 @@ pub const MAIA: Design = Design {
         chart: super::ChartParts {
             tooltip: Corner::Step(Lg),
         },
-        calendar: super::CalendarParts { padding: 12.0 },
+        calendar: super::CalendarParts {
+            padding: 12.0,
+            caption_padding: [12.0, 8.0],
+            caption_height: 32.0,
+        },
         textarea: super::TextareaParts {
             corner: Corner::Step(Xl),
         },
@@ -223,10 +227,12 @@ pub const MAIA: Design = Design {
             image_corner: Corner::Step(Lg),
         },
         message: super::MessageParts {
+            caption: TextRole::step(TextStep::Xs, 500),
             gap: 8.0,
             content_gap: 10.0,
         },
         bubble: super::BubbleParts {
+            reaction_ring: 3.0,
             corner: Corner::Step(Xl3),
             padding: [14.0, 10.0],
         },
@@ -311,7 +317,13 @@ pub const MAIA: Design = Design {
             title_glyph: 16.0,
             title_glyph_small: 14.0,
         },
+        combobox: super::ComboboxParts {
+            chips_inset: 6.0,
+            chip_padding_start: 8.0,
+            chip_height: 22.0,
+        },
         command: CommandParts {
+            separator_margin: [0.0, 4.0],
             item_in_dialog: Corner::Step(Xl2),
             input_height: 36.0,
             corner: Corner::Step(Xl4),
@@ -498,6 +510,7 @@ pub const MAIA: Design = Design {
             trigger: Corner::Step(Xl),
         },
         trace: super::TraceParts {
+            body_leading: Some(Leading::Relaxed),
             gap: 12.0,
             body_top: 10.0,
             body_padding: 16.0,

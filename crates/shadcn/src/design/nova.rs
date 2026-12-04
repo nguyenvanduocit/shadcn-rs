@@ -206,7 +206,11 @@ pub const NOVA: Design = Design {
         chart: super::ChartParts {
             tooltip: Corner::Step(Lg),
         },
-        calendar: super::CalendarParts { padding: 8.0 },
+        calendar: super::CalendarParts {
+            padding: 8.0,
+            caption_padding: [6.0, 4.0],
+            caption_height: 24.0,
+        },
         textarea: super::TextareaParts {
             corner: Corner::Step(Lg),
         },
@@ -245,10 +249,12 @@ pub const NOVA: Design = Design {
             image_corner: Corner::Step(Sm),
         },
         message: super::MessageParts {
+            caption: TextRole::step(TextStep::Xs, 500),
             gap: 8.0,
             content_gap: 10.0,
         },
         bubble: super::BubbleParts {
+            reaction_ring: 3.0,
             corner: Corner::Step(Xl),
             padding: [12.0, 8.0],
         },
@@ -332,7 +338,13 @@ pub const NOVA: Design = Design {
             title_glyph: 14.0,
             title_glyph_small: 14.0,
         },
+        combobox: super::ComboboxParts {
+            chips_inset: 4.0,
+            chip_padding_start: 6.0,
+            chip_height: 21.0,
+        },
         command: CommandParts {
+            separator_margin: [-4.0, 0.0],
             item_in_dialog: Corner::Step(Lg),
             input_height: 32.0,
             corner: Corner::Step(Xl),
@@ -526,6 +538,7 @@ pub const NOVA: Design = Design {
             trigger: Corner::Step(Md),
         },
         trace: super::TraceParts {
+            body_leading: Some(Leading::Relaxed),
             gap: 8.0,
             body_top: 8.0,
             body_padding: 16.0,

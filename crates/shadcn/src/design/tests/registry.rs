@@ -173,7 +173,7 @@ fn repr(value: impl Debug) -> String {
 fn text_role(path: &str, cell: &str, d: &Design) -> Option<TextRole> {
     // Fields without a font-weight utility inherit the normal body weight. Alert
     // titles inherit the alert's text size and leading before applying font-medium.
-    let mut role = if path == "alert.title" {
+    let mut role = if matches!(path, "alert.title" | "message.caption") {
         d.text.body
     } else {
         TextRole::step(TextStep::Sm, 400)
@@ -193,6 +193,7 @@ fn text_role(path: &str, cell: &str, d: &Design) -> Option<TextRole> {
             "leading-snug" => role.leading = Leading::Snug,
             "leading-relaxed" => role.leading = Leading::Relaxed,
             "tracking-tight" => role.tracking = Tracking::Tight,
+            "tracking-wide" => role.tracking = Tracking::Wide,
             "tracking-wider" => role.tracking = Tracking::Wider,
             "tracking-widest" => role.tracking = Tracking::Widest,
             "uppercase" => role.case = Case::Upper,
@@ -249,7 +250,7 @@ fn scalar(path: &str, cell: &str, d: &Design) -> Option<f32> {
             "code_block.title_glyph_small" => d.parts.code_block.title_glyph,
             "input_group.addon_key.padding_x" => d.parts.kbd.padding_x,
             "button.icon_sm_glyph" | "toggle.small_glyph" => 16.0,
-            "command.input_start" => 12.0,
+            "command.input_start" => d.parts.input_group.inline_x,
             _ => return None,
         });
     }
@@ -271,7 +272,7 @@ fn scalar(path: &str, cell: &str, d: &Design) -> Option<f32> {
                     * 4.0,
             );
         }
-        "slider.thumb_ring" | "sidebar.focus_ring" => {
+        "slider.thumb_ring" | "sidebar.focus_ring" | "bubble.reaction_ring" => {
             return tokens(cell).find_map(|t| t.strip_prefix("ring-")?.parse().ok());
         }
         "switch.border" | "slider.thumb_border_width" => {
@@ -355,6 +356,23 @@ fn pair(cell: &str) -> Option<[f32; 2]> {
 
 fn decode(path: &str, ty: &str, cell: &str, d: &Design) -> Option<String> {
     let value = match path {
+        "trace.body_leading" => match cell {
+            "inherited" => repr(None::<Leading>),
+            "leading-relaxed" => repr(Some(Leading::Relaxed)),
+            _ => return None,
+        },
+        "calendar.caption_padding" => repr([dimension(cell, "pl-")?, dimension(cell, "pr-")?]),
+        "command.separator_margin" => {
+            let mut margin = [0.0, 0.0];
+            for utility in tokens(cell) {
+                if let Some(value) = utility.strip_prefix("-mx-") {
+                    margin[0] = -px(value)?;
+                } else {
+                    margin[1] = px(utility.strip_prefix("my-")?)?;
+                }
+            }
+            repr(margin)
+        }
         "accordion.frame" => {
             if cell.split_whitespace().any(|t| t == "border") {
                 repr(AccordionFrame::Boxed {

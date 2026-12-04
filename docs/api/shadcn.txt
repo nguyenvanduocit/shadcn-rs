@@ -202,6 +202,7 @@
 #[non_exhaustive] pub struct shadcn::design::CloseParts
 #[non_exhaustive] pub struct shadcn::design::CodeBlockParts
 #[non_exhaustive] pub struct shadcn::design::ColorUse
+#[non_exhaustive] pub struct shadcn::design::ComboboxParts
 #[non_exhaustive] pub struct shadcn::design::CommandParts
 #[non_exhaustive] pub struct shadcn::design::ControlBox
 #[non_exhaustive] pub struct shadcn::design::Corners
@@ -1216,6 +1217,7 @@ impl core::clone::Clone for shadcn::design::ChoiceCardParts
 impl core::clone::Clone for shadcn::design::CloseParts
 impl core::clone::Clone for shadcn::design::CodeBlockParts
 impl core::clone::Clone for shadcn::design::ColorUse
+impl core::clone::Clone for shadcn::design::ComboboxParts
 impl core::clone::Clone for shadcn::design::CommandParts
 impl core::clone::Clone for shadcn::design::ControlBox
 impl core::clone::Clone for shadcn::design::Corner
@@ -1482,6 +1484,7 @@ impl core::clone::TrivialClone for shadcn::design::ChoiceCardParts
 impl core::clone::TrivialClone for shadcn::design::CloseParts
 impl core::clone::TrivialClone for shadcn::design::CodeBlockParts
 impl core::clone::TrivialClone for shadcn::design::ColorUse
+impl core::clone::TrivialClone for shadcn::design::ComboboxParts
 impl core::clone::TrivialClone for shadcn::design::CommandParts
 impl core::clone::TrivialClone for shadcn::design::ControlBox
 impl core::clone::TrivialClone for shadcn::design::Corner
@@ -1922,6 +1925,7 @@ impl core::cmp::PartialEq for shadcn::design::ChoiceCardParts
 impl core::cmp::PartialEq for shadcn::design::CloseParts
 impl core::cmp::PartialEq for shadcn::design::CodeBlockParts
 impl core::cmp::PartialEq for shadcn::design::ColorUse
+impl core::cmp::PartialEq for shadcn::design::ComboboxParts
 impl core::cmp::PartialEq for shadcn::design::CommandParts
 impl core::cmp::PartialEq for shadcn::design::ControlBox
 impl core::cmp::PartialEq for shadcn::design::Corner
@@ -2199,6 +2203,7 @@ impl core::default::Default for shadcn::design::ChoiceCardParts
 impl core::default::Default for shadcn::design::CloseParts
 impl core::default::Default for shadcn::design::CodeBlockParts
 impl core::default::Default for shadcn::design::ColorUse
+impl core::default::Default for shadcn::design::ComboboxParts
 impl core::default::Default for shadcn::design::CommandParts
 impl core::default::Default for shadcn::design::ControlBox
 impl core::default::Default for shadcn::design::Corners
@@ -2462,6 +2467,7 @@ impl core::fmt::Debug for shadcn::design::ChoiceCardParts
 impl core::fmt::Debug for shadcn::design::CloseParts
 impl core::fmt::Debug for shadcn::design::CodeBlockParts
 impl core::fmt::Debug for shadcn::design::ColorUse
+impl core::fmt::Debug for shadcn::design::ComboboxParts
 impl core::fmt::Debug for shadcn::design::CommandParts
 impl core::fmt::Debug for shadcn::design::ControlBox
 impl core::fmt::Debug for shadcn::design::Corner
@@ -2761,6 +2767,7 @@ impl core::marker::Copy for shadcn::design::ChoiceCardParts
 impl core::marker::Copy for shadcn::design::CloseParts
 impl core::marker::Copy for shadcn::design::CodeBlockParts
 impl core::marker::Copy for shadcn::design::ColorUse
+impl core::marker::Copy for shadcn::design::ComboboxParts
 impl core::marker::Copy for shadcn::design::CommandParts
 impl core::marker::Copy for shadcn::design::ControlBox
 impl core::marker::Copy for shadcn::design::Corner
@@ -3244,6 +3251,7 @@ impl core::marker::Freeze for shadcn::design::ChoiceCardParts
 impl core::marker::Freeze for shadcn::design::CloseParts
 impl core::marker::Freeze for shadcn::design::CodeBlockParts
 impl core::marker::Freeze for shadcn::design::ColorUse
+impl core::marker::Freeze for shadcn::design::ComboboxParts
 impl core::marker::Freeze for shadcn::design::CommandParts
 impl core::marker::Freeze for shadcn::design::ControlBox
 impl core::marker::Freeze for shadcn::design::Corner
@@ -3571,6 +3579,7 @@ impl core::marker::Send for shadcn::design::ChoiceCardParts
 impl core::marker::Send for shadcn::design::CloseParts
 impl core::marker::Send for shadcn::design::CodeBlockParts
 impl core::marker::Send for shadcn::design::ColorUse
+impl core::marker::Send for shadcn::design::ComboboxParts
 impl core::marker::Send for shadcn::design::CommandParts
 impl core::marker::Send for shadcn::design::ControlBox
 impl core::marker::Send for shadcn::design::Corner
@@ -3851,6 +3860,7 @@ impl core::marker::StructuralPartialEq for shadcn::design::ChoiceCardParts
 impl core::marker::StructuralPartialEq for shadcn::design::CloseParts
 impl core::marker::StructuralPartialEq for shadcn::design::CodeBlockParts
 impl core::marker::StructuralPartialEq for shadcn::design::ColorUse
+impl core::marker::StructuralPartialEq for shadcn::design::ComboboxParts
 impl core::marker::StructuralPartialEq for shadcn::design::CommandParts
 impl core::marker::StructuralPartialEq for shadcn::design::ControlBox
 impl core::marker::StructuralPartialEq for shadcn::design::Corner
@@ -4178,6 +4188,7 @@ impl core::marker::Sync for shadcn::design::ChoiceCardParts
 impl core::marker::Sync for shadcn::design::CloseParts
 impl core::marker::Sync for shadcn::design::CodeBlockParts
 impl core::marker::Sync for shadcn::design::ColorUse
+impl core::marker::Sync for shadcn::design::ComboboxParts
 impl core::marker::Sync for shadcn::design::CommandParts
 impl core::marker::Sync for shadcn::design::ControlBox
 impl core::marker::Sync for shadcn::design::Corner
@@ -4667,6 +4678,7 @@ impl core::marker::Unpin for shadcn::design::ChoiceCardParts
 impl core::marker::Unpin for shadcn::design::CloseParts
 impl core::marker::Unpin for shadcn::design::CodeBlockParts
 impl core::marker::Unpin for shadcn::design::ColorUse
+impl core::marker::Unpin for shadcn::design::ComboboxParts
 impl core::marker::Unpin for shadcn::design::CommandParts
 impl core::marker::Unpin for shadcn::design::ControlBox
 impl core::marker::Unpin for shadcn::design::Corner
@@ -5156,6 +5168,7 @@ impl core::marker::UnsafeUnpin for shadcn::design::ChoiceCardParts
 impl core::marker::UnsafeUnpin for shadcn::design::CloseParts
 impl core::marker::UnsafeUnpin for shadcn::design::CodeBlockParts
 impl core::marker::UnsafeUnpin for shadcn::design::ColorUse
+impl core::marker::UnsafeUnpin for shadcn::design::ComboboxParts
 impl core::marker::UnsafeUnpin for shadcn::design::CommandParts
 impl core::marker::UnsafeUnpin for shadcn::design::ControlBox
 impl core::marker::UnsafeUnpin for shadcn::design::Corner
@@ -5493,6 +5506,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::ChoiceCardParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::CloseParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::CodeBlockParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::ColorUse
+impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::ComboboxParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::CommandParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::ControlBox
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::Corner
@@ -5828,6 +5842,7 @@ impl core::panic::unwind_safe::UnwindSafe for shadcn::design::ChoiceCardParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::CloseParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::CodeBlockParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::ColorUse
+impl core::panic::unwind_safe::UnwindSafe for shadcn::design::ComboboxParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::CommandParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::ControlBox
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::Corner
@@ -6428,6 +6443,7 @@ impl shadcn::design::ChoiceCardParts
 impl shadcn::design::CloseParts
 impl shadcn::design::CodeBlockParts
 impl shadcn::design::ColorUse
+impl shadcn::design::ComboboxParts
 impl shadcn::design::CommandParts
 impl shadcn::design::ControlBox
 impl shadcn::design::Corner
@@ -7910,6 +7926,7 @@ pub const fn shadcn::design::BadgeParts::padding_x(self, f32) -> Self
 pub const fn shadcn::design::BadgeParts::text(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::BubbleParts::corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::BubbleParts::padding(self, [f32; 2]) -> Self
+pub const fn shadcn::design::BubbleParts::reaction_ring(self, f32) -> Self
 pub const fn shadcn::design::ButtonColors::border(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::ButtonColors::border_focused(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::ButtonColors::border_for(&self, bool, bool) -> shadcn::theme::Tone
@@ -7922,6 +7939,8 @@ pub const fn shadcn::design::ButtonParts::icon_sm_glyph(self, f32) -> Self
 pub const fn shadcn::design::BySize<T>::all(T) -> Self
 pub const fn shadcn::design::BySize<T>::get(&self, shadcn::design::Size) -> T
 pub const fn shadcn::design::BySize<T>::new(T, T, T, T) -> Self
+pub const fn shadcn::design::CalendarParts::caption_height(self, f32) -> Self
+pub const fn shadcn::design::CalendarParts::caption_padding(self, [f32; 2]) -> Self
 pub const fn shadcn::design::CalendarParts::padding(self, f32) -> Self
 pub const fn shadcn::design::CardParts::body(self, core::option::Option<shadcn::design::TextRole>) -> Self
 pub const fn shadcn::design::CardParts::corner(self, shadcn::design::Corner) -> Self
@@ -7955,6 +7974,9 @@ pub const fn shadcn::design::ColorUse::default_hover(self, shadcn::design::Hover
 pub const fn shadcn::design::ColorUse::outline(self, shadcn::theme::StateTones) -> Self
 pub const fn shadcn::design::ColorUse::secondary_hover(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::ColorUse::unchecked(self, shadcn::theme::Tone) -> Self
+pub const fn shadcn::design::ComboboxParts::chip_height(self, f32) -> Self
+pub const fn shadcn::design::ComboboxParts::chip_padding_start(self, f32) -> Self
+pub const fn shadcn::design::ComboboxParts::chips_inset(self, f32) -> Self
 pub const fn shadcn::design::CommandParts::combobox_label_padding(self, [f32; 2]) -> Self
 pub const fn shadcn::design::CommandParts::corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::CommandParts::heading_padding(self, [f32; 2]) -> Self
@@ -7964,6 +7986,7 @@ pub const fn shadcn::design::CommandParts::input_start(self, f32) -> Self
 pub const fn shadcn::design::CommandParts::item(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::CommandParts::item_in_dialog(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::CommandParts::item_padding(self, [f32; 2]) -> Self
+pub const fn shadcn::design::CommandParts::separator_margin(self, [f32; 2]) -> Self
 pub const fn shadcn::design::ControlBox::corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::ControlBox::height(self, f32) -> Self
 pub const fn shadcn::design::ControlBox::padding_x(self, f32) -> Self
@@ -8061,6 +8084,7 @@ pub const fn shadcn::design::MenubarParts::padding(self, f32) -> Self
 pub const fn shadcn::design::MenubarParts::trigger_corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::MenubarParts::trigger_padding(self, [f32; 2]) -> Self
 pub const fn shadcn::design::MenubarParts::trigger_text(self, shadcn::design::TextRole) -> Self
+pub const fn shadcn::design::MessageParts::caption(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::MessageParts::content_gap(self, f32) -> Self
 pub const fn shadcn::design::MessageParts::gap(self, f32) -> Self
 pub const fn shadcn::design::MessageScrollerParts::gap(self, f32) -> Self
@@ -8091,6 +8115,7 @@ pub const fn shadcn::design::Parts::check(self, shadcn::design::CheckParts) -> S
 pub const fn shadcn::design::Parts::choice_card(self, shadcn::design::ChoiceCardParts) -> Self
 pub const fn shadcn::design::Parts::close(self, shadcn::design::CloseParts) -> Self
 pub const fn shadcn::design::Parts::code_block(self, shadcn::design::CodeBlockParts) -> Self
+pub const fn shadcn::design::Parts::combobox(self, shadcn::design::ComboboxParts) -> Self
 pub const fn shadcn::design::Parts::command(self, shadcn::design::CommandParts) -> Self
 pub const fn shadcn::design::Parts::dialog(self, shadcn::design::DialogParts) -> Self
 pub const fn shadcn::design::Parts::drawer(self, shadcn::design::DrawerParts) -> Self
@@ -8232,6 +8257,7 @@ pub const fn shadcn::design::ToggleParts::small_text(self, shadcn::design::TextR
 pub const fn shadcn::design::TooltipParts::arrow(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::TooltipParts::corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::TooltipParts::side_shift(self, f32) -> Self
+pub const fn shadcn::design::TraceParts::body_leading(self, core::option::Option<shadcn::design::Leading>) -> Self
 pub const fn shadcn::design::TraceParts::body_padding(self, f32) -> Self
 pub const fn shadcn::design::TraceParts::body_top(self, f32) -> Self
 pub const fn shadcn::design::TraceParts::corner(self, shadcn::design::Corner) -> Self
@@ -9179,6 +9205,8 @@ pub fn shadcn::DesignHandle::code_block(self) -> shadcn::design::CodeBlockParts
 pub fn shadcn::DesignHandle::code_block(self) -> shadcn::design::CodeBlockParts
 pub fn shadcn::DesignHandle::colors(self) -> shadcn::design::ColorUse
 pub fn shadcn::DesignHandle::colors(self) -> shadcn::design::ColorUse
+pub fn shadcn::DesignHandle::combobox(self) -> shadcn::design::ComboboxParts
+pub fn shadcn::DesignHandle::combobox(self) -> shadcn::design::ComboboxParts
 pub fn shadcn::DesignHandle::command(self) -> shadcn::design::CommandParts
 pub fn shadcn::DesignHandle::command(self) -> shadcn::design::CommandParts
 pub fn shadcn::DesignHandle::corners(self) -> shadcn::design::Corners
@@ -11367,6 +11395,10 @@ pub fn shadcn::design::ColorUse::clone(&self) -> shadcn::design::ColorUse
 pub fn shadcn::design::ColorUse::default() -> Self
 pub fn shadcn::design::ColorUse::eq(&self, &shadcn::design::ColorUse) -> bool
 pub fn shadcn::design::ColorUse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn shadcn::design::ComboboxParts::clone(&self) -> shadcn::design::ComboboxParts
+pub fn shadcn::design::ComboboxParts::default() -> Self
+pub fn shadcn::design::ComboboxParts::eq(&self, &shadcn::design::ComboboxParts) -> bool
+pub fn shadcn::design::ComboboxParts::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn shadcn::design::CommandParts::clone(&self) -> shadcn::design::CommandParts
 pub fn shadcn::design::CommandParts::default() -> Self
 pub fn shadcn::design::CommandParts::eq(&self, &shadcn::design::CommandParts) -> bool
@@ -12833,6 +12865,7 @@ pub shadcn::design::BadgeParts::padding_x: f32
 pub shadcn::design::BadgeParts::text: shadcn::design::TextRole
 pub shadcn::design::BubbleParts::corner: shadcn::design::Corner
 pub shadcn::design::BubbleParts::padding: [f32; 2]
+pub shadcn::design::BubbleParts::reaction_ring: f32
 pub shadcn::design::ButtonColors::border: shadcn::theme::Tone
 pub shadcn::design::ButtonColors::border_focused: shadcn::theme::Tone
 pub shadcn::design::ButtonColors::container: shadcn::theme::StateTones
@@ -12843,6 +12876,8 @@ pub shadcn::design::BySize::default_size: T
 pub shadcn::design::BySize::lg: T
 pub shadcn::design::BySize::sm: T
 pub shadcn::design::BySize::xs: T
+pub shadcn::design::CalendarParts::caption_height: f32
+pub shadcn::design::CalendarParts::caption_padding: [f32; 2]
 pub shadcn::design::CalendarParts::padding: f32
 pub shadcn::design::CardParts::body: core::option::Option<shadcn::design::TextRole>
 pub shadcn::design::CardParts::corner: shadcn::design::Corner
@@ -12878,6 +12913,9 @@ pub shadcn::design::ColorUse::default_hover: shadcn::design::HoverOn
 pub shadcn::design::ColorUse::outline: shadcn::theme::StateTones
 pub shadcn::design::ColorUse::secondary_hover: shadcn::theme::Tone
 pub shadcn::design::ColorUse::unchecked: shadcn::theme::Tone
+pub shadcn::design::ComboboxParts::chip_height: f32
+pub shadcn::design::ComboboxParts::chip_padding_start: f32
+pub shadcn::design::ComboboxParts::chips_inset: f32
 pub shadcn::design::CommandParts::combobox_label_padding: [f32; 2]
 pub shadcn::design::CommandParts::corner: shadcn::design::Corner
 pub shadcn::design::CommandParts::heading_padding: [f32; 2]
@@ -12887,6 +12925,7 @@ pub shadcn::design::CommandParts::input_start: f32
 pub shadcn::design::CommandParts::item: shadcn::design::Corner
 pub shadcn::design::CommandParts::item_in_dialog: shadcn::design::Corner
 pub shadcn::design::CommandParts::item_padding: [f32; 2]
+pub shadcn::design::CommandParts::separator_margin: [f32; 2]
 pub shadcn::design::ControlBox::corner: shadcn::design::Corner
 pub shadcn::design::ControlBox::height: f32
 pub shadcn::design::ControlBox::padding_x: f32
@@ -13030,6 +13069,7 @@ pub shadcn::design::MenubarParts::padding: f32
 pub shadcn::design::MenubarParts::trigger_corner: shadcn::design::Corner
 pub shadcn::design::MenubarParts::trigger_padding: [f32; 2]
 pub shadcn::design::MenubarParts::trigger_text: shadcn::design::TextRole
+pub shadcn::design::MessageParts::caption: shadcn::design::TextRole
 pub shadcn::design::MessageParts::content_gap: f32
 pub shadcn::design::MessageParts::gap: f32
 pub shadcn::design::MessageScrollerParts::gap: f32
@@ -13063,6 +13103,7 @@ pub shadcn::design::Parts::check: shadcn::design::CheckParts
 pub shadcn::design::Parts::choice_card: shadcn::design::ChoiceCardParts
 pub shadcn::design::Parts::close: shadcn::design::CloseParts
 pub shadcn::design::Parts::code_block: shadcn::design::CodeBlockParts
+pub shadcn::design::Parts::combobox: shadcn::design::ComboboxParts
 pub shadcn::design::Parts::command: shadcn::design::CommandParts
 pub shadcn::design::Parts::dialog: shadcn::design::DialogParts
 pub shadcn::design::Parts::drawer: shadcn::design::DrawerParts
@@ -13215,6 +13256,7 @@ pub shadcn::design::ToggleParts::small_text: shadcn::design::TextRole
 pub shadcn::design::TooltipParts::arrow: shadcn::design::Corner
 pub shadcn::design::TooltipParts::corner: shadcn::design::Corner
 pub shadcn::design::TooltipParts::side_shift: f32
+pub shadcn::design::TraceParts::body_leading: core::option::Option<shadcn::design::Leading>
 pub shadcn::design::TraceParts::body_padding: f32
 pub shadcn::design::TraceParts::body_top: f32
 pub shadcn::design::TraceParts::corner: shadcn::design::Corner
@@ -14266,6 +14308,7 @@ shape struct shadcn::design::ChoiceCardParts non_exhaustive
 shape struct shadcn::design::CloseParts non_exhaustive
 shape struct shadcn::design::CodeBlockParts non_exhaustive
 shape struct shadcn::design::ColorUse non_exhaustive
+shape struct shadcn::design::ComboboxParts non_exhaustive
 shape struct shadcn::design::CommandParts non_exhaustive
 shape struct shadcn::design::ControlBox non_exhaustive
 shape struct shadcn::design::Corners non_exhaustive

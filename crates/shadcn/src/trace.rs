@@ -242,7 +242,23 @@ impl TraceTrigger {
                 .border_color(move || t.color(ColorRole::Border))
                 .padding_right(4.0)
                 .padding_left(move || design.trace().body_padding)
-                .line_height(LineHeight::Relative(1.625))
+                .provide_content(move || {
+                    let mut content = gui::style::ContentStyle::default();
+                    content.text.line_height = design.trace().body_leading.map(|leading| {
+                        use crate::design::Leading;
+                        let scale = t.type_scale();
+                        match leading {
+                            Leading::Step => {
+                                LineHeight::Px(t.text(design.text().body.leading(Leading::Step)).line_height)
+                            }
+                            Leading::Normal => LineHeight::Relative(scale.leading.normal),
+                            Leading::Snug => LineHeight::Relative(scale.leading.snug),
+                            Leading::Relaxed => LineHeight::Relative(scale.leading.relaxed),
+                            Leading::None => LineHeight::Relative(1.0),
+                        }
+                    });
+                    content
+                })
                 .text_color(move || t.color(ColorRole::MutedForeground)),
         );
         let Self { root, failed, line } = self;
@@ -308,5 +324,40 @@ impl TraceTrigger {
             .width(pct(100.0))
             .min_width(0.0)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mira_trace_body_inherits_custom_parent_leading() -> Result<(), gui::ScenarioError> {
+        let mut scene = gui::Scenario::measuring(
+            || {
+                crate::with_design(
+                    |d| *d = crate::design::MIRA,
+                    || {
+                        div().line_height(37.0).child(
+                            trace_collapsible()
+                                .open(|| true)
+                                .trigger(false, "Open")
+                                .content(|body| body.child("Details")),
+                        )
+                    },
+                )
+                .into_element()
+            },
+            300,
+            200,
+            1.0,
+        )?;
+        scene.settle()?;
+        let leading = scene.last().nodes.iter().find_map(|n| match &n.content {
+            gui::layout::Content::Text { content, text, .. } if content.as_ref() == "Details" => Some(text.line_height),
+            _ => None,
+        });
+        assert_eq!(leading, Some(37.0));
+        Ok(())
     }
 }

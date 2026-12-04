@@ -77,6 +77,7 @@ pub struct CalendarRoot<V: 'static, K> {
     pub(crate) value: Bind<V>,
     pub(crate) shown: Option<Prop<V>>,
     pub(crate) options: Prop<CalendarOptions>,
+    explicit_weekdays: bool,
     pub(crate) look: Prop<CalendarLook>,
     pub(crate) kind: K,
     pub(crate) root: Div,
@@ -134,6 +135,7 @@ impl<V: Clone + Default + PartialEq + 'static, K> CalendarRoot<V, K> {
             value: Bind::default(),
             shown: None,
             options: Prop::fixed(CalendarOptions::default()),
+            explicit_weekdays: false,
             look: Prop::fixed(CalendarLook::default()),
             root: div().named(name).padding(move || design.calendar().padding),
             kind,
@@ -164,6 +166,7 @@ impl<V: Clone + Default + PartialEq + 'static, K> CalendarRoot<V, K> {
     /// Supplies the navigation, availability and selection rules for the calendar.
     pub fn options<M>(mut self, v: impl IntoValue<CalendarOptions, M>) -> Self {
         self.options = Prop(v.into_value());
+        self.explicit_weekdays = true;
         self
     }
     /// Supplies the cell geometry and direction for the calendar.
@@ -219,6 +222,7 @@ impl<V: Clone + Default + PartialEq + 'static, K> CalendarRoot<V, K> {
     /// Chooses the format of weekday labels above the grid.
     pub fn weekday_format<M>(mut self, v: impl IntoValue<WeekdayFormat, M>) -> Self {
         self.options = update(self.options, Prop(v.into_value()), |o, v| o.weekday_format = v);
+        self.explicit_weekdays = true;
         self
     }
     /// Supplies localized labels for the calendar controls.
@@ -506,9 +510,21 @@ impl IntoElement for CalendarPicker {
     fn into_element(self) -> Element {
         once::component(move || {
             let look = Computed::new(move || self.look.get());
+            let custom_heading = self.kind.heading.is_some();
+            let builtin_weekdays = !custom_heading && !self.explicit_weekdays;
             let calendar = Calendar::new(
                 DateValue::mount(self.value, self.shown),
-                move || self.options.get(),
+                move || {
+                    let mut options = self.options.get();
+                    if builtin_weekdays {
+                        // The Persian DayPicker uses the narrow weekday in a Farsi locale.
+                        options.weekday_format = match (options.system, options.locale) {
+                            (CalendarSystem::Persian, CalendarLocale::FaIr) => WeekdayFormat::Narrow,
+                            _ => WeekdayFormat::ShortStandalone,
+                        };
+                    }
+                    options
+                },
                 None,
                 direction(look),
             );
@@ -516,7 +532,6 @@ impl IntoElement for CalendarPicker {
                 gui::on_mounted(move || calendar.focus_initial());
             }
             let grid = calendar.grid;
-            let custom_heading = self.kind.heading.is_some();
             let heading = match self.kind.heading {
                 Some(f) => f(CalendarHeadingCx {
                     grid,
@@ -558,6 +573,30 @@ impl IntoElement for CalendarPicker {
                 )
                 .into_element(),
             };
+            let navigate = |step| {
+                if custom_heading {
+                    return page_button(grid, look, step);
+                }
+                let nav = button(ButtonVariant::Ghost, ButtonSize::Default)
+                    .named(if step < 0 {
+                        "calendar-prev-button"
+                    } else {
+                        "calendar-next-button"
+                    })
+                    .size(move || look.get().cell_size)
+                    .padding(0.0)
+                    .child(
+                        icon(if step < 0 {
+                            Icon::ChevronLeft
+                        } else {
+                            Icon::ChevronRight
+                        })
+                        .size(16.0)
+                        .rotate(move || if look.get().rtl { 180.0 } else { 0.0 }),
+                    )
+                    .into_div();
+                grid.page_button(step, nav)
+            };
             let arrows = div()
                 .display(Display::Flex)
                 .flex_direction(move || {
@@ -575,8 +614,8 @@ impl IntoElement for CalendarPicker {
                 .right(0.0)
                 .justify_content(Justify::Between)
                 .pass_through()
-                .child(page_button(grid, look, -1))
-                .child(page_button(grid, look, 1));
+                .child(navigate(-1))
+                .child(navigate(1));
             let grids = months(grid, look, move |month| {
                 month_grid(grid, look, month, false, move |date, _| {
                     once::component(move || {
@@ -590,9 +629,11 @@ impl IntoElement for CalendarPicker {
                             }
                         });
                         let d = gui::untracked(|| day.get());
-                        calendar
-                            .cell(d, calendar_cell(move || selected.get()))
-                            .child(calendar.trigger(d, day_trigger(grid, look, day, selection)))
+                        let cell = calendar_cell(move || selected.get())
+                            .min_width(move || look.get().cell_size)
+                            .aspect_ratio(1.0);
+                        let trigger = day_trigger(grid, look, day, selection).size(pct(100.0));
+                        calendar.cell(d, cell).child(calendar.trigger(d, trigger))
                     })
                     .into_element()
                 })
@@ -602,7 +643,10 @@ impl IntoElement for CalendarPicker {
                     .child(
                         calendar_header()
                             .padding_top(0.0)
-                            .when(!custom_heading, |d| d.height(move || look.get().cell_size))
+                            .when(!custom_heading, |d| {
+                                d.height(move || look.get().cell_size)
+                                    .padding_x(move || look.get().cell_size)
+                            })
                             .child(heading)
                             .child(arrows),
                     )
@@ -635,7 +679,7 @@ impl<'s> CalendarHeadingCx<'s> {
             .children(parts.into_iter().map(ScopedPart::take))
             .align_items(Align::Center)
             .justify_content(Justify::Center)
-            .gap(4.0)
+            .gap(if self.caption { 6.0 } else { 4.0 })
     }
     /// Displays the current month and year using the grid's calendar and locale.
     pub fn label(&self) -> CalendarHeadingPart<'s> {
@@ -653,6 +697,7 @@ impl<'s> CalendarHeadingCx<'s> {
 }
 
 fn heading_select(grid: CalendarGrid, look: Computed<CalendarLook>, month: bool, caption: bool) -> Div {
+    let design = crate::use_design();
     let shown = move || {
         let o = grid.options();
         let at = grid.first_month();
@@ -709,7 +754,7 @@ fn heading_select(grid: CalendarGrid, look: Computed<CalendarLook>, month: bool,
         .focus(FocusHandle::new())
         .class(move |field, chevron| {
             let field = if caption {
-                field
+                field.height(pct(100.0))
             } else {
                 div().child(field.text_color(gui::Color::TRANSPARENT))
             }
@@ -717,7 +762,15 @@ fn heading_select(grid: CalendarGrid, look: Computed<CalendarLook>, month: bool,
             .padding_right(24.0)
             .text_color(gui::Color::TRANSPARENT);
             let chevron = chevron
-                .right(move || if look.get().rtl { Length::Auto } else { gui::px(4.0) })
+                .right(move || {
+                    if look.get().rtl {
+                        Length::Auto
+                    } else if caption {
+                        gui::px(design.calendar().caption_padding[1] + 1.0)
+                    } else {
+                        gui::px(4.0)
+                    }
+                })
                 .left(move || if look.get().rtl { gui::px(14.0) } else { Length::Auto });
             (field, chevron)
         });
@@ -735,7 +788,7 @@ fn heading_select(grid: CalendarGrid, look: Computed<CalendarLook>, month: bool,
     if !caption {
         return root.child(label.position(Position::Absolute).inset(0.0)).child(select);
     }
-    root
+    root.height(move || design.calendar().caption_height + 2.0)
         // The selected caption sizes the control. The option list overlays it
         // for focus and keyboard navigation without contributing its widest label.
         .child(
@@ -743,7 +796,12 @@ fn heading_select(grid: CalendarGrid, look: Computed<CalendarLook>, month: bool,
                 .into_element()
                 .restyle(|s| s.position(Position::Absolute).inset(0.0)),
         )
-        .child(label.padding_right(24.0))
+        .child(
+            label
+                .font_weight(500)
+                .padding_left(move || 1.0 + design.calendar().caption_padding[0])
+                .padding_right(move || 1.0 + design.calendar().caption_padding[1] + 14.0 + 4.0),
+        )
 }
 /// Creates the flex container for month navigation and the heading.
 pub fn calendar_header() -> Div {

@@ -7067,6 +7067,7 @@ pub primitives::date::MonthWidth::Short
 pub primitives::date::WeekdayFormat::Long
 pub primitives::date::WeekdayFormat::Narrow
 pub primitives::date::WeekdayFormat::Short
+pub primitives::date::WeekdayFormat::ShortStandalone
 pub primitives::date::locale::CalendarLocale::EnUs
 pub primitives::date::locale::CalendarLocale::FaIr
 pub primitives::date::locale::CalendarLocale::Vi
@@ -7090,6 +7091,7 @@ pub primitives::date::locale::MonthWidth::Short
 pub primitives::date::locale::WeekdayFormat::Long
 pub primitives::date::locale::WeekdayFormat::Narrow
 pub primitives::date::locale::WeekdayFormat::Short
+pub primitives::date::locale::WeekdayFormat::ShortStandalone
 pub primitives::date::system::CalendarSystem::Buddhist
 pub primitives::date::system::CalendarSystem::Coptic
 pub primitives::date::system::CalendarSystem::Ethiopic
@@ -7977,6 +7979,7 @@ shape variant primitives::date::locale::MonthWidth::Short exhaustive plain
 shape variant primitives::date::locale::WeekdayFormat::Long exhaustive plain
 shape variant primitives::date::locale::WeekdayFormat::Narrow exhaustive plain
 shape variant primitives::date::locale::WeekdayFormat::Short exhaustive plain
+shape variant primitives::date::locale::WeekdayFormat::ShortStandalone exhaustive plain
 shape variant primitives::date::system::CalendarSystem::Buddhist exhaustive plain
 shape variant primitives::date::system::CalendarSystem::Coptic exhaustive plain
 shape variant primitives::date::system::CalendarSystem::Ethiopic exhaustive plain

@@ -96,6 +96,7 @@ groups! {
     choice_card: ChoiceCardParts = parts.choice_card;
     close: CloseParts = parts.close;
     code_block: CodeBlockParts = parts.code_block;
+    combobox: super::ComboboxParts = parts.combobox;
     command: CommandParts = parts.command;
     dialog: DialogParts = parts.dialog;
     drawer: DrawerParts = parts.drawer;

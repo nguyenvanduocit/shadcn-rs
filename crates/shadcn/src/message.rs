@@ -148,9 +148,7 @@ fn caption(p: MessageProps) -> Div {
         .when(p.bubble != BubbleVariant::Ghost, |d| {
             d.padding_x(move || design.bubble().padding[0])
         })
-        .text_size(12.0)
-        .line_height(16.0)
-        .font_weight(500)
+        .provide_content(t.bind_text(move || design.message().caption))
         .text_color(move || t.color(ColorRole::MutedForeground))
 }
 

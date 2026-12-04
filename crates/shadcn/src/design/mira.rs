@@ -191,7 +191,11 @@ pub const MIRA: Design = Design {
         chart: super::ChartParts {
             tooltip: Corner::Step(Lg),
         },
-        calendar: super::CalendarParts { padding: 12.0 },
+        calendar: super::CalendarParts {
+            padding: 12.0,
+            caption_padding: [8.0, 6.0],
+            caption_height: 28.0,
+        },
         textarea: super::TextareaParts {
             corner: Corner::Step(Md),
         },
@@ -230,10 +234,12 @@ pub const MIRA: Design = Design {
             image_corner: Corner::Step(Sm),
         },
         message: super::MessageParts {
+            caption: TINY.leading(Leading::Relaxed),
             gap: 6.0,
             content_gap: 8.0,
         },
         bubble: super::BubbleParts {
+            reaction_ring: 2.0,
             corner: Corner::Step(Lg),
             padding: [10.0, 6.0],
         },
@@ -315,11 +321,17 @@ pub const MIRA: Design = Design {
             title_glyph: 14.0,
             title_glyph_small: 14.0,
         },
+        combobox: super::ComboboxParts {
+            chips_inset: 4.0,
+            chip_padding_start: 6.0,
+            chip_height: 19.0,
+        },
         command: CommandParts {
+            separator_margin: [-4.0, 4.0],
             item_in_dialog: Corner::Step(Md),
             input_height: 32.0,
             corner: Corner::Step(Xl),
-            input_start: 12.0,
+            input_start: 8.0,
             item_padding: [10.0, 6.0],
             heading_text: TextRole::step(TextStep::Xs, MEDIUM),
             heading_padding: [10.0, 6.0],
@@ -506,6 +518,7 @@ pub const MIRA: Design = Design {
             trigger: Corner::Step(Md),
         },
         trace: super::TraceParts {
+            body_leading: None,
             gap: 6.0,
             body_top: 6.0,
             body_padding: 15.0,

@@ -276,7 +276,12 @@ pub fn command_input(placeholder: &str) -> gui::ComponentElement {
         .border(move || if design.flush_menu() { 0.0 } else { 1.0 })
         .border_color(move || t.color(ColorRole::Input).opacity(0.3))
         .background(move || t.color(ColorRole::Input).opacity(0.3))
-        .child(icon(Icon::Search).flex_shrink(0.0).opacity(0.5));
+        .child(
+            icon(Icon::Search)
+                .size(move || design.spacing().glyph.default_size)
+                .flex_shrink(0.0)
+                .opacity(0.5),
+        );
     once::component(move || {
         let cmd = CommandContext::find_at("command_input", "command", at);
         if let Some(c) = &cmd {
@@ -594,7 +599,15 @@ impl Rows<'_> {
                     self.item_row(it, group, (self.footer, section, item), set),
                 ))
             }
-            Row::Separator { .. } => command_separator().named(names.separator).role(gui::Role::Splitter),
+            Row::Separator { .. } => match names.kind {
+                ListKind::Command => command_separator(),
+                ListKind::Combobox => div()
+                    .background(th.bind_ink(Tone::role(ColorRole::Border)))
+                    .margin_x(-4.0)
+                    .height(1.0),
+            }
+            .named(names.separator)
+            .role(gui::Role::Splitter),
             Row::Empty { section } => {
                 let message = match sections.get(section) {
                     Some(CommandSection::Empty(m)) => m.as_str(),
@@ -643,6 +656,7 @@ pub(crate) fn command_empty_box(message: &str) -> Div {
 /// rounded-sm px-2 py-1.5 text-sm select-none`.
 fn command_item_row(kind: ListKind) -> Div {
     let (theme, design) = (use_theme(), crate::use_design());
+    let text = theme.bind_text(move || design.text().list_item);
     let in_dialog =
         matches!(kind, ListKind::Command) && gui::use_context::<crate::dialog::DialogContent>().is_some_and(|c| c.0);
     div()
@@ -657,17 +671,30 @@ fn command_item_row(kind: ListKind) -> Div {
         })
         .padding_x(move || design.command().item_padding[0])
         .padding_y(move || design.command().item_padding[1])
-        .provide_content(theme.bind_text(move || design.text().list_item))
+        .provide_content(move || {
+            let mut content = text();
+            content.icon_size = Some(design.spacing().glyph.default_size);
+            content
+        })
 }
 
-/// `bg-border -mx-1 h-px`.
+/// The one-pixel divider between command groups.
 #[must_use]
 pub fn command_separator() -> Div {
     let th = use_theme();
+    let design = crate::use_design();
     div()
         .named("command-separator")
-        .background(th.bind_ink(Tone::role(ColorRole::Border)))
-        .margin_x(-4.0)
+        .background(move || th.ink(design.menu().separator))
+        .margin(move || {
+            let [x, y] = design.command().separator_margin;
+            gui::style::Edges {
+                left: gui::px(x),
+                right: gui::px(x),
+                top: gui::px(y),
+                bottom: gui::px(y),
+            }
+        })
         .height(1.0)
 }
 

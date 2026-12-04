@@ -175,7 +175,11 @@ pub const LYRA: Design = Design {
         toast: super::ToastParts { corner: Corner::None },
         progress: super::ProgressParts { height: 4.0 },
         chart: super::ChartParts { tooltip: Corner::None },
-        calendar: super::CalendarParts { padding: 8.0 },
+        calendar: super::CalendarParts {
+            padding: 8.0,
+            caption_padding: [6.0, 4.0],
+            caption_height: 24.0,
+        },
         textarea: super::TextareaParts { corner: Corner::None },
         sheet: super::SheetParts {
             close_offset: 12.0,
@@ -206,10 +210,12 @@ pub const LYRA: Design = Design {
             image_corner: Corner::None,
         },
         message: super::MessageParts {
+            caption: TextRole::step(TextStep::Xs, 500),
             gap: 6.0,
             content_gap: 8.0,
         },
         bubble: super::BubbleParts {
+            reaction_ring: 2.0,
             corner: Corner::None,
             padding: [10.0, 8.0],
         },
@@ -290,7 +296,13 @@ pub const LYRA: Design = Design {
             title_glyph: 14.0,
             title_glyph_small: 14.0,
         },
+        combobox: super::ComboboxParts {
+            chips_inset: 4.0,
+            chip_padding_start: 6.0,
+            chip_height: 21.0,
+        },
         command: CommandParts {
+            separator_margin: [-4.0, 0.0],
             item_in_dialog: Corner::None,
             input_height: 32.0,
             corner: Corner::None,
@@ -472,6 +484,7 @@ pub const LYRA: Design = Design {
             trigger: Corner::None,
         },
         trace: super::TraceParts {
+            body_leading: Some(Leading::Relaxed),
             gap: 8.0,
             body_top: 8.0,
             body_padding: 15.0,

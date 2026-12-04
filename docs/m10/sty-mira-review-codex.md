@@ -156,3 +156,11 @@ mod removed_row {
 The production decoder checked all 219 residual rows across five built presets (1,095 cells, zero skips), including all 204 paths in the pre-task registry. In the temporary integration repro, changing only Vega’s legacy dialog width cell to `sm:max-w-lg` failed with 512 px required and 448 px supplied.
 
 At pin `45bbf9ba`, `style-vega.css:468` specifies `sm:max-w-md` (28 rem), matching Vega’s 448 px. A fresh dialog-page capture on port 5760 scored 100 for each of the four demos in both modes. All four held their committed floors. These captures show the closed triggers.
+
+## Round 3
+
+**PASS.** The reviewer’s chip repro moved the editor’s right edge from 309 to 313 px when a chip was added and back to 309 px when cleared. It passed plain and cold. The reviewer verified the new residual values against all eight sheets, a custom 37 px inherited trace line height, and the weekday locale tables and overrides.
+
+All 389 Mira rows matched the retained verdict. Sixteen scores rose and 373 held. The mean was 96.0483, with 19 FAIL grades and 97 scores below 99. Issues 386–406 account for the 97 misses. The measurement ledger matched the report across 75 cases and 342 counters.
+
+The reviewer confirmed two Nova trace scores of 99.2 against floors of 100 but initially lacked pre-round evidence. After review, the orchestrator compared both archived reports. Both demo rows matched exactly, including 0.83% differing ink and 112 × 28 px bounds on each side. The [round-three brief](sty-mira-brief.md) records both report hashes.

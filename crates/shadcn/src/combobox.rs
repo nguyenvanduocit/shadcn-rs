@@ -211,7 +211,13 @@ fn inline_field<M: SelectModel>(
         .align_items(Align::Center)
         .width(pct(100.0))
         .min_height(move || design.size().default_size)
-        .padding_x(move || design.field().padding[0])
+        .padding_x(move || {
+            if M::MULTIPLE && !value.get().is_empty() {
+                design.combobox().chips_inset
+            } else {
+                design.field().padding[0]
+            }
+        })
         .gap(4.0)
         .when(M::MULTIPLE, |d| {
             d.flex_wrap(true).child(gui::component::each(
@@ -220,8 +226,11 @@ fn inline_field<M: SelectModel>(
                 move |row| {
                     let label = row.key();
                     let remove = label.clone();
-                    let button = crate::button(crate::ButtonVariant::Ghost, crate::ButtonSize::IconXs)
+                    let button = crate::button(crate::ButtonVariant::Ghost, crate::ButtonSize::IconXs);
+                    let interaction = button.interaction();
+                    let button = button
                         .named("combobox-chip-remove")
+                        .opacity(move || if interaction.hovered() { 1.0 } else { 0.5 })
                         .aria_label(Some(format!("Remove {label}")))
                         .child(icon(Icon::X).size(12.0))
                         .on_click(move |_| {
@@ -235,7 +244,8 @@ fn inline_field<M: SelectModel>(
                         .align_items(Align::Center)
                         .background(move || theme.ink(design.colors().chip))
                         .radius(move || theme.corner(design.corners().control.xs))
-                        .padding_left(6.0)
+                        .height(move || design.combobox().chip_height)
+                        .padding_left(move || design.combobox().chip_padding_start)
                         .text_size(12.0)
                         .font_weight(500)
                         .child(label)
