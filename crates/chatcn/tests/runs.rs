@@ -753,7 +753,7 @@ fn approval_grants_revoke_once_and_never_a_grant_withdrawn_while_folding() {
     let (mut s, list) = rig(640, 480, grants(), move |g| {
         let r = r.clone();
         approval_grants(move || ApprovalGrantsProps::new(g.get()))
-            .on_revoke(move |x: ApprovalGrant| r.borrow_mut().push(x.id.clone()))
+            .on_revoke(move |x: ApprovalGrant| r.borrow_mut().push(x.id))
     });
     click(&mut s, "approval-grant-revoke");
     step(&mut s, 200);
@@ -1168,8 +1168,8 @@ fn click_nth(s: &mut gui::Scenario, name: &str, n: usize) {
         .iter()
         .filter(|x| x.name == Some(name))
         .nth(n)
-        .map(|x| x.bounds(gui::inspect::OUTSIDE))
-        .unwrap_or_else(|| panic!("a node {n} named {name}"));
+        .map(|x| x.bounds(gui::inspect::OUTSIDE));
+    let b = b.expect("the nth node with that name");
     s.click(b.x + b.width / 2.0, b.y + b.height / 2.0);
     s.settle().expect("settled");
 }
