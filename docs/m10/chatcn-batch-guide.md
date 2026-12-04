@@ -146,6 +146,12 @@ plus those shared files with `guard.py claim`.
 - Never pass a callback through a `Computed` or memoized props: `Callback::eq` is always true (issue 288), so the
   copy goes stale. Read handlers from the live props at call time.
 - Shared helpers are imported, never copied; if one is private, make it `pub(crate)` in its home module.
+- Secrets stay masked on every path out (display, copy, export, cURL), and reveal state is per item, reset when the
+  data changes. Ids for derived things (diff hunks) are content-based, so a decision never transfers to other data.
+- Stop or cancel moves every pending item to a terminal state; later answers for it are refused by the same check.
+  Generated ids never collide with ids that came from outside (transport, caller).
+- Values normalise at one entry point, whatever the source (model, typing, history). Scanners of a language track its
+  lexical state (strings, text, comments) instead of counting brackets. Diff fallbacks keep multiplicity.
 - Format and parse pairs round-trip for every form the formatter emits. Searches (next runs, matches) are bounded by
   the data's own structure, not an arbitrary cap that silently returns fewer results. Time zones are typed rules
   (standard offset plus DST rule), never one fixed offset for a zone that changes.
