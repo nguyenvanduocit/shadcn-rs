@@ -72,6 +72,15 @@ impl TaskPriority {
             Self::Low => "P3 · Low",
         }
     }
+
+    fn accent(self) -> ColorRole {
+        match self {
+            Self::Urgent => ColorRole::Destructive,
+            Self::High => ColorRole::Chart1,
+            Self::Normal => ColorRole::Chart2,
+            Self::Low => ColorRole::MutedForeground,
+        }
+    }
 }
 
 /// One release-board record. The caller assigns a unique, stable ID.
@@ -478,9 +487,14 @@ impl Board {
     }
 
     fn task_row(self, root: TableRow, id: u64, lines: Computed<Vec<Line>>) -> TableRow {
+        let theme = use_theme();
         let task = Computed::new(move || {
             self.tasks
                 .with(|tasks| tasks.iter().find(|task| task.id == id).cloned())
+        });
+        let overdue = Computed::new(move || {
+            let today = self.today.get();
+            task.with(|task| task.as_ref().is_some_and(|task| is_overdue(task, today)))
         });
         let handle = button(ButtonVariant::Ghost, ButtonSize::IconSm)
             .named("release-drag-handle")
@@ -539,22 +553,41 @@ impl Board {
                 })
                 .truncate(true),
             ))
-            .child(table_cell(badge(BadgeVariant::Outline).align_self(Align::Start).child(
-                text_bound(move || task.with(|task| task.as_ref().map_or("", |task| task.priority.label()).to_owned())),
-            )))
-            .child(table_cell(text_bound(move || {
-                let today = self.today.get();
-                task.with(|task| {
-                    let Some(task) = task else { return String::new() };
-                    let Some(due) = task.due else { return "—".to_owned() };
-                    let date = due.strftime("%b %-d");
-                    if is_overdue(task, today) {
+            .child(table_cell(
+                badge(BadgeVariant::Outline)
+                    .align_self(Align::Start)
+                    .icon_start(icon(Icon::CircleDot).text_color(move || {
+                        let role = task.with(|task| {
+                            task.as_ref()
+                                .map_or(ColorRole::MutedForeground, |task| task.priority.accent())
+                        });
+                        theme.color(role)
+                    }))
+                    .child(text_bound(move || {
+                        task.with(|task| task.as_ref().map_or("", |task| task.priority.label()).to_owned())
+                    })),
+            ))
+            .child(table_cell(
+                text_bound(move || {
+                    let date = task.with(|task| {
+                        task.as_ref()
+                            .and_then(|task| task.due)
+                            .map_or_else(|| "—".to_owned(), |due| due.strftime("%b %-d").to_string())
+                    });
+                    if overdue.get() {
                         format!("{date} · Overdue")
                     } else {
-                        date.to_string()
+                        date
                     }
                 })
-            })))
+                .text_color(move || {
+                    theme.color(if overdue.get() {
+                        ColorRole::Destructive
+                    } else {
+                        ColorRole::Foreground
+                    })
+                }),
+            ))
             .child(table_cell(text_bound(move || {
                 task.with(|task| {
                     task.as_ref()

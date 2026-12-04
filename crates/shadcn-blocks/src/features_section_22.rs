@@ -163,6 +163,6 @@ fn weekly_chart() -> Div {
                 .flex(Flex::grow(1.0))
                 .height(height)
                 .radius(3.0)
-                .background(move || theme.color(ColorRole::Primary).opacity(0.74))
+                .background(move || theme.color(ColorRole::Chart1))
         }))
 }

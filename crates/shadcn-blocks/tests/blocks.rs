@@ -48,7 +48,10 @@ fn board_reorders_moves_filters_and_resets() -> Result<(), ScenarioError> {
 
     let initial = vec![
         task(1, "Checkout redesign", Urgent, ToDo),
-        task(2, "Invite emails", Normal, ToDo),
+        Task {
+            due: Some(jiff::civil::date(2026, 10, 9)),
+            ..task(2, "Invite emails", Normal, ToDo)
+        },
         task(3, "Provider setup", High, InProgress),
     ];
     let fixture = initial.clone();
@@ -68,6 +71,7 @@ fn board_reorders_moves_filters_and_resets() -> Result<(), ScenarioError> {
         1.0,
     )?;
     scene.settle()?;
+    scene.locate("Oct 9 · Overdue")?;
     let tasks = signal
         .get()
         .copied()
@@ -90,6 +94,8 @@ fn board_reorders_moves_filters_and_resets() -> Result<(), ScenarioError> {
         Some(Done),
     );
     scene.locate("1 of 3 tasks done · 0 overdue")?;
+    scene.locate("Oct 9")?;
+    assert!(scene.locate("Oct 9 · Overdue").is_err());
 
     scene.click_text("P0")?;
     scene.settle()?;
