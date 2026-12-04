@@ -25,7 +25,7 @@ mod glyphs;
 mod rows;
 
 mod ansi_output;
-mod code_block;
+pub(crate) mod code_block;
 mod file_card;
 mod image;
 mod image_grid;

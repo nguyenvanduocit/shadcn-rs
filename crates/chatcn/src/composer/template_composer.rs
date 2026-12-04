@@ -70,30 +70,39 @@ impl ComposerTemplate {
 
     setters!(description: Option<String>, slots: Vec<(String, SlotInfo)>);
 
-    /// The sentence in parts.
+    /// The sentence in parts. A slot is a `}}` and the nearest `{{` before it, with a name and on one line: an
+    /// unmatched `{{`, or one with an empty name, stays text, and no text is ever dropped.
     #[must_use]
     pub fn parts(&self) -> Vec<TemplatePart> {
-        let mut out = Vec::new();
+        let mut out: Vec<TemplatePart> = Vec::new();
+        let mut text = String::new();
         let mut rest = self.template.as_str();
-        while let Some(open) = rest.find("{{") {
-            let Some(close) = rest.get(open..).and_then(|t| t.find("}}")) else {
-                break;
-            };
-            let inner = rest
-                .get(open.saturating_add(2)..open.saturating_add(close))
-                .unwrap_or("");
-            if let Some(lit) = rest.get(..open).filter(|l| !l.is_empty()) {
-                out.push(TemplatePart::Text(lit.to_owned()));
+        while let Some(close) = rest.find("}}") {
+            let head = rest.get(..close).unwrap_or("");
+            let slot = head.rfind("{{").and_then(|open| {
+                let inner = head.get(open.saturating_add(2)..).unwrap_or("");
+                let name = crate::composer::rich_prompt_input::slot_name(inner)?;
+                let default = inner.split_once(':').map(|(_, d)| d.trim().to_owned());
+                Some((open, name.to_owned(), default))
+            });
+            match slot {
+                Some((open, name, default)) => {
+                    text.push_str(head.get(..open).unwrap_or(""));
+                    if !text.is_empty() {
+                        out.push(TemplatePart::Text(std::mem::take(&mut text)));
+                    }
+                    out.push(TemplatePart::Slot { name, default });
+                }
+                None => {
+                    text.push_str(head);
+                    text.push_str("}}");
+                }
             }
-            let (name, default) = match inner.split_once(':') {
-                Some((n, d)) => (n.trim().to_owned(), Some(d.trim().to_owned())),
-                None => (inner.trim().to_owned(), None),
-            };
-            out.push(TemplatePart::Slot { name, default });
-            rest = rest.get(open.saturating_add(close).saturating_add(2)..).unwrap_or("");
+            rest = rest.get(close.saturating_add(2)..).unwrap_or("");
         }
-        if !rest.is_empty() {
-            out.push(TemplatePart::Text(rest.to_owned()));
+        text.push_str(rest);
+        if !text.is_empty() {
+            out.push(TemplatePart::Text(text));
         }
         out
     }

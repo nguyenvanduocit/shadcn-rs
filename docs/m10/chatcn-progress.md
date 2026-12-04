@@ -1,7 +1,7 @@
 # chatcn progress
 
 Order: F, then batches in chatcn-batches.tsv order, at most 3 CHATCN tasks active (D184). Brief for all batches:
-[chatcn-batch-brief.md](chatcn-batch-brief.md). Elements committed: 3 + 14 + 9 + 19 + 16 + 29 + 19 + 10 + 15 + 17 + 8 = 159 of 847 (plus the 3 primitives;
+[chatcn-batch-brief.md](chatcn-batch-brief.md). Elements committed: 3 + 14 + 9 + 19 + 16 + 29 + 19 + 10 + 15 + 17 + 8 + 7 + 8 = 174 of 847 (plus the 3 primitives;
 thinking-indicator counted once).
 
 | Task | Elements | Status | Commit |
@@ -14,12 +14,12 @@ thinking-indicator counted once).
 | CHATCN-B03 | Composer (29) | done (2 rounds) | 23aca60f |
 | CHATCN-B02 | Conversation 2 (19) | done (2 rounds) | 1a53db93 |
 | CHATCN-B06 | Agents 2 (15) | done (2 rounds; one ScheduleZone with DST rules, shared with schedule-send) | cde10805 |
-| CHATCN-B12 | Workspace (7) | starting | |
 | CHATCN-B08 | Runs (10) | done (2 rounds) | de312467 |
 | CHATCN-B09 | Code 1 (17) | done (2 rounds) | 171038c4 |
 | CHATCN-B11 | Research (8) | done (3 rounds, EM +1 D206; ambiguity-aware shared rebase) | 059e1f99 |
 | CHATCN-B13 | Generative UI (19) | starting | |
-| CHATCN-B12 | Workspace (7) | r2 fixing 8 review findings | |
-| CHATCN-B10 | Code 2 (17) | starting | |
+| CHATCN-B12 | Workspace (7) | done (2 rounds) | dd61b63d |
+| CHATCN-B14 | Playground (8) | done (3 rounds, EM +1 D208; save answers guarded by an edit revision; equal-text rewrite after adoption filed) | see git log |
+| CHATCN-B10 | Code 2 (17) | built (117 code tests plain and cold), Codex r1 reviewing | |
 
 Follow-ups: the gallery's page frame stays light under `--dark` (foundation gallery code).

@@ -299,8 +299,13 @@ fn markdown_body(c: Computed<Candidate>) -> Element {
     )
 }
 
-/// A quiet text button under the comparison and in the record.
-fn quiet(c: ChatcnHandle, name: &'static str, glyph: Option<Icon>, label: impl Fn() -> String + 'static) -> Div {
+/// A quiet text button under the comparison and in the record (response-compare's vote bar too).
+pub(crate) fn quiet(
+    c: ChatcnHandle,
+    name: &'static str,
+    glyph: Option<Icon>,
+    label: impl Fn() -> String + 'static,
+) -> Div {
     let i = Interaction::new();
     let el = div()
         .named(name)

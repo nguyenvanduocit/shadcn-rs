@@ -152,6 +152,15 @@ plus those shared files with `guard.py claim`.
   Generated ids never collide with ids that came from outside (transport, caller).
 - Values normalise at one entry point, whatever the source (model, typing, history). Scanners of a language track its
   lexical state (strings, text, comments) instead of counting brackets. Diff fallbacks keep multiplicity.
+- A handle given to the app (a save, a job) outlives the component: keep its state outside the reactive graph, and
+  ignore answers after unmount. A save answer applies only if the baseline is still the one it started from,
+  judged by an edit revision counter, not by equal text (A→B→A is a new revision).
+- Blur commits only text the user edited; otherwise resync from the model. Every input path (typing, presets, keys,
+  sliders) goes through the one clamp. A delay ("show after 300 ms") restarts each time its state is entered.
+- A gate is an allow-list (merge only when every required check passed or was skipped), never a deny-list of bad states.
+- A deferred edit carries its target's content or a rebased range; it never applies a stale line range. Save keeps each
+  line's own ending. Anything read once at setup (a script's length, a list being empty) must still work when data
+  arrives after mount. An input clears its draft only when the submit was accepted.
 - Format and parse pairs round-trip for every form the formatter emits. Searches (next runs, matches) are bounded by
   the data's own structure, not an arbitrary cap that silently returns fewer results. Time zones are typed rules
   (standard offset plus DST rule), never one fixed offset for a zone that changes.

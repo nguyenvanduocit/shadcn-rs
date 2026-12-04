@@ -5,7 +5,7 @@
 mod attachment;
 mod drop_zone;
 mod files;
-mod glyphs;
+pub(crate) mod glyphs;
 mod pie;
 mod prompt_input;
 mod send_button;
@@ -73,7 +73,7 @@ pub use mention_menu::{
 };
 mod slash_menu;
 pub use slash_menu::{SlashCommand, SlashKind, SlashMenuProps, slash_argument_hint, slash_menu};
-mod rich_prompt_input;
+pub(crate) mod rich_prompt_input;
 pub use rich_prompt_input::{
     CommandUse, RichChip, RichPromptInput, RichPromptInputHandle, RichPromptInputProps, RichPromptValue, RichSegment,
     rich_prompt_input, rich_prompt_input_menu_button, use_rich_prompt_input,

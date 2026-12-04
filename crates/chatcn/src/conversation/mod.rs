@@ -4,7 +4,7 @@
 //! A batch adds, per element, one private `mod <element>;` and one `pub use` naming its public items (no globs).
 
 mod glyphs;
-mod parts;
+pub(crate) mod parts;
 
 mod branch_navigator;
 mod checkpoint;
@@ -30,7 +30,7 @@ mod thinking_indicator;
 
 mod answer_tabs;
 mod artifact_card_inline;
-mod compare_responses;
+pub(crate) mod compare_responses;
 mod conversation_divider;
 mod export;
 mod export_menu;

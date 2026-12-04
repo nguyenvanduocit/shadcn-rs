@@ -93,8 +93,15 @@ struct Doc {
     chips: Vec<Range>,
 }
 
+/// The name of a slot whose text between `{{` and `}}` is `inner`: what comes before a `:`, trimmed, if it is not
+/// empty, holds no brace and the slot is on one line. The one rule of a slot's name for every template parser.
+pub(crate) fn slot_name(inner: &str) -> Option<&str> {
+    let name = inner.split(':').next().unwrap_or("").trim();
+    (!name.is_empty() && !name.contains(['{', '}']) && !inner.contains('\n')).then_some(name)
+}
+
 /// The `{{name}}` ranges in `text`.
-fn variables(text: &str) -> Vec<(usize, usize, String)> {
+pub(crate) fn variables(text: &str) -> Vec<(usize, usize, String)> {
     let mut out = Vec::new();
     let mut from = 0;
     while let Some(open) = text.get(from..).and_then(|t| t.find("{{")) {
@@ -104,12 +111,12 @@ fn variables(text: &str) -> Vec<(usize, usize, String)> {
         };
         let end = start.saturating_add(close).saturating_add(2);
         let inner = text.get(start.saturating_add(2)..end.saturating_sub(2)).unwrap_or("");
-        let name = inner.split(':').next().unwrap_or("").trim();
-        if !name.is_empty() && !inner.contains('\n') && !inner.contains("{{") {
+        if let Some(name) = slot_name(inner).filter(|_| !inner.contains("{{")) {
             out.push((start, end, name.to_owned()));
             from = end;
         } else {
-            from = start.saturating_add(2);
+            // Not a slot: the next opener may start inside this one (`{{{name}}`).
+            from = start.saturating_add(1);
         }
     }
     out

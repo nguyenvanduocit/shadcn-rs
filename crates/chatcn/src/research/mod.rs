@@ -4,7 +4,7 @@
 //!
 //! A batch adds, per element, one private `mod <element>;` and one `pub use` naming its public items (no globs).
 
-mod glyphs;
+pub(crate) mod glyphs;
 mod parts;
 
 mod canvas;
@@ -13,7 +13,7 @@ mod inline_suggestion;
 mod research_progress;
 mod research_report;
 mod search_results;
-mod selection_toolbar;
+pub(crate) mod selection_toolbar;
 mod source_document;
 
 pub use canvas::{

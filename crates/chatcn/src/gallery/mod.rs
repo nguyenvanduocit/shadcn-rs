@@ -15,6 +15,7 @@ pub mod composer;
 pub mod content;
 pub mod conversation;
 pub mod planning;
+pub mod playground;
 pub mod primitives;
 pub mod research;
 pub mod runs;
@@ -98,6 +99,10 @@ pub const PAGES: &[Category] = &[
     Category {
         title: "Workspace",
         pages: workspace::PAGES,
+    },
+    Category {
+        title: "Playground",
+        pages: playground::PAGES,
     },
 ];
 
