@@ -14,6 +14,7 @@ pub mod code;
 pub mod composer;
 pub mod content;
 pub mod conversation;
+pub mod generative_ui;
 pub mod planning;
 pub mod playground;
 pub mod primitives;
@@ -99,6 +100,10 @@ pub const PAGES: &[Category] = &[
     Category {
         title: "Workspace",
         pages: workspace::PAGES,
+    },
+    Category {
+        title: "Generative UI",
+        pages: generative_ui::PAGES,
     },
     Category {
         title: "Playground",

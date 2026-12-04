@@ -419,7 +419,7 @@ impl IntoElement for SelectionToolbar {
 }
 
 /// In over 150 ms: opacity, and 4 px toward the text unless motion is reduced.
-fn slide_in() -> Animation {
+pub(crate) fn slide_in() -> Animation {
     let from = Pose::default().opacity(Some(0.0));
     let from = if motion::reduced() {
         from

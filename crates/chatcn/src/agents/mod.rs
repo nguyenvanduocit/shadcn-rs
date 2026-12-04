@@ -5,7 +5,7 @@
 mod glyphs;
 pub(crate) mod parts;
 
-mod renderers;
+pub(crate) mod renderers;
 
 mod citation;
 mod reasoning;
