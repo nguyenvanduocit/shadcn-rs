@@ -298,7 +298,7 @@ pub(crate) fn initial(domain: &str) -> String {
 
 /// A favicon as a key: two are the same image when their pixels are shared.
 #[derive(Clone, Debug, PartialEq)]
-struct Pic(Option<ImageSource>);
+pub(crate) struct Pic(pub(crate) Option<ImageSource>);
 
 impl Eq for Pic {}
 

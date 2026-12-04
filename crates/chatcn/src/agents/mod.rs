@@ -3,7 +3,7 @@
 //! A batch adds, per element, one private `mod <element>;` and one `pub use` naming its public items (no globs).
 
 mod glyphs;
-mod parts;
+pub(crate) mod parts;
 
 mod renderers;
 

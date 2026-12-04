@@ -388,23 +388,40 @@ fn words(s: &str) -> usize {
 
 /// The range `[s, e)` of `old` carried through the change to `new`: an edit wholly before it (an insertion at `s`
 /// too) shifts it, one wholly after it (at `e` too) leaves it, and one that touches it ends it (`None`): the words
-/// the session edits are no longer there. The edit is the span between the longest common prefix and suffix.
-fn rebase(old: &str, new: &str, (s, e): (usize, usize)) -> Option<(usize, usize)> {
+/// the session edits are no longer there.
+///
+/// Two snapshots do not say where the edit was when text repeats: `é red` → `é red red` is an insertion anywhere in
+/// `[2, 6]` (bytes), and `é red red` → `é red` a deletion of four bytes starting anywhere in `[2, 6]`. So the
+/// range is judged against the window every edit that fits could cover, not one guess: the longest common prefix
+/// `p` and suffix `q` (each maximal, on char boundaries) and the length `d` the edit removes give starts from
+/// `old − q − d` to `p`, so the window is `[old − q − d, p + d]`. A range wholly after the window shifts, one
+/// wholly before it stays, and one the window reaches into is stale, so no range is ever carried onto another copy
+/// of its words.
+pub(crate) fn rebase(old: &str, new: &str, (s, e): (usize, usize)) -> Option<(usize, usize)> {
     let (a, b) = (old.as_bytes(), new.as_bytes());
-    let p = a.iter().zip(b).take_while(|(x, y)| x == y).count();
-    let room = a.len().min(b.len()).saturating_sub(p);
-    let suffix = a
-        .iter()
-        .rev()
-        .zip(b.iter().rev())
-        .take_while(|(x, y)| x == y)
-        .count()
-        .min(room);
-    let (old_end, new_end) = (a.len().saturating_sub(suffix), b.len().saturating_sub(suffix));
-    let moved = if old_end <= s {
-        let shift = |x: usize| x.saturating_sub(old_end).saturating_add(new_end);
+    if a == b {
+        return old.get(s..e).map(|_| (s, e));
+    }
+    let mut p = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    while p > 0 && !(old.is_char_boundary(p) && new.is_char_boundary(p)) {
+        p = p.saturating_sub(1);
+    }
+    let mut q = a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count();
+    while q > 0 && !old.is_char_boundary(a.len().saturating_sub(q)) {
+        q = q.saturating_sub(1);
+    }
+    // The fewest bytes the edit removes: the gap between prefix and suffix, or the shrink when they overlap.
+    let d = a
+        .len()
+        .saturating_sub(q)
+        .saturating_sub(p)
+        .max(a.len().saturating_sub(b.len()));
+    let lo = a.len().saturating_sub(q).saturating_sub(d);
+    let hi = p.saturating_add(d).min(a.len());
+    let moved = if hi <= s {
+        let shift = |x: usize| x.saturating_add(b.len()).saturating_sub(a.len());
         (shift(s), shift(e))
-    } else if p >= e {
+    } else if lo >= e {
         (s, e)
     } else {
         return None;
@@ -1313,7 +1330,7 @@ fn icon_button(
 
 #[cfg(test)]
 mod tests {
-    use super::{cut, paragraph_at, words};
+    use super::{cut, paragraph_at, rebase, words};
 
     #[test]
     fn the_paragraph_at_the_caret_is_its_line_without_its_edges() {
@@ -1336,5 +1353,128 @@ mod tests {
         assert_eq!(cut(doc, 4, 0), ("", "caf", "\u{e9} au lait"));
         assert_eq!(cut(doc, 0, 99), ("", doc, ""));
         assert_eq!(words("  two  words "), 2);
+    }
+
+    #[test]
+    fn rebase_never_moves_a_range_onto_another_copy_of_its_words() {
+        // `é red` → `é red red`: the insertion may be before or after the red, so the red is stale.
+        assert_eq!(rebase("é red", "é red red", (3, 6)), None);
+        // `é red red` → `é red`: either red may be the one deleted.
+        assert_eq!(rebase("é red red", "é red", (3, 6)), None);
+        assert_eq!(rebase("é red red", "é red", (7, 10)), None);
+        // No repetition: an edit before shifts, one after stays, both at the range's edges.
+        assert_eq!(rebase("a red b", "xa red b", (2, 5)), Some((3, 6)));
+        assert_eq!(rebase("a red b", "a red xb", (2, 5)), Some((2, 5)));
+        assert_eq!(rebase("a red", "a redx", (2, 5)), Some((2, 5)));
+        assert_eq!(rebase("a red", "a xred", (2, 5)), Some((3, 6)));
+        assert_eq!(rebase("a red", "a rod", (2, 5)), None);
+        assert_eq!(rebase("a red", "a red", (2, 5)), Some((2, 5)));
+    }
+
+    /// A seeded step: the next state and a pick below `n`.
+    fn pick(seed: &mut u64, n: usize) -> usize {
+        *seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(*seed >> 33)
+            .unwrap_or(0)
+            .checked_rem(n.max(1))
+            .unwrap_or(0)
+    }
+
+    /// The char boundaries of `s`, its end included.
+    fn bounds(s: &str) -> Vec<usize> {
+        s.char_indices()
+            .map(|(i, _)| i)
+            .chain(std::iter::once(s.len()))
+            .collect()
+    }
+
+    /// Words, repeated on purpose, some with a two-byte letter.
+    const WORDS: [&str; 6] = ["red", "red", "é", "blue", "re", "d"];
+
+    fn phrase(seed: &mut u64, most: usize) -> String {
+        let n = pick(seed, most);
+        let mut out = String::new();
+        for i in 0..n {
+            if i > 0 || pick(seed, 3) == 0 {
+                out.push(' ');
+            }
+            out.push_str(WORDS.get(pick(seed, WORDS.len())).copied().unwrap_or("red"));
+        }
+        out
+    }
+
+    #[test]
+    fn rebase_keeps_a_range_only_on_the_same_words_the_true_edit_carried() {
+        let mut seed = 0x5eed_u64;
+        let (mut kept, mut cases) = (0_u32, 0_u32);
+        while cases < 20_000 {
+            let old = phrase(&mut seed, 6);
+            let b = bounds(&old);
+            // A range: some whole chars of `old`.
+            let (i, j) = (pick(&mut seed, b.len()), pick(&mut seed, b.len()));
+            let (Some(&s), Some(&e)) = (b.get(i.min(j)), b.get(i.max(j))) else {
+                continue;
+            };
+            if s == e {
+                continue;
+            }
+            // The true edit: `old[at..to]` becomes `put`, made tight (no shared first or last char), so it is the
+            // edit a reader of the two texts would name.
+            let (x, y) = (pick(&mut seed, b.len()), pick(&mut seed, b.len()));
+            let (Some(&(mut at)), Some(&(mut to))) = (b.get(x.min(y)), b.get(x.max(y))) else {
+                continue;
+            };
+            let mut put = phrase(&mut seed, 3);
+            let gone = old.get(at..to).unwrap_or_default().to_owned();
+            let head = gone
+                .chars()
+                .zip(put.chars())
+                .take_while(|(g, p)| g == p)
+                .map(|(g, _)| g.len_utf8())
+                .sum();
+            at = at.saturating_add(head);
+            put = put.get(head..).unwrap_or_default().to_owned();
+            let gone = old.get(at..to).unwrap_or_default().to_owned();
+            let tail: usize = gone
+                .chars()
+                .rev()
+                .zip(put.chars().rev())
+                .take_while(|(g, p)| g == p)
+                .map(|(g, _)| g.len_utf8())
+                .sum();
+            to = to.saturating_sub(tail);
+            put.truncate(put.len().saturating_sub(tail));
+            let new = format!(
+                "{}{put}{}",
+                old.get(..at).unwrap_or_default(),
+                old.get(to..).unwrap_or_default()
+            );
+            cases = cases.saturating_add(1);
+            // Where the true edit carries the range: shifted (edit before, an insertion at `s` too), kept (edit
+            // after, at `e` too), or gone.
+            let truth = if at == to && put.is_empty() {
+                Some((s, e))
+            } else if to <= s {
+                let grow = |v: usize| v.saturating_add(put.len()).saturating_sub(to.saturating_sub(at));
+                Some((grow(s), grow(e)))
+            } else if at >= e {
+                Some((s, e))
+            } else {
+                None
+            };
+            let got = rebase(&old, &new, (s, e));
+            if let Some(range) = got {
+                kept = kept.saturating_add(1);
+                assert_eq!(
+                    Some(range),
+                    truth,
+                    "{old:?} [{s}, {e}) → {new:?} (edit [{at}, {to}) → {put:?}): kept on other words"
+                );
+                assert_eq!(new.get(range.0..range.1), old.get(s..e));
+            }
+        }
+        assert!(kept > 2_000, "most ranges an edit misses are kept: {kept} of {cases}");
     }
 }

@@ -16,6 +16,7 @@ pub mod content;
 pub mod conversation;
 pub mod planning;
 pub mod primitives;
+pub mod research;
 pub mod runs;
 
 use gui::prelude::*;
@@ -88,6 +89,10 @@ pub const PAGES: &[Category] = &[
     Category {
         title: "Code",
         pages: code::PAGES,
+    },
+    Category {
+        title: "Research",
+        pages: research::PAGES,
     },
 ];
 

@@ -124,6 +124,7 @@ pub use cli_composer::{
     parse_command,
 };
 mod inline_edit_box;
+pub(crate) use inline_edit_box::rebase;
 pub use inline_edit_box::{
     DefaultEdit, EditAccepted, EditRequest, InlineEditBox, InlineEditBoxLabels, InlineEditBoxProps, inline_edit_box,
 };
