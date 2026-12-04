@@ -17,12 +17,156 @@ use std::time::Duration;
 
 use gui::clock::{self, TimerId};
 use gui::prelude::*;
+use gui::style::Ring;
 use gui::value::{IntoValue, Value};
-use gui::{Div, Icon, Signal, Track, div, icon, span, text};
+use gui::{Div, Icon, Interaction, Signal, Track, div, icon, span, text};
 
 use crate::button::{ButtonSize, ButtonVariant, button};
-use crate::design::use_design;
+use crate::design::{CodeBlockSurface, use_design};
 use crate::theme::{ColorRole, Scheme, ThemeHandle, use_theme};
+
+#[cfg(test)]
+mod surface_tests {
+    use super::*;
+    use gui::style::Edges;
+
+    #[test]
+    fn mounted_code_blocks_follow_the_preset_surface_in_both_schemes() -> Result<(), gui::ScenarioError> {
+        let mut scene = gui::Scenario::measuring(
+            || {
+                div()
+                    .child(
+                        code_block(
+                            CodeBlockProps::default(),
+                            CodeBlockContentProps::default(),
+                            "first\nsecond\nthird",
+                        )
+                        .mark(|line, _| match line {
+                            0 => CodeBlockLineVariant::Added,
+                            1 => CodeBlockLineVariant::Highlighted,
+                            _ => CodeBlockLineVariant::Removed,
+                        }),
+                    )
+                    .child(code_block(
+                        CodeBlockProps::default().variant(CodeBlockVariant::Destructive),
+                        CodeBlockContentProps::default(),
+                        "error",
+                    ))
+            },
+            240,
+            180,
+            1.0,
+        )?;
+        scene.settle()?;
+        let ids = |s: &gui::Scenario| {
+            s.last()
+                .nodes
+                .iter()
+                .filter(|n| n.name == Some("code-block"))
+                .map(|n| n.id)
+                .collect::<Vec<_>>()
+        };
+        let mounted = ids(&scene);
+        let stats = gui::component::stats();
+        for (preset, exterior) in [
+            (crate::design::VEGA, false),
+            (crate::design::RHEA, true),
+            (crate::design::LUMA, true),
+            (crate::design::VEGA, false),
+        ] {
+            scene.act(preset.name, || use_design().set(preset));
+            for scheme in [Scheme::Light, Scheme::Dark] {
+                scene.act("scheme", || use_theme().update(|t| t.scheme = scheme));
+                scene.settle()?;
+                let t = use_theme();
+                let dark = scheme == Scheme::Dark;
+                let normal_fill = if exterior {
+                    Some(t.color(ColorRole::Muted))
+                } else {
+                    dark.then(|| t.color(ColorRole::Input).opacity(0.3))
+                };
+                let error = t.color(ColorRole::Destructive);
+                let expected = [
+                    (
+                        normal_fill,
+                        t.color(ColorRole::Foreground).opacity(if dark { 0.1 } else { 0.05 }),
+                    ),
+                    (
+                        exterior.then(|| error.opacity(if dark { 0.1 } else { 0.05 })),
+                        error.opacity(if dark { 0.2 } else { 0.15 }),
+                    ),
+                ];
+                let blocks = scene.last().nodes.iter().filter(|n| n.name == Some("code-block"));
+                for (node, (fill, ring)) in blocks.zip(expected) {
+                    assert_eq!(node.look.border, Edges::all(if exterior { 0.0 } else { 1.0 }));
+                    assert_eq!(node.look.background, fill);
+                    assert_eq!(node.look.ring, exterior.then(|| Ring::new(1.0, ring)));
+                }
+                let band = if exterior {
+                    t.color(ColorRole::Foreground).opacity(0.05)
+                } else {
+                    t.color(ColorRole::Muted)
+                };
+                let paints: Vec<_> = scene
+                    .last()
+                    .nodes
+                    .iter()
+                    .filter(|n| n.name == Some("code-block-line"))
+                    .take(3)
+                    .map(|n| n.look.background)
+                    .collect();
+                assert_eq!(paints, [Some(band), Some(band), Some(error.opacity(0.1))]);
+                assert_eq!(ids(&scene), mounted);
+                assert_eq!(gui::component::stats(), stats);
+            }
+        }
+        scene.act("Rhea in light", || {
+            use_design().set(crate::design::RHEA);
+            use_theme().update(|t| t.scheme = Scheme::Light);
+        });
+        scene.settle()?;
+        let rings = |s: &gui::Scenario| {
+            s.last()
+                .nodes
+                .iter()
+                .filter(|n| n.name == Some("code-block"))
+                .map(|n| n.look.ring)
+                .collect::<Vec<_>>()
+        };
+        let t = use_theme();
+        let focused = Some(Ring::new(3.0, t.color(ColorRole::Ring).opacity(0.3)));
+        scene.press(gui::NamedKey::Tab, gui::Modifiers::default());
+        scene.settle()?;
+        assert_eq!(
+            rings(&scene),
+            [
+                focused,
+                Some(Ring::new(1.0, t.color(ColorRole::Destructive).opacity(0.15)))
+            ]
+        );
+        scene.press(gui::NamedKey::Tab, gui::Modifiers::default());
+        scene.settle()?;
+        assert_eq!(
+            rings(&scene),
+            [
+                Some(Ring::new(1.0, t.color(ColorRole::Foreground).opacity(0.05))),
+                focused
+            ]
+        );
+        scene.act("dark while focused", || use_theme().update(|t| t.scheme = Scheme::Dark));
+        scene.settle()?;
+        assert_eq!(
+            rings(&scene),
+            [
+                Some(Ring::new(1.0, t.color(ColorRole::Foreground).opacity(0.1))),
+                Some(Ring::new(3.0, t.color(ColorRole::Ring).opacity(0.3))),
+            ]
+        );
+        assert_eq!(ids(&scene), mounted);
+        assert_eq!(gui::component::stats(), stats);
+        Ok(())
+    }
+}
 
 /// Controls the border and foreground treatment of the code block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -92,6 +236,7 @@ impl CodeBlockProps {
 pub struct CodeBlock<'a> {
     props: CodeBlockProps,
     root: Div,
+    body_interaction: Interaction,
     source: Value<String>,
     content: CodeBlockContentProps,
     language: String,
@@ -110,9 +255,11 @@ pub fn code_block<'a, M>(
     content: CodeBlockContentProps,
     code: impl IntoValue<String, M>,
 ) -> CodeBlock<'a> {
+    let body_interaction = Interaction::new();
     CodeBlock {
         props,
-        root: block_node(props),
+        root: block_node(props, body_interaction),
+        body_interaction,
         source: code.into_value(),
         content,
         language: String::new(),
@@ -191,6 +338,7 @@ impl<'a> CodeBlock<'a> {
     /// Assemble the header, scrollable code and footer in reading order.
     pub fn build(self) -> Div {
         let body = code_block_content(self.props, self.content, self.source, self.language, self.mark)
+            .interaction(self.body_interaction)
             .when(self.header.is_some(), |b| {
                 b.padding_top(if self.props.sm() { 6.0 } else { 8.0 })
             })
@@ -216,7 +364,7 @@ impl Styled for CodeBlock<'_> {
     }
 }
 
-fn block_node(p: CodeBlockProps) -> Div {
+fn block_node(p: CodeBlockProps, body: Interaction) -> Div {
     let t = use_theme();
     let design = use_design();
     let d = div()
@@ -226,29 +374,60 @@ fn block_node(p: CodeBlockProps) -> Div {
         .flex_direction(FlexDirection::Column)
         .width(pct(100.0))
         .min_width(0.0)
-        .overflow(Overflow::Hidden)
-        .radius(move || {
-            let parts = design.code_block();
-            t.corner(if p.sm() { parts.corner_small } else { parts.corner })
-        })
-        .border(1.0);
+        .overflow(Overflow::Hidden);
     let d = if p.sm() {
         d.text_size(12.0).line_height(16.0)
     } else {
         d.text_size(14.0).line_height(20.0)
     };
-    match p.variant {
-        CodeBlockVariant::Default => d
-            .border_color(move || t.color(ColorRole::Input))
-            .text_color(move || t.color(ColorRole::Foreground))
-            .background(move || (t.scheme() == Scheme::Dark).then(|| t.color(ColorRole::Input).opacity(0.3))),
-        CodeBlockVariant::Destructive => d
-            .border_color(move || {
-                t.color(ColorRole::Destructive)
-                    .opacity(if t.scheme() == Scheme::Dark { 0.4 } else { 0.3 })
-            })
-            .text_color(move || t.color(ColorRole::Destructive)),
-    }
+    crate::base_parts::frame(d, move |s| {
+        let parts = design.code_block();
+        let dark = t.scheme() == Scheme::Dark;
+        let focused = body.focus_visible();
+        let s = s
+            .radius(t.corner(if p.sm() { parts.corner_small } else { parts.corner }))
+            .text_color(t.color(if p.destructive() {
+                ColorRole::Destructive
+            } else {
+                ColorRole::Foreground
+            }));
+        let (s, resting) = match (parts.surface, p.variant) {
+            (CodeBlockSurface::Border, CodeBlockVariant::Default) => (
+                s.border(1.0)
+                    .border_color(t.color(if focused { ColorRole::Ring } else { ColorRole::Input }))
+                    .background(dark.then(|| t.color(ColorRole::Input).opacity(0.3))),
+                None,
+            ),
+            (CodeBlockSurface::Border, CodeBlockVariant::Destructive) => (
+                s.border(1.0)
+                    .border_color(t.color(ColorRole::Destructive).opacity(if dark { 0.4 } else { 0.3 })),
+                None,
+            ),
+            (CodeBlockSurface::Ring, CodeBlockVariant::Default) => (
+                s.background(t.color(ColorRole::Muted)),
+                Some(Ring::new(
+                    1.0,
+                    t.color(ColorRole::Foreground).opacity(if dark { 0.1 } else { 0.05 }),
+                )),
+            ),
+            (CodeBlockSurface::Ring, CodeBlockVariant::Destructive) => {
+                let error = t.color(ColorRole::Destructive);
+                (
+                    s.background(error.opacity(if dark { 0.1 } else { 0.05 })),
+                    Some(Ring::new(1.0, error.opacity(if dark { 0.2 } else { 0.15 }))),
+                )
+            }
+        };
+        s.ring(if focused {
+            let focus = design.focus();
+            Some(Ring::new(
+                focus.ring,
+                t.color(ColorRole::Ring).opacity(focus.ring_alpha),
+            ))
+        } else {
+            resting
+        })
+    })
 }
 
 /// The row above the code: a [`code_block_title`] and [`code_block_actions`].
@@ -665,11 +844,17 @@ fn line_view(
         .margin_x(move || -pad())
         .padding_x(pad);
     if let Some(mark) = mark {
+        let design = use_design();
         let variant = gui::Computed::new(move || data.text.with(|s| mark(index, s)));
         line = line
             .background(move || match variant.get() {
                 CodeBlockLineVariant::Default => None,
-                CodeBlockLineVariant::Added | CodeBlockLineVariant::Highlighted => Some(t.color(ColorRole::Muted)),
+                CodeBlockLineVariant::Added | CodeBlockLineVariant::Highlighted => {
+                    Some(match design.code_block().surface {
+                        CodeBlockSurface::Border => t.color(ColorRole::Muted),
+                        CodeBlockSurface::Ring => t.color(ColorRole::Foreground).opacity(0.05),
+                    })
+                }
                 CodeBlockLineVariant::Removed => Some(t.color(ColorRole::Destructive).opacity(0.1)),
             })
             .child(

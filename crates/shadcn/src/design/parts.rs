@@ -1303,10 +1303,22 @@ impl InputGroupParts {
     );
 }
 
-/// Code block: its corner, and the inset of its header, code and footer from its edge.
+/// Determines how a code block draws its surface and marked lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CodeBlockSurface {
+    /// Reserves a one-pixel border in layout and uses muted bands on marked lines.
+    Border,
+    /// Uses a filled surface, an exterior ring and translucent foreground bands.
+    Ring,
+}
+
+/// Code block surface, corners and insets for its header, code and footer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct CodeBlockParts {
+    /// Selects the border or exterior ring treatment.
+    pub surface: CodeBlockSurface,
     /// Top and end inset of floating actions.
     pub action_inset: f32,
     /// Corner of the small code block.
@@ -1329,6 +1341,7 @@ impl Default for CodeBlockParts {
 
 impl CodeBlockParts {
     setters!(const
+        surface: CodeBlockSurface,
         action_inset: f32,
         corner_small: Corner,
         corner: Corner,

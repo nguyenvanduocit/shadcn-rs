@@ -333,6 +333,7 @@ pub const VEGA: Design = Design {
         },
         // `cn-code-block-content`: `px-4 py-4`, `size=sm`: `px-3 py-3`.
         code_block: CodeBlockParts {
+            surface: super::CodeBlockSurface::Border,
             corner_small: Corner::Step(Lg),
             action_inset: 12.0,
             corner: Corner::Step(Lg),

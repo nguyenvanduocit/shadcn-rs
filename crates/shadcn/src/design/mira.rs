@@ -310,6 +310,7 @@ pub const MIRA: Design = Design {
             filled: false,
         },
         code_block: CodeBlockParts {
+            surface: super::CodeBlockSurface::Border,
             corner_small: Corner::Step(Md),
             action_inset: 8.0,
             corner: Corner::Step(Md),

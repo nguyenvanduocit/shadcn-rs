@@ -285,6 +285,7 @@ pub const LYRA: Design = Design {
             filled: false,
         },
         code_block: CodeBlockParts {
+            surface: super::CodeBlockSurface::Border,
             corner_small: Corner::None,
             action_inset: 8.0,
             corner: Corner::None,

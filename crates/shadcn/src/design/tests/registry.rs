@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 
 use crate::design::{
-    AccordionFrame, Case, ControlBox, Corner, Design, DrawerFrame, Leading, RadioChecked, SelectPadding, TextRole,
-    TextSize, Tracking,
+    AccordionFrame, Case, CodeBlockSurface, ControlBox, Corner, Design, DrawerFrame, Leading, RadioChecked,
+    SelectPadding, TextRole, TextSize, Tracking,
 };
 use crate::theme::{ColorRole, Ink, RadiusStep, ShadowStep, TextStep, Tone};
 
@@ -392,6 +392,15 @@ fn pair(cell: &str) -> Option<[f32; 2]> {
 
 fn decode(path: &str, ty: &str, cell: &str, d: Option<&Design>, body: Option<TextRole>) -> Option<String> {
     let value = match path {
+        "code_block.surface" => repr(match cell {
+            "border border-input dark:bg-input/30 | border border-destructive/30 dark:border-destructive/40" => {
+                CodeBlockSurface::Border
+            }
+            "bg-muted ring-1 ring-foreground/5 dark:ring-foreground/10 | bg-destructive/5 dark:bg-destructive/10 ring-1 ring-destructive/15 dark:ring-destructive/20" => {
+                CodeBlockSurface::Ring
+            }
+            _ => return None,
+        }),
         "trace.body_leading" => match cell {
             "inherited" => repr(None::<Leading>),
             "leading-relaxed" => repr(Some(Leading::Relaxed)),

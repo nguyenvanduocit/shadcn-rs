@@ -307,6 +307,7 @@ pub const RHEA: Design = Design {
             filled: true,
         },
         code_block: CodeBlockParts {
+            surface: super::CodeBlockSurface::Ring,
             corner_small: Corner::Step(Xl),
             action_inset: 12.0,
             corner: Corner::Step(Xl2),

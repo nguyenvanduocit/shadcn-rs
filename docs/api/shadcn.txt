@@ -63,6 +63,7 @@
 #[non_exhaustive] pub enum shadcn::design::AccordionFrame
 #[non_exhaustive] pub enum shadcn::design::BadgeKind
 #[non_exhaustive] pub enum shadcn::design::Case
+#[non_exhaustive] pub enum shadcn::design::CodeBlockSurface
 #[non_exhaustive] pub enum shadcn::design::Corner
 #[non_exhaustive] pub enum shadcn::design::DrawerFrame
 #[non_exhaustive] pub enum shadcn::design::FieldKind
@@ -1215,6 +1216,7 @@ impl core::clone::Clone for shadcn::design::CheckParts
 impl core::clone::Clone for shadcn::design::ChoiceCardParts
 impl core::clone::Clone for shadcn::design::CloseParts
 impl core::clone::Clone for shadcn::design::CodeBlockParts
+impl core::clone::Clone for shadcn::design::CodeBlockSurface
 impl core::clone::Clone for shadcn::design::ColorUse
 impl core::clone::Clone for shadcn::design::ComboboxParts
 impl core::clone::Clone for shadcn::design::CommandParts
@@ -1481,6 +1483,7 @@ impl core::clone::TrivialClone for shadcn::design::CheckParts
 impl core::clone::TrivialClone for shadcn::design::ChoiceCardParts
 impl core::clone::TrivialClone for shadcn::design::CloseParts
 impl core::clone::TrivialClone for shadcn::design::CodeBlockParts
+impl core::clone::TrivialClone for shadcn::design::CodeBlockSurface
 impl core::clone::TrivialClone for shadcn::design::ColorUse
 impl core::clone::TrivialClone for shadcn::design::ComboboxParts
 impl core::clone::TrivialClone for shadcn::design::CommandParts
@@ -1705,6 +1708,7 @@ impl core::cmp::Eq for shadcn::TraceStatus
 impl core::cmp::Eq for shadcn::TraceStatus
 impl core::cmp::Eq for shadcn::design::BadgeKind
 impl core::cmp::Eq for shadcn::design::Case
+impl core::cmp::Eq for shadcn::design::CodeBlockSurface
 impl core::cmp::Eq for shadcn::design::FieldKind
 impl core::cmp::Eq for shadcn::design::FieldTransition
 impl core::cmp::Eq for shadcn::design::FontRole
@@ -1921,6 +1925,7 @@ impl core::cmp::PartialEq for shadcn::design::CheckParts
 impl core::cmp::PartialEq for shadcn::design::ChoiceCardParts
 impl core::cmp::PartialEq for shadcn::design::CloseParts
 impl core::cmp::PartialEq for shadcn::design::CodeBlockParts
+impl core::cmp::PartialEq for shadcn::design::CodeBlockSurface
 impl core::cmp::PartialEq for shadcn::design::ColorUse
 impl core::cmp::PartialEq for shadcn::design::ComboboxParts
 impl core::cmp::PartialEq for shadcn::design::CommandParts
@@ -2461,6 +2466,7 @@ impl core::fmt::Debug for shadcn::design::CheckParts
 impl core::fmt::Debug for shadcn::design::ChoiceCardParts
 impl core::fmt::Debug for shadcn::design::CloseParts
 impl core::fmt::Debug for shadcn::design::CodeBlockParts
+impl core::fmt::Debug for shadcn::design::CodeBlockSurface
 impl core::fmt::Debug for shadcn::design::ColorUse
 impl core::fmt::Debug for shadcn::design::ComboboxParts
 impl core::fmt::Debug for shadcn::design::CommandParts
@@ -2567,6 +2573,7 @@ impl core::hash::Hash for shadcn::ToastKind
 impl core::hash::Hash for shadcn::ToastKind
 impl core::hash::Hash for shadcn::design::BadgeKind
 impl core::hash::Hash for shadcn::design::Case
+impl core::hash::Hash for shadcn::design::CodeBlockSurface
 impl core::hash::Hash for shadcn::design::FieldKind
 impl core::hash::Hash for shadcn::design::FieldTransition
 impl core::hash::Hash for shadcn::design::FontRole
@@ -2760,6 +2767,7 @@ impl core::marker::Copy for shadcn::design::CheckParts
 impl core::marker::Copy for shadcn::design::ChoiceCardParts
 impl core::marker::Copy for shadcn::design::CloseParts
 impl core::marker::Copy for shadcn::design::CodeBlockParts
+impl core::marker::Copy for shadcn::design::CodeBlockSurface
 impl core::marker::Copy for shadcn::design::ColorUse
 impl core::marker::Copy for shadcn::design::ComboboxParts
 impl core::marker::Copy for shadcn::design::CommandParts
@@ -3243,6 +3251,7 @@ impl core::marker::Freeze for shadcn::design::CheckParts
 impl core::marker::Freeze for shadcn::design::ChoiceCardParts
 impl core::marker::Freeze for shadcn::design::CloseParts
 impl core::marker::Freeze for shadcn::design::CodeBlockParts
+impl core::marker::Freeze for shadcn::design::CodeBlockSurface
 impl core::marker::Freeze for shadcn::design::ColorUse
 impl core::marker::Freeze for shadcn::design::ComboboxParts
 impl core::marker::Freeze for shadcn::design::CommandParts
@@ -3570,6 +3579,7 @@ impl core::marker::Send for shadcn::design::CheckParts
 impl core::marker::Send for shadcn::design::ChoiceCardParts
 impl core::marker::Send for shadcn::design::CloseParts
 impl core::marker::Send for shadcn::design::CodeBlockParts
+impl core::marker::Send for shadcn::design::CodeBlockSurface
 impl core::marker::Send for shadcn::design::ColorUse
 impl core::marker::Send for shadcn::design::ComboboxParts
 impl core::marker::Send for shadcn::design::CommandParts
@@ -3850,6 +3860,7 @@ impl core::marker::StructuralPartialEq for shadcn::design::CheckParts
 impl core::marker::StructuralPartialEq for shadcn::design::ChoiceCardParts
 impl core::marker::StructuralPartialEq for shadcn::design::CloseParts
 impl core::marker::StructuralPartialEq for shadcn::design::CodeBlockParts
+impl core::marker::StructuralPartialEq for shadcn::design::CodeBlockSurface
 impl core::marker::StructuralPartialEq for shadcn::design::ColorUse
 impl core::marker::StructuralPartialEq for shadcn::design::ComboboxParts
 impl core::marker::StructuralPartialEq for shadcn::design::CommandParts
@@ -4177,6 +4188,7 @@ impl core::marker::Sync for shadcn::design::CheckParts
 impl core::marker::Sync for shadcn::design::ChoiceCardParts
 impl core::marker::Sync for shadcn::design::CloseParts
 impl core::marker::Sync for shadcn::design::CodeBlockParts
+impl core::marker::Sync for shadcn::design::CodeBlockSurface
 impl core::marker::Sync for shadcn::design::ColorUse
 impl core::marker::Sync for shadcn::design::ComboboxParts
 impl core::marker::Sync for shadcn::design::CommandParts
@@ -4666,6 +4678,7 @@ impl core::marker::Unpin for shadcn::design::CheckParts
 impl core::marker::Unpin for shadcn::design::ChoiceCardParts
 impl core::marker::Unpin for shadcn::design::CloseParts
 impl core::marker::Unpin for shadcn::design::CodeBlockParts
+impl core::marker::Unpin for shadcn::design::CodeBlockSurface
 impl core::marker::Unpin for shadcn::design::ColorUse
 impl core::marker::Unpin for shadcn::design::ComboboxParts
 impl core::marker::Unpin for shadcn::design::CommandParts
@@ -5155,6 +5168,7 @@ impl core::marker::UnsafeUnpin for shadcn::design::CheckParts
 impl core::marker::UnsafeUnpin for shadcn::design::ChoiceCardParts
 impl core::marker::UnsafeUnpin for shadcn::design::CloseParts
 impl core::marker::UnsafeUnpin for shadcn::design::CodeBlockParts
+impl core::marker::UnsafeUnpin for shadcn::design::CodeBlockSurface
 impl core::marker::UnsafeUnpin for shadcn::design::ColorUse
 impl core::marker::UnsafeUnpin for shadcn::design::ComboboxParts
 impl core::marker::UnsafeUnpin for shadcn::design::CommandParts
@@ -5492,6 +5506,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::CheckParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::ChoiceCardParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::CloseParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::CodeBlockParts
+impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::CodeBlockSurface
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::ColorUse
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::ComboboxParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::CommandParts
@@ -5827,6 +5842,7 @@ impl core::panic::unwind_safe::UnwindSafe for shadcn::design::CheckParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::ChoiceCardParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::CloseParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::CodeBlockParts
+impl core::panic::unwind_safe::UnwindSafe for shadcn::design::CodeBlockSurface
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::ColorUse
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::ComboboxParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::CommandParts
@@ -7950,6 +7966,7 @@ pub const fn shadcn::design::CodeBlockParts::corner(self, shadcn::design::Corner
 pub const fn shadcn::design::CodeBlockParts::corner_small(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::CodeBlockParts::inset(self, f32) -> Self
 pub const fn shadcn::design::CodeBlockParts::inset_small(self, f32) -> Self
+pub const fn shadcn::design::CodeBlockParts::surface(self, shadcn::design::CodeBlockSurface) -> Self
 pub const fn shadcn::design::CodeBlockParts::title_glyph(self, f32) -> Self
 pub const fn shadcn::design::ColorUse::backdrop(self, shadcn::design::Backdrop) -> Self
 pub const fn shadcn::design::ColorUse::chip(self, shadcn::theme::Tone) -> Self
@@ -11369,6 +11386,11 @@ pub fn shadcn::design::CodeBlockParts::clone(&self) -> shadcn::design::CodeBlock
 pub fn shadcn::design::CodeBlockParts::default() -> Self
 pub fn shadcn::design::CodeBlockParts::eq(&self, &shadcn::design::CodeBlockParts) -> bool
 pub fn shadcn::design::CodeBlockParts::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn shadcn::design::CodeBlockSurface::assert_fields_are_eq(&self)
+pub fn shadcn::design::CodeBlockSurface::clone(&self) -> shadcn::design::CodeBlockSurface
+pub fn shadcn::design::CodeBlockSurface::eq(&self, &shadcn::design::CodeBlockSurface) -> bool
+pub fn shadcn::design::CodeBlockSurface::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn shadcn::design::CodeBlockSurface::hash<__H: core::hash::Hasher>(&self, &mut __H)
 pub fn shadcn::design::ColorUse::clone(&self) -> shadcn::design::ColorUse
 pub fn shadcn::design::ColorUse::default() -> Self
 pub fn shadcn::design::ColorUse::eq(&self, &shadcn::design::ColorUse) -> bool
@@ -12879,7 +12901,10 @@ pub shadcn::design::CodeBlockParts::corner: shadcn::design::Corner
 pub shadcn::design::CodeBlockParts::corner_small: shadcn::design::Corner
 pub shadcn::design::CodeBlockParts::inset: f32
 pub shadcn::design::CodeBlockParts::inset_small: f32
+pub shadcn::design::CodeBlockParts::surface: shadcn::design::CodeBlockSurface
 pub shadcn::design::CodeBlockParts::title_glyph: f32
+pub shadcn::design::CodeBlockSurface::Border
+pub shadcn::design::CodeBlockSurface::Ring
 pub shadcn::design::ColorUse::backdrop: shadcn::design::Backdrop
 pub shadcn::design::ColorUse::chip: shadcn::theme::Tone
 pub shadcn::design::ColorUse::default_hover: shadcn::design::HoverOn
@@ -14135,6 +14160,7 @@ shape enum shadcn::collapsible::CollapsibleParent exhaustive
 shape enum shadcn::design::AccordionFrame non_exhaustive
 shape enum shadcn::design::BadgeKind non_exhaustive
 shape enum shadcn::design::Case non_exhaustive
+shape enum shadcn::design::CodeBlockSurface non_exhaustive
 shape enum shadcn::design::Corner non_exhaustive
 shape enum shadcn::design::DrawerFrame non_exhaustive
 shape enum shadcn::design::FieldKind non_exhaustive
@@ -14545,6 +14571,8 @@ shape variant shadcn::design::BadgeKind::Box exhaustive plain
 shape variant shadcn::design::BadgeKind::Text exhaustive plain
 shape variant shadcn::design::Case::AsWritten exhaustive plain
 shape variant shadcn::design::Case::Upper exhaustive plain
+shape variant shadcn::design::CodeBlockSurface::Border exhaustive plain
+shape variant shadcn::design::CodeBlockSurface::Ring exhaustive plain
 shape variant shadcn::design::Corner::Capped exhaustive tuple 0:public 1:public
 shape variant shadcn::design::Corner::Full exhaustive plain
 shape variant shadcn::design::Corner::None exhaustive plain

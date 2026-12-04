@@ -306,6 +306,7 @@ pub const LUMA: Design = Design {
             filled: true,
         },
         code_block: CodeBlockParts {
+            surface: super::CodeBlockSurface::Ring,
             corner_small: Corner::Step(Xl),
             action_inset: 16.0,
             corner: Corner::Step(Xl2),

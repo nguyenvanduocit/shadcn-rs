@@ -306,6 +306,7 @@ pub const MAIA: Design = Design {
             filled: false,
         },
         code_block: CodeBlockParts {
+            surface: super::CodeBlockSurface::Border,
             corner_small: Corner::Step(Lg),
             action_inset: 12.0,
             corner: Corner::Step(Xl),
