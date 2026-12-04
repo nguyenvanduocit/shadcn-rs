@@ -55,7 +55,7 @@ pub fn render() -> Render {
                     .child(demo(
                         "InputDisabled.vue",
                         vertical()
-                            .child(field_label("Email"))
+                            .child(field_label("Email").disabled(true))
                             .child(input().placeholder("Email").disabled(true))
                             .child(field_description("This field is currently disabled.")),
                     ))

@@ -18,7 +18,7 @@ pub fn render() -> Render {
             .child(demo(
                 "TextareaDisabled.vue",
                 shadcn::field(shadcn::FieldOrientation::Vertical, false)
-                    .child(shadcn::field_label("Message"))
+                    .child(shadcn::field_label("Message").disabled(true))
                     .child(textarea().placeholder("Type your message here.").disabled(true)),
             ))
             .child(section(

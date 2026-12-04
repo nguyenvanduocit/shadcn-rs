@@ -102,7 +102,6 @@ groups! {
     drawer: DrawerParts = parts.drawer;
     empty: EmptyParts = parts.empty;
     button: super::ButtonParts = parts.button;
-    number_field: super::NumberFieldParts = parts.number_field;
     field_layout: super::FieldParts = parts.field_layout;
     hover_card: HoverCardParts = parts.hover_card;
     input_group: InputGroupParts = parts.input_group;

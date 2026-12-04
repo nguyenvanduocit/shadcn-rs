@@ -211,9 +211,6 @@ pub const MIRA: Design = Design {
             group_gap: 16.0,
             legend_margin: 8.0,
         },
-        number_field: super::NumberFieldParts {
-            shadow: ShadowStep::None,
-        },
         button: super::ButtonParts { icon_sm_glyph: 12.0 },
         item: super::ItemParts {
             padding: [12.0, 10.0],
@@ -305,7 +302,7 @@ pub const MIRA: Design = Design {
             },
             radio_gap: 12.0,
             corner: Corner::Px(4.0),
-            radio_checked: RadioChecked::Filled(8.0),
+            radio_checked: RadioChecked::Filled { light: 8.0, dark: 8.0 },
         },
         close: CloseParts {
             dialog: 8.0,
@@ -314,12 +311,10 @@ pub const MIRA: Design = Design {
         code_block: CodeBlockParts {
             corner_small: Corner::Step(Md),
             action_inset: 8.0,
-            action_inset_small: 6.0,
             corner: Corner::Step(Md),
             inset: 12.0,
             inset_small: 8.0,
             title_glyph: 14.0,
-            title_glyph_small: 14.0,
         },
         combobox: super::ComboboxParts {
             chips_inset: 4.0,
@@ -331,7 +326,6 @@ pub const MIRA: Design = Design {
             item_in_dialog: Corner::Step(Md),
             input_height: 32.0,
             corner: Corner::Step(Xl),
-            input_start: 8.0,
             item_padding: [10.0, 6.0],
             heading_text: TextRole::step(TextStep::Xs, MEDIUM),
             heading_padding: [10.0, 6.0],
@@ -380,11 +374,8 @@ pub const MIRA: Design = Design {
                 fill: Tone::of(Ink::Alpha(crate::theme::ColorRole::MutedForeground, 0.1)),
                 padding_x: 4.0,
             },
-            button_xs: ControlBox {
-                height: 20.0,
-                padding_x: 4.0,
-                corner: Corner::Plus(Sm, -2.0),
-            },
+            button_xs_height: 20.0,
+            button_xs_corner: Corner::Plus(Sm, -2.0),
             icon_sm_size: 28.0,
             icon_xs_corner: CONTROLS.default_size,
             button_sm: Some(ControlBox {
@@ -416,7 +407,6 @@ pub const MIRA: Design = Design {
             padding: 4.0,
             corner: Corner::Step(Lg),
             height: 36.0,
-            trigger_text: RELAXED_MEDIUM,
             trigger_padding: [8.0, 3.4],
             trigger_corner: Corner::Plus(Md, -2.0),
         },
@@ -424,7 +414,6 @@ pub const MIRA: Design = Design {
             link_padding: [8.0; 2],
             link_gap: 6.0,
             trigger_padding: [10.0, 6.0],
-            trigger_text: RELAXED_MEDIUM,
             viewport: Corner::Step(Xl),
             padding: 6.0,
             padding_right: 6.0,
@@ -438,7 +427,6 @@ pub const MIRA: Design = Design {
         },
         otp: OtpParts {
             slots: OtpSlots::Joined,
-            separator_glyph: 16.0,
         },
         popover: super::PopoverParts {
             corner: Corner::Step(Lg),
@@ -453,7 +441,6 @@ pub const MIRA: Design = Design {
             shortcut_corner: Corner::Step(Sm),
             shortcut_size: 16.0,
             action_gap: 6.0,
-            shadow: ShadowStep::None,
             rest: Tone::of(Ink::Clear),
             hover: Tone::of(Ink::Alpha(Input, 0.4)),
             checked: Tone::of(Ink::Alpha(Primary, 0.1)),
@@ -490,6 +477,7 @@ pub const MIRA: Design = Design {
             thumb_shadow: ShadowStep::None,
             track: 4.0,
             thumb: [12.0, 12.0],
+            thumb_rest_ring: Tone::CLEAR,
             thumb_ring: 2.0,
             hit_slop: 8.0,
         },

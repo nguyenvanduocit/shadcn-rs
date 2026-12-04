@@ -231,7 +231,6 @@
 #[non_exhaustive] pub struct shadcn::design::MessageScrollerParts
 #[non_exhaustive] pub struct shadcn::design::Motion
 #[non_exhaustive] pub struct shadcn::design::NavParts
-#[non_exhaustive] pub struct shadcn::design::NumberFieldParts
 #[non_exhaustive] pub struct shadcn::design::OtpParts
 #[non_exhaustive] pub struct shadcn::design::PaginationParts
 #[non_exhaustive] pub struct shadcn::design::Parts
@@ -1256,7 +1255,6 @@ impl core::clone::Clone for shadcn::design::MessageParts
 impl core::clone::Clone for shadcn::design::MessageScrollerParts
 impl core::clone::Clone for shadcn::design::Motion
 impl core::clone::Clone for shadcn::design::NavParts
-impl core::clone::Clone for shadcn::design::NumberFieldParts
 impl core::clone::Clone for shadcn::design::OtpParts
 impl core::clone::Clone for shadcn::design::OtpSlots
 impl core::clone::Clone for shadcn::design::PaginationParts
@@ -1521,7 +1519,6 @@ impl core::clone::TrivialClone for shadcn::design::MessageParts
 impl core::clone::TrivialClone for shadcn::design::MessageScrollerParts
 impl core::clone::TrivialClone for shadcn::design::Motion
 impl core::clone::TrivialClone for shadcn::design::NavParts
-impl core::clone::TrivialClone for shadcn::design::NumberFieldParts
 impl core::clone::TrivialClone for shadcn::design::OtpParts
 impl core::clone::TrivialClone for shadcn::design::OtpSlots
 impl core::clone::TrivialClone for shadcn::design::PaginationParts
@@ -1964,7 +1961,6 @@ impl core::cmp::PartialEq for shadcn::design::MessageParts
 impl core::cmp::PartialEq for shadcn::design::MessageScrollerParts
 impl core::cmp::PartialEq for shadcn::design::Motion
 impl core::cmp::PartialEq for shadcn::design::NavParts
-impl core::cmp::PartialEq for shadcn::design::NumberFieldParts
 impl core::cmp::PartialEq for shadcn::design::OtpParts
 impl core::cmp::PartialEq for shadcn::design::OtpSlots
 impl core::cmp::PartialEq for shadcn::design::PaginationParts
@@ -2233,7 +2229,6 @@ impl core::default::Default for shadcn::design::MessageParts
 impl core::default::Default for shadcn::design::MessageScrollerParts
 impl core::default::Default for shadcn::design::Motion
 impl core::default::Default for shadcn::design::NavParts
-impl core::default::Default for shadcn::design::NumberFieldParts
 impl core::default::Default for shadcn::design::OtpParts
 impl core::default::Default for shadcn::design::PaginationParts
 impl core::default::Default for shadcn::design::Parts
@@ -2506,7 +2501,6 @@ impl core::fmt::Debug for shadcn::design::MessageParts
 impl core::fmt::Debug for shadcn::design::MessageScrollerParts
 impl core::fmt::Debug for shadcn::design::Motion
 impl core::fmt::Debug for shadcn::design::NavParts
-impl core::fmt::Debug for shadcn::design::NumberFieldParts
 impl core::fmt::Debug for shadcn::design::OtpParts
 impl core::fmt::Debug for shadcn::design::OtpSlots
 impl core::fmt::Debug for shadcn::design::PaginationParts
@@ -2804,7 +2798,6 @@ impl core::marker::Copy for shadcn::design::MessageParts
 impl core::marker::Copy for shadcn::design::MessageScrollerParts
 impl core::marker::Copy for shadcn::design::Motion
 impl core::marker::Copy for shadcn::design::NavParts
-impl core::marker::Copy for shadcn::design::NumberFieldParts
 impl core::marker::Copy for shadcn::design::OtpParts
 impl core::marker::Copy for shadcn::design::OtpSlots
 impl core::marker::Copy for shadcn::design::PaginationParts
@@ -3290,7 +3283,6 @@ impl core::marker::Freeze for shadcn::design::MessageParts
 impl core::marker::Freeze for shadcn::design::MessageScrollerParts
 impl core::marker::Freeze for shadcn::design::Motion
 impl core::marker::Freeze for shadcn::design::NavParts
-impl core::marker::Freeze for shadcn::design::NumberFieldParts
 impl core::marker::Freeze for shadcn::design::OtpParts
 impl core::marker::Freeze for shadcn::design::OtpSlots
 impl core::marker::Freeze for shadcn::design::PaginationParts
@@ -3618,7 +3610,6 @@ impl core::marker::Send for shadcn::design::MessageParts
 impl core::marker::Send for shadcn::design::MessageScrollerParts
 impl core::marker::Send for shadcn::design::Motion
 impl core::marker::Send for shadcn::design::NavParts
-impl core::marker::Send for shadcn::design::NumberFieldParts
 impl core::marker::Send for shadcn::design::OtpParts
 impl core::marker::Send for shadcn::design::OtpSlots
 impl core::marker::Send for shadcn::design::PaginationParts
@@ -3899,7 +3890,6 @@ impl core::marker::StructuralPartialEq for shadcn::design::MessageParts
 impl core::marker::StructuralPartialEq for shadcn::design::MessageScrollerParts
 impl core::marker::StructuralPartialEq for shadcn::design::Motion
 impl core::marker::StructuralPartialEq for shadcn::design::NavParts
-impl core::marker::StructuralPartialEq for shadcn::design::NumberFieldParts
 impl core::marker::StructuralPartialEq for shadcn::design::OtpParts
 impl core::marker::StructuralPartialEq for shadcn::design::OtpSlots
 impl core::marker::StructuralPartialEq for shadcn::design::PaginationParts
@@ -4227,7 +4217,6 @@ impl core::marker::Sync for shadcn::design::MessageParts
 impl core::marker::Sync for shadcn::design::MessageScrollerParts
 impl core::marker::Sync for shadcn::design::Motion
 impl core::marker::Sync for shadcn::design::NavParts
-impl core::marker::Sync for shadcn::design::NumberFieldParts
 impl core::marker::Sync for shadcn::design::OtpParts
 impl core::marker::Sync for shadcn::design::OtpSlots
 impl core::marker::Sync for shadcn::design::PaginationParts
@@ -4717,7 +4706,6 @@ impl core::marker::Unpin for shadcn::design::MessageParts
 impl core::marker::Unpin for shadcn::design::MessageScrollerParts
 impl core::marker::Unpin for shadcn::design::Motion
 impl core::marker::Unpin for shadcn::design::NavParts
-impl core::marker::Unpin for shadcn::design::NumberFieldParts
 impl core::marker::Unpin for shadcn::design::OtpParts
 impl core::marker::Unpin for shadcn::design::OtpSlots
 impl core::marker::Unpin for shadcn::design::PaginationParts
@@ -5207,7 +5195,6 @@ impl core::marker::UnsafeUnpin for shadcn::design::MessageParts
 impl core::marker::UnsafeUnpin for shadcn::design::MessageScrollerParts
 impl core::marker::UnsafeUnpin for shadcn::design::Motion
 impl core::marker::UnsafeUnpin for shadcn::design::NavParts
-impl core::marker::UnsafeUnpin for shadcn::design::NumberFieldParts
 impl core::marker::UnsafeUnpin for shadcn::design::OtpParts
 impl core::marker::UnsafeUnpin for shadcn::design::OtpSlots
 impl core::marker::UnsafeUnpin for shadcn::design::PaginationParts
@@ -5545,7 +5532,6 @@ impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::MessageParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::MessageScrollerParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::Motion
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::NavParts
-impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::NumberFieldParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::OtpParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::OtpSlots
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::PaginationParts
@@ -5881,7 +5867,6 @@ impl core::panic::unwind_safe::UnwindSafe for shadcn::design::MessageParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::MessageScrollerParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::Motion
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::NavParts
-impl core::panic::unwind_safe::UnwindSafe for shadcn::design::NumberFieldParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::OtpParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::OtpSlots
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::PaginationParts
@@ -6475,7 +6460,6 @@ impl shadcn::design::MessageParts
 impl shadcn::design::MessageScrollerParts
 impl shadcn::design::Motion
 impl shadcn::design::NavParts
-impl shadcn::design::NumberFieldParts
 impl shadcn::design::OtpParts
 impl shadcn::design::PaginationParts
 impl shadcn::design::Parts
@@ -7961,13 +7945,11 @@ pub const fn shadcn::design::ChoiceCardParts::padding(self, f32) -> Self
 pub const fn shadcn::design::CloseParts::dialog(self, f32) -> Self
 pub const fn shadcn::design::CloseParts::filled(self, bool) -> Self
 pub const fn shadcn::design::CodeBlockParts::action_inset(self, f32) -> Self
-pub const fn shadcn::design::CodeBlockParts::action_inset_small(self, f32) -> Self
 pub const fn shadcn::design::CodeBlockParts::corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::CodeBlockParts::corner_small(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::CodeBlockParts::inset(self, f32) -> Self
 pub const fn shadcn::design::CodeBlockParts::inset_small(self, f32) -> Self
 pub const fn shadcn::design::CodeBlockParts::title_glyph(self, f32) -> Self
-pub const fn shadcn::design::CodeBlockParts::title_glyph_small(self, f32) -> Self
 pub const fn shadcn::design::ColorUse::backdrop(self, shadcn::design::Backdrop) -> Self
 pub const fn shadcn::design::ColorUse::chip(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::ColorUse::default_hover(self, shadcn::design::HoverOn) -> Self
@@ -7982,7 +7964,6 @@ pub const fn shadcn::design::CommandParts::corner(self, shadcn::design::Corner) 
 pub const fn shadcn::design::CommandParts::heading_padding(self, [f32; 2]) -> Self
 pub const fn shadcn::design::CommandParts::heading_text(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::CommandParts::input_height(self, f32) -> Self
-pub const fn shadcn::design::CommandParts::input_start(self, f32) -> Self
 pub const fn shadcn::design::CommandParts::item(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::CommandParts::item_in_dialog(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::CommandParts::item_padding(self, [f32; 2]) -> Self
@@ -8040,7 +8021,8 @@ pub const fn shadcn::design::InputGroupParts::addon_y(self, f32) -> Self
 pub const fn shadcn::design::InputGroupParts::block_edge(self, f32) -> Self
 pub const fn shadcn::design::InputGroupParts::block_x(self, f32) -> Self
 pub const fn shadcn::design::InputGroupParts::button_sm(self, core::option::Option<shadcn::design::ControlBox>) -> Self
-pub const fn shadcn::design::InputGroupParts::button_xs(self, shadcn::design::ControlBox) -> Self
+pub const fn shadcn::design::InputGroupParts::button_xs_corner(self, shadcn::design::Corner) -> Self
+pub const fn shadcn::design::InputGroupParts::button_xs_height(self, f32) -> Self
 pub const fn shadcn::design::InputGroupParts::control_beside(self, f32) -> Self
 pub const fn shadcn::design::InputGroupParts::icon_sm_size(self, f32) -> Self
 pub const fn shadcn::design::InputGroupParts::icon_xs_corner(self, shadcn::design::Corner) -> Self
@@ -8083,7 +8065,6 @@ pub const fn shadcn::design::MenubarParts::height(self, f32) -> Self
 pub const fn shadcn::design::MenubarParts::padding(self, f32) -> Self
 pub const fn shadcn::design::MenubarParts::trigger_corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::MenubarParts::trigger_padding(self, [f32; 2]) -> Self
-pub const fn shadcn::design::MenubarParts::trigger_text(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::MessageParts::caption(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::MessageParts::content_gap(self, f32) -> Self
 pub const fn shadcn::design::MessageParts::gap(self, f32) -> Self
@@ -8096,10 +8077,7 @@ pub const fn shadcn::design::NavParts::padding(self, f32) -> Self
 pub const fn shadcn::design::NavParts::padding_right(self, f32) -> Self
 pub const fn shadcn::design::NavParts::shadow(self, shadcn::theme::ShadowStep) -> Self
 pub const fn shadcn::design::NavParts::trigger_padding(self, [f32; 2]) -> Self
-pub const fn shadcn::design::NavParts::trigger_text(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::NavParts::viewport(self, shadcn::design::Corner) -> Self
-pub const fn shadcn::design::NumberFieldParts::shadow(self, shadcn::theme::ShadowStep) -> Self
-pub const fn shadcn::design::OtpParts::separator_glyph(self, f32) -> Self
 pub const fn shadcn::design::OtpParts::slots(self, shadcn::design::OtpSlots) -> Self
 pub const fn shadcn::design::PaginationParts::step_inset(self, f32) -> Self
 pub const fn shadcn::design::Parts::accordion(self, shadcn::design::AccordionParts) -> Self
@@ -8132,7 +8110,6 @@ pub const fn shadcn::design::Parts::menubar(self, shadcn::design::MenubarParts) 
 pub const fn shadcn::design::Parts::message(self, shadcn::design::MessageParts) -> Self
 pub const fn shadcn::design::Parts::message_scroller(self, shadcn::design::MessageScrollerParts) -> Self
 pub const fn shadcn::design::Parts::nav(self, shadcn::design::NavParts) -> Self
-pub const fn shadcn::design::Parts::number_field(self, shadcn::design::NumberFieldParts) -> Self
 pub const fn shadcn::design::Parts::otp(self, shadcn::design::OtpParts) -> Self
 pub const fn shadcn::design::Parts::pagination(self, shadcn::design::PaginationParts) -> Self
 pub const fn shadcn::design::Parts::popover(self, shadcn::design::PopoverParts) -> Self
@@ -8162,7 +8139,6 @@ pub const fn shadcn::design::QuestionnaireParts::hover(self, shadcn::theme::Tone
 pub const fn shadcn::design::QuestionnaireParts::item_gap(self, f32) -> Self
 pub const fn shadcn::design::QuestionnaireParts::padding(self, [f32; 2]) -> Self
 pub const fn shadcn::design::QuestionnaireParts::rest(self, shadcn::theme::Tone) -> Self
-pub const fn shadcn::design::QuestionnaireParts::shadow(self, shadcn::theme::ShadowStep) -> Self
 pub const fn shadcn::design::QuestionnaireParts::shortcut_corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::QuestionnaireParts::shortcut_fill(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::QuestionnaireParts::shortcut_size(self, f32) -> Self
@@ -8192,6 +8168,7 @@ pub const fn shadcn::design::SliderParts::thumb(self, [f32; 2]) -> Self
 pub const fn shadcn::design::SliderParts::thumb_border(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::SliderParts::thumb_border_width(self, f32) -> Self
 pub const fn shadcn::design::SliderParts::thumb_fill(self, shadcn::theme::Tone) -> Self
+pub const fn shadcn::design::SliderParts::thumb_rest_ring(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::SliderParts::thumb_ring(self, f32) -> Self
 pub const fn shadcn::design::SliderParts::thumb_shadow(self, shadcn::theme::ShadowStep) -> Self
 pub const fn shadcn::design::SliderParts::track(self, f32) -> Self
@@ -8348,6 +8325,7 @@ pub const shadcn::VEGA: shadcn::design::Design
 pub const shadcn::carousel::SLIDE_SECONDS: f32
 pub const shadcn::design::Corners::SQUARE: Self
 pub const shadcn::design::INVALID: shadcn::design::Invalid
+pub const shadcn::design::LUMA: shadcn::design::Design
 pub const shadcn::design::LYRA: shadcn::design::Design
 pub const shadcn::design::MAIA: shadcn::design::Design
 pub const shadcn::design::MIRA: shadcn::design::Design
@@ -9257,8 +9235,6 @@ pub fn shadcn::DesignHandle::name(self) -> &'static str
 pub fn shadcn::DesignHandle::name(self) -> &'static str
 pub fn shadcn::DesignHandle::nav(self) -> shadcn::design::NavParts
 pub fn shadcn::DesignHandle::nav(self) -> shadcn::design::NavParts
-pub fn shadcn::DesignHandle::number_field(self) -> shadcn::design::NumberFieldParts
-pub fn shadcn::DesignHandle::number_field(self) -> shadcn::design::NumberFieldParts
 pub fn shadcn::DesignHandle::otp(self) -> shadcn::design::OtpParts
 pub fn shadcn::DesignHandle::otp(self) -> shadcn::design::OtpParts
 pub fn shadcn::DesignHandle::pagination(self) -> shadcn::design::PaginationParts
@@ -11581,10 +11557,6 @@ pub fn shadcn::design::NavParts::clone(&self) -> shadcn::design::NavParts
 pub fn shadcn::design::NavParts::default() -> Self
 pub fn shadcn::design::NavParts::eq(&self, &shadcn::design::NavParts) -> bool
 pub fn shadcn::design::NavParts::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn shadcn::design::NumberFieldParts::clone(&self) -> shadcn::design::NumberFieldParts
-pub fn shadcn::design::NumberFieldParts::default() -> Self
-pub fn shadcn::design::NumberFieldParts::eq(&self, &shadcn::design::NumberFieldParts) -> bool
-pub fn shadcn::design::NumberFieldParts::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn shadcn::design::OtpParts::clone(&self) -> shadcn::design::OtpParts
 pub fn shadcn::design::OtpParts::default() -> Self
 pub fn shadcn::design::OtpParts::eq(&self, &shadcn::design::OtpParts) -> bool
@@ -12900,13 +12872,11 @@ pub shadcn::design::ChoiceCardParts::padding: f32
 pub shadcn::design::CloseParts::dialog: f32
 pub shadcn::design::CloseParts::filled: bool
 pub shadcn::design::CodeBlockParts::action_inset: f32
-pub shadcn::design::CodeBlockParts::action_inset_small: f32
 pub shadcn::design::CodeBlockParts::corner: shadcn::design::Corner
 pub shadcn::design::CodeBlockParts::corner_small: shadcn::design::Corner
 pub shadcn::design::CodeBlockParts::inset: f32
 pub shadcn::design::CodeBlockParts::inset_small: f32
 pub shadcn::design::CodeBlockParts::title_glyph: f32
-pub shadcn::design::CodeBlockParts::title_glyph_small: f32
 pub shadcn::design::ColorUse::backdrop: shadcn::design::Backdrop
 pub shadcn::design::ColorUse::chip: shadcn::theme::Tone
 pub shadcn::design::ColorUse::default_hover: shadcn::design::HoverOn
@@ -12921,7 +12891,6 @@ pub shadcn::design::CommandParts::corner: shadcn::design::Corner
 pub shadcn::design::CommandParts::heading_padding: [f32; 2]
 pub shadcn::design::CommandParts::heading_text: shadcn::design::TextRole
 pub shadcn::design::CommandParts::input_height: f32
-pub shadcn::design::CommandParts::input_start: f32
 pub shadcn::design::CommandParts::item: shadcn::design::Corner
 pub shadcn::design::CommandParts::item_in_dialog: shadcn::design::Corner
 pub shadcn::design::CommandParts::item_padding: [f32; 2]
@@ -13018,7 +12987,8 @@ pub shadcn::design::InputGroupParts::addon_y: f32
 pub shadcn::design::InputGroupParts::block_edge: f32
 pub shadcn::design::InputGroupParts::block_x: f32
 pub shadcn::design::InputGroupParts::button_sm: core::option::Option<shadcn::design::ControlBox>
-pub shadcn::design::InputGroupParts::button_xs: shadcn::design::ControlBox
+pub shadcn::design::InputGroupParts::button_xs_corner: shadcn::design::Corner
+pub shadcn::design::InputGroupParts::button_xs_height: f32
 pub shadcn::design::InputGroupParts::control_beside: f32
 pub shadcn::design::InputGroupParts::icon_sm_size: f32
 pub shadcn::design::InputGroupParts::icon_xs_corner: shadcn::design::Corner
@@ -13068,7 +13038,6 @@ pub shadcn::design::MenubarParts::height: f32
 pub shadcn::design::MenubarParts::padding: f32
 pub shadcn::design::MenubarParts::trigger_corner: shadcn::design::Corner
 pub shadcn::design::MenubarParts::trigger_padding: [f32; 2]
-pub shadcn::design::MenubarParts::trigger_text: shadcn::design::TextRole
 pub shadcn::design::MessageParts::caption: shadcn::design::TextRole
 pub shadcn::design::MessageParts::content_gap: f32
 pub shadcn::design::MessageParts::gap: f32
@@ -13081,10 +13050,7 @@ pub shadcn::design::NavParts::padding: f32
 pub shadcn::design::NavParts::padding_right: f32
 pub shadcn::design::NavParts::shadow: shadcn::theme::ShadowStep
 pub shadcn::design::NavParts::trigger_padding: [f32; 2]
-pub shadcn::design::NavParts::trigger_text: shadcn::design::TextRole
 pub shadcn::design::NavParts::viewport: shadcn::design::Corner
-pub shadcn::design::NumberFieldParts::shadow: shadcn::theme::ShadowStep
-pub shadcn::design::OtpParts::separator_glyph: f32
 pub shadcn::design::OtpParts::slots: shadcn::design::OtpSlots
 pub shadcn::design::OtpSlots::Joined
 pub shadcn::design::OtpSlots::Separate
@@ -13120,7 +13086,6 @@ pub shadcn::design::Parts::menubar: shadcn::design::MenubarParts
 pub shadcn::design::Parts::message: shadcn::design::MessageParts
 pub shadcn::design::Parts::message_scroller: shadcn::design::MessageScrollerParts
 pub shadcn::design::Parts::nav: shadcn::design::NavParts
-pub shadcn::design::Parts::number_field: shadcn::design::NumberFieldParts
 pub shadcn::design::Parts::otp: shadcn::design::OtpParts
 pub shadcn::design::Parts::pagination: shadcn::design::PaginationParts
 pub shadcn::design::Parts::popover: shadcn::design::PopoverParts
@@ -13150,13 +13115,14 @@ pub shadcn::design::QuestionnaireParts::hover: shadcn::theme::Tone
 pub shadcn::design::QuestionnaireParts::item_gap: f32
 pub shadcn::design::QuestionnaireParts::padding: [f32; 2]
 pub shadcn::design::QuestionnaireParts::rest: shadcn::theme::Tone
-pub shadcn::design::QuestionnaireParts::shadow: shadcn::theme::ShadowStep
 pub shadcn::design::QuestionnaireParts::shortcut_corner: shadcn::design::Corner
 pub shadcn::design::QuestionnaireParts::shortcut_fill: shadcn::theme::Tone
 pub shadcn::design::QuestionnaireParts::shortcut_size: f32
 pub shadcn::design::QuestionnaireParts::title: shadcn::design::TextRole
 pub shadcn::design::RadioChecked::Dot(f32)
-pub shadcn::design::RadioChecked::Filled(f32)
+pub shadcn::design::RadioChecked::Filled
+pub shadcn::design::RadioChecked::Filled::dark: f32
+pub shadcn::design::RadioChecked::Filled::light: f32
 pub shadcn::design::SelectPadding::AsField
 pub shadcn::design::SelectPadding::Px(f32)
 pub shadcn::design::SelectParts::item_gap: f32
@@ -13188,6 +13154,7 @@ pub shadcn::design::SliderParts::thumb: [f32; 2]
 pub shadcn::design::SliderParts::thumb_border: shadcn::theme::Tone
 pub shadcn::design::SliderParts::thumb_border_width: f32
 pub shadcn::design::SliderParts::thumb_fill: shadcn::theme::Tone
+pub shadcn::design::SliderParts::thumb_rest_ring: shadcn::theme::Tone
 pub shadcn::design::SliderParts::thumb_ring: f32
 pub shadcn::design::SliderParts::thumb_shadow: shadcn::theme::ShadowStep
 pub shadcn::design::SliderParts::track: f32
@@ -14337,7 +14304,6 @@ shape struct shadcn::design::MessageParts non_exhaustive
 shape struct shadcn::design::MessageScrollerParts non_exhaustive
 shape struct shadcn::design::Motion non_exhaustive
 shape struct shadcn::design::NavParts non_exhaustive
-shape struct shadcn::design::NumberFieldParts non_exhaustive
 shape struct shadcn::design::OtpParts non_exhaustive
 shape struct shadcn::design::PaginationParts non_exhaustive
 shape struct shadcn::design::Parts non_exhaustive
@@ -14609,7 +14575,7 @@ shape variant shadcn::design::MenuFrame::Padded exhaustive plain
 shape variant shadcn::design::OtpSlots::Joined exhaustive plain
 shape variant shadcn::design::OtpSlots::Separate exhaustive struct gap:public
 shape variant shadcn::design::RadioChecked::Dot exhaustive tuple 0:public
-shape variant shadcn::design::RadioChecked::Filled exhaustive tuple 0:public
+shape variant shadcn::design::RadioChecked::Filled exhaustive struct light:public dark:public
 shape variant shadcn::design::SelectPadding::AsField exhaustive plain
 shape variant shadcn::design::SelectPadding::Px exhaustive tuple 0:public
 shape variant shadcn::design::Size::Default exhaustive plain

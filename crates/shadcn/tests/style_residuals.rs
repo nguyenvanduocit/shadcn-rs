@@ -61,7 +61,11 @@ fn mounted_form_and_alert_parts_read_their_own_preset_values() -> Result<(), Sce
         node(&scene, "field-label")?.look.background,
         Some(theme.color(ColorRole::Primary))
     );
-    scene.locate("CHOICE")?;
+    let title_case = scene.last().nodes.iter().find_map(|node| match &node.content {
+        gui::layout::Content::Text { content, text, .. } if content.as_ref() == "Choice" => Some(text.case),
+        _ => None,
+    });
+    assert_eq!(title_case, Some(gui::style::TextCase::Upper));
     assert_eq!(
         node(&scene, "sidebar-menu-button")?.look.shape,
         gui::Shape::Rounded(gui::style::Corners::all(3.0))

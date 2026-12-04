@@ -209,12 +209,16 @@ fn thumb(slider: Slider, i: usize) -> gui::Element {
         .position(Position::Absolute)
         .with_interaction(|d, it| {
             d.ring(move || {
-                (it.hovered() || it.focus_visible()).then(|| {
-                    Ring::new(
-                        design.slider().thumb_ring,
+                let parts = design.slider();
+                if it.hovered() || it.focus_visible() {
+                    Some(Ring::new(
+                        parts.thumb_ring,
                         t.colors().ring.opacity(design.focus().ring_alpha),
-                    )
-                })
+                    ))
+                } else {
+                    let tint = t.ink(parts.thumb_rest_ring);
+                    (tint.a > 0.0).then(|| Ring::new(1.0, tint))
+                }
             })
         });
     slider.thumb(d, i).into_element().restyle(move |s| {
@@ -250,4 +254,56 @@ fn thumb(slider: Slider, i: usize) -> gui::Element {
 #[expect(clippy::as_conversions, reason = "a fraction in 0..=1; `as` rounds to nearest")]
 fn f64_to_f32(v: f64) -> f32 {
     v as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gui::{Color, Scenario, ScenarioError};
+
+    #[test]
+    fn luma_replaces_the_resting_thumb_ring_on_hover_and_focus() -> Result<(), ScenarioError> {
+        let mut scene = Scenario::measuring(
+            || {
+                crate::with_design(
+                    |design| *design = crate::design::LUMA,
+                    || {
+                        div()
+                            .padding(16.0)
+                            .child(slider(Orientation::Horizontal).default_value(vec![25.0]))
+                    },
+                )
+                .into_element()
+            },
+            320,
+            80,
+            1.0,
+        )?;
+        scene.settle()?;
+        let thumb = |scene: &Scenario| {
+            let node = scene
+                .last()
+                .nodes
+                .iter()
+                .find(|node| node.name == Some("slider-thumb"))
+                .expect("mounted slider thumb");
+            (node.bounds(gui::inspect::OUTSIDE), node.look.ring)
+        };
+
+        let (bounds, ring) = thumb(&scene);
+        let rest = Some(Ring::new(1.0, Color::BLACK.opacity(0.1)));
+        let active = Some(Ring::new(4.0, crate::use_theme().colors().ring.opacity(0.3)));
+        assert_eq!((bounds.width, bounds.height), (24.0, 16.0));
+        assert_eq!(ring, rest);
+        scene.hover(bounds.x + 12.0, bounds.y + 8.0);
+        scene.settle()?;
+        assert_eq!(thumb(&scene), (bounds, active));
+        scene.hover(0.0, 0.0);
+        scene.settle()?;
+        assert_eq!(thumb(&scene), (bounds, rest));
+        scene.press(gui::NamedKey::Tab, gui::Modifiers::default());
+        scene.settle()?;
+        assert_eq!(thumb(&scene), (bounds, active));
+        Ok(())
+    }
 }

@@ -328,7 +328,7 @@ mod tests {
             use_design().update(|d| {
                 d.text.control.default_size.case = Case::Upper;
                 d.parts.badge.text.case = Case::Upper;
-                d.parts.nav.trigger_text.case = Case::Upper;
+                d.text.body.case = Case::Upper;
                 d.parts.card.title.case = Case::Upper;
                 d.parts.card.body = Some(d.parts.card.title);
             })

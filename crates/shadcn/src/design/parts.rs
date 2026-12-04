@@ -104,8 +104,6 @@ pub struct QuestionnaireParts {
     pub shortcut_size: f32,
     /// Space between navigation actions.
     pub action_gap: f32,
-    /// Shadow on choices and shortcuts.
-    pub shadow: crate::theme::ShadowStep,
     /// Unchecked choice fill.
     pub rest: Tone,
     /// Hovered choice fill.
@@ -135,7 +133,6 @@ impl QuestionnaireParts {
         shortcut_corner: Corner,
         shortcut_size: f32,
         action_gap: f32,
-        shadow: crate::theme::ShadowStep,
         rest: Tone,
         hover: Tone,
         checked: Tone,
@@ -353,24 +350,6 @@ impl Default for ButtonParts {
 
 impl ButtonParts {
     setters!(const icon_sm_glyph: f32);
-}
-
-/// NumberField styling.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
-pub struct NumberFieldParts {
-    /// Shadow around the numeric editor.
-    pub shadow: crate::theme::ShadowStep,
-}
-
-impl Default for NumberFieldParts {
-    fn default() -> Self {
-        super::VEGA.parts.number_field
-    }
-}
-
-impl NumberFieldParts {
-    setters!(const shadow: crate::theme::ShadowStep);
 }
 
 /// Field styling.
@@ -591,8 +570,6 @@ pub struct Parts {
     pub sheet: SheetParts,
     /// Field styling.
     pub field_layout: FieldParts,
-    /// NumberField styling.
-    pub number_field: NumberFieldParts,
     /// Button styling.
     pub button: ButtonParts,
     /// Item styling.
@@ -647,7 +624,7 @@ pub struct Parts {
     pub nav: NavParts,
     /// Toggle-specific glyph sizing.
     pub toggle: ToggleParts,
-    /// Slot grouping and separator glyph size for one-time codes.
+    /// Slot grouping for one-time codes.
     pub otp: OtpParts,
     /// Width and corner radius of the anchored surface.
     pub popover: PopoverParts,
@@ -688,7 +665,6 @@ impl Parts {
         textarea: TextareaParts,
         sheet: SheetParts,
         field_layout: FieldParts,
-        number_field: NumberFieldParts,
         button: ButtonParts,
         item: ItemParts,
         message: MessageParts,
@@ -933,7 +909,8 @@ impl ChoiceCardParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct CheckParts {
-    /// Ladder: unchecked fill. Checkbox fill before selection.
+    /// Unchecked fill for checkboxes and radios. A declared light fill replaces
+    /// the radio's resting border in both schemes.
     pub off: Tone,
     /// Gap between radio choices.
     pub radio_gap: f32,
@@ -966,7 +943,12 @@ pub enum RadioChecked {
     Dot(f32),
     /// The whole radio fills with `primary` and a `primary-foreground` dot of this diameter sits inside
     /// (`data-checked:bg-primary`, the indicator icon `bg-primary-foreground size-2`).
-    Filled(f32),
+    Filled {
+        /// Indicator diameter in the light scheme.
+        light: f32,
+        /// Indicator diameter in the dark scheme.
+        dark: f32,
+    },
 }
 
 /// Placement and fill of dialog and sheet close buttons.
@@ -1002,8 +984,6 @@ pub struct CommandParts {
     pub input_height: f32,
     /// Corner of the command surface.
     pub corner: Corner,
-    /// Inset before the search icon.
-    pub input_start: f32,
     /// Horizontal and vertical option padding.
     pub item_padding: [f32; 2],
     /// Typography of a command group heading.
@@ -1029,7 +1009,6 @@ impl CommandParts {
         item_in_dialog: Corner,
         input_height: f32,
         corner: Corner,
-        input_start: f32,
         item_padding: [f32; 2],
         heading_text: TextRole,
         heading_padding: [f32; 2],
@@ -1216,7 +1195,12 @@ pub struct ControlBox {
 
 impl Default for ControlBox {
     fn default() -> Self {
-        crate::design::VEGA.parts.input_group.button_xs
+        let design = crate::design::VEGA;
+        Self {
+            height: design.parts.input_group.button_xs_height,
+            padding_x: design.spacing.gap.default_size,
+            corner: design.parts.input_group.button_xs_corner,
+        }
     }
 }
 
@@ -1264,8 +1248,10 @@ pub struct InputGroupParts {
     /// | Maia, Luma, Rhea, Sera | muted-foreground/10 | 6 |
     /// | Mira | muted-foreground/10 | 4 |
     pub addon_key: AddonKey,
-    /// Extra-small text button geometry.
-    pub button_xs: ControlBox,
+    /// Height of the extra-small text button.
+    pub button_xs_height: f32,
+    /// Corner of the extra-small text button.
+    pub button_xs_corner: Corner,
     /// `size="sm"`; `None` keeps the button's own default size (its height,
     /// padding and corner), so a change to the button moves it too.
     pub button_sm: Option<ControlBox>,
@@ -1300,7 +1286,8 @@ impl InputGroupParts {
         addon_y: f32,
         kbd_corner: Corner,
         addon_key: AddonKey,
-        button_xs: ControlBox,
+        button_xs_height: f32,
+        button_xs_corner: Corner,
         button_sm: Option<ControlBox>,
         icon_sm_size: f32,
         icon_xs_corner: Corner,
@@ -1320,8 +1307,6 @@ impl InputGroupParts {
 pub struct CodeBlockParts {
     /// Top and end inset of floating actions.
     pub action_inset: f32,
-    /// Floating action inset in a small block.
-    pub action_inset_small: f32,
     /// Corner of the small code block.
     pub corner_small: Corner,
     /// Corner treatment for the code block.
@@ -1332,8 +1317,6 @@ pub struct CodeBlockParts {
     pub inset_small: f32,
     /// The title's icon (`cn-code-block-title`'s svg size).
     pub title_glyph: f32,
-    /// The same at `size="sm"`.
-    pub title_glyph_small: f32,
 }
 
 impl Default for CodeBlockParts {
@@ -1345,13 +1328,11 @@ impl Default for CodeBlockParts {
 impl CodeBlockParts {
     setters!(const
         action_inset: f32,
-        action_inset_small: f32,
         corner_small: Corner,
         corner: Corner,
         inset: f32,
         inset_small: f32,
         title_glyph: f32,
-        title_glyph_small: f32,
     );
 }
 
@@ -1433,8 +1414,6 @@ pub struct MenubarParts {
     pub padding: f32,
     /// Outer bar corner.
     pub corner: Corner,
-    /// Typography of a top-level trigger.
-    pub trigger_text: TextRole,
     /// Horizontal and vertical insets of a trigger.
     pub trigger_padding: [f32; 2],
     /// Top-level trigger corner.
@@ -1454,7 +1433,6 @@ impl MenubarParts {
         gap: f32,
         padding: f32,
         corner: Corner,
-        trigger_text: TextRole,
         trigger_padding: [f32; 2],
         trigger_corner: Corner,
         height: f32,
@@ -1474,14 +1452,12 @@ pub enum OtpSlots {
     },
 }
 
-/// Slot grouping and separator glyph size for one-time codes.
+/// Slot grouping for one-time codes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct OtpParts {
     /// Chooses whether code slots share borders or have gaps between them.
     pub slots: OtpSlots,
-    /// The separator's icon (`cn-input-otp-separator`'s svg `size-*`; lucide's own 24 when it has none).
-    pub separator_glyph: f32,
 }
 
 impl Default for OtpParts {
@@ -1493,7 +1469,6 @@ impl Default for OtpParts {
 impl OtpParts {
     setters!(const
         slots: OtpSlots,
-        separator_glyph: f32,
     );
 }
 
@@ -1624,6 +1599,8 @@ pub struct SliderParts {
     pub track: f32,
     /// Thumb dimensions along and across the track, in logical pixels.
     pub thumb: [f32; 2],
+    /// Ladder: border and interaction ring are independent. Tint of the one-pixel resting ring.
+    pub thumb_rest_ring: Tone,
     /// The thumb's ring on hover and focus.
     pub thumb_ring: f32,
     /// How far the thumb's hit area reaches past it.
@@ -1645,6 +1622,7 @@ impl SliderParts {
         thumb_shadow: crate::theme::ShadowStep,
         track: f32,
         thumb: [f32; 2],
+        thumb_rest_ring: Tone,
         thumb_ring: f32,
         hit_slop: f32,
     );
@@ -1727,8 +1705,6 @@ pub struct NavParts {
     pub link_gap: f32,
     /// Horizontal and vertical insets of the trigger.
     pub trigger_padding: [f32; 2],
-    /// Navigation trigger label.
-    pub trigger_text: TextRole,
     /// Radius of the shared viewport.
     pub viewport: Corner,
     /// Space around the content.
@@ -1750,7 +1726,6 @@ impl NavParts {
         link_padding: [f32; 2],
         link_gap: f32,
         trigger_padding: [f32; 2],
-        trigger_text: TextRole,
         viewport: Corner,
         padding: f32,
         padding_right: f32,

@@ -22,7 +22,7 @@ macro_rules! presets {
     };
 }
 
-presets!(vega::VEGA, nova::NOVA, maia::MAIA, lyra::LYRA, mira::MIRA);
+presets!(vega::VEGA, nova::NOVA, maia::MAIA, lyra::LYRA, mira::MIRA, luma::LUMA);
 
 use std::time::Duration;
 
@@ -932,12 +932,7 @@ mod preset_tests {
             .expect("slider scene");
             scene.settle().expect("mounted");
             let counts = gui::component::stats();
-            scene.act("rectangular thumb", || {
-                use_design().update(|d| {
-                    d.parts.slider.track = 8.0;
-                    d.parts.slider.thumb = [24.0, 16.0];
-                })
-            });
+            scene.act("Luma preset", || use_design().set(LUMA));
             scene.settle().expect("resized");
             assert_eq!(gui::component::stats(), counts);
             let bounds = |name| {
@@ -1016,8 +1011,7 @@ mod preset_tests {
             scene.act("custom text roles", || {
                 design.update(|d| {
                     for role in [
-                        &mut d.parts.nav.trigger_text,
-                        &mut d.parts.menubar.trigger_text,
+                        &mut d.text.body,
                         &mut d.text.control.default_size,
                         &mut d.parts.badge.text,
                         &mut d.parts.alert.title,
@@ -1057,7 +1051,11 @@ mod preset_tests {
                     (
                         expected.size,
                         expected.line_height,
-                        expected.weight,
+                        if matches!(label, "Navigation label text" | "Navigation trigger" | "Menubar label") {
+                            500
+                        } else {
+                            expected.weight
+                        },
                         expected.tracking,
                         expected.family
                     ),
@@ -1066,7 +1064,7 @@ mod preset_tests {
             }
             let wide = width(&scene);
             scene.act("normal tracking", || {
-                design.update(|d| d.parts.nav.trigger_text.tracking = Tracking::Normal)
+                design.update(|d| d.text.body.tracking = Tracking::Normal)
             });
             scene.settle().expect("reshaped navigation label");
             assert!(width(&scene) < wide);

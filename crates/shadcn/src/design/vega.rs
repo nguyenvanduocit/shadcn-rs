@@ -7,11 +7,11 @@ use gui::Color;
 
 use super::{
     AccordionFrame, AccordionParts, AlertParts, Backdrop, BadgeKind, BadgeParts, BySize, CardParts, CheckParts,
-    ChoiceCardParts, CloseParts, CodeBlockParts, ColorUse, CommandParts, ControlBox, Corner, Corners, Density, Design,
-    DialogParts, DrawerFrame, DrawerParts, Elevation, EmptyParts, Field, FieldKind, FieldTransition, Focus, Footer,
-    HoverCardParts, HoverOn, InputGroupParts, KbdParts, Leading, Level, MenuDensity, MenuFrame, MenuParts,
-    MenubarParts, Motion, NavParts, OtpParts, OtpSlots, Parts, RadioChecked, SelectPadding, SelectParts, SidebarParts,
-    SliderParts, Spacing, SwitchParts, TableParts, TabsParts, TextRole, TextRoles, TextSize, TooltipParts,
+    ChoiceCardParts, CloseParts, CodeBlockParts, ColorUse, CommandParts, Corner, Corners, Density, Design, DialogParts,
+    DrawerFrame, DrawerParts, Elevation, EmptyParts, Field, FieldKind, FieldTransition, Focus, Footer, HoverCardParts,
+    HoverOn, InputGroupParts, KbdParts, Leading, Level, MenuDensity, MenuFrame, MenuParts, MenubarParts, Motion,
+    NavParts, OtpParts, OtpSlots, Parts, RadioChecked, SelectPadding, SelectParts, SidebarParts, SliderParts, Spacing,
+    SwitchParts, TableParts, TabsParts, TextRole, TextRoles, TextSize, TooltipParts,
 };
 use crate::theme::ColorRole::{Foreground, Input, Muted, Primary, Secondary};
 use crate::theme::RadiusStep::{Lg, Md, Sm, Xl, Xl2, Xl4};
@@ -225,7 +225,6 @@ pub const VEGA: Design = Design {
             group_gap: 28.0,
             legend_margin: 12.0,
         },
-        number_field: super::NumberFieldParts { shadow: ShadowStep::Xs },
         button: super::ButtonParts { icon_sm_glyph: 16.0 },
         item: super::ItemParts {
             padding: [16.0, 14.0],
@@ -325,7 +324,7 @@ pub const VEGA: Design = Design {
             radio_gap: 12.0,
             corner: Corner::Px(4.0),
             // `cn-radio-group-item`: `data-checked:bg-primary`; its indicator icon `size-2`.
-            radio_checked: RadioChecked::Filled(8.0),
+            radio_checked: RadioChecked::Filled { light: 8.0, dark: 8.0 },
         },
         close: CloseParts {
             dialog: 16.0,
@@ -335,13 +334,11 @@ pub const VEGA: Design = Design {
         code_block: CodeBlockParts {
             corner_small: Corner::Step(Lg),
             action_inset: 12.0,
-            action_inset_small: 8.0,
             corner: Corner::Step(Lg),
             inset: 16.0,
             inset_small: 12.0,
             // `cn-code-block-title`: svg `size-4`, `size=sm`: `size-3.5`.
             title_glyph: 16.0,
-            title_glyph_small: 14.0,
         },
         combobox: super::ComboboxParts {
             chips_inset: 6.0,
@@ -353,7 +350,6 @@ pub const VEGA: Design = Design {
             item_in_dialog: Corner::Step(Lg),
             input_height: 32.0,
             corner: Corner::Step(Xl),
-            input_start: 8.0,
             item_padding: [8.0, 6.0],
             heading_text: TextRole::step(TextStep::Xs, MEDIUM),
             heading_padding: [8.0, 6.0],
@@ -403,11 +399,8 @@ pub const VEGA: Design = Design {
                 fill: Tone::role(Muted),
                 padding_x: 4.0,
             },
-            button_xs: ControlBox {
-                height: 24.0,
-                padding_x: 6.0,
-                corner: Corner::Plus(Lg, -5.0),
-            },
+            button_xs_height: 24.0,
+            button_xs_corner: Corner::Plus(Lg, -5.0),
             icon_sm_size: 32.0,
             icon_xs_corner: Corner::Plus(Lg, -5.0),
             button_sm: None,
@@ -439,7 +432,6 @@ pub const VEGA: Design = Design {
             padding: 4.0,
             corner: Corner::Step(Md),
             height: 36.0,
-            trigger_text: TextRole::step(TextStep::Sm, MEDIUM),
             trigger_padding: [8.0, 4.0],
             trigger_corner: Corner::Step(Sm),
         },
@@ -447,7 +439,6 @@ pub const VEGA: Design = Design {
             link_padding: [8.0; 2],
             link_gap: 6.0,
             trigger_padding: [16.0, 8.0],
-            trigger_text: TextRole::step(TextStep::Sm, MEDIUM),
             viewport: Corner::Step(Lg),
             padding: 8.0,
             padding_right: 10.0,
@@ -461,8 +452,6 @@ pub const VEGA: Design = Design {
         },
         otp: OtpParts {
             slots: OtpSlots::Joined,
-            // `cn-input-otp-separator`: `[&_svg:not([class*=size-])]:size-4`.
-            separator_glyph: 16.0,
         },
         popover: super::PopoverParts {
             corner: Corner::Step(Md),
@@ -477,7 +466,6 @@ pub const VEGA: Design = Design {
             shortcut_corner: Corner::Step(Md),
             shortcut_size: 20.0,
             action_gap: 8.0,
-            shadow: ShadowStep::Xs,
             rest: Tone {
                 light: Ink::Clear,
                 dark: Ink::Alpha(Input, 0.2),
@@ -518,6 +506,7 @@ pub const VEGA: Design = Design {
             thumb_shadow: ShadowStep::Sm,
             track: 6.0,
             thumb: [16.0, 16.0],
+            thumb_rest_ring: Tone::CLEAR,
             thumb_ring: 4.0,
             hit_slop: 0.0,
         },

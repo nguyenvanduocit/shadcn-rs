@@ -92,6 +92,62 @@ fn selected_chips_change_the_inline_editors_inset() -> Result<(), ScenarioError>
 }
 
 #[test]
+fn the_multiple_combobox_clips_its_fill_to_the_padding_box() -> Result<(), ScenarioError> {
+    let values = Signal::new(vec![String::from("Alpha")]);
+    let mut scene = Scenario::measuring(
+        move || {
+            shadcn::with_design(
+                |design| *design = shadcn::design::LUMA,
+                move || {
+                    let options = Arc::new(vec![CommandSection::group(None, [CommandItem::new("Alpha")])]);
+                    gui::div().padding(16.0).child(
+                        combobox_input(combobox_list(
+                            "",
+                            combobox_items(options, |item, row, indicator| {
+                                row.child(item.value.clone()).child(indicator)
+                            }),
+                        ))
+                        .model(values)
+                        .width(320.0),
+                    )
+                },
+            )
+            .into_element()
+        },
+        352,
+        80,
+        1.0,
+    )?;
+    scene.settle()?;
+    let frame = scene.last();
+    let trigger = frame
+        .nodes
+        .iter()
+        .find(|node| node.name == Some("combobox-trigger"))
+        .ok_or_else(|| ScenarioError::TextNotFound("combobox-trigger".into()))?;
+    let b = trigger.bounds(gui::inspect::OUTSIDE);
+    assert_eq!((b.x, b.y, b.width, b.height), (16.0, 16.0, 320.0, 36.0));
+    assert_eq!(
+        gui::interact::hit(frame, 16.5, 34.0).map(|index| frame.nodes[index].id),
+        Some(trigger.id)
+    );
+
+    let pixels = scene.shot(false)?;
+    let backdrop = pixels.pixel(12, 34);
+    for (x, y) in [(16, 34), (335, 34), (160, 16), (160, 51)] {
+        assert_eq!(pixels.pixel(x, y), backdrop, "transparent border at ({x}, {y})");
+    }
+    for (x, y) in [(17, 34), (334, 34), (160, 17), (160, 50)] {
+        assert_ne!(
+            pixels.pixel(x, y),
+            backdrop,
+            "fill just inside the border at ({x}, {y})"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn backspace_in_an_empty_editor_removes_only_the_last_chip() -> Result<(), ScenarioError> {
     let values = Signal::new(vec![String::from("Alpha"), String::from("Beta")]);
     let mut scene = editor(values)?;

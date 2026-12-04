@@ -88,7 +88,7 @@ fn leaves(design: &Design, atomic: bool) -> BTreeMap<String, String> {
 /// named Debug fields so its count remains comparable with the original inventory.
 #[test]
 fn shape() {
-    check_shape(REGISTRY);
+    check_shape(REGISTRY, ROLES, BUILT_PRESETS);
 }
 
 #[test]
@@ -101,10 +101,10 @@ fn shape_rejects_changed_cell() {
     let mut cells: Vec<_> = row.split('\t').collect();
     assert_eq!(cells[6], "size-7");
     cells[6] = "size-9";
-    check_shape(&REGISTRY.replace(row, &cells.join("\t")));
+    check_shape(&REGISTRY.replace(row, &cells.join("\t")), ROLES, BUILT_PRESETS);
 }
 
-fn check_shape(source: &str) {
+fn check_shape(source: &str, role_source: &str, built: &[(&str, Design)]) {
     let decisions: BTreeSet<_> = include_str!("../../../../docs/decisions.tsv")
         .lines()
         .map(|line| line.split('\t').collect::<Vec<_>>())
@@ -130,7 +130,7 @@ fn check_shape(source: &str) {
             "note"
         ]
     );
-    let built_columns: Vec<_> = BUILT_PRESETS
+    let built_columns: Vec<_> = built
         .iter()
         .map(|(name, _)| {
             columns
@@ -158,8 +158,8 @@ fn check_shape(source: &str) {
         source.lines().skip(1).count(),
         "duplicate residual paths"
     );
-    // Neither preset has a native value yet. Both pinned checkbox sheets apply this
-    // fill in light as well as dark, unlike the first five dark-only utilities.
+    // Keep validating the pinned checkbox cells before both presets are registered.
+    // Their fill applies in both schemes.
     for name in ["luma", "rhea"] {
         let column = columns.iter().position(|&style| style == name).unwrap();
         assert_eq!(registry["parts.check.off"][column], "bg-input/90", "{name} checkbox");
@@ -174,9 +174,9 @@ fn check_shape(source: &str) {
         ],
         &registry.keys().copied().collect(),
     );
-    let presets: Vec<_> = BUILT_PRESETS.iter().map(|(_, design)| leaves(design, true)).collect();
-    registry::check(&registry, &presets, &built_columns);
-    let mut role_lines = ROLES.lines();
+    let presets: Vec<_> = built.iter().map(|(_, design)| leaves(design, true)).collect();
+    registry::check(built, &registry, &presets, &built_columns);
+    let mut role_lines = role_source.lines();
     let role_columns: Vec<_> = role_lines.next().expect("role header").split('\t').collect();
     assert_eq!(role_columns[..10], columns[..10]);
     let roles: BTreeMap<_, _> = role_lines
@@ -187,9 +187,9 @@ fn check_shape(source: &str) {
         })
         .collect();
     assert!(roles.contains_key("colors.chip"), "missing combobox chip role");
-    assert_eq!(roles.len(), ROLES.lines().skip(1).count(), "duplicate role paths");
-    registry::check(&roles, &presets, &built_columns);
-    let max = BUILT_PRESETS
+    assert_eq!(roles.len(), role_source.lines().skip(1).count(), "duplicate role paths");
+    registry::check(built, &roles, &presets, &built_columns);
+    let max = built
         .iter()
         .map(|(_, preset)| leaves(preset, false).len())
         .max()
@@ -214,45 +214,110 @@ fn check_shape(source: &str) {
             println!("residual {path}");
         }
     }
+    if presets.len() < 6 {
+        return;
+    }
+    let unbuilt: Vec<_> = (2..10).filter(|column| !built_columns.contains(column)).collect();
+    let upstream = |path: &str, compared_with: &str| {
+        if unbuilt.is_empty() {
+            return Vec::new();
+        }
+        let row = registry
+            .get(path)
+            .or_else(|| roles.get(path))
+            .unwrap_or_else(|| panic!("missing sheet evidence for {path} compared with {compared_with}"));
+        let value = &presets[0][path];
+        let (ty, _) = registry::typed_leaf(value);
+        unbuilt
+            .iter()
+            .map(|&column| {
+                let value = row[column];
+                let body = roles.get("text.body").map(|body| body[column]);
+                registry::upstream(path, ty, value, body).unwrap_or_else(|| {
+                    panic!(
+                        "{}: cannot decode {value:?} for {path} compared with {compared_with}",
+                        columns[column]
+                    )
+                })
+            })
+            .collect::<Vec<_>>()
+    };
     let mut findings = Vec::new();
     for path in paths
         .into_iter()
-        .filter(|p| p.starts_with("parts.") || p.starts_with("density."))
+        .filter(|path| path.starts_with("parts.") || path.starts_with("density."))
     {
-        if path.starts_with("parts.") && presets.iter().all(|p| p.get(path) == presets[0].get(path)) {
-            let row = &registry[path.as_str()];
-            // A Sera-only switch is already justified by its eighth sheet. At six, reject a
-            // shared field unless its first actual difference is documented in an unbuilt sheet.
-            let same_in_built_sheets = built_columns.iter().all(|&column| row[column] == row[built_columns[0]]);
-            let varies_upstream = row[2..10].windows(2).any(|pair| pair[0] != pair[1]);
-            if presets.len() < 6 || !(same_in_built_sheets && varies_upstream) {
-                findings.push(format!("{path} shared by all built styles"));
+        let value = &presets[0][path];
+        if path.starts_with("parts.") && presets.iter().all(|preset| preset.get(path) == Some(value)) {
+            let (_, actual) = registry::typed_leaf(value);
+            if upstream(path, "constant").iter().all(|value| value == actual) {
+                findings.push(format!("{path} shared by all eight styles"));
             }
         }
-        if registry
-            .get(path.as_str())
-            .is_some_and(|row| row[12].split_whitespace().any(|tag| tag == "coincidence"))
-        {
-            continue;
-        }
-        for role in presets[0].keys().filter(|p| {
+        for role in presets[0].keys().filter(|key| {
             matches!(
-                p.split('.').next(),
+                key.split('.').next(),
                 Some("size" | "spacing" | "space" | "corners" | "text" | "elevation")
             )
         }) {
             if presets
                 .iter()
-                .all(|p| p.get(path).is_some() && p.get(path) == p.get(role))
+                .all(|preset| preset.get(path).is_some() && preset.get(path) == preset.get(role))
+                && upstream(path, role) == upstream(role, path)
             {
-                findings.push(format!("{path} equals {role} in all built styles"));
+                findings.push(format!("{path} equals {role} in all eight styles"));
             }
         }
     }
-    for finding in &findings {
-        println!("{finding}");
+    assert!(findings.is_empty(), "{}", findings.join("\n"));
+}
+
+#[test]
+#[should_panic(expected = "parts.attachment.insets.xs equals spacing.gap.sm in all eight styles")]
+fn shape_rejects_a_redundant_eight_sheet_field() {
+    let row = REGISTRY
+        .lines()
+        .find(|line| line.starts_with("parts.attachment.insets.xs\t"))
+        .unwrap();
+    let mut cells: Vec<_> = row.split('\t').collect();
+    assert_eq!(cells[9], "has-data-[slot=attachment-media]:p-1.5");
+    cells[9] = "has-data-[slot=attachment-media]:p-1";
+    let mut built = BUILT_PRESETS.to_vec();
+    for (_, preset) in &mut built {
+        preset.parts.attachment.insets.xs = preset.spacing.gap.sm;
     }
-    assert!(presets.len() < 6 || findings.is_empty(), "see design shape report");
+    check_shape(&REGISTRY.replace(row, &cells.join("\t")), ROLES, &built);
+}
+
+#[test]
+#[should_panic(expected = "missing sheet evidence for spacing.gap.sm compared with parts.attachment.insets.xs")]
+fn shape_names_the_residual_and_candidate_when_role_evidence_is_missing() {
+    let roles = ROLES
+        .lines()
+        .filter(|row| !row.starts_with("spacing.gap.sm\t"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    check_shape(REGISTRY, &roles, &BUILT_PRESETS[..6]);
+}
+
+#[test]
+fn sera_inline_label_resolves_the_peer_overrides_over_the_standalone_rules() {
+    let row = REGISTRY
+        .lines()
+        .find(|line| line.starts_with("parts.label.inline\t"))
+        .unwrap();
+    let sera = row.split('\t').nth(9).unwrap();
+    let expected = registry::upstream(
+        "text.label",
+        "TextRole",
+        "text-sm leading-relaxed font-normal",
+        Some("text-sm"),
+    )
+    .expect("standalone reference");
+    assert_eq!(
+        registry::upstream("parts.label.inline", "TextRole", sera, Some("text-sm")).expect("inline role"),
+        expected
+    );
 }
 
 fn validate_schema(sources: &[&'static str], registered: &BTreeSet<&str>) {

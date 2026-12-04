@@ -299,11 +299,7 @@ fn code_block_title(p: CodeBlockProps, leading: Option<Icon>, title: impl Into<S
         });
     let design = use_design();
     let glyph = move || {
-        if p.sm() {
-            design.code_block().title_glyph_small
-        } else {
-            design.code_block().title_glyph
-        }
+        if p.sm() { 14.0 } else { design.code_block().title_glyph }
     };
     let metrics = move || {
         let role = if p.sm() {
@@ -365,7 +361,7 @@ fn code_block_floating_actions(p: CodeBlockProps, buttons: impl IntoIterator<Ite
     let design = use_design();
     let inset = move || {
         if p.sm() {
-            design.code_block().action_inset_small
+            design.space().s2
         } else {
             design.code_block().action_inset
         }

@@ -324,6 +324,6 @@ pub fn input_otp_separator() -> CodePart<Otp> {
         div()
             .named("input-otp-separator")
             .display(Display::Flex)
-            .child(icon(Icon::Minus).size(move || design.otp().separator_glyph)),
+            .child(icon(Icon::Minus).size(move || design.spacing().glyph.lg)),
     )
 }

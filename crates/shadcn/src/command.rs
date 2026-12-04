@@ -272,7 +272,7 @@ pub fn command_input(placeholder: &str) -> gui::ComponentElement {
         .height(move || design.command().input_height)
         .align_items(Align::Center)
         .radius(move || design.command().corner.inset(4.0, t))
-        .padding_left(move || design.command().input_start)
+        .padding_left(move || design.spacing().inset)
         .border(move || if design.flush_menu() { 0.0 } else { 1.0 })
         .border_color(move || t.color(ColorRole::Input).opacity(0.3))
         .background(move || t.color(ColorRole::Input).opacity(0.3))

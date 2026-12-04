@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 
 use crate::design::{
-    AccordionFrame, BUILT_PRESETS, Case, ControlBox, Corner, Design, DrawerFrame, Leading, RadioChecked, SelectPadding,
-    TextRole, TextSize, Tracking,
+    AccordionFrame, Case, ControlBox, Corner, Design, DrawerFrame, Leading, RadioChecked, SelectPadding, TextRole,
+    TextSize, Tracking,
 };
 use crate::theme::{ColorRole, Ink, RadiusStep, ShadowStep, TextStep, Tone};
 
@@ -170,11 +170,24 @@ fn repr(value: impl Debug) -> String {
         .join(" ")
 }
 
-fn text_role(path: &str, cell: &str, d: &Design) -> Option<TextRole> {
+fn text_role(path: &str, cell: &str, body: Option<TextRole>) -> Option<TextRole> {
+    if path == "label.inline" && cell.contains("peer-data-") {
+        let mut peers = ["checkbox", "radio-group-item", "switch"]
+            .map(|slot| {
+                let prefix = format!("peer-data-[slot={slot}]:");
+                let base = cell.split_whitespace().filter(|word| !word.contains(':'));
+                let overrides = cell.split_whitespace().filter_map(|word| word.strip_prefix(&prefix));
+                let effective = base.chain(overrides).collect::<Vec<_>>().join(" ");
+                text_role("label", &effective, body)
+            })
+            .into_iter();
+        let first = peers.next()??;
+        return peers.all(|peer| peer == Some(first)).then_some(first);
+    }
     // Fields without a font-weight utility inherit the normal body weight. Alert
     // titles inherit the alert's text size and leading before applying font-medium.
     let mut role = if matches!(path, "alert.title" | "message.caption") {
-        d.text.body
+        body?
     } else {
         TextRole::step(TextStep::Sm, 400)
     };
@@ -186,6 +199,9 @@ fn text_role(path: &str, cell: &str, d: &Design) -> Option<TextRole> {
         let token = word.rsplit(':').next()?;
         match token {
             "text-muted-foreground" | "text-sidebar-foreground/70" => continue,
+            "normal-case" => role.case = Case::AsWritten,
+            "tracking-normal" => role.tracking = Tracking::Normal,
+            "font-normal" => role.weight = 400,
             "font-medium" => role.weight = 500,
             "font-semibold" => role.weight = 600,
             "leading-none" => role.leading = Leading::None,
@@ -218,6 +234,19 @@ fn text_role(path: &str, cell: &str, d: &Design) -> Option<TextRole> {
         }
         found = true;
     }
+    // An explicit leading utility wins over the default leading supplied by a size.
+    if let Some(leading) = tokens(cell)
+        .filter_map(|word| match word {
+            "leading-none" => Some(Leading::None),
+            "leading-normal" => Some(Leading::Normal),
+            "leading-snug" => Some(Leading::Snug),
+            "leading-relaxed" => Some(Leading::Relaxed),
+            _ => None,
+        })
+        .next_back()
+    {
+        role.leading = leading;
+    }
     found.then_some(role)
 }
 
@@ -240,24 +269,30 @@ fn shadow(path: &str, cell: &str) -> Option<ShadowStep> {
     })
 }
 
-fn scalar(path: &str, cell: &str, d: &Design) -> Option<f32> {
+fn scalar(path: &str, cell: &str, d: Option<&Design>) -> Option<f32> {
     if let Ok(px) = cell.parse() {
         return Some(px);
     }
     if cell == "no override" {
         return Some(match path {
-            "empty.description_top" | "menubar.gap" | "tooltip.side_shift" | "slider.hit_slop" => 0.0,
-            "code_block.title_glyph_small" => d.parts.code_block.title_glyph,
-            "input_group.addon_key.padding_x" => d.parts.kbd.padding_x,
+            "empty.description_top"
+            | "menubar.gap"
+            | "tooltip.side_shift"
+            | "slider.hit_slop"
+            | "slider.thumb_border_width" => 0.0,
+            "input_group.addon_key.padding_x" => d?.parts.kbd.padding_x,
             "button.icon_sm_glyph" | "toggle.small_glyph" => 16.0,
-            "command.input_start" => d.parts.input_group.inline_x,
             _ => return None,
         });
     }
     match path {
+        "input_group.control_beside" => {
+            let start = dimension(cell, "pl-")?;
+            return (start == dimension(cell, "pr-")?).then_some(start);
+        }
         "input.file_button_inset" => {
             let height = cell.split_whitespace().find_map(|t| t.strip_prefix("file:h-"))?;
-            return Some(d.size.sm - px(height)?);
+            return Some(d?.size.sm - px(height)?);
         }
         "input_group.pull_button" | "input_group.pull_kbd" => {
             return dimension(cell, "ml-").or_else(|| dimension(cell, "-ml-").map(|px| -px));
@@ -278,7 +313,8 @@ fn scalar(path: &str, cell: &str, d: &Design) -> Option<f32> {
         "switch.border" | "slider.thumb_border_width" => {
             return match cell {
                 "border" => Some(1.0),
-                "border-0" | "no override" => Some(0.0),
+                "border-2" => Some(2.0),
+                "border-0" => Some(0.0),
                 _ => None,
             };
         }
@@ -354,7 +390,7 @@ fn pair(cell: &str) -> Option<[f32; 2]> {
     Some([dimension(cell, "w-")?, dimension(cell, "h-")?])
 }
 
-fn decode(path: &str, ty: &str, cell: &str, d: &Design) -> Option<String> {
+fn decode(path: &str, ty: &str, cell: &str, d: Option<&Design>, body: Option<TextRole>) -> Option<String> {
     let value = match path {
         "trace.body_leading" => match cell {
             "inherited" => repr(None::<Leading>),
@@ -373,6 +409,15 @@ fn decode(path: &str, ty: &str, cell: &str, d: &Design) -> Option<String> {
             }
             repr(margin)
         }
+        "input_group.inline_x" if cell == "no hook" => repr(0.0_f32),
+        "input_group.block_x" if cell == "no override" => repr(0.0_f32),
+        "command.corner" if cell == "no override" => repr(Corner::None),
+        "badge.height" if cell == "no override" => "intrinsic".into(),
+        "otp.slots" if cell.contains("has-aria-invalid:border-b-destructive") => {
+            repr(crate::design::OtpSlots::Separate {
+                gap: dimension(cell, "gap-")?,
+            })
+        }
         "accordion.frame" => {
             if cell.split_whitespace().any(|t| t == "border") {
                 repr(AccordionFrame::Boxed {
@@ -387,11 +432,23 @@ fn decode(path: &str, ty: &str, cell: &str, d: &Design) -> Option<String> {
             }
         }
         "check.radio_checked" => {
-            let diameter = dimension(cell, "size-")?;
+            let light = cell
+                .split_whitespace()
+                .find_map(|word| px(word.strip_prefix("size-")?))?;
+            let dark = cell.split_whitespace().find_map(|word| word.strip_prefix("dark:size-"));
             if cell.split_whitespace().any(|t| t == "data-checked:bg-primary") {
-                repr(RadioChecked::Filled(diameter))
+                repr(RadioChecked::Filled {
+                    light,
+                    dark: match dark {
+                        Some(size) => px(size)?,
+                        None => light,
+                    },
+                })
             } else if cell.split_whitespace().any(|t| t == "data-checked:border-foreground") {
-                repr(RadioChecked::Dot(diameter))
+                if dark.is_some() {
+                    return None;
+                }
+                repr(RadioChecked::Dot(light))
             } else {
                 return None;
             }
@@ -421,22 +478,28 @@ fn decode(path: &str, ty: &str, cell: &str, d: &Design) -> Option<String> {
         "questionnaire.rest" if cell == "no override" => repr(Tone::of(Ink::Clear)),
         "field_layout.title" => repr(field_title(cell)?),
         "input_group.addon_key.fill" if cell == "no override" => repr(Tone::role(ColorRole::Muted)),
+        "slider.thumb_border" if matches!(cell, "no override" | "border-none") => repr(Tone::of(Ink::Clear)),
+        "slider.thumb_rest_ring" => repr(match cell {
+            "no override" => Tone::CLEAR,
+            "ring-black/10 ring-1" => Tone::of(Ink::Fixed(gui::Color::BLACK.opacity(0.1))),
+            _ => return None,
+        }),
         "choice_card.checked_border" if cell == "no override" => repr(Tone::role(ColorRole::Border)),
-        "card.body" => repr(Some(text_role(path, cell, d)?)),
-        "kbd.text" => repr(text_role(path, cell, d)?.size),
-        "item.xs.description_size" if cell == "no override" => match d.text.body.size {
+        "card.body" => repr(Some(text_role(path, cell, body)?)),
+        "kbd.text" => repr(text_role(path, cell, body)?.size),
+        "item.xs.description_size" if cell == "no override" => match body?.size {
             TextSize::Step(step) => repr(step),
             _ => return None,
         },
         "item.xs.description_size" => {
             let text = tokens(cell).find(|t| t.starts_with("text-"))?;
-            match text_role(path, text, d)?.size {
+            match text_role(path, text, body)?.size {
                 TextSize::Step(step) => repr(step),
                 _ => return None,
             }
         }
         "item.description_leading" if cell == "no override" => repr(Leading::Step),
-        "item.description_leading" => repr(text_role(path, cell, d)?.leading),
+        "item.description_leading" => repr(text_role(path, cell, body)?.leading),
         "menu.frame" => match cell {
             "no override" => "Flush",
             "p-1" | "p-1.5" => "Padded",
@@ -478,18 +541,18 @@ fn decode(path: &str, ty: &str, cell: &str, d: &Design) -> Option<String> {
         "input_group.button_sm" => match cell {
             "no hook" => repr(None::<ControlBox>),
             "gap-1" => repr(Some(ControlBox {
-                height: d.size.default_size,
-                padding_x: d.spacing.control_x.default_size,
-                corner: d.corners.control.default_size,
+                height: d?.size.default_size,
+                padding_x: d?.spacing.control_x.default_size,
+                corner: d?.corners.control.default_size,
             })),
             _ => return None,
         },
         _ if ty == "Tone" => repr(tone(cell)?),
-        _ if ty == "TextRole" => repr(text_role(path, cell, d)?),
+        _ if ty == "TextRole" => repr(text_role(path, cell, body)?),
         _ if ty == "ShadowStep" => repr(shadow(path, cell)?),
         _ if ty == "Corner" => repr(match (path, cell) {
-            ("code_block.corner_small", "no override") => d.parts.code_block.corner,
-            ("input_group.button_xs.corner", "no override") => d.corners.control.default_size,
+            ("code_block.corner_small", "no override") => d?.parts.code_block.corner,
+            ("input_group.button_xs_corner", "no override") => d?.corners.control.default_size,
             _ => radius(tokens(cell).next_back()?)?,
         }),
         _ if ty == "f32" => repr(scalar(path, cell, d)?),
@@ -499,18 +562,61 @@ fn decode(path: &str, ty: &str, cell: &str, d: &Design) -> Option<String> {
     Some(value)
 }
 
-pub(super) fn check(rows: &BTreeMap<&str, Vec<&str>>, presets: &[BTreeMap<String, String>], columns: &[usize]) {
+/// Decode a pinned sheet before a production Design for it exists. Inherited text
+/// uses that sheet's registered body role. Other dependencies must be explicit.
+pub(super) fn upstream(key: &str, ty: &str, cell: &str, body_cell: Option<&str>) -> Option<String> {
+    let body = body_cell.and_then(|cell| text_role("text.body", cell, None));
+    let path = key.strip_prefix("parts.").unwrap_or(key);
+    decode(path, ty, cell, None, body)
+}
+
+#[test]
+fn checked_radio_cells_include_the_treatment_and_each_scheme() {
+    let cells: Vec<_> = super::REGISTRY
+        .lines()
+        .find(|row| row.starts_with("parts.check.radio_checked\t"))
+        .unwrap()
+        .split('\t')
+        .collect();
+    for (style, cell) in ["vega", "nova", "maia", "lyra", "mira", "luma", "rhea", "sera"]
+        .into_iter()
+        .zip(&cells[2..10])
+    {
+        let expected = match style {
+            "sera" => RadioChecked::Dot(8.0),
+            "luma" | "rhea" => RadioChecked::Filled { light: 8.0, dark: 10.0 },
+            _ => RadioChecked::Filled { light: 8.0, dark: 8.0 },
+        };
+        assert_eq!(
+            decode("check.radio_checked", "RadioChecked", cell, None, None),
+            Some(repr(expected)),
+            "{style}"
+        );
+    }
+}
+
+pub(super) fn typed_leaf(full: &str) -> (&str, &str) {
+    if full.starts_with('[') {
+        let end = full.split_inclusive(']').next().expect("array type").len();
+        (&full[..end], full[end..].trim_start())
+    } else {
+        full.split_once(' ').expect("typed leaf")
+    }
+}
+
+pub(super) fn check(
+    built: &[(&str, Design)],
+    rows: &BTreeMap<&str, Vec<&str>>,
+    presets: &[BTreeMap<String, String>],
+    columns: &[usize],
+) {
     let mut errors = Vec::new();
-    for (i, (style, design)) in BUILT_PRESETS.iter().enumerate() {
+    for (i, (style, design)) in built.iter().enumerate() {
         for (&key, row) in rows {
             let path = key.strip_prefix("parts.").unwrap_or(key);
             let cell = row[columns[i]];
             let full = &presets[i][key];
-            let (ty, actual) = if full.starts_with('[') {
-                full.split_at(full.split_inclusive(']').next().unwrap().len())
-            } else {
-                full.split_once(' ').unwrap()
-            };
+            let (ty, actual) = typed_leaf(full);
             // The select may inherit its field inset or hold the same length directly.
             let actual = if path == "select.trigger_x" {
                 repr(match design.parts.select.trigger_x {
@@ -520,7 +626,7 @@ pub(super) fn check(rows: &BTreeMap<&str, Vec<&str>>, presets: &[BTreeMap<String
             } else {
                 actual.to_owned()
             };
-            match decode(path, ty, cell, design) {
+            match decode(path, ty, cell, Some(design), Some(design.text.body)) {
                 Some(expected) if actual.trim() != expected => {
                     errors.push(format!("{style} {key}: {cell:?} requires {expected}, got {actual}"));
                 }

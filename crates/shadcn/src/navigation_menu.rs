@@ -217,7 +217,7 @@ pub fn navigation_menu_trigger_style(open: bool) -> Div {
 fn trigger_look(d: Div, open: impl Fn() -> bool + Copy + 'static) -> Div {
     let t = use_theme();
     let design = crate::use_design();
-    d.provide_content(t.bind_text(move || design.nav().trigger_text))
+    d.provide_content(t.bind_text(move || design.text().body.weight(500)))
         .display(Display::Flex)
         .inline(true)
         // The base navigation trigger sets h-9 in every style.

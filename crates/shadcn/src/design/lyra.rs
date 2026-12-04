@@ -190,9 +190,6 @@ pub const LYRA: Design = Design {
             group_gap: 20.0,
             legend_margin: 10.0,
         },
-        number_field: super::NumberFieldParts {
-            shadow: ShadowStep::None,
-        },
         button: super::ButtonParts { icon_sm_glyph: 16.0 },
         item: super::ItemParts {
             padding: [12.0, 10.0],
@@ -280,7 +277,7 @@ pub const LYRA: Design = Design {
             },
             radio_gap: 8.0,
             corner: Corner::None,
-            radio_checked: RadioChecked::Filled(8.0),
+            radio_checked: RadioChecked::Filled { light: 8.0, dark: 8.0 },
         },
         close: CloseParts {
             dialog: 8.0,
@@ -289,12 +286,10 @@ pub const LYRA: Design = Design {
         code_block: CodeBlockParts {
             corner_small: Corner::None,
             action_inset: 8.0,
-            action_inset_small: 6.0,
             corner: Corner::None,
             inset: 12.0,
             inset_small: 8.0,
             title_glyph: 14.0,
-            title_glyph_small: 14.0,
         },
         combobox: super::ComboboxParts {
             chips_inset: 4.0,
@@ -306,7 +301,6 @@ pub const LYRA: Design = Design {
             item_in_dialog: Corner::None,
             input_height: 32.0,
             corner: Corner::None,
-            input_start: 8.0,
             item_padding: [8.0, 8.0],
             heading_text: TextRole::step(TextStep::Xs, NORMAL),
             heading_padding: [8.0, 6.0],
@@ -348,11 +342,8 @@ pub const LYRA: Design = Design {
                 fill: Tone::role(Muted),
                 padding_x: 4.0,
             },
-            button_xs: ControlBox {
-                height: 24.0,
-                padding_x: 6.0,
-                corner: Corner::None,
-            },
+            button_xs_height: 24.0,
+            button_xs_corner: Corner::None,
             icon_sm_size: 28.0,
             icon_xs_corner: Corner::None,
             button_sm: Some(ControlBox {
@@ -384,7 +375,6 @@ pub const LYRA: Design = Design {
             padding: 4.0,
             corner: Corner::None,
             height: 32.0,
-            trigger_text: TextRole::step(TextStep::Xs, MEDIUM),
             trigger_padding: [6.0, 3.2],
             trigger_corner: Corner::None,
         },
@@ -392,7 +382,6 @@ pub const LYRA: Design = Design {
             link_padding: [8.0; 2],
             link_gap: 8.0,
             trigger_padding: [10.0, 6.0],
-            trigger_text: TextRole::step(TextStep::Xs, MEDIUM),
             viewport: Corner::None,
             padding: 4.0,
             padding_right: 4.0,
@@ -406,7 +395,6 @@ pub const LYRA: Design = Design {
         },
         otp: OtpParts {
             slots: OtpSlots::Joined,
-            separator_glyph: 16.0,
         },
         popover: super::PopoverParts { corner: Corner::None },
         questionnaire: super::QuestionnaireParts {
@@ -419,7 +407,6 @@ pub const LYRA: Design = Design {
             shortcut_corner: Corner::None,
             shortcut_size: 16.0,
             action_gap: 6.0,
-            shadow: ShadowStep::None,
             rest: Tone::of(Ink::Clear),
             hover: Tone::of(Ink::Alpha(Muted, 0.5)),
             checked: Tone::role(Muted),
@@ -456,6 +443,7 @@ pub const LYRA: Design = Design {
             thumb_shadow: ShadowStep::None,
             track: 4.0,
             thumb: [12.0, 12.0],
+            thumb_rest_ring: Tone::CLEAR,
             thumb_ring: 1.0,
             hit_slop: 8.0,
         },

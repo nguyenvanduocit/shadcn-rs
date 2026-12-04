@@ -1,2 +1,29 @@
 path	hook	vega	nova	maia	lyra	mira	luma	rhea	sera	note
 colors.chip	cn-combobox-chip	bg-muted	bg-muted	bg-muted-foreground/10	bg-muted	bg-muted-foreground/10	bg-input dark:bg-input/60	bg-input dark:bg-input/60	bg-muted	React @apply 349/349/349/328/349/290/290/340
+corners.modal	cn-dialog-content	rounded-xl	rounded-xl	rounded-4xl	rounded-none	rounded-xl	rounded-4xl	rounded-[min(var(--radius-4xl),24px)]	rounded-none	React 45bbf9ba
+corners.popup	cn-dropdown-menu-content	rounded-md	rounded-lg	rounded-2xl	rounded-none	rounded-lg	rounded-3xl	rounded-2xl	rounded-none	React 45bbf9ba
+elevation.control	cn-button-variant-outline	shadow-xs	none	none	none	none	none	none	none	React 45bbf9ba
+elevation.modal.shadow	cn-dialog-content	none	none	none	none	none	shadow-xl	shadow-xl	shadow-md	React 45bbf9ba
+size.xs	cn-button-size-xs	h-6	h-6	h-6	h-6	h-5	h-6	h-6	h-7	React 45bbf9ba
+space.s1_5	cn-breadcrumb-item	gap-1.5	gap-1	gap-1.5	gap-1	gap-1	gap-1.5	gap-1.5	gap-1.5	React 45bbf9ba
+space.s2	cn-code-block-actions (small)	top-2	top-1.5	top-2	top-1.5	top-1.5	top-2	top-2	top-2	React 45bbf9ba, small direct actions use the compact or regular step for both top and end
+space.s6	cn-dialog-content	p-6	p-4	p-6	p-4	p-4	p-6	p-6	p-6	React 45bbf9ba
+spacing.beside_icon.default_size	cn-button-size-default	has-data-[icon=inline-start]:pl-2	has-data-[icon=inline-start]:pl-2	has-data-[icon=inline-start]:pl-2.5	has-data-[icon=inline-start]:pl-2	has-data-[icon=inline-start]:pl-1.5	has-data-[icon=inline-start]:pl-2.5	has-data-[icon=inline-start]:pl-2.5	has-data-[icon=inline-start]:pl-4	React 45bbf9ba
+spacing.beside_icon.lg	cn-button-size-lg	has-data-[icon=inline-start]:pl-2	has-data-[icon=inline-start]:pl-2	has-data-[icon=inline-start]:pl-3	has-data-[icon=inline-start]:pl-2	has-data-[icon=inline-start]:pl-2	has-data-[icon=inline-start]:pl-3	has-data-[icon=inline-start]:pl-3	has-data-[icon=inline-start]:pl-5	React 45bbf9ba
+spacing.beside_icon.sm	cn-button-size-sm	has-data-[icon=inline-start]:pl-1.5	has-data-[icon=inline-start]:pl-1.5	has-data-[icon=inline-start]:pl-2	has-data-[icon=inline-start]:pl-1.5	has-data-[icon=inline-start]:pl-1.5	has-data-[icon=inline-start]:pl-2	has-data-[icon=inline-start]:pl-2	has-data-[icon=inline-start]:pl-3	React 45bbf9ba
+spacing.beside_icon.xs	cn-button-size-xs	has-data-[icon=inline-start]:pl-1.5	has-data-[icon=inline-start]:pl-1.5	has-data-[icon=inline-start]:pl-2	has-data-[icon=inline-start]:pl-1.5	has-data-[icon=inline-start]:pl-1.5	has-data-[icon=inline-start]:pl-2	has-data-[icon=inline-start]:pl-2	has-data-[icon=inline-start]:pl-2	React 45bbf9ba
+spacing.control_x.default_size	cn-button-size-default	px-2.5	px-2.5	px-3	px-2.5	px-2	px-3	px-3	px-6	React 45bbf9ba
+spacing.control_x.lg	cn-button-size-lg	px-2.5	px-2.5	px-4	px-2.5	px-2.5	px-4	px-4	px-8	React 45bbf9ba
+spacing.control_x.sm	cn-button-size-sm	px-2.5	px-2.5	px-3	px-2.5	px-2	px-3	px-3	px-4	React 45bbf9ba
+spacing.control_x.xs	cn-button-size-xs	px-2	px-2	px-2.5	px-2	px-2	px-2.5	px-2.5	px-3	React 45bbf9ba
+spacing.gap.default_size	cn-button-size-default	gap-1.5	gap-1.5	gap-1.5	gap-1.5	gap-1	gap-1.5	gap-1.5	gap-1.5	React 45bbf9ba
+spacing.gap.lg	cn-button-size-lg	gap-1.5	gap-1.5	gap-1.5	gap-1.5	gap-1	gap-1.5	gap-1.5	gap-1.5	React 45bbf9ba
+spacing.gap.sm	cn-button-size-sm	gap-1	gap-1	gap-1	gap-1	gap-1	gap-1	gap-1	gap-1	React 45bbf9ba
+spacing.gap.xs	cn-button-size-xs	gap-1	gap-1	gap-1	gap-1	gap-1	gap-1	gap-1	gap-1	React 45bbf9ba
+spacing.glyph.lg	cn-button + cn-button-size-lg	[&_svg:not([class*='size-'])]:size-4	[&_svg:not([class*='size-'])]:size-4	[&_svg:not([class*='size-'])]:size-4	[&_svg:not([class*='size-'])]:size-4	[&_svg:not([class*='size-'])]:size-4	[&_svg:not([class*='size-'])]:size-4	[&_svg:not([class*='size-'])]:size-4	[&_svg:not([class*='size-'])]:size-3.5	React 45bbf9ba
+spacing.inset	cn-table-cell	p-2	p-2	p-3	p-2	p-2	p-3	p-2	p-3	React 45bbf9ba
+text.body	cn-alert	text-sm	text-sm	text-sm	text-xs	text-xs/relaxed	text-sm	text-sm	text-sm	React 45bbf9ba
+text.control.default_size	cn-button + cn-button-size-default	text-sm font-medium	text-sm font-medium	text-sm font-medium	text-xs font-medium	text-xs/relaxed font-medium	text-sm font-medium	text-sm font-medium	text-xs font-semibold uppercase tracking-widest	React 45bbf9ba, effective role
+text.control.lg	cn-button + cn-button-size-lg	text-sm font-medium	text-sm font-medium	text-sm font-medium	text-xs font-medium	text-xs/relaxed font-medium	text-sm font-medium	text-sm font-medium	text-xs font-semibold uppercase tracking-widest	React 45bbf9ba, effective role
+text.control.xs	cn-button + cn-button-size-xs	text-xs font-medium	text-xs font-medium	text-xs font-medium	text-xs font-medium	text-[0.625rem] font-medium	text-xs font-medium	text-xs font-medium	text-xs font-semibold uppercase tracking-widest	React 45bbf9ba, effective role
+text.label	cn-label	text-sm leading-none font-medium	text-sm leading-none font-medium	text-sm leading-none font-medium	text-xs leading-none	text-xs/relaxed leading-none font-medium	text-sm leading-none font-medium	text-sm leading-none font-medium	text-xs leading-relaxed font-semibold uppercase tracking-wide	React 45bbf9ba, effective role

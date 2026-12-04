@@ -150,7 +150,7 @@ pub fn menubar_menu() -> BarMenu {
 pub fn menubar_trigger(label: &str) -> MenuTrigger<MenubarMenu> {
     let design = crate::use_design();
     let theme = crate::use_theme();
-    let role = move || design.menubar().trigger_text;
+    let role = move || design.text().body.weight(500);
     let root = div()
         .provide_content(theme.bind_text(role))
         .named("menubar-trigger")

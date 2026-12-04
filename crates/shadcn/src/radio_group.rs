@@ -15,6 +15,7 @@ use primitives::{Availability, use_direction};
 use crate::design::RadioChecked;
 use crate::focus::StateLook;
 use crate::form::Prop;
+use crate::theme::Ink;
 
 type MakeRow = std::rc::Rc<dyn Fn(RadioGroup<String>, Prop<bool>) -> Element>;
 
@@ -132,7 +133,7 @@ fn radio(checked: gui::Computed<bool>) -> Div {
     let t = crate::use_theme();
     let design = crate::use_design();
     let i = Interaction::new();
-    let filled = move || matches!(design.check().radio_checked, RadioChecked::Filled(_));
+    let filled = move || matches!(design.check().radio_checked, RadioChecked::Filled { .. });
     gui::stack(|lay| {
         lay.show(
             move || checked.get(),
@@ -148,7 +149,11 @@ fn radio(checked: gui::Computed<bool>) -> Div {
                         .pass_through()
                         .radius(9999.0)
                         .size(move || match design.check().radio_checked {
-                            RadioChecked::Filled(size) | RadioChecked::Dot(size) => size,
+                            RadioChecked::Filled { light, dark } => match t.scheme() {
+                                crate::theme::Scheme::Light => light,
+                                crate::theme::Scheme::Dark => dark,
+                            },
+                            RadioChecked::Dot(size) => size,
                         })
                         .background(move || {
                             if filled() {
@@ -171,11 +176,14 @@ fn radio(checked: gui::Computed<bool>) -> Div {
     .border(1.0)
     .text_color(move || t.colors().primary)
     .background(move || {
-        let t = t.colors();
-        if checked.get() && filled() {
-            t.primary
-        } else if t.dark {
-            t.input.opacity(0.3)
+        if !checked.get() {
+            return t.ink(design.check().off);
+        }
+        let colors = t.colors();
+        if filled() {
+            colors.primary
+        } else if colors.dark {
+            colors.input.opacity(0.3)
         } else {
             Color::TRANSPARENT
         }
@@ -189,12 +197,106 @@ fn radio(checked: gui::Computed<bool>) -> Div {
             .color(Color::BLACK.opacity(0.05)),
     )
     .bound_focus_ring(i, move || {
-        if checked.get() && filled() {
-            t.colors().primary
-        } else {
+        if checked.get() {
+            if filled() { t.colors().primary } else { t.colors().input }
+        } else if design.check().off.light == Ink::Clear {
             t.colors().input
+        } else {
+            Color::TRANSPARENT
         }
     })
     .dim_disabled(i, 0.5)
     .cursor_disabled(i)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design::{LUMA, LYRA, MAIA, MIRA, NOVA, VEGA};
+    use crate::theme::Scheme;
+    use gui::{Scenario, ScenarioError};
+
+    #[test]
+    fn checked_dot_follows_the_scheme_on_the_mounted_radio() -> Result<(), ScenarioError> {
+        let mut scene = Scenario::measuring(
+            || {
+                radio_group()
+                    .default_value("choice")
+                    .item("choice", |control, _| control)
+                    .into_element()
+            },
+            80,
+            60,
+            1.0,
+        )?;
+        let mut id = None;
+        for (preset, dark) in [(LUMA, 10.0), (VEGA, 8.0)] {
+            scene.act(preset.name, || crate::use_design().set(preset));
+            for (scheme, diameter) in [(Scheme::Light, 8.0), (Scheme::Dark, dark), (Scheme::Light, 8.0)] {
+                scene.act("radio scheme", || crate::use_theme().update(|t| t.scheme = scheme));
+                scene.settle()?;
+                let dot = scene
+                    .last()
+                    .nodes
+                    .iter()
+                    .find(|n| n.name == Some("radio-group-indicator"))
+                    .expect("checked dot");
+                let bounds = dot.bounds(gui::inspect::OUTSIDE);
+                assert_eq!((bounds.width, bounds.height), (diameter, diameter), "{scheme:?}");
+                assert_eq!(*id.get_or_insert(dot.id), dot.id);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unchecked_radio_follows_mounted_preset_and_scheme() -> Result<(), ScenarioError> {
+        let mut scene = Scenario::measuring(
+            || radio_group().item("choice", |control, _| control).into_element(),
+            80,
+            60,
+            1.0,
+        )?;
+        scene.settle()?;
+        let design = crate::use_design();
+        let theme = crate::use_theme();
+        let radio = |scene: &Scenario| {
+            let node = scene
+                .last()
+                .nodes
+                .iter()
+                .find(|node| node.name == Some("radio-group-item"))
+                .expect("mounted radio");
+            (node.id, node.look.background, node.look.border_color)
+        };
+        let id = radio(&scene).0;
+        for (preset, fill, border) in [
+            (VEGA, [0.0, 0.3], true),
+            (NOVA, [0.0, 0.3], true),
+            (MAIA, [0.0, 0.3], true),
+            (LYRA, [0.0, 0.3], true),
+            (MIRA, [0.0, 0.3], true),
+            (LUMA, [0.9, 0.9], false),
+        ] {
+            let name = preset.name;
+            scene.act(name, || design.set(preset));
+            for (scheme, opacity) in [Scheme::Light, Scheme::Dark].into_iter().zip(fill) {
+                scene.act("radio scheme", || theme.update(|value| value.scheme = scheme));
+                scene.settle()?;
+                let input = theme.colors().input;
+                let expected_fill = if opacity == 0.0 {
+                    Color::TRANSPARENT
+                } else {
+                    input.opacity(opacity)
+                };
+                let expected_border = if border { input } else { Color::TRANSPARENT };
+                assert_eq!(
+                    radio(&scene),
+                    (id, Some(expected_fill), Some(expected_border)),
+                    "{name} in {scheme:?}"
+                );
+            }
+        }
+        Ok(())
+    }
 }

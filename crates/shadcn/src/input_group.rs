@@ -619,14 +619,13 @@ pub fn input_group_button<V, S>(
 
 fn size_button(b: Style, size: InputGroupButtonSize, th: crate::ThemeHandle, design: crate::DesignHandle) -> Style {
     let parts = design.input_group();
-    let (xs, sm) = (parts.button_xs, parts.button_sm);
     match size {
         InputGroupButtonSize::Xs => b
-            .height(xs.height)
+            .height(parts.button_xs_height)
             .gap(4.0)
-            .padding_x(xs.padding_x)
-            .radius(th.corner(xs.corner)),
-        InputGroupButtonSize::Sm => match sm {
+            .padding_x(design.spacing().gap.default_size)
+            .radius(th.corner(parts.button_xs_corner)),
+        InputGroupButtonSize::Sm => match parts.button_sm {
             Some(sm) => b
                 .height(sm.height)
                 .padding_x(sm.padding_x)
@@ -659,6 +658,44 @@ mod tests {
     use super::*;
     use crate::design::{LYRA, MAIA, NOVA, VEGA};
     use gui::{Scenario, Signal};
+
+    #[test]
+    fn xs_button_padding_tracks_the_default_gap_on_the_mounted_button() -> Result<(), gui::ScenarioError> {
+        let mut scene = Scenario::measuring(
+            || {
+                input_group_button(ButtonVariant::Ghost, InputGroupButtonSize::Xs)
+                    .child(gui::text("Add"))
+                    .into_element()
+            },
+            180,
+            48,
+            1.0,
+        )?;
+        let geometry = |scene: &Scenario| {
+            let button = scene
+                .last()
+                .nodes
+                .iter()
+                .find(|n| n.name == Some("input-group-button"))
+                .expect("mounted button");
+            let bounds = button.bounds(gui::inspect::OUTSIDE);
+            let content = button.content_box(gui::inspect::OUTSIDE);
+            (
+                button.id,
+                content.x - bounds.x,
+                bounds.x + bounds.width - content.x - content.width,
+            )
+        };
+        scene.act("set Vega", || use_design().set(VEGA));
+        scene.settle()?;
+        let (id, start, end) = geometry(&scene);
+        scene.act("increase the default gap", || {
+            use_design().update(|d| d.spacing.gap.default_size += 4.0);
+        });
+        scene.settle()?;
+        assert_eq!(geometry(&scene), (id, start + 4.0, end + 4.0));
+        Ok(())
+    }
 
     #[test]
     fn block_addon_edges_follow_the_control_and_facing_border() -> Result<(), gui::ScenarioError> {

@@ -7,7 +7,7 @@ use crate::form::Prop;
 use crate::motion::popper;
 use crate::select::SelectModel;
 use gui::prelude::*;
-use gui::style::Origin;
+use gui::style::{BackgroundClip, Origin};
 use gui::value::IntoValue;
 use gui::{Bind, Color, Div, Element, Icon, Model, Positioning, Side, SideAlign, TextField, div, icon, text_input};
 use primitives::combobox::{Combobox, ComboboxConfig};
@@ -220,6 +220,7 @@ fn inline_field<M: SelectModel>(
         })
         .gap(4.0)
         .when(M::MULTIPLE, |d| {
+            let d = d.background_clip(BackgroundClip::PaddingBox);
             d.flex_wrap(true).child(gui::component::each(
                 move || value.get().values(),
                 Clone::clone,

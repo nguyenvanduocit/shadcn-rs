@@ -345,7 +345,7 @@ pub const STYLES: [(&str, &str, Option<&Design>); 8] = [
     ("maia", "MAIA", Some(&shadcn::design::MAIA)),
     ("lyra", "LYRA", Some(&shadcn::design::LYRA)),
     ("mira", "MIRA", Some(&shadcn::design::MIRA)),
-    ("luma", "LUMA", None),
+    ("luma", "LUMA", Some(&shadcn::design::LUMA)),
     ("rhea", "RHEA", None),
     ("sera", "SERA", None),
 ];
