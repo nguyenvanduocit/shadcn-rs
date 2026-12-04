@@ -1317,6 +1317,31 @@ fn voice_first_mic_opened_by_the_caller_runs_its_time_too() {
 }
 
 #[test]
+fn voice_first_time_stops_with_the_composer_when_it_leaves_while_listening() {
+    let shown = Rc::new(OnceCell::new());
+    let seen = shown.clone();
+    let mut s = mount_sized(720, 420, move || {
+        let on = *seen.get_or_init(|| Signal::new(true));
+        gui::div().padding(20.0).child(gui::component::show(
+            move || on.get(),
+            move || cmp::voice_first_composer(cmp::VoiceFirstComposerProps::default()).default_listening(true),
+        ))
+    });
+    step(&mut s, 1050);
+    assert_eq!(text_in(&s, "voice-first-time").as_deref(), Some("0:01"));
+    let on: Signal<bool> = *shown.get().expect("mounted");
+    // Mid-second: the next tick is due after the composer has gone.
+    step(&mut s, 400);
+    act(&mut s, || on.set(false));
+    assert!(!has(&s, "voice-first-time"));
+    step(&mut s, 2500);
+    assert!(
+        !has(&s, "voice-first-composer"),
+        "it stays gone and its time no longer ticks"
+    );
+}
+
+#[test]
 fn voice_first_shows_settled_words_and_the_ones_still_heard_and_type_takes_both() {
     let rig = Voice::default();
     let mut s = rig.mount();

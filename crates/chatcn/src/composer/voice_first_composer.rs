@@ -18,6 +18,7 @@
 //! Motion: the circle widens into the pill over 280 ms on the kit's ease out; the time, waveform and stop fade in
 //! 75 ms later. Reduced motion snaps the shape, keeps the fades and holds the waveform at rest.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -425,18 +426,30 @@ impl IntoElement for VoiceFirstComposer {
                 attachments: attachments.clone(),
             };
             // The time runs while the mic is open, a tick a second.
-            let timer: Signal<Option<TimerId>> = Signal::new(None);
+            // The timer id and whether the composer is gone live outside the reactive graph: a cleanup runs after
+            // the scope's signals are freed, so it cannot read a signal.
+            let timer: Rc<Cell<Option<TimerId>>> = Rc::new(Cell::new(None));
+            let gone = Rc::new(Cell::new(false));
             let (clock_v, open_v) = (v.clone(), v.clone());
-            let tick: Rc<dyn Fn()> = Rc::new(move || clock_v.elapsed.update(|s| *s = s.saturating_add(1)));
+            let tick: Rc<dyn Fn()> = {
+                let gone = Rc::clone(&gone);
+                Rc::new(move || {
+                    if !gone.get() {
+                        clock_v.elapsed.update(|s| *s = s.saturating_add(1));
+                    }
+                })
+            };
             // One timer at most: whatever changes, the old one goes and, listening, the next second is due.
-            let run = move |on: bool| {
-                if let Some(id) = timer.get_untracked() {
-                    clock::cancel(id);
-                    timer.set(None);
-                }
-                if on {
-                    let tick = Rc::clone(&tick);
-                    timer.set(Some(clock::after(Duration::from_secs(1), move || tick())));
+            let run = {
+                let (timer, gone) = (Rc::clone(&timer), Rc::clone(&gone));
+                move |on: bool| {
+                    if let Some(id) = timer.take() {
+                        clock::cancel(id);
+                    }
+                    if on && !gone.get() {
+                        let tick = Rc::clone(&tick);
+                        timer.set(Some(clock::after(Duration::from_secs(1), move || tick())));
+                    }
                 }
             };
             let (elapsed, levels) = (v.elapsed, v.levels);
@@ -457,7 +470,8 @@ impl IntoElement for VoiceFirstComposer {
             );
             first(gui::untracked(|| v.listening()));
             gui::on_cleanup(move || {
-                if let Some(id) = timer.get_untracked() {
+                gone.set(true);
+                if let Some(id) = timer.take() {
                     clock::cancel(id);
                 }
             });

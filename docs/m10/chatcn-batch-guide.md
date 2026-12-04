@@ -143,6 +143,9 @@ plus those shared files with `guard.py claim`.
 - Controlled means the owner decides: a local flag never overrides the controlled value, and model changes flow into
   mounted fields. One timer per behaviour, cancelled on pause or close.
 - Caches keyed by id (measured bounds, per-row state) are pruned when the id leaves the data.
+- Never pass a callback through a `Computed` or memoized props: `Callback::eq` is always true (issue 288), so the
+  copy goes stale. Read handlers from the live props at call time.
+- Shared helpers are imported, never copied; if one is private, make it `pub(crate)` in its home module.
 - Format and parse pairs round-trip for every form the formatter emits. Searches (next runs, matches) are bounded by
   the data's own structure, not an arbitrary cap that silently returns fewer results. Time zones are typed rules
   (standard offset plus DST rule), never one fixed offset for a zone that changes.
