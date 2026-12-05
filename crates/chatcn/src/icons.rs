@@ -26,4 +26,10 @@ glyphs! {
     hand, HAND => "hand",
     /// A wrench: a tool with no icon of its own.
     wrench, WRENCH => "wrench",
+    /// A triangle pointing on: run.
+    play, PLAY => "play",
+    /// A line falling to the right: a drop.
+    trending_down, TRENDING_DOWN => "trending-down",
+    /// A stack of discs: a database.
+    database, DATABASE => "database",
 }
