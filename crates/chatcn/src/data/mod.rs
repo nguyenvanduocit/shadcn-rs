@@ -3,8 +3,9 @@
 //!
 //! A batch adds, per element, one private `mod <element>;` and one `pub use` naming its public items (no globs).
 
+// Shared with other categories (evals, observability) that draw charts and cards the same way.
 #[macro_use]
-mod parts;
+pub(crate) mod parts;
 
 mod ai_spreadsheet;
 pub use ai_spreadsheet::{

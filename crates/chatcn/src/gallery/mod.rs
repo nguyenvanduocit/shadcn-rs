@@ -10,6 +10,7 @@
 //! [`FOUNDATION`] and the batches' [`ELEMENTS`].
 
 pub mod agents;
+pub mod chat_layouts;
 pub mod code;
 pub mod composer;
 pub mod content;
@@ -110,6 +111,10 @@ pub const PAGES: &[Category] = &[
     Category {
         title: "Playground",
         pages: playground::PAGES,
+    },
+    Category {
+        title: "Chat layouts",
+        pages: chat_layouts::PAGES,
     },
     Category {
         title: "Data",

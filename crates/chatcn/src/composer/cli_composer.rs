@@ -165,6 +165,7 @@ pub struct CliComposer {
     history: Bind<Vec<String>>,
     text: Option<Model<String>>,
     default_text: String,
+    auto_focus: bool,
 }
 
 /// A terminal style composer.
@@ -174,10 +175,17 @@ pub fn cli_composer(props: CliComposerProps) -> CliComposer {
         history: Bind::default_value(Vec::new()),
         text: None,
         default_text: String::new(),
+        auto_focus: false,
     }
 }
 
 impl CliComposer {
+    /// Focus the editor when the composer mounts.
+    pub(crate) fn auto_focus(mut self, auto_focus: bool) -> Self {
+        self.auto_focus = auto_focus;
+        self
+    }
+
     /// The history (oldest first) is the caller's, both ways.
     pub fn history(mut self, history: impl Into<Model<Vec<String>>>) -> Self {
         self.history = self.history.with_model(history);
@@ -481,11 +489,20 @@ impl IntoElement for CliComposer {
             history,
             text: text_model,
             default_text,
+            auto_focus,
         } = self;
         once::component(move || {
             let c = use_chatcn();
             let draft = text_model.clone().unwrap_or_else(|| Model::local(default_text.clone()));
             let field = TextField::new(draft.get_untracked());
+            if auto_focus {
+                let disabled = props.input.disabled.clone();
+                gui::on_mounted(move || {
+                    if !crate::read(&disabled) {
+                        field.focus.focus();
+                    }
+                });
+            }
             let cli = Cli {
                 c,
                 props: Rc::new(props.clone()),

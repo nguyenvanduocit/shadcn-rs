@@ -1,7 +1,7 @@
 # chatcn progress
 
 Order: F, then batches in chatcn-batches.tsv order, at most 3 CHATCN tasks active (D184). Brief for all batches:
-[chatcn-batch-brief.md](chatcn-batch-brief.md). Elements committed: 3 + 14 + 9 + 19 + 16 + 29 + 19 + 10 + 15 + 17 + 8 + 7 + 8 + 17 + 19 + 20 + 19 = 249 of 847 (plus the 3 primitives;
+[chatcn-batch-brief.md](chatcn-batch-brief.md). Elements committed: 3 + 14 + 9 + 19 + 16 + 29 + 19 + 10 + 15 + 17 + 8 + 7 + 8 + 17 + 19 + 20 + 19 + 14 = 263 of 847 (plus the 3 primitives;
 thinking-indicator counted once).
 
 | Task | Elements | Status | Commit |
@@ -21,9 +21,13 @@ thinking-indicator counted once).
 | CHATCN-B12 | Workspace (7) | done (2 rounds) | dd61b63d |
 | CHATCN-B14 | Playground (8) | done (3 rounds, EM +1 D208; save answers guarded by an edit revision; equal-text rewrite after adoption filed) | see git log |
 | CHATCN-B10 | Code 2 (17) | done (2 rounds; once_per actions, allow-list merge gate, rebased next edit, line endings kept) | see git log |
-| CHATCN-B15 | Chat layouts (14) | r1 FAIL (5: setup-made field rewritten on remount, copilot ring after close, stale notch hold, spotlight follow ups by key, terminal transcript not windowed); r2 fixing | |
+| CHATCN-B15 | Chat layouts (14) | done (3 rounds, EM +1 D222; a passed field is the draft and is never rewritten in setup, drafts per thread, child state cleared on unmount, timers cancelled on open and close, spotlight follow ups by key, windowed transcript, a held value is the caller's to clear) | see git log |
+| CHATCN-B19 | Knowledge (21) | building | |
 | CHATCN-B16 | Data (20) | done (2 rounds; typed group keys with a total order and row id = group key, distinct counts for dimensions, the bin cap widens bins and the table uses the plot's bins, keyboard grab per the doc) | see git log |
 | CHATCN-B17 | Observability (19) | done (3 rounds, EM +1 D221; a pick kept by its range, one date one count, cap 0 is reached, unknown uptime is not 100%; 6 minor findings filed) | see git log |
 | CHATCN-B18 | Evals (27) | building | |
 
 Follow-ups: the gallery's page frame stays light under `--dark` (foundation gallery code).
+GUI-SHOW-DEDUP landed (0f909062, D220): remove the chatcn workarounds listed in
+docs/research-2026-12-05-show-dedup.md "As built" as one port-lane task (CHATCN-UNWORKAROUND), run in a free
+batch slot after the batch in flight; batches from B20 on build without them.

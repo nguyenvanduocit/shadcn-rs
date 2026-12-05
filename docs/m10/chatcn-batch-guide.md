@@ -176,6 +176,10 @@ plus those shared files with `guard.py claim`.
   branch's setup writes it (debug panics "a render wrote live state"; release loses the draft). Drafts are one per
   thread or target. State a child sets (hover, a ring) is cleared when the child unmounts. A hold or close timer is
   cancelled on every open, close and user action. Every list in a layout, a transcript included, is the windowed one.
+- Since GUI-SHOW-DEDUP (0f909062, D220): `show`, `each` and `dynamic_view` over an equal recomputed value no longer
+  stall, and `Callback` equality is `Rc::ptr_eq`. Write the plain form; do not add the old workarounds (a Signal
+  written by a watch to force a change, plain closures instead of `Computed`, props re-read through a props
+  `Computed` to refresh a callback).
 - A selection is kept by what it means (a bin by its range, a row by its id), never by an index into data that can
   rescale; when nothing means the same any more, the selection goes. Two figures shown together (a date and the days
   left) come from one computation. A missing number is shown as unknown, never as the best value (an outage without

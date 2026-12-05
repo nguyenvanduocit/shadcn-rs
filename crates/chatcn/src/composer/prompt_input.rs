@@ -270,8 +270,9 @@ pub struct PromptEditor {
 }
 
 impl PromptEditor {
-    /// The text field the composer edits. Make it with the composer's starting text: a field made outside the
-    /// composer is not the composer's to write while it builds, so a mismatch is a render write (a debug fault).
+    /// The text field the composer edits. Its text is the draft: the composer never rewrites it while it builds,
+    /// so a field kept outside a `show` keeps what was typed across a close and reopen. The model follows the
+    /// field's next edit, and a later change of the model is written to the field.
     pub fn field(mut self, field: TextField) -> Self {
         self.field = Some(field);
         self
@@ -510,15 +511,9 @@ impl IntoElement for PromptInput {
             let c = use_chatcn();
             let text = once::use_model(value);
             let first = text.get_untracked().unwrap_or_default();
-            let field = match editor.field {
-                Some(field) => {
-                    if field.edit.with_untracked(|e| e.text() != first) {
-                        field.set_text(first);
-                    }
-                    field
-                }
-                None => TextField::new(first),
-            };
+            // A field passed in outlives this composer (a layout keeps it across a close and reopen), so its
+            // text is the draft: building never writes it, and the model follows the field's next edit.
+            let field = editor.field.unwrap_or_else(|| TextField::new(first));
             bind_text(field, text);
             let drop = props.drop.unwrap_or_default();
             let zone = DropZoneProps {
