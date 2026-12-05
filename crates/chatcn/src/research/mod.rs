@@ -10,7 +10,7 @@ mod parts;
 mod canvas;
 mod document_viewer;
 mod inline_suggestion;
-mod research_progress;
+pub(crate) mod research_progress;
 mod research_report;
 mod search_results;
 pub(crate) mod selection_toolbar;

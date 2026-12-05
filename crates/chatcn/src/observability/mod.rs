@@ -34,7 +34,7 @@ macro_rules! bind_setters {
 }
 
 mod model_routing_flow;
-mod parts;
+pub(crate) mod parts;
 mod stack;
 pub use model_routing_flow::{ModelRoutingFlowProps, RoutingFlow, model_routing_flow};
 mod graph_state_viewer;

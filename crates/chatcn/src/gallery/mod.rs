@@ -13,6 +13,7 @@ pub mod agents;
 pub mod chat_layouts;
 pub mod code;
 pub mod composer;
+pub mod computer_use;
 pub mod content;
 pub mod conversation;
 pub mod data;
@@ -128,6 +129,10 @@ pub const PAGES: &[Category] = &[
     Category {
         title: "Knowledge",
         pages: knowledge::PAGES,
+    },
+    Category {
+        title: "Computer use",
+        pages: computer_use::PAGES,
     },
 ];
 

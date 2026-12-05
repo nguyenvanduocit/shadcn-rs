@@ -939,7 +939,7 @@ fn log(c: ChatcnHandle, data: Computed<ResearchProgressProps>) -> Div {
 }
 
 /// Follow the bottom while the reader is there: entries added while it is at the bottom scroll it to the end.
-fn follow(scroll: ScrollHandle) {
+pub(crate) fn follow(scroll: ScrollHandle) {
     let following = Signal::new(true);
     let last_max = Signal::new(0.0_f32);
     scroll.on_layout(move |l| {

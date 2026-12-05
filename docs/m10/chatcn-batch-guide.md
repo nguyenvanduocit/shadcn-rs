@@ -189,6 +189,12 @@ plus those shared files with `guard.py claim`.
 - A gesture is claimed only once it is one (D231): `gui::interact::claim_press()` goes in `DragPhase::Move` after the
   pointer passes `primitives::carousel::CLICK_SLOP`, never in `DragPhase::Start` (Start fires on press, so claiming
   there kills every click). Test both: a drag does not pick, a plain click still does.
+- No flattened identity collisions (B18): compare structured values on their structure (a JSON path as key and index
+  segments, not `a.b` text) and make imported ids unique (a repeated id gets a fresh one), so two different things
+  never compare equal. Every answer button (Allow, Ignore, Run, Retry, Compact) has its own in-flight guard, reset when
+  the status changes; it does not rely on the app to flip a controlled status in time. An unknown number (a missing
+  logprob, a limit of 0) is left out or shown as unknown, never counted as the best value. No size cap may silently
+  degrade a result (a diff over N cells becoming a whole swap): use a linear-space algorithm, or show the cap.
 - A selection is kept by what it means (a bin by its range, a row by its id), never by an index into data that can
   rescale; when nothing means the same any more, the selection goes. Two figures shown together (a date and the days
   left) come from one computation. A missing number is shown as unknown, never as the best value (an outage without
