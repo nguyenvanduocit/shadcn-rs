@@ -168,6 +168,18 @@ plus those shared files with `guard.py claim`.
   wrong shape shows a visible error, never an empty render. Map every validation key the spec allows in one place.
 - Submitted sets come from the current options (selected and enabled). Money uses the currency's ISO 4217 minor units.
   ICS: URI-valued properties are not TEXT-escaped.
+- Group keys are typed with a total order (numbers by value, then text, nulls last), never JSON text; row ids are the
+  group key, not a map position. A capped bin count widens the bin, never piles values into the last bin, and every
+  view of the bins (plot, readout, table) uses the same effective width. Keyboard grab follows the doc's keys exactly,
+  and Escape restores where the grab started.
+- A field or signal made in setup and used inside a `show` branch must survive the branch remounting: nothing in a
+  branch's setup writes it (debug panics "a render wrote live state"; release loses the draft). Drafts are one per
+  thread or target. State a child sets (hover, a ring) is cleared when the child unmounts. A hold or close timer is
+  cancelled on every open, close and user action. Every list in a layout, a transcript included, is the windowed one.
+- A selection is kept by what it means (a bin by its range, a row by its id), never by an index into data that can
+  rescale; when nothing means the same any more, the selection goes. Two figures shown together (a date and the days
+  left) come from one computation. A missing number is shown as unknown, never as the best value (an outage without
+  a percent is not 100% up); a zero or negative limit gets its own state, not a forecast.
 - Format and parse pairs round-trip for every form the formatter emits. Searches (next runs, matches) are bounded by
   the data's own structure, not an arbitrary cap that silently returns fewer results. Time zones are typed rules
   (standard offset plus DST rule), never one fixed offset for a zone that changes.

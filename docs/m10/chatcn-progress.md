@@ -1,7 +1,7 @@
 # chatcn progress
 
 Order: F, then batches in chatcn-batches.tsv order, at most 3 CHATCN tasks active (D184). Brief for all batches:
-[chatcn-batch-brief.md](chatcn-batch-brief.md). Elements committed: 3 + 14 + 9 + 19 + 16 + 29 + 19 + 10 + 15 + 17 + 8 + 7 + 8 + 17 + 19 + 20 = 230 of 847 (plus the 3 primitives;
+[chatcn-batch-brief.md](chatcn-batch-brief.md). Elements committed: 3 + 14 + 9 + 19 + 16 + 29 + 19 + 10 + 15 + 17 + 8 + 7 + 8 + 17 + 19 + 20 + 19 = 249 of 847 (plus the 3 primitives;
 thinking-indicator counted once).
 
 | Task | Elements | Status | Commit |
@@ -23,6 +23,7 @@ thinking-indicator counted once).
 | CHATCN-B10 | Code 2 (17) | done (2 rounds; once_per actions, allow-list merge gate, rebased next edit, line endings kept) | see git log |
 | CHATCN-B15 | Chat layouts (14) | r1 FAIL (5: setup-made field rewritten on remount, copilot ring after close, stale notch hold, spotlight follow ups by key, terminal transcript not windowed); r2 fixing | |
 | CHATCN-B16 | Data (20) | done (2 rounds; typed group keys with a total order and row id = group key, distinct counts for dimensions, the bin cap widens bins and the table uses the plot's bins, keyboard grab per the doc) | see git log |
-| CHATCN-B17 | Observability (19) | r1 FAIL (4: latency pick by range, budget days from the run out day, cap 0, uptime without a percent); r2 fixing | |
+| CHATCN-B17 | Observability (19) | done (3 rounds, EM +1 D221; a pick kept by its range, one date one count, cap 0 is reached, unknown uptime is not 100%; 6 minor findings filed) | see git log |
+| CHATCN-B18 | Evals (27) | building | |
 
 Follow-ups: the gallery's page frame stays light under `--dark` (foundation gallery code).
