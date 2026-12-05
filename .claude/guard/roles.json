@@ -1,0 +1,48 @@
+{
+  "principles": "Principles for every role: (1) Toward the goal and an early release; work outside the plan is recorded, not done on the side. (2) Performance and DX decisions are important (the user, 2026-11-26): never trade performance away. Until RELEASE (D114, D116), a REGRESS in deterministic counts per interaction (tools/score.py --measure) blocks; bench timings are recorded, not gated, and a change over +20% is filed as an issue. Do not be absolute or extreme: good enough = the budget met with margin; going past it needs a named payoff. The canonical rules are AGENTS.md 'Principles'; the release target is docs/release-standard.md; pick the lane (engine or port, D112) before launching a task. (3) Root-cause fixes inside the round cap; a loop that does not converge changes approach, it does not add rounds. (4) Each decision has one owning role, is recorded in docs/decisions.tsv with its why, and can be superseded by a later decision.",
+  "untagged_agents": ["Explore", "Plan", "statusline-setup", "claude-code-guide"],
+  "roles": {
+    "product-manager": {
+      "areas": ["vision", "scope", "priority", "release"],
+      "commands": ["issue", "decide", "propose", "approve", "reject", "goal", "wave", "add", "park", "reopen", "cap"],
+      "needs_tag": false,
+      "main_thread_may_act": false
+    },
+    "engineering-manager": {
+      "areas": ["execution", "process"],
+      "commands": ["issue", "decide", "propose", "approve", "reject", "add", "claim", "release", "start", "done", "park", "cap", "limit"],
+      "needs_tag": false,
+      "main_thread_may_act": false
+    },
+    "architect": {
+      "areas": ["stack", "architecture", "dependency", "api-dx"],
+      "commands": ["issue", "decide", "propose", "approve", "reject"],
+      "needs_tag": false,
+      "main_thread_may_act": false
+    },
+    "performance-dx-lead": {
+      "areas": ["budget", "api-dx"],
+      "commands": ["issue", "decide", "propose", "approve", "reject"],
+      "needs_tag": false,
+      "main_thread_may_act": false
+    },
+    "orchestrator": {
+      "areas": [],
+      "commands": ["issue", "propose", "claim", "start", "done"],
+      "needs_tag": true,
+      "main_thread_may_act": true
+    },
+    "engineer": {
+      "areas": [],
+      "commands": ["issue", "propose", "claim"],
+      "needs_tag": true,
+      "main_thread_may_act": true
+    },
+    "reviewer": {
+      "areas": [],
+      "commands": ["issue", "propose"],
+      "needs_tag": true,
+      "main_thread_may_act": true
+    }
+  }
+}
