@@ -180,6 +180,15 @@ plus those shared files with `guard.py claim`.
   stall, and `Callback` equality is `Rc::ptr_eq`. Write the plain form; do not add the old workarounds (a Signal
   written by a watch to force a change, plain closures instead of `Computed`, props re-read through a props
   `Computed` to refresh a callback).
+- Safety elements: a host comes from a full authority parse (userinfo, port, IPv6, trailing dot), never a cut at the
+  first `:`; a hold-to-confirm never confirms on a tap and auto-repeat never toggles it; a deadline is checked against
+  `clock::wall_time()` at the moment of the action, not a ticking signal. Review state (checked, edited) is keyed by
+  the value it reviewed, so a new value needs review again. A secret is masked on every path that can show it (the
+  "was" line, a source quote). A rejected form can be fixed and sent again. A default "newest" position is resolved to
+  a concrete item unless the element is live.
+- A gesture is claimed only once it is one (D231): `gui::interact::claim_press()` goes in `DragPhase::Move` after the
+  pointer passes `primitives::carousel::CLICK_SLOP`, never in `DragPhase::Start` (Start fires on press, so claiming
+  there kills every click). Test both: a drag does not pick, a plain click still does.
 - A selection is kept by what it means (a bin by its range, a row by its id), never by an index into data that can
   rescale; when nothing means the same any more, the selection goes. Two figures shown together (a date and the days
   left) come from one computation. A missing number is shown as unknown, never as the best value (an outage without

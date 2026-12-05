@@ -26,6 +26,9 @@ later batch, build it to the standard in its own category file now and say so in
 - If your context runs low before the batch is done, bring the tree to green and write
   `docs/m10/handoff-CHATCN-Bnn.md` (done elements, half-done ones with file:line, tests and their status), then stop.
 - Edit with Edit/Write only. No stash/restore/reset/clean, no branches, no /tmp, no other target dir.
+- Spawn no helper agents (at most 3 agents run at once across all batches). Never wait with `pgrep -f` loops: they
+  match their own command line and never end. Wait for a command's own completion instead. Use `#[expect(lint,
+  reason = ...)]`, never `#[allow]`.
 
 ## Checks before you report
 

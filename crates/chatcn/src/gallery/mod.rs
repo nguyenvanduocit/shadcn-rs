@@ -17,6 +17,7 @@ pub mod content;
 pub mod conversation;
 pub mod data;
 pub mod generative_ui;
+pub mod knowledge;
 pub mod observability;
 pub mod planning;
 pub mod playground;
@@ -123,6 +124,10 @@ pub const PAGES: &[Category] = &[
     Category {
         title: "Observability",
         pages: observability::PAGES,
+    },
+    Category {
+        title: "Knowledge",
+        pages: knowledge::PAGES,
     },
 ];
 
