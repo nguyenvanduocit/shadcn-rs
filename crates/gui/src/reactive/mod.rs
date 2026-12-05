@@ -16,6 +16,7 @@ mod runtime;
 /// A node that owns what is made while it runs (a scope, effect or computed).
 pub(crate) use runtime::OwnerId;
 mod scope;
+mod selector;
 mod signal;
 mod trace;
 
@@ -85,6 +86,7 @@ pub(crate) use runtime::flush_unbatched;
 pub(crate) use runtime::is_cold;
 pub(crate) use runtime::making_shared;
 pub use scope::Scope;
+pub use selector::Selector;
 pub use signal::Signal;
 pub use trace::{
     Graph, ReactiveTrace, SignalRef, SignalValue, cleanups, graph, held_bytes, probes, start_trace, stop_trace,

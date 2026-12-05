@@ -20,3 +20,4 @@ cargo test -q --release --locked -p gui --test motion_check endpoint_recordings_
 cargo test -q --release --locked -p shadcn --test content_measure -- --ignored --nocapture --test-threads=1
 cargo test -q --release --locked -p gui --test restyle range_append_measure -- --ignored --nocapture --test-threads=1
 cargo test -q --release --locked -p shadcn --example docs docs_measure -- --ignored --nocapture --test-threads=1
+cargo test -q --release --locked -p gui --test engine_cost -- --ignored --nocapture --test-threads=1

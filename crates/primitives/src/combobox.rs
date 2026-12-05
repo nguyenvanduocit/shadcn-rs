@@ -211,7 +211,7 @@ impl<T: 'static, M: Choice<T>> std::fmt::Debug for Combobox<T, M> {
     }
 }
 
-impl<T: Clone + PartialEq + 'static, M: Choice<T>> Combobox<T, M> {
+impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Combobox<T, M> {
     /// A combobox holding `value`, open as `open` says, typed in `field`,
     /// whose text is put back to `display` of the value; made in its root's
     /// setup (its watchers live in that scope).
@@ -869,7 +869,7 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Combobox<T, M> {
 
 /// A combobox in a form (reka's hidden input): its value, and its field
 /// focused when a check fails.
-impl<T: Clone + PartialEq + 'static, M: Choice<T>> crate::form::FormValue for Combobox<T, M> {
+impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> crate::form::FormValue for Combobox<T, M> {
     type Value = M;
 
     fn value(&self) -> M {

@@ -3531,19 +3531,20 @@ impl<T: core::clone::Clone + 'static> primitives::collection::Collection<T>
 impl<T: core::clone::Clone + 'static> primitives::roving::Roving<T>
 impl<T: core::clone::Clone + 'static> primitives::roving::Roving<T>
 impl<T: core::clone::Clone + 'static> primitives::toast::Toaster<T>
+impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> gui::list::virtual_list::windowed::ListRows for primitives::select::Select<T, M>
+impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> primitives::combobox::Combobox<T, M>
+impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> primitives::form::FormValue for primitives::combobox::Combobox<T, M>
+impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> primitives::form::FormValue for primitives::combobox::Combobox<T, M>
+impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> primitives::form::FormValue for primitives::listbox::Listbox<T, M>
+impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> primitives::form::FormValue for primitives::listbox::Listbox<T, M>
+impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> primitives::form::FormValue for primitives::select::Select<T, M>
+impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> primitives::form::FormValue for primitives::select::Select<T, M>
+impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> primitives::listbox::Listbox<T, M>
+impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> primitives::select::Select<T, M>
+impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> primitives::select::Select<T, M>
+impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> primitives::select::Select<T, M>
+impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static> primitives::listbox::ListCore<T>
 impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static> primitives::tabs::Tabs<T>
-impl<T: core::clone::Clone + core::cmp::PartialEq + 'static, M: primitives::listbox::Choice<T>> gui::list::virtual_list::windowed::ListRows for primitives::select::Select<T, M>
-impl<T: core::clone::Clone + core::cmp::PartialEq + 'static, M: primitives::listbox::Choice<T>> primitives::combobox::Combobox<T, M>
-impl<T: core::clone::Clone + core::cmp::PartialEq + 'static, M: primitives::listbox::Choice<T>> primitives::form::FormValue for primitives::combobox::Combobox<T, M>
-impl<T: core::clone::Clone + core::cmp::PartialEq + 'static, M: primitives::listbox::Choice<T>> primitives::form::FormValue for primitives::combobox::Combobox<T, M>
-impl<T: core::clone::Clone + core::cmp::PartialEq + 'static, M: primitives::listbox::Choice<T>> primitives::form::FormValue for primitives::listbox::Listbox<T, M>
-impl<T: core::clone::Clone + core::cmp::PartialEq + 'static, M: primitives::listbox::Choice<T>> primitives::form::FormValue for primitives::listbox::Listbox<T, M>
-impl<T: core::clone::Clone + core::cmp::PartialEq + 'static, M: primitives::listbox::Choice<T>> primitives::form::FormValue for primitives::select::Select<T, M>
-impl<T: core::clone::Clone + core::cmp::PartialEq + 'static, M: primitives::listbox::Choice<T>> primitives::form::FormValue for primitives::select::Select<T, M>
-impl<T: core::clone::Clone + core::cmp::PartialEq + 'static, M: primitives::listbox::Choice<T>> primitives::listbox::Listbox<T, M>
-impl<T: core::clone::Clone + core::cmp::PartialEq + 'static, M: primitives::listbox::Choice<T>> primitives::select::Select<T, M>
-impl<T: core::clone::Clone + core::cmp::PartialEq + 'static, M: primitives::listbox::Choice<T>> primitives::select::Select<T, M>
-impl<T: core::clone::Clone + core::cmp::PartialEq + 'static, M: primitives::listbox::Choice<T>> primitives::select::Select<T, M>
 impl<T: core::clone::Clone + core::cmp::PartialEq + 'static> primitives::accordion::Accordion<T>
 impl<T: core::clone::Clone + core::cmp::PartialEq + 'static> primitives::accordion::OpenSections<T> for gui::component::once::UseModel<alloc::vec::Vec<T>>
 impl<T: core::clone::Clone + core::cmp::PartialEq + 'static> primitives::accordion::OpenSections<T> for gui::component::once::UseModel<core::option::Option<T>>
@@ -3556,7 +3557,6 @@ impl<T: core::clone::Clone + core::cmp::PartialEq + 'static> primitives::listbox
 impl<T: core::clone::Clone + core::cmp::PartialEq + 'static> primitives::listbox::Choice<T> for alloc::vec::Vec<T>
 impl<T: core::clone::Clone + core::cmp::PartialEq + 'static> primitives::listbox::Choice<T> for core::option::Option<T>
 impl<T: core::clone::Clone + core::cmp::PartialEq + 'static> primitives::listbox::Held<T> for gui::reactive::signal::Signal<T>
-impl<T: core::clone::Clone + core::cmp::PartialEq + 'static> primitives::listbox::ListCore<T>
 impl<T: core::clone::Clone + core::cmp::PartialEq + 'static> primitives::radio_group::RadioGroup<T>
 impl<T: core::clone::Clone + core::cmp::PartialEq + 'static> primitives::tags_input::TagsInput<T>
 impl<T: core::clone::Clone + core::cmp::PartialEq + 'static> primitives::toggle_group::Pressing<T> for alloc::vec::Vec<T>
@@ -3639,7 +3639,7 @@ impl<T> core::marker::Freeze for primitives::collection::Collection<T> where gui
 impl<T> core::marker::Freeze for primitives::collection::Item<T> where T: core::marker::Freeze
 impl<T> core::marker::Freeze for primitives::collection::Item<T> where T: core::marker::Freeze
 impl<T> core::marker::Freeze for primitives::listbox::Bound<T> where gui::reactive::signal::Signal<alloc::rc::Rc<dyn primitives::listbox::Held<T>>>: core::marker::Freeze
-impl<T> core::marker::Freeze for primitives::listbox::ListCore<T> where gui::reactive::signal::Signal<core::option::Option<(usize, T)>>: core::marker::Freeze, gui::reactive::signal::Signal<core::option::Option<T>>: core::marker::Freeze + core::marker::Freeze, gui::reactive::signal::Signal<State<T>>: core::marker::Freeze
+impl<T> core::marker::Freeze for primitives::listbox::ListCore<T> where gui::reactive::selector::Selector<T>: core::marker::Freeze, gui::reactive::signal::Signal<core::option::Option<T>>: core::marker::Freeze + core::marker::Freeze, gui::reactive::signal::Signal<State<T>>: core::marker::Freeze
 impl<T> core::marker::Freeze for primitives::radio_group::RadioGroup<T> where primitives::listbox::Bound<core::option::Option<T>>: core::marker::Freeze, primitives::roving::Roving<T>: core::marker::Freeze
 impl<T> core::marker::Freeze for primitives::roving::Nav<T> where T: core::marker::Freeze
 impl<T> core::marker::Freeze for primitives::roving::Roving<T> where gui::reactive::signal::Signal<State<T>>: core::marker::Freeze
@@ -3667,7 +3667,7 @@ impl<T> core::marker::Unpin for primitives::collection::Collection<T> where gui:
 impl<T> core::marker::Unpin for primitives::collection::Item<T> where T: core::marker::Unpin
 impl<T> core::marker::Unpin for primitives::collection::Item<T> where T: core::marker::Unpin
 impl<T> core::marker::Unpin for primitives::listbox::Bound<T> where gui::reactive::signal::Signal<alloc::rc::Rc<dyn primitives::listbox::Held<T>>>: core::marker::Unpin
-impl<T> core::marker::Unpin for primitives::listbox::ListCore<T> where gui::reactive::signal::Signal<core::option::Option<(usize, T)>>: core::marker::Unpin, gui::reactive::signal::Signal<core::option::Option<T>>: core::marker::Unpin + core::marker::Unpin, gui::reactive::signal::Signal<State<T>>: core::marker::Unpin
+impl<T> core::marker::Unpin for primitives::listbox::ListCore<T> where gui::reactive::selector::Selector<T>: core::marker::Unpin, gui::reactive::signal::Signal<core::option::Option<T>>: core::marker::Unpin + core::marker::Unpin, gui::reactive::signal::Signal<State<T>>: core::marker::Unpin
 impl<T> core::marker::Unpin for primitives::radio_group::RadioGroup<T> where primitives::listbox::Bound<core::option::Option<T>>: core::marker::Unpin, primitives::roving::Roving<T>: core::marker::Unpin
 impl<T> core::marker::Unpin for primitives::roving::Nav<T> where T: core::marker::Unpin
 impl<T> core::marker::Unpin for primitives::roving::Roving<T> where gui::reactive::signal::Signal<State<T>>: core::marker::Unpin
@@ -3687,7 +3687,7 @@ impl<T> core::marker::UnsafeUnpin for primitives::collection::Collection<T> wher
 impl<T> core::marker::UnsafeUnpin for primitives::collection::Item<T> where T: core::marker::UnsafeUnpin
 impl<T> core::marker::UnsafeUnpin for primitives::collection::Item<T> where T: core::marker::UnsafeUnpin
 impl<T> core::marker::UnsafeUnpin for primitives::listbox::Bound<T> where gui::reactive::signal::Signal<alloc::rc::Rc<dyn primitives::listbox::Held<T>>>: core::marker::UnsafeUnpin
-impl<T> core::marker::UnsafeUnpin for primitives::listbox::ListCore<T> where gui::reactive::signal::Signal<core::option::Option<(usize, T)>>: core::marker::UnsafeUnpin, gui::reactive::signal::Signal<core::option::Option<T>>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin, gui::reactive::signal::Signal<State<T>>: core::marker::UnsafeUnpin
+impl<T> core::marker::UnsafeUnpin for primitives::listbox::ListCore<T> where gui::reactive::selector::Selector<T>: core::marker::UnsafeUnpin, gui::reactive::signal::Signal<core::option::Option<T>>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin, gui::reactive::signal::Signal<State<T>>: core::marker::UnsafeUnpin
 impl<T> core::marker::UnsafeUnpin for primitives::radio_group::RadioGroup<T> where primitives::listbox::Bound<core::option::Option<T>>: core::marker::UnsafeUnpin, primitives::roving::Roving<T>: core::marker::UnsafeUnpin
 impl<T> core::marker::UnsafeUnpin for primitives::roving::Nav<T> where T: core::marker::UnsafeUnpin
 impl<T> core::marker::UnsafeUnpin for primitives::roving::Roving<T> where gui::reactive::signal::Signal<State<T>>: core::marker::UnsafeUnpin
@@ -3705,7 +3705,7 @@ impl<T> core::panic::unwind_safe::RefUnwindSafe for primitives::checkbox::Member
 impl<T> core::panic::unwind_safe::RefUnwindSafe for primitives::collection::Item<T> where T: core::panic::unwind_safe::RefUnwindSafe
 impl<T> core::panic::unwind_safe::RefUnwindSafe for primitives::collection::Item<T> where T: core::panic::unwind_safe::RefUnwindSafe
 impl<T> core::panic::unwind_safe::RefUnwindSafe for primitives::listbox::Bound<T> where gui::reactive::signal::Signal<alloc::rc::Rc<dyn primitives::listbox::Held<T>>>: core::panic::unwind_safe::RefUnwindSafe
-impl<T> core::panic::unwind_safe::RefUnwindSafe for primitives::listbox::ListCore<T> where gui::reactive::signal::Signal<core::option::Option<(usize, T)>>: core::panic::unwind_safe::RefUnwindSafe, gui::reactive::signal::Signal<core::option::Option<T>>: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe, gui::reactive::signal::Signal<State<T>>: core::panic::unwind_safe::RefUnwindSafe
+impl<T> core::panic::unwind_safe::RefUnwindSafe for primitives::listbox::ListCore<T> where gui::reactive::selector::Selector<T>: core::panic::unwind_safe::RefUnwindSafe, gui::reactive::signal::Signal<core::option::Option<T>>: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe, gui::reactive::signal::Signal<State<T>>: core::panic::unwind_safe::RefUnwindSafe
 impl<T> core::panic::unwind_safe::RefUnwindSafe for primitives::radio_group::RadioGroup<T> where primitives::listbox::Bound<core::option::Option<T>>: core::panic::unwind_safe::RefUnwindSafe, primitives::roving::Roving<T>: core::panic::unwind_safe::RefUnwindSafe
 impl<T> core::panic::unwind_safe::RefUnwindSafe for primitives::roving::Nav<T> where T: core::panic::unwind_safe::RefUnwindSafe
 impl<T> core::panic::unwind_safe::RefUnwindSafe for primitives::roving::Roving<T> where gui::reactive::signal::Signal<State<T>>: core::panic::unwind_safe::RefUnwindSafe
@@ -3723,7 +3723,7 @@ impl<T> core::panic::unwind_safe::UnwindSafe for primitives::checkbox::Member<T>
 impl<T> core::panic::unwind_safe::UnwindSafe for primitives::collection::Item<T> where T: core::panic::unwind_safe::UnwindSafe
 impl<T> core::panic::unwind_safe::UnwindSafe for primitives::collection::Item<T> where T: core::panic::unwind_safe::UnwindSafe
 impl<T> core::panic::unwind_safe::UnwindSafe for primitives::listbox::Bound<T> where gui::reactive::signal::Signal<alloc::rc::Rc<dyn primitives::listbox::Held<T>>>: core::panic::unwind_safe::UnwindSafe
-impl<T> core::panic::unwind_safe::UnwindSafe for primitives::listbox::ListCore<T> where gui::reactive::signal::Signal<core::option::Option<(usize, T)>>: core::panic::unwind_safe::UnwindSafe, gui::reactive::signal::Signal<core::option::Option<T>>: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe, gui::reactive::signal::Signal<State<T>>: core::panic::unwind_safe::UnwindSafe
+impl<T> core::panic::unwind_safe::UnwindSafe for primitives::listbox::ListCore<T> where gui::reactive::selector::Selector<T>: core::panic::unwind_safe::UnwindSafe, gui::reactive::signal::Signal<core::option::Option<T>>: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe, gui::reactive::signal::Signal<State<T>>: core::panic::unwind_safe::UnwindSafe
 impl<T> core::panic::unwind_safe::UnwindSafe for primitives::radio_group::RadioGroup<T> where primitives::listbox::Bound<core::option::Option<T>>: core::panic::unwind_safe::UnwindSafe, primitives::roving::Roving<T>: core::panic::unwind_safe::UnwindSafe
 impl<T> core::panic::unwind_safe::UnwindSafe for primitives::roving::Nav<T> where T: core::panic::unwind_safe::UnwindSafe
 impl<T> core::panic::unwind_safe::UnwindSafe for primitives::roving::Roving<T> where gui::reactive::signal::Signal<State<T>>: core::panic::unwind_safe::UnwindSafe

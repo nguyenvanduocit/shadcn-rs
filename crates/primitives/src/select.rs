@@ -230,7 +230,7 @@ impl<T: 'static, M: Choice<T>> std::fmt::Debug for Select<T, M> {
 
 /// The select data enumerates options directly. Group labels and separators
 /// live in the surrounding presentation and occupy no option index.
-impl<T: Clone + PartialEq + 'static, M: Choice<T>> gui::list::ListRows for Select<T, M> {
+impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> gui::list::ListRows for Select<T, M> {
     fn row_count(&self) -> u64 {
         u64::try_from(self.item_count()).unwrap_or(u64::MAX)
     }
@@ -244,7 +244,7 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> gui::list::ListRows for Selec
     }
 }
 
-impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
+impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
     /// A select holding `value` and opening as `open` says, navigating in
     /// `direction`; made in its root's setup (its watchers live in that
     /// scope).
@@ -982,7 +982,7 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
 /// The run-once parts (ADR-0026, ADR-0037): each is called once, as its
 /// node is described; what changes after is bindings, and the list's
 /// structure never changes as it opens or closes.
-impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
+impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
     /// Keep the options the trigger and the look read ([`Self::options`])
     /// as each layout pass lays them out: rebuilt once in a pass whose
     /// options changed, in none other (no rebuild per option mounting).
@@ -1243,7 +1243,7 @@ pub const POPPER: Popper = Popper::DEFAULT
     .match_width(true)
     .fit_height(true);
 
-impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
+impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
     /// `d` as the arrow of a list opened by `popper` (with its arrow) and
     /// placed as `placed` says (popper mode only): reka's 10 × 5 arrow,
     /// hidden from assistive technology, on the list's edge facing the
@@ -1281,7 +1281,7 @@ impl<T: Clone + PartialEq + 'static, M: Choice<T>> Select<T, M> {
 }
 
 /// A form sends a select's value.
-impl<T: Clone + PartialEq + 'static, M: Choice<T>> crate::form::FormValue for Select<T, M> {
+impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> crate::form::FormValue for Select<T, M> {
     type Value = M;
 
     fn value(&self) -> M {

@@ -877,6 +877,53 @@ mod tests {
         }
     }
 
+    /// Issue 271 (ENGINE-COST, D226): opening and closing a select re-runs
+    /// the bindings of the options whose highlight flips, not of every
+    /// option, so the count is the same at 10 and at 200 options. Before,
+    /// every option's background and text colour read the one highlight
+    /// signal: 2 per option.
+    #[test]
+    fn opening_and_closing_reruns_the_same_bindings_at_any_option_count() {
+        let counts = |n: usize| {
+            let open = Signal::new(false);
+            let mut scene = Scenario::measuring(
+                move || {
+                    select(Bind::default_value(None::<String>), move |cx| {
+                        vec![
+                            cx.value("Pick"),
+                            cx.content(move |c| {
+                                (0..n)
+                                    .map(|i| c.item(format!("o{i}"), format!("Option {i}")).finish())
+                                    .collect()
+                            })
+                            .finish(),
+                        ]
+                    })
+                    .open(open)
+                    .width(180.0)
+                    .into_element()
+                },
+                400,
+                300,
+                1.0,
+            )
+            .expect("mount select");
+            scene.settle().expect("settled");
+            let mut out = Vec::new();
+            for up in [true, false, true, false] {
+                scene.act("toggle", || open.set(up));
+                out.push(scene.frame("toggled").expect("frame").bindings);
+                scene.settle().expect("settled");
+            }
+            out
+        };
+        let (few, many) = (counts(10), counts(200));
+        assert_eq!(
+            few, many,
+            "open/close bindings grew with the options: {few:?} vs {many:?}"
+        );
+    }
+
     #[test]
     fn frame_review_open_select_switches_to_square_ring() {
         let mut scene = Scenario::measuring(

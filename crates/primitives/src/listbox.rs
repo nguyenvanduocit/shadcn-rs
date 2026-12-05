@@ -589,8 +589,19 @@ struct State<T: 'static> {
 /// A list's highlight, typeahead and Shift anchor: made once in its root's
 /// setup, `Copy`.
 pub struct ListCore<T: 'static> {
-    /// The highlighted option: its index as last known, and its value.
-    highlight: Signal<Option<(usize, T)>>,
+    /// The highlighted option's value: each option reads its own key, so a
+    /// move re-runs the two options it touches, not every option
+    /// (`gui::reactive::Selector`, D226).
+    highlight: gui::reactive::Selector<T>,
+    /// The highlighted option's index as last known: a hint, checked
+    /// against its value before use; tracked only by [`Self::index_tracked`].
+    /// It is a signal, not a plain cell, because a move between two options
+    /// of the same value changes no value the selector holds: only the hint
+    /// says the highlight moved, and an index reader (a field's active
+    /// descendant) must see it (D226 amendment, ENGINE-COST r2;
+    /// `a_move_between_equal_values_reaches_an_index_reader`). No option
+    /// reads it, so it costs one reader per list, not one per option.
+    at: Signal<usize>,
     /// The option highlighted when focus last left the list, highlighted
     /// again when it comes back (reka's `previousElement`).
     previous: Signal<Option<T>>,
@@ -613,7 +624,7 @@ impl<T: 'static> Copy for ListCore<T> {}
 
 impl<T: 'static> PartialEq for ListCore<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.highlight == other.highlight
+        self.at == other.at
     }
 }
 
@@ -623,13 +634,14 @@ impl<T: 'static> std::fmt::Debug for ListCore<T> {
     }
 }
 
-impl<T: Clone + PartialEq + 'static> ListCore<T> {
+impl<T: Clone + Eq + std::hash::Hash + 'static> ListCore<T> {
     /// A list navigating and choosing as `config` says; made in setup.
     #[must_use]
     #[track_caller]
     pub fn new(config: ListConfig) -> Self {
         Self {
-            highlight: Signal::new(None),
+            highlight: gui::reactive::Selector::new(),
+            at: Signal::new(0),
             previous: Signal::new(None),
             anchor: Signal::new(None),
             typeahead: Typeahead::new(),
@@ -680,19 +692,30 @@ impl<T: Clone + PartialEq + 'static> ListCore<T> {
     /// The highlighted option's value (tracked).
     #[must_use]
     pub fn highlighted(self) -> Option<T> {
-        self.highlight.with(|h| h.as_ref().map(|(_, v)| v.clone()))
+        self.highlight.get()
     }
 
-    /// Whether `value` is highlighted (tracked): what the look reads.
+    /// Whether `value` is highlighted (tracked): what the look reads. A
+    /// reader re-runs only when its own answer flips.
     #[must_use]
     pub fn is_highlighted(self, value: &T) -> bool {
-        self.highlight.with(|h| h.as_ref().is_some_and(|(_, v)| v == value))
+        self.highlight.is(value)
     }
 
     /// Whether any option is highlighted (tracked).
     #[must_use]
     pub fn has_highlight(self) -> bool {
-        self.highlight.with(Option::is_some)
+        self.highlight.get().is_some()
+    }
+
+    /// Highlight `value` at `index` (no write when both are as they are).
+    fn put(self, index: usize, value: T) {
+        gui::reactive::batch(|| {
+            if self.at.get_untracked() != index {
+                self.at.set(index);
+            }
+            self.highlight.set(Some(value));
+        });
     }
 
     /// The highlighted option's index in `options` (untracked): its index as
@@ -700,7 +723,8 @@ impl<T: Clone + PartialEq + 'static> ListCore<T> {
     /// value; `None` when it is gone.
     #[must_use]
     pub fn index_in<O: Options<T> + ?Sized>(self, options: &O) -> Option<usize> {
-        let (at, value) = self.highlight.get_untracked()?;
+        let value = self.highlight.get_untracked()?;
+        let at = self.at.get_untracked();
         if options.value(at).as_ref() == Some(&value) {
             return Some(at);
         }
@@ -711,7 +735,7 @@ impl<T: Clone + PartialEq + 'static> ListCore<T> {
     /// again when the highlight moves.
     #[must_use]
     pub fn index_tracked<O: Options<T> + ?Sized>(self, options: &O) -> Option<usize> {
-        self.highlight.with(|_| ());
+        let _ = (self.highlight.get(), self.at.get());
         self.index_in(options)
     }
 
@@ -721,12 +745,7 @@ impl<T: Clone + PartialEq + 'static> ListCore<T> {
         let Some(value) = options.value(index) else {
             return;
         };
-        if self
-            .highlight
-            .with_untracked(|h| h.as_ref() != Some(&(index, value.clone())))
-        {
-            self.highlight.set(Some((index, value)));
-        }
+        self.put(index, value);
         if self.config().focus == ListFocus::Items
             && let Some(f) = options.focus(index)
             && !f.is_focused()
@@ -776,7 +795,7 @@ impl<T: Clone + PartialEq + 'static> ListCore<T> {
     /// Let the highlight go (reka's `onLeave`), remembering it for when
     /// focus comes back.
     pub fn leave(self) {
-        if let Some((_, v)) = self.highlight.get_untracked() {
+        if let Some(v) = self.highlight.get_untracked() {
             self.previous.set(Some(v));
         }
         self.clear();
@@ -784,9 +803,7 @@ impl<T: Clone + PartialEq + 'static> ListCore<T> {
 
     /// Let the highlight go, remembering nothing.
     pub fn clear(self) {
-        if self.highlight.with_untracked(Option::is_some) {
-            self.highlight.set(None);
-        }
+        self.highlight.set(None);
     }
 
     /// Focus came into the list by Tab: highlight the option highlighted
@@ -979,31 +996,25 @@ impl<T: Clone + PartialEq + 'static> ListCore<T> {
     /// Whether any option is highlighted, untracked (what Tab reads).
     #[must_use]
     pub fn has_highlight_untracked(self) -> bool {
-        self.highlight.with_untracked(Option::is_some)
+        self.highlight.get_untracked().is_some()
     }
 
     /// Whether its owner's scope still holds it.
     #[must_use]
     pub fn is_alive(self) -> bool {
-        self.highlight.is_alive()
+        self.at.is_alive()
     }
 
     /// Whether `value` is highlighted, untracked.
     #[must_use]
     pub fn is_highlighted_untracked(self, value: &T) -> bool {
-        self.highlight
-            .with_untracked(|h| h.as_ref().is_some_and(|(_, v)| v == value))
+        self.highlight.get_untracked().as_ref() == Some(value)
     }
 
     /// Highlight the option valued `value` at `index` (the pointer on a
     /// mounted option, which knows its place).
     pub fn highlight_at(self, index: usize, value: T) {
-        if self
-            .highlight
-            .with_untracked(|h| h.as_ref() != Some(&(index, value.clone())))
-        {
-            self.highlight.set(Some((index, value)));
-        }
+        self.put(index, value);
     }
 }
 
@@ -1125,7 +1136,7 @@ impl<T: 'static, M: Choice<T>> std::fmt::Debug for Listbox<T, M> {
     }
 }
 
-impl<T: Clone + PartialEq + 'static, M: Choice<T>> Listbox<T, M> {
+impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Listbox<T, M> {
     /// A listbox holding `value`, navigating and choosing as `config` says
     /// (its focus model is set by [`Listbox::set_filter`]); made in its
     /// root's setup, whose scope its watchers live in.
@@ -1676,7 +1687,7 @@ fn is_letter(ev: &KeyEvent, letter: char) -> bool {
 
 /// A listbox in a form (reka's hidden input): its value, and its content
 /// focused when a check fails.
-impl<T: Clone + PartialEq + 'static, M: Choice<T>> crate::form::FormValue for Listbox<T, M> {
+impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> crate::form::FormValue for Listbox<T, M> {
     type Value = M;
 
     fn value(&self) -> M {
@@ -1710,6 +1721,27 @@ mod tests {
         let message = failure.downcast_ref::<String>().expect("diagnostic");
         assert!(message.contains(&format!("{}:{site}:", file!())), "{message}");
         Ok(())
+    }
+
+    /// ENGINE-COST r2: the index hint is tracked by `index_tracked`. A move
+    /// between two options of the same value leaves the selected value as it
+    /// was, so only the hint says the highlight moved: a reader of the index
+    /// (a field's active descendant) must run and see the new index.
+    #[test]
+    fn a_move_between_equal_values_reaches_an_index_reader() {
+        let core: super::ListCore<&'static str> = super::ListCore::new(super::ListConfig::LISTBOX);
+        let options = [
+            crate::collection::Item::new("a", gui::FocusHandle::new()),
+            crate::collection::Item::new("a", gui::FocusHandle::new()),
+        ];
+        let seen = std::rc::Rc::new(std::cell::Cell::new(None));
+        let s = std::rc::Rc::clone(&seen);
+        let held = options.clone();
+        let _reader = gui::reactive::Effect::new(move || s.set(core.index_tracked(&held[..])));
+        core.highlight_at(0, "a");
+        assert_eq!(seen.get(), Some(0));
+        core.highlight_at(1, "a");
+        assert_eq!(seen.get(), Some(1), "the reader followed a move the value did not show");
     }
 
     #[test]
