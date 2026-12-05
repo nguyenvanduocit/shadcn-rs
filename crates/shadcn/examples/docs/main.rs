@@ -347,7 +347,7 @@ pub const STYLES: [(&str, &str, Option<&Design>); 8] = [
     ("mira", "MIRA", Some(&shadcn::design::MIRA)),
     ("luma", "LUMA", Some(&shadcn::design::LUMA)),
     ("rhea", "RHEA", Some(&shadcn::design::RHEA)),
-    ("sera", "SERA", None),
+    ("sera", "SERA", Some(&shadcn::design::SERA)),
 ];
 
 /// What the app starts in: the style, the theme's choices and the scheme.

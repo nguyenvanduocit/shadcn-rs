@@ -30,6 +30,7 @@ presets!(
     mira::MIRA,
     luma::LUMA,
     rhea::RHEA,
+    sera::SERA,
 );
 
 use std::time::Duration;
@@ -922,6 +923,152 @@ impl ButtonColors {
 mod preset_tests {
     use super::*;
     use gui::prelude::*;
+
+    #[test]
+    fn sera_switches_mounted_alerts_and_check_controls() -> Result<(), gui::ScenarioError> {
+        use crate::theme::Scheme;
+        use crate::{AlertVariant, alert, checkbox, radio_group};
+        use gui::Side;
+        use gui::inspect::OUTSIDE;
+        use gui::shape::EdgeBar;
+
+        let mut scene = gui::Scenario::measuring(
+            || {
+                gui::div()
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .align_items(Align::Start)
+                    .padding(8.0)
+                    .gap(8.0)
+                    .child(alert(AlertVariant::Default, None, |a| a.title("Default alert")))
+                    .child(alert(AlertVariant::Destructive, None, |a| a.title("Destructive alert")))
+                    .child(checkbox().default_checked(true))
+                    .child(radio_group().default_value("checked").item("checked", |radio, _| radio))
+            },
+            260,
+            240,
+            1.0,
+        )?;
+        scene.settle()?;
+        let ids = |scene: &gui::Scenario| {
+            scene
+                .last()
+                .nodes
+                .iter()
+                .filter(|node| {
+                    matches!(
+                        node.name,
+                        Some("alert" | "checkbox" | "radio-group-item" | "radio-group-indicator")
+                    )
+                })
+                .map(|node| node.id)
+                .collect::<Vec<_>>()
+        };
+        let mounted = ids(&scene);
+        let counts = gui::component::stats();
+        let theme = crate::use_theme();
+        for (preset, outer) in [(VEGA, 16.0), (SERA, 18.0), (VEGA, 16.0)] {
+            let sera = preset.name == "sera";
+            scene.act(preset.name, || use_design().set(preset));
+            for scheme in [Scheme::Light, Scheme::Dark] {
+                scene.act("scheme", || theme.update(|theme| theme.scheme = scheme));
+                scene.settle()?;
+                for (name, size) in [
+                    ("checkbox", outer),
+                    ("radio-group-item", outer),
+                    ("checkbox-indicator", 14.0),
+                    ("radio-group-indicator", 8.0),
+                ] {
+                    let bounds = scene
+                        .last()
+                        .nodes
+                        .iter()
+                        .find(|node| node.name == Some(name) && (name != "checkbox" || node.look.border.left == 1.0))
+                        .expect(name)
+                        .bounds(OUTSIDE);
+                    assert_eq!((bounds.width, bounds.height), (size, size), "{name}");
+                }
+                let alerts = scene
+                    .last()
+                    .nodes
+                    .iter()
+                    .filter(|node| node.name == Some("alert"))
+                    .map(|node| (node.bounds(OUTSIDE), node.look.decoration.edge_bar))
+                    .collect::<Vec<_>>();
+                assert_eq!(alerts.len(), 2);
+                let pixels = if sera { Some(scene.shot(false)?) } else { None };
+                for ((bounds, bar), role) in alerts.into_iter().zip([ColorRole::Foreground, ColorRole::Destructive]) {
+                    let ink = theme.color(role);
+                    assert_eq!(bar, sera.then(|| EdgeBar::new(Side::Left, 2.0, ink)));
+                    if let Some(pixels) = &pixels {
+                        let physical = |value| gui::text::physical(value, 1.0);
+                        let left = physical(bounds.x);
+                        let color = ink.to_rgba8();
+                        let is_stripe = |pixel: [u8; 4]| pixel.into_iter().zip(color).all(|(a, b)| a.abs_diff(b) <= 2);
+                        for y in [physical(bounds.y), physical(bounds.bottom()).saturating_sub(1)] {
+                            for x in [left, left.saturating_add(1)] {
+                                let actual = pixels.straight(x, y).expect("stripe pixel");
+                                assert!(is_stripe(actual));
+                            }
+                            assert!(!pixels.straight(left.saturating_add(2), y).is_some_and(is_stripe));
+                        }
+                    }
+                }
+                assert_eq!(ids(&scene), mounted);
+                assert_eq!(gui::component::stats(), counts);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sera_applies_inherited_case_to_mounted_labels() -> Result<(), gui::ScenarioError> {
+        use crate::{AlertVariant, BadgeVariant, ButtonSize, ButtonVariant, alert, badge, button, card};
+        use gui::layout::Content;
+        use gui::style::TextCase;
+
+        let mut scene = gui::Scenario::measuring(
+            || {
+                gui::div()
+                    .child(button(ButtonVariant::Default, ButtonSize::Default).child(gui::text("Button label")))
+                    .child(badge(BadgeVariant::Default).child(gui::text("Badge label")))
+                    .child(card(|c| c.header(|h| h.title_text(gui::text("Card title")))))
+                    .child(alert(AlertVariant::Default, None, |a| a.title("Alert title")))
+            },
+            320,
+            240,
+            1.0,
+        )?;
+        scene.settle()?;
+        let counts = gui::component::stats();
+        for preset in [SERA, VEGA] {
+            let sera = preset.name == "sera";
+            scene.act(preset.name, || use_design().set(preset));
+            scene.settle()?;
+            for (label, size, uppercase) in [
+                ("Button label", 12.0, true),
+                ("Badge label", 10.0, true),
+                ("Card title", 18.0, true),
+                ("Alert title", 14.0, false),
+            ] {
+                let text = scene
+                    .last()
+                    .nodes
+                    .iter()
+                    .find_map(|node| match &node.content {
+                        Content::Text { content, text, .. } if content.as_ref() == label => Some(text),
+                        _ => None,
+                    })
+                    .expect(label);
+                if sera {
+                    assert_eq!((text.size, text.weight), (size, 600), "{label}");
+                }
+                assert_eq!(text.case == TextCase::Upper, sera && uppercase, "{label}");
+            }
+            assert_eq!(gui::component::stats(), counts);
+        }
+        Ok(())
+    }
 
     #[test]
     fn rhea_updates_mounted_controls_and_surfaces() -> Result<(), gui::ScenarioError> {

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 
 use crate::design::{
-    AccordionFrame, Case, CodeBlockSurface, ControlBox, Corner, Design, DrawerFrame, Leading, RadioChecked,
+    AccordionFrame, AlertKind, Case, CodeBlockSurface, ControlBox, Corner, Design, DrawerFrame, Leading, RadioChecked,
     SelectPadding, TextRole, TextSize, Tracking,
 };
 use crate::theme::{ColorRole, Ink, RadiusStep, ShadowStep, TextStep, Tone};
@@ -280,6 +280,7 @@ fn scalar(path: &str, cell: &str, d: Option<&Design>) -> Option<f32> {
             | "tooltip.side_shift"
             | "slider.hit_slop"
             | "slider.thumb_border_width" => 0.0,
+            "command.input_height" => d?.size.default_size,
             "input_group.addon_key.padding_x" => d?.parts.kbd.padding_x,
             "button.icon_sm_glyph" | "toggle.small_glyph" => 16.0,
             _ => return None,
@@ -392,6 +393,11 @@ fn pair(cell: &str) -> Option<[f32; 2]> {
 
 fn decode(path: &str, ty: &str, cell: &str, d: Option<&Design>, body: Option<TextRole>) -> Option<String> {
     let value = match path {
+        "alert.kind" => repr(match cell {
+            "border" => AlertKind::Bordered,
+            "border after:absolute after:-inset-y-px after:-left-px after:w-0.5" => AlertKind::Striped,
+            _ => return None,
+        }),
         "code_block.surface" => repr(match cell {
             "border border-input dark:bg-input/30 | border border-destructive/30 dark:border-destructive/40" => {
                 CodeBlockSurface::Border
@@ -428,9 +434,10 @@ fn decode(path: &str, ty: &str, cell: &str, d: Option<&Design>, body: Option<Tex
             repr(margin)
         }
         "input_group.inline_x" if cell == "no hook" => repr(0.0_f32),
+        "input_group.pull_button" | "input_group.pull_kbd" if cell == "no hook" => repr(0.0_f32),
         "input_group.block_x" if cell == "no override" => repr(0.0_f32),
         "command.corner" if cell == "no override" => repr(Corner::None),
-        "badge.height" if cell == "no override" => "intrinsic".into(),
+        "badge.height" if cell == "no override" => repr(0.0_f32),
         "otp.slots" if cell.contains("has-aria-invalid:border-b-destructive") => {
             repr(crate::design::OtpSlots::Separate {
                 gap: dimension(cell, "gap-")?,
@@ -569,6 +576,11 @@ fn decode(path: &str, ty: &str, cell: &str, d: Option<&Design>, body: Option<Tex
         _ if ty == "TextRole" => repr(text_role(path, cell, body)?),
         _ if ty == "ShadowStep" => repr(shadow(path, cell)?),
         _ if ty == "Corner" => repr(match (path, cell) {
+            (
+                "alert.corner" | "card.corner" | "chart.tooltip" | "empty.corner" | "hover_card.corner"
+                | "tabs.list_corner" | "tabs.trigger",
+                "no override",
+            ) => Corner::None,
             ("code_block.corner_small", "no override") => d?.parts.code_block.corner,
             ("input_group.button_xs_corner", "no override") => d?.corners.control.default_size,
             _ => radius(tokens(cell).next_back()?)?,

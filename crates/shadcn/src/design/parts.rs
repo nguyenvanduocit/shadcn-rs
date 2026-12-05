@@ -751,10 +751,22 @@ impl AccordionParts {
     );
 }
 
+/// How an alert draws its frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum AlertKind {
+    /// A border around the alert.
+    Bordered,
+    /// A border with a two-pixel accent on its left edge.
+    Striped,
+}
+
 /// Alert frame and title typography.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct AlertParts {
+    /// Selects whether the border carries the variant's accent stripe.
+    pub kind: AlertKind,
     /// Ladder: space s4. Vertical gap between description paragraphs.
     pub paragraph_gap: f32,
     /// Horizontal and vertical insets.
@@ -777,6 +789,7 @@ impl Default for AlertParts {
 
 impl AlertParts {
     setters!(const
+        kind: AlertKind,
         paragraph_gap: f32,
         padding: [f32; 2],
         icon_gap: f32,
@@ -804,7 +817,7 @@ pub struct BadgeParts {
     pub corner: Corner,
     /// Selects a boxed chip or text-only label.
     pub kind: BadgeKind,
-    /// Height of the styled part in logical pixels.
+    /// Height of a boxed badge in logical pixels.
     pub height: f32,
     /// Horizontal padding on each side, in logical pixels.
     pub padding_x: f32,
@@ -911,6 +924,8 @@ impl ChoiceCardParts {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct CheckParts {
+    /// Outer width and height of a checkbox or radio.
+    pub size: f32,
     /// Unchecked fill for checkboxes and radios. A declared light fill replaces
     /// the radio's resting border in both schemes.
     pub off: Tone,
@@ -930,6 +945,7 @@ impl Default for CheckParts {
 
 impl CheckParts {
     setters!(const
+        size: f32,
         off: Tone,
         radio_gap: f32,
         corner: Corner,

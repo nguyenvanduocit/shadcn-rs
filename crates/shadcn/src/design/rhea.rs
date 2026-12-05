@@ -263,6 +263,7 @@ pub const RHEA: Design = Design {
             },
         },
         alert: AlertParts {
+            kind: super::AlertKind::Bordered,
             paragraph_gap: 16.0,
             padding: [16.0, 12.0],
             icon_gap: 10.0,
@@ -297,6 +298,7 @@ pub const RHEA: Design = Design {
             checked_border: Tone::role(Border),
         },
         check: CheckParts {
+            size: 16.0,
             off: UNCHECKED_FILL,
             radio_gap: 12.0,
             corner: Corner::Px(5.0),

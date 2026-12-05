@@ -270,6 +270,7 @@ pub const VEGA: Design = Design {
             frame: AccordionFrame::Divided { trigger_y: 16.0 },
         },
         alert: AlertParts {
+            kind: super::AlertKind::Bordered,
             paragraph_gap: 16.0,
             padding: [16.0, 12.0],
             icon_gap: 10.0,
@@ -318,6 +319,7 @@ pub const VEGA: Design = Design {
             },
         },
         check: CheckParts {
+            size: 16.0,
             off: Tone {
                 light: Ink::Clear,
                 dark: Ink::Alpha(Input, 0.3),

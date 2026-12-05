@@ -232,6 +232,7 @@ pub const LYRA: Design = Design {
             frame: AccordionFrame::Divided { trigger_y: 10.0 },
         },
         alert: AlertParts {
+            kind: super::AlertKind::Bordered,
             paragraph_gap: 8.0,
             padding: [10.0, 8.0],
             icon_gap: 8.0,
@@ -272,6 +273,7 @@ pub const LYRA: Design = Design {
             },
         },
         check: CheckParts {
+            size: 16.0,
             off: Tone {
                 light: Ink::Clear,
                 dark: Ink::Alpha(Input, 0.3),

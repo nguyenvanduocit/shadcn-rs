@@ -170,7 +170,7 @@ fn radio(checked: gui::Computed<bool>) -> Div {
     .interaction(i)
     .transition(Properties::COLOR | Properties::SHADOW)
     .aspect_ratio(1.0)
-    .size(16.0)
+    .size(move || design.check().size)
     .flex_shrink(0.0)
     .radius(9999.0)
     .border(1.0)

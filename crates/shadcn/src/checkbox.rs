@@ -164,9 +164,9 @@ fn look(state: gui::Computed<CheckedState>) -> Div {
     .transition(Properties::SHADOW)
     .align_items(Align::Center)
     .justify_content(Justify::Center)
-    .size(16.0)
+    .size(move || design.check().size)
     .flex_shrink(0.0)
-    .radius(4.0)
+    .radius(move || t.corner(design.check().corner))
     .border(1.0)
     .background(move || {
         if state.get().is_checked() {

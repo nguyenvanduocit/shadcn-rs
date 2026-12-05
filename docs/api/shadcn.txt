@@ -61,6 +61,7 @@
 #[non_exhaustive] pub enum shadcn::code_block::CodeBlockSize
 #[non_exhaustive] pub enum shadcn::code_block::CodeBlockVariant
 #[non_exhaustive] pub enum shadcn::design::AccordionFrame
+#[non_exhaustive] pub enum shadcn::design::AlertKind
 #[non_exhaustive] pub enum shadcn::design::BadgeKind
 #[non_exhaustive] pub enum shadcn::design::Case
 #[non_exhaustive] pub enum shadcn::design::CodeBlockSurface
@@ -1199,6 +1200,7 @@ impl core::clone::Clone for shadcn::TraceStatus
 impl core::clone::Clone for shadcn::design::AccordionFrame
 impl core::clone::Clone for shadcn::design::AccordionParts
 impl core::clone::Clone for shadcn::design::AddonKey
+impl core::clone::Clone for shadcn::design::AlertKind
 impl core::clone::Clone for shadcn::design::AlertParts
 impl core::clone::Clone for shadcn::design::AttachmentInsets
 impl core::clone::Clone for shadcn::design::AttachmentParts
@@ -1466,6 +1468,7 @@ impl core::clone::TrivialClone for shadcn::TraceStatus
 impl core::clone::TrivialClone for shadcn::design::AccordionFrame
 impl core::clone::TrivialClone for shadcn::design::AccordionParts
 impl core::clone::TrivialClone for shadcn::design::AddonKey
+impl core::clone::TrivialClone for shadcn::design::AlertKind
 impl core::clone::TrivialClone for shadcn::design::AlertParts
 impl core::clone::TrivialClone for shadcn::design::AttachmentInsets
 impl core::clone::TrivialClone for shadcn::design::AttachmentParts
@@ -1706,6 +1709,7 @@ impl core::cmp::Eq for shadcn::ToggleVariant
 impl core::cmp::Eq for shadcn::ToggleVariant
 impl core::cmp::Eq for shadcn::TraceStatus
 impl core::cmp::Eq for shadcn::TraceStatus
+impl core::cmp::Eq for shadcn::design::AlertKind
 impl core::cmp::Eq for shadcn::design::BadgeKind
 impl core::cmp::Eq for shadcn::design::Case
 impl core::cmp::Eq for shadcn::design::CodeBlockSurface
@@ -1908,6 +1912,7 @@ impl core::cmp::PartialEq for shadcn::TraceStatus
 impl core::cmp::PartialEq for shadcn::design::AccordionFrame
 impl core::cmp::PartialEq for shadcn::design::AccordionParts
 impl core::cmp::PartialEq for shadcn::design::AddonKey
+impl core::cmp::PartialEq for shadcn::design::AlertKind
 impl core::cmp::PartialEq for shadcn::design::AlertParts
 impl core::cmp::PartialEq for shadcn::design::AttachmentInsets
 impl core::cmp::PartialEq for shadcn::design::AttachmentParts
@@ -2449,6 +2454,7 @@ impl core::fmt::Debug for shadcn::TraceStatus
 impl core::fmt::Debug for shadcn::design::AccordionFrame
 impl core::fmt::Debug for shadcn::design::AccordionParts
 impl core::fmt::Debug for shadcn::design::AddonKey
+impl core::fmt::Debug for shadcn::design::AlertKind
 impl core::fmt::Debug for shadcn::design::AlertParts
 impl core::fmt::Debug for shadcn::design::AttachmentInsets
 impl core::fmt::Debug for shadcn::design::AttachmentParts
@@ -2571,6 +2577,7 @@ impl core::hash::Hash for shadcn::Scheme
 impl core::hash::Hash for shadcn::Scheme
 impl core::hash::Hash for shadcn::ToastKind
 impl core::hash::Hash for shadcn::ToastKind
+impl core::hash::Hash for shadcn::design::AlertKind
 impl core::hash::Hash for shadcn::design::BadgeKind
 impl core::hash::Hash for shadcn::design::Case
 impl core::hash::Hash for shadcn::design::CodeBlockSurface
@@ -2750,6 +2757,7 @@ impl core::marker::Copy for shadcn::TraceStatus
 impl core::marker::Copy for shadcn::design::AccordionFrame
 impl core::marker::Copy for shadcn::design::AccordionParts
 impl core::marker::Copy for shadcn::design::AddonKey
+impl core::marker::Copy for shadcn::design::AlertKind
 impl core::marker::Copy for shadcn::design::AlertParts
 impl core::marker::Copy for shadcn::design::AttachmentInsets
 impl core::marker::Copy for shadcn::design::AttachmentParts
@@ -3234,6 +3242,7 @@ impl core::marker::Freeze for shadcn::base_parts::Content
 impl core::marker::Freeze for shadcn::design::AccordionFrame
 impl core::marker::Freeze for shadcn::design::AccordionParts
 impl core::marker::Freeze for shadcn::design::AddonKey
+impl core::marker::Freeze for shadcn::design::AlertKind
 impl core::marker::Freeze for shadcn::design::AlertParts
 impl core::marker::Freeze for shadcn::design::AttachmentInsets
 impl core::marker::Freeze for shadcn::design::AttachmentParts
@@ -3562,6 +3571,7 @@ impl core::marker::Send for shadcn::base_parts::Content
 impl core::marker::Send for shadcn::design::AccordionFrame
 impl core::marker::Send for shadcn::design::AccordionParts
 impl core::marker::Send for shadcn::design::AddonKey
+impl core::marker::Send for shadcn::design::AlertKind
 impl core::marker::Send for shadcn::design::AlertParts
 impl core::marker::Send for shadcn::design::AttachmentInsets
 impl core::marker::Send for shadcn::design::AttachmentParts
@@ -3843,6 +3853,7 @@ impl core::marker::StructuralPartialEq for shadcn::TraceStatus
 impl core::marker::StructuralPartialEq for shadcn::design::AccordionFrame
 impl core::marker::StructuralPartialEq for shadcn::design::AccordionParts
 impl core::marker::StructuralPartialEq for shadcn::design::AddonKey
+impl core::marker::StructuralPartialEq for shadcn::design::AlertKind
 impl core::marker::StructuralPartialEq for shadcn::design::AlertParts
 impl core::marker::StructuralPartialEq for shadcn::design::AttachmentInsets
 impl core::marker::StructuralPartialEq for shadcn::design::AttachmentParts
@@ -4171,6 +4182,7 @@ impl core::marker::Sync for shadcn::base_parts::Content
 impl core::marker::Sync for shadcn::design::AccordionFrame
 impl core::marker::Sync for shadcn::design::AccordionParts
 impl core::marker::Sync for shadcn::design::AddonKey
+impl core::marker::Sync for shadcn::design::AlertKind
 impl core::marker::Sync for shadcn::design::AlertParts
 impl core::marker::Sync for shadcn::design::AttachmentInsets
 impl core::marker::Sync for shadcn::design::AttachmentParts
@@ -4661,6 +4673,7 @@ impl core::marker::Unpin for shadcn::base_parts::Content
 impl core::marker::Unpin for shadcn::design::AccordionFrame
 impl core::marker::Unpin for shadcn::design::AccordionParts
 impl core::marker::Unpin for shadcn::design::AddonKey
+impl core::marker::Unpin for shadcn::design::AlertKind
 impl core::marker::Unpin for shadcn::design::AlertParts
 impl core::marker::Unpin for shadcn::design::AttachmentInsets
 impl core::marker::Unpin for shadcn::design::AttachmentParts
@@ -5151,6 +5164,7 @@ impl core::marker::UnsafeUnpin for shadcn::base_parts::Content
 impl core::marker::UnsafeUnpin for shadcn::design::AccordionFrame
 impl core::marker::UnsafeUnpin for shadcn::design::AccordionParts
 impl core::marker::UnsafeUnpin for shadcn::design::AddonKey
+impl core::marker::UnsafeUnpin for shadcn::design::AlertKind
 impl core::marker::UnsafeUnpin for shadcn::design::AlertParts
 impl core::marker::UnsafeUnpin for shadcn::design::AttachmentInsets
 impl core::marker::UnsafeUnpin for shadcn::design::AttachmentParts
@@ -5489,6 +5503,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for shadcn::base_parts::Content
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::AccordionFrame
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::AccordionParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::AddonKey
+impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::AlertKind
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::AlertParts
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::AttachmentInsets
 impl core::panic::unwind_safe::RefUnwindSafe for shadcn::design::AttachmentParts
@@ -5825,6 +5840,7 @@ impl core::panic::unwind_safe::UnwindSafe for shadcn::base_parts::Content
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::AccordionFrame
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::AccordionParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::AddonKey
+impl core::panic::unwind_safe::UnwindSafe for shadcn::design::AlertKind
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::AlertParts
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::AttachmentInsets
 impl core::panic::unwind_safe::UnwindSafe for shadcn::design::AttachmentParts
@@ -7911,6 +7927,7 @@ pub const fn shadcn::design::AddonKey::padding_x(self, f32) -> Self
 pub const fn shadcn::design::AlertParts::corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::AlertParts::icon_gap(self, f32) -> Self
 pub const fn shadcn::design::AlertParts::icon_top(self, f32) -> Self
+pub const fn shadcn::design::AlertParts::kind(self, shadcn::design::AlertKind) -> Self
 pub const fn shadcn::design::AlertParts::padding(self, [f32; 2]) -> Self
 pub const fn shadcn::design::AlertParts::paragraph_gap(self, f32) -> Self
 pub const fn shadcn::design::AlertParts::title(self, shadcn::design::TextRole) -> Self
@@ -7955,6 +7972,7 @@ pub const fn shadcn::design::CheckParts::corner(self, shadcn::design::Corner) ->
 pub const fn shadcn::design::CheckParts::off(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::CheckParts::radio_checked(self, shadcn::design::RadioChecked) -> Self
 pub const fn shadcn::design::CheckParts::radio_gap(self, f32) -> Self
+pub const fn shadcn::design::CheckParts::size(self, f32) -> Self
 pub const fn shadcn::design::ChoiceCardParts::checked_border(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::ChoiceCardParts::checked_fill(self, shadcn::theme::Tone) -> Self
 pub const fn shadcn::design::ChoiceCardParts::corner(self, shadcn::design::Corner) -> Self
@@ -8349,6 +8367,7 @@ pub const shadcn::design::MAIA: shadcn::design::Design
 pub const shadcn::design::MIRA: shadcn::design::Design
 pub const shadcn::design::NOVA: shadcn::design::Design
 pub const shadcn::design::RHEA: shadcn::design::Design
+pub const shadcn::design::SERA: shadcn::design::Design
 pub const shadcn::design::VEGA: shadcn::design::Design
 pub const shadcn::icons::IconRole::ALL: &'static [shadcn::icons::IconRole]
 pub const shadcn::icons::IconRole::ALL: &'static [shadcn::icons::IconRole]
@@ -11311,6 +11330,11 @@ pub fn shadcn::design::AddonKey::clone(&self) -> shadcn::design::AddonKey
 pub fn shadcn::design::AddonKey::default() -> Self
 pub fn shadcn::design::AddonKey::eq(&self, &shadcn::design::AddonKey) -> bool
 pub fn shadcn::design::AddonKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn shadcn::design::AlertKind::assert_fields_are_eq(&self)
+pub fn shadcn::design::AlertKind::clone(&self) -> shadcn::design::AlertKind
+pub fn shadcn::design::AlertKind::eq(&self, &shadcn::design::AlertKind) -> bool
+pub fn shadcn::design::AlertKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn shadcn::design::AlertKind::hash<__H: core::hash::Hasher>(&self, &mut __H)
 pub fn shadcn::design::AlertParts::clone(&self) -> shadcn::design::AlertParts
 pub fn shadcn::design::AlertParts::default() -> Self
 pub fn shadcn::design::AlertParts::eq(&self, &shadcn::design::AlertParts) -> bool
@@ -12838,9 +12862,12 @@ pub shadcn::design::AccordionParts::content_bottom: f32
 pub shadcn::design::AccordionParts::frame: shadcn::design::AccordionFrame
 pub shadcn::design::AddonKey::fill: shadcn::theme::Tone
 pub shadcn::design::AddonKey::padding_x: f32
+pub shadcn::design::AlertKind::Bordered
+pub shadcn::design::AlertKind::Striped
 pub shadcn::design::AlertParts::corner: shadcn::design::Corner
 pub shadcn::design::AlertParts::icon_gap: f32
 pub shadcn::design::AlertParts::icon_top: f32
+pub shadcn::design::AlertParts::kind: shadcn::design::AlertKind
 pub shadcn::design::AlertParts::padding: [f32; 2]
 pub shadcn::design::AlertParts::paragraph_gap: f32
 pub shadcn::design::AlertParts::title: shadcn::design::TextRole
@@ -12890,6 +12917,7 @@ pub shadcn::design::CheckParts::corner: shadcn::design::Corner
 pub shadcn::design::CheckParts::off: shadcn::theme::Tone
 pub shadcn::design::CheckParts::radio_checked: shadcn::design::RadioChecked
 pub shadcn::design::CheckParts::radio_gap: f32
+pub shadcn::design::CheckParts::size: f32
 pub shadcn::design::ChoiceCardParts::checked_border: shadcn::theme::Tone
 pub shadcn::design::ChoiceCardParts::checked_fill: shadcn::theme::Tone
 pub shadcn::design::ChoiceCardParts::corner: shadcn::design::Corner
@@ -14158,6 +14186,7 @@ shape enum shadcn::code_block::CodeBlockSize non_exhaustive
 shape enum shadcn::code_block::CodeBlockVariant non_exhaustive
 shape enum shadcn::collapsible::CollapsibleParent exhaustive
 shape enum shadcn::design::AccordionFrame non_exhaustive
+shape enum shadcn::design::AlertKind non_exhaustive
 shape enum shadcn::design::BadgeKind non_exhaustive
 shape enum shadcn::design::Case non_exhaustive
 shape enum shadcn::design::CodeBlockSurface non_exhaustive
@@ -14567,6 +14596,8 @@ shape variant shadcn::code_block::CodeBlockVariant::Default exhaustive plain
 shape variant shadcn::code_block::CodeBlockVariant::Destructive exhaustive plain
 shape variant shadcn::design::AccordionFrame::Boxed exhaustive struct corner:public padding:public open:public
 shape variant shadcn::design::AccordionFrame::Divided exhaustive struct trigger_y:public
+shape variant shadcn::design::AlertKind::Bordered exhaustive plain
+shape variant shadcn::design::AlertKind::Striped exhaustive plain
 shape variant shadcn::design::BadgeKind::Box exhaustive plain
 shape variant shadcn::design::BadgeKind::Text exhaustive plain
 shape variant shadcn::design::Case::AsWritten exhaustive plain

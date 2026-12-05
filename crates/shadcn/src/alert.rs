@@ -2,8 +2,10 @@
 //! description, in two variants.
 
 use gui::prelude::*;
-use gui::{Div, Icon, Text, Track, div, icon};
+use gui::shape::EdgeBar;
+use gui::{Div, Icon, Side, Text, Track, div, icon};
 
+use crate::design::AlertKind;
 use crate::theme::{ColorRole, Tone, use_theme};
 
 /// Selects the visual treatment applied to the alert.
@@ -32,6 +34,15 @@ fn alert_node(variant: AlertVariant, icon_name: Option<Icon>) -> Div {
         .radius(move || t.corner(design.alert().corner))
         .border(1.0)
         .border_color(t.bind_ink(Tone::role(ColorRole::Border)))
+        .edge_bar(move || {
+            (design.alert().kind == AlertKind::Striped).then(|| {
+                let role = match variant {
+                    AlertVariant::Default => ColorRole::Foreground,
+                    AlertVariant::Destructive => ColorRole::Destructive,
+                };
+                EdgeBar::new(Side::Left, 2.0, t.color(role))
+            })
+        })
         .padding_x(move || {
             let [x, _] = design.alert().padding;
             x

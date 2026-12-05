@@ -260,6 +260,7 @@ pub const MIRA: Design = Design {
             },
         },
         alert: AlertParts {
+            kind: super::AlertKind::Bordered,
             paragraph_gap: 16.0,
             padding: [8.0, 6.0],
             icon_gap: 6.0,
@@ -297,6 +298,7 @@ pub const MIRA: Design = Design {
             checked_border: Tone::role(crate::theme::ColorRole::Border),
         },
         check: CheckParts {
+            size: 16.0,
             off: Tone {
                 light: Ink::Clear,
                 dark: Ink::Alpha(Input, 0.3),
