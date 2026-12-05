@@ -41,13 +41,12 @@ impl<'s> BreadcrumbCx<'s> {
             div()
                 .named("breadcrumb-list")
                 .role(gui::Role::List)
+                .provide_content(theme.bind_text(move || design.text().metadata))
                 .text_color(move || theme.color(ColorRole::MutedForeground))
                 .display(Display::Flex)
                 .flex_wrap(true)
                 .align_items(Align::Center)
-                .gap(move || design.space().s2_5)
-                .text_size(move || theme.text(design.text().body).size)
-                .line_height(move || theme.text(design.text().body).line_height),
+                .gap(move || design.space().s2_5),
             self.0,
         )
     }

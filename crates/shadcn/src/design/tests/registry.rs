@@ -407,8 +407,8 @@ fn decode(path: &str, ty: &str, cell: &str, d: Option<&Design>, body: Option<Tex
             }
             _ => return None,
         }),
-        "trace.body_leading" => match cell {
-            "inherited" => repr(None::<Leading>),
+        "card.description_leading" | "trace.body_leading" => match cell {
+            "inherited" | "no override" => repr(None::<Leading>),
             "leading-relaxed" => repr(Some(Leading::Relaxed)),
             _ => return None,
         },

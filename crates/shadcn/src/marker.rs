@@ -69,7 +69,7 @@ pub fn marker_column(
 fn marker_box(d: Div, variant: MarkerVariant) -> Div {
     let t = use_theme();
     let design = crate::use_design();
-    let words = t.bind_text(move || design.text().body);
+    let words = t.bind_text(move || design.text().metadata);
     let d = d
         .named("marker")
         .position(Position::Relative)

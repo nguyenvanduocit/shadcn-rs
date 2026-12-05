@@ -426,14 +426,18 @@ pub struct TextRoles {
     pub control: BySize<TextRole>,
     /// Field text on a wide viewport.
     pub field: TextRole,
-    /// Typography of a fieldset legend (label-sized legends use the body step).
+    /// Typography of a fieldset legend.
     pub legend: TextRole,
+    /// Typography of a fieldset legend in the explicit label variant.
+    pub legend_label: TextRole,
     /// Menu items.
     pub item: TextRole,
     /// Select, combobox, command and menubar items.
     pub list_item: TextRole,
     /// Typography applied to text roles body content.
     pub body: TextRole,
+    /// Context labels in breadcrumb lists and thread markers.
+    pub metadata: TextRole,
     /// Muted descriptions.
     pub description: TextRole,
     /// Titles of card, dialog, sheet, drawer, popover (a component's own in its `parts`).
@@ -457,9 +461,11 @@ impl TextRoles {
         control: BySize<TextRole>,
         field: TextRole,
         legend: TextRole,
+        legend_label: TextRole,
         item: TextRole,
         list_item: TextRole,
         body: TextRole,
+        metadata: TextRole,
         description: TextRole,
         title: TextRole,
         title_large: TextRole,
@@ -923,6 +929,168 @@ impl ButtonColors {
 mod preset_tests {
     use super::*;
     use gui::prelude::*;
+
+    #[test]
+    fn sera_switches_mounted_metadata_without_replacing_source_text() -> Result<(), gui::ScenarioError> {
+        use crate::{MarkerVariant, breadcrumb, breadcrumb_link, breadcrumb_page, marker};
+        use gui::layout::Content;
+        use gui::style::TextCase;
+
+        let mut scene = gui::Scenario::measuring(
+            || {
+                gui::div()
+                    .child(marker(MarkerVariant::Default, gui::Element::Empty, |p| {
+                        p.child(gui::text("Files explored"))
+                    }))
+                    .child(breadcrumb(|trail| {
+                        trail
+                            .list()
+                            .child(trail.item().child(breadcrumb_link("Project history")))
+                            .child(trail.separator())
+                            .child(trail.item().child(breadcrumb_page("Current page")))
+                    }))
+            },
+            420,
+            180,
+            1.0,
+        )?;
+        scene.settle()?;
+        let originals = ["Files explored", "Project history", "Current page"];
+        let ids = |scene: &gui::Scenario| {
+            scene
+                .last()
+                .nodes
+                .iter()
+                .filter_map(|node| match &node.content {
+                    Content::Text { content, .. } if originals.contains(&content.as_ref()) => Some(node.id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mounted = ids(&scene);
+        assert_eq!(mounted.len(), originals.len());
+        let counts = gui::component::stats();
+        let theme = crate::use_theme();
+        let body = TextRole::step(TextStep::Sm, 400);
+        let compact = TextRole::step(TextStep::Xs, 400);
+        for (preset, role) in [
+            (VEGA, body),
+            (SERA, compact.case(Case::Upper).tracking(Tracking::Wide)),
+            (MIRA, compact.leading(Leading::Relaxed)),
+            (VEGA, body),
+        ] {
+            scene.act(preset.name, || use_design().set(preset));
+            scene.settle()?;
+            let expected = theme.text(role);
+            for original in originals {
+                let actual = scene
+                    .last()
+                    .nodes
+                    .iter()
+                    .find_map(|node| match &node.content {
+                        Content::Text { content, text, .. } if content.as_ref() == original => Some(text),
+                        _ => None,
+                    })
+                    .expect(original);
+                assert_eq!(
+                    (
+                        actual.size,
+                        actual.line_height,
+                        actual.weight,
+                        actual.tracking,
+                        actual.family
+                    ),
+                    (
+                        expected.size,
+                        expected.line_height,
+                        expected.weight,
+                        expected.tracking,
+                        expected.family
+                    ),
+                    "{original}"
+                );
+                assert_eq!(actual.case == TextCase::Upper, expected.uppercase, "{original}");
+            }
+            assert_eq!(ids(&scene), mounted);
+            assert_eq!(gui::component::stats(), counts);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sera_switches_card_leading_and_alert_row_gap_independently() -> Result<(), gui::ScenarioError> {
+        use crate::{AlertVariant, alert, card};
+        use gui::inspect::OUTSIDE;
+        use gui::layout::Content;
+
+        let mut scene = gui::Scenario::measuring(
+            || {
+                gui::div()
+                    .child(card(|c| {
+                        c.header(|h| h.title("Card title").description("Custom description"))
+                    }))
+                    .child(alert(AlertVariant::Default, None, |a| {
+                        a.title("Alert title").description(|d| {
+                            d.paragraphs([
+                                gui::text("First paragraph").named("first-paragraph"),
+                                gui::text("Second paragraph").named("second-paragraph"),
+                            ])
+                        })
+                    }))
+            },
+            420,
+            300,
+            1.0,
+        )?;
+        scene.settle()?;
+        let counts = gui::component::stats();
+        let custom = TextRole::step(TextStep::Sm, 700)
+            .leading(Leading::Snug)
+            .tracking(Tracking::Wide)
+            .font(FontRole::Mono);
+        let theme = crate::use_theme();
+        for (preset, gap, leading) in [
+            (VEGA, 2.0, Leading::Snug),
+            (SERA, 4.0, Leading::Relaxed),
+            (VEGA, 2.0, Leading::Snug),
+        ] {
+            let mut design = preset;
+            design.text.description = custom;
+            scene.act(design.name, || use_design().set(design));
+            scene.settle()?;
+            let node = |name| {
+                scene
+                    .last()
+                    .nodes
+                    .iter()
+                    .find(|node| node.name == Some(name))
+                    .expect(name)
+            };
+            let bounds = |name| node(name).bounds(OUTSIDE);
+            assert_eq!(bounds("alert-description").y - bounds("alert-title").bottom(), gap);
+            assert_eq!(bounds("second-paragraph").y - bounds("first-paragraph").bottom(), 16.0);
+            let Content::Text { text, .. } = &node("card-description").content else {
+                panic!("card description text");
+            };
+            let expected = theme.text(custom.leading(leading));
+            assert_eq!(
+                (text.size, text.line_height, text.weight, text.tracking, text.family),
+                (
+                    expected.size,
+                    expected.line_height,
+                    expected.weight,
+                    expected.tracking,
+                    expected.family
+                )
+            );
+            let Content::Text { text, .. } = &node("first-paragraph").content else {
+                panic!("alert paragraph text");
+            };
+            assert_eq!(text.line_height, theme.text(custom).line_height);
+            assert_eq!(gui::component::stats(), counts);
+        }
+        Ok(())
+    }
 
     #[test]
     fn sera_switches_mounted_alerts_and_check_controls() -> Result<(), gui::ScenarioError> {

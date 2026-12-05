@@ -32,13 +32,13 @@ pub enum FieldOrientation {
     Responsive,
 }
 
-/// How a legend reads (`data-variant`); none keeps the surrounding size.
+/// How a fieldset legend reads (`data-variant`); none uses the legend variant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FieldLegendVariant {
-    /// `text-base`; a description right after it is pulled up.
+    /// Uses the legend role and reduces the gap before a following description.
     Legend,
-    /// `text-sm`, as a label.
+    /// Uses the legend label role.
     Label,
 }
 
@@ -374,16 +374,13 @@ pub fn field_legend<T, V>(
     let d = div()
         .named("field-legend")
         .margin_bottom(move || design.field_layout().legend_margin)
-        .font_weight(500)
         .child(Prop(title.into_value()).text());
-    // Vue's `variant` defaults to `legend` (`text-base`): with none given the legend is that size too, not the
-    // size of what holds it (a card's `text-sm`).
     let choice = variant.clone();
     let t = use_theme();
     let d = d.provide_content(t.bind_text(move || {
         let roles = design.text();
         if choice.get() == Some(FieldLegendVariant::Label) {
-            roles.body.weight(500)
+            roles.legend_label
         } else {
             roles.legend
         }
@@ -681,6 +678,57 @@ fn error_list(errors: Vec<String>) -> Option<Div> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mounted_field_legend_resolves_the_live_preset_and_variant() -> Result<(), gui::ScenarioError> {
+        use gui::layout::Content;
+        use gui::style::TextCase;
+
+        let original = "Email Addresses";
+        let variant = gui::Signal::new(Some(FieldLegendVariant::Label));
+        let mut scene = gui::Scenario::measuring(
+            move || field_set().child(field_legend(original, move || variant.get())),
+            240,
+            160,
+            1.0,
+        )?;
+        scene.settle()?;
+        let sample = |scene: &gui::Scenario| {
+            scene
+                .last()
+                .nodes
+                .iter()
+                .find_map(|node| match &node.content {
+                    Content::Text { content, text, .. } if content.as_ref() == original => {
+                        Some((node.id, (text.size, text.line_height, text.weight, text.case)))
+                    }
+                    _ => None,
+                })
+                .expect("legend with its original source")
+        };
+        let (mounted, _) = sample(&scene);
+        let counts = gui::component::stats();
+        let label = Some(FieldLegendVariant::Label);
+        let legend = Some(FieldLegendVariant::Legend);
+        for (preset, variant_value, expected) in [
+            (crate::VEGA, label, (14.0, 20.0, 500, TextCase::None)),
+            (crate::design::SERA, label, (12.0, 16.0, 600, TextCase::Upper)),
+            (crate::design::MIRA, label, (12.0, 19.5, 500, TextCase::None)),
+            (crate::VEGA, label, (14.0, 20.0, 500, TextCase::None)),
+            (crate::VEGA, legend, (16.0, 24.0, 500, TextCase::None)),
+            (crate::VEGA, None, (16.0, 24.0, 500, TextCase::None)),
+            (crate::VEGA, label, (14.0, 20.0, 500, TextCase::None)),
+        ] {
+            scene.act(preset.name, || {
+                crate::use_design().set(preset);
+                variant.set(variant_value);
+            });
+            scene.settle()?;
+            assert_eq!(sample(&scene), (mounted, expected));
+            assert_eq!(gui::component::stats(), counts);
+        }
+        Ok(())
+    }
 
     #[test]
     fn field_label_keeps_the_label_roles_line_height() {

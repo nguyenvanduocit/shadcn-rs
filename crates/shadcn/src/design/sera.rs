@@ -89,9 +89,13 @@ pub const SERA: Design = Design {
         control: BySize::all(CONTROL),
         field: BODY,
         legend: TextRole::step(TextStep::Xs, 600).case(Case::Upper),
+        legend_label: TextRole::step(TextStep::Xs, 600).case(Case::Upper),
         item: BODY,
         list_item: BODY,
         body: BODY,
+        metadata: TextRole::step(TextStep::Xs, 400)
+            .case(Case::Upper)
+            .tracking(Tracking::Wide),
         description: BODY,
         title: TextRole::step(TextStep::Lg, 600)
             .leading(Leading::None)
@@ -243,6 +247,7 @@ pub const SERA: Design = Design {
             frame: AccordionFrame::Divided { trigger_y: 16.0 },
         },
         alert: AlertParts {
+            row_gap: 4.0,
             kind: AlertKind::Striped,
             paragraph_gap: 16.0,
             padding: [16.0, 12.0],
@@ -263,6 +268,7 @@ pub const SERA: Design = Design {
         },
         message_scroller: MessageScrollerParts { gap: 32.0 },
         card: CardParts {
+            description_leading: Some(Leading::Relaxed),
             spacing: 32.0,
             elevation: Level {
                 ring: Tone::of(Ink::Alpha(ColorRole::Foreground, 0.05)),

@@ -97,9 +97,11 @@ pub const MIRA: Design = Design {
         },
         field: RELAXED,
         legend: TextRole::step(TextStep::Sm, MEDIUM),
+        legend_label: RELAXED_MEDIUM,
         item: RELAXED,
         list_item: RELAXED,
         body: RELAXED,
+        metadata: RELAXED,
         description: RELAXED,
         title: TextRole::step(TextStep::Sm, MEDIUM),
         title_large: TextRole::step(TextStep::Sm, MEDIUM),
@@ -260,6 +262,7 @@ pub const MIRA: Design = Design {
             },
         },
         alert: AlertParts {
+            row_gap: 2.0,
             kind: super::AlertKind::Bordered,
             paragraph_gap: 16.0,
             padding: [8.0, 6.0],
@@ -277,6 +280,7 @@ pub const MIRA: Design = Design {
         },
         message_scroller: super::MessageScrollerParts { gap: 24.0 },
         card: CardParts {
+            description_leading: None,
             spacing: 16.0,
             elevation: Level {
                 ring: RING_10,

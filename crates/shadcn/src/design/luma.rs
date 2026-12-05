@@ -100,9 +100,11 @@ pub const LUMA: Design = Design {
         },
         field: TextRole::step(TextStep::Sm, NORMAL),
         legend: TextRole::step(TextStep::Base, MEDIUM),
+        legend_label: TextRole::step(TextStep::Sm, MEDIUM),
         item: TextRole::step(TextStep::Sm, MEDIUM),
         list_item: TextRole::step(TextStep::Sm, MEDIUM),
         body: TextRole::step(TextStep::Sm, NORMAL),
+        metadata: TextRole::step(TextStep::Sm, NORMAL),
         description: TextRole::step(TextStep::Sm, NORMAL),
         title: solid(TextStep::Base, MEDIUM),
         title_large: TextRole::step(TextStep::Lg, MEDIUM),
@@ -262,6 +264,7 @@ pub const LUMA: Design = Design {
             },
         },
         alert: AlertParts {
+            row_gap: 2.0,
             kind: super::AlertKind::Bordered,
             paragraph_gap: 16.0,
             padding: [16.0, 12.0],
@@ -279,6 +282,7 @@ pub const LUMA: Design = Design {
         },
         message_scroller: super::MessageScrollerParts { gap: 32.0 },
         card: CardParts {
+            description_leading: None,
             spacing: 24.0,
             elevation: Level {
                 ring: SURFACE_RING,

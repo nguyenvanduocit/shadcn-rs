@@ -767,6 +767,8 @@ pub enum AlertKind {
 pub struct AlertParts {
     /// Selects whether the border carries the variant's accent stripe.
     pub kind: AlertKind,
+    /// Vertical gap between the alert title and description rows.
+    pub row_gap: f32,
     /// Ladder: space s4. Vertical gap between description paragraphs.
     pub paragraph_gap: f32,
     /// Horizontal and vertical insets.
@@ -790,6 +792,7 @@ impl Default for AlertParts {
 impl AlertParts {
     setters!(const
         kind: AlertKind,
+        row_gap: f32,
         paragraph_gap: f32,
         padding: [f32; 2],
         icon_gap: f32,
@@ -857,6 +860,8 @@ pub enum Footer {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct CardParts {
+    /// When set, overrides only the leading of the shared description role.
+    pub description_leading: Option<Leading>,
     /// Padding and gap of a default-size card.
     pub spacing: f32,
     /// Shadow and ring for the card surface.
@@ -881,6 +886,7 @@ impl Default for CardParts {
 
 impl CardParts {
     setters!(const
+        description_leading: Option<Leading>,
         spacing: f32,
         elevation: super::Level,
         corner: Corner,

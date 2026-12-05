@@ -55,7 +55,7 @@ fn alert_node(variant: AlertVariant, icon_name: Option<Icon>) -> Div {
         .display(Display::Grid)
         .grid_columns(vec![Track::Px(icon_column), Track::Fr(1.0)])
         .when(icon_name.is_some(), |d| d.column_gap(move || design.alert().icon_gap))
-        .row_gap(2.0)
+        .row_gap(move || design.alert().row_gap)
         .align_items(Align::Start)
         .background(t.bind_ink(Tone::role(ColorRole::Card)));
     let d = match variant {
@@ -64,7 +64,7 @@ fn alert_node(variant: AlertVariant, icon_name: Option<Icon>) -> Div {
     };
     // `*:[svg]:row-span-2 *:[svg]:translate-y-0.5 *:[svg]:text-current`
     // (style-vega.css:46): the icon takes the alert's colour and spans two rows,
-    // so a title alone still gets the second row's `gap-0.5`; its 2px nudge
+    // so a title alone still gets the preset's row gap; its 2px nudge
     // down is a top margin, which moves it the same without growing the 20px
     // first row.
     d.when_some(icon_name, |d, i| {

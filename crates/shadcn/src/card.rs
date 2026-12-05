@@ -79,7 +79,13 @@ fn card_description(description: impl Into<String>) -> impl IntoElement {
     let (t, design) = (use_theme(), use_design());
     text(description)
         .named("card-description")
-        .provide_content(t.bind_text(move || design.text().description))
+        .provide_content(t.bind_text(move || {
+            let mut role = design.text().description;
+            if let Some(leading) = design.card().description_leading {
+                role.leading = leading;
+            }
+            role
+        }))
         .text_color(t.bind_ink(Tone::role(ColorRole::MutedForeground)))
         .grid_column_start(1)
 }

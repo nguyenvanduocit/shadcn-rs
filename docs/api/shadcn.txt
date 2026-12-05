@@ -7930,6 +7930,7 @@ pub const fn shadcn::design::AlertParts::icon_top(self, f32) -> Self
 pub const fn shadcn::design::AlertParts::kind(self, shadcn::design::AlertKind) -> Self
 pub const fn shadcn::design::AlertParts::padding(self, [f32; 2]) -> Self
 pub const fn shadcn::design::AlertParts::paragraph_gap(self, f32) -> Self
+pub const fn shadcn::design::AlertParts::row_gap(self, f32) -> Self
 pub const fn shadcn::design::AlertParts::title(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::AttachmentParts::corner(self, shadcn::design::Corner) -> Self
 pub const fn shadcn::design::AttachmentParts::insets(self, shadcn::design::AttachmentInsets) -> Self
@@ -7962,6 +7963,7 @@ pub const fn shadcn::design::CalendarParts::cell_size(self, f32) -> Self
 pub const fn shadcn::design::CalendarParts::padding(self, f32) -> Self
 pub const fn shadcn::design::CardParts::body(self, core::option::Option<shadcn::design::TextRole>) -> Self
 pub const fn shadcn::design::CardParts::corner(self, shadcn::design::Corner) -> Self
+pub const fn shadcn::design::CardParts::description_leading(self, core::option::Option<shadcn::design::Leading>) -> Self
 pub const fn shadcn::design::CardParts::elevation(self, shadcn::design::Level) -> Self
 pub const fn shadcn::design::CardParts::footer(self, shadcn::design::Footer) -> Self
 pub const fn shadcn::design::CardParts::header_gap(self, f32) -> Self
@@ -8257,7 +8259,9 @@ pub const fn shadcn::design::TextRoles::group_label(self, shadcn::design::TextRo
 pub const fn shadcn::design::TextRoles::item(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::TextRoles::label(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::TextRoles::legend(self, shadcn::design::TextRole) -> Self
+pub const fn shadcn::design::TextRoles::legend_label(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::TextRoles::list_item(self, shadcn::design::TextRole) -> Self
+pub const fn shadcn::design::TextRoles::metadata(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::TextRoles::title(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::TextRoles::title_large(self, shadcn::design::TextRole) -> Self
 pub const fn shadcn::design::TextareaParts::corner(self, shadcn::design::Corner) -> Self
@@ -12870,6 +12874,7 @@ pub shadcn::design::AlertParts::icon_top: f32
 pub shadcn::design::AlertParts::kind: shadcn::design::AlertKind
 pub shadcn::design::AlertParts::padding: [f32; 2]
 pub shadcn::design::AlertParts::paragraph_gap: f32
+pub shadcn::design::AlertParts::row_gap: f32
 pub shadcn::design::AlertParts::title: shadcn::design::TextRole
 pub shadcn::design::AttachmentInsets::default_size: f32
 pub shadcn::design::AttachmentInsets::sm: f32
@@ -12905,6 +12910,7 @@ pub shadcn::design::CalendarParts::cell_size: f32
 pub shadcn::design::CalendarParts::padding: f32
 pub shadcn::design::CardParts::body: core::option::Option<shadcn::design::TextRole>
 pub shadcn::design::CardParts::corner: shadcn::design::Corner
+pub shadcn::design::CardParts::description_leading: core::option::Option<shadcn::design::Leading>
 pub shadcn::design::CardParts::elevation: shadcn::design::Level
 pub shadcn::design::CardParts::footer: shadcn::design::Footer
 pub shadcn::design::CardParts::header_gap: f32
@@ -13262,7 +13268,9 @@ pub shadcn::design::TextRoles::group_label: shadcn::design::TextRole
 pub shadcn::design::TextRoles::item: shadcn::design::TextRole
 pub shadcn::design::TextRoles::label: shadcn::design::TextRole
 pub shadcn::design::TextRoles::legend: shadcn::design::TextRole
+pub shadcn::design::TextRoles::legend_label: shadcn::design::TextRole
 pub shadcn::design::TextRoles::list_item: shadcn::design::TextRole
+pub shadcn::design::TextRoles::metadata: shadcn::design::TextRole
 pub shadcn::design::TextRoles::title: shadcn::design::TextRole
 pub shadcn::design::TextRoles::title_large: shadcn::design::TextRole
 pub shadcn::design::TextSize::Px(f32)

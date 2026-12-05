@@ -102,9 +102,11 @@ pub const VEGA: Design = Design {
         },
         field: TextRole::step(TextStep::Sm, NORMAL),
         legend: TextRole::step(TextStep::Base, MEDIUM),
+        legend_label: TextRole::step(TextStep::Sm, MEDIUM),
         item: TextRole::step(TextStep::Sm, NORMAL),
         list_item: TextRole::step(TextStep::Sm, NORMAL),
         body: TextRole::step(TextStep::Sm, NORMAL),
+        metadata: TextRole::step(TextStep::Sm, NORMAL),
         description: TextRole::step(TextStep::Sm, NORMAL),
         // `cn-dialog-title`: `leading-none font-medium`, at the content's `text-sm`.
         title: solid(TextStep::Sm, MEDIUM),
@@ -270,6 +272,7 @@ pub const VEGA: Design = Design {
             frame: AccordionFrame::Divided { trigger_y: 16.0 },
         },
         alert: AlertParts {
+            row_gap: 2.0,
             kind: super::AlertKind::Bordered,
             paragraph_gap: 16.0,
             padding: [16.0, 12.0],
@@ -287,6 +290,7 @@ pub const VEGA: Design = Design {
         },
         message_scroller: super::MessageScrollerParts { gap: 32.0 },
         card: CardParts {
+            description_leading: None,
             spacing: 24.0,
             elevation: Level {
                 ring: RING_10,

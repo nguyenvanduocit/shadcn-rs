@@ -12,8 +12,8 @@ use shadcn::{
     FormValue, InputGroupAlign, InputGroupButtonSize, OnChange, SelectPosition, Toast, ToastKind, button, checkbox,
     field, field_checkbox_group, field_choices, field_content, field_description, field_error, field_group,
     field_label, field_label_card, field_legend, field_separator, field_set, field_title, form_control, form_reset,
-    form_submit, input, input_group, input_group_addon, input_group_button, input_group_input, input_group_text,
-    input_group_textarea, radio_group, select, switch, textarea,
+    form_submit, inline_label, input, input_group, input_group_addon, input_group_button, input_group_input,
+    input_group_text, input_group_textarea, radio_group, select, switch, textarea,
 };
 
 const V: FieldOrientation = FieldOrientation::Vertical;
@@ -667,6 +667,13 @@ impl FormValue for Checklist {
     }
 }
 
+fn checkbox_field_label(name: &str) -> Div {
+    inline_label(name.to_owned())
+        .named("field-label")
+        .display(Display::Flex)
+        .font_weight(400)
+}
+
 /// A checkbox beside its label, in a horizontal field.
 fn check(name: &str, checked: &Signal<bool>, invalid: impl Fn() -> bool + Copy + 'static) -> FieldStack {
     let pair = shadcn::ControlLabel::new();
@@ -675,7 +682,7 @@ fn check(name: &str, checked: &Signal<bool>, invalid: impl Fn() -> bool + Copy +
             checkbox().model(*checked).class(move |d| pair.control(d)),
             invalid,
         ))
-        .child(pair.label(field_label(name.to_owned()).font_weight(400)))
+        .child(pair.label(checkbox_field_label(name)))
 }
 
 pub struct CheckboxCard {
@@ -739,7 +746,7 @@ impl CheckboxCard {
                             field_checkbox_group().child(
                                 field(H, false)
                                     .child(checkbox().model(self.responses).disabled(true))
-                                    .child(field_label("Push notifications").font_weight(400)),
+                                    .child(checkbox_field_label("Push notifications")),
                             ),
                         ),
                 )

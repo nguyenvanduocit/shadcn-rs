@@ -82,9 +82,11 @@ pub const LYRA: Design = Design {
         control: BySize::all(TextRole::step(TextStep::Xs, MEDIUM)),
         field: TextRole::step(TextStep::Xs, NORMAL),
         legend: TextRole::step(TextStep::Sm, MEDIUM),
+        legend_label: TextRole::step(TextStep::Xs, MEDIUM),
         item: TextRole::step(TextStep::Xs, NORMAL),
         list_item: TextRole::step(TextStep::Xs, NORMAL),
         body: TextRole::step(TextStep::Xs, NORMAL),
+        metadata: TextRole::step(TextStep::Xs, NORMAL),
         description: RELAXED,
         title: TextRole::step(TextStep::Sm, MEDIUM),
         title_large: TextRole::step(TextStep::Sm, MEDIUM),
@@ -232,6 +234,7 @@ pub const LYRA: Design = Design {
             frame: AccordionFrame::Divided { trigger_y: 10.0 },
         },
         alert: AlertParts {
+            row_gap: 2.0,
             kind: super::AlertKind::Bordered,
             paragraph_gap: 8.0,
             padding: [10.0, 8.0],
@@ -249,6 +252,7 @@ pub const LYRA: Design = Design {
         },
         message_scroller: super::MessageScrollerParts { gap: 24.0 },
         card: CardParts {
+            description_leading: None,
             spacing: 16.0,
             elevation: Level {
                 ring: RING_10,

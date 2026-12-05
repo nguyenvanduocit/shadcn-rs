@@ -93,6 +93,7 @@ pub fn render() -> Render {
                             cx.item().child(menu(
                                 // `[&_svg:not([class*='size-'])]:size-3.5`.
                                 trigger()
+                                    .text_case(gui::style::TextCase::None)
                                     .child(text("Components"))
                                     .child(icon(Icon::ChevronDown).size(14.0)),
                                 &["Documentation", "Themes", "GitHub"],
