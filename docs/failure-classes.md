@@ -171,3 +171,10 @@ Each class names the question to ask and where it bit us.
     independently shaped display literal at both sides of a run boundary.
     *GUI-TEXTCASE r2: forward Delete removed only ß from ß plus an acute accent. After 254 preceding
     characters, the 255-entry AccessKit run limit discarded half the advance of uppercase ß.*
+33. **A queue drained until empty before due work.** Does a loop wait until a queue is empty before it
+    runs work that is already due (a frame, a timer, a close)? If the queue's producer keeps pace with its
+    consumer, the due work never runs. Due work takes its place behind what was queued when it fell due
+    (Android posts the frame at its vsync stamp), and anything that arrives later goes after it. The test
+    floods the queue from inside the handler, so the queue never empties.
+    *ENGINE-FAULT (issues 19, 20): after the render thread failed, the UI's own frame ran only once the
+    input channel was empty, so an input flood held the frame back with no bound.*

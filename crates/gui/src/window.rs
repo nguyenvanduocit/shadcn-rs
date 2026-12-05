@@ -342,7 +342,12 @@ type InputLatencies = Arc<Mutex<Vec<(Input, Duration)>>>;
 
 impl Compose for RenderLink {
     fn commit(&mut self, commit: Box<Commit>, overlay: Option<Scene>) {
-        self.tx.send(ToRender::Commit(commit, overlay)).ok();
+        // Past the render thread's end (ADR-0033, [`FromRender::Failed`])
+        // nothing takes it and no spare comes back: it is the next frame's
+        // spare, so no frame makes its commit afresh (issue 15).
+        if let Err(mpsc::SendError(ToRender::Commit(commit, _))) = self.tx.send(ToRender::Commit(commit, overlay)) {
+            self.spare = Some(commit);
+        }
     }
 
     fn spare(&mut self) -> Option<Box<Commit>> {
@@ -609,6 +614,11 @@ pub(crate) fn ui_loop(
     // frame clock once the render thread gave up.
     let mut interval = Duration::from_micros(16_667);
     let mut own: Option<OwnFrames> = None;
+    // Past it, what was queued as its own frame came due, taken out of the
+    // channel to go before that frame, as a grant's place in the queue
+    // would put it; what comes meanwhile goes after (issues 19, 20).
+    let mut ahead: VecDeque<ToUi> = VecDeque::new();
+    let mut placed = false;
     let mut cursor = None;
     // Input carries the number of the frame it came under; it is looked
     // up on the timeline only as it is handled, so nothing waiting in the
@@ -671,19 +681,35 @@ pub(crate) fn ui_loop(
         // past the render thread's last recovery, its own frame when due,
         // ordered with the queue as a grant is: after what is queued
         // already, so a frame longer than an interval that asks for the
-        // next does not keep the input waiting (Opus and Codex r16).
+        // next does not keep the input waiting (Opus and Codex r16), and
+        // before what comes after it fell due, so a flood of input does
+        // not keep the frame waiting until it stops (issues 19, 20).
         let msg = if !returning && let Some(m) = held_back.pop_front() {
+            m
+        } else if let Some(m) = ahead.pop_front() {
             m
         } else if let Some(o) = own.as_mut()
             && o.is_due(Instant::now())
         {
-            match rx.try_recv() {
-                Ok(m) => m,
-                Err(TryRecvError::Disconnected) => return,
-                Err(TryRecvError::Empty) => match o.begin(Instant::now()) {
+            if std::mem::take(&mut placed) {
+                match o.begin(Instant::now()) {
                     Some(token) => ToUi::Render(FromRender::Begin(token)),
                     None => continue,
-                },
+                }
+            } else {
+                // The frame's place: behind what is queued now.
+                let gone = loop {
+                    match rx.try_recv() {
+                        Ok(m) => ahead.push_back(m),
+                        Err(TryRecvError::Empty) => break false,
+                        Err(TryRecvError::Disconnected) => break true,
+                    }
+                };
+                if gone && ahead.is_empty() {
+                    return;
+                }
+                placed = true;
+                continue;
             }
         } else {
             let due = own.as_ref().and_then(|o| o.due);
@@ -872,6 +898,14 @@ pub(crate) fn ui_loop(
                     last: None,
                     due: None,
                 });
+                placed = false;
+                // Nothing takes what is sent any more, and nothing is
+                // drawn or held: a commit comes back as the next spare at
+                // once, not into a channel a render thread still ending
+                // may hold, and the feedback no longer says what the last
+                // frame it drew did (issue 15).
+                link.tx = mpsc::channel().0;
+                link.feedback = Feedback::default();
                 wants |= std::mem::take(&mut asked);
                 platform(ToPlatform::RenderFailed(why));
             }
@@ -3158,6 +3192,256 @@ mod tests {
                 "WheelAt { step: WheelStep { point: (50.0, 60.0), time: 0, precise: false, phase: None, gesture: None }, dx: 0.0, dy: 40.0, target: None } @2"
             ]
         );
+    }
+
+    /// A handler past the render thread's end (ADR-0033, `Failed`): each
+    /// input it handles brings `fanout` more while fewer than `cap` came (a
+    /// flood: the queue never empties), then the app stops; each frame
+    /// commits through the link and writes down how many inputs came
+    /// before it, whether a spare commit came back for it and whether the
+    /// renderer said it drew, and how many inputs were queued as it ended
+    /// (`sent` less those handled: the referee's own count, read from no
+    /// state of the loop); the app stops after `frames_wanted`.
+    struct Flood {
+        tx: std::sync::mpsc::Sender<super::ToUi>,
+        inputs: u32,
+        sent: u32,
+        fanout: u32,
+        cap: u32,
+        frames: Vec<(u32, bool, bool)>,
+        queued: Vec<u32>,
+        frames_wanted: usize,
+    }
+
+    impl Flood {
+        fn new(tx: std::sync::mpsc::Sender<super::ToUi>, cap: u32, frames_wanted: usize) -> Self {
+            Self {
+                tx,
+                inputs: 0,
+                sent: 0,
+                fanout: 1,
+                cap,
+                frames: Vec::new(),
+                queued: Vec::new(),
+                frames_wanted,
+            }
+        }
+
+        fn input() -> super::ToUi {
+            super::ToUi::Input(
+                super::Input::PointerLeft,
+                std::time::Instant::now(),
+                crate::compositor::Pulled::default(),
+                shown(1),
+            )
+        }
+    }
+
+    impl super::WindowHandler for Flood {
+        fn frame(&mut self, target: &mut dyn super::Compose, _: super::MainFrame, _: (u32, u32), _: f32) {
+            let spare = target.spare();
+            self.frames
+                .push((self.inputs, spare.is_some(), target.drawn().submitted));
+            target.commit(spare.unwrap_or_default(), None);
+            self.queued.push(self.sent.saturating_sub(self.inputs));
+            if self.frames.len() >= self.frames_wanted {
+                self.tx.send(super::ToUi::Quit).ok();
+            }
+        }
+        fn take_scroll(&mut self, _: crate::compositor::Pulled) -> bool {
+            false
+        }
+        fn take_gesture(&mut self, _: crate::compositor::HandedGesture) {}
+        fn input(&mut self, _: super::Input, _: &super::Shown) -> bool {
+            self.inputs = self.inputs.saturating_add(1);
+            if self.inputs < self.cap {
+                for _ in 0..self.fanout {
+                    self.tx.send(Self::input()).ok();
+                    self.sent = self.sent.saturating_add(1);
+                }
+            } else {
+                self.tx.send(super::ToUi::Quit).ok();
+            }
+            true
+        }
+        fn cursor(&self) -> super::Cursor {
+            super::Cursor::Default
+        }
+        fn ime_target(&mut self) -> Option<super::ImeTarget> {
+            None
+        }
+        #[expect(clippy::unreachable, reason = "no screen reader connects in the test")]
+        fn access_update(&mut self, _: f32, _: &str) -> accesskit::TreeUpdate {
+            unreachable!("no screen reader connects")
+        }
+        fn access_reset(&mut self) {}
+        fn idle(&mut self, _: &mut dyn super::Compose) -> super::Wake {
+            super::Wake {
+                redraw: !self.frames.is_empty() && self.frames.len() < self.frames_wanted,
+                animating: false,
+                next_timer: None,
+            }
+        }
+        fn focused(&mut self) -> bool {
+            false
+        }
+        fn renderer_lost(&mut self) {}
+        fn chrome(&mut self, _: super::Chrome) -> bool {
+            false
+        }
+        fn window_actions(&mut self) -> Vec<super::WindowAction> {
+            Vec::new()
+        }
+    }
+
+    /// The messages that bring a window past the render thread's end: a
+    /// size (a frame is wanted), what the renderer last said it drew, and
+    /// its failure.
+    fn failing() -> [super::ToUi; 3] {
+        use super::{FromRender, Said, ToUi};
+        let drawn = crate::scene::Drawn {
+            submitted: true,
+            ..crate::scene::Drawn::default()
+        };
+        [
+            ToUi::Told(
+                Said::Resized {
+                    size: (100, 100),
+                    scale: 1.0,
+                },
+                crate::compositor::Pulled::default(),
+            ),
+            ToUi::Render(FromRender::Drawn(Box::new(super::Feedback {
+                drawn,
+                held: crate::scene::Held::default(),
+            }))),
+            ToUi::Render(FromRender::Failed("test".to_owned())),
+        ]
+    }
+
+    /// Issues 19 and 20 (class 33, a queue drained until empty): past the
+    /// render thread's end, an input flood (each input handled brings the
+    /// next, so the queue is never empty) does not hold the UI's own frame
+    /// back until it stops. The frame runs after what was queued when it
+    /// came due, as a grant would in its place in the queue (failed: no
+    /// frame before the flood's 1000th input).
+    #[test]
+    fn past_the_render_threads_end_an_input_flood_does_not_starve_the_own_frame() {
+        use std::sync::mpsc;
+        let (to_ui, rx) = mpsc::channel();
+        let (to_render, _render) = mpsc::channel();
+        let mut link = super::RenderLink {
+            tx: to_render,
+            feedback: super::Feedback::default(),
+            presented: kept(&[1]),
+            spare: None,
+            latency: None,
+        };
+        for m in failing() {
+            to_ui.send(m).ok();
+        }
+        to_ui.send(Flood::input()).ok();
+        let mut flood = Flood::new(to_ui, 1000, 1);
+        super::ui_loop(&mut flood, &rx, &mut link, &|_| {}, "test");
+        let first = flood.frames.first().map(|f| f.0);
+        assert!(
+            first.is_some_and(|n| n <= 2),
+            "the own frame ran after {first:?} of {} inputs",
+            flood.inputs
+        );
+    }
+
+    /// Issue 15 (classes 1 and 13: stale state after a fault, a fresh
+    /// allocation every frame): past the render
+    /// thread's end nothing takes a commit or sends a spare back, so each
+    /// own frame's commit comes back as the next one's spare and none is
+    /// made afresh; what the renderer said it drew and held no longer
+    /// holds (failed: no spare, `submitted` frozen at true).
+    #[test]
+    fn past_the_render_threads_end_a_commit_is_the_next_frames_spare() {
+        use std::sync::mpsc;
+        let (to_ui, rx) = mpsc::channel();
+        // The render thread may still hold its end of the channel a while.
+        let (to_render, _render) = mpsc::channel();
+        let mut link = super::RenderLink {
+            tx: to_render,
+            feedback: super::Feedback::default(),
+            presented: kept(&[1]),
+            spare: None,
+            latency: None,
+        };
+        for m in failing() {
+            to_ui.send(m).ok();
+        }
+        let mut flood = Flood::new(to_ui, 0, 3);
+        super::ui_loop(&mut flood, &rx, &mut link, &|_| {}, "test");
+        assert_eq!(
+            flood.frames,
+            [(0, false, false), (0, true, false), (0, true, false)],
+            "(inputs, spare back, drawn) per own frame"
+        );
+        assert!(link.feedback.held == crate::scene::Held::default(), "nothing held");
+    }
+
+    /// The window loop's seeded generator past the render thread's end
+    /// (issues 15, 19, 20): a backlog, a flood that brings 0 to 2 inputs
+    /// for each it handles, and a number of own frames, each drawn from the
+    /// seed; the display interval is zero, so each own frame falls due as
+    /// the last ends. The referee counts from the handler's side alone:
+    /// between two own frames the loop handles no more inputs than were
+    /// queued as the first ended (the frame's place in the queue), every
+    /// own frame after the first takes the last one's commit back as its
+    /// spare, and none says it drew.
+    #[test]
+    fn seeded_past_the_render_threads_end_each_own_frame_keeps_its_place() {
+        use std::sync::mpsc;
+
+        use super::{FromRender, MainFrame, ToUi};
+        crate::testing::run_seeded(48, &[], |seed| {
+            let mut rng = crate::testing::Rng::new(seed);
+            let backlog = u32::try_from(rng.below(16)).unwrap_or(0);
+            let fanout = u32::try_from(rng.below(3)).unwrap_or(0);
+            let wanted = 2 + rng.index(5);
+            let (to_ui, rx) = mpsc::channel();
+            let (to_render, _render) = mpsc::channel();
+            let mut link = super::RenderLink {
+                tx: to_render,
+                feedback: super::Feedback::default(),
+                presented: kept(&[1]),
+                spare: None,
+                latency: None,
+            };
+            let [resized, drawn, failed] = failing();
+            let mut grant = MainFrame::at(1_u64);
+            grant.interval = std::time::Duration::ZERO;
+            for m in [resized, ToUi::Render(FromRender::Begin(grant)), drawn, failed] {
+                to_ui.send(m).ok();
+            }
+            for _ in 0..backlog {
+                to_ui.send(Flood::input()).ok();
+            }
+            let mut flood = Flood::new(to_ui, 20_000, wanted);
+            flood.fanout = fanout;
+            flood.sent = backlog;
+            super::ui_loop(&mut flood, &rx, &mut link, &|_| {}, "test");
+            let at = format!("seed {seed}: backlog {backlog}, fanout {fanout}, frames {wanted}");
+            // The granted frame, then the own ones.
+            assert_eq!(flood.frames.len(), wanted, "{at}: every frame ran ({:?})", flood.frames);
+            for i in 1..flood.frames.len() {
+                let (handled, spare, drew) = flood.frames[i];
+                let between = handled - flood.frames[i - 1].0;
+                // With a zero interval the frame is due at once, so it runs after exactly the
+                // inputs queued before it: fewer would run it ahead of them, more would starve it.
+                assert_eq!(
+                    between,
+                    flood.queued[i - 1],
+                    "{at}: own frame {i} came after {between} inputs, {} were queued before it",
+                    flood.queued[i - 1]
+                );
+                assert_eq!(spare, i > 1, "{at}: own frame {i} took the last commit back");
+                assert!(!drew, "{at}: own frame {i} drew nothing");
+            }
+        });
     }
 
     /// A handler that writes down the frame on screen each time it is idle
