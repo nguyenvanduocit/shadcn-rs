@@ -597,6 +597,84 @@ fn update_and_trigger_always_notify() {
     assert_eq!(a.get(), [1, 2]);
 }
 
+/// Found by ephyra `reactive_graph` (issue 435): a trigger made while the
+/// signal had no reader stayed pending in the signal and woke a batch that
+/// later wrote a value and wrote it back.
+#[test]
+fn a_trigger_with_no_reader_does_not_wake_a_later_written_back_batch() {
+    let a = Signal::new(0_i32);
+    a.trigger();
+    let runs = counter();
+    let r = Rc::clone(&runs);
+    Effect::new(move || {
+        a.get();
+        bump(&r);
+    });
+    assert_eq!(runs.get(), 1);
+    batch(|| {
+        a.set(1);
+        a.set(0);
+    });
+    assert_eq!(runs.get(), 1, "the batch wrote 0 back: nothing changed");
+}
+
+/// The same with the reader subscribed first: the trigger runs it, and
+/// that ends the trigger; a written-back batch after it runs nothing. So
+/// for `update` and `replace`, which change readers whatever they write.
+#[test]
+fn a_forced_write_that_woke_its_reader_does_not_wake_a_later_written_back_batch() {
+    for force in 0..3 {
+        let a = Signal::new(0_i32);
+        let runs = counter();
+        let r = Rc::clone(&runs);
+        Effect::new(move || {
+            a.get();
+            bump(&r);
+        });
+        match force {
+            0 => a.trigger(),
+            1 => a.update(|_| {}),
+            _ => a.replace(0),
+        }
+        assert_eq!(runs.get(), 2, "force {force} runs the effect");
+        batch(|| {
+            a.set(1);
+            a.set(0);
+        });
+        assert_eq!(runs.get(), 2, "force {force}: the batch wrote 0 back");
+    }
+}
+
+/// A forced write still runs its readers when a batch around it also
+/// writes the value and writes it back; and through a computed, only if
+/// the computed's value changed.
+#[test]
+fn a_trigger_in_a_written_back_batch_still_runs_its_readers_once() {
+    let a = Signal::new(0_i32);
+    let parity = Computed::new(move || a.get() % 2);
+    let (runs, through) = (counter(), counter());
+    let (r, t) = (Rc::clone(&runs), Rc::clone(&through));
+    Effect::new(move || {
+        a.get();
+        bump(&r);
+    });
+    Effect::new(move || {
+        parity.get();
+        bump(&t);
+    });
+    batch(|| {
+        a.set(1);
+        a.trigger();
+        a.set(0);
+    });
+    assert_eq!((runs.get(), through.get()), (2, 1));
+    batch(|| {
+        a.set(1);
+        a.set(0);
+    });
+    assert_eq!((runs.get(), through.get()), (2, 1), "nothing is left pending");
+}
+
 // ── Invariant 4: no self-recursion, no nested flush, a recursion limit ───
 
 #[test]
@@ -738,6 +816,411 @@ fn a_panicking_computed_computes_again_when_read() {
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| c.get())).is_err());
     a.set(2);
     assert_eq!(c.get(), 20);
+}
+
+fn caught<R>(f: impl FnOnce() -> R) -> Option<R> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
+}
+
+/// Failure class 1, found by ephyra (issue 434): the second read of a
+/// computed whose first read panicked answered its value from before the
+/// write.
+#[test]
+fn a_computed_read_again_after_its_panic_computes_again() {
+    let a = Signal::new(0_i32);
+    let evals = counter();
+    let e = Rc::clone(&evals);
+    let c = Computed::new(move || {
+        bump(&e);
+        let v = a.get();
+        assert!(v != 1, "boom");
+        v.saturating_mul(10)
+    });
+    assert_eq!(c.get(), 0);
+    a.set(1);
+    assert_eq!(caught(|| c.get()), None, "the first read panics");
+    assert_eq!(caught(|| c.get()), None, "a is still 1: the second read panics too");
+    assert_eq!(evals.get(), 3);
+    a.set(2);
+    assert_eq!(c.get(), 20);
+    assert_eq!(c.get(), 20);
+    assert_eq!(evals.get(), 4, "once it computed, it is cached again");
+}
+
+/// The same, the panic raised inside an effect's run (ephyra's shrunk case).
+#[test]
+fn a_computed_that_panicked_in_an_effect_computes_again_when_read() {
+    let s = Signal::new(0_i64);
+    let c = Computed::new(move || {
+        let v = s.get().wrapping_add(s.get()).rem_euclid(6);
+        assert!(v != 4, "boom");
+        v
+    });
+    assert_eq!(c.get(), 0);
+    Effect::new(move || {
+        if s.get().rem_euclid(2) == 1 {
+            c.get();
+        }
+    });
+    assert_eq!(
+        caught(|| s.set(5)),
+        None,
+        "the effect's panic is raised after the flush"
+    );
+    assert_eq!(caught(|| c.get()), None, "c is (5 + 5) % 6 = 4, which panics");
+    s.set(4);
+    assert_eq!(c.get(), 2);
+}
+
+/// An effect whose check of a computed panicked (the computed panicked
+/// while the flush asked whether the effect must run) still follows that
+/// computed: the next change that lets it compute runs the effect. Through
+/// one computed and through two.
+#[test]
+fn an_effect_whose_check_panicked_runs_on_the_next_change() {
+    for deep in [false, true] {
+        let x = Signal::new(0_i32);
+        let c = Computed::new(move || {
+            let v = x.get();
+            assert!(v != 1, "boom");
+            v.saturating_mul(10)
+        });
+        let d = Computed::new(move || c.get().saturating_add(1));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let s = Rc::clone(&seen);
+        Effect::new(move || {
+            let v = if deep { d.get() } else { c.get() };
+            s.borrow_mut().push(v);
+        });
+        assert_eq!(caught(|| x.set(1)), None, "deep {deep}: the check panics");
+        x.set(2);
+        let want = if deep { vec![1, 21] } else { vec![0, 20] };
+        assert_eq!(*seen.borrow(), want, "deep {deep}");
+        x.set(3);
+        let want = if deep { vec![1, 21, 31] } else { vec![0, 20, 30] };
+        assert_eq!(*seen.borrow(), want, "deep {deep}");
+    }
+}
+
+/// A reader whose read of a computed panicked (and caught the panic) still
+/// follows the computed: what the computed read changing runs it again
+/// (Vue 3.6's `ComputedRefImpl.value` links in its `catch`).
+#[test]
+fn a_reader_that_caught_a_computeds_panic_follows_the_computed() {
+    let x = Signal::new(1_i32);
+    let c = Computed::new(move || {
+        let v = x.get();
+        assert!(v != 1, "boom");
+        v.saturating_mul(10)
+    });
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let s = Rc::clone(&seen);
+    Effect::new(move || {
+        let v = caught(|| c.get());
+        s.borrow_mut().push(v);
+    });
+    assert_eq!(*seen.borrow(), [None]);
+    x.set(2);
+    assert_eq!(*seen.borrow(), [None, Some(20)]);
+}
+
+/// Found by ephyra `reactive_graph` (seed 33) once the stale reads were
+/// fixed: mirrors (effects that copy a signal into another) leave a
+/// computed panicking for a moment within one flush, while an effect reads
+/// it; the effect must still run once the flush settles the mirrors.
+#[test]
+fn an_effect_that_panicked_mid_flush_runs_once_the_flush_settles() {
+    let s0 = Signal::new(0_i64);
+    let s5 = Signal::new(0_i64);
+    let mirror = |src: Signal<i64>, add: i64| {
+        let m = Signal::new(0_i64);
+        Effect::new(move || m.set(src.get().wrapping_add(add).rem_euclid(10)));
+        m
+    };
+    let m1 = mirror(s0, 2);
+    let m3 = mirror(m1, 0);
+    let _m4 = mirror(s0, 0);
+    let m7 = mirror(m3, 7);
+    let _m8 = mirror(s0, 0);
+    // c9 reads m7, then s0; it panics on 2.
+    let c9 = Computed::new(move || {
+        let first = m7.get();
+        let v = first.wrapping_add(s0.get()).rem_euclid(5);
+        assert!(v != 2, "boom");
+        v
+    });
+    let c11 = Computed::new(move || {
+        let first = c9.get();
+        first.wrapping_add(s0.get()).rem_euclid(3)
+    });
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let s = Rc::clone(&seen);
+    Effect::new(move || {
+        let first = s5.get();
+        let second = if first % 2 == 0 { s0.get() } else { c11.get() };
+        s.borrow_mut().push(first.wrapping_add(second).rem_euclid(3));
+    });
+    batch(|| {
+        s0.set(7);
+        s0.get();
+    });
+    assert_eq!(seen.borrow().last(), Some(&1));
+    assert_eq!((m7.get(), c9.get(), c11.get()), (6, 3, 1));
+    let _raised = caught(|| {
+        batch(|| {
+            s5.set(5);
+            s0.set(6);
+        });
+    });
+    assert_eq!((m7.get(), c9.get(), c11.get()), (5, 1, 1));
+    assert_eq!(seen.borrow().last(), Some(&0), "{:?}", seen.borrow());
+}
+
+/// EPHYRA-FIX r2, decision A (Codex): a computed that panics while a check
+/// asks whether its reader must run does not decide anything there. The
+/// reader runs, and a reader that catches the panic decides: the writer
+/// sees no panic.
+#[test]
+fn a_panic_caught_by_a_computed_reader_does_not_reach_the_writer() {
+    let s = Signal::new(0_i32);
+    let inner = Computed::new(move || {
+        let n = s.get();
+        assert_ne!(n, 1);
+        n
+    });
+    let outer = Computed::new(move || caught(|| inner.get()).unwrap_or(-1));
+    let seen = Rc::new(Cell::new(10));
+    let output = Rc::clone(&seen);
+    let _e = Effect::new(move || output.set(outer.get()));
+    let write = caught(|| s.set(1));
+    assert_eq!((write.is_some(), seen.get()), (true, -1));
+    s.set(2);
+    assert_eq!(seen.get(), 2);
+}
+
+/// The same with the effect catching the panic itself (Claude).
+#[test]
+fn a_panic_caught_by_an_effect_does_not_reach_the_writer() {
+    let x = Signal::new(2_i32);
+    let c = Computed::new(move || {
+        let v = x.get();
+        assert!(v != 1, "boom");
+        v.saturating_mul(10)
+    });
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let s = Rc::clone(&seen);
+    Effect::new(move || {
+        let v = caught(|| c.get());
+        s.borrow_mut().push(v);
+    });
+    let write = caught(|| x.set(1));
+    assert!(write.is_some(), "the effect caught the panic");
+    assert_eq!(*seen.borrow(), [Some(20), None]);
+    x.set(3);
+    assert_eq!(*seen.borrow(), [Some(20), None, Some(30)]);
+}
+
+/// EPHYRA-FIX r2, decision B: a read of a disposed computed that panics
+/// inside `catch_unwind` follows nothing, not the node that takes its slot.
+#[test]
+fn a_disposed_computed_read_in_a_catch_follows_nothing() {
+    for variant in 0..2 {
+        let scope = Scope::new();
+        let c = scope.run(|| Computed::new(|| 1_i32));
+        assert_eq!(c.get(), 1);
+        scope.dispose();
+        let new: Vec<Signal<i32>> = (0..4).map(|_| Signal::new(0)).collect();
+        let runs = counter();
+        let r = Rc::clone(&runs);
+        Effect::new(move || {
+            bump(&r);
+            assert!(caught(|| c.get()).is_none(), "c is disposed");
+        });
+        for s in &new {
+            if variant == 0 {
+                s.set(1);
+            } else {
+                s.trigger();
+            }
+        }
+        assert_eq!(runs.get(), 1, "variant {variant}: no new node is followed");
+    }
+}
+
+/// EPHYRA-FIX r2, decision C (Codex): a failed computed that computes again
+/// cleanly is a change for every reader that followed it, a clean one that
+/// cached its fallback too, and the effects among them run.
+#[test]
+fn a_failed_computed_that_recovers_changes_its_clean_readers() {
+    let first = Rc::new(Cell::new(true));
+    let f = Rc::clone(&first);
+    let inner = Computed::new(move || {
+        assert!(!f.replace(false), "fails once");
+        42
+    });
+    let outer = Computed::new(move || caught(|| inner.get()).unwrap_or(-1));
+    assert_eq!(outer.get(), -1);
+    assert_eq!(batch(|| inner.get()), 42);
+    assert_eq!(outer.get(), 42);
+    // And an effect that followed it runs, outside a batch too.
+    first.set(true);
+    let inner = Computed::new({
+        let f = Rc::clone(&first);
+        move || {
+            assert!(!f.replace(false), "fails once");
+            7
+        }
+    });
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let s = Rc::clone(&seen);
+    Effect::new(move || {
+        let v = caught(|| inner.get());
+        s.borrow_mut().push(v);
+    });
+    assert_eq!(inner.get(), 7);
+    assert_eq!(*seen.borrow(), [None, Some(7)]);
+}
+
+/// EPHYRA-FIX r2, C: the effects a recovery queues run only once the reader
+/// that read the recovering computed has linked it. A mirror effect that
+/// followed `t` writes `m` while `c` computes; `c` must reach the effect
+/// reading it (seeded generator, seed 505 at 3000 graphs). Run inside
+/// `fresh`, before the link, the write stopped at `c` and the effect kept
+/// `c`'s old value.
+#[test]
+fn an_effect_queued_by_a_recovery_reaches_the_reader_that_caused_it() {
+    let first = Rc::new(Cell::new(true));
+    let f = Rc::clone(&first);
+    let t = Computed::new(move || {
+        assert!(!f.replace(false), "fails once");
+        5
+    });
+    let m = Signal::new(0_i32);
+    // Its first run panics with `t`'s: it follows `t`, `m` stays 0.
+    let _made = caught(|| Effect::new(move || m.set(t.get() + 1)));
+    assert_eq!(m.get_untracked(), 0);
+    let c = Computed::new(move || m.get() + t.get());
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let s = Rc::clone(&seen);
+    Effect::new(move || s.borrow_mut().push(c.get()));
+    assert_eq!(c.get(), 11);
+    assert_eq!(
+        seen.borrow().last().copied(),
+        Some(11),
+        "the reader of c saw {:?}",
+        seen.borrow()
+    );
+}
+
+/// EPHYRA-FIX r2, C: a recovery made while a computed computes can change
+/// what it read before (`k`, the fallback of `f`, read ahead of `f`). The
+/// computed computes again before it is read, so its reader gets the value
+/// a full recompute gives and links a node that is up to date (seeded
+/// generator, seed 607 at 3000 graphs). Before, the reader kept the mixed
+/// value and was never told.
+#[test]
+fn a_recovery_inside_a_computation_does_not_leave_its_reader_stale() {
+    let first = Rc::new(Cell::new(true));
+    let fl = Rc::clone(&first);
+    let t = Computed::new(move || {
+        assert!(!fl.replace(false), "fails once");
+        1
+    });
+    let f = Computed::new(move || t.get());
+    let k = Computed::new(move || caught(|| f.get()).unwrap_or(-1));
+    assert_eq!(k.get(), -1);
+    let r = Computed::new(move || k.get() + f.get());
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let s = Rc::clone(&seen);
+    Effect::new(move || s.borrow_mut().push(r.get()));
+    assert_eq!(*seen.borrow(), [2]);
+    assert_eq!(r.get(), 2);
+}
+
+/// EPHYRA-FIX r2, C: a turn runs what is queued inside the run of the
+/// effect it ran. `b`'s read makes `c` fail, which wakes `a`; the turn runs
+/// `a` inside `b`'s run, and `a`'s read computes `c` cleanly again. `b`
+/// caught `c`'s panic and follows it, so it runs again once its own run is
+/// over (seeded generator, seed 5639 at 10000 graphs). Before, the in-run
+/// rule of `propagate` left `b` dirty and unqueued.
+#[test]
+fn an_effect_whose_caught_panic_recovers_during_its_run_runs_again() {
+    let s = Signal::new(0_i32);
+    let fails = Rc::new(Cell::new(1_u32));
+    let left = Rc::clone(&fails);
+    let c = Computed::new(move || {
+        let v = s.get();
+        if v == 1 && left.get() > 0 {
+            left.set(left.get() - 1);
+            panic!("seeded app panic");
+        }
+        v
+    });
+    // `a` writes what `c` reads after its first read: it is pending, not
+    // queued (its own write), until `c` fails.
+    let wrote = Cell::new(false);
+    let a_seen = Rc::new(RefCell::new(Vec::new()));
+    let sa = Rc::clone(&a_seen);
+    Effect::new(move || {
+        sa.borrow_mut().push(caught(|| c.get()));
+        if !wrote.replace(true) {
+            s.set(1);
+        }
+    });
+    let b_seen = Rc::new(RefCell::new(Vec::new()));
+    let sb = Rc::clone(&b_seen);
+    Effect::new(move || sb.borrow_mut().push(caught(|| c.get())));
+    assert_eq!(c.get(), 1);
+    assert_eq!(*b_seen.borrow(), [None, Some(1)], "a saw {:?}", a_seen.borrow());
+    assert_eq!(a_seen.borrow().last().copied(), Some(Some(1)));
+}
+
+/// EPHYRA-FIX r2, E: `replace` keeps what the signal held before, as `set`
+/// does: a `set` back in the same batch is no change for a reader that
+/// checks the signal itself.
+#[test]
+fn replace_then_set_back_in_a_batch_keeps_the_value_before_both() {
+    let a = Signal::new(0_i32);
+    let runs = counter();
+    let r = Rc::clone(&runs);
+    Effect::new(move || {
+        a.get();
+        bump(&r);
+    });
+    batch(|| {
+        a.replace(5);
+        a.set(0);
+    });
+    assert_eq!(runs.get(), 2, "the replace forces its readers");
+    batch(|| {
+        a.set(1);
+        a.set(0);
+    });
+    assert_eq!(runs.get(), 2);
+    assert!(!runtime::with(|rt| runtime::is_dirty(rt, a.node_id().index)), "checked");
+}
+
+/// An effect that panicked part-way follows what it read before the panic,
+/// and only that; its next run tracks its reads afresh.
+#[test]
+fn an_effect_that_panicked_follows_exactly_what_it_read() {
+    let (a, b) = (Signal::new(0_i32), Signal::new(0_i32));
+    let runs = counter();
+    let r = Rc::clone(&runs);
+    Effect::new(move || {
+        bump(&r);
+        let v = a.get();
+        assert!(v != 1, "boom");
+        b.get();
+    });
+    assert_eq!(caught(|| a.set(1)), None);
+    assert_eq!(runs.get(), 2);
+    b.set(5);
+    assert_eq!(runs.get(), 2, "b was not read by the run that panicked");
+    a.set(2);
+    assert_eq!(runs.get(), 3);
+    b.set(6);
+    assert_eq!(runs.get(), 4, "the run after the panic read b again");
 }
 
 #[test]
@@ -1704,6 +2187,328 @@ fn bump_vec(v: &RefCell<Vec<u32>>, i: usize) {
     if let Some(n) = v.borrow_mut().get_mut(i) {
         *n = n.saturating_add(1);
     }
+}
+
+// ── Failure class 1 and forced writes, seeded (EPHYRA-FIX) ───────────────
+
+/// Graphs a local run checks with panics and forced writes; fewer than
+/// [`GRAPHS`], as each panic is caught and reported.
+const PANIC_GRAPHS: u64 = 300;
+
+/// What `spec` gives when `all` holds every node's value, `None` where
+/// reading the node panics: a panic read is a panic, in read order.
+fn eval_or_panic(spec: &Spec, all: &[Option<i64>]) -> Option<i64> {
+    let first = all[spec.deps[0]]?;
+    let second = if first % 2 == 0 {
+        all[spec.deps[1]]?
+    } else {
+        all[spec.deps[2]]?
+    };
+    Some(first.wrapping_add(second).rem_euclid(spec.modulo))
+}
+
+/// The seeded comparison of `seeded_graph`, with the app code wrong in the
+/// ordinary ways of failure class 1: a computed panics on one of its
+/// values, and an effect lets the panic through, catches it, or panics
+/// itself. Steps write, trigger, force by `update` and `replace`, and write
+/// a value back in a batch (with or without a trigger inside). After every
+/// step each node reads as a full recompute gives it (a panic where that
+/// panics), and an effect whose node read cleanly at its last step runs
+/// once if the node changed or (a signal) was forced, and never otherwise;
+/// one whose node panicked since shows the node's value once it reads
+/// cleanly again.
+#[test]
+fn seeded_panics_and_forced_writes_match_a_full_recompute_after_every_step() {
+    crate::testing::run_seeded(PANIC_GRAPHS, &[], seeded_panics);
+}
+
+#[expect(clippy::too_many_lines, reason = "one graph, built, driven and checked in order")]
+fn seeded_panics(seed: u64) {
+    let mut rng = Rng(seed.wrapping_add(7).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let scope = Scope::new();
+    let signals = 2_usize.saturating_add(rng.below(5));
+    let computeds = 1_usize.saturating_add(rng.below(15));
+    let mut values: Vec<i64> = (0..signals).map(|_| i64::try_from(rng.below(10)).unwrap()).collect();
+    // A computed (one may fail its first run only: impure, transient), a
+    // computed that catches the panic of the node it reads (-1 then), or a
+    // mirror: a signal an effect keeps equal to `(src + add) % 10`, so a
+    // flush passes through states a batch never wrote (a computed may panic
+    // in one for a moment).
+    enum Item {
+        Computed(Spec, Option<i64>),
+        Catching(usize),
+        Mirror(usize, i64),
+    }
+    let mut items: Vec<Item> = Vec::new();
+    let nodes: Rc<RefCell<Vec<Node>>> = Rc::new(RefCell::new(Vec::new()));
+    scope.run(|| {
+        for &v in &values {
+            nodes.borrow_mut().push(Node::Signal(Signal::new(v)));
+        }
+        for k in 0..computeds {
+            let below = signals.saturating_add(k);
+            let shape = rng.below(8);
+            if shape == 2 {
+                let src = rng.below(below);
+                items.push(Item::Catching(src));
+                let node = nodes.borrow()[src];
+                let c = Computed::new(move || caught(|| node.get()).unwrap_or(-1));
+                nodes.borrow_mut().push(Node::Computed(c));
+                continue;
+            }
+            if shape < 2 {
+                let (src, add) = (rng.below(below), i64::try_from(rng.below(10)).unwrap());
+                items.push(Item::Mirror(src, add));
+                let m = Signal::new(0_i64);
+                nodes.borrow_mut().push(Node::Signal(m));
+                let node = nodes.borrow()[src];
+                // Its first run panics if its source does: it stays 0.
+                let _made = caught(|| {
+                    Effect::new(move || m.set(node.get().wrapping_add(add).rem_euclid(10)));
+                });
+                continue;
+            }
+            let spec = Spec {
+                deps: [rng.below(below), rng.below(below), rng.below(below)],
+                modulo: 3_i64.saturating_add(i64::try_from(rng.below(5)).unwrap()),
+            };
+            let panics_on = (rng.below(2) == 0).then(|| i64::try_from(rng.below(7)).unwrap());
+            let transient = Cell::new(rng.below(4) == 0);
+            items.push(Item::Computed(spec.clone(), panics_on));
+            let all = Rc::clone(&nodes);
+            let c = Computed::new(move || {
+                let nodes: Vec<Node> = all.borrow().clone();
+                // First, so its first run fails whatever it reads.
+                assert!(!transient.replace(false), "seeded transient panic");
+                let v = eval(&spec, &|i| nodes[i].get());
+                assert!(Some(v) != panics_on, "seeded app panic on {v}");
+                v
+            });
+            nodes.borrow_mut().push(Node::Computed(c));
+        }
+    });
+    // A mirror whose source panics keeps what its effect last wrote, maybe
+    // in the middle of a flush: that one value is read from the graph.
+    let oracle = |values: &[i64]| -> Vec<Option<i64>> {
+        let mut all: Vec<Option<i64>> = values.iter().copied().map(Some).collect();
+        for item in &items {
+            let v = match item {
+                Item::Computed(spec, panics_on) => eval_or_panic(spec, &all).filter(|v| Some(*v) != *panics_on),
+                Item::Catching(src) => Some(all[*src].unwrap_or(-1)),
+                Item::Mirror(src, add) => Some(match all[*src] {
+                    Some(v) => v.wrapping_add(*add).rem_euclid(10),
+                    None => nodes.borrow()[all.len()].get(),
+                }),
+            };
+            all.push(v);
+        }
+        all
+    };
+    // Whether a node's value goes through a mirror: an effect on it may run
+    // more than once in a flush, only its last value is known.
+    let mut mirrored: Vec<bool> = vec![false; signals];
+    for item in &items {
+        let m = match item {
+            Item::Computed(spec, _) => spec.deps.iter().any(|&d| mirrored[d]),
+            Item::Catching(src) => mirrored[*src],
+            Item::Mirror(..) => true,
+        };
+        mirrored.push(m);
+    }
+    // Effects, each watching one node: 0 lets its panic through, 1 catches
+    // it, 2 catches it, records it, and panics itself.
+    let total = signals.saturating_add(computeds);
+    let watched: Vec<(usize, usize)> = (0..5).map(|_| (rng.below(total), rng.below(3))).collect();
+    let seen: Rc<RefCell<Vec<Vec<Option<i64>>>>> = Rc::new(RefCell::new(vec![Vec::new(); watched.len()]));
+    scope.run(|| {
+        for (e, &(w, mode)) in watched.iter().enumerate() {
+            let node = nodes.borrow()[w];
+            let s = Rc::clone(&seen);
+            // Its first run may panic (a transient computed's first run):
+            // the warm-up below checks it ran again.
+            let _made = caught(|| {
+                Effect::new(move || {
+                    let v = if mode == 0 {
+                        Some(node.get())
+                    } else {
+                        caught(|| node.get())
+                    };
+                    s.borrow_mut()[e].push(v);
+                    assert!(v.is_some() || mode == 1, "seeded effect panic");
+                })
+            });
+        }
+    });
+    // A ghost: an effect that reads, inside `catch_unwind`, a computed that
+    // a step disposes; after that it runs only for `g`, its other read, and
+    // never for a node made in the disposed one's slot.
+    let ghost_scope = scope.run(Scope::new);
+    let gc = {
+        let first = nodes.borrow()[0];
+        ghost_scope.run(|| Computed::new(move || first.get()))
+    };
+    let g = scope.run(|| Signal::new(0_i64));
+    let ghost_runs = counter();
+    scope.run(|| {
+        let r = Rc::clone(&ghost_runs);
+        Effect::new(move || {
+            g.get();
+            let _read = caught(|| gc.get());
+            bump(&r);
+        });
+    });
+    let mut ghost_expected: Option<u32> = None;
+    // Every node read, last first (a reader before what it reads, so a
+    // transient computed fails under a reader that caches its fallback),
+    // then first to last: each transient computed has failed and computed
+    // again, read directly, outside any effect.
+    let read_all = |order: &mut dyn Iterator<Item = usize>| {
+        for k in order {
+            let node = nodes.borrow()[k];
+            let _read = caught(|| node.get());
+        }
+    };
+    read_all(&mut (0..total).rev());
+    read_all(&mut (0..total));
+    let mut expected = oracle(&values);
+    for (k, node) in nodes.borrow().iter().enumerate() {
+        assert_eq!(caught(|| node.get()), expected[k], "seed {seed} warm-up: node {k}");
+    }
+    for (e, &(w, mode)) in watched.iter().enumerate() {
+        if let Some(v) = expected[w] {
+            let last = seen.borrow()[e].last().copied();
+            assert_eq!(
+                last,
+                Some(Some(v)),
+                "seed {seed} warm-up: effect {e} (mode {mode}) on {w}"
+            );
+        }
+    }
+    // Whether a watcher's node panicked since it last read cleanly.
+    let mut stale: Vec<bool> = watched.iter().map(|&(w, _)| expected[w].is_none()).collect();
+    for step in 0..60 {
+        let before = expected.clone();
+        let lens: Vec<usize> = seen.borrow().iter().map(Vec::len).collect();
+        let mut forced = vec![false; signals];
+        let signal = |i: usize| match nodes.borrow()[i] {
+            Node::Signal(s) => s,
+            Node::Computed(_) => unreachable!("signals come first"),
+        };
+        let kind = rng.below(11);
+        let step_result = match kind {
+            10 => {
+                if ghost_scope.is_alive() {
+                    ghost_scope.dispose();
+                }
+                // New nodes, one in the disposed computed's slot: made
+                // before the ghost reads it and after.
+                let mut new: Vec<Signal<i64>> = scope.run(|| (0..3).map(|_| Signal::new(0)).collect());
+                let runs = ghost_runs.get().saturating_add(1);
+                g.set(g.get_untracked().wrapping_add(1));
+                assert_eq!(ghost_runs.get(), runs, "seed {seed} step {step}: the ghost runs for g");
+                new.extend(scope.run(|| (0..3).map(|_| Signal::new(0)).collect::<Vec<_>>()));
+                for s in new {
+                    s.set(1);
+                    s.trigger();
+                }
+                ghost_expected = Some(runs);
+                Some(())
+            }
+            0..=5 => {
+                let writes: Vec<(usize, i64)> = (0..1_usize.saturating_add(rng.below(3)))
+                    .map(|_| (rng.below(signals), i64::try_from(rng.below(10)).unwrap()))
+                    .collect();
+                for &(i, v) in &writes {
+                    values[i] = v;
+                }
+                caught(|| {
+                    batch(|| {
+                        for &(i, v) in &writes {
+                            signal(i).set(v);
+                        }
+                    });
+                })
+            }
+            6 => {
+                let i = rng.below(signals);
+                forced[i] = true;
+                caught(|| signal(i).trigger())
+            }
+            7 => {
+                let i = rng.below(signals);
+                forced[i] = true;
+                let s = signal(i);
+                if rng.below(2) == 0 {
+                    caught(|| s.update(|_| {}))
+                } else {
+                    let v = values[i];
+                    caught(|| s.replace(v))
+                }
+            }
+            _ => {
+                // Written back: the value ends as it was.
+                let i = rng.below(signals);
+                let inside = rng.below(2) == 0;
+                forced[i] = inside;
+                let (s, v) = (signal(i), values[i]);
+                caught(|| {
+                    batch(|| {
+                        s.set(v.wrapping_add(1));
+                        if inside {
+                            s.trigger();
+                        }
+                        s.set(v);
+                    });
+                })
+            }
+        };
+        expected = oracle(&values);
+        let raised = step_result.is_none();
+        if let Some(runs) = ghost_expected {
+            assert_eq!(
+                ghost_runs.get(),
+                runs,
+                "seed {seed} step {step} (kind {kind}): the ghost follows a disposed node's slot"
+            );
+        }
+        for (k, node) in nodes.borrow().iter().enumerate() {
+            assert_eq!(
+                caught(|| node.get()),
+                expected[k],
+                "seed {seed} step {step} (kind {kind}, raised {raised}): node {k}"
+            );
+        }
+        for (e, &(w, mode)) in watched.iter().enumerate() {
+            let seen = seen.borrow();
+            let ran = seen[e].len().saturating_sub(lens[e]);
+            let at = format!("seed {seed} step {step} (kind {kind}): effect {e} (mode {mode}) on {w} ran {ran}");
+            match expected[w] {
+                None => {
+                    // One that catches saw the panic: its check of the node
+                    // did not decide it.
+                    if mode != 0 && !mirrored[w] && before[w].is_some() {
+                        assert_eq!(seen[e].last().copied(), Some(None), "{at}: sees the panic");
+                    }
+                    stale[e] = true;
+                }
+                Some(v) => {
+                    assert_eq!(seen[e].last().copied(), Some(Some(v)), "{at}: sees what the node holds");
+                    if mirrored[w] {
+                        // Runs for each state the flush passes through.
+                    } else if stale[e] {
+                        assert!(ran <= 1, "{at}");
+                    } else {
+                        let changed = before[w] != expected[w];
+                        let force = w < signals && forced[w];
+                        assert_eq!(ran, usize::from(changed || force), "{at}");
+                    }
+                    stale[e] = false;
+                }
+            }
+        }
+    }
+    scope.dispose();
+    assert_eq!(graph(), Graph::default(), "seed {seed}: the scope took everything");
 }
 
 // ── Freezing and parking (ADR-0026 "Leaving", D037) ──────────────────────

@@ -30,7 +30,10 @@
 //! - The header: the format's version; the platform the events came from
 //!   (`macos`, `windows`, `wayland`, `x11`, `other`); the window's logical
 //!   size and scale when recording began; free text on where the log came
-//!   from. Lines starting with `#` are comments, anywhere.
+//!   from (`source` lines join with a space, their text as it stands;
+//!   `source-quoted "…"`, as a source of several lines or with edge spaces
+//!   is written, is its text exactly, after a line break). Lines starting
+//!   with `#` are comments, anywhere.
 //! - An event line starts with its time, milliseconds since recording
 //!   began (written to the nanosecond: a gesture's resampling and its
 //!   fling read event times, so a rounded time replays to another
@@ -516,6 +519,17 @@ impl InputLog {
                     }
                     header.source.push_str(rest);
                 }
+                // The source's text exactly, one more line of it.
+                "source-quoted" => {
+                    let [text] = tokens(rest)
+                        .ok()
+                        .and_then(|words| <[String; 1]>::try_from(words).ok())
+                        .ok_or_else(|| fail("want `source-quoted \"<text>\"`"))?;
+                    if !header.source.is_empty() {
+                        header.source.push('\n');
+                    }
+                    header.source.push_str(&text);
+                }
                 "build" | "gui" | "profile" | "seed" | "wall" | "content" | "env" if let Some(facts) = &mut field => {
                     facts.header.push(line.to_owned());
                 }
@@ -681,9 +695,17 @@ pub(crate) fn header_text(h: &Header, magic: &str) -> String {
         h.size.1,
         h.scale
     );
-    for line in h.source.lines() {
-        out.push_str("source ");
-        out.push_str(line);
+    if !h.source.is_empty() {
+        // One clean line as `source` reads it, else quoted under a key of
+        // its own, so it reads back the same whatever its lines and spaces
+        // (ephyra, issue 439), and `source` reads as it always did.
+        if h.source.trim() == h.source && !h.source.chars().any(char::is_control) {
+            out.push_str("source ");
+            out.push_str(&h.source);
+        } else {
+            out.push_str("source-quoted ");
+            out.push_str(&quote(&h.source));
+        }
         out.push('\n');
     }
     out
@@ -2090,6 +2112,65 @@ impl Route {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Found by ephyra (issue 439): a source of several lines read back
+    /// joined with spaces, its lines trimmed and its empty lines gone.
+    #[test]
+    fn any_source_reads_back_the_same() {
+        let sources = [
+            "",
+            "a test",
+            "recorded on a\nsynthesized from b",
+            "  leading and trailing  ",
+            "a\n\nb\n",
+            "\n",
+            "# not a comment\n\"quoted\" \\ back\tslash\r\n",
+            "\"starts quoted\"",
+            "x\u{1}y",
+        ];
+        for source in sources {
+            let log = InputLog {
+                header: Header {
+                    platform: Platform::Other,
+                    size: (100, 100),
+                    scale: 1.0,
+                    source: source.to_owned(),
+                },
+                events: Vec::new(),
+                observed: Vec::new(),
+                field: None,
+            };
+            let text = log.write();
+            let back = InputLog::parse(&text).map(|l| l.header.source);
+            assert_eq!(back.as_deref(), Ok(source), "{text}");
+        }
+        // A one-line source is written as it reads, and the lines of a
+        // log written by hand still join with a space.
+        let one = header_text(
+            &Header {
+                platform: Platform::Other,
+                size: (1, 1),
+                scale: 1.0,
+                source: "a test".to_owned(),
+            },
+            MAGIC,
+        );
+        assert!(one.ends_with("\nsource a test\n"), "{one}");
+        let by_hand = format!("{MAGIC}\nsource recorded on a\nsource synthesized from b  \n");
+        let back = InputLog::parse(&by_hand).map(|l| l.header.source);
+        assert_eq!(back.as_deref(), Ok("recorded on a synthesized from b"));
+    }
+
+    /// EPHYRA-FIX r2, decision D: a `source` line reads as it always did,
+    /// a quoted one keeping its quotes.
+    #[test]
+    fn a_source_line_reads_as_it_always_did() {
+        let back = InputLog::parse(&format!("{MAGIC}\nsource \"field A\"\n")).map(|l| l.header.source);
+        assert_eq!(back.as_deref(), Ok("\"field A\""));
+        let back = InputLog::parse(&format!("{MAGIC}\nsource a\nsource-quoted \" b\"\n")).map(|l| l.header.source);
+        assert_eq!(back.as_deref(), Ok("a\n b"));
+        assert!(InputLog::parse(&format!("{MAGIC}\nsource-quoted a b\n")).is_err());
+    }
 
     #[test]
     fn a_log_reads_back_as_written() {

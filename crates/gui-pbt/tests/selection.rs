@@ -149,7 +149,6 @@ fn run_case(ops: &[Op]) {
 }
 
 #[test]
-#[ignore = "issue (EPHYRA, S8-data): Selection::splice selects rows inserted right after a selected range (tests/repros.rs)"]
 fn selection_matches_a_flag_model_after_every_edit() {
     let config = Config::default().name("selection_model").tests(3_000);
     common::done(&check(

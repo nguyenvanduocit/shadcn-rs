@@ -1,8 +1,8 @@
 //! Shrunk counterexamples the ephyra properties found, each a plain test
-//! that fails on the code it was found on. Each is `#[ignore]`d with the
-//! issue it was filed as (`docs/issues.tsv`, task EPHYRA) so the suite stays
-//! green until the owner fixes it; run them with `cargo test -p gui-pbt
-//! --test repros -- --ignored`.
+//! that failed on the code it was found on (issues filed by task EPHYRA in
+//! `docs/issues.tsv`, fixed by EPHYRA-FIX). A new one is `#[ignore]`d with
+//! its issue until the owner fixes it; run those with `cargo test -p
+//! gui-pbt --test repros -- --ignored`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -16,7 +16,6 @@ use gui::reactive::{Computed, Effect, Scope, Signal};
 /// an effect's run, and a later read returns the value it held before the
 /// write, 0, which no recompute gives.
 #[test]
-#[ignore = "issue: a computed that panicked inside an effect's run answers its stale value to the next read"]
 fn a_computed_that_panicked_in_an_effect_does_not_answer_a_stale_value() {
     let scope = Scope::new();
     let (s, c) = scope.run(|| {
@@ -57,7 +56,6 @@ fn a_computed_that_panicked_in_an_effect_does_not_answer_a_stale_value() {
 /// `signal::changed` clears, and that runs only when a reader checks. The
 /// flag survives until a later write-back, which then wakes the effect.
 #[test]
-#[ignore = "issue: a trigger made while a signal has no reader stays pending and wakes a later written-back batch"]
 fn a_trigger_with_no_reader_does_not_wake_a_later_written_back_batch() {
     use std::cell::Cell;
     use std::rc::Rc;
@@ -86,7 +84,6 @@ fn a_trigger_with_no_reader_does_not_wake_a_later_written_back_batch() {
 /// 0])]`): the trigger runs the effect but the flag is still not consumed,
 /// so the written-back batch runs it a third time.
 #[test]
-#[ignore = "issue: a trigger's forced flag is not consumed by a reader it wakes directly; a later written-back batch runs it again"]
 fn a_trigger_that_woke_its_reader_does_not_wake_a_later_written_back_batch() {
     use std::cell::Cell;
     use std::rc::Rc;
@@ -117,7 +114,6 @@ fn a_trigger_that_woke_its_reader_does_not_wake_a_later_written_back_batch() {
 /// source, and `parse` joins them with a space (and trims each line), so a
 /// two-line source reads back as one line.
 #[test]
-#[ignore = "issue: a multi-line input-log source reads back joined with spaces"]
 fn a_two_line_source_reads_back_the_same() {
     use gui::compositor::input_log::{Header, InputLog, Platform};
     let log = InputLog {
@@ -143,7 +139,6 @@ fn a_two_line_source_reads_back_the_same() {
 /// (exclusive) end shifted by `inserted` (`shift` moves every value
 /// `>= at + removed`), so the inserted rows join the selection.
 #[test]
-#[ignore = "issue: Selection::splice selects rows inserted right after a selected range"]
 fn rows_inserted_right_after_a_selected_range_are_not_selected() {
     let mut sel = gui::list::Selection::new();
     sel.select(0..1);
@@ -162,7 +157,6 @@ fn rows_inserted_right_after_a_selected_range_are_not_selected() {
 /// (`crates/gui/src/reactive/runtime.rs`, `update_computed`,
 /// `RunGuard::drop`, `refresh_computed`).
 #[test]
-#[ignore = "issue: a computed that panicked inside an effect's run answers its stale value to the next read"]
 fn a_computed_read_again_after_its_panic_does_not_answer_a_stale_value() {
     let scope = Scope::new();
     let (s, c) = scope.run(|| {

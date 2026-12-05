@@ -919,22 +919,22 @@ impl Selection {
     /// not selected; rows after them move.
     pub fn splice(&mut self, at: u64, removed: u64, inserted: u64) {
         let end = at.saturating_add(removed);
-        self.cut(&(at..end));
-        let shift = |v: u64| {
-            if v >= end {
-                v.saturating_sub(removed).saturating_add(inserted)
-            } else {
-                v
-            }
-        };
+        let shift = |v: u64| v.saturating_sub(removed).saturating_add(inserted);
+        // Each range splits at the cut: rows before `at` stay, rows from
+        // `end` move, rows between go. A range that ends at `at`, or runs
+        // across it with nothing removed, does not grow over the rows
+        // inserted there (ephyra, issue 436).
         let mut ranges: Vec<Range<u64>> = Vec::with_capacity(self.ranges.len().saturating_add(1));
         for r in std::mem::take(&mut self.ranges) {
-            ranges.push(shift(r.start)..shift(r.end));
+            if r.start < at {
+                ranges.push(r.start..r.end.min(at));
+            }
+            if r.end > end {
+                ranges.push(shift(r.start.max(end))..shift(r.end));
+            }
         }
-        self.ranges = ranges;
         // Ranges on both sides of the cut may now touch: merge them.
-        let joined = std::mem::take(&mut self.ranges);
-        for r in joined {
+        for r in ranges {
             self.add(r);
         }
         if self.except && inserted > 0 {
@@ -1913,5 +1913,94 @@ mod tests {
         // The rows spliced in are not selected; the hole moved.
         assert!(!s.contains(0) && !s.contains(9) && s.contains(13));
         assert_eq!(s.count(10_000_003), 9_999_995);
+    }
+
+    /// Found by ephyra `selection_model` (issue 436): rows inserted right
+    /// after a selected range, or inside one, joined it.
+    #[test]
+    fn rows_inserted_at_or_inside_a_selected_range_are_not_selected() {
+        let mut s = Selection::new();
+        s.select(0..1);
+        s.splice(1, 0, 1);
+        assert!(s.contains(0) && !s.contains(1), "{s:?}");
+        assert_eq!(s.count(10), 1);
+        let mut s = Selection::new();
+        s.select(2..6);
+        s.splice(4, 0, 3);
+        assert_eq!(s.ranges(), (false, &[2..4, 7..9][..]));
+        // Replaced rows inside a range: the new ones are not selected.
+        s.splice(3, 5, 2);
+        assert_eq!(s.ranges(), (false, &[2..3, 5..6][..]));
+        // All but some: the rows inserted are left out, wherever they go.
+        let mut s = Selection::new();
+        s.select_all();
+        s.deselect(5..10);
+        s.splice(5, 0, 2);
+        assert_eq!(s.ranges(), (true, &[Range { start: 5, end: 12 }][..]));
+        s.splice(20, 0, 1);
+        assert_eq!(s.ranges(), (true, &[5..12, 20..21][..]));
+        s.splice(12, 0, 1);
+        assert_eq!(s.ranges(), (true, &[5..13, 21..22][..]));
+    }
+
+    /// Every splice against a row-by-row model: a row keeps its selection
+    /// where it moves, a row inserted is not selected (seeded).
+    #[test]
+    fn seeded_splices_match_a_row_by_row_model() {
+        crate::testing::run_seeded(500, &[], |seed| {
+            let mut state = seed.wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut next = |n: u64| {
+                state ^= state >> 12;
+                state ^= state << 25;
+                state ^= state >> 27;
+                state
+                    .wrapping_mul(0x2545_F491_4F6C_DD1D)
+                    .checked_rem(n.max(1))
+                    .unwrap_or(0)
+            };
+            let mut s = Selection::new();
+            let mut model: Vec<bool> = vec![false; 16];
+            for step in 0..40 {
+                let len = u64::try_from(model.len()).unwrap();
+                match next(5) {
+                    0 => {
+                        s.select_all();
+                        model.fill(true);
+                    }
+                    1 | 2 => {
+                        let (a, b) = (next(len.saturating_add(1)), next(len.saturating_add(1)));
+                        let r = a.min(b)..a.max(b);
+                        let on = next(2) == 0;
+                        if on {
+                            s.select(r.clone())
+                        } else {
+                            s.deselect(r.clone())
+                        }
+                        for row in r {
+                            model[usize::try_from(row).unwrap()] = on;
+                        }
+                    }
+                    _ => {
+                        let at = next(len.saturating_add(1));
+                        let removed = next(len.saturating_sub(at).saturating_add(1)).min(4);
+                        let inserted = next(4);
+                        s.splice(at, removed, inserted);
+                        let at = usize::try_from(at).unwrap();
+                        let removed = usize::try_from(removed).unwrap();
+                        model.splice(at..at.saturating_add(removed), (0..inserted).map(|_| false));
+                    }
+                }
+                let len = u64::try_from(model.len()).unwrap();
+                for row in 0..len {
+                    assert_eq!(
+                        s.contains(row),
+                        model[usize::try_from(row).unwrap()],
+                        "seed {seed} step {step}: row {row} of {s:?}"
+                    );
+                }
+                let want = u64::try_from(model.iter().filter(|&&on| on).count()).unwrap();
+                assert_eq!(s.count(len), want, "seed {seed} step {step}: {s:?}");
+            }
+        });
     }
 }

@@ -11,12 +11,13 @@ use super::runtime::{self, Kind, NodeId, flag};
 
 /// A signal's value, with what it held before it was first written since it
 /// was last checked: a value written and written back within one batch wakes
-/// nothing (alien-signals' current and pending values).
+/// nothing (alien-signals' current and pending values). A forced write
+/// (`update`, `replace`, `trigger`) keeps no mark here: it makes the
+/// signal's readers dirty as it is made (alien-signals' `trigger`), so it
+/// ends with that propagation and no later check can see it.
 struct Slot<T> {
     value: T,
     before: Option<T>,
-    /// Written by `update`, `replace` or `trigger`: changed, whatever it holds.
-    forced: bool,
 }
 
 /// `Check` for a `T`: whether the value differs from the one before.
@@ -27,11 +28,10 @@ fn changed<T: PartialEq + 'static>(value: &dyn std::any::Any) -> bool {
     let Ok(mut slot) = cell.try_borrow_mut() else {
         return true;
     };
-    let forced = std::mem::take(&mut slot.forced);
     let before = slot.before.take();
     // `T::eq` is app code run with the slot borrowed: a lend; and the old
     // value's drop (app code too) runs once the slot is let go.
-    let changed = forced || crate::engine::lend(|| before.as_ref().is_none_or(|b| *b != slot.value));
+    let changed = crate::engine::lend(|| before.as_ref().is_none_or(|b| *b != slot.value));
     drop(slot);
     drop(before);
     changed
@@ -146,11 +146,7 @@ impl<T: Clone + 'static> Signal<T> {
 
 impl<T: 'static> Signal<T> {
     pub(super) fn create(value: T, label: Option<&'static str>, created_at: &'static Location<'static>) -> Self {
-        let cell: Rc<RefCell<Slot<T>>> = Rc::new(RefCell::new(Slot {
-            value,
-            before: None,
-            forced: false,
-        }));
+        let cell: Rc<RefCell<Slot<T>>> = Rc::new(RefCell::new(Slot { value, before: None }));
         // Making a handle: the arena's own bookkeeping ([`crate::engine::allocating`]).
         let id = crate::engine::allocating(|| {
             runtime::with(|rt| {
@@ -309,14 +305,16 @@ impl<T: 'static> Signal<T> {
         if runtime::cold_refuses(self.id) {
             return;
         }
-        let (cell, _) = self.slot();
+        // What it held before is kept as `set` keeps it, so a `set` after
+        // it in the batch compares with the value from before both.
+        let (cell, dirty) = self.slot();
         let old = {
             let mut slot = borrow_mut(&cell, self.created_at);
-            slot.forced = true;
-            std::mem::replace(&mut slot.value, value)
+            let old = std::mem::replace(&mut slot.value, value);
+            if dirty { Some(old) } else { slot.before.replace(old) }
         };
         drop(old);
-        self.notify();
+        self.notify_forced(true);
     }
 
     /// Change the value in place; what read it runs, once `f` has returned
@@ -330,11 +328,10 @@ impl<T: 'static> Signal<T> {
         let _batch = runtime::BatchGuard::new();
         {
             let mut slot = borrow_mut(&cell, self.created_at);
-            slot.forced = true;
             // A lend to user code: no check opens inside it (ADR-0035, D4).
             crate::engine::lend(|| f(&mut slot.value));
         }
-        self.notify();
+        self.notify_forced(false);
     }
 
     /// Run what read the signal, as if it had changed.
@@ -344,8 +341,9 @@ impl<T: 'static> Signal<T> {
             return;
         }
         let (cell, _) = self.slot();
-        borrow_mut(&cell, self.created_at).forced = true;
-        self.notify();
+        // Refused inside its own `with` or `update`, as a write is.
+        drop(borrow_mut(&cell, self.created_at));
+        self.notify_forced(false);
     }
 
     /// Whether a fork made it (tests).
@@ -382,6 +380,22 @@ impl<T: 'static> Signal<T> {
         let flush = runtime::with(|rt| {
             rt.record_write(i);
             rt.wrote_signal(i)
+        });
+        if flush {
+            runtime::flush();
+        }
+    }
+
+    /// After a forced write: what read the signal is dirty now, whatever it
+    /// holds; the signal's own check is left as it was, unless `written`
+    /// (`replace` recorded what it held before).
+    fn notify_forced(&self, written: bool) {
+        #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+        crate::testing::ui_written();
+        let i = self.id.index;
+        let flush = runtime::with(|rt| {
+            rt.record_write(i);
+            rt.forced_signal(i, written)
         });
         if flush {
             runtime::flush();

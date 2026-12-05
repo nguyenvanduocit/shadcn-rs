@@ -23,7 +23,7 @@
     reason = "a test harness: small numbers, and a failure is a failed test"
 )]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
@@ -64,6 +64,18 @@ enum Op {
     NewSignal(#[ephyra(gen = gens::int(0i64..=9))] i64),
     NewComputed(SpecG),
     NewEffect(SpecG),
+    /// An effect that catches its body's panic.
+    NewCatchingEffect(SpecG),
+    /// A computed that reads a node inside `catch_unwind`: -1 if it panics.
+    NewCatching(#[ephyra(gen = gens::int(0u8..=255))] u8),
+    /// A computed whose first run panics whatever it reads (impure), and a
+    /// catching computed over it, read first: it caches -1, then the
+    /// transient one, read directly, computes cleanly.
+    NewTransient(SpecG),
+    /// An effect reads a computed inside `catch_unwind`; the computed's
+    /// scope is disposed, new signals take its slot, and the effect must
+    /// follow none of them.
+    Ghost,
     /// A signal an effect keeps equal to `(source + add) % 10`.
     NewMirror(
         #[ephyra(gen = gens::int(0u8..=255))] u8,
@@ -131,7 +143,13 @@ fn read(node: Live) -> Val {
 enum Kind {
     Signal(i64),
     Computed(Spec),
-    Mirror { src: usize, add: i64, value: i64 },
+    /// Reads `.0` inside `catch_unwind`: its value, or -1 if it panics.
+    Catching(usize),
+    Mirror {
+        src: usize,
+        add: i64,
+        value: i64,
+    },
 }
 
 #[derive(Default)]
@@ -155,6 +173,9 @@ struct World {
     root: Scope,
     /// Whether app code may panic (`SpecG::panic_on` kept).
     panics: bool,
+    /// Effects that read a disposed computed: their runs, and how many
+    /// they must have made (`Op::Ghost`).
+    ghosts: Vec<(Rc<Cell<u32>>, u32)>,
 }
 
 impl World {
@@ -166,6 +187,7 @@ impl World {
             let v = match *kind {
                 Kind::Signal(v) => Ok(v),
                 Kind::Computed(spec) => eval(&spec, &mut |i| vals[i]),
+                Kind::Catching(src) => Ok(vals[src].unwrap_or(-1)),
                 Kind::Mirror { src, add, value } => match vals[src] {
                     Ok(s) if mirrors => Ok((s + add).rem_euclid(10)),
                     _ => Ok(value),
@@ -214,7 +236,7 @@ impl World {
                     self.cone(d, out);
                 }
             }
-            Kind::Mirror { src, .. } => self.cone(src, out),
+            Kind::Mirror { src, .. } | Kind::Catching(src) => self.cone(src, out),
             Kind::Signal(_) => {}
         }
     }
@@ -240,6 +262,7 @@ fn run_case(ops: &[Op], panics: bool) {
         watchers: Vec::new(),
         root,
         panics,
+        ghosts: Vec::new(),
     };
     for (step, op) in ops.iter().enumerate() {
         let before = w.model(true);
@@ -313,7 +336,8 @@ fn run_case(ops: &[Op], panics: bool) {
                 w.kinds.push(Kind::Computed(spec));
                 w.live.push(Live::Computed(c));
             }
-            Op::NewEffect(g) => {
+            Op::NewEffect(g) | Op::NewCatchingEffect(g) => {
+                let catches = matches!(op, Op::NewCatchingEffect(_));
                 let spec = w.spec(g);
                 let f = body(spec, &w.live);
                 let seen = Rc::new(RefCell::new(Seen::default()));
@@ -324,7 +348,14 @@ fn run_case(ops: &[Op], panics: bool) {
                         catch_unwind(AssertUnwindSafe(|| {
                             Effect::new(move || {
                                 s.borrow_mut().runs += 1;
-                                let v = f();
+                                let v = if catches {
+                                    match catch_unwind(AssertUnwindSafe(&f)) {
+                                        Ok(v) => v,
+                                        Err(_) => return,
+                                    }
+                                } else {
+                                    f()
+                                };
                                 s.borrow_mut().last = Some(v);
                             })
                         }))
@@ -342,6 +373,71 @@ fn run_case(ops: &[Op], panics: bool) {
                     // The first run panicked out of `Effect::new`: there is
                     // no handle to keep; its scope takes it.
                     Err(_) => scope.dispose(),
+                }
+            }
+            Op::NewCatching(src) => {
+                let src = usize::from(*src) % w.kinds.len();
+                let node = w.live[src];
+                let c = w.root.run(|| Computed::new(move || read(node).unwrap_or(-1)));
+                w.kinds.push(Kind::Catching(src));
+                w.live.push(Live::Computed(c));
+            }
+            Op::NewTransient(g) => {
+                let mut spec = w.spec(g);
+                // Its first run alone panics, so a run without panics has none.
+                spec.panic_on = None;
+                let f = body(spec, &w.live);
+                let first = Cell::new(w.panics);
+                let t = w.root.run(|| {
+                    Computed::new(move || {
+                        assert!(!first.replace(false), "app code panicked on its first run");
+                        f()
+                    })
+                });
+                w.kinds.push(Kind::Computed(spec));
+                w.live.push(Live::Computed(t));
+                let node = Live::Computed(t);
+                let k = w.root.run(|| Computed::new(move || read(node).unwrap_or(-1)));
+                w.kinds.push(Kind::Catching(w.kinds.len() - 1));
+                w.live.push(Live::Computed(k));
+                // Read first, it caches -1 if `t` failed its first run; the
+                // check below reads `t` directly, which computes again.
+                let _cached = read(Live::Computed(k));
+            }
+            Op::Ghost => {
+                if w.panics {
+                    let source = w.live[0];
+                    let doomed = w.root.run(Scope::new);
+                    let c = doomed.run(|| Computed::new(move || source.get()));
+                    let g = w.root.run(|| Signal::new(0_i64));
+                    let runs = Rc::new(Cell::new(0_u32));
+                    let r = Rc::clone(&runs);
+                    w.root.run(|| {
+                        Effect::new(move || {
+                            g.get();
+                            let _read = catch_unwind(AssertUnwindSafe(|| c.get()));
+                            r.set(r.get() + 1);
+                        });
+                    });
+                    doomed.dispose();
+                    // New signals, one in the disposed computed's slot: made
+                    // before the effect reads it again and after.
+                    let mut new = Vec::new();
+                    for round in 0..2 {
+                        if round == 1 {
+                            g.set(1);
+                        }
+                        for _ in 0..2 {
+                            new.push(w.root.run(|| Signal::new(0_i64)));
+                        }
+                    }
+                    for s in new {
+                        s.set(1);
+                        s.trigger();
+                        w.kinds.push(Kind::Signal(1));
+                        w.live.push(Live::Signal(s));
+                    }
+                    w.ghosts.push((runs, 2));
                 }
             }
             Op::NewMirror(src, add) => {
@@ -383,7 +479,29 @@ fn run_case(ops: &[Op], panics: bool) {
                 }
             }
         }
-        let after = w.model(true);
+        let mut after = w.model(true);
+        // A mirror whose source panics now keeps what its effect last
+        // wrote, and that may be from a run in the middle of the flush
+        // (another effect's write still to come): an effect that writes a
+        // signal is not glitch-free, and the model has no flush order. Its
+        // value is read, and what follows it recomputed from that.
+        for _ in 0..w.kinds.len() {
+            let mut moved = false;
+            for k in 0..w.kinds.len() {
+                if let Kind::Mirror { src, value, .. } = &mut w.kinds[k]
+                    && after[*src].is_err()
+                    && let Ok(v) = read(w.live[k])
+                    && *value != v
+                {
+                    *value = v;
+                    moved = true;
+                }
+            }
+            if !moved {
+                break;
+            }
+            after = w.model(true);
+        }
         w.settle_mirrors(&after);
         // Every node reads as a full recompute says.
         for (k, &node) in w.live.iter().enumerate() {
@@ -393,13 +511,25 @@ fn run_case(ops: &[Op], panics: bool) {
                 // long run (`EPHYRA_FAILURES=n`).
                 let mut cone = Vec::new();
                 w.cone(k, &mut cone);
-                ephyra::signature(if cone.iter().any(|&d| before[d].is_err() || after[d].is_err()) {
-                    "a node read wrong near a panicking computed"
-                } else {
-                    "a node read wrong"
-                });
+                ephyra::signature(
+                    if cone
+                        .iter()
+                        .any(|&d| before.get(d).is_some_and(Result::is_err) || after[d].is_err())
+                    {
+                        "a node read wrong near a panicking computed"
+                    } else {
+                        "a node read wrong"
+                    },
+                );
             }
             assert_eq!(got, after[k], "step {step} {op:?}: node {k} ({:?})", w.kinds[k]);
+        }
+        for (x, (runs, want)) in w.ghosts.iter().enumerate() {
+            assert_eq!(
+                runs.get(),
+                *want,
+                "step {step} {op:?}: ghost {x} followed a node made in a disposed computed's slot"
+            );
         }
         let changed = |k: usize| before.get(k) != after.get(k) || triggered == Some(k);
         for (x, watcher) in w.watchers.iter().enumerate() {
@@ -445,7 +575,6 @@ fn run_case(ops: &[Op], panics: bool) {
 }
 
 #[test]
-#[ignore = "issue (EPHYRA, architect): a panicked computed answers a stale value; Signal::trigger's forced flag stays set (tests/repros.rs)"]
 fn a_growing_graph_matches_a_full_recompute_after_every_step() {
     let config = Config::default().name("reactive_graph").tests(2_000);
     common::done(&check(
@@ -458,7 +587,6 @@ fn a_growing_graph_matches_a_full_recompute_after_every_step() {
 /// The same with no app code that panics: what fails here is not the
 /// panic-recovery path.
 #[test]
-#[ignore = "issue (EPHYRA, architect): Signal::trigger's forced flag stays set (tests/repros.rs)"]
 fn a_growing_graph_without_panics_matches_a_full_recompute_after_every_step() {
     let config = Config::default().name("reactive_graph_no_panics").tests(2_000);
     common::done(&check(

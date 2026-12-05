@@ -42,6 +42,29 @@ impl<T> fmt::Debug for Computed<T> {
 
 type Cell<T> = RefCell<Option<T>>;
 
+/// Subscribes the running reader to computed `.0` if computing it panics:
+/// the reader still hears what changes it next (Vue 3.6's
+/// `ComputedRefImpl.value`, which links in its `catch`), so one that caught
+/// the panic, or panicked with it, runs again once the computed can.
+/// Does nothing when dropped on return.
+/// Only the node this handle names, live: a disposed handle's panic follows
+/// nothing, or it would follow whatever reuses the slot (EPHYRA-FIX r2,
+/// decision B).
+struct FollowOnPanic(NodeId);
+
+impl Drop for FollowOnPanic {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let id = self.0;
+            runtime::try_with(|rt| {
+                if rt.live(id).is_some() {
+                    rt.track(id.index);
+                }
+            });
+        }
+    }
+}
+
 impl<T: PartialEq + 'static> Computed<T> {
     /// Derive a cached value from the signals read by the supplied function.
     #[track_caller]
@@ -101,26 +124,31 @@ impl<T: PartialEq + 'static> Computed<T> {
 }
 
 impl<T: 'static> Computed<T> {
-    /// Up to date. A Shared init reads none: [`runtime::with`] refuses it (ADR-0028, R4).
-    fn fresh(&self) -> Rc<Cell<T>> {
+    /// Up to date, with the batch its computing holds open
+    /// ([`runtime::refresh_computed`]): the caller drops it once it has
+    /// linked the node. A Shared init reads none: [`runtime::with`] refuses
+    /// it (ADR-0028, R4).
+    fn fresh(&self) -> (Rc<Cell<T>>, Option<runtime::RunBatch>) {
         let i = self.id.index;
         if runtime::with(|rt| rt.live(self.id).is_none()) {
             runtime::disposed("computed", self.created_at);
         }
-        runtime::refresh_computed(i);
+        let batch = runtime::refresh_computed(i);
         // Fetched once computed: computing may give the node a value of
         // its own (a cold frame's).
         let value = runtime::with(|rt| rt.live(self.id).and_then(|n| n.value.clone()));
         let Some(Ok(cell)) = value.map(Rc::downcast::<Cell<T>>) else {
             runtime::disposed("computed", self.created_at);
         };
-        cell
+        (cell, batch)
     }
 
     /// Borrow the value, subscribing the running reader.
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        let cell = self.fresh();
+        let follow = FollowOnPanic(self.id);
+        let (cell, batch) = self.fresh();
+        drop(follow);
         #[cfg(debug_assertions)]
         let site = Location::caller();
         runtime::with(|rt| {
@@ -128,12 +156,17 @@ impl<T: 'static> Computed<T> {
             #[cfg(debug_assertions)]
             rt.capture(self.id, site);
         });
+        // Linked: what its computing queued runs now, and reaches this
+        // reader if it changes the node again.
+        drop(batch);
         self.with_borrow(&cell, f)
     }
 
     /// Borrow this value without subscribing to it. Other reads made by `f` keep their context.
     pub fn with_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        self.with_borrow(&self.fresh(), f)
+        let (cell, batch) = self.fresh();
+        drop(batch);
+        self.with_borrow(&cell, f)
     }
 
     fn with_borrow<R>(&self, cell: &Cell<T>, f: impl FnOnce(&T) -> R) -> R {
