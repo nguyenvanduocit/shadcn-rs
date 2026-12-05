@@ -1258,6 +1258,39 @@ impl Runtime {
         }
     }
 
+    /// Node `tracker` (a control node's source tracker) was notified and
+    /// found clean: a computed between it and the write re-ran to an equal
+    /// value, so no commit comes. Undo what its [`Self::mark_pending`] did,
+    /// or what it holds stays held until the source really changes
+    /// (GUI-SHOW-DEDUP, issue 309; research 2026-12-05-show-dedup). A
+    /// commit under way (`AGAIN` set by this notification) only loses the
+    /// second commit it asked for; its own end ends the pending. What was
+    /// held joins the running flush's queue, in the order it fell due
+    /// (alien-signals `run`: a clean check leaves nothing behind).
+    fn unmark_pending(&mut self, tracker: usize) {
+        if self.structure_pending == 0 {
+            return;
+        }
+        let Some(&scope) = self.structures.get(&tracker) else {
+            return;
+        };
+        let ended = self.live_mut(scope).is_some_and(|n| {
+            if n.state & state::AGAIN != 0 {
+                n.state &= !state::AGAIN;
+                return false;
+            }
+            let was = n.state & state::PENDING != 0;
+            n.state &= !state::PENDING;
+            was
+        });
+        if ended {
+            self.structure_pending = self.structure_pending.saturating_sub(1);
+            self.regate();
+            self.bump_hold();
+            self.release_held();
+        }
+    }
+
     /// The structure commit of the control node whose scope is `scope`
     /// starts (K4d r1, A; ADR-0036): it stays pending until its end, so no
     /// flush inside the commit releases what it holds; a write the commit
@@ -2538,6 +2571,10 @@ fn run(i: usize) {
                 let f = rt.flags(i);
                 rt.set_flags(i, flag::WATCHING | (f & flag::HAS_CHILD));
             }
+            // Its notification was a maybe that came to nothing (a computed
+            // it reads gave an equal value): the pending it made goes too
+            // (GUI-SHOW-DEDUP).
+            rt.unmark_pending(i);
         });
     }
 }

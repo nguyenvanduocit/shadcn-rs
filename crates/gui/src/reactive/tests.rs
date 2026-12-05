@@ -2745,6 +2745,110 @@ fn controlled_effects_wait_for_a_pending_structure_commit() {
     assert_eq!(runtime::freezing(), (0, false, false, 0));
 }
 
+/// What [`equal_computed_control`] gives: the source, the effect's
+/// source, the control node, its tracker and Computed, the effect's log,
+/// the tracker's marks.
+type EqualControl = (
+    Signal<Option<i32>>,
+    Signal<i32>,
+    Scope,
+    RenderNode,
+    Computed<bool>,
+    Log,
+    Rc<Cell<u32>>,
+);
+
+/// A control node whose tracker reads `sel` through a Computed (a value
+/// of at least 0) that re-runs equal for every other value on the same
+/// side, a kept effect under it reading `inner`.
+fn equal_computed_control() -> EqualControl {
+    let sel: Signal<Option<i32>> = Signal::new(Some(1));
+    let inner = Signal::new(0_i32);
+    let marks = counter();
+    let m = Rc::clone(&marks);
+    let control = Scope::new();
+    control.control();
+    let some = control.run(|| Computed::new(move || sel.with(|s| s.is_some_and(|v| v >= 0))));
+    let tracker = control.run(|| RenderNode::new(move || bump(&m)));
+    tracker.structure(control);
+    tracker.track(|| some.get());
+    let kept = control.run(Scope::new);
+    let seen = log();
+    let s = Rc::clone(&seen);
+    kept.run(|| Effect::new(move || push(&s, &format!("inner {}", inner.get()))));
+    take(&seen);
+    (sel, inner, control, tracker, some, seen, marks)
+}
+
+/// GUI-SHOW-DEDUP (issue 309): a tracker notified through a Computed that
+/// re-ran equal is clean, and the pending its notification made ends: what
+/// the control node holds runs at once, not at the next real change.
+#[test]
+fn an_equal_computed_ends_the_pending_its_tracker_made() {
+    let (sel, inner, control, _tracker, _some, seen, marks) = equal_computed_control();
+    sel.set(Some(2));
+    assert_eq!(marks.get(), 0, "equal: the control node is not marked");
+    assert_eq!(
+        runtime::freezing(),
+        (0, false, false, 0),
+        "nothing pending, nothing held"
+    );
+    inner.set(1);
+    assert_eq!(take(&seen), ["inner 1"], "the effect under the control node runs");
+    control.dispose();
+}
+
+/// GUI-SHOW-DEDUP, a commit under way (`AGAIN`): an equal re-run during the
+/// commit drops only the second commit it asked for. The pending stays
+/// until the commit's end, so an effect under the control node still waits
+/// for it, and runs then.
+#[test]
+fn an_equal_rerun_during_a_commit_keeps_the_commit_pending_to_its_end() {
+    let (sel, inner, control, tracker, some, seen, _marks) = equal_computed_control();
+    sel.set(Some(-1));
+    assert!(structure_pending(), "a real change: the commit is pending");
+    control.begin_structure();
+    tracker.track(|| some.get());
+    // During the commit: the effect's source, and equal re-runs of the key.
+    inner.set(1);
+    sel.set(Some(-3));
+    sel.set(None);
+    assert_eq!(take(&seen), Vec::<String>::new(), "held while the commit is under way");
+    assert!(structure_pending(), "still pending until the commit ends");
+    control.end_structure();
+    assert_eq!(take(&seen), ["inner 1"], "released at the commit's end");
+    assert_eq!(runtime::freezing(), (0, false, false, 0));
+    control.dispose();
+}
+
+/// GUI-SHOW-DEDUP, disposal mid-flight (class 3): the control node is
+/// disposed while its tracker's equal notification is queued, and while
+/// pending from a real change. The count of pending nodes comes back to
+/// zero once each, and the engine goes on.
+#[test]
+fn a_control_node_disposed_while_pending_leaves_nothing_pending() {
+    let (sel, _inner, control, _tracker, _some, _seen, _marks) = equal_computed_control();
+    batch(|| {
+        sel.set(Some(5));
+        control.dispose();
+    });
+    assert_eq!(runtime::freezing(), (0, false, false, 0), "queued then disposed");
+
+    let (sel, _inner, control, _tracker, _some, _seen, _marks) = equal_computed_control();
+    sel.set(None);
+    assert!(structure_pending());
+    // Another equal re-run reaches the disposed one's slot: no effect.
+    control.dispose();
+    sel.set(Some(6));
+    assert_eq!(runtime::freezing(), (0, false, false, 0), "pending then disposed");
+
+    let (sel, inner, control, _tracker, _some, seen, _marks) = equal_computed_control();
+    sel.set(Some(7));
+    inner.set(2);
+    assert_eq!(take(&seen), ["inner 2"], "the engine goes on");
+    control.dispose();
+}
+
 /// D037: in a fork, freezing and thawing write the arena only through its
 /// logged steps; rolled back, the arena is exactly as it was.
 #[cfg(debug_assertions)]

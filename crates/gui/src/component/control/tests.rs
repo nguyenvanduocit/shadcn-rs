@@ -1419,3 +1419,405 @@ fn the_longest_increasing_run_is_found() {
     let stays = longest_increasing(&[2, 1, 0]);
     assert_eq!(stays.iter().filter(|s| **s).count(), 1);
 }
+
+// GUI-SHOW-DEDUP: a control node whose condition, key or items read a
+// Computed that re-ran to an equal value over a changed source.
+
+/// Issue 309: after the condition's Computed re-ran to an equal value, a
+/// write inside the branch still mounts the inner show.
+#[test]
+fn dedup_show_branch_hears_its_own_state_after_an_equal_rerun() {
+    use crate::reactive::Computed;
+    let which = Signal::new(1_u8);
+    let inner: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
+    let slot = Rc::clone(&inner);
+    let root = owned_root(move || {
+        let slot = Rc::clone(&slot);
+        crate::once::component(move || {
+            let data = Computed::new(move || (which.get(), 7_u8).1);
+            let slot = Rc::clone(&slot);
+            div()
+                .child(show(
+                    move || data.get() == 7,
+                    move || {
+                        let noting = Signal::new(false);
+                        slot.set(Some(noting));
+                        div().child(show(move || noting.get(), || text("shown")))
+                    },
+                ))
+                .into_element()
+        })
+        .into_element()
+    });
+    assert!(texts(&root.resolve()).is_empty());
+    which.set(2);
+    root.resolve();
+    inner.get().expect("branch mounted").set(true);
+    assert_eq!(texts(&root.resolve()), ["shown"]);
+}
+
+/// Issues 371, 454: a dynamic_view keyed on a Computed that re-ran to an
+/// equal key; the show inside its branch still follows its own source.
+#[test]
+fn dedup_dynamic_view_branch_follows_its_show_after_an_equal_key() {
+    use crate::reactive::Computed;
+    let state = Signal::new(0_u8);
+    let root = owned_root(move || {
+        crate::once::component(move || {
+            let name = Computed::new(move || {
+                let _ = state.get();
+                "x"
+            });
+            div()
+                .child(dynamic_view(
+                    move || name.get(),
+                    move |_| {
+                        crate::once::component(move || {
+                            div().child(show(move || state.get() == 1, || text("m"))).into_element()
+                        })
+                    },
+                ))
+                .into_element()
+        })
+        .into_element()
+    });
+    assert!(texts(&root.resolve()).is_empty());
+    state.set(1);
+    assert_eq!(texts(&root.resolve()), ["m"]);
+    state.set(2);
+    assert!(texts(&root.resolve()).is_empty());
+}
+
+/// Issue 454: a watch writes a source of the key; the key stays equal,
+/// and the show inside the branch still follows the watched signal.
+#[test]
+fn dedup_a_watch_writing_an_equal_keys_source_leaves_the_branch_live() {
+    use crate::reactive::{Computed, watch};
+    let on = Signal::new(true);
+    let root = owned_root(move || {
+        crate::once::component(move || {
+            let chosen = Signal::new(0_u8);
+            // Equal for every value `chosen` takes (it is never above 1).
+            let key = Computed::new(move || chosen.get() < 2);
+            watch(move || on.get(), move |_, _| chosen.set(1));
+            div()
+                .child(dynamic_view(
+                    move || key.get(),
+                    move |_| div().child(show(move || on.get(), || text("probe"))),
+                ))
+                .into_element()
+        })
+        .into_element()
+    });
+    assert_eq!(texts(&root.resolve()), ["probe"]);
+    on.set(false);
+    assert!(texts(&root.resolve()).is_empty(), "the probe unmounts");
+}
+
+/// Issue 407: an each inside a show whose condition is an equal Computed
+/// of the signal the each's items come from.
+#[test]
+fn dedup_an_each_inside_a_show_gets_its_new_rows() {
+    use crate::reactive::Computed;
+    let src = Signal::new((true, 1_u32));
+    let root = owned_root(move || {
+        crate::once::component(move || {
+            let on = Computed::new(move || src.get().0);
+            let list = Computed::new(move || (0..src.get().1).collect::<Vec<_>>());
+            div()
+                .child(show(
+                    move || on.get(),
+                    move || each(move || list.get(), |i| *i, |row| text(row.item_untracked().to_string())),
+                ))
+                .into_element()
+        })
+        .into_element()
+    });
+    assert_eq!(texts(&root.resolve()), ["0"]);
+    src.update(|v| v.1 = 4);
+    assert_eq!(texts(&root.resolve()), ["0", "1", "2", "3"]);
+}
+
+/// Issue 452: an each over ids from a Computed that re-ran to an equal
+/// list; a dynamic_view in a row still follows its own source.
+#[test]
+fn dedup_a_row_follows_its_source_after_an_equal_items_rerun() {
+    use crate::reactive::Computed;
+    let src = Signal::new((vec![1_u32, 2], 0_u8));
+    let root = owned_root(move || {
+        crate::once::component(move || {
+            let ids = Computed::new(move || src.get().0);
+            div()
+                .child(each(
+                    move || ids.get(),
+                    |i| *i,
+                    move |row| {
+                        let id = row.item_untracked();
+                        dynamic_view(move || src.with(|s| s.1), move |fix| text(format!("{id}:{fix}")))
+                    },
+                ))
+                .into_element()
+        })
+        .into_element()
+    });
+    assert_eq!(texts(&root.resolve()), ["1:0", "2:0"]);
+    src.update(|s| s.1 = 5);
+    assert_eq!(texts(&root.resolve()), ["1:5", "2:5"]);
+}
+
+/// Issue 472: a plain caller write, no watch. An outer dynamic_view keyed
+/// on a Computed over a Computed stays equal; the inner one keyed on the
+/// picture itself still mounts the new picture.
+#[test]
+fn dedup_an_inner_view_follows_a_new_value_under_an_equal_outer_key() {
+    use crate::reactive::Computed;
+    let picture = Signal::new(Some(10_u32));
+    let root = owned_root(move || {
+        crate::once::component(move || {
+            let image = Computed::new(move || picture.get());
+            let has = Computed::new(move || image.with(Option::is_some));
+            div()
+                .child(dynamic_view(
+                    move || has.get(),
+                    move |_| dynamic_view(move || image.get(), |p| text(format!("{p:?}"))),
+                ))
+                .into_element()
+        })
+        .into_element()
+    });
+    assert_eq!(texts(&root.resolve()), ["Some(10)"]);
+    picture.set(Some(30));
+    assert_eq!(texts(&root.resolve()), ["Some(30)"]);
+}
+
+/// The structure generator's equal-Computed edit (GUI-SHOW-DEDUP): a random
+/// nest of control nodes whose condition, key or items each read either the
+/// state directly or a Computed that projects one field of it, so a write to
+/// another field re-runs that Computed to an equal value. Leaves follow a
+/// field directly, or through a watch writing a local signal (an effect
+/// under the nest). The referee is [`Spec::expect`]: the texts worked out
+/// from the state alone, with no engine call.
+mod generated {
+    use super::*;
+    use crate::reactive::{Computed, watch};
+    use crate::testing::Rng;
+
+    const FIELDS: usize = 4;
+    type State = [u8; FIELDS];
+
+    #[derive(Clone, Debug)]
+    pub(super) enum Spec {
+        Show(usize, bool, Box<Spec>),
+        View(usize, bool, Box<Spec>),
+        Each(usize, bool, Box<Spec>),
+        Leaf(usize),
+        Watched(usize),
+    }
+
+    impl Spec {
+        pub(super) fn random(rng: &mut Rng, depth: u32) -> Self {
+            let field = rng.index(FIELDS);
+            let via = rng.chance(0.7);
+            let pick = if depth == 0 {
+                rng.below(2).saturating_add(3)
+            } else {
+                rng.below(5)
+            };
+            let inner = |rng: &mut Rng| Box::new(Self::random(rng, depth.saturating_sub(1)));
+            match pick {
+                0 => Self::Show(field, via, inner(rng)),
+                1 => Self::View(field, via, inner(rng)),
+                2 => Self::Each(field, via, inner(rng)),
+                3 => Self::Leaf(field),
+                _ => Self::Watched(field),
+            }
+        }
+
+        /// The independent referee: what the nest shows for `s`.
+        pub(super) fn expect(&self, s: &State, out: &mut Vec<String>) {
+            let at = |f: &usize| s.get(*f).copied().unwrap_or(0);
+            match self {
+                Self::Show(f, _, then) => {
+                    if at(f) % 2 == 1 {
+                        then.expect(s, out);
+                    }
+                }
+                Self::View(f, _, child) => {
+                    out.push(format!("v{}", at(f)));
+                    child.expect(s, out);
+                }
+                Self::Each(f, _, row) => {
+                    for _ in 0..at(f) {
+                        row.expect(s, out);
+                    }
+                }
+                Self::Leaf(f) | Self::Watched(f) => out.push(format!("L{}", at(f))),
+            }
+        }
+
+        pub(super) fn build(&self, st: Signal<State>) -> Element {
+            let read = move |f: usize| move || st.with(|s| s.get(f).copied().unwrap_or(0));
+            match self.clone() {
+                Self::Show(f, via, then) => {
+                    let cond: Rc<dyn Fn() -> bool> = if via {
+                        let c = Computed::new(move || read(f)() % 2 == 1);
+                        Rc::new(move || c.get())
+                    } else {
+                        Rc::new(move || read(f)() % 2 == 1)
+                    };
+                    let body = div().child(show(move || cond(), move || then.build(st)));
+                    body.into_element()
+                }
+                Self::View(f, via, child) => {
+                    let key: Rc<dyn Fn() -> u8> = if via {
+                        let c = Computed::new(read(f));
+                        Rc::new(move || c.get())
+                    } else {
+                        Rc::new(read(f))
+                    };
+                    div()
+                        .child(dynamic_view(
+                            move || key(),
+                            move |k: &u8| div().child(text(format!("v{k}"))).child(child.build(st)),
+                        ))
+                        .into_element()
+                }
+                Self::Each(f, via, row) => {
+                    let items: Rc<dyn Fn() -> Vec<u8>> = if via {
+                        let c = Computed::new(move || (0..read(f)()).collect::<Vec<u8>>());
+                        Rc::new(move || c.get())
+                    } else {
+                        Rc::new(move || (0..read(f)()).collect())
+                    };
+                    div()
+                        .child(each(move || items(), |i| *i, move |_| row.build(st)))
+                        .into_element()
+                }
+                Self::Leaf(f) => dynamic_view(read(f), |v: &u8| text(format!("L{v}"))).into_element(),
+                Self::Watched(f) => crate::once::component(move || {
+                    let seen = Signal::new(crate::reactive::untracked(read(f)));
+                    watch(read(f), move |n, _| seen.set(*n));
+                    dynamic_view(move || seen.get(), |v: &u8| text(format!("L{v}")))
+                })
+                .into_element(),
+            }
+        }
+    }
+
+    /// One seed: a nest, then random writes, each judged by the referee.
+    pub(super) fn run(seed: u64) -> Result<(), String> {
+        let mut rng = Rng::new(seed);
+        let spec = Spec::random(&mut rng, 3);
+        let mut start = [0_u8; FIELDS];
+        for v in &mut start {
+            *v = u8::try_from(rng.below(3)).unwrap_or(0);
+        }
+        let st = Signal::new(start);
+        let built = spec.clone();
+        let root = owned_root(move || {
+            let built = built.clone();
+            crate::once::component(move || div().child(built.build(st)).into_element()).into_element()
+        });
+        for step in 0..24 {
+            if step > 0 {
+                let f = rng.index(FIELDS);
+                let v = u8::try_from(rng.below(3)).unwrap_or(0);
+                st.update(|s| {
+                    if let Some(x) = s.get_mut(f) {
+                        *x = v;
+                    }
+                });
+            }
+            let mut want = Vec::new();
+            spec.expect(&st.get_untracked(), &mut want);
+            let got = texts(&root.resolve());
+            if got != want {
+                return Err(format!(
+                    "seed {seed} step {step} state {:?} spec {spec:?}: shows {got:?}, the state says {want:?}",
+                    st.get_untracked()
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The generator (above), every seed judged at every step.
+#[test]
+fn generated_nests_over_equal_computeds_follow_the_state() {
+    let failed: Vec<String> = crate::testing::seeds(64, &[])
+        .into_iter()
+        .filter_map(|seed| generated::run(seed).err())
+        .collect();
+    assert!(
+        failed.is_empty(),
+        "{} seeds failed; first: {}",
+        failed.len(),
+        failed.first().map_or("", String::as_str)
+    );
+}
+
+/// The referee catches a broken variant: a nest whose model is off by one
+/// field (a Show judged against the wrong parity) fails.
+#[test]
+fn the_generators_referee_rejects_a_wrong_nest() {
+    let spec = generated::Spec::Show(0, false, Box::new(generated::Spec::Leaf(1)));
+    let st = Signal::new([1_u8, 2, 0, 0]);
+    let wrong = generated::Spec::Show(0, false, Box::new(generated::Spec::Leaf(2)));
+    let built = spec;
+    let root = owned_root(move || {
+        let built = built.clone();
+        crate::once::component(move || div().child(built.build(st)).into_element()).into_element()
+    });
+    let mut want = Vec::new();
+    wrong.expect(&st.get_untracked(), &mut want);
+    assert_ne!(
+        texts(&root.resolve()),
+        want,
+        "the referee sees a nest that shows the wrong field"
+    );
+}
+
+/// Issue 465: an `on_measured` write after every layout reaches a show's
+/// condition through a Computed that stays true; the each inside the show
+/// still grows line by line. Plain and under `GUI_COLD_CHECK=1`.
+#[test]
+fn dedup_an_on_measured_write_leaves_an_each_under_a_show_growing() {
+    let lines = Signal::new(vec![0_u32]);
+    let mut s = crate::Scenario::measuring(
+        move || {
+            crate::once::component(move || {
+                let width = Signal::new(0.0_f32);
+                let wide = crate::reactive::Computed::new(move || width.get() > 100.0);
+                div()
+                    // A new value on every measure, as a width that drifts by
+                    // a fraction would be: the condition stays true.
+                    .on_measured(move |b| width.set(b.width + width.get_untracked().fract() + 0.25))
+                    .child(show(
+                        move || wide.get(),
+                        move || {
+                            each(
+                                move || lines.get(),
+                                |i| *i,
+                                |row| text(format!("line {}", row.item_untracked())),
+                            )
+                        },
+                    ))
+            })
+        },
+        400,
+        300,
+        1.0,
+    )
+    .unwrap_or_else(|e| panic!("scenario: {e:?}"));
+    s.frame("mount").unwrap_or_else(|e| panic!("mount: {e:?}"));
+    s.frame("measured").unwrap_or_else(|e| panic!("measured: {e:?}"));
+    assert!(s.locate("line 0").is_ok(), "wide: the show is open");
+    for n in 1..4_u32 {
+        s.act("a line", || lines.update(|l| l.push(n)));
+        s.frame("grown").unwrap_or_else(|e| panic!("grown {n}: {e:?}"));
+        s.frame("measured again")
+            .unwrap_or_else(|e| panic!("measured {n}: {e:?}"));
+        assert!(s.locate(&format!("line {n}")).is_ok(), "line {n} is shown");
+    }
+}

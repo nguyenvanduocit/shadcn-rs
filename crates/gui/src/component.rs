@@ -33,6 +33,7 @@ pub(crate) use control::{end_exits_due, end_hidden_exits, exits_froze, leaving_u
 pub(crate) use presence::leave_style;
 
 /// An immutable event callback invoked untracked under its maker's scope.
+/// It compares by identity: a clone is equal, a new one is not (D220).
 pub struct Callback<A: 'static, R: 'static = ()> {
     f: Rc<dyn Fn(A) -> R>,
     owner: Option<crate::reactive::OwnerId>,
@@ -85,9 +86,16 @@ impl<A: 'static, R: 'static> Clone for Callback<A, R> {
     }
 }
 
+/// Equal when both are the same handler: a clone of one callback (D220).
+/// A closure has no equality but its identity, so two callbacks made apart
+/// differ even when their code is the same, as React's `Object.is` on
+/// props, Solid's `===` and Vue's `hasChanged` compare. A `Signal` or a
+/// `Computed` holding a callback therefore hears a new handler, and keeps
+/// one cloned from the last. The owner is not compared: it is fixed when
+/// the handler is made, and a clone copies it.
 impl<A: 'static, R: 'static> PartialEq for Callback<A, R> {
-    fn eq(&self, _: &Self) -> bool {
-        true
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.f, &other.f)
     }
 }
 
@@ -2885,3 +2893,197 @@ mod tests;
 
 #[cfg(test)]
 mod slice_tests;
+
+/// D220: a callback compares by identity (issue 288).
+#[cfg(test)]
+mod callback_identity {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::reactive::{Computed, Effect, Scope, Signal};
+
+    fn bump(c: &Cell<u32>) {
+        c.set(c.get().saturating_add(1));
+    }
+
+    /// Counts the live runs only: a cold frame (`GUI_COLD_CHECK=1`) runs its
+    /// own copies of the computeds and bindings.
+    fn bump_live(c: &Cell<u32>) {
+        if !crate::engine::is_cold() {
+            bump(c);
+        }
+    }
+
+    #[test]
+    fn a_clone_is_equal_and_two_new_callbacks_are_not() {
+        let a: Callback<u8, u8> = Callback::new(|x| x);
+        let b: Callback<u8, u8> = Callback::new(|x| x);
+        assert!(a == a.clone(), "a clone is the same handler");
+        assert!(a != b, "two handlers made apart differ, even with the same code");
+    }
+
+    /// A signal holding a callback hears a new handler and keeps a clone.
+    #[test]
+    fn a_signal_of_a_callback_notifies_for_a_new_handler_only() {
+        Scope::detached().run(|| {
+            let a: Callback<(), u32> = Callback::new(|()| 1);
+            let b: Callback<(), u32> = Callback::new(|()| 2);
+            let slot = Signal::new(Some(a.clone()));
+            let runs = Rc::new(Cell::new(0_u32));
+            let got = Rc::new(Cell::new(0_u32));
+            let (r, g) = (Rc::clone(&runs), Rc::clone(&got));
+            let _effect = Effect::new(move || {
+                bump(&r);
+                g.set(slot.with(|c| c.as_ref().and_then(|c| c.call(()))).unwrap_or(0));
+            });
+            assert_eq!((runs.get(), got.get()), (1, 1));
+            slot.set(Some(a));
+            assert_eq!(runs.get(), 1, "a clone of the handler it holds changes nothing");
+            slot.set(Some(b));
+            assert_eq!((runs.get(), got.get()), (2, 2), "the new handler is heard and called");
+        });
+    }
+
+    /// Issue 288: a Computed over props whose only change is the handler
+    /// hands its reader the new one. Plain and under `GUI_COLD_CHECK=1`.
+    #[test]
+    fn a_computed_over_props_calls_the_handler_the_owner_gives_now() {
+        type Props = (u8, Callback<()>);
+        let called = Rc::new(Cell::new(0_u32));
+        let handler = |n: u32| {
+            let called = Rc::clone(&called);
+            Callback::new(move |()| called.set(n))
+        };
+        let props: Signal<Props> = Signal::new((0, handler(1)));
+        let held: Rc<Cell<Option<Computed<Props>>>> = Rc::default();
+        let h = Rc::clone(&held);
+        let mut s = crate::Scenario::measuring(
+            move || {
+                let h = Rc::clone(&h);
+                once::component(move || {
+                    let data = Computed::new(move || props.get());
+                    h.set(Some(data));
+                    crate::element::div().child(crate::text_bound(move || format!("at {}", data.with(|d| d.0))))
+                })
+            },
+            200,
+            100,
+            1.0,
+        )
+        .unwrap_or_else(|e| panic!("scenario: {e:?}"));
+        // The component's handler, called as its click would call it.
+        let press = || {
+            if let Some(data) = held.get() {
+                let _ = data.with_untracked(|d| d.1.call(()));
+            }
+        };
+        s.frame("mount").unwrap_or_else(|e| panic!("mount: {e:?}"));
+        press();
+        assert_eq!(called.get(), 1);
+        s.act("new handler", || props.set((0, handler(2))));
+        s.frame("swapped").unwrap_or_else(|e| panic!("swapped: {e:?}"));
+        press();
+        assert_eq!(called.get(), 2, "the reader calls the handler the owner gives now");
+    }
+
+    /// At rest, and when the owner passes the same handler again (a
+    /// clone), nothing runs again: no setup, no recompute, no binding.
+    #[test]
+    fn the_same_handler_again_runs_nothing() {
+        let handler: Callback<()> = Callback::new(|()| ());
+        let props: Signal<(u8, Callback<()>)> = Signal::new((0, handler.clone()));
+        let setups = Rc::new(Cell::new(0_u32));
+        let computes = Rc::new(Cell::new(0_u32));
+        let binds = Rc::new(Cell::new(0_u32));
+        let (su, co, bi) = (Rc::clone(&setups), Rc::clone(&computes), Rc::clone(&binds));
+        let mut s = crate::Scenario::measuring(
+            move || {
+                let (su, co, bi) = (Rc::clone(&su), Rc::clone(&co), Rc::clone(&bi));
+                once::component(move || {
+                    bump_live(&su);
+                    let co = Rc::clone(&co);
+                    let data = Computed::new(move || {
+                        bump_live(&co);
+                        props.get()
+                    });
+                    let bi = Rc::clone(&bi);
+                    crate::element::div().child(crate::text_bound(move || {
+                        bump_live(&bi);
+                        format!("at {}", data.with(|d| d.0))
+                    }))
+                })
+            },
+            200,
+            100,
+            1.0,
+        )
+        .unwrap_or_else(|e| panic!("scenario: {e:?}"));
+        let frame = |s: &mut crate::Scenario, name: &str| {
+            s.frame(name).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        };
+        frame(&mut s, "mount");
+        let mounted = (setups.get(), computes.get(), binds.get());
+        assert_eq!(mounted.0, 1);
+        assert!(mounted.1 >= 1 && mounted.2 >= 1, "mounted: {mounted:?}");
+        frame(&mut s, "rest 1");
+        frame(&mut s, "rest 2");
+        assert_eq!(
+            (setups.get(), computes.get(), binds.get()),
+            mounted,
+            "nothing runs at rest"
+        );
+        s.act("same handler", || props.set((0, handler.clone())));
+        frame(&mut s, "same handler");
+        assert_eq!(
+            (setups.get(), computes.get(), binds.get()),
+            mounted,
+            "the same handler again is no change"
+        );
+        s.act("new handler", || props.set((0, Callback::new(|()| ()))));
+        frame(&mut s, "new handler");
+        assert!(s.locate("at 0").is_ok());
+        assert_eq!(setups.get(), 1, "a new handler sets nothing up again");
+        assert_eq!(
+            (computes.get(), binds.get()),
+            (mounted.1.saturating_add(1), mounted.2.saturating_add(1)),
+            "a new handler recomputes and rebinds once"
+        );
+    }
+
+    /// An effect that reads a callback and writes a new one each run (a
+    /// loop the old always-equal rule hid) is stopped at the recursion
+    /// limit, reported by its place, and the engine goes on.
+    #[test]
+    fn a_feedback_loop_through_new_callbacks_stops_and_the_engine_goes_on() {
+        Scope::detached().run(|| {
+            // Two effects, each passing a new handler to the other.
+            let ping: Signal<Callback<()>> = Signal::new(Callback::new(|()| ()));
+            let pong: Signal<Callback<()>> = Signal::new(Callback::new(|()| ()));
+            let runs = Rc::new(Cell::new(0_u32));
+            let r = Rc::clone(&runs);
+            let _there = Effect::new(move || {
+                bump(&r);
+                let _ = ping.with(|c| c.call(()));
+                pong.set(Callback::new(|()| ()));
+            });
+            let _back = Effect::new(move || {
+                let _ = pong.with(|c| c.call(()));
+                ping.set(Callback::new(|()| ()));
+            });
+            ping.set(Callback::new(|()| ()));
+            let limit = 100;
+            assert!(
+                runs.get() >= limit && runs.get() <= limit.saturating_add(3),
+                "stopped at the recursion limit: ran {}",
+                runs.get()
+            );
+            let other = Signal::new(0_u8);
+            let seen = Rc::new(Cell::new(0_u8));
+            let s = Rc::clone(&seen);
+            let _fine = Effect::new(move || s.set(other.get()));
+            other.set(3);
+            assert_eq!(seen.get(), 3, "other effects still run");
+        });
+    }
+}
