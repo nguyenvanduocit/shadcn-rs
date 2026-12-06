@@ -29,6 +29,13 @@ use gui::style::Track;
 use taffy::prelude::*;
 use taffy::{Overflow, Point};
 
+/// musl's allocator serialises every thread on one lock, which the layout
+/// pool's parallel islands would measure instead of layout
+/// (<https://nickb.dev/blog/default-musl-allocator-considered-harmful-to-performance/>).
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// Text 7 px a character, 20 px a line, wrapped at spaces. As `gui`'s text,
 /// it reads the width it is given alone, known or available alike
 /// ([`MeasureReads::TEXT`]).

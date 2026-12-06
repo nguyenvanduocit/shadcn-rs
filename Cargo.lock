@@ -598,6 +598,7 @@ version = "0.1.0"
 dependencies = [
  "chatcn",
  "gui",
+ "mimalloc",
  "primitives",
  "serde_json",
  "shadcn",
@@ -1306,6 +1307,7 @@ dependencies = [
  "insta",
  "libproc",
  "memory-stats",
+ "mimalloc",
  "naga",
  "parley",
  "parley_engine",
@@ -2009,6 +2011,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d26c52dbd32dccf2d10cac7725f8eae5296885fb5703b261f7d0a0739ec807ab"
 
 [[package]]
+name = "libmimalloc-sys"
+version = "0.1.49"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2106,6 +2117,15 @@ name = "mintex"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c505b3e17ed6b70a7ed2e67fbb2c560ee327353556120d6e72f5232b6880d536"
+
+[[package]]
+name = "mimalloc"
+version = "0.1.52"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d4139bb28d14ad1facf21d5eb8825051b326e172d216b39f6d31df53cc97862"
+dependencies = [
+ "libmimalloc-sys",
+]
 
 [[package]]
 name = "naga"
@@ -3356,6 +3376,7 @@ dependencies = [
  "gui",
  "irosashi",
  "jiff",
+ "mimalloc",
  "primitives",
  "pulldown-cmark",
  "shadcn",
@@ -3369,6 +3390,7 @@ version = "0.1.0"
 dependencies = [
  "gui",
  "jiff",
+ "mimalloc",
  "shadcn",
 ]
 

@@ -20,6 +20,12 @@ use shadcn::{
     dialog, kbd, native_select, native_select_option,
 };
 
+/// musl's allocator serialises every thread on one lock
+/// (<https://nickb.dev/blog/default-musl-allocator-considered-harmful-to-performance/>).
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> Result<(), ScenarioError> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let dark = args.iter().any(|a| a == "--dark");

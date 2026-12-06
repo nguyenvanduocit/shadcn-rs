@@ -24,8 +24,17 @@ use std::sync::Once;
 
 use smelt_perf::alloc as counted;
 
-/// The system allocator with process and per-thread counters on every call.
-pub type Counting = counted::Counting<System>;
+/// An allocator (the system's unless named) with process and per-thread
+/// counters on every call. A binary built for musl names a faster one, since
+/// musl's own serialises every thread on one lock
+/// (<https://nickb.dev/blog/default-musl-allocator-considered-harmful-to-performance/>):
+///
+/// ```ignore
+/// #[cfg(target_env = "musl")]
+/// #[global_allocator]
+/// static HEAP: gui::heap::Counting<mimalloc::MiMalloc> = gui::heap::Counting::new(mimalloc::MiMalloc);
+/// ```
+pub type Counting<A = System> = counted::Counting<A>;
 
 /// The counting allocator a binary installs, which [`now`] and [`thread`] read.
 pub const COUNTING: Counting = Counting::new(System);

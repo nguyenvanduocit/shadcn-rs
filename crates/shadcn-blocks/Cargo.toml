@@ -17,3 +17,7 @@ shadcn = { path = "../shadcn" }
 
 [dev-dependencies]
 gui = { path = "../gui", features = ["testing"] }
+
+# The examples' allocator on musl, whose own serialises every thread on one lock (D235).
+[target.'cfg(target_env = "musl")'.dev-dependencies]
+mimalloc = "0.1"

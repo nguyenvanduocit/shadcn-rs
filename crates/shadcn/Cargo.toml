@@ -54,3 +54,7 @@ accesskit = "0.25"
 accesskit_consumer = "0.39"
 # The gallery's Markdown, as shadcn-vue's docs render agent replies (comark).
 pulldown-cmark = { version = "0.13", default-features = false }
+
+# The examples' allocator on musl, whose own serialises every thread on one lock (D235).
+[target.'cfg(target_env = "musl")'.dev-dependencies]
+mimalloc = "0.1"

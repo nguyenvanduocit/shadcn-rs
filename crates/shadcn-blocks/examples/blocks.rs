@@ -5,6 +5,12 @@ use gui::{Element, RunOptions, Signal, div, text_bound};
 use jiff::civil::Date;
 use shadcn_blocks::{Task, TaskPriority as Priority, TaskStatus as Status};
 
+/// musl's allocator serialises every thread on one lock
+/// (<https://nickb.dev/blog/default-musl-allocator-considered-harmful-to-performance/>).
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let board = std::env::args().any(|arg| arg == "board");
     gui::run(

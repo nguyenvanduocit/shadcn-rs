@@ -68,9 +68,15 @@ use shadcn::theme::ThemeSpec;
 use shadcn::{Design, Scheme, VEGA, install};
 
 /// The heap counted, for `--bench` and the frame HUD.
-#[cfg(not(feature = "dhat-heap"))]
+#[cfg(not(any(feature = "dhat-heap", target_env = "musl")))]
 #[global_allocator]
 static HEAP: gui::heap::Counting = gui::heap::COUNTING;
+
+/// On musl, counted over mimalloc: musl's allocator serialises every thread on one lock
+/// (<https://nickb.dev/blog/default-musl-allocator-considered-harmful-to-performance/>).
+#[cfg(all(not(feature = "dhat-heap"), target_env = "musl"))]
+#[global_allocator]
+static HEAP: gui::heap::Counting<mimalloc::MiMalloc> = gui::heap::Counting::new(mimalloc::MiMalloc);
 
 /// Diagnosis (ADR-0023): `--features dhat-heap` writes `dhat-heap.json` on exit,
 /// for <https://nnethercote.github.io/dh_view/dh_view.html>.
