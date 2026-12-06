@@ -332,11 +332,47 @@ struct Level {
     /// The highlighted item, written with every highlight; what is
     /// highlighted while the filter keeps focus (reka's
     /// `highlightedElement`).
-    active: Signal<Option<(FocusId, NodeRef)>>,
+    active: Highlight,
     /// The content's scroll container and, while a filter is there, the
     /// items' boxes: a highlight the filter's keys move is scrolled into
     /// view (`scrollIntoView({ block: 'nearest' })`).
     scroll: gui::Holder<gui::ScrollHandle>,
+}
+
+/// A level's own highlight (D230): which item, as a selector, so an item
+/// asking whether it is the one re-runs only when its answer flips, and
+/// its node, read only by [`Menu::active_node`] (a filter's
+/// `aria-activedescendant`, one reader a level). Both written in one batch.
+#[derive(Clone, Copy)]
+struct Highlight {
+    key: gui::reactive::Selector<FocusId>,
+    node: Signal<Option<NodeRef>>,
+}
+
+impl Highlight {
+    #[track_caller]
+    fn new() -> Self {
+        Self {
+            key: gui::reactive::Selector::new(),
+            node: Signal::labeled("menu highlight", None),
+        }
+    }
+
+    /// The highlighted item's focus, untracked.
+    fn id(self) -> Option<FocusId> {
+        self.key.get_untracked()
+    }
+
+    /// Highlight `to` (`None`: nothing); no write where it is as it is.
+    fn set(self, to: Option<(FocusId, NodeRef)>) {
+        gui::reactive::batch(|| {
+            let node = to.map(|(_, node)| node);
+            if self.node.get_untracked() != node {
+                self.node.set(node);
+            }
+            self.key.set(to.map(|(id, _)| id));
+        });
+    }
 }
 
 /// One level of a menu, the root or a submenu: made once in its part's
@@ -439,7 +475,7 @@ impl Menu {
                 grace_timer: WorldCell::new("a menu level's grace timer", None),
                 open_timer: WorldCell::new("a submenu's open timer", None),
                 filter: gui::Holder::new(),
-                active: Signal::labeled("menu highlight", None),
+                active: Highlight::new(),
                 scroll: gui::Holder::new(),
             }),
         }
@@ -593,16 +629,20 @@ impl Menu {
 
     /// Whether the item focused through `focus` is highlighted (tracked):
     /// it holds focus. A look binds it to the item's node.
+    ///
+    /// Each read is one key's (D230): a move re-runs the items it leaves
+    /// and reaches, not every item. Only the item the level highlights
+    /// reads the filter and its focus, so the filter gaining or losing
+    /// focus re-runs that one item.
     #[must_use]
     pub fn is_highlighted(self, focus: FocusHandle) -> bool {
-        let now = gui::focus::focused();
-        if now == Some(focus.id()) {
+        if focus.is_focused() {
             return true;
         }
         // While a filter keeps focus, the highlight is the level's own.
         self.level.is_alive()
-            && self.with(|l| l.filter).get().is_some_and(|f| Some(f.id()) == now)
-            && self.with(|l| l.active).get().is_some_and(|(id, _)| id == focus.id())
+            && self.with(|l| l.active).key.is(&focus.id())
+            && self.with(|l| l.filter).get().is_some_and(FocusHandle::is_focused)
     }
 
     /// Whether this level's filter holds focus now (untracked).
@@ -628,7 +668,7 @@ impl Menu {
         if !self.level.is_alive() {
             return None;
         }
-        self.with(|l| l.active).get().map(|(_, node)| node)
+        self.with(|l| l.active).node.get()
     }
 
     /// How many rows this level keeps anything of (their boxes, their
@@ -689,8 +729,8 @@ impl Menu {
 
     /// Scroll the highlighted item into the content's view, the nearest way.
     fn reveal_active(self) {
-        let (scroll, active) = self.with(|l| (l.scroll.get_untracked(), l.active.get_untracked()));
-        let (Some(scroll), Some((active, _))) = (scroll, active) else {
+        let (scroll, active) = self.with(|l| (l.scroll.get_untracked(), l.active.id()));
+        let (Some(scroll), Some(active)) = (scroll, active) else {
             return;
         };
         let items = self.with(|l| l.items.clone());
@@ -725,7 +765,7 @@ impl Menu {
         let focused = gui::untracked(gui::focus::focused)?;
         items.index_of(focused).or_else(|| {
             if self.filter_focused() {
-                active.get_untracked().and_then(|(id, _)| items.index_of(id))
+                active.id().and_then(|id| items.index_of(id))
             } else {
                 None
             }
@@ -796,9 +836,7 @@ impl Menu {
             l.over.set(None);
             l.inside.set(false);
             l.typeahead.reset();
-            if l.active.get_untracked().is_some() {
-                l.active.set(None);
-            }
+            l.active.set(None);
             Rc::clone(&l.open)
         });
         open.set(false);
@@ -874,10 +912,7 @@ impl Menu {
         if !self.close_subs(Some(focus.id())) {
             return;
         }
-        let active = self.with(|l| l.active);
-        if active.get_untracked() != Some((focus.id(), node)) {
-            active.set(Some((focus.id(), node)));
-        }
+        self.with(|l| l.active).set(Some((focus.id(), node)));
         // A filter holding focus keeps it (reka: an input focused in the
         // menu is not left for an item).
         if self.filter_focused() {
@@ -1146,9 +1181,7 @@ impl Menu {
     /// elsewhere than on one of its items (a field in it keeps it).
     fn unhighlight(self) {
         let (content, items, active) = self.with(|l| (l.content, l.items.clone(), l.active));
-        if active.get_untracked().is_some() {
-            active.set(None);
-        }
+        active.set(None);
         if items.focused().is_some() {
             gui::focus::set_focus(Some(content.id()), false);
         }

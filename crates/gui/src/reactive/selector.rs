@@ -98,6 +98,14 @@ impl<K: Eq + Hash + Clone + 'static> Selector<K> {
     #[track_caller]
     #[must_use]
     pub fn new() -> Self {
+        let owned = super::owner().is_some();
+        Self::holding(Signal::new(None), owned)
+    }
+
+    /// A selector whose value is `value`, its flags owned by the scope
+    /// running now when `owned` (else until [`Self::dispose`]).
+    #[track_caller]
+    fn holding(value: Signal<Option<K>>, owned: bool) -> Self {
         let table: Table<K> = Rc::new(WorldRefCell::new(
             "a selector's flags",
             Flags {
@@ -108,14 +116,49 @@ impl<K: Eq + Hash + Clone + 'static> Selector<K> {
         // The flags are the selector's, not their readers': they go with
         // the scope that owns it (made outside any, it lives until
         // [`Self::dispose`], as a signal does).
-        if super::owner().is_some() {
+        if owned {
             let held = Rc::clone(&table);
             super::on_release(move || release(&held));
         }
         Self {
-            value: Signal::new(None),
+            value,
             table: Signal::new(table),
         }
+    }
+
+    /// One with nothing selected whose value is labelled `label` for the
+    /// devtools ([`Signal::labeled`]): an engine-owned one (focus), owned by
+    /// no scope (its owner disposes it: [`Self::dispose_quietly`]). It
+    /// reads no runtime state, so a Shared piece's init may make it (the
+    /// thread's own window's focus).
+    #[track_caller]
+    pub(crate) fn labeled(label: &'static str) -> Self
+    where
+        K: fmt::Debug,
+    {
+        Self::holding(Signal::labeled(label, None), false)
+    }
+
+    /// Whether it lives (not disposed, its scope not ended).
+    pub(crate) fn is_alive(&self) -> bool {
+        self.value.is_alive()
+    }
+
+    /// [`Self::dispose`] as its owner goes, quietly: from a teardown that
+    /// may run as the thread ends (the runtime gone, nothing to do) or
+    /// twice (the second does nothing).
+    pub(crate) fn dispose_quietly(self) {
+        if runtime::try_with(|_| ()).is_some() && self.table.is_alive() {
+            release(&self.table.get_untracked());
+        }
+        self.table.dispose_quietly();
+        self.value.dispose_quietly();
+    }
+
+    /// The flags held now (tests: each disposed as the selector ends).
+    #[cfg(test)]
+    pub(crate) fn flag_signals(&self) -> Vec<Signal<bool>> {
+        self.table.get_untracked().with(|f| f.map.values().copied().collect())
     }
 
     /// Select `key` (`None`: nothing). Equal to what is selected, nothing
@@ -218,7 +261,7 @@ crate::engine::engine_local! {
 
 /// Tests: run `f` with the broken `set` ([`BROKEN`]).
 #[cfg(test)]
-pub(super) fn broken_set<R>(f: impl FnOnce() -> R) -> R {
+pub(crate) fn broken_set<R>(f: impl FnOnce() -> R) -> R {
     BROKEN.set(true);
     let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
     BROKEN.set(false);

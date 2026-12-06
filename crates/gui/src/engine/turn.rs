@@ -1177,3 +1177,84 @@ impl<T: Clone + PartialEq + std::fmt::Debug + 'static> Owned<T> {
         self.0.dispose_quietly();
     }
 }
+
+/// A selector the engine owns (focus, D230): anyone reads it, whole or
+/// one key at a time ([`Self::is`]: a reader re-runs only when its key's
+/// answer flips); only a commit step writes it ([`Self::put`]), so its
+/// flags flip in that step's batch, with what else the step writes.
+/// Made detached: no reader's scope owns it or its flags; its owner
+/// disposes it ([`Self::dispose_quietly`]).
+pub(crate) struct OwnedSelector<K: 'static>(crate::reactive::Selector<K>);
+
+impl<K: 'static> Clone for OwnedSelector<K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<K: 'static> Copy for OwnedSelector<K> {}
+
+impl<K: Eq + std::hash::Hash + Clone + std::fmt::Debug + 'static> std::fmt::Debug for OwnedSelector<K> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl<K: Eq + std::hash::Hash + Clone + std::fmt::Debug + 'static> OwnedSelector<K> {
+    /// One labelled `label`, nothing selected, made detached.
+    #[track_caller]
+    pub(crate) fn labeled(label: &'static str) -> Self {
+        Self(crate::reactive::detached(|| crate::reactive::Selector::labeled(label)))
+    }
+
+    /// What is selected (tracked whole: re-runs on every move).
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub(crate) fn get(self) -> Option<K> {
+        self.0.get()
+    }
+
+    /// What is selected, subscribing nothing.
+    pub(crate) fn get_untracked(self) -> Option<K> {
+        self.0.get_untracked()
+    }
+
+    /// Whether `key` is selected (tracked on that key's flag alone).
+    pub(crate) fn is(self, key: &K) -> bool {
+        self.0.is(key)
+    }
+
+    /// Select `key` inside the commit `_c`, only when it differs and it
+    /// still lives (its window gone, nothing); whether it did. The old
+    /// key's flag, the new key's and the whole value flip in the commit's
+    /// batch.
+    pub(crate) fn put(self, key: Option<K>, _c: &Commit) -> bool {
+        let changed = self.0.is_alive() && self.0.get_untracked() != key;
+        if changed {
+            self.0.set(key);
+        }
+        changed
+    }
+
+    /// Release it, its flags and its value with its owner (a window gone).
+    pub(crate) fn dispose_quietly(self) {
+        self.0.dispose_quietly();
+    }
+
+    /// Whether it lives (tests: its window not yet gone).
+    #[cfg(test)]
+    pub(crate) fn is_alive(self) -> bool {
+        self.0.is_alive()
+    }
+
+    /// Flags held now (tests and the generator: the map's bound).
+    #[cfg(test)]
+    pub(crate) fn flags_held(self) -> usize {
+        self.0.flags_held()
+    }
+
+    /// The flags held now (tests: each disposed as it ends).
+    #[cfg(test)]
+    pub(crate) fn flag_signals(self) -> Vec<crate::reactive::Signal<bool>> {
+        self.0.flag_signals()
+    }
+}

@@ -11,7 +11,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use crate::edit::TextEdit;
-use crate::engine::{Commit, Owned};
+use crate::engine::{Commit, Owned, OwnedSelector};
 use crate::geometry::{NodeId, NodePath, PathSeg};
 use crate::layer::{Entry, Layer, Stack, layer_start, within};
 use crate::layout::Frame;
@@ -294,7 +294,10 @@ pub struct FocusRoot {
     /// Mixed into its node-derived ids ([`FocusHandle::for_node`]), so the
     /// same node id in two windows is two nodes.
     salt: u64,
-    focused: Owned<Option<FocusId>>,
+    /// Which node holds focus: a selector (D230), so a node asking whether
+    /// it is the focused one re-runs only when its answer flips. Written
+    /// only by [`set_focus`], in the commit that writes `visible`.
+    focused: OwnedSelector<FocusId>,
     /// Whether the input modality was [`Modality::Keyboard`] when focus last
     /// moved, which is when `focus-visible` shows: written only by
     /// [`set_focus`], from [`MODALITY`], so the two never disagree.
@@ -704,7 +707,9 @@ impl FocusRoot {
 }
 
 /// A window's signals and entries ended, in the running world.
-fn end_window(focused: Owned<Option<FocusId>>, visible: Owned<bool>, window: WindowSignals, salt: u64) {
+fn end_window(focused: OwnedSelector<FocusId>, visible: Owned<bool>, window: WindowSignals, salt: u64) {
+    // The selector's flags and value with it: no reader keeps a flag of a
+    // closed window (`current` never names one again).
     focused.dispose_quietly();
     visible.dispose_quietly();
     window.dispose();
@@ -732,7 +737,7 @@ fn end_window(focused: Owned<Option<FocusId>>, visible: Owned<bool>, window: Win
 /// would put its entry and its signals back with no window left to release
 /// them (ADR-0028; review r18, decision 4).
 struct WindowEnd {
-    focused: Owned<Option<FocusId>>,
+    focused: OwnedSelector<FocusId>,
     visible: Owned<bool>,
     window: WindowSignals,
     salt: u64,
@@ -799,7 +804,7 @@ impl FocusRoot {
     /// Its state, `salt` its id, ending with it ([`WindowEnd`]).
     fn with_salt(salt: u64) -> Self {
         let (focused, visible, window) = (
-            Owned::labeled("focus", None),
+            OwnedSelector::labeled("focus"),
             Owned::labeled("focus-visible", false),
             WindowSignals::new(),
         );
@@ -918,11 +923,12 @@ impl FocusHandle {
         self.id
     }
 
-    /// Whether this handle holds focus (reactive).
+    /// Whether this handle holds focus (reactive: a reader re-runs only
+    /// when this answer flips, not on every move of focus).
     #[must_use]
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn is_focused(self) -> bool {
-        focused() == Some(self.id)
+        current().focused.is(&self.id)
     }
 
     /// Give this handle focus; its ring shows when the user is at the
@@ -2017,6 +2023,10 @@ fn near_owner(frame: &Frame, stack: &Stack, owner: NodeId) -> Option<FocusId> {
         .find_map(|i| focus_at(frame, i))
         .or_else(|| frame.ancestors(o).find_map(|i| focus_at(frame, i)))
 }
+
+#[cfg(test)]
+#[path = "focus_selector_tests.rs"]
+mod selector_tests;
 
 #[cfg(test)]
 mod tests {

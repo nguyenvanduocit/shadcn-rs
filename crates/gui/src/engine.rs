@@ -81,9 +81,9 @@ pub(crate) use turn::injected;
 #[cfg(any(test, feature = "testing"))]
 pub use turn::stored_kinds;
 pub(crate) use turn::{
-    Admission, Commit, Entering, Failed, Gather, Hold, Kept, Owned, Stored, ThisTurn, admit, attempt, call_out_of,
-    commit, commit_here, contained, dispatching, drop_quietly, go_on, hold, in_commit, in_turn, raise, ruled, said_of,
-    stored_kind, turn, turn_own,
+    Admission, Commit, Entering, Failed, Gather, Hold, Kept, Owned, OwnedSelector, Stored, ThisTurn, admit, attempt,
+    call_out_of, commit, commit_here, contained, dispatching, drop_quietly, go_on, hold, in_commit, in_turn, raise,
+    ruled, said_of, stored_kind, turn, turn_own,
 };
 #[cfg(all(debug_assertions, any(test, feature = "testing")))]
 pub use turn::{GateFault, held_asks, inject};
