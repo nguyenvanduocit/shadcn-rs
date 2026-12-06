@@ -1,7 +1,7 @@
 # chatcn progress
 
 Order: F, then batches in chatcn-batches.tsv order, at most 3 CHATCN tasks active (D184). Brief for all batches:
-[chatcn-batch-brief.md](chatcn-batch-brief.md). Elements committed: 3 + 14 + 9 + 19 + 16 + 29 + 19 + 10 + 15 + 17 + 8 + 7 + 8 + 17 + 19 + 20 + 19 + 14 + 20 + 9 = 292 of 847 (plus the 3 primitives;
+[chatcn-batch-brief.md](chatcn-batch-brief.md). Elements committed: 3 + 14 + 9 + 19 + 16 + 29 + 19 + 10 + 15 + 17 + 8 + 7 + 8 + 17 + 19 + 20 + 19 + 14 + 20 + 9 + 27 = 319 of 847 (plus the 3 primitives;
 thinking-indicator counted once).
 
 | Task | Elements | Status | Commit |
@@ -26,7 +26,7 @@ thinking-indicator counted once).
 | CHATCN-B20 | Computer use (9) | done (3 rounds, EM +1 D232; host by full authority parse, hold needs held key, deadline by wall time, review and edits keyed by value, secrets masked everywhere, per-id press guards, windowed filmstrip; editor seeded in its handler) | see git log |
 | CHATCN-B16 | Data (20) | done (2 rounds; typed group keys with a total order and row id = group key, distinct counts for dimensions, the bin cap widens bins and the table uses the plot's bins, keyboard grab per the doc) | see git log |
 | CHATCN-B17 | Observability (19) | done (3 rounds, EM +1 D221; a pick kept by its range, one date one count, cap 0 is reached, unknown uptime is not 100%; 6 minor findings filed) | see git log |
-| CHATCN-B18 | Evals (27) | building | |
+| CHATCN-B18 | Evals (27) | done (3 rounds, EM +1 D233; votes and spans keyed by what they judge, zero limit is unknown, structured JSON paths, unique imported ids, Myers diff with a stated line fallback, unscored tokens left out; decisions take one answer per state, actions hold only while the app's callback runs) | see git log |
 
 Follow-ups: the gallery's page frame stays light under `--dark` (foundation gallery code).
 GUI-SHOW-DEDUP landed (0f909062, D220): remove the chatcn workarounds listed in
