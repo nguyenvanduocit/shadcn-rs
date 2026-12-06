@@ -546,11 +546,8 @@ impl IntoElement for CiChecks {
     }
 }
 
-/// A row's check, read through the list's row so the list hands it each new value. `Copy`.
-///
-/// A row that looked its check up by id in the props would keep stale structure: the list's own key Computed
-/// re-runs to an equal value over the same props, and the shows inside its rows then miss the change (the engine
-/// issue filed as GUI-SHOW-DEDUP).
+/// A row's check, read through the list's row so the list hands it each new value and only that row wakes (a
+/// lookup by id in the props would wake every row on any change). `Copy`.
 #[derive(Clone, Copy)]
 struct Check {
     row: Row<CiCheck, String>,

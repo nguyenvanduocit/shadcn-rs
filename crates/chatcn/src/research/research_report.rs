@@ -604,8 +604,7 @@ pub fn research_report<M>(props: impl IntoValue<ResearchReportProps, M>) -> Elem
         };
         let data = cx.data;
         let wide = Signal::new(false);
-        // Structure keys on plain reads of `data`, never on a deduped Computed (issue 310, GUI-SHOW-DEDUP).
-        let toc = move || wide.get() && data.with(|p| p.toc && !p.sections.is_empty());
+        let toc = Computed::new(move || wide.get() && data.with(|p| p.toc && !p.sections.is_empty()));
         let article = div()
             .named("research-report-article")
             .role(Role::Article)
@@ -640,7 +639,7 @@ pub fn research_report<M>(props: impl IntoValue<ResearchReportProps, M>) -> Elem
                     wide.set(w);
                 }
             })
-            .child(show(toc, move || contents(cx)))
+            .child(show(move || toc.get(), move || contents(cx)))
             .child(
                 div()
                     .named("research-report-scroll")

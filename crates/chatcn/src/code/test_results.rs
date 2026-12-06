@@ -483,7 +483,7 @@ impl IntoElement for TestResults {
                             .display(Display::Flex)
                             .flex_direction(FlexDirection::Column)
                             // Each file carries its worst status, so the list hands a row every change it shows
-                            // (a row that looked it up in the props kept stale structure: GUI-SHOW-DEDUP).
+                            // and only that row wakes.
                             .child(each(
                                 move || {
                                     let names = files.get();

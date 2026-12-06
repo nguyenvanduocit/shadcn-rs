@@ -245,9 +245,8 @@ impl IntoElement for SelectionToolbar {
             let below = Signal::new(false);
             let copier = use_copy();
             let current = move || frozen.get().or_else(|| live.get());
-            // A plain read, not a deduped Computed: freezing the selection recomputes it to the same value, and a
-            // branch under such a condition misses its own updates (issue 310, GUI-SHOW-DEDUP).
-            let shown = move || current().is_some();
+            let present = Computed::new(move || current().is_some());
+            let shown = move || present.get();
             let roving = Signal::new(0_usize);
             let ask_field = TextField::new("");
             let freeze = move || {

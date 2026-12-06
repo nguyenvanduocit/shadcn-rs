@@ -39,8 +39,8 @@ pub enum ToolCallVariant {
     Inline,
 }
 
-/// What a tool call shows. Build it by hand or from a part ([`Self::from_part`]); callbacks compare equal, so a
-/// closure giving props renders only what changed.
+/// What a tool call shows. Build it by hand or from a part ([`Self::from_part`]); a closure giving props renders
+/// only what changed (a callback compares by identity, so a new handler is a change).
 #[derive(Clone, Debug, PartialEq, Default)]
 #[non_exhaustive]
 pub struct ToolCallProps {
@@ -335,19 +335,6 @@ fn glyph_of(p: &ToolCallProps) -> Glyph {
     }
 }
 
-/// The props as given (a value or the caller's closure), for the callbacks: a handler is read from here when it is
-/// called. The `Computed` over the props never holds the live handler, because `Callback` always compares equal:
-/// a props change that only swaps a handler is no change to it.
-#[derive(Clone)]
-struct Source(Value<ToolCallProps>);
-
-impl Source {
-    /// `f` of the props the caller gives now, read untracked (in a handler, not a binding).
-    fn now<R>(&self, f: impl FnOnce(&ToolCallProps) -> R) -> R {
-        f(&gui::untrack(|| crate::read(&self.0)))
-    }
-}
-
 impl IntoElement for ToolCall {
     fn into_element(self) -> Element {
         let Self {
@@ -359,7 +346,6 @@ impl IntoElement for ToolCall {
         } = self;
         once::component(move || {
             let c = use_chatcn();
-            let source = Source(props.clone());
             let data = Computed::new(move || crate::read(&props));
             let state = Computed::new(move || data.with(|p| p.state));
             let open = once::use_model(open);
@@ -417,7 +403,7 @@ impl IntoElement for ToolCall {
                 move || open.get().unwrap_or(false),
                 meta,
             );
-            let body = body(c, data, source, inline, view);
+            let body = body(c, data, inline, view);
             let shown = Bind::value(move || open.get().unwrap_or(false)).on_change(move |v| open.set(v));
             let card = collapsible(shown, CollapsibleOptions::default(), move |cx| {
                 cx.column([cx.trigger(header), cx.content(body)])
@@ -661,11 +647,9 @@ pub(crate) fn shown_json(v: &Json) -> String {
 fn body(
     c: ChatcnHandle,
     data: Computed<ToolCallProps>,
-    source: Source,
     inline: Computed<bool>,
     view: Option<Rc<dyn Fn() -> Element>>,
 ) -> Div {
-    let retry_source = source.clone();
     let state = move || data.with(|p| p.state);
     let body = div()
         .named("tool-call-body")
@@ -682,7 +666,7 @@ fn body(
     };
     body.child(show(
         move || state() == ToolDisplayState::ApprovalRequested,
-        move || approval(c, data, source.clone()),
+        move || approval(c, data),
     ))
     .child(show(
         move || data.with(|p| p.decision.is_some() && p.state != ToolDisplayState::ApprovalRequested),
@@ -695,7 +679,7 @@ fn body(
     ))
     .child(show(
         move || state() == ToolDisplayState::OutputError,
-        move || failure(c, data, retry_source.clone()),
+        move || failure(c, data),
     ))
 }
 
@@ -749,11 +733,11 @@ fn decision_line(d: Option<&Decision>) -> String {
 }
 
 /// The failure: the red cross beside "Failed", the error, and Retry when the caller gave one.
-fn failure(c: ChatcnHandle, data: Computed<ToolCallProps>, source: Source) -> Div {
+fn failure(c: ChatcnHandle, data: Computed<ToolCallProps>) -> Div {
     // Retry is there while the props give a callback (structure, keyed on that alone); a press calls the one the
-    // props source gives then.
+    // props give then.
     let retry = move || {
-        if let Some(f) = source.now(|p| p.on_retry.clone()) {
+        if let Some(f) = data.with_untracked(|p| p.on_retry.clone()) {
             let _ = f.call(());
         }
     };
@@ -781,7 +765,6 @@ fn failure(c: ChatcnHandle, data: Computed<ToolCallProps>, source: Source) -> Di
         .child(show(
             move || data.with(|p| p.on_retry.is_some()),
             move || {
-                let retry = retry.clone();
                 div().child(
                     button(ButtonVariant::Outline, ButtonSize::Sm)
                         .named("tool-call-retry")
@@ -799,14 +782,13 @@ fn always_words(data: Computed<ToolCallProps>) -> String {
 }
 
 /// The approval: the reason, Deny and Allow, the Always allow switch, and the deny note once Deny is pressed.
-fn approval(c: ChatcnHandle, data: Computed<ToolCallProps>, source: Source) -> Div {
+fn approval(c: ChatcnHandle, data: Computed<ToolCallProps>) -> Div {
     let always = Signal::new(false);
     let noting = Signal::new(false);
     let note = TextField::new("");
     let id = move || data.with(|p| p.approval.as_ref().map(|a| a.id.clone()).unwrap_or_default());
-    let deny_source = source.clone();
     let approve = move || {
-        if let Some(f) = source.now(|p| p.on_approve.clone()) {
+        if let Some(f) = data.with_untracked(|p| p.on_approve.clone()) {
             let scope = if always.get_untracked() {
                 ApprovalScope::Always
             } else {
@@ -816,7 +798,7 @@ fn approval(c: ChatcnHandle, data: Computed<ToolCallProps>, source: Source) -> D
         }
     };
     let deny = move || {
-        if let Some(f) = deny_source.now(|p| p.on_deny.clone()) {
+        if let Some(f) = data.with_untracked(|p| p.on_deny.clone()) {
             let text = note.text();
             let reason = (!text.trim().is_empty()).then_some(text);
             let _ = f.call((gui::untrack(id), reason));
@@ -844,7 +826,6 @@ fn approval(c: ChatcnHandle, data: Computed<ToolCallProps>, source: Source) -> D
             show(
                 move || !noting.get(),
                 move || {
-                    let approve = approve.clone();
                     div()
                         .display(Display::Flex)
                         .align_items(Align::Center)
@@ -880,7 +861,7 @@ fn approval(c: ChatcnHandle, data: Computed<ToolCallProps>, source: Source) -> D
                 },
             )
             .or_else(move || {
-                let (deny, deny_on_key) = (deny.clone(), deny.clone());
+                let deny_on_key = deny;
                 div()
                     .named("tool-call-deny-note")
                     .display(Display::Flex)

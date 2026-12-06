@@ -304,12 +304,45 @@ fn tool_call_calls_the_deny_handler_its_props_hold_when_pressed() {
         })
     });
     let which = *keep.get().expect("mounted");
-    // The note opens under handler 1, then the handlers change. (Deny is pressed first: a props change that
-    // leaves the props equal stops the note from opening, a gui bug filed by CHATCN-F r3.)
-    click(&mut s, "tool-call-deny");
+    // The handlers change before the note opens: the note still opens, and its Deny calls the new handler.
     act(&mut s, || which.set(2));
+    click(&mut s, "tool-call-deny");
+    assert!(has(&s, "tool-call-note"), "Deny opens the note after a props change");
     click(&mut s, "tool-call-deny-confirm");
     assert_eq!(calls.get(), 2, "Deny calls the handler given now");
+}
+
+#[test]
+fn tool_call_deny_note_opens_after_its_props_re_run_to_an_equal_value() {
+    // GUI-SHOW-DEDUP (issue 309): the props closure re-runs but gives equal props (the same handler), so the props
+    // Computed recomputes to an equal value; the approval's own note must still open.
+    let denied: Rc<Cell<u8>> = Rc::default();
+    let slot: Rc<OnceCell<gui::Signal<u8>>> = Rc::default();
+    let (seen, keep) = (denied.clone(), slot.clone());
+    let mut s = mount(move || {
+        once::component(move || {
+            let tick = gui::Signal::new(0_u8);
+            slot.get_or_init(|| tick);
+            let seen = seen.clone();
+            let on_deny = gui::Callback::new(move |_: (String, Option<String>)| seen.set(seen.get() + 1));
+            tool_call(move || {
+                let _ = tick.get();
+                let mut p = ToolCallProps::new("edit_file", ToolDisplayState::ApprovalRequested)
+                    .approval(Some(Approval::new("a")));
+                p.on_deny = Some(on_deny.clone());
+                p
+            })
+        })
+    });
+    let tick = *keep.get().expect("mounted");
+    act(&mut s, || tick.set(1));
+    click(&mut s, "tool-call-deny");
+    assert!(
+        has(&s, "tool-call-note"),
+        "Deny opens the note after an equal props re-run"
+    );
+    click(&mut s, "tool-call-deny-confirm");
+    assert_eq!(denied.get(), 1);
 }
 
 #[test]

@@ -492,8 +492,7 @@ impl IntoElement for InlineHunkReview {
                         },
                     )
                     .or_else(move || {
-                        // Read off the texts, not the diff: a show over a Computed that re-runs to an equal value
-                        // stalls its branch (GUI-SHOW-DEDUP), and the diff re-runs on every streamed chunk.
+                        // "No changes" means the texts are equal; it reads them, not the diff.
                         show(
                             move || data.with(|p| p.old_text == p.new_text),
                             move || {

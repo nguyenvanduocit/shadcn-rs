@@ -14,7 +14,7 @@ use std::rc::Rc;
 use gui::component::{dynamic_view, once};
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
-use gui::{Bind, Computed, Div, Element, Signal, div};
+use gui::{Bind, Computed, Div, Element, div};
 
 use crate::Json;
 use crate::agents::parts::Latest;
@@ -161,15 +161,10 @@ pub fn render_tool_part<M>(props: impl IntoValue<ToolCallProps, M>, renderers: &
     let props = props.into_value();
     let renderers = renderers.clone();
     once::component(move || {
-        // The name is held in a signal a watch writes only when it changes, not a `Computed` over the props: a
-        // `dynamic_view` keyed on a `Computed` that re-ran to an equal value leaves the row's `show`s stale
-        // (filed for gui), and the props re-run on every change of the part.
-        let read_name = {
+        let name = Computed::new({
             let props = props.clone();
             move || crate::read(&props).name
-        };
-        let name = Signal::new(gui::untrack(read_name.clone()));
-        let _follow = gui::watch(read_name, move |n: &String, _| name.set(n.clone()));
+        });
         dynamic_view(
             move || name.get(),
             move |n: &String| {

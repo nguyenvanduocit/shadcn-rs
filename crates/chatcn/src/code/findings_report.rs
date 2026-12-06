@@ -488,9 +488,7 @@ impl IntoElement for FindingsReport {
                 .flex_direction(FlexDirection::Column)
                 .children(Severity::ALL.map(|s| {
                     let actions = actions.clone();
-                    // A plain closure, not a Computed: a Computed that re-runs to an equal list when the filter
-                    // changes leaves the rows' own shows stale (GUI-SHOW-DEDUP).
-                    let rows = move || {
+                    let rows = Computed::new(move || {
                         let f = flt.get();
                         data.with(|p| {
                             p.findings
@@ -499,15 +497,15 @@ impl IntoElement for FindingsReport {
                                 .cloned()
                                 .collect::<Vec<_>>()
                         })
-                    };
+                    });
                     show(
-                        move || !rows().is_empty(),
+                        move || !rows.with(Vec::is_empty),
                         move || {
                             let actions = actions.clone();
                             div()
                                 .named("findings-report-group")
                                 .role(Role::Region)
-                                .aria_label(move || Some(format!("{}, {}", s.word(), rows().len())))
+                                .aria_label(move || Some(format!("{}, {}", s.word(), rows.with(Vec::len))))
                                 .border_top(1.0)
                                 .border_color(move || c.get().border)
                                 .child(
@@ -521,7 +519,7 @@ impl IntoElement for FindingsReport {
                                         .text_color(move || c.get().fg_subtle),
                                 )
                                 .child(each(
-                                    rows,
+                                    move || rows.get(),
                                     |f| f.id.clone(),
                                     move |row| finding_row(c, data, open, actions.clone(), row),
                                 ))

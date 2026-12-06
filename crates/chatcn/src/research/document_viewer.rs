@@ -295,9 +295,7 @@ impl IntoElement for DocumentViewer {
                     .get()
                     .unwrap_or_else(|| page.get().flatten_page(numbers.get().first().copied().unwrap_or(1)))
             };
-            // A plain read of `data`, not a deduped Computed: the branch it keys holds the pages, which must see every
-            // change of `data` (issue 310, GUI-SHOW-DEDUP).
-            let body = move || {
+            let body = Computed::new(move || {
                 data.with(|p| {
                     if p.loading {
                         Body::Loading
@@ -307,7 +305,7 @@ impl IntoElement for DocumentViewer {
                         Body::Pages
                     }
                 })
-            };
+            });
             let highlight = Computed::new(move || data.with(|p| p.highlight.clone()));
             let scroll = ScrollHandle::new();
             let sheets: Signal<Vec<Sheet>> = Signal::new(Vec::new());
@@ -438,16 +436,19 @@ impl IntoElement for DocumentViewer {
                         false
                     }
                 })
-                .child(dynamic_view(body, move |b: &Body| match b {
-                    Body::Loading => skeletons(c).into_element(),
-                    Body::Failed => failed(c, data, latest).into_element(),
-                    Body::Pages => each(
-                        move || data.with(|p| p.document.pages.clone()),
-                        |p| p.number,
-                        move |row| sheet(c, row, highlight, scroll, sheets, mark),
-                    )
-                    .into_element(),
-                }));
+                .child(dynamic_view(
+                    move || body.get(),
+                    move |b: &Body| match b {
+                        Body::Loading => skeletons(c).into_element(),
+                        Body::Failed => failed(c, data, latest).into_element(),
+                        Body::Pages => each(
+                            move || data.with(|p| p.document.pages.clone()),
+                            |p| p.number,
+                            move |row| sheet(c, row, highlight, scroll, sheets, mark),
+                        )
+                        .into_element(),
+                    },
+                ));
             div()
                 .named("document-viewer")
                 .display(Display::Flex)

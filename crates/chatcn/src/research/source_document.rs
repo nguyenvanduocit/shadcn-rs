@@ -16,7 +16,6 @@ use gui::{
 use crate::motion;
 use crate::primitives::dialog::{DialogSize, dialog};
 use crate::research::document_viewer::{DocumentHighlight, DocumentSource, DocumentViewerProps, document_viewer};
-use crate::research::parts::Latest;
 use crate::theme::{ChatcnHandle, use_chatcn};
 
 /// A chip in prose or a card in a list.
@@ -168,31 +167,25 @@ impl IntoElement for SourceDocument {
         let Self { props, open } = self;
         once::component(move || {
             let c = use_chatcn();
-            let latest = Latest::new(props.clone());
             let data = Computed::new(move || crate::read(&props));
             let open = once::use_model(open);
             let shown = gui::Signal::new(open.get_untracked().unwrap_or(false));
             let _from_model = gui::watch(move || open.get(), move |v, _| shown.set(v.unwrap_or(false)));
             let told = move || {
-                if let Some(f) = latest.now(|p| p.on_open.clone()) {
+                if let Some(f) = data.with_untracked(|p| p.on_open.clone()) {
                     let _ = f.call(());
                 }
             };
             let panel = Computed::new(move || data.with(|p| p.viewer) == SourceDocumentViewer::None);
-            // Chip or card, panel or dialog: the shape changes the tree, so it is the branch's key. It is held in a
-            // signal a watch writes, not read from `data`: a `dynamic_view` keyed on a Computed that re-ran to an
-            // equal value stalls its branch, and the chip then no longer opens its dialog (issues 310 and 455,
-            // GUI-SHOW-DEDUP; the agents' render_tool_part does the same).
-            let read_shape = move || {
+            // Chip or card, panel or dialog: the shape changes the tree, so it is the branch's key.
+            let shape = Computed::new(move || {
                 data.with(|p| {
                     (
                         p.viewer == SourceDocumentViewer::None,
                         p.variant == SourceDocumentVariant::Card,
                     )
                 })
-            };
-            let shape = gui::Signal::new(gui::untrack(read_shape));
-            let _shape = gui::watch(read_shape, move |v: &(bool, bool), _| shape.set(*v));
+            });
             gui::component::dynamic_view(
                 move || shape.get(),
                 move |&(is_panel, is_card): &(bool, bool)| {
@@ -215,16 +208,7 @@ impl IntoElement for SourceDocument {
                                             (Some(page), Some(q)) => Some(DocumentHighlight::new(page, q.clone())),
                                             _ => None,
                                         });
-                                    // The handler is read from the live props when Retry is pressed: a callback
-                                    // carried through `data` keeps the first one (Callback::eq is always true, issue
-                                    // 288, GUI-SHOW-DEDUP).
-                                    if p.on_viewer_retry.is_some() {
-                                        v = v.on_retry(move || {
-                                            if let Some(f) = latest.now(|p| p.on_viewer_retry.clone()) {
-                                                let _ = f.call(());
-                                            }
-                                        });
-                                    }
+                                    v.on_retry = p.on_viewer_retry.clone();
                                     v
                                 })
                             }))

@@ -353,9 +353,7 @@ pub fn research_progress<M>(props: impl IntoValue<ResearchProgressProps, M>) -> 
         let latest = Latest::new(props.clone());
         let data = Computed::new(move || crate::read(&props));
         let status = Computed::new(move || data.with(|p| p.status));
-        // Structure reads the status from `data` itself, not through the deduped `status` (issue 310, GUI-SHOW-DEDUP:
-        // a branch under a condition on an equal-deduped Computed misses its own updates).
-        let st = move || data.with(|p| p.status);
+        let st = move || status.get();
         // A glyph swaps with a fade only once the status changed on screen, never on first paint.
         let changed = Signal::new(false);
         let _seen = gui::watch(move || status.get(), move |_, _| changed.set(true));

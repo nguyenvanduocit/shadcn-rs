@@ -28,6 +28,9 @@ thinking-indicator counted once).
 | CHATCN-B17 | Observability (19) | done (3 rounds, EM +1 D221; a pick kept by its range, one date one count, cap 0 is reached, unknown uptime is not 100%; 6 minor findings filed) | see git log |
 | CHATCN-B18 | Evals (27) | done (3 rounds, EM +1 D233; votes and spans keyed by what they judge, zero limit is unknown, structured JSON paths, unique imported ids, Myers diff with a stated line fallback, unscored tokens left out; decisions take one answer per state, actions hold only while the app's callback runs) | see git log |
 
+CHATCN-UNWORKAROUND done (1 round, D223): the GUI-SHOW-DEDUP workarounds are gone from agents, code, research and
+workspace; four were kept with reasons, and the `Latest` sweep (about 55 files) and the runs/repo_map leftovers are filed.
+
 Follow-ups: the gallery's page frame stays light under `--dark` (foundation gallery code).
 GUI-SHOW-DEDUP landed (0f909062, D220): remove the chatcn workarounds listed in
 docs/research-2026-12-05-show-dedup.md "As built" as one port-lane task (CHATCN-UNWORKAROUND), run in a free

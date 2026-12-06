@@ -1468,6 +1468,14 @@ fn findings_report_groups_by_severity_filters_by_the_strip_and_opens_a_finding_t
     assert_eq!(filter.get_untracked().severities, vec![Severity::High]);
     assert_eq!(count(&s, "findings-report-group"), 1);
     assert_eq!(count(&s, "finding"), 1);
+    // The High group's rows re-ran to an equal list when the filter changed; its row's own show still opens
+    // (GUI-SHOW-DEDUP).
+    assert!(!has(&s, "finding-body"));
+    click(&mut s, "finding-row");
+    assert!(
+        has(&s, "finding-body"),
+        "the High finding opens after the filter change"
+    );
 }
 
 #[test]

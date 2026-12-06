@@ -698,9 +698,7 @@ impl IntoElement for AgentSchedule {
                 let count = data.with(|p| p.count);
                 zone.with(|z| next_runs(&applied(), now.get(), z, count))
             });
-            // Read straight from the value, not through `enabled`: a show whose condition is a computed of the
-            // signal the list below also reads loses the list's update (filed).
-            let on = move || value.with(|v| v.enabled).unwrap_or(false);
+            let on = move || enabled.get();
             let zones = move || {
                 let mut names: Vec<String> = data.with(|p| p.time_zones.iter().map(|z| z.name.clone()).collect());
                 let own = zone.with(|z| z.name.clone());

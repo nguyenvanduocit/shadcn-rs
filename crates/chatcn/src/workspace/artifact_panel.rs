@@ -641,22 +641,10 @@ impl IntoElement for ArtifactPanel {
             let text_now = Computed::new(move || crate::read(&ct));
             let im = image.clone();
             let picture = Computed::new(move || crate::read(&im));
-            // Whether there is a picture, written only when that flips: the body's key reads it, and a new picture
-            // must reach the image without the key's sources changing under an equal key (that stalls the branch,
-            // the engine issue CHATCN-B12 filed).
-            let pictured = Signal::new(gui::untrack(|| picture.with(Option::is_some)));
-            let _pictured = gui::watch(
-                move || picture.with(Option::is_some),
-                move |now, _| {
-                    if pictured.get_untracked() != *now {
-                        pictured.set(*now);
-                    }
-                },
-            );
             let custom = preview.is_some();
             let has_preview = Computed::new(move || match kind.get() {
                 ArtifactKind::Document => true,
-                ArtifactKind::Image => custom || pictured.get(),
+                ArtifactKind::Image => custom || picture.with(Option::is_some),
                 ArtifactKind::Code | ArtifactKind::Html => custom,
             });
             // The content as of the last time writing finished.
@@ -698,8 +686,8 @@ impl IntoElement for ArtifactPanel {
                     if !auto_view || picked_by_reader.get_untracked() || now == before {
                         return;
                     }
-                    // With nothing to preview the view stays the code: no write that changes nothing shown
-                    // (such a write also stalls the body's branch, an engine issue filed by CHATCN-B12).
+                    // With nothing to preview the view stays the code: no write that changes nothing shown (the
+                    // view is a model, so the write would tell its owner of a switch the reader never sees).
                     if !*now && !has_preview.get_untracked() {
                         return;
                     }
@@ -1247,15 +1235,13 @@ impl IntoElement for ArtifactLayout {
             let c = use_chatcn();
             let is_open: UseModel<bool> = once::use_model(open.clone());
             let opened = Computed::new(move || is_open.get().unwrap_or(false));
-            // Whether the layout is narrower than SHEET_BELOW: written only when that flips, so a resize that keeps
-            // the mode wakes nothing downstream (a write that leaves a branch's key equal stalls the branch, an
-            // engine issue filed by CHATCN-B12).
-            let narrow = Signal::new(false);
+            // The layout's measured width; wide until it is first measured.
+            let width = Signal::new(f32::INFINITY);
             let ly = layout.clone();
             let sheet = Computed::new(move || match crate::read(&ly) {
                 ArtifactLayoutMode::Sheet => true,
                 ArtifactLayoutMode::Side => false,
-                ArtifactLayoutMode::Auto => narrow.get(),
+                ArtifactLayoutMode::Auto => width.get() < SHEET_BELOW,
             });
             let side_open = Computed::new(move || opened.get() && !sheet.get());
             let sheet_open = Signal::new(false);
@@ -1321,12 +1307,7 @@ impl IntoElement for ArtifactLayout {
                 .min_width(0.0)
                 .min_height(0.0)
                 .background(move || c.get().bg)
-                .on_measured(move |b| {
-                    let now = b.width < SHEET_BELOW;
-                    if narrow.get_untracked() != now {
-                        narrow.set(now);
-                    }
-                })
+                .on_measured(move |b| width.set(b.width))
                 .child(group)
                 .child(drawer)
                 .into_element()

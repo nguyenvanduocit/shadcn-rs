@@ -800,16 +800,16 @@ pub fn canvas<M>(props: impl IntoValue<CanvasProps, M>) -> Element {
             home: gui::Scope::new(),
         };
         let data = cx.data;
-        // Plain reads of `data`, not deduped Computeds: a branch under a condition on an equal-deduped Computed misses
-        // its own updates (issue 310, GUI-SHOW-DEDUP).
-        let count = move || data.with(|p| p.suggestions.len());
-        let streaming = move || {
+        let suggested = Computed::new(move || data.with(|p| p.suggestions.len()));
+        let count = move || suggested.get();
+        let writing = Computed::new(move || {
             data.with(|p| {
                 p.suggestions
                     .iter()
                     .any(|s| s.status == CanvasSuggestionStatus::Streaming)
             })
-        };
+        });
+        let streaming = move || writing.get();
         let body = div()
             .named("canvas-document")
             .role(Role::TextInput)
@@ -1186,19 +1186,18 @@ type ReviewKey = (
 /// One block: a field while editing, text with the edits drawn in while reviewing; the margin bar beside it when the
 /// active edit is in it.
 fn block_row(cx: Cx, row: gui::component::Row<CanvasBlock, String>) -> Div {
-    // Plain reads, not deduped Computeds, for what keys structure (issue 310, GUI-SHOW-DEDUP).
     let kind = move || row.with_item(|b| b.kind);
-    let mine = move || {
+    let mine = Computed::new(move || {
         let id = row.key();
         cx.data.with(|p| {
             let mut s: Vec<CanvasSuggestion> = p.suggestions.iter().filter(|s| s.block_id == id).cloned().collect();
             s.sort_by_key(|s| s.from);
             s
         })
-    };
+    });
     let bar_here = move || {
         let a = cx.shown_active();
-        mine().iter().any(|s| Some(&s.id) == a.as_ref())
+        mine.with(|m| m.iter().any(|s| Some(&s.id) == a.as_ref()))
     };
     let edit_id = row.key();
     div()
@@ -1214,7 +1213,7 @@ fn block_row(cx: Cx, row: gui::component::Row<CanvasBlock, String>) -> Div {
                     dynamic_view(
                         move || {
                             let flash = cx.flash.get();
-                            (row.item(), mine(), cx.shown_active(), flash)
+                            (row.item(), mine.get(), cx.shown_active(), flash)
                         },
                         move |(b, subs, active, flash): &ReviewKey| {
                             review_text(cx, b, subs, active.as_deref(), flash.as_ref())

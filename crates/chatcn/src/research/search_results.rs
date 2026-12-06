@@ -343,9 +343,7 @@ impl IntoElement for SearchResults {
             let data = gui::Computed::new(move || crate::read(&props));
             let view = once::use_model(variant);
             let shown = move || view.get().unwrap_or_default();
-            // A plain read of `data`, not a deduped Computed: the branch it keys holds the result list, which must
-            // see every change of `data` (issue 310, GUI-SHOW-DEDUP).
-            let body = move || {
+            let body = gui::Computed::new(move || {
                 data.with(|p| {
                     if p.loading {
                         Body::Loading(shown())
@@ -357,7 +355,8 @@ impl IntoElement for SearchResults {
                         Body::Results
                     }
                 })
-            };
+            });
+            let shows = move || body.get();
             let open = move |at: usize| {
                 let hit = latest.now(|p| {
                     let r = p.results.get(at).cloned()?;
@@ -390,7 +389,7 @@ impl IntoElement for SearchResults {
                     .line_clamp(1),
                 )
                 .child(
-                    text_bound(move || match body() {
+                    text_bound(move || match shows() {
                         Body::Loading(_) => "Searching\u{2026}".to_owned(),
                         Body::Failed => String::new(),
                         Body::Empty | Body::Results => data.with(SearchResultsProps::count_words),
@@ -405,7 +404,7 @@ impl IntoElement for SearchResults {
                 );
             let content = div()
                 .named("search-results-body")
-                .child(dynamic_view(body, move |b: &Body| match *b {
+                .child(dynamic_view(shows, move |b: &Body| match *b {
                     Body::Loading(v) => skeleton(c, v).into_element(),
                     Body::Failed => failed(c, data, latest).into_element(),
                     Body::Empty => text_bound(move || {
