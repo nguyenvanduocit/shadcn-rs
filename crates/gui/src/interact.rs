@@ -4093,10 +4093,15 @@ impl InputState {
             }
         }
         // Enter and Space press the focused control; a held Space only
-        // once (a browser presses a button on Space's release).
+        // once (a browser presses a button on Space's release). Only alone
+        // or with Shift: with Alt, Control or the system key held the key
+        // is a shortcut or the system's (Alt+Space opens the window menu on
+        // Windows), and pressing the control too would run it unasked.
         let space = ev.is(NamedKey::Space) || ev.text.as_deref() == Some(" ");
         let activates = ev.is(NamedKey::Enter) || (space && !repeating);
+        let chord = ev.modifiers.alt || ev.modifiers.control || ev.modifiers.command;
         if activates
+            && !chord
             && let Some(i) = focused
             && self.press(frame, i, ev.modifiers)
         {
@@ -4812,6 +4817,62 @@ mod tests {
         ui.mouse_down(&frame, &mut text, 10.0, 90.0);
         ui.mouse_up(&frame, 10.0, 90.0);
         assert_eq!(taken(&log), ["root mouse down", "root drag", "root click"]);
+    }
+
+    #[test]
+    fn enter_and_space_with_alt_control_or_the_system_key_press_nothing() {
+        let log = Log::default();
+        let focus = crate::focus::FocusHandle::new();
+        let root = every_handler(
+            crate::element::div().track_focus(focus).width(100.0).height(40.0),
+            "button",
+            &log,
+        )
+        .into_element();
+        let mut text = TextSystem::new();
+        let mut ui = InputState::default();
+        let frame = laid_out(&root, &ui, &mut text);
+        focus.focus();
+        ui.sync_focus(&crate::layout::LayoutTree::default());
+        let held = |shift, alt, control, command| Modifiers {
+            shift,
+            alt,
+            control,
+            command,
+        };
+        let cases = [
+            ("alone", held(false, false, false, false), true),
+            ("Shift", held(true, false, false, false), true),
+            ("Alt", held(false, true, false, false), false),
+            ("Control", held(false, false, true, false), false),
+            ("the system key", held(false, false, false, true), false),
+            ("Shift+Alt", held(true, true, false, false), false),
+        ];
+        for k in [NamedKey::Enter, NamedKey::Space] {
+            for (name, modifiers, presses) in cases {
+                let ev = KeyEvent {
+                    key: Key::Named(k),
+                    text: None,
+                    modifiers,
+                };
+                ui.key(&frame, &mut text, &ev);
+                let want: Vec<String> = if presses {
+                    vec!["button click".to_owned()]
+                } else {
+                    Vec::new()
+                };
+                assert_eq!(taken(&log), want, "{k:?} {name}");
+            }
+        }
+        // A space typed with Alt held, as a layout that does not name it
+        // Space sends it, is a chord too.
+        let typed = KeyEvent {
+            key: Key::Character(" ".into()),
+            text: Some(" ".into()),
+            modifiers: held(false, true, false, false),
+        };
+        ui.key(&frame, &mut text, &typed);
+        assert_eq!(taken(&log), Vec::<String>::new(), "typed space with Alt");
     }
 
     #[test]
