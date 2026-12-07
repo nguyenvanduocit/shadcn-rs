@@ -2334,6 +2334,32 @@ where
     window::run_field(title, move || live(setup, options), field)
 }
 
+/// [`run`], returning once the window has closed instead of ending the
+/// process: the app's UI thread has ended and dropped everything `setup`
+/// made, and the render thread has ended. What the caller still owns
+/// (a device to return to neutral, a driver handle, a worker to join) is
+/// released after this returns, on the caller's thread, which a process
+/// exit would skip.
+///
+/// # Errors
+///
+/// When the window, its GPU surface or its threads cannot be made, the
+/// event loop fails, or the UI or render thread did not end cleanly.
+pub fn run_until_closed<C>(
+    title: &str,
+    setup: impl FnOnce() -> C + Send + 'static,
+    mut options: RunOptions,
+) -> Result<(), String>
+where
+    C: FnOnce() -> Element + Clone + 'static,
+{
+    if let Some(log) = std::env::var_os("GUI_REPLAY") {
+        crate::field::run_replay(log, setup, options);
+    }
+    let field = crate::field::FieldConfig::configured(options.field.take());
+    window::run_field_until_closed(title, move || live(setup, options), field)
+}
+
 /// The app as [`run`] runs it, on its UI and render threads with no window
 /// (ADR-0015): the render thread draws `size` physical pixels at `scale`
 /// every `interval`, and the caller is the platform thread, sending input

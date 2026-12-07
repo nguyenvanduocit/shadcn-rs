@@ -307,6 +307,17 @@ impl Frame {
     }
 }
 
+impl Drop for Window {
+    /// A texture taken from the surface and not presented goes before the
+    /// surface: wgpu panics when a surface is destroyed while one of its
+    /// textures is held, and fields drop in declaration order, the surface
+    /// first. The renderer ends this way when its thread ends with a frame
+    /// in flight.
+    fn drop(&mut self) {
+        self.frame = None;
+    }
+}
+
 impl Window {
     /// Configure the surface as `config` says: a texture held is dropped
     /// first, and the display shows nothing of the canvas until the next

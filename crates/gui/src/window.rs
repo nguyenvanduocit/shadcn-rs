@@ -1041,6 +1041,12 @@ struct Threads {
     /// What input waited to be handed on by the render thread, there.
     forwarded: Option<InputLatencies>,
     field: Option<(crate::field::Session, std::thread::JoinHandle<()>)>,
+    /// The UI thread, where no field session holds it: joined when the
+    /// window closes, so the app is dropped before [`run_until_closed`]
+    /// returns.
+    ui: Option<std::thread::JoinHandle<()>>,
+    /// The render thread, joined after the UI thread.
+    render: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Threads {
@@ -1057,6 +1063,24 @@ impl Threads {
         let cut = !ui.is_finished();
         self.to_render.send(ToRender::Quit).ok();
         session.finish_before(cut, now.checked_add(Duration::from_millis(80)).unwrap_or(now))
+    }
+
+    /// The window has closed: the UI thread ends its loop and drops the
+    /// handler (the app and what it owns), then the render thread ends.
+    /// Waits for both; `true` when one of them panicked. A field session
+    /// keeps its own bounded drain ([`Threads::finish_field`]).
+    fn join(&mut self) -> bool {
+        if self.field.is_some() {
+            return self.finish_field();
+        }
+        // A close told the UI to quit in order with the input; this covers
+        // an event loop that ended without one (an error), and a UI loop
+        // that already returned ignores it.
+        self.to_ui.send(ToUi::Quit).ok();
+        let mut failed = self.ui.take().is_some_and(|ui| ui.join().is_err());
+        self.to_render.send(ToRender::Quit).ok();
+        failed |= self.render.take().is_some_and(|render| render.join().is_err());
+        failed
     }
     /// Send `input`, which came at `at` with `shown` on screen and was made
     /// of `event`, through the render thread; straight to the UI while it
@@ -1289,7 +1313,7 @@ fn spawn(
     )
     .forwarding(Arc::clone(&forwarding));
     let noted = Arc::clone(&priorities);
-    std::thread::Builder::new()
+    let render_thread = std::thread::Builder::new()
         .name("gui render".to_owned())
         .spawn(move || {
             let _exit = render_exit;
@@ -1338,6 +1362,10 @@ fn spawn(
             ui_loop(handler.as_mut(), &ui_rx, &mut link, platform.as_ref(), &title);
             render_quit.send(ToRender::Quit).ok();
         })?;
+    let (field, ui) = match field {
+        Some(session) => (Some((session, ui_thread)), None),
+        None => (None, Some(ui_thread)),
+    };
     Ok(Threads {
         to_ui,
         to_render,
@@ -1347,7 +1375,9 @@ fn spawn(
         forwarding,
         latency,
         forwarded,
-        field: field.map(|session| (session, ui_thread)),
+        render: Some(render_thread),
+        ui,
+        field,
     })
 }
 
@@ -1416,6 +1446,9 @@ struct Platform {
     /// The render thread gave up: the app exits with an error when its
     /// window closes.
     failed: bool,
+    /// Why the window never ran: it, its GPU surface or its threads could
+    /// not be made.
+    error: Option<String>,
     /// The window's decorations as the UI thread was last told.
     chrome: Chrome,
     /// `GUI_DECORATIONS` chose who draws them.
@@ -1435,9 +1468,27 @@ struct Platform {
 /// Open a window titled `title` and run the handler `start` makes, on the
 /// UI thread, until the window closes. `start` runs there, so everything
 /// the app's state holds (signals, components) is made on the thread that
-/// owns it.
+/// owns it. Ends the process when the window closes; [`run_until_closed`]
+/// returns instead.
 pub fn run(title: &str, start: impl FnOnce() -> Box<dyn WindowHandler> + Send + 'static) -> ! {
     run_field(title, start, crate::field::FieldConfig::configured(None))
+}
+
+/// [`run`], returning once the window has closed: the UI thread has ended
+/// and dropped the handler, and the render thread has ended. An app that
+/// owns what must be released in order (a device returned to neutral, a
+/// driver handle closed) does it after this returns, on the caller's
+/// thread, where a process exit would skip every destructor.
+///
+/// # Errors
+///
+/// When the event loop, the window, its GPU surface or its threads cannot
+/// be made, the event loop fails, or the UI or render thread panicked.
+pub fn run_until_closed(
+    title: &str,
+    start: impl FnOnce() -> Box<dyn WindowHandler> + Send + 'static,
+) -> Result<(), String> {
+    run_field_until_closed(title, start, crate::field::FieldConfig::configured(None))
 }
 
 pub(crate) fn run_field(
@@ -1445,13 +1496,23 @@ pub(crate) fn run_field(
     start: impl FnOnce() -> Box<dyn WindowHandler> + Send + 'static,
     field: Option<crate::field::FieldConfig>,
 ) -> ! {
-    let event_loop = match EventLoop::<UserEvent>::with_user_event().build() {
-        Ok(el) => el,
+    match run_field_until_closed(title, start, field) {
+        Ok(()) => std::process::exit(0),
         Err(e) => {
-            eprintln!("failed to create event loop: {e}");
+            eprintln!("{e}");
             std::process::exit(1);
         }
-    };
+    }
+}
+
+pub(crate) fn run_field_until_closed(
+    title: &str,
+    start: impl FnOnce() -> Box<dyn WindowHandler> + Send + 'static,
+    field: Option<crate::field::FieldConfig>,
+) -> Result<(), String> {
+    let event_loop = EventLoop::<UserEvent>::with_user_event()
+        .build()
+        .map_err(|e| format!("failed to create event loop: {e}"))?;
     let mut platform = Platform {
         title: title.to_owned(),
         start: Some(Box::new(start)),
@@ -1464,6 +1525,7 @@ pub(crate) fn run_field(
         proxy: event_loop.create_proxy(),
         listening: false,
         failed: false,
+        error: None,
         chrome: Chrome::default(),
         forced: forced_decorations(),
         focused: true,
@@ -1480,14 +1542,21 @@ pub(crate) fn run_field(
         eprintln!("platform thread: {applied}");
     }
     let result = event_loop.run_app(&mut platform);
-    if let Some(state) = &mut platform.state {
-        platform.failed |= state.threads.finish_field();
+    // The threads end before the window goes: the render thread draws into
+    // its surface until then.
+    let threads_failed = platform.state.as_mut().is_some_and(|state| state.threads.join());
+    drop(platform.state.take());
+    if let Some(e) = platform.error.take() {
+        return Err(e);
     }
-    if let Err(e) = result {
-        eprintln!("event loop error: {e}");
-        platform.failed = true;
+    result.map_err(|e| format!("event loop error: {e}"))?;
+    if threads_failed {
+        return Err("the UI or render thread did not end cleanly".to_owned());
     }
-    std::process::exit(i32::from(platform.failed))
+    if platform.failed {
+        return Err("the render thread gave up".to_owned());
+    }
+    Ok(())
 }
 
 /// Who draws the decorations as `GUI_DECORATIONS` asks: `client` has the
@@ -1965,7 +2034,7 @@ impl ApplicationHandler<UserEvent> for Platform {
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Arc::new(w),
             Err(e) => {
-                eprintln!("create_window: {e}");
+                self.error = Some(format!("create_window: {e}"));
                 event_loop.exit();
                 return;
             }
@@ -1983,7 +2052,7 @@ impl ApplicationHandler<UserEvent> for Platform {
         let gpu = match GpuRenderer::for_window(Arc::clone(&window)) {
             Ok(r) => r,
             Err(e) => {
-                eprintln!("no GPU to paint the window on: {e}");
+                self.error = Some(format!("no GPU to paint the window on: {e}"));
                 event_loop.exit();
                 return;
             }
@@ -2026,7 +2095,7 @@ impl ApplicationHandler<UserEvent> for Platform {
         ) {
             Ok(t) => t,
             Err(e) => {
-                eprintln!("cannot start the UI and render threads: {e}");
+                self.error = Some(format!("cannot start the UI and render threads: {e}"));
                 event_loop.exit();
                 return;
             }
@@ -2508,6 +2577,79 @@ mod tests {
         }
     }
 
+    /// The threads of a closed window as `run_until_closed` ends them:
+    /// stand-in UI and render threads, each ending on its quit, `app` held
+    /// by the UI thread as its handler is.
+    fn closing_threads(
+        ui: impl FnOnce(std::sync::mpsc::Receiver<super::ToUi>) + Send + 'static,
+        render_ended: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
+    ) -> super::Threads {
+        use std::sync::{Arc, Mutex, mpsc};
+
+        use super::{Compositor, Forwarding, ToRender, ToUi};
+
+        let (to_render, render_rx) = mpsc::channel::<ToRender>();
+        let (to_ui, ui_rx) = mpsc::channel::<ToUi>();
+        let ui = std::thread::spawn(move || ui(ui_rx));
+        let render = std::thread::spawn(move || {
+            while let Ok(m) = render_rx.recv() {
+                if matches!(m, ToRender::Quit) {
+                    render_ended.lock().unwrap().push("render ended");
+                    return;
+                }
+            }
+        });
+        super::Threads {
+            to_ui,
+            to_render: to_render.clone(),
+            waker: Arc::new(to_render),
+            presented: Compositor::new(super::Glyphs::for_os()).timeline(),
+            priorities: Arc::new(Mutex::new(Vec::new())),
+            forwarding: Forwarding::new(),
+            latency: None,
+            forwarded: None,
+            field: None,
+            ui: Some(ui),
+            render: Some(render),
+        }
+    }
+
+    #[test]
+    fn a_closed_window_drops_the_app_on_its_ui_thread_before_the_render_thread_ends() {
+        use std::sync::{Arc, Mutex};
+
+        struct App(Arc<Mutex<Vec<&'static str>>>);
+        impl Drop for App {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().push("app dropped");
+            }
+        }
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let app = App(Arc::clone(&order));
+        let mut threads = closing_threads(
+            move |rx| {
+                let _app = app;
+                while let Ok(m) = rx.recv() {
+                    if matches!(m, super::ToUi::Quit) {
+                        return;
+                    }
+                }
+            },
+            Arc::clone(&order),
+        );
+        assert!(!threads.join(), "both threads ended cleanly");
+        assert_eq!(*order.lock().unwrap(), ["app dropped", "render ended"]);
+        assert!(threads.ui.is_none() && threads.render.is_none(), "both joined");
+    }
+
+    #[test]
+    fn a_ui_thread_that_panicked_makes_the_close_fail() {
+        let order = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut threads = closing_threads(|_| panic!("the app panicked"), std::sync::Arc::clone(&order));
+        assert!(threads.join(), "a panicked UI thread is a failed close");
+        assert_eq!(*order.lock().unwrap(), ["render ended"], "the render thread still ends");
+    }
+
     /// Opus r10 P1, sent as the platform sends (r11 nit: through
     /// [`super::Threads::input`], not a stand-in): a log being recorded as
     /// the render thread panics. The press it had not taken is handed on
@@ -2562,6 +2704,8 @@ mod tests {
             latency: None,
             forwarded: None,
             field: None,
+            ui: None,
+            render: None,
         };
         let at = Instant::now();
         let (down, up) = (Input::MouseDown { x: 1.0, y: 2.0 }, Input::MouseUp { x: 1.0, y: 2.0 });
