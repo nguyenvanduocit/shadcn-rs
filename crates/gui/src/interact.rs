@@ -4916,6 +4916,7 @@ mod tests {
                     key: Key::Named(k),
                     text: None,
                     modifiers,
+                    repeat: false,
                 };
                 ui.key(&frame, &mut text, &ev);
                 let want: Vec<String> = if presses {
@@ -4932,6 +4933,7 @@ mod tests {
             key: Key::Character(" ".into()),
             text: Some(" ".into()),
             modifiers: held(false, true, false, false),
+            repeat: false,
         };
         ui.key(&frame, &mut text, &typed);
         assert_eq!(taken(&log), Vec::<String>::new(), "typed space with Alt");
