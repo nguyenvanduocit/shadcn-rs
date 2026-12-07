@@ -4,22 +4,15 @@
 //! The root ([`Select`]) keeps the value (one, `Option<T>`, or several,
 //! `Vec<T>`: [`Choice`]) and whether the list is open, each its own or the
 //! caller's ([`Bound`] over the part's `UseModel`). Its parts add the
-//! behaviour to the look's nodes: [`Select::trigger`], [`Select::content`],
-//! [`Select::viewport`], [`Select::item`], [`Select::scroll_button`], and
+//! behaviour to the look's nodes: [`Select::trigger_bound`], [`Select::content_bound`],
+//! [`Select::viewport`], [`Select::option`], [`Select::scroll_button`], and
 //! the free [`group`], [`group_label`] and [`separator`]. The look reads
 //! [`Select::is_open`], [`Select::is_empty`], [`Select::shown`],
 //! [`Select::holds`], [`Select::is_highlighted`], [`Select::anchor`] and
 //! [`Select::can_scroll`].
 //!
-//! # Options are known while closed
-//!
-//! The items stay laid out while the list is closed, hidden and inert
-//! ([`Select::content`]: no paint, no hit, no focus, not read), so they are
-//! known in display order whether it is open or not: the trigger shows the
-//! chosen labels from the first frame and typeahead on a closed trigger
-//! chooses among them (reka renders its items into a `DocumentFragment`
-//! for this, `SelectContent.vue:37-44,62-72`). They are the same instances
-//! open and closed.
+//! Options are data, available even while the popup sleeps. The look lays
+//! display rows on a window and builds each row when it comes into the window.
 //!
 //! # Keys
 //!
@@ -27,11 +20,11 @@
 //!
 //! | Key | What it does |
 //! | --- | --- |
-//! | Space, Enter, ArrowDown, ArrowUp | opens (unless disabled), the search reset; focus goes to the anchor option |
+//! | Space, Enter, ArrowDown, ArrowUp | opens (unless disabled), the search reset; the anchor option is highlighted |
 //! | a printable character, closed, one value | chooses the option the search reaches, without opening; disabled ones are skipped |
 //! | Space while a search runs | a character of the search: neither opens nor chooses |
 //!
-//! Content (focus on an option): the list's table ([`crate::listbox`]) with
+//! Content (focus on the listbox): the list's table ([`crate::listbox`]) with
 //! [`Keymap::LIST`](crate::keymap::Keymap::LIST) (stops at the ends; `wrap` makes it wrap), no select-all
 //! and no Shift range (reka's Select has neither); Enter or Space chooses:
 //! one value closes and focuses the trigger, several toggle and stay open;
@@ -57,7 +50,7 @@
 //! - A touch opens the list as the tap ends, and an option is chosen only by
 //!   a tap that started on it, so a finger scrolling the list never chooses
 //!   (`gui::gesture`: a touch's click is a tap).
-//! - The pointer over an option highlights (focuses) it; over a disabled
+//! - The pointer over an option highlights it; over a disabled
 //!   one, or leaving the highlighted one, the list takes focus back and
 //!   nothing is highlighted.
 //! - Resting on a scroll button scrolls the list one anchor option's height
@@ -91,18 +84,18 @@ use std::time::Duration;
 
 use gui::clock::{self, TimerId};
 use gui::events::{DragEvent, DragPhase, KeyEvent, NamedKey};
-use gui::focus::FocusId;
+use gui::list::{ListRow, ListRows, ListState, RowLayout};
 use gui::prelude::*;
 use gui::{
-    AutoFocus, Bounds, Direction, Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, FocusScope, Layer,
-    Placement, ScrollHandle, ScrollLayout, SideAlign, Signal,
+    AutoFocus, Bounds, Computed, Direction, Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, FocusScope, Layer,
+    Placement, SideAlign, Signal,
 };
 
 use crate::availability::Availability;
-use crate::collection::{Collection, Item};
+use crate::collection::Items;
 use crate::direction::ReadDirection;
 use crate::keymap::Wrap;
-use crate::listbox::{Bound, Choice, ListConfig, ListCore, ListFocus, ListKey, Options, Pick};
+use crate::listbox::{Bound, Choice, ListConfig, ListCore, ListFocus, ListKey, Options, Pick, Source};
 use crate::popper::Popper;
 use crate::relation::{Linked, Points};
 use crate::selection::SelectionBehavior;
@@ -158,45 +151,103 @@ struct Press {
 /// What a select keeps beside its value and open state. Its cells are the
 /// world's that made the select: a check writes none of a live one's
 /// (ADR-0034, S7).
-struct Parts<T: 'static> {
-    items: Collection<T>,
-    /// The boxes of the options as last laid out: written by the select's
-    /// own layout callback on each option's node (never by a render or a
-    /// setup), and let go of with the options that left.
-    boxes: WorldRefCell<HashMap<FocusId, Bounds>>,
-    option_heights: gui::Registry<(T, Signal<f32>)>,
+struct Parts {
     list_box: WorldCell<Option<Bounds>>,
-    /// The list's scroll: made in the select's setup, so it goes with the
-    /// select's scope; started afresh as the list opens and as it is
-    /// placed again ([`ScrollHandle::reset`]).
-    scroll: ScrollHandle,
+    viewport_box: WorldCell<Option<Bounds>>,
+    rows: WorldRefCell<Vec<RowLayout>>,
     stepping: WorldCell<Option<TimerId>>,
-    /// Scroll buttons shown: up, down.
-    buttons: WorldCell<(bool, bool)>,
-    /// Placed again since it opened (once, as the up button came).
-    replaced: WorldCell<bool>,
-    /// The next opening is from the keyboard ([`Select::open`]'s word),
-    /// so the anchor option shows its focus.
     by_keyboard: WorldCell<bool>,
+}
+
+#[derive(Clone)]
+struct Window<T> {
+    state: ListState,
+    source: Computed<OptionsSnapshot<T>>,
+    first_focusable: Computed<Option<usize>>,
+    aligned: bool,
+    estimate: f32,
+}
+
+struct IndexedOptions<T> {
+    source: Rc<dyn Options<T>>,
+    positions: HashMap<T, usize>,
+}
+
+impl<T> Items for IndexedOptions<T> {
+    fn len(&self) -> usize {
+        self.source.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.source.is_empty()
+    }
+
+    fn availability(&self, index: usize) -> Availability {
+        self.source.availability(index)
+    }
+
+    fn label(&self, index: usize) -> std::borrow::Cow<'_, str> {
+        self.source.label(index)
+    }
+
+    fn focusable(&self, index: usize) -> bool {
+        self.source.focusable(index)
+    }
+}
+
+impl<T: Eq + std::hash::Hash> Options<T> for IndexedOptions<T> {
+    fn value(&self, index: usize) -> Option<T> {
+        self.source.value(index)
+    }
+
+    fn focus(&self, index: usize) -> Option<FocusHandle> {
+        self.source.focus(index)
+    }
+
+    fn position(&self, value: &T) -> Option<usize> {
+        self.positions.get(value).copied()
+    }
+
+    fn row_count(&self) -> usize {
+        self.source.row_count()
+    }
+
+    fn row_of_item(&self, index: usize) -> Option<usize> {
+        self.source.row_of_item(index)
+    }
+
+    fn item_at_row(&self, row: usize) -> Option<usize> {
+        self.source.item_at_row(row)
+    }
+}
+
+#[derive(Clone)]
+struct OptionsSnapshot<T>(Rc<IndexedOptions<T>>);
+
+impl<T> PartialEq for OptionsSnapshot<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 /// A select: made once in its root's setup, `Copy`.
 pub struct Select<T: 'static, M: Choice<T>> {
     value_part: gui::NodeRef,
-    alignment_parts: gui::Registry<(T, gui::NodeRef)>,
+    alignment: gui::Keyed<T, gui::NodeRef>,
+    option_nodes: gui::Keyed<T, gui::NodeRef>,
+    window: gui::Holder<Window<T>>,
     value: Bound<M>,
     open: Bound<bool>,
     availability: Signal<Availability>,
     required: Signal<bool>,
     list: ListCore<T>,
-    known: Signal<Rc<Vec<Known<T>>>>,
     press: Signal<Option<Press>>,
     /// The scroll buttons changed: a render of the content reads it.
     buttons: Signal<(bool, bool)>,
-    /// Counts the times an item-aligned list was placed again: the
-    /// viewport's render reads it, and a new count opens a new scroll.
-    placed: Signal<u32>,
-    parts: Signal<Rc<Parts<T>>>,
+    /// The alignment pass has seen the anchor's measured row height.
+    placed: Signal<bool>,
+    aligning: Signal<bool>,
+    parts: Signal<Rc<Parts>>,
     trigger: FocusHandle,
     content: FocusHandle,
     linked: Linked,
@@ -228,19 +279,19 @@ impl<T: 'static, M: Choice<T>> std::fmt::Debug for Select<T, M> {
     }
 }
 
-/// The select data enumerates options directly. Group labels and separators
-/// live in the surrounding presentation and occupy no option index.
-impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> gui::list::ListRows for Select<T, M> {
+impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> ListRows for Select<T, M> {
     fn row_count(&self) -> u64 {
-        u64::try_from(self.item_count()).unwrap_or(u64::MAX)
+        self.options()
+            .and_then(|o| u64::try_from(o.row_count()).ok())
+            .unwrap_or(0)
     }
 
     fn item_count(&self) -> usize {
-        self.known.with(|items| items.len())
+        self.options().map_or(0, |o| o.len())
     }
 
     fn item_position(&self, index: usize) -> Option<usize> {
-        (index < self.item_count()).then(|| index.saturating_add(1))
+        self.options()?.item_at_row(index)?.checked_add(1)
     }
 }
 
@@ -261,32 +312,30 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         let direction = direction.into();
         let config = ListConfig::LISTBOX
             .direction(direction)
-            .focus(ListFocus::Items)
+            .focus(ListFocus::Content)
             .behavior(behavior)
             .select_all(false);
         let select = Self {
             value_part: gui::NodeRef::new(),
-            alignment_parts: gui::Registry::new(),
+            alignment: gui::Keyed::new(),
+            option_nodes: gui::Keyed::new(),
+            window: gui::Holder::new(),
             value,
             open,
             availability: Signal::new(Availability::Enabled),
             required: Signal::new(false),
             list: ListCore::new(config),
-            known: Signal::new(Rc::new(Vec::new())),
             press: Signal::new(None),
             buttons: Signal::new((false, false)),
             parts: Signal::new(Rc::new(Parts {
-                items: Collection::new(),
-                boxes: WorldRefCell::new("a select's option boxes", HashMap::new()),
-                option_heights: gui::Registry::new(),
                 list_box: WorldCell::new("a select's list box", None),
-                scroll: ScrollHandle::new(),
+                viewport_box: WorldCell::new("a select's viewport", None),
+                rows: WorldRefCell::new("a select's visible rows", Vec::new()),
                 stepping: WorldCell::new("a select's scroll step timer", None),
-                buttons: WorldCell::new("a select's scroll buttons", (false, false)),
-                replaced: WorldCell::new("whether a select was placed again", false),
                 by_keyboard: WorldCell::new("whether a select opens from the keyboard", false),
             })),
-            placed: Signal::new(0),
+            placed: Signal::new(false),
+            aligning: Signal::new(false),
             trigger: FocusHandle::new(),
             content: FocusHandle::new(),
             linked: Linked::new(Points::Controls),
@@ -294,22 +343,7 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
             fallback: Signal::new(String::new()),
             owner: gui::Owner::current(),
         };
-        // The highlight is the focus: an option focused is highlighted, and
-        // focus anywhere else lets the highlight go.
-        gui::watch(gui::focus::focused, move |now, _| {
-            if !select.parts.is_alive() {
-                return;
-            }
-            let items = select.items();
-            let at = now.and_then(|f| items.index_of(f));
-            items.with(|list| match at {
-                Some(i) => select.list.highlight(list, i, gui::focus::focus_visible()),
-                None => select.list.clear(),
-            });
-        });
-        // Opening, whoever opens it (`open`, the caller's model, open from
-        // the start), starts at the top and focuses the anchor option;
-        // closing stops a scroll button and forgets the press.
+        // An externally controlled opening enters the list the same way as a key.
         gui::watch(
             move || open.get(),
             move |open, _| {
@@ -325,25 +359,118 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
                 }
             },
         );
-        if open.get_untracked() {
-            select.opened();
-        }
         select
     }
 
-    /// What opening does, whoever opened it: the typeahead starts afresh,
-    /// the list opens at its top (or where item-aligned placement puts it),
-    /// and once placed its anchor option takes focus
-    /// (`SelectContentImpl.vue:139-146`).
+    /// Attach the data and its window in the popup's setup.
+    pub fn set_options(self, state: ListState, source: Source<T>, aligned: bool, estimate: f32) {
+        let options = Rc::clone(&source);
+        let first_focusable = Computed::new(move || {
+            let options = options();
+            (0..options.len()).find(|&i| options.focusable(i))
+        });
+        let source = Computed::new(move || {
+            let source = source();
+            let mut positions = HashMap::with_capacity(source.len());
+            for index in 0..source.len() {
+                if let Some(value) = source.value(index) {
+                    positions.entry(value).or_insert(index);
+                }
+            }
+            OptionsSnapshot(Rc::new(IndexedOptions { source, positions }))
+        });
+        self.window.hold(Window {
+            state,
+            source,
+            first_focusable,
+            aligned,
+            estimate,
+        });
+        state.active_from(move || {
+            let options = self.options()?;
+            let at = self.list.index_tracked(&*options).or_else(|| {
+                (aligned && self.aligning.get())
+                    .then(|| anchor_of(&*options, &self.value.get(), first_focusable.get()))
+                    .flatten()
+            })?;
+            display_row(&*options, at)
+        });
+        state.on_layout(move |layout| self.laid_out(state, layout, aligned));
+        gui::watch(
+            move || {
+                // Keep the anchor lookup current while the popup sleeps.
+                first_focusable.get();
+                let o = self.options()?;
+                let i = self.list.index_tracked(&*o)?;
+                o.focusable(i).then_some(i)
+            },
+            move |now, _| {
+                if now.is_none() {
+                    self.list.clear();
+                }
+            },
+        );
+        self.later(move || {
+            if self.open.get_untracked() {
+                self.opened();
+            }
+        });
+    }
+
     fn opened(self) {
         self.list.typeahead().reset();
+        let by_keyboard = self.parts().by_keyboard.replace(false);
+        let opts = gui::untracked(|| self.options());
+        if self.window.with_untracked(|w| w.is_some_and(|w| w.aligned)) {
+            self.aligning.set(true);
+            self.placed.set(false);
+        }
+        if let Some(o) = opts.as_deref() {
+            if let Some(i) =
+                anchor_of(o, &self.value.get_untracked(), self.first_focusable()).filter(|&i| o.focusable(i))
+            {
+                self.list.highlight(o, i, by_keyboard);
+            } else {
+                self.list.clear();
+            }
+        }
+        self.later(move || {
+            if self.is_open() {
+                gui::focus::set_focus(Some(self.content.id()), by_keyboard);
+                if self.aligning.get_untracked() {
+                    if let Some(state) = self.state()
+                        && let Some(row) = self.anchor_row()
+                    {
+                        state.scroll_into_view(row);
+                    }
+                } else {
+                    self.reveal();
+                }
+            }
+        });
+    }
+
+    fn laid_out(self, state: ListState, layout: &gui::list::ListLayout, aligned: bool) -> bool {
+        let shows = (
+            layout.top > 0.5,
+            layout.top + f64::from(layout.viewport) < layout.extent - 0.5,
+        );
         let parts = self.parts();
-        parts.scroll.reset();
-        self.buttons.set((false, false));
-        parts.buttons.set((false, false));
-        parts.replaced.set(false);
-        let by_keyboard = parts.by_keyboard.replace(false);
-        self.later(move || self.focus_anchor(by_keyboard));
+        parts.rows.with_mut(|rows| rows.clone_from(&layout.rows));
+        let changed = self.buttons.get_untracked() != shows;
+        if changed {
+            self.buttons.set(shows);
+        }
+        if aligned
+            && self.is_open()
+            && !self.placed.get_untracked()
+            && let Some(row) = self.anchor_row()
+            && state.is_measured(row)
+        {
+            self.placed.set(true);
+            return true;
+        }
+        changed
     }
 
     /// Whether it can be used (its `disabled`; a field's).
@@ -387,12 +514,12 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         self.list.set_config(self.list.config().wrap(wrap));
     }
 
-    fn items(self) -> Collection<T> {
-        self.parts.with_untracked(|p| p.items.clone())
+    fn parts(self) -> Rc<Parts> {
+        self.parts.with_untracked(Rc::clone)
     }
 
-    fn parts(self) -> Rc<Parts<T>> {
-        self.parts.with_untracked(Rc::clone)
+    fn state(self) -> Option<ListState> {
+        self.window.with(|w| w.map(|w| w.state))
     }
 
     /// What the select keeps beside its value, watched (tests: it goes
@@ -454,30 +581,46 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
     #[must_use]
     pub fn shown(self) -> Option<String> {
         let value = self.value.get();
-        let known = self.known.get();
-        let labels: Vec<&str> = value
+        let options = self.options()?;
+        let labels: Vec<_> = value
             .values()
             .iter()
-            .filter_map(|v| known.iter().find(|k| k.value == *v).map(|k| &*k.label))
+            .filter_map(|v| options.position(v).map(|i| options.label(i)))
             .collect();
         (!labels.is_empty()).then(|| labels.join(", "))
     }
 
-    /// The anchor option's value (tracked): what opening focuses and what an
-    /// item-aligned list lines up on the trigger.
+    /// The anchor option's value, even when its row is outside the viewport.
     #[must_use]
     pub fn anchor(self) -> Option<T> {
-        let value = self.value.get();
-        let known = self.known.get();
-        anchor_of(&known, &value)
-            .and_then(|i| known.get(i))
-            .map(|k| k.value.clone())
+        let options = self.options()?;
+        options.value(anchor_of(&*options, &self.value.get(), self.first_focusable())?)
     }
 
-    /// The options as last laid out (tracked): value, label, availability.
+    fn anchor_row(self) -> Option<u64> {
+        let options = self.options()?;
+        display_row(
+            &*options,
+            anchor_of(&*options, &self.value.get(), self.first_focusable())?,
+        )
+    }
+
+    fn first_focusable(self) -> Option<usize> {
+        let first = self.window.with(|window| window.map(|w| w.first_focusable))?;
+        first.get()
+    }
+
+    /// The options' data, available while closed.
     #[must_use]
-    pub fn options(self) -> Rc<Vec<Known<T>>> {
-        self.known.get()
+    pub fn options(self) -> Option<Rc<dyn Options<T>>> {
+        let source = self.window.with(|window| window.map(|w| w.source))?;
+        Some(source.get().0)
+    }
+
+    /// The focus that stays on the listbox as the highlight moves.
+    #[must_use]
+    pub fn content_focus(self) -> FocusHandle {
+        self.content
     }
 
     /// Whether the list can scroll up and down now (tracked): which scroll
@@ -526,46 +669,8 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         }
     }
 
-    /// Whether focus is on the list or one of its options, or nowhere.
     fn focus_inside(self) -> bool {
-        match gui::untracked(gui::focus::focused) {
-            None => true,
-            Some(f) => f == self.content.id() || self.items().index_of(f).is_some(),
-        }
-    }
-
-    fn focus_anchor(self, by_keyboard: bool) {
-        if !self.open.get_untracked() {
-            return;
-        }
-        let items = self.items();
-        let value = self.value.get_untracked();
-        let target = items.with(|list| {
-            let known: Vec<Known<T>> = list.iter().map(known_of).collect();
-            anchor_of(&known, &value)
-                .filter(|&i| list.get(i).is_some_and(|it| it.availability.focusable()))
-                .and_then(|i| list.get(i).map(|it| it.focus))
-        });
-        let to = target.unwrap_or(self.content);
-        gui::focus::set_focus(Some(to.id()), by_keyboard);
-    }
-
-    /// Read the options as laid out into what the trigger and the look
-    /// read, after the next layout: an option's setup, its unmounting and a
-    /// change of its value, label or availability call it. The work is the
-    /// select's (queued for the scope it was made in), so an option that is
-    /// leaving may ask for it.
-    pub fn refresh(self) {
-        let work = move || {
-            if !self.known.is_alive() {
-                return;
-            }
-            let now: Vec<Known<T>> = self.items().with(|list| list.iter().map(known_of).collect());
-            if self.known.with_untracked(|k| **k != now) {
-                self.known.set(Rc::new(now));
-            }
-        };
-        self.later(work);
+        gui::untracked(gui::focus::focused).is_none_or(|f| f == self.content.id())
     }
 
     /// Run `f` after the next layout as the select's work: queued for the
@@ -578,81 +683,44 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         }
     }
 
-    /// Choose option `index` as an option is picked, closing the list (and
-    /// focusing the trigger) when it holds one value.
-    fn pick(self, index: usize, by_keyboard: bool) {
-        let items = self.items();
-        items.with(|list| {
-            let picked = self.list.choose(list, index, M::MULTIPLE.then_some(self.value));
-            self.finish_choice(list, &picked, by_keyboard);
-        });
-    }
-
-    /// Close an accepted single pick before notifying the value's caller,
-    /// which may reopen the list in the same turn.
-    fn finish_choice(self, list: &[Item<T>], key: &ListKey, by_keyboard: bool) {
-        if !M::MULTIPLE
-            && let ListKey::Chose(i) = key
-            && let Some(item) = list.get(*i)
-        {
-            self.close(true, by_keyboard);
-            self.value.update(|m| m.choose(&item.value, SelectionBehavior::Replace));
-        }
-    }
-
-    /// `d` as the trigger: a combobox to assistive technology, as Chrome
-    /// gives a `<select>`: named by its field's label (the caller's
-    /// `labelled_by` or `aria_label`, never its text), expanded and
-    /// controlling the list while open, its availability applied, its
-    /// value the chosen labels ([`Select::shown`]), which UI Automation's
-    /// and the Mac's value carry and announce as they change. AT-SPI reads
-    /// numeric values alone, so the look's value part stays read too (a
-    /// label whose text changes): the one way Linux reads the choice.
-    /// Closed, the options are out of what is read. It takes the trigger's
-    /// keys and opens on a press (see the module's docs). `open` is what
-    /// the look's render read ([`Select::is_open`]).
-    #[must_use]
-    pub fn trigger(self, d: Div, open: bool) -> Div {
-        let availability = self.availability.get();
-        let d = self
-            .linked
-            .trigger(availability.apply(d), open)
-            .role(gui::Role::ComboBox)
-            .aria_expanded(open)
-            .aria_required(self.required.get())
-            .track_focus(self.trigger);
-        let d = match self.shown() {
-            Some(value) => d.aria_value(value),
-            None => d,
+    fn pick(self, options: &dyn Options<T>, index: usize, by_keyboard: bool) -> ListKey {
+        let was_open = self.open.get_untracked();
+        let Some(value) = self.list.pickable(options, index) else {
+            return ListKey::Refused;
         };
-        if !availability.actionable() {
-            return d;
+        // The callback can replace the source, disable an option, or dispose this select.
+        if !self.parts.is_alive() || self.open.get_untracked() != was_open {
+            return ListKey::Refused;
         }
-        d.on_key_down(move |ev| self.trigger_key(ev))
-            .on_mouse_down(move |ev| {
-                if ev.modifiers.control || self.open.get_untracked() {
-                    return;
-                }
-                self.press.set(Some(Press {
-                    x: ev.x,
-                    y: ev.y,
-                    moved: false,
-                }));
-                self.open(false);
-            })
-            .on_drag(move |ev| self.drag(ev))
-            .on_click(move |_| {
-                // The press that opened the list ends here: nothing to do.
-                // A click without a press (a tap, a label, a screen reader)
-                // opens it.
-                if self.press.get_untracked().is_some() {
-                    self.press.set(None);
-                    return;
-                }
-                if !self.open.get_untracked() {
-                    self.open(false);
-                }
-            })
+        let Some(current) = gui::untracked(|| self.options()) else {
+            return ListKey::Refused;
+        };
+        let current_index = if current.value(index).as_ref() == Some(&value) {
+            Some(index)
+        } else {
+            current.position(&value)
+        };
+        if !self.availability.get_untracked().actionable()
+            || !current_index.is_some_and(|i| current.availability(i).actionable())
+        {
+            return ListKey::Refused;
+        }
+        if was_open && !M::MULTIPLE {
+            self.close(true, by_keyboard);
+        }
+        if self.parts.is_alive() {
+            self.value.update(|m| m.choose(&value, self.list.config().behavior));
+        }
+        ListKey::Chose(index)
+    }
+
+    fn reveal(self) {
+        if let Some(state) = self.state()
+            && let Some(o) = self.options()
+            && let Some(row) = self.list.index_in(&*o).and_then(|i| display_row(&*o, i))
+        {
+            state.scroll_into_view(row);
+        }
     }
 
     /// The trigger's keys.
@@ -662,13 +730,13 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         if let Some(typed) = typeahead.typed(ev) {
             let typed = typed.to_owned();
             if self.open.get_untracked() {
-                let items = self.items();
-                items.with(|list| {
-                    let current = self.list.index_in(list);
-                    if let Some(i) = typeahead.find(&typed, list, current) {
-                        self.list.highlight(list, i, true);
+                if let Some(o) = self.options() {
+                    let current = self.list.index_in(&*o);
+                    if let Some(i) = typeahead.find(&typed, &*o, current) {
+                        self.list.highlight(&*o, i, true);
+                        self.reveal();
                     }
-                });
+                }
             } else if !M::MULTIPLE {
                 self.choose_typed(&typed);
             } else {
@@ -688,14 +756,11 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
 
     /// Closed: choose the option the search reaches from the chosen one.
     fn choose_typed(self, typed: &str) {
-        let items = self.items();
+        let Some(o) = self.options() else { return };
         let value = self.value.get_untracked();
-        let found = items.with(|list| {
-            let current = list.iter().position(|i| value.holds(&i.value));
-            self.list.typeahead().find(typed, list, current)
-        });
-        if let Some(i) = found {
-            items.with(|list| self.list.choose(list, i, Some(self.value)));
+        let current = chosen_index(&*o, &value);
+        if let Some(i) = self.list.typeahead().find(typed, &*o, current) {
+            self.pick(&*o, i, true);
         }
     }
 
@@ -722,125 +787,39 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
             return;
         }
         let parts = self.parts();
-        let hit = self.items().with(|list| {
-            parts.boxes.with(|boxes| {
-                list.iter()
-                    .position(|i| boxes.get(&i.focus.id()).is_some_and(|b| b.contains(ev.x, ev.y)))
-            })
-        });
-        match hit {
-            Some(i) => self.pick(i, false),
-            None => {
-                if !parts.list_box.get().is_some_and(|b| b.contains(ev.x, ev.y)) {
-                    self.close(true, false);
-                }
+        if let Some(viewport) = parts.viewport_box.get().filter(|b| b.contains(ev.x, ev.y))
+            && let Some(o) = self.options()
+        {
+            let y = ev.y - viewport.y;
+            let row = parts
+                .rows
+                .with(|rows| rows.iter().find(|r| r.top <= y && y < r.top + r.height).map(|r| r.row));
+            if let Some(i) = row.and_then(|r| item_at(&*o, r)) {
+                self.pick(&*o, i, false);
             }
+        } else if !parts.list_box.get().is_some_and(|b| b.contains(ev.x, ev.y)) {
+            self.close(true, false);
         }
     }
 
-    /// `d` as the list (`SelectContent`). Open (`open`, what the look's
-    /// render read), it is a modal layer: a press outside closes it and
-    /// reaches nothing below, the page does not scroll, assistive technology
-    /// reads only it, Tab stays in it, focus leaving does not close it,
-    /// Escape closes it and focuses the trigger; it is a listbox controlled
-    /// by the trigger, multi-select when it holds several, and takes the
-    /// list's keys. Closed, it stays laid out, dormant ([`gui::Div::dormant`])
-    /// and out of the flow, so its options are known and typeahead and the
-    /// arrows choose among them; an option hidden otherwise is not one. The look wraps the open one in its
-    /// floating placement.
-    #[must_use]
-    pub fn content(self, d: Div, open: bool) -> Div {
-        if !open {
-            return d
-                .position(Position::Absolute)
-                .width(0.0)
-                .height(0.0)
-                .min_width(0.0)
-                .min_height(0.0)
-                .overflow(Overflow::Hidden)
-                .dormant(true);
-        }
-        let layer = Layer::new()
-            .modal(true)
-            .dismiss(DismissPolicy::DEFAULT.focus_outside(false))
-            .focus_scope(FocusScope::new().trapped(true).auto_focus(AutoFocus::Keep))
-            .on_dismiss(move |reason| {
-                // Focus goes back to the trigger as the list goes (a press
-                // outside included: it reaches nothing below, so nothing
-                // else took focus), unless something else holds it by then
-                // (`SelectContentImpl.vue:305-312`).
-                let refocus = self.focus_inside();
-                self.close(refocus, matches!(reason, DismissReason::Escape));
-                Dismiss::Close
-            });
-        let parts = self.parts();
-        self.linked
-            .content(d, false)
-            .role(gui::Role::ListBox)
-            .aria_multiselectable(M::MULTIPLE)
-            .track_focus(self.content)
-            .tab_stop(false)
-            .layer(layer)
-            .on_measured(move |b| parts.list_box.set(Some(*b)))
-            .on_key_down(move |ev| self.content_key(ev))
-    }
-
-    /// The list's keys (focus on an option or on the list).
     fn content_key(self, ev: &KeyEvent) -> bool {
         if ev.is(NamedKey::Tab) {
             return true;
         }
-        let items = self.items();
-        items.with(|list| {
-            let key = self.list.key(ev, list, M::MULTIPLE.then_some(self.value));
-            self.finish_choice(list, &key, true);
-            key.consumed()
-        })
+        let Some(o) = self.options() else { return false };
+        let key = self.list.key_with::<M, _>(ev, &*o, None, |i| self.pick(&*o, i, true));
+        if matches!(key, ListKey::Highlighted(_)) {
+            self.reveal();
+        }
+        key.consumed()
     }
 
-    /// `d` as the scrolling viewport the options sit in (`SelectViewport`):
-    /// it scrolls by the select's handle, and tells which scroll buttons
-    /// show. Its scrollbar is the look's to hide. `aligned`: the list lines
-    /// its anchor option up on the trigger (item-aligned) rather than
-    /// floating below it, as the look's render says; such a list is placed
-    /// again once, as its up button first shows and pushes the options
-    /// down, and focus goes to the anchor option again
-    /// (`SelectItemAlignedPosition.vue:211-217`). The render hands it to the
-    /// viewport's layout hook, which is the handle's (forked with it): a
-    /// render writes nothing live.
+    /// Record the window's viewport for drag hit testing.
     #[must_use]
-    pub fn viewport(self, d: Div, aligned: bool) -> Div {
-        self.placed.get();
+    pub fn viewport(self, d: Div) -> Div {
         let parts = self.parts();
-        let handle = parts.scroll;
-        let shows = |l: &ScrollLayout| (l.offset.1 > 0.5, l.offset.1 < l.max.1 - 0.5);
-        // Weak: the hook is held by the handle's state, which the parts name.
-        let shown = Rc::downgrade(&parts);
-        let buttons = self.buttons;
-        let placed = self.placed;
-        let select = self;
-        handle.on_layout(move |l| {
-            let Some(shown) = shown.upgrade() else {
-                return false;
-            };
-            let now = shows(l);
-            if now == shown.buttons.get() {
-                return false;
-            }
-            let came = now.0 && !shown.buttons.get().0;
-            shown.buttons.set(now);
-            gui::untracked(|| buttons.set(now));
-            if came && aligned && !shown.replaced.get() {
-                shown.replaced.set(true);
-                // The scroll afresh: the engine scrolls it as it opens,
-                // the anchor over the trigger with the button above it.
-                shown.scroll.reset();
-                gui::untracked(|| placed.update(|n| *n = n.wrapping_add(1)));
-                select.later(move || select.focus_anchor(gui::focus::focus_visible()));
-            }
-            true
-        });
-        d.track_scroll(&handle).role(gui::Role::GenericContainer)
+        d.role(gui::Role::GenericContainer)
+            .on_measured(move |b| parts.viewport_box.set(Some(*b)))
     }
 
     /// `d` as a scroll button (`up` or down): hidden from assistive
@@ -851,7 +830,7 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
     pub fn scroll_button(self, d: Div, up: bool) -> Div {
         d.aria_hidden(true).on_hover(move |inside| {
             if inside {
-                gui::focus::set_focus(Some(self.content.id()), false);
+                self.list.clear();
                 self.step(up);
             } else {
                 self.stop_scrolling();
@@ -861,18 +840,14 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
 
     /// The anchor option's height, the step a scroll button scrolls by.
     fn step_height(self) -> f32 {
-        let parts = self.parts();
-        let value = self.value.get_untracked();
-        let h = self.items().with(|list| {
-            let known: Vec<Known<T>> = list.iter().map(known_of).collect();
-            parts.boxes.with(|boxes| {
-                anchor_of(&known, &value)
-                    .and_then(|i| list.get(i))
-                    .or_else(|| list.first())
-                    .and_then(|i| boxes.get(&i.focus.id()).map(|b| b.height))
+        let anchor = self.anchor_row();
+        self.window.with(|w| {
+            w.map_or(0.0, |w| {
+                anchor
+                    .filter(|&row| w.state.is_measured(row))
+                    .map_or(w.estimate, |row| w.state.row_height(row))
             })
-        });
-        h.unwrap_or(0.0)
+        })
     }
 
     fn step(self, up: bool) {
@@ -881,9 +856,11 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
             return;
         }
         let dy = if up { -self.step_height() } else { self.step_height() };
-        let handle = self.parts().scroll;
-        let (x, y) = handle.offset();
-        handle.scroll_to((x, (y + dy).max(0.0)));
+        let Some(state) = self.state() else { return };
+        let room = state.extent() - f64::from(state.viewport_height());
+        if room > 0.0 {
+            state.scroll_to_fraction((state.view_top() + f64::from(dy)) / room);
+        }
         // The select owns the step, not whatever runs this (a hover
         // handler's render scope, which may run again): closing, leaving
         // the button, the button going (the list cannot scroll its way any
@@ -894,7 +871,7 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
                 if !self.parts.is_alive() {
                     return;
                 }
-                let (shows_up, shows_down) = self.parts().buttons.get();
+                let (shows_up, shows_down) = self.buttons.get_untracked();
                 if if up { shows_up } else { shows_down } {
                     self.step(up);
                 } else {
@@ -914,98 +891,7 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         }
     }
 
-    /// `d` as the option valued `value`, labelled `label` (its text: what
-    /// typeahead matches and the trigger shows), focused through `focus`
-    /// (made in the option's setup); `availability` is its own (the
-    /// select's being disabled disables it). An option to assistive
-    /// technology, selected while chosen; the pointer focuses it and a
-    /// click chooses it. The option's setup calls [`Select::refresh`].
-    #[must_use]
-    pub fn item(self, d: Div, value: T, label: Rc<str>, focus: FocusHandle, availability: Availability) -> Div {
-        let availability = match self.availability.get() {
-            Availability::Enabled => availability,
-            root => root,
-        };
-        let chosen = self.value.get().holds(&value);
-        let parts = self.parts();
-        let id = focus.id();
-        let measured = Rc::clone(&parts);
-        let d = parts
-            .items
-            .item(
-                d,
-                Item::new(value, focus)
-                    .label(label)
-                    .availability(availability)
-                    .active(chosen),
-            )
-            .role(gui::Role::ListBoxOption)
-            .aria_selected(chosen)
-            .tab_stop(false)
-            .on_measured(move |b| {
-                measured.boxes.with_mut(|boxes| {
-                    boxes.insert(id, *b);
-                    // Kept for the options laid out: those that left are let
-                    // go once they outnumber them, so the boxes grow with the
-                    // options shown, never with every option ever shown.
-                    let laid = measured.items.len();
-                    if boxes.len() > laid.saturating_mul(2).saturating_add(8) {
-                        boxes.retain(|f, _| measured.items.index_of(*f).is_some());
-                    }
-                });
-            });
-        if !availability.focusable() {
-            return d.on_hover(move |inside| {
-                if inside {
-                    gui::focus::set_focus(Some(self.content.id()), false);
-                }
-            });
-        }
-        d.on_hover(move |inside| {
-            if inside {
-                if !focus.is_focused() {
-                    gui::focus::set_focus(Some(id), false);
-                }
-            } else if focus.is_focused() {
-                gui::focus::set_focus(Some(self.content.id()), false);
-            }
-        })
-        .on_click(move |_| {
-            let items = self.items();
-            if let Some(i) = items.index_of(id) {
-                self.pick(i, false);
-            }
-        })
-    }
-}
-
-/// The run-once parts (ADR-0026, ADR-0037): each is called once, as its
-/// node is described; what changes after is bindings, and the list's
-/// structure never changes as it opens or closes.
-impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
-    /// Keep the options the trigger and the look read ([`Self::options`])
-    /// as each layout pass lays them out: rebuilt once in a pass whose
-    /// options changed, in none other (no rebuild per option mounting).
-    /// Called once, in the select's body.
-    pub fn keep_known(self) {
-        self.items().on_laid_out(move |list| {
-            if !self.known.is_alive() {
-                return;
-            }
-            let same = self.known.with_untracked(|k| {
-                k.len() == list.len()
-                    && k.iter()
-                        .zip(list)
-                        .all(|(k, i)| k.value == i.value && *k.label == *i.label && k.availability == i.availability)
-            });
-            if !same {
-                let now: Vec<Known<T>> = list.iter().map(known_of).collect();
-                self.known.set(Rc::new(now));
-            }
-        });
-    }
-
-    /// `d` as the trigger, once (see [`Self::trigger`]): expanded, its
+    /// `d` as the trigger: expanded, its
     /// value, its availability and its relation to the list are bindings,
     /// and its handlers are always there, asking its availability as they
     /// run.
@@ -1052,13 +938,7 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
             })
     }
 
-    /// `d` as the list, once (ADR-0037, A1): always a held layer placed as
-    /// `positioning` gives, its root asleep while closed. Asleep it is laid
-    /// out, so its options are known and typeahead chooses among them, but
-    /// it is not painted, hit, focused or read and has no place in the
-    /// layer stack; awake it is the modal layer [`Self::content`] makes,
-    /// and takes its place above the layers opened while it slept. The
-    /// options are the same instances open and closed.
+    /// A held modal listbox. Its root sleeps while the popup is closed.
     #[must_use]
     pub fn content_bound(self, d: Div, positioning: impl Fn() -> gui::Positioning + 'static) -> gui::Deferred {
         let layer = Layer::new()
@@ -1077,6 +957,12 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
             .role(gui::Role::ListBox)
             .aria_multiselectable(M::MULTIPLE)
             .track_focus(self.content)
+            .active_descendant(move || {
+                let options = self.options()?;
+                let index = self.list.index_tracked(&*options)?;
+                let value = options.value(index)?;
+                Some(self.option_nodes.get(&value, gui::NodeRef::new))
+            })
             .tab_stop(false)
             .dormant(move || !self.open.get())
             .layer(layer)
@@ -1085,90 +971,45 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         gui::deferred_at(positioning, root)
     }
 
-    /// `d` as the option valued `value`, once (see [`Self::item`]): its
-    /// label and its availability are values or closures, read by the
-    /// option's bindings, so the trigger follows a label edit and a
-    /// disabled option comes back with nothing built again. Its handlers
-    /// ask its availability as they run.
+    /// One built row of the window. Events translate its live display row
+    /// to an option index, so splicing data does not stale its handlers.
     #[must_use]
-    pub fn item_bound<L, A>(
-        self,
-        d: Div,
-        value: T,
-        label: impl gui::value::IntoValue<Rc<str>, L>,
-        focus: FocusHandle,
-        availability: impl gui::value::IntoValue<Availability, A>,
-    ) -> Div {
-        let label: Rc<dyn Fn() -> Rc<str>> = match label.into_value() {
-            gui::value::Value::Fixed(l) => Rc::new(move || Rc::clone(&l)),
-            gui::value::Value::Bound(f) => f,
+    pub fn option(self, d: Div, row: ListRow, value: T) -> Div {
+        let node = self.option_nodes.hold(&value, gui::NodeRef::new);
+        let availability = move || {
+            let root = self.availability.get();
+            if root != Availability::Enabled {
+                return root;
+            }
+            self.options()
+                .and_then(|o| item_at(&*o, row.index()).map(|i| o.availability(i)))
+                .unwrap_or(Availability::Disabled)
         };
-        let own: Rc<dyn Fn() -> Availability> = match availability.into_value() {
-            gui::value::Value::Fixed(a) => Rc::new(move || a),
-            gui::value::Value::Bound(f) => f,
-        };
-        // The select's being disabled disables its options.
-        let avail = move || match self.availability.get() {
-            Availability::Enabled => own(),
-            root => root,
-        };
-        let avail = Rc::new(avail);
-        let parts = self.parts();
-        let id = focus.id();
-        let height = Signal::new(0.0);
-        parts.option_heights.register((value.clone(), height));
-        let measured = Rc::clone(&parts);
-        let (item_value, chosen_value) = (value.clone(), value);
-        let item_avail = Rc::clone(&avail);
-        let chosen = gui::Computed::new(move || self.value.get().holds(&chosen_value));
-        let d = parts
-            .items
-            .item_bound(d, focus, move || {
-                Item::new(item_value.clone(), focus)
-                    .label(label())
-                    .availability(item_avail())
-                    .active(chosen.get())
+        let hovered = value.clone();
+        d.role(gui::Role::ListBoxOption)
+            .node_ref(node)
+            .disabled(move || availability() == Availability::Disabled)
+            .unavailable(move || availability() == Availability::Unavailable)
+            .aria_selected(move || self.holds(&value))
+            .on_hover(move |inside| {
+                if let Some(o) = self.options()
+                    && let Some(i) = item_at(&*o, row.index_untracked())
+                    && inside
+                    && availability().focusable()
+                {
+                    self.list.highlight(&*o, i, false);
+                } else if inside || self.list.is_highlighted_untracked(&hovered) {
+                    self.list.clear();
+                }
             })
-            .role(gui::Role::ListBoxOption)
-            .aria_selected(move || chosen.get())
-            .tab_stop(false)
-            .on_measured(move |b| {
-                if height.is_alive() {
-                    height.set(b.height);
+            .on_click(move |_| {
+                if availability().actionable()
+                    && let Some(o) = self.options()
+                    && let Some(i) = item_at(&*o, row.index_untracked())
+                {
+                    self.pick(&*o, i, false);
                 }
-                measured.boxes.with_mut(|boxes| {
-                    boxes.insert(id, *b);
-                    let laid = measured.items.len();
-                    if boxes.len() > laid.saturating_mul(2).saturating_add(8) {
-                        boxes.retain(|f, _| measured.items.index_of(*f).is_some());
-                    }
-                });
-            });
-        let (hover_avail, click_avail) = (Rc::clone(&avail), avail);
-        d.on_hover(move |inside| {
-            if !gui::untracked(|| hover_avail()).focusable() {
-                if inside {
-                    gui::focus::set_focus(Some(self.content.id()), false);
-                }
-                return;
-            }
-            if inside {
-                if !focus.is_focused() {
-                    gui::focus::set_focus(Some(id), false);
-                }
-            } else if focus.is_focused() {
-                gui::focus::set_focus(Some(self.content.id()), false);
-            }
-        })
-        .on_click(move |_| {
-            if !gui::untracked(|| click_avail()).focusable() {
-                return;
-            }
-            let items = self.items();
-            if let Some(i) = items.index_of(id) {
-                self.pick(i, false);
-            }
-        })
+            })
     }
 
     /// The trigger value's alignment target for this select.
@@ -1176,37 +1017,21 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         self.value_part
     }
 
-    /// Name the option's text for as long as this option is mounted.
-    pub fn alignment_part(self, value: T) -> gui::NodeRef {
-        let part = gui::NodeRef::new();
-        self.alignment_parts.register((value, part));
-        part
+    /// Name an item-aligned row's text while the row is built.
+    pub fn alignment_part(self, value: &T) -> gui::NodeRef {
+        self.alignment.hold(value, gui::NodeRef::new)
     }
 
-    /// Where the list goes, as a closure for [`Self::content_bound`]: in
-    /// popper mode as `popper` says; item-aligned, with the anchor option's
-    /// text registered by [`Self::alignment_part`] laid over [`Self::value_part`]
-    /// inside the trigger (ADR-0037, A2: the anchor follows a binding,
-    /// never a moved key).
+    /// Place the held popup, lining up the measured anchor text in item-aligned mode.
     pub fn positioning(self, aligned: bool, popper: gui::Positioning) -> impl Fn() -> gui::Positioning + 'static {
         move || {
             if !aligned {
                 return popper;
             }
-            let Some(anchor) = self.anchor() else {
-                return popper;
-            };
-            self.alignment_parts.with(|mut parts| {
-                let Some((_, part)) = parts.find(|(v, _)| *v == anchor) else {
-                    return popper;
-                };
-                let height = self.parts().option_heights.with(|mut items| {
-                    items
-                        .find(|(v, _)| *v == anchor)
-                        .map_or(0.0, |(_, height)| height.get())
-                });
-                crate::popper::over(*part, self.value_part, self.direction(), 5.0 * height)
-            })
+            let Some(anchor) = self.anchor() else { return popper };
+            let _ = self.placed.get();
+            let part = self.alignment.get(&anchor, gui::NodeRef::new);
+            crate::popper::over(part, self.value_part, self.direction(), self.aligned_min_height())
         }
     }
 }
@@ -1297,28 +1122,35 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> crate::form::FormV
     }
 }
 
-fn known_of<T: Clone>(i: &Item<T>) -> Known<T> {
-    Known {
-        value: i.value.clone(),
-        label: Rc::clone(&i.label),
-        availability: i.availability,
-    }
+fn display_row<T>(options: &dyn Options<T>, index: usize) -> Option<u64> {
+    u64::try_from(options.row_of_item(index)?).ok()
 }
 
-/// The anchor among `known` for `value` (see the module's docs).
-fn anchor_of<T: PartialEq, M: Choice<T>>(known: &[Known<T>], value: &M) -> Option<usize> {
-    let first_usable = known.iter().position(|k| k.availability.focusable());
-    if M::MULTIPLE {
-        return known.iter().position(|k| value.holds(&k.value)).or(first_usable);
+fn item_at<T>(options: &dyn Options<T>, row: u64) -> Option<usize> {
+    options.item_at_row(usize::try_from(row).ok()?)
+}
+
+fn chosen_index<T: Clone + PartialEq, M: Choice<T>>(options: &dyn Options<T>, value: &M) -> Option<usize> {
+    if !M::MULTIPLE {
+        return options.position(value.first()?);
     }
-    let chosen = known.iter().position(|k| value.holds(&k.value));
+    value.values().iter().filter_map(|v| options.position(v)).min()
+}
+
+/// The anchor among the options for `value` (see the module's docs).
+fn anchor_of<T: Clone + PartialEq, M: Choice<T>>(
+    options: &dyn Options<T>,
+    value: &M,
+    first_usable: Option<usize>,
+) -> Option<usize> {
+    let chosen = chosen_index(options, value);
     match (chosen, first_usable) {
-        (Some(c), Some(f)) => Some(c.max(f)),
+        (Some(c), Some(f)) if !M::MULTIPLE => Some(c.max(f)),
         (c, f) => c.or(f),
     }
 }
 
-impl<T> Options<T> for [Known<T>]
+impl<T> Options<T> for Vec<Known<T>>
 where
     T: Clone,
 {
@@ -1327,9 +1159,9 @@ where
     }
 }
 
-impl<T> crate::collection::Items for [Known<T>] {
+impl<T> Items for Vec<Known<T>> {
     fn len(&self) -> usize {
-        <[Known<T>]>::len(self)
+        Vec::len(self)
     }
 
     fn availability(&self, index: usize) -> Availability {
@@ -1363,24 +1195,28 @@ mod tests {
     #[test]
     fn the_anchor_follows_reka() {
         let k = known(&[true, false, false, false]);
-        assert_eq!(anchor_of(&k, &None::<u8>), Some(1), "nothing chosen: the first usable");
-        assert_eq!(anchor_of(&k, &Some(2_u8)), Some(2), "the chosen one");
         assert_eq!(
-            anchor_of(&k, &Some(0_u8)),
+            anchor_of(&k, &None::<u8>, Some(1)),
+            Some(1),
+            "nothing chosen: the first usable"
+        );
+        assert_eq!(anchor_of(&k, &Some(2_u8), Some(1)), Some(2), "the chosen one");
+        assert_eq!(
+            anchor_of(&k, &Some(0_u8), Some(1)),
             Some(1),
             "chosen and disabled before the first usable: the first usable wins"
         );
         let k = known(&[false, false, true]);
         assert_eq!(
-            anchor_of(&k, &Some(2_u8)),
+            anchor_of(&k, &Some(2_u8), Some(0)),
             Some(2),
             "chosen, disabled, after: it is the anchor"
         );
         assert_eq!(
-            anchor_of(&k, &vec![1_u8, 0]),
+            anchor_of(&k, &vec![1_u8, 0], Some(0)),
             Some(0),
             "several: the first chosen in display order"
         );
-        assert_eq!(anchor_of(&k, &Vec::<u8>::new()), Some(0));
+        assert_eq!(anchor_of(&k, &Vec::<u8>::new(), Some(0)), Some(0));
     }
 }

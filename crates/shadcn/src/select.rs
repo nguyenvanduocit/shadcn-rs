@@ -24,25 +24,29 @@
 //! .width(180.0)
 //! ```
 
+use std::borrow::Cow;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use gui::Color;
 use gui::component::{once, show};
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
-use gui::{Bind, Div, Element, FocusHandle, Icon, Style, div, icon, text_bound};
+use gui::{Bind, Div, Element, Icon, Style, div, icon, text_bound};
 
 use crate::checkbox::Class;
 use primitives::Availability;
-use primitives::listbox::{Bound, Choice};
+use primitives::collection::Items;
+use primitives::listbox::{Bound, Choice, Options, Source};
 use primitives::select::Select;
+use primitives::visually_hidden::{Hidden, visually_hidden};
 
 use crate::design::use_design;
 use crate::dropdown_menu::{MenuItem, menu_row};
 
 use crate::focus::StateLook;
 use crate::part::{Brand, PartContent, ScopedPart};
-use gui::layout::lay::{Lay, column, kind::Column};
+use gui::list::{ListRow, ListState, virtual_each_in};
 
 /// The placement scope of the trigger display and popup.
 pub enum SelectParent {}
@@ -51,7 +55,10 @@ pub enum OptionsParent {}
 /// A child accepted only by the matching select scope.
 pub type SelectPart<'s> = ScopedPart<'s, SelectParent>;
 /// A child accepted only by the matching options scope.
-pub type OptionPart<'s> = ScopedPart<'s, OptionsParent>;
+pub struct OptionPart<'s> {
+    brand: Brand<'s>,
+    entry: Entry,
+}
 use crate::theme::{ColorRole, Tone, use_theme};
 
 /// What a select or a combobox holds: one value (`Option<String>`), or
@@ -288,7 +295,6 @@ impl<M: SelectModel> IntoElement for SelectRoot<M> {
                 select.set_availability(Availability::from_disabled(v))
             });
             bind_flag(required, move |v| select.set_required(v));
-            select.keep_known();
             let th = use_theme();
             let mut root = trigger;
             let base = root.style_mut().content.color;
@@ -371,30 +377,92 @@ impl<'s, M: SelectModel> SelectCx<'s, M> {
             root: content_box(),
             position: SelectPosition::default(),
             items: Box::new(move |select, position| {
-                let design = use_design();
-                let theme = use_theme();
-                let row_style = gui::Preset::new(|style| {
-                    style
-                        .padding(move || {
-                            let [left, y] = design.menu_row_padding();
-                            gui::style::Edges {
-                                left,
-                                right: 32.0,
-                                top: y,
-                                bottom: y,
-                            }
-                        })
-                        .gap(move || design.select().item_gap)
-                        .radius(move || theme.corner(design.menu_row_corner()))
-                });
-                let cx = ContentCx {
+                let cx = ContentCx::new();
+                let mut entries = Vec::new();
+                let mut slots = SelectSlots::new(&mut entries);
+                items(cx, &mut slots);
+                let data = gui::Computed::new(move || Snapshot(Rc::new(Flat::new(&entries))));
+                let source: Source<String> = Rc::new(move || data.get().0);
+                popup_window(
                     select,
                     position,
-                    row_style: &row_style,
-                    brand: Default::default(),
-                };
-                column(|lay| items(cx, &mut SelectSlots { cx, lay }))
-                    .provide_content(theme.bind_text(move || design.text().item))
+                    source,
+                    move |index| data.with(|d| d.0.key(index)),
+                    move |row| {
+                        let flat = data.get_untracked();
+                        match flat.0.row(row) {
+                            Some(Row::Label(_)) => {
+                                let target = gui::NodeRef::new();
+                                let label = move || {
+                                    data.with(|flat| flat.0.heading(usize::try_from(row.index()).ok()?))
+                                        .map_or_else(String::new, read_label)
+                                };
+                                primitives::select::group(
+                                    div().named("select-group").child(group_label(label, target)),
+                                    target,
+                                )
+                            }
+                            Some(Row::Separator) => primitives::select::separator(
+                                crate::dropdown_menu::menu_separator(use_theme())
+                                    .named("select-separator")
+                                    .role(gui::Role::Splitter),
+                            ),
+                            Some(Row::Item { index: i, .. }) => {
+                                let Some(item) = flat.0.items.get(*i) else { return div() };
+                                item_row(
+                                    select,
+                                    position,
+                                    row,
+                                    item.value.clone(),
+                                    item.body.as_ref().map_or_else(Vec::new, |body| body()),
+                                    |d| {
+                                        let d = describe_group(d, move || data.with(|flat| flat.0.item_group(row)));
+                                        match &item.class {
+                                            Some(class) => class(d),
+                                            None => d,
+                                        }
+                                    },
+                                )
+                            }
+                            None => div(),
+                        }
+                    },
+                )
+            }),
+        }
+    }
+
+    /// Build the popup from indexed option data. The source returns its
+    /// current snapshot and the body builder runs only for mounted items.
+    pub fn content_indexed(
+        self,
+        source: impl Fn() -> Rc<dyn Options<String>> + 'static,
+        body: impl Fn(String) -> Vec<Element> + 'static,
+    ) -> SelectContent<'s, M> {
+        SelectContent {
+            select: self.select,
+            brand: Default::default(),
+            root: content_box(),
+            position: SelectPosition::default(),
+            items: Box::new(move |select, position| {
+                popup_window(
+                    select,
+                    position,
+                    Rc::new(source),
+                    move |row| {
+                        select
+                            .options()
+                            .and_then(|o| o.value(usize::try_from(row).ok()?))
+                            .map_or(row, |value| gui::key_of(&value))
+                    },
+                    move |row| {
+                        let Some(value) = gui::untracked(|| row_item(select, row).and_then(|(o, i)| o.value(i))) else {
+                            return div();
+                        };
+                        let children = body(value.clone());
+                        item_row(select, position, row, value, children, |d| d)
+                    },
+                )
             }),
         }
     }
@@ -467,51 +535,47 @@ impl<'s, M: SelectModel> SelectContent<'s, M> {
     }
 }
 
-/// Model-independent construction of the held popup. The primitive supplies behaviour.
-trait Parts {
-    fn viewport(&self, root: Div, aligned: bool) -> Div;
-    fn scroll_control(&self, up: bool) -> Element;
-    fn layer(&self, root: Div, aligned: bool) -> Element;
-}
-
-fn content_tree(parts: &dyn Parts, root: Div, items: Div, aligned: bool) -> Element {
-    // The root's column stretches the viewport across it (`w-full`): a
-    // percentage would resolve before the root's min width applies.
+fn popup_window<M: SelectModel>(
+    select: SelectHandle<M>,
+    position: SelectPosition,
+    source: Source<String>,
+    key: impl Fn(u64) -> gui::ElementKey + 'static,
+    view: impl Fn(ListRow) -> Div + 'static,
+) -> Div {
     let design = use_design();
-    let viewport = parts.viewport(
-        items
-            .named("select-viewport")
-            .min_height(0.0)
-            .overflow_y(Overflow::Scroll)
-            .overflow_x(Overflow::Hidden)
-            .scrollbar_hidden(true)
-            .padding(move || design.menu_panel_padding()),
-        aligned,
-    );
-    let root = root
-        .child(parts.scroll_control(true))
-        .child(viewport)
-        .child(parts.scroll_control(false));
-    parts.layer(root, aligned)
+    let theme = use_theme();
+    let estimate = gui::untracked(|| theme.text(design.text().item).line_height + 2.0 * design.menu_row_padding()[1]);
+    let state = ListState::new(estimate);
+    state.fit_rows(Some(f32::MAX));
+    state.hide_scrollbar(true);
+    select.set_options(state, source, position == SelectPosition::ItemAligned, estimate);
+    let list = virtual_each_in(&state, select, key, view, move |viewport| {
+        select.viewport(viewport.named("select-viewport"))
+    })
+    .min_height(0.0)
+    .flex_shrink(1.0)
+    .role(gui::Role::GenericContainer);
+    div()
+        .display(Display::Flex)
+        .flex_direction(FlexDirection::Column)
+        .padding(move || design.menu_panel_padding())
+        .provide_content(theme.bind_text(move || design.text().item))
+        .min_height(0.0)
+        .flex_shrink(1.0)
+        .child(list)
 }
 
-impl<M: SelectModel> Parts for Select<String, M> {
-    fn viewport(&self, root: Div, aligned: bool) -> Div {
-        Select::viewport(*self, root, aligned)
-    }
-    fn scroll_control(&self, up: bool) -> Element {
-        let s = *self;
+fn content_tree<M: SelectModel>(s: &SelectHandle<M>, root: Div, items: Div, aligned: bool) -> Element {
+    let s = *s;
+    let control = |up| {
         show(
             move || s.is_open() && if up { s.can_scroll().0 } else { s.can_scroll().1 },
             move || scroll_button(s, if up { Icon::ChevronUp } else { Icon::ChevronDown }, up),
         )
-        .into_element()
-    }
-    fn layer(&self, root: Div, aligned: bool) -> Element {
-        let s = *self;
-        let popper = primitives::select::POPPER.side_offset(4.0).positioning();
-        s.content_bound(root, s.positioning(aligned, popper)).into_element()
-    }
+    };
+    let root = root.child(control(true)).child(items).child(control(false));
+    let popper = primitives::select::POPPER.side_offset(4.0).positioning();
+    s.content_bound(root, s.positioning(aligned, popper)).into_element()
 }
 
 /// `<SelectScrollUpButton>` (or down): `flex cursor-default items-center
@@ -530,148 +594,336 @@ fn scroll_button<M: SelectModel>(s: Select<String, M>, chevron: Icon, up: bool) 
     s.scroll_button(d, up)
 }
 
-/// What the closure of [`SelectCx::content`] is given: the list's items,
-/// groups, labels and separators. `Copy`, so an item can be made in an
-/// `each` row.
+/// Builds data descriptions for options, groups, and separators.
 pub struct ContentCx<'s, M: SelectModel> {
     brand: Brand<'s>,
-    select: Select<String, M>,
-    position: SelectPosition,
-    row_style: &'s gui::Preset,
+    model: std::marker::PhantomData<M>,
 }
 
-impl<'s, M: SelectModel> Clone for ContentCx<'s, M> {
+impl<M: SelectModel> Clone for ContentCx<'_, M> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<'s, M: SelectModel> Copy for ContentCx<'s, M> {}
+impl<M: SelectModel> Copy for ContentCx<'_, M> {}
 
 impl<'s, M: SelectModel> ContentCx<'s, M> {
-    /// A group has exactly one label (fixed or bound) and the same slots as the viewport.
+    /// A named group whose heading and options occupy separate display rows.
     pub fn group<L>(
         self,
         label: impl IntoValue<String, L>,
         items: impl for<'g> FnOnce(ContentCx<'g, M>, &mut SelectSlots<'_, 'g, M>),
     ) -> OptionPart<'s> {
-        let target = gui::NodeRef::new();
-        let root = column(|r| {
-            r.hug(group_label(label.into_value(), target));
-            let cx = ContentCx {
-                select: self.select,
-                position: self.position,
-                row_style: self.row_style,
-                brand: Default::default(),
-            };
-            items(cx, &mut SelectSlots { cx, lay: r });
-        });
-        ScopedPart::new(primitives::select::group(root.named("select-group"), target))
+        let mut entries = Vec::new();
+        items(ContentCx::new(), &mut SelectSlots::new(&mut entries));
+        OptionPart {
+            brand: self.brand,
+            entry: Entry::Group(label.into_value(), entries),
+        }
     }
 
-    /// `bg-border pointer-events-none -mx-1 my-1 h-px`.
+    /// A decorative separator.
     pub fn separator(self) -> OptionPart<'s> {
-        ScopedPart::new(primitives::select::separator(
-            crate::dropdown_menu::menu_separator(use_theme()).named("select-separator"),
-        ))
+        OptionPart {
+            brand: self.brand,
+            entry: Entry::Separator,
+        }
     }
 
-    /// An item choosing `value`, named by its fixed or bound `label` (add content with
-    /// `.child`); a chosen one carries a check on the right (`absolute
-    /// right-2 size-3.5`, muted as the `[&_svg]` rule makes it).
+    /// An item choosing `value`, named by its fixed or bound `label`.
     pub fn item<L>(self, value: impl Into<String>, label: impl IntoValue<String, L>) -> SelectItem<'s, M> {
         SelectItem {
             cx: self,
-            value: value.into(),
-            label: label.into_value(),
-            disabled: Value::Fixed(false),
-            children: Vec::new(),
-            class: None,
+            item: Item {
+                value: value.into(),
+                label: label.into_value(),
+                disabled: Value::Fixed(false),
+                body: None,
+                class: None,
+                revision: None,
+            },
+        }
+    }
+
+    fn new() -> Self {
+        Self {
+            brand: Default::default(),
+            model: std::marker::PhantomData,
         }
     }
 }
 
-/// The column slots belong to this particular list or group.
-pub struct SelectSlots<'lay, 's, M: SelectModel> {
-    cx: ContentCx<'s, M>,
-    lay: &'lay mut Lay<Column>,
+type Body = Rc<dyn Fn() -> Vec<Element>>;
+
+#[derive(Clone)]
+struct Item {
+    value: String,
+    label: Value<String>,
+    disabled: Value<bool>,
+    body: Option<Body>,
+    class: Option<Class>,
+    revision: Option<u64>,
 }
-impl<'s, M: SelectModel> SelectSlots<'_, 's, M> {
-    /// Appends one option part to the column at its intrinsic height.
-    pub fn push(&mut self, item: OptionPart<'s>) {
-        self.lay.hug(item.take());
+
+impl Item {
+    fn key(&self) -> gui::ElementKey {
+        let Some(revision) = self.revision else {
+            return gui::key_of(&self.value);
+        };
+        content_key((&self.value, revision))
+    }
+}
+
+fn content_key(value: impl Hash) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+#[derive(Clone)]
+enum Entry {
+    Item(Item),
+    Group(Value<String>, Vec<Entry>),
+    Separator,
+    Dynamic(Rc<dyn Fn() -> Vec<Entry>>),
+    Branch(u64, Vec<Entry>),
+}
+
+enum Row {
+    Item { index: usize, group: Option<usize> },
+    Label(Value<String>),
+    Separator,
+}
+
+#[derive(Default)]
+struct Flat {
+    items: Vec<Item>,
+    rows: Vec<Row>,
+    display_rows: Vec<usize>,
+}
+
+impl Flat {
+    fn new(entries: &[Entry]) -> Self {
+        let mut flat = Self::default();
+        flat.extend(entries, None, None);
+        flat
     }
 
-    /// A conditional group of rows, mounted together in their column.
+    fn extend(&mut self, entries: &[Entry], group: Option<usize>, revision: Option<u64>) {
+        for (slot, entry) in entries.iter().enumerate() {
+            match entry {
+                Entry::Item(item) => {
+                    let index = self.items.len();
+                    self.display_rows.push(self.rows.len());
+                    let mut item = item.clone();
+                    if item.body.is_some() {
+                        item.revision = revision;
+                    }
+                    self.items.push(item);
+                    self.rows.push(Row::Item { index, group });
+                }
+                Entry::Group(label, children) => {
+                    let heading = self.rows.len();
+                    self.rows.push(Row::Label(label.clone()));
+                    self.extend(children, Some(heading), revision);
+                }
+                Entry::Separator => self.rows.push(Row::Separator),
+                Entry::Dynamic(describe) => {
+                    self.extend(&describe(), group, Some(content_key((revision, slot))));
+                }
+                Entry::Branch(key, children) => {
+                    self.extend(children, group, Some(content_key((revision, key))));
+                }
+            }
+        }
+    }
+
+    fn row(&self, row: ListRow) -> Option<&Row> {
+        self.rows.get(usize::try_from(row.index_untracked()).ok()?)
+    }
+
+    fn heading(&self, row: usize) -> Option<Value<String>> {
+        match self.rows.get(row)? {
+            Row::Label(label) => Some(label.clone()),
+            Row::Item { .. } | Row::Separator => None,
+        }
+    }
+
+    fn item_group(&self, row: ListRow) -> Option<Value<String>> {
+        match self.rows.get(usize::try_from(row.index()).ok()?)? {
+            Row::Item { group: Some(group), .. } => self.heading(*group),
+            _ => None,
+        }
+    }
+
+    fn key(&self, row: u64) -> gui::ElementKey {
+        match usize::try_from(row).ok().and_then(|i| self.rows.get(i)) {
+            Some(Row::Item { index, .. }) => self.items.get(*index).map_or(row, |item| item.key()),
+            Some(Row::Label(_)) => gui::key_of(&format!("select-heading/{row}")),
+            Some(Row::Separator) => gui::key_of(&format!("select-separator/{row}")),
+            None => row,
+        }
+    }
+}
+
+impl Items for Flat {
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    fn availability(&self, index: usize) -> Availability {
+        let disabled = self.items.get(index).is_none_or(|item| match &item.disabled {
+            Value::Fixed(disabled) => *disabled,
+            Value::Bound(read) => read(),
+        });
+        Availability::from_disabled(disabled)
+    }
+
+    fn label(&self, index: usize) -> Cow<'_, str> {
+        match self.items.get(index).map(|item| &item.label) {
+            Some(Value::Fixed(label)) => Cow::Borrowed(label),
+            Some(Value::Bound(read)) => Cow::Owned(read()),
+            None => Cow::Borrowed(""),
+        }
+    }
+}
+
+impl Options<String> for Flat {
+    fn value(&self, index: usize) -> Option<String> {
+        self.items.get(index).map(|item| item.value.clone())
+    }
+
+    fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn row_of_item(&self, index: usize) -> Option<usize> {
+        self.display_rows.get(index).copied()
+    }
+
+    fn item_at_row(&self, row: usize) -> Option<usize> {
+        match self.rows.get(row)? {
+            Row::Item { index, .. } => Some(*index),
+            Row::Label(_) | Row::Separator => None,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Snapshot(Rc<Flat>);
+
+impl PartialEq for Snapshot {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Collects descriptions for this popup or group.
+pub struct SelectSlots<'lay, 's, M: SelectModel> {
+    entries: &'lay mut Vec<Entry>,
+    cx: ContentCx<'s, M>,
+}
+
+impl<'s, M: SelectModel> SelectSlots<'_, 's, M> {
+    fn new(entries: &mut Vec<Entry>) -> SelectSlots<'_, 's, M> {
+        SelectSlots {
+            entries,
+            cx: ContentCx::new(),
+        }
+    }
+
+    /// Append a description.
+    pub fn push(&mut self, item: OptionPart<'s>) {
+        let _ = item.brand;
+        self.entries.push(item.entry);
+    }
+
+    /// Read conditional descriptions when collecting the data.
     pub fn show(
         &mut self,
         when: impl Fn() -> bool + 'static,
         view: impl for<'r> Fn(ContentCx<'r, M>, &mut SelectSlots<'_, 'r, M>) + 'static,
     ) {
-        let (select, position) = (self.cx.select, self.cx.position);
-        let row_style = self.cx.row_style.clone();
-        self.lay.hug(show(when, move || {
-            column(|lay| {
-                let cx = ContentCx {
-                    select,
-                    position,
-                    row_style: &row_style,
-                    brand: Default::default(),
-                };
-                view(cx, &mut SelectSlots { cx, lay });
-            })
-        }));
+        self.describe(move |slots| {
+            if when() {
+                view(slots.cx, slots);
+            }
+        });
     }
-    /// Emit the slots for each stable key directly into this column.
+
+    /// Describe keyed data. Each record describes rows, without building elements.
+    /// Include a content variant in the key if it changes a row's custom body.
     pub fn each<V, K>(
         &mut self,
         items: impl Fn() -> Vec<V> + 'static,
         key: impl Fn(&V) -> K + 'static,
-        view: impl for<'r> Fn(ContentCx<'r, M>, &mut SelectSlots<'_, 'r, M>, gui::component::Row<V, K>) + 'static,
+        view: impl for<'r> Fn(ContentCx<'r, M>, &mut SelectSlots<'_, 'r, M>, SelectRow<V, K>) + 'static,
     ) where
-        V: Clone + Eq + 'static,
-        K: Clone + Eq + std::hash::Hash + std::fmt::Debug + 'static,
+        V: Clone + 'static,
+        K: Clone + Hash + 'static,
     {
-        let (select, position) = (self.cx.select, self.cx.position);
-        let row_style = self.cx.row_style.clone();
-        self.lay.each(items, key, move |lay, row| {
-            let cx = ContentCx {
-                select,
-                position,
-                row_style: &row_style,
-                brand: Default::default(),
-            };
-            view(cx, &mut SelectSlots { cx, lay }, row);
+        self.describe(move |slots| {
+            for item in items() {
+                let key = key(&item);
+                slots.branch(content_key(&key), |slots| {
+                    view(slots.cx, slots, SelectRow { item, key })
+                });
+            }
         });
     }
-    /// Replace the emitted slots when the chosen key changes.
-    pub fn dynamic<K: Clone + Eq + std::fmt::Debug + 'static>(
+
+    /// Collect descriptions for the current key. Changing the key updates custom row bodies.
+    pub fn dynamic<K: Hash + 'static>(
         &mut self,
         which: impl Fn() -> K + 'static,
         view: impl for<'r> Fn(ContentCx<'r, M>, &mut SelectSlots<'_, 'r, M>, &K) + 'static,
     ) {
-        let (select, position) = (self.cx.select, self.cx.position);
-        let row_style = self.cx.row_style.clone();
-        self.lay.dynamic_view(which, move |lay, k| {
-            let cx = ContentCx {
-                select,
-                position,
-                row_style: &row_style,
-                brand: Default::default(),
-            };
-            view(cx, &mut SelectSlots { cx, lay }, k);
+        self.describe(move |slots| {
+            let key = which();
+            slots.branch(content_key(&key), |slots| view(slots.cx, slots, &key));
         });
     }
-}
 
-fn label_text(label: Value<String>) -> gui::Text {
-    match label {
-        Value::Fixed(text) => gui::text(text),
-        Value::Bound(read) => text_bound(move || read()),
+    fn branch(&mut self, key: u64, view: impl FnOnce(&mut SelectSlots<'_, '_, M>)) {
+        let mut entries = Vec::new();
+        view(&mut SelectSlots::new(&mut entries));
+        self.entries.push(Entry::Branch(key, entries));
+    }
+
+    fn describe(&mut self, view: impl for<'r> Fn(&mut SelectSlots<'_, 'r, M>) + 'static) {
+        self.entries.push(Entry::Dynamic(Rc::new(move || {
+            let mut entries = Vec::new();
+            view(&mut SelectSlots::new(&mut entries));
+            entries
+        })));
     }
 }
 
-fn group_label(label: Value<String>, target: gui::NodeRef) -> Div {
+/// An item from the data snapshot passed to [`SelectSlots::each`].
+pub struct SelectRow<V, K> {
+    item: V,
+    key: K,
+}
+
+impl<V: Clone, K: Clone> SelectRow<V, K> {
+    /// The supplied data key.
+    pub fn key(&self) -> K {
+        self.key.clone()
+    }
+
+    /// The supplied data item.
+    pub fn item(&self) -> V {
+        self.item.clone()
+    }
+
+    /// The item is already a snapshot and its read creates no dependency.
+    pub fn item_untracked(&self) -> V {
+        self.item()
+    }
+}
+
+fn group_label(label: impl Fn() -> String + 'static, target: gui::NodeRef) -> Div {
     let th = use_theme();
     let design = use_design();
     div()
@@ -681,133 +933,141 @@ fn group_label(label: Value<String>, target: gui::NodeRef) -> Div {
         .padding_y(move || design.select().label_y)
         .text_size(12.0)
         .line_height(16.0)
-        .child(primitives::select::group_label(label_text(label), target))
+        .child(primitives::select::group_label(text_bound(label), target))
+}
+
+fn read_label(label: Value<String>) -> String {
+    match label {
+        Value::Fixed(text) => text,
+        Value::Bound(read) => read(),
+    }
+}
+
+fn describe_group(row: Div, group: impl Fn() -> Option<Value<String>> + Copy + 'static) -> Div {
+    let target = gui::NodeRef::new();
+    row.described_by(move || group().map(|_| target).into_iter().collect::<gui::element::Targets>())
+        .child(show(
+            move || group().is_some(),
+            move || {
+                // Keep the relation resolvable when the group's heading is scrolled out.
+                visually_hidden(
+                    div().child(text_bound(move || group().map_or_else(String::new, read_label)).node_ref(target)),
+                    Hidden::Visually,
+                )
+            },
+        ))
 }
 
 /// An option description. Call [`Self::finish`] to place it in its viewport or group.
 #[must_use]
 pub struct SelectItem<'s, M: SelectModel> {
     cx: ContentCx<'s, M>,
-    value: String,
-    label: Value<String>,
-    disabled: Value<bool>,
-    children: Vec<Element>,
-    class: Option<Class>,
+    item: Item,
 }
 
 impl<'s, M: SelectModel> SelectItem<'s, M> {
-    /// Not usable: a value, or a closure read by the item's bindings.
+    /// Not usable: a value or a closure read from the data source.
     pub fn disabled<K>(mut self, disabled: impl IntoValue<bool, K>) -> Self {
-        self.disabled = disabled.into_value();
+        self.item.disabled = disabled.into_value();
         self
     }
 
-    /// Adds the supplied child at this position in the component.
-    pub fn child(mut self, child: impl PartContent) -> Self {
-        self.children.push(child.into_element());
+    /// Build the row's additional children once per mount.
+    pub fn body(mut self, build: impl Fn() -> Vec<Element> + 'static) -> Self {
+        self.item.body = Some(Rc::new(build));
         self
     }
 
-    /// Classes after the item's own, its highlight's included.
+    /// Classes after the item's own, its highlight included.
     pub fn class(mut self, f: impl Fn(Div) -> Div + 'static) -> Self {
-        self.class = Some(Rc::new(f));
+        self.item.class = Some(Rc::new(f));
         self
+    }
+
+    /// Pass the option description to its group or viewport.
+    pub fn finish(self) -> OptionPart<'s> {
+        OptionPart {
+            brand: self.cx.brand,
+            entry: Entry::Item(self.item),
+        }
     }
 }
 
-impl<'s, M: SelectModel> SelectItem<'s, M> {
-    /// Return the option to the group or viewport that created it.
-    pub fn finish(self) -> OptionPart<'s> {
-        let Self {
-            cx,
-            value,
-            label,
-            disabled,
-            children,
-            class,
-            ..
-        } = self;
-        let th = use_theme();
-        let s = cx.select;
-        let fixed = match &disabled {
-            Value::Fixed(d) => Some(*d),
-            Value::Bound(_) => None,
-        };
-        let menu_item = MenuItem {
-            disabled: fixed.unwrap_or(false),
-            ..MenuItem::default()
-        };
-        let lit = {
-            let v = value.clone();
-            move || s.is_highlighted(&v)
-        };
-        let color_lit = lit.clone();
-        let mut d = menu_row(menu_item)
-            .provide_content(gui::style::ContentStyle::default())
-            .preset(cx.row_style)
-            .background(move || lit().then(|| th.color(ColorRole::Accent)))
-            .text_color(move || color_lit().then(|| th.color(ColorRole::AccentForeground)));
-        if let Value::Bound(f) = &disabled {
-            let f = Rc::clone(f);
-            d = d.opacity(move || if f() { 0.5 } else { 1.0 });
-        }
-        let chosen = value.clone();
-        let item_text = label_text(label.clone()).named("select-item-text");
-        let item_text = if cx.position == SelectPosition::ItemAligned {
-            item_text.node_ref(s.alignment_part(value.clone()))
-        } else {
-            item_text
-        };
-        let d = d
-            .named("select-item")
-            .width(pct(100.0))
-            .child(
-                div()
-                    .position(Position::Absolute)
-                    .right(8.0)
-                    .display(Display::Flex)
-                    .size(14.0)
-                    .align_items(Align::Center)
-                    .justify_content(Justify::Center)
-                    .child(show(
-                        move || s.holds(&chosen),
-                        move || {
-                            icon(Icon::Check)
-                                .named("select-check")
-                                .text_color(th.bind_ink(Tone::role(ColorRole::MutedForeground)))
-                        },
-                    )),
-            )
-            .child(item_text)
-            .children(children);
-        let d = match &class {
-            Some(f) => f(d),
-            None => d,
-        };
-        let availability = move || {
-            Availability::from_disabled(match &disabled {
-                Value::Fixed(d) => *d,
-                Value::Bound(f) => f(),
-            })
-        };
-        let focus = FocusHandle::new();
-        ScopedPart::new(match label {
-            Value::Fixed(label) => {
-                let known = Rc::<str>::from(label.as_str());
-                s.item_bound(d.aria_label(label), value, known, focus, availability)
-            }
-            Value::Bound(read) => {
-                let name = Rc::clone(&read);
-                s.item_bound(
-                    d.aria_label(move || name()),
-                    value,
-                    move || Rc::<str>::from(read()),
-                    focus,
-                    availability,
-                )
+fn row_item<M: SelectModel>(select: SelectHandle<M>, row: ListRow) -> Option<(Rc<dyn Options<String>>, usize)> {
+    let options = select.options()?;
+    let index = options.item_at_row(usize::try_from(row.index()).ok()?)?;
+    Some((options, index))
+}
+
+fn item_row<M: SelectModel>(
+    s: SelectHandle<M>,
+    position: SelectPosition,
+    row: ListRow,
+    value: String,
+    children: Vec<Element>,
+    decorate: impl FnOnce(Div) -> Div,
+) -> Div {
+    let th = use_theme();
+    let design = use_design();
+    let label = move || row_item(s, row).map_or_else(String::new, |(o, i)| o.label(i).into_owned());
+    let lit = {
+        let v = value.clone();
+        move || s.is_highlighted(&v)
+    };
+    let color_lit = lit.clone();
+    let d = menu_row(MenuItem::default())
+        .provide_content(gui::style::ContentStyle::default())
+        .padding(move || {
+            let [left, y] = design.menu_row_padding();
+            gui::style::Edges {
+                left,
+                right: 32.0,
+                top: y,
+                bottom: y,
             }
         })
-    }
+        .gap(move || design.select().item_gap)
+        .radius(move || th.corner(design.menu_row_corner()))
+        .background(move || lit().then(|| th.color(ColorRole::Accent)))
+        .text_color(move || color_lit().then(|| th.color(ColorRole::AccentForeground)))
+        .opacity(move || {
+            if row_item(s, row).is_some_and(|(o, i)| !o.availability(i).actionable()) {
+                0.5
+            } else {
+                1.0
+            }
+        });
+    let chosen = value.clone();
+    let item_text = text_bound(label).named("select-item-text");
+    let item_text = if position == SelectPosition::ItemAligned {
+        item_text.node_ref(s.alignment_part(&value))
+    } else {
+        item_text
+    };
+    let d = d
+        .named("select-item")
+        .width(pct(100.0))
+        .aria_label(label)
+        .child(
+            div()
+                .position(Position::Absolute)
+                .right(8.0)
+                .display(Display::Flex)
+                .size(14.0)
+                .align_items(Align::Center)
+                .justify_content(Justify::Center)
+                .child(show(
+                    move || s.holds(&chosen),
+                    move || {
+                        icon(Icon::Check)
+                            .named("select-check")
+                            .text_color(th.bind_ink(Tone::role(ColorRole::MutedForeground)))
+                    },
+                )),
+        )
+        .child(item_text)
+        .children(children);
+    s.option(decorate(d), row, value)
 }
 
 #[cfg(test)]
@@ -917,7 +1177,7 @@ mod tests {
             }
             out
         };
-        let (few, many) = (counts(10), counts(200));
+        let (few, many) = (counts(1_000), counts(10_000));
         assert_eq!(
             few, many,
             "open/close bindings grew with the options: {few:?} vs {many:?}"
@@ -1045,7 +1305,7 @@ mod tests {
                                 cx.value("Pick"),
                                 cx.content(|c| {
                                     ["a", "b", "c"]
-                                        .map(|v| c.item(v, v.to_uppercase()).child(probe()).finish())
+                                        .map(|v| c.item(v, v.to_uppercase()).body(|| vec![probe()]).finish())
                                         .into_iter()
                                         .collect()
                                 })
@@ -1086,6 +1346,7 @@ mod tests {
     fn a_group_is_named_by_its_label_and_a_separator_is_not_read() {
         let open = Signal::new(true);
         let fruit = Signal::new(vec!["Apple"]);
+        let heading = Signal::new("Fruits");
         let mut s = Scenario::measuring(
             move || {
                 div()
@@ -1093,21 +1354,24 @@ mod tests {
                         select(Bind::<Option<String>>::default(), move |cx| {
                             vec![
                                 cx.value("Pick"),
-                                cx.content(move |c| {
-                                    vec![
-                                        c.group("Fruits", |_, r| {
-                                            r.each(
-                                                move || fruit.get(),
-                                                |v| *v,
-                                                |g, r, row| {
-                                                    r.push(g.item(row.key(), row.key()).finish());
-                                                    r.push(g.separator());
-                                                },
-                                            );
-                                        }),
-                                        c.separator(),
-                                        c.group("Vegetables", |g, r| r.push(g.item("leek", "Leek").finish())),
-                                    ]
+                                cx.content_layout(move |c, slots| {
+                                    slots.dynamic(
+                                        move || heading.get(),
+                                        move |c, slots, name| {
+                                            slots.push(c.group(*name, |_, r| {
+                                                r.each(
+                                                    move || fruit.get(),
+                                                    |v| *v,
+                                                    |g, r, row| {
+                                                        r.push(g.item(row.key(), row.key()).finish());
+                                                        r.push(g.separator());
+                                                    },
+                                                );
+                                            }));
+                                        },
+                                    );
+                                    slots.push(c.separator());
+                                    slots.push(c.group("Vegetables", |g, r| r.push(g.item("leek", "Leek").finish())));
                                 })
                                 .finish(),
                             ]
@@ -1123,7 +1387,10 @@ mod tests {
         )
         .expect("a scenario");
         s.settle().expect("settled");
-        s.act("insert into the mounted group", || fruit.set(vec!["Pear", "Apple"]));
+        s.act("rename the mounted group and insert an option", || {
+            heading.set("Orchard");
+            fruit.set(vec!["Pear", "Apple"]);
+        });
         s.settle().expect("settled");
         assert!(gui::inspect::find_text(&s.last().nodes, "Pear").is_some());
         assert_eq!(
@@ -1151,12 +1418,434 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            [vec![Some("Fruits".to_owned())], vec![Some("Vegetables".to_owned())]],
+            [vec![Some("Orchard".to_owned())], vec![Some("Vegetables".to_owned())]],
             "the labelled group is named by its label; each group owns one label"
         );
+        for (name, group) in [("Apple", "Orchard"), ("Pear", "Orchard"), ("Leek", "Vegetables")] {
+            let option = nodes
+                .values()
+                .find(|n| n.role() == gui::Role::ListBoxOption && n.label() == Some(name))
+                .expect("option");
+            assert!(
+                option
+                    .described_by()
+                    .iter()
+                    .filter_map(text_of)
+                    .any(|label| label == group),
+                "{name} refers to its group label {group}"
+            );
+        }
         assert!(
             !tree.nodes.iter().any(|(_, n)| n.role() == gui::Role::Splitter),
             "the separator is hidden from assistive technology"
         );
+    }
+
+    #[test]
+    fn changing_a_dynamic_select_body_keeps_unchanged_rows_mounted() {
+        let organic = Signal::new(false);
+        PROBES.set((0, 0));
+        let mut scene = Scenario::measuring(
+            move || {
+                select(Bind::<Option<String>>::default(), move |cx| {
+                    vec![
+                        cx.value("Choose"),
+                        cx.content_layout(move |_, slots| {
+                            slots.dynamic(
+                                move || organic.get(),
+                                |c, slots, organic| {
+                                    let kind = if *organic { "Organic" } else { "Plain" };
+                                    slots.push(
+                                        c.item("apple", "Apple")
+                                            .body(move || vec![text(kind).into_element()])
+                                            .finish(),
+                                    );
+                                },
+                            );
+                            slots.dynamic(
+                                || (),
+                                |c, slots, ()| {
+                                    slots.push(c.item("pear", "Pear").body(|| vec![probe()]).finish());
+                                },
+                            );
+                        })
+                        .finish(),
+                    ]
+                })
+                .default_open(true)
+                .width(180.0)
+                .into_element()
+            },
+            400,
+            300,
+            1.0,
+        )
+        .expect("select");
+        scene.settle().expect("open");
+        assert!(gui::inspect::find_text(&scene.last().nodes, "Plain").is_some());
+        let pear = gui::inspect::find_text(&scene.last().nodes, "Pear").expect("pear").id;
+        let probes = PROBES.get();
+        scene.act("change the apple's body", || organic.set(true));
+        scene.settle().expect("changed");
+        assert!(gui::inspect::find_text(&scene.last().nodes, "Organic").is_some());
+        assert!(gui::inspect::find_text(&scene.last().nodes, "Plain").is_none());
+        assert_eq!(
+            gui::inspect::find_text(&scene.last().nodes, "Pear").expect("pear").id,
+            pear
+        );
+        assert_eq!(PROBES.get(), probes);
+        let mut text = gui::text::TextSystem::new();
+        let focus = scene.read(gui::focus::focused);
+        let tree = gui::access::tree(scene.last(), focus, 1.0, "w", &mut text);
+        let (_, list) = tree
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == tree.focus)
+            .expect("listbox focus");
+        assert_eq!(list.role(), gui::Role::ListBox);
+        let apple = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == gui::Role::ListBoxOption && node.label() == Some("Apple"))
+            .expect("updated apple option");
+        assert_eq!(list.active_descendant(), Some(apple.0));
+    }
+
+    fn grouped_select(open: Signal<bool>) -> Scenario {
+        Scenario::measuring(
+            move || {
+                select(Bind::<Option<String>>::default(), |cx| {
+                    vec![
+                        cx.value("Choose"),
+                        cx.content(|c| {
+                            vec![c.group("Options", |g, rows| {
+                                for i in 0..10_000 {
+                                    let label = match i {
+                                        8_000 | 8_001 => "Zebra".to_owned(),
+                                        _ => format!("Option {i}"),
+                                    };
+                                    rows.push(g.item(format!("v{i}"), label).finish());
+                                }
+                            })]
+                        })
+                        .finish(),
+                    ]
+                })
+                .open(open)
+                .width(180.0)
+                .into_element()
+            },
+            400,
+            300,
+            1.0,
+        )
+        .expect("select")
+    }
+
+    fn active_set_position(s: &mut Scenario) -> Option<usize> {
+        let mut text = gui::text::TextSystem::new();
+        let focus = s.read(gui::focus::focused);
+        let tree = gui::access::tree(s.last(), focus, 1.0, "w", &mut text);
+        let (_, list) = tree.nodes.iter().find(|(id, _)| *id == tree.focus).expect("focus");
+        assert_eq!(list.role(), gui::Role::ListBox);
+        let active = list.active_descendant().expect("active descendant");
+        let (_, item) = tree.nodes.iter().find(|(id, _)| *id == active).expect("mounted option");
+        assert_eq!(item.size_of_set(), Some(10_000));
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(id, node)| item.described_by().contains(id) && node.value() == Some("Options"))
+        );
+        item.position_in_set()
+    }
+
+    #[test]
+    fn a_large_select_reveals_unmounted_options_and_tells_the_whole_set() {
+        let open = Signal::new(false);
+        let mut scene = grouped_select(open);
+        scene.settle().expect("closed");
+        scene.act("open", || open.set(true));
+        scene.settle().expect("open");
+        assert_eq!(active_set_position(&mut scene), Some(1));
+    }
+
+    #[test]
+    fn a_large_select_reveals_unmounted_options_by_key_and_typeahead() {
+        use gui::events::NamedKey;
+
+        let mut scene = grouped_select(Signal::new(true));
+        scene.settle().expect("open");
+        assert!(
+            scene
+                .last()
+                .nodes
+                .iter()
+                .filter(|n| n.name == Some("select-item"))
+                .count()
+                < 60
+        );
+        for (key, position) in [
+            (NamedKey::End, 10_000),
+            (NamedKey::Home, 1),
+            (NamedKey::PageDown, 10_000),
+        ] {
+            scene.press(key, Default::default());
+            scene.settle().expect("navigated");
+            assert_eq!(active_set_position(&mut scene), Some(position));
+        }
+        for position in [8_001, 8_002] {
+            scene.type_text("z");
+            scene.settle().expect("typed");
+            assert_eq!(active_set_position(&mut scene), Some(position));
+        }
+    }
+
+    #[test]
+    fn select_rejects_a_pick_answer_after_the_data_changes_mid_key() {
+        use gui::events::NamedKey;
+        use primitives::listbox::{Pick, options_fn};
+
+        for dispose in [false, true] {
+            let selected = Signal::new(None::<String>);
+            let replaced = Signal::new(false);
+            let alive = Signal::new(true);
+            let mut scene = Scenario::measuring(
+                move || {
+                    show(
+                        move || alive.get(),
+                        move || {
+                            select(selected, move |cx| {
+                                cx.primitive().on_pick(move |value: String| {
+                                    assert_eq!(value, "old");
+                                    replaced.set(true);
+                                    if dispose {
+                                        alive.set(false);
+                                    }
+                                    Pick::Allow
+                                });
+                                let name = move || if replaced.get() { "replacement" } else { "old" };
+                                let source: Rc<dyn Options<String>> = Rc::new(options_fn(
+                                    1,
+                                    |_| Availability::Enabled,
+                                    move |_| name().into(),
+                                    move |_| Some(name().to_owned()),
+                                ));
+                                vec![
+                                    cx.value("Choose"),
+                                    cx.content_indexed(move || Rc::clone(&source), |_| Vec::new()).finish(),
+                                ]
+                            })
+                            .default_open(true)
+                        },
+                    )
+                    .into_element()
+                },
+                400,
+                300,
+                1.0,
+            )
+            .expect("select");
+            scene.settle().expect("open");
+            scene.press(NamedKey::Enter, Default::default());
+            scene.settle().expect("settled");
+            assert!(replaced.get_untracked());
+            assert_eq!(selected.get_untracked(), None);
+            assert_eq!(scene.open_layers().is_empty(), dispose);
+        }
+    }
+
+    #[test]
+    fn seeded_select_edits_keep_the_current_value_and_full_set() {
+        use gui::events::NamedKey;
+
+        let initial = || (0..150_u32).map(|i| (i, false)).collect::<Vec<_>>();
+        let rows = Signal::new(initial());
+        let open = Signal::new(true);
+        let mut scene = Scenario::measuring(
+            move || {
+                select(Bind::<Option<String>>::default(), move |cx| {
+                    vec![
+                        cx.value("Choose"),
+                        cx.content(move |c| {
+                            vec![c.group("Numbers", |_, slots| {
+                                slots.each(
+                                    move || rows.get(),
+                                    |&(value, _)| value,
+                                    |c, slots, row| {
+                                        let (value, disabled) = row.item();
+                                        let label = value.to_string();
+                                        slots.push(c.item(label.clone(), label).disabled(disabled).finish());
+                                    },
+                                );
+                            })]
+                        })
+                        .finish(),
+                    ]
+                })
+                .open(open)
+                .width(180.0)
+                .into_element()
+            },
+            400,
+            300,
+            1.0,
+        )
+        .expect("select");
+        scene.act("seed Select edits", || gui::random::seed(253));
+        scene.settle().expect("open");
+        let mut expected = Some(0);
+        let mut text = gui::text::TextSystem::new();
+        for turn in 0..24_u32 {
+            let edit = (u64::from(turn) + scene.read(|| gui::random::below(6))) % 6;
+            match edit {
+                0 => scene.act("insert above the highlight", || {
+                    rows.update(|r| r.insert(0, (200 + turn, false)))
+                }),
+                1 => scene.act("splice out an option", || {
+                    rows.update(|r| r.retain(|(v, _)| Some(*v) != expected))
+                }),
+                2 => scene.act("disable the highlight", || {
+                    rows.update(|r| {
+                        if let Some((_, disabled)) = r.iter_mut().find(|(v, _)| Some(*v) == expected) {
+                            *disabled = true;
+                        }
+                    })
+                }),
+                3 => scene.act("replace the source", || rows.set(initial())),
+                4 => {
+                    let was_open = open.get_untracked();
+                    scene.act("toggle the popup", || open.set(!was_open));
+                    if !was_open {
+                        expected = rows
+                            .get_untracked()
+                            .iter()
+                            .find(|(_, disabled)| !disabled)
+                            .map(|&(v, _)| v);
+                    }
+                }
+                _ => scene
+                    .resize(400, if turn.is_multiple_of(2) { 360 } else { 300 })
+                    .expect("resize"),
+            }
+            scene.settle().expect("apply edit");
+            let data = rows.get_untracked();
+            if !open.get_untracked() {
+                assert!(scene.open_layers().is_empty());
+                continue;
+            }
+            expected = expected.filter(|v| data.contains(&(*v, false)));
+            let focus = scene.read(gui::focus::focused);
+            let a11y = gui::access::tree(scene.last(), focus, 1.0, "w", &mut text);
+            let list = a11y
+                .nodes
+                .iter()
+                .find(|(_, node)| node.role() == gui::Role::ListBox)
+                .expect("list");
+            let active = list
+                .1
+                .active_descendant()
+                .and_then(|id| a11y.nodes.iter().find(|(node, _)| *node == id));
+            assert_eq!(
+                active
+                    .and_then(|(_, node)| node.label())
+                    .and_then(|v| v.parse::<u32>().ok()),
+                expected
+            );
+            // Issue 680 can leave a waking row's rank on its wrapper.
+            for (id, node) in a11y
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.role() == gui::Role::ListBoxOption)
+            {
+                let ranked = if node.position_in_set().is_some() {
+                    node
+                } else {
+                    let (_, wrapper) = a11y
+                        .nodes
+                        .iter()
+                        .find(|(_, parent)| parent.children().contains(id))
+                        .expect("virtual row wrapper");
+                    wrapper
+                };
+                let rank = ranked.position_in_set().expect("full set position");
+                assert_eq!(ranked.size_of_set(), Some(data.len()));
+                let value = node.label().and_then(|v| v.parse::<u32>().ok());
+                assert_eq!(value, rank.checked_sub(1).and_then(|i| data.get(i)).map(|&(v, _)| v));
+            }
+            if turn.is_multiple_of(3) {
+                scene.press(NamedKey::End, Default::default());
+                scene.settle().expect("go to the last enabled option");
+                expected = data.iter().rfind(|(_, disabled)| !disabled).map(|&(v, _)| v);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "issue 681, LIST-ANCHOR"]
+    fn item_aligned_select_lines_up_row_nine_thousand() {
+        for grouped in [false, true] {
+            let mut scene = Scenario::measuring(
+                move || {
+                    let selected = Bind::default_value(Some("v9000".to_owned()));
+                    div()
+                        .padding_top(120.0)
+                        .padding_left(60.0)
+                        .child(
+                            select(selected, move |cx| {
+                                vec![
+                                    cx.value("Choose"),
+                                    cx.content_layout(move |c, slots| {
+                                        if grouped {
+                                            slots.push(c.group("Options", |c, slots| {
+                                                for i in 0..10_000 {
+                                                    slots.push(c.item(format!("v{i}"), format!("Option {i}")).finish());
+                                                }
+                                            }));
+                                        } else {
+                                            for i in 0..10_000 {
+                                                slots.push(c.item(format!("v{i}"), format!("Option {i}")).finish());
+                                            }
+                                        }
+                                    })
+                                    .position(SelectPosition::ItemAligned)
+                                    .finish(),
+                                ]
+                            })
+                            .default_open(true)
+                            .width(180.0),
+                        )
+                        .into_element()
+                },
+                480,
+                360,
+                1.0,
+            )
+            .expect("select");
+            scene.settle().expect("placed");
+            let nodes = &scene.last().nodes;
+            let trigger = nodes
+                .iter()
+                .find(|n| n.name == Some("select-trigger"))
+                .expect("trigger");
+            let item = nodes
+                .iter()
+                .filter(|n| n.name == Some("select-item-text"))
+                .find(|n| gui::inspect::find_text(std::slice::from_ref(*n), "Option 9000").is_some())
+                .expect("built anchor");
+            let trigger = trigger.bounds(gui::inspect::OUTSIDE);
+            let item = item.bounds(gui::inspect::OUTSIDE);
+            assert!(
+                (item.y + item.height / 2.0 - trigger.y - trigger.height / 2.0).abs() < 0.5,
+                "grouped={grouped}, trigger={trigger:?}, anchor={item:?}, popup={:?}, viewport={:?}",
+                nodes
+                    .iter()
+                    .find(|n| n.name == Some("select-content"))
+                    .map(|n| n.bounds(gui::inspect::OUTSIDE)),
+                nodes
+                    .iter()
+                    .find(|n| n.name == Some("select-viewport"))
+                    .map(|n| n.bounds(gui::inspect::OUTSIDE))
+            );
+        }
     }
 }

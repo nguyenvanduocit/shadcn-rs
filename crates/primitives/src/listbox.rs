@@ -351,6 +351,18 @@ pub trait Options<T>: Items {
     fn focus(&self, _index: usize) -> Option<FocusHandle> {
         None
     }
+    /// Number of display rows, including any headings and separators.
+    fn row_count(&self) -> usize {
+        self.len()
+    }
+    /// Display row of an option.
+    fn row_of_item(&self, index: usize) -> Option<usize> {
+        (index < self.len()).then_some(index)
+    }
+    /// Option index of a display row, or none for a heading or separator.
+    fn item_at_row(&self, row: usize) -> Option<usize> {
+        (row < self.len()).then_some(row)
+    }
     /// The index of the option valued `value` (O(n); the highlight asks
     /// only when the options changed under it).
     fn position(&self, value: &T) -> Option<usize>
@@ -441,6 +453,8 @@ pub enum ListFocus {
     /// On the highlighted option (roving: Select, Listbox, Tree).
     #[default]
     Items,
+    /// On the listbox, naming its highlighted option as its active descendant.
+    Content,
     /// In a text field naming the option as its active descendant
     /// (Combobox, Autocomplete, a Listbox's filter, command).
     Field,
@@ -864,6 +878,16 @@ impl<T: Clone + Eq + std::hash::Hash + 'static> ListCore<T> {
         options: &O,
         value: Option<Bound<M>>,
     ) -> ListKey {
+        self.key_with(ev, options, value, |index| self.choose(options, index, value))
+    }
+
+    pub(crate) fn key_with<M: Choice<T>, O: Options<T> + ?Sized>(
+        self,
+        ev: &KeyEvent,
+        options: &O,
+        value: Option<Bound<M>>,
+        choose: impl FnOnce(usize) -> ListKey,
+    ) -> ListKey {
         let config = self.config();
         let m = ev.modifiers;
         let command = m.control || m.alt || m.command;
@@ -890,7 +914,7 @@ impl<T: Clone + Eq + std::hash::Hash + 'static> ListCore<T> {
                 return ListKey::Ignored;
             }
             return match current {
-                Some(i) => self.choose(options, i, value),
+                Some(i) => choose(i),
                 None => ListKey::Ignored,
             };
         }
@@ -916,7 +940,7 @@ impl<T: Clone + Eq + std::hash::Hash + 'static> ListCore<T> {
         }
         if crate::keymap::activates(ev) {
             return match current {
-                Some(i) => self.choose(options, i, value),
+                Some(i) => choose(i),
                 None => ListKey::Stayed,
             };
         }

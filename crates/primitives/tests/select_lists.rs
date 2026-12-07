@@ -37,7 +37,7 @@ use primitives::combobox::{Combobox, ComboboxConfig};
 use primitives::command::{Command, CommandItem, CommandSection, Row as CommandRow};
 use primitives::filter::Filter;
 use primitives::listbox::{Bound, Held as Keeps, ListConfig, ListCore, ListKey, Options};
-use primitives::select::{PRESS_SLOP, SCROLL_EVERY, Select};
+use primitives::select::{Known, PRESS_SLOP, SCROLL_EVERY, Select};
 use primitives::tags_input::{TagsConfig, TagsInput};
 use primitives::tree::{Tree, TreeConfig, TreeData};
 use primitives::typeahead::RESET;
@@ -221,6 +221,7 @@ fn focused_label(s: &mut Scenario) -> Option<String> {
     let update = access_tree(s, &mut ts);
     let nodes: HashMap<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let n = nodes.get(&update.focus)?;
+    let n = n.active_descendant().and_then(|active| nodes.get(&active)).unwrap_or(n);
     name(n).or_else(|| n.children().iter().find_map(|c| nodes.get(c).and_then(|c| name(c))))
 }
 
@@ -280,6 +281,71 @@ fn select_ui<M: Stash>(props: SelectProps<M>) -> Element {
     })
 }
 
+fn fruit_window<M: Stash>(
+    select: Select<String, M>,
+    height: Option<f32>,
+    aligned: bool,
+    hide: Option<Signal<bool>>,
+) -> gui::Div {
+    use gui::list::{ListState, virtual_each_in};
+
+    let state = ListState::new(30.0);
+    state.fit_rows(Some(height.unwrap_or(150.0)));
+    state.hide_scrollbar(true);
+    let source = move || {
+        FRUITS
+            .iter()
+            .filter(|(v, _, _)| *v != "banana" || !hide.is_some_and(|hide| hide.get()))
+            .map(|&(v, label, disabled)| {
+                Known::new(v.to_owned(), Rc::from(label)).availability(Availability::from_disabled(disabled))
+            })
+            .collect::<Vec<_>>()
+    };
+    let options = gui::Computed::new(source);
+    select.set_options(state, Rc::new(move || Rc::new(options.get())), aligned, 30.0);
+    virtual_each_in(
+        &state,
+        select,
+        move |i| {
+            select
+                .options()
+                .and_then(|o| o.value(usize::try_from(i).ok()?))
+                .map_or(i, |v| gui::key_of(&v))
+        },
+        move |row| {
+            let Some(o) = gui::untracked(|| select.options()) else {
+                return div();
+            };
+            let Ok(i) = usize::try_from(row.index_untracked()) else {
+                return div();
+            };
+            let Some(v) = o.value(i) else { return div() };
+            let name = o.label(i).into_owned();
+            let label = text(name).named("label");
+            let label = if aligned {
+                label.node_ref(select.alignment_part(&v))
+            } else {
+                label
+            };
+            select.option(
+                div()
+                    .named("option")
+                    .height(30.0)
+                    .width(200.0)
+                    .padding_left(if aligned { 8.0 } else { 0.0 })
+                    .aria_label(v.clone())
+                    .child(label),
+                row,
+                v,
+            )
+        },
+        move |viewport| select.viewport(viewport.named("viewport")),
+    )
+    .flex_shrink(1.0)
+    .min_height(0.0)
+    .role(gui::Role::GenericContainer)
+}
+
 fn select_with_open<M: Stash>(
     value: Bind<M>,
     height: Option<f32>,
@@ -290,35 +356,9 @@ fn select_with_open<M: Stash>(
         let select: Select<String, M> = Select::new(Bound::new(value), open(), Direction::Ltr);
         M::stash(select);
         select.set_required(true);
-        let focus: Vec<FocusHandle> = FRUITS.iter().map(|_| FocusHandle::new()).collect();
-        select.refresh();
         {
             let hide = HIDE_BANANA.get();
-            let options = FRUITS.iter().zip(&focus).map(|((v, l, disabled), f)| {
-                let option = div().named("option").height(30.0).width(200.0).child(text(*l));
-                let option = match hide {
-                    Some(h) if *v == "banana" => option.invisible(move || h.get()),
-                    _ => option,
-                };
-                select.item_bound(
-                    option,
-                    (*v).to_owned(),
-                    Rc::<str>::from(*l),
-                    *f,
-                    Availability::from_disabled(*disabled),
-                )
-            });
-            let viewport = select.viewport(
-                div()
-                    .named("viewport")
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .overflow_y(Overflow::Scroll)
-                    .flex(Flex::grow(1.0))
-                    .min_height(0.0)
-                    .children(options),
-                false,
-            );
+            let viewport = fruit_window(select, height, false, hide);
             let content = select.content_bound(
                 div()
                     .named("list")
@@ -379,20 +419,16 @@ fn select_scenario(value: Signal<Option<String>>, open: Signal<bool>) -> Scenari
 }
 
 fn focused_option(s: &mut Scenario) -> Option<String> {
-    // The node assistive technology is told has focus, when it is an
-    // option: focus, not the list's highlight.
+    // The listbox holds focus and tells assistive technology its active option.
     let mut ts = gui::text::TextSystem::new();
     let update = access_tree(s, &mut ts);
     let nodes: HashMap<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
-    let n = nodes.get(&update.focus)?;
-    if n.role() != gui::Role::ListBoxOption {
+    let list = nodes.get(&update.focus)?;
+    if list.role() != gui::Role::ListBox {
         return None;
     }
-    let label = focused_label(s)?;
-    FRUITS
-        .iter()
-        .find(|(_, l, _)| *l == label)
-        .map(|(v, ..)| (*v).to_owned())
+    let option = nodes.get(&list.active_descendant()?)?;
+    option.label().map(str::to_owned)
 }
 
 trait Highlighted {
@@ -466,7 +502,7 @@ fn a_fork_rendering_the_other_alignment_leaves_the_live_select_as_it_was() {
     s.settle().expect("settled");
     assert_eq!(gui::untracked(|| one().can_scroll()), (false, true));
     gui::testing::in_check(|| {
-        drop(one().viewport(div(), true));
+        drop(one().viewport(div()));
     });
     let down = spot(&s, "down", 0);
     s.hover(down.0, down.1);
@@ -481,7 +517,11 @@ fn a_closed_select_knows_its_options_and_shows_the_chosen_label() {
     let open = Signal::new(false);
     let s = select_scenario(value, open);
     let select = one();
-    assert_eq!(gui::untracked(|| select.options().len()), 5, "known while closed");
+    assert_eq!(
+        gui::untracked(|| select.options().map_or(0, |o| o.len())),
+        5,
+        "known while closed"
+    );
     assert_eq!(gui::untracked(|| select.shown()).as_deref(), Some("Cherry"));
     assert_eq!(visible(&s, "option"), 0, "closed, nothing shows");
     // A value no option has shows the placeholder, yet is not empty.
@@ -762,6 +802,36 @@ fn a_scroll_button_stops_stepping_once_the_list_cannot_scroll_its_way() {
     assert!(gui::untracked(|| one().is_open()));
 }
 
+#[test]
+fn a_scroll_button_timer_stops_when_select_closes() {
+    let open = Signal::new(false);
+    let mut s = scenario(move || {
+        select_ui::<Option<String>>(SelectProps {
+            value: Bind::default(),
+            open: Bind::model(open),
+            height: Some(80.0),
+        })
+    });
+    s.act("open", || open.set(true));
+    s.settle().expect("open");
+    let down = spot(&s, "down", 0);
+    s.hover(down.0, down.1);
+    s.settle().expect("stepped");
+    assert!(scrolled(&s) > 0.0);
+    s.act("close during the repeat timer", || open.set(false));
+    s.settle().expect("closed");
+    s.wait(SCROLL_EVERY * 3);
+    s.settle().expect("closed after old timer would have run");
+    assert!(s.open_layers().is_empty());
+    s.hover(700.0, 500.0);
+    s.act("reopen", || open.set(true));
+    s.settle().expect("reopened");
+    assert!((scrolled(&s)).abs() < 0.5);
+    s.wait(SCROLL_EVERY * 3);
+    s.settle().expect("settled");
+    assert!((scrolled(&s)).abs() < 0.5);
+}
+
 /// What [`placed_select`] is given.
 #[derive(Clone, PartialEq)]
 struct PlacedProps {
@@ -782,40 +852,11 @@ fn placed_select(props: PlacedProps) -> Element {
         let direction = props.direction;
         let select: Select<String, Option<String>> = Select::new(Bound::new(value), Bound::new(open), direction);
         ONE.set(Some(select));
-        let focus: Vec<FocusHandle> = FRUITS.iter().map(|_| FocusHandle::new()).collect();
         let placed: Signal<Option<gui::Placement>> = Signal::new(None);
         let value_part = select.value_part();
-        let label_parts = FRUITS.map(|(value, _, _)| select.alignment_part(value.to_owned()));
-        select.refresh();
         {
             let (aligned, at) = (props.aligned, props.at);
-            let options = FRUITS
-                .iter()
-                .zip(&focus)
-                .zip(label_parts)
-                .map(|(((v, l, disabled), f), part)| {
-                    let label = text(*l).named("label").node_ref(part);
-                    select.item_bound(
-                        div()
-                            .named("option")
-                            .height(30.0)
-                            .width(200.0)
-                            .padding_left(8.0)
-                            .child(label),
-                        (*v).to_owned(),
-                        Rc::<str>::from(*l),
-                        *f,
-                        Availability::from_disabled(*disabled),
-                    )
-                });
-            let viewport = select.viewport(
-                div()
-                    .named("viewport")
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .children(options),
-                aligned,
-            );
+            let viewport = fruit_window(select, None, aligned, None);
             let popper = primitives::select::POPPER
                 .side_offset(4.0)
                 .arrow(Some(primitives::popper::ARROW));
@@ -925,8 +966,8 @@ fn a_select_opens_where_its_live_alignment_puts_it_after_a_check_built_the_other
     });
     gui::testing::in_check(|| {
         let select = one();
-        drop(select.viewport(div(), true));
-        drop(select.content(div(), true));
+        drop(select.viewport(div()));
+        drop(select.content_bound(div(), || Positioning::InFlow));
     });
     s.act("open", || open.set(true));
     for _ in 0..3 {
@@ -1314,10 +1355,8 @@ fn select_a11y() {
         "closed, no list is read"
     );
     insta::assert_snapshot!("select_a11y_closed", a11y(&mut s));
-    let at = spot(&s, "trigger", 0);
-    s.click(at.0, at.1);
-    s.settle().expect("settled");
-    insta::assert_snapshot!("select_a11y_open", a11y(&mut s));
+    let mut opened = select_scenario(Signal::new(Some("banana".to_owned())), Signal::new(true));
+    insta::assert_snapshot!("select_a11y_open", a11y(&mut opened));
 }
 
 /// A closed select's choice changing, Banana to Cherry: the update sends

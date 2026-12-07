@@ -1,21 +1,27 @@
 ---
 source: crates/primitives/tests/select_lists.rs
-expression: a11y(&s)
+expression: a11y(&mut opened)
 ---
 Window "w"
   ComboBox "Fruit" value="Banana" expanded=true required controls=ListBox
     Label "Banana"
-  ListBox modal
+  ListBox modal active=banana
     GenericContainer
-      ListBoxOption selected=false
-        Label "Apple"
-      ListBoxOption selected=true
-        Label "Banana"
-      ListBoxOption selected=false disabled
-        Label "Blueberry" disabled
-      ListBoxOption selected=false
-        Label "Cherry"
-      ListBoxOption selected=false
-        Label "Grapes"
+      GenericContainer
+        GenericContainer
+          ListBoxOption "apple" 1/5 selected=false
+            Label "Apple"
+        GenericContainer
+          ListBoxOption "banana" 2/5 selected=true
+            Label "Banana"
+        GenericContainer
+          ListBoxOption "blueberry" 3/5 selected=false disabled
+            Label "Blueberry" disabled
+        GenericContainer
+          ListBoxOption "cherry" 4/5 selected=false
+            Label "Cherry"
+        GenericContainer
+          ListBoxOption "grapes" 5/5 selected=false
+            Label "Grapes"
   Log
   Log

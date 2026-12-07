@@ -3449,19 +3449,19 @@ impl<T, M> !core::marker::Sync for primitives::listbox::Listbox<T, M>
 impl<T, M> !core::marker::Sync for primitives::select::Select<T, M>
 impl<T, M> core::marker::Freeze for primitives::combobox::Combobox<T, M> where primitives::listbox::Bound<M>: core::marker::Freeze, primitives::listbox::ListCore<T>: core::marker::Freeze, gui::reactive::signal::Signal<State<T, M>>: core::marker::Freeze
 impl<T, M> core::marker::Freeze for primitives::listbox::Listbox<T, M> where primitives::listbox::Bound<M>: core::marker::Freeze, primitives::listbox::ListCore<T>: core::marker::Freeze, gui::reactive::signal::Signal<alloc::rc::Rc<ListParts<T>>>: core::marker::Freeze
-impl<T, M> core::marker::Freeze for primitives::select::Select<T, M> where gui::holder::Registry<(T, gui::access::NodeRef)>: core::marker::Freeze, primitives::listbox::Bound<M>: core::marker::Freeze, primitives::listbox::ListCore<T>: core::marker::Freeze, gui::reactive::signal::Signal<alloc::rc::Rc<alloc::vec::Vec<primitives::select::Known<T>>>>: core::marker::Freeze, gui::reactive::signal::Signal<alloc::rc::Rc<Parts<T>>>: core::marker::Freeze
+impl<T, M> core::marker::Freeze for primitives::select::Select<T, M> where gui::holder::Keyed<T, gui::access::NodeRef>: core::marker::Freeze + core::marker::Freeze, gui::holder::Holder<Window<T>>: core::marker::Freeze, primitives::listbox::Bound<M>: core::marker::Freeze, primitives::listbox::ListCore<T>: core::marker::Freeze
 impl<T, M> core::marker::Unpin for primitives::combobox::Combobox<T, M> where primitives::listbox::Bound<M>: core::marker::Unpin, primitives::listbox::ListCore<T>: core::marker::Unpin, gui::reactive::signal::Signal<State<T, M>>: core::marker::Unpin
 impl<T, M> core::marker::Unpin for primitives::listbox::Listbox<T, M> where primitives::listbox::Bound<M>: core::marker::Unpin, primitives::listbox::ListCore<T>: core::marker::Unpin, gui::reactive::signal::Signal<alloc::rc::Rc<ListParts<T>>>: core::marker::Unpin
-impl<T, M> core::marker::Unpin for primitives::select::Select<T, M> where gui::holder::Registry<(T, gui::access::NodeRef)>: core::marker::Unpin, primitives::listbox::Bound<M>: core::marker::Unpin, primitives::listbox::ListCore<T>: core::marker::Unpin, gui::reactive::signal::Signal<alloc::rc::Rc<alloc::vec::Vec<primitives::select::Known<T>>>>: core::marker::Unpin, gui::reactive::signal::Signal<alloc::rc::Rc<Parts<T>>>: core::marker::Unpin
+impl<T, M> core::marker::Unpin for primitives::select::Select<T, M> where gui::holder::Keyed<T, gui::access::NodeRef>: core::marker::Unpin + core::marker::Unpin, gui::holder::Holder<Window<T>>: core::marker::Unpin, primitives::listbox::Bound<M>: core::marker::Unpin, primitives::listbox::ListCore<T>: core::marker::Unpin
 impl<T, M> core::marker::UnsafeUnpin for primitives::combobox::Combobox<T, M> where primitives::listbox::Bound<M>: core::marker::UnsafeUnpin, primitives::listbox::ListCore<T>: core::marker::UnsafeUnpin, gui::reactive::signal::Signal<State<T, M>>: core::marker::UnsafeUnpin
 impl<T, M> core::marker::UnsafeUnpin for primitives::listbox::Listbox<T, M> where primitives::listbox::Bound<M>: core::marker::UnsafeUnpin, primitives::listbox::ListCore<T>: core::marker::UnsafeUnpin, gui::reactive::signal::Signal<alloc::rc::Rc<ListParts<T>>>: core::marker::UnsafeUnpin
-impl<T, M> core::marker::UnsafeUnpin for primitives::select::Select<T, M> where gui::holder::Registry<(T, gui::access::NodeRef)>: core::marker::UnsafeUnpin, primitives::listbox::Bound<M>: core::marker::UnsafeUnpin, primitives::listbox::ListCore<T>: core::marker::UnsafeUnpin, gui::reactive::signal::Signal<alloc::rc::Rc<alloc::vec::Vec<primitives::select::Known<T>>>>: core::marker::UnsafeUnpin, gui::reactive::signal::Signal<alloc::rc::Rc<Parts<T>>>: core::marker::UnsafeUnpin
+impl<T, M> core::marker::UnsafeUnpin for primitives::select::Select<T, M> where gui::holder::Keyed<T, gui::access::NodeRef>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin, gui::holder::Holder<Window<T>>: core::marker::UnsafeUnpin, primitives::listbox::Bound<M>: core::marker::UnsafeUnpin, primitives::listbox::ListCore<T>: core::marker::UnsafeUnpin
 impl<T, M> core::panic::unwind_safe::RefUnwindSafe for primitives::combobox::Combobox<T, M> where primitives::listbox::Bound<M>: core::panic::unwind_safe::RefUnwindSafe, primitives::listbox::ListCore<T>: core::panic::unwind_safe::RefUnwindSafe, gui::reactive::signal::Signal<State<T, M>>: core::panic::unwind_safe::RefUnwindSafe
 impl<T, M> core::panic::unwind_safe::RefUnwindSafe for primitives::listbox::Listbox<T, M> where primitives::listbox::Bound<M>: core::panic::unwind_safe::RefUnwindSafe, primitives::listbox::ListCore<T>: core::panic::unwind_safe::RefUnwindSafe, gui::reactive::signal::Signal<alloc::rc::Rc<ListParts<T>>>: core::panic::unwind_safe::RefUnwindSafe
-impl<T, M> core::panic::unwind_safe::RefUnwindSafe for primitives::select::Select<T, M> where gui::holder::Registry<(T, gui::access::NodeRef)>: core::panic::unwind_safe::RefUnwindSafe, primitives::listbox::Bound<M>: core::panic::unwind_safe::RefUnwindSafe, primitives::listbox::ListCore<T>: core::panic::unwind_safe::RefUnwindSafe, gui::reactive::signal::Signal<alloc::rc::Rc<alloc::vec::Vec<primitives::select::Known<T>>>>: core::panic::unwind_safe::RefUnwindSafe, gui::reactive::signal::Signal<alloc::rc::Rc<Parts<T>>>: core::panic::unwind_safe::RefUnwindSafe
+impl<T, M> core::panic::unwind_safe::RefUnwindSafe for primitives::select::Select<T, M> where gui::holder::Keyed<T, gui::access::NodeRef>: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe, gui::holder::Holder<Window<T>>: core::panic::unwind_safe::RefUnwindSafe, primitives::listbox::Bound<M>: core::panic::unwind_safe::RefUnwindSafe, primitives::listbox::ListCore<T>: core::panic::unwind_safe::RefUnwindSafe
 impl<T, M> core::panic::unwind_safe::UnwindSafe for primitives::combobox::Combobox<T, M> where primitives::listbox::Bound<M>: core::panic::unwind_safe::UnwindSafe, primitives::listbox::ListCore<T>: core::panic::unwind_safe::UnwindSafe, gui::reactive::signal::Signal<State<T, M>>: core::panic::unwind_safe::UnwindSafe
 impl<T, M> core::panic::unwind_safe::UnwindSafe for primitives::listbox::Listbox<T, M> where primitives::listbox::Bound<M>: core::panic::unwind_safe::UnwindSafe, primitives::listbox::ListCore<T>: core::panic::unwind_safe::UnwindSafe, gui::reactive::signal::Signal<alloc::rc::Rc<ListParts<T>>>: core::panic::unwind_safe::UnwindSafe
-impl<T, M> core::panic::unwind_safe::UnwindSafe for primitives::select::Select<T, M> where gui::holder::Registry<(T, gui::access::NodeRef)>: core::panic::unwind_safe::UnwindSafe, primitives::listbox::Bound<M>: core::panic::unwind_safe::UnwindSafe, primitives::listbox::ListCore<T>: core::panic::unwind_safe::UnwindSafe, gui::reactive::signal::Signal<alloc::rc::Rc<alloc::vec::Vec<primitives::select::Known<T>>>>: core::panic::unwind_safe::UnwindSafe, gui::reactive::signal::Signal<alloc::rc::Rc<Parts<T>>>: core::panic::unwind_safe::UnwindSafe
+impl<T, M> core::panic::unwind_safe::UnwindSafe for primitives::select::Select<T, M> where gui::holder::Keyed<T, gui::access::NodeRef>: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe, gui::holder::Holder<Window<T>>: core::panic::unwind_safe::UnwindSafe, primitives::listbox::Bound<M>: core::panic::unwind_safe::UnwindSafe, primitives::listbox::ListCore<T>: core::panic::unwind_safe::UnwindSafe
 impl<T: 'static, M: primitives::listbox::Choice<T>> core::clone::Clone for primitives::combobox::Combobox<T, M>
 impl<T: 'static, M: primitives::listbox::Choice<T>> core::clone::Clone for primitives::listbox::Listbox<T, M>
 impl<T: 'static, M: primitives::listbox::Choice<T>> core::clone::Clone for primitives::select::Select<T, M>
@@ -3540,7 +3540,6 @@ impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: prim
 impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> primitives::form::FormValue for primitives::select::Select<T, M>
 impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> primitives::form::FormValue for primitives::select::Select<T, M>
 impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> primitives::listbox::Listbox<T, M>
-impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> primitives::select::Select<T, M>
 impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> primitives::select::Select<T, M>
 impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static, M: primitives::listbox::Choice<T>> primitives::select::Select<T, M>
 impl<T: core::clone::Clone + core::cmp::Eq + core::hash::Hash + 'static> primitives::listbox::ListCore<T>
@@ -3741,9 +3740,9 @@ impl<T> primitives::collection::Item<T>
 impl<T> primitives::collection::Item<T>
 impl<T> primitives::collection::Items for [primitives::collection::Item<T>]
 impl<T> primitives::collection::Items for [primitives::collection::Item<T>]
-impl<T> primitives::collection::Items for [primitives::select::Known<T>]
-impl<T> primitives::collection::Items for [primitives::select::Known<T>]
-impl<T> primitives::listbox::Options<T> for [primitives::select::Known<T>] where T: core::clone::Clone
+impl<T> primitives::collection::Items for alloc::vec::Vec<primitives::select::Known<T>>
+impl<T> primitives::collection::Items for alloc::vec::Vec<primitives::select::Known<T>>
+impl<T> primitives::listbox::Options<T> for alloc::vec::Vec<primitives::select::Known<T>> where T: core::clone::Clone
 impl<T> primitives::roving::Nav<T>
 impl<T> primitives::select::Known<T>
 impl<V, T> !core::marker::Send for primitives::toggle_group::ToggleGroup<V, T>
@@ -4172,25 +4171,15 @@ pub fn [primitives::collection::Item<T>]::focusable(&self, usize) -> bool
 pub fn [primitives::collection::Item<T>]::focusable(&self, usize) -> bool
 pub fn [primitives::collection::Item<T>]::is_empty(&self) -> bool
 pub fn [primitives::collection::Item<T>]::is_empty(&self) -> bool
+pub fn [primitives::collection::Item<T>]::item_at_row(&self, usize) -> core::option::Option<usize>
 pub fn [primitives::collection::Item<T>]::label(&self, usize) -> alloc::borrow::Cow<'_, str>
 pub fn [primitives::collection::Item<T>]::label(&self, usize) -> alloc::borrow::Cow<'_, str>
 pub fn [primitives::collection::Item<T>]::len(&self) -> usize
 pub fn [primitives::collection::Item<T>]::len(&self) -> usize
 pub fn [primitives::collection::Item<T>]::position(&self, &T) -> core::option::Option<usize> where T: core::cmp::PartialEq
+pub fn [primitives::collection::Item<T>]::row_count(&self) -> usize
+pub fn [primitives::collection::Item<T>]::row_of_item(&self, usize) -> core::option::Option<usize>
 pub fn [primitives::collection::Item<T>]::value(&self, usize) -> core::option::Option<T>
-pub fn [primitives::select::Known<T>]::availability(&self, usize) -> primitives::availability::Availability
-pub fn [primitives::select::Known<T>]::availability(&self, usize) -> primitives::availability::Availability
-pub fn [primitives::select::Known<T>]::focus(&self, usize) -> core::option::Option<gui::focus::FocusHandle>
-pub fn [primitives::select::Known<T>]::focusable(&self, usize) -> bool
-pub fn [primitives::select::Known<T>]::focusable(&self, usize) -> bool
-pub fn [primitives::select::Known<T>]::is_empty(&self) -> bool
-pub fn [primitives::select::Known<T>]::is_empty(&self) -> bool
-pub fn [primitives::select::Known<T>]::label(&self, usize) -> alloc::borrow::Cow<'_, str>
-pub fn [primitives::select::Known<T>]::label(&self, usize) -> alloc::borrow::Cow<'_, str>
-pub fn [primitives::select::Known<T>]::len(&self) -> usize
-pub fn [primitives::select::Known<T>]::len(&self) -> usize
-pub fn [primitives::select::Known<T>]::position(&self, &T) -> core::option::Option<usize> where T: core::cmp::PartialEq
-pub fn [primitives::select::Known<T>]::value(&self, usize) -> core::option::Option<T>
 pub fn alloc::string::String::form_data(&self) -> primitives::form::FormData
 pub fn alloc::vec::Vec<T>::choose(&mut self, &T, primitives::selection::SelectionBehavior)
 pub fn alloc::vec::Vec<T>::first(&self) -> core::option::Option<&T>
@@ -4205,6 +4194,22 @@ pub fn alloc::vec::Vec<alloc::string::String>::form_data(&self) -> primitives::f
 pub fn alloc::vec::Vec<primitives::date::CalendarDate>::days(&self) -> alloc::vec::Vec<primitives::date::CalendarDate>
 pub fn alloc::vec::Vec<primitives::date::CalendarDate>::has(&self, primitives::date::CalendarDate) -> bool
 pub fn alloc::vec::Vec<primitives::date::CalendarDate>::pick(&self, primitives::date::CalendarDate, bool) -> core::option::Option<Self>
+pub fn alloc::vec::Vec<primitives::select::Known<T>>::availability(&self, usize) -> primitives::availability::Availability
+pub fn alloc::vec::Vec<primitives::select::Known<T>>::availability(&self, usize) -> primitives::availability::Availability
+pub fn alloc::vec::Vec<primitives::select::Known<T>>::focus(&self, usize) -> core::option::Option<gui::focus::FocusHandle>
+pub fn alloc::vec::Vec<primitives::select::Known<T>>::focusable(&self, usize) -> bool
+pub fn alloc::vec::Vec<primitives::select::Known<T>>::focusable(&self, usize) -> bool
+pub fn alloc::vec::Vec<primitives::select::Known<T>>::is_empty(&self) -> bool
+pub fn alloc::vec::Vec<primitives::select::Known<T>>::is_empty(&self) -> bool
+pub fn alloc::vec::Vec<primitives::select::Known<T>>::item_at_row(&self, usize) -> core::option::Option<usize>
+pub fn alloc::vec::Vec<primitives::select::Known<T>>::label(&self, usize) -> alloc::borrow::Cow<'_, str>
+pub fn alloc::vec::Vec<primitives::select::Known<T>>::label(&self, usize) -> alloc::borrow::Cow<'_, str>
+pub fn alloc::vec::Vec<primitives::select::Known<T>>::len(&self) -> usize
+pub fn alloc::vec::Vec<primitives::select::Known<T>>::len(&self) -> usize
+pub fn alloc::vec::Vec<primitives::select::Known<T>>::position(&self, &T) -> core::option::Option<usize> where T: core::cmp::PartialEq
+pub fn alloc::vec::Vec<primitives::select::Known<T>>::row_count(&self) -> usize
+pub fn alloc::vec::Vec<primitives::select::Known<T>>::row_of_item(&self, usize) -> core::option::Option<usize>
+pub fn alloc::vec::Vec<primitives::select::Known<T>>::value(&self, usize) -> core::option::Option<T>
 pub fn bool::convert(self) -> primitives::checkbox::CheckedState
 pub fn bool::convert(self) -> primitives::drawer::DrawerModal
 pub fn bool::form_data(&self) -> primitives::form::FormData
@@ -4740,6 +4745,8 @@ pub fn primitives::command::FlatRows::is_empty(&self) -> bool
 pub fn primitives::command::FlatRows::is_empty(&self) -> bool
 pub fn primitives::command::FlatRows::is_empty(&self) -> bool
 pub fn primitives::command::FlatRows::item(&self, usize) -> core::option::Option<&primitives::command::CommandItem>
+pub fn primitives::command::FlatRows::item_at_row(&self, usize) -> core::option::Option<usize>
+pub fn primitives::command::FlatRows::item_at_row(&self, usize) -> core::option::Option<usize>
 pub fn primitives::command::FlatRows::item_count(&self) -> usize
 pub fn primitives::command::FlatRows::item_position(&self, usize) -> core::option::Option<usize>
 pub fn primitives::command::FlatRows::key(&self, usize) -> gui::element::ElementKey
@@ -4751,6 +4758,10 @@ pub fn primitives::command::FlatRows::len(&self) -> usize
 pub fn primitives::command::FlatRows::len(&self) -> usize
 pub fn primitives::command::FlatRows::position(&self, &T) -> core::option::Option<usize> where T: core::cmp::PartialEq
 pub fn primitives::command::FlatRows::position(&self, &T) -> core::option::Option<usize> where T: core::cmp::PartialEq
+pub fn primitives::command::FlatRows::row_count(&self) -> usize
+pub fn primitives::command::FlatRows::row_count(&self) -> usize
+pub fn primitives::command::FlatRows::row_of_item(&self, usize) -> core::option::Option<usize>
+pub fn primitives::command::FlatRows::row_of_item(&self, usize) -> core::option::Option<usize>
 pub fn primitives::command::FlatRows::value(&self, usize) -> core::option::Option<alloc::string::String>
 pub fn primitives::command::FlatRows::value(&self, usize) -> core::option::Option<alloc::string::String>
 pub fn primitives::command::Reach::assert_fields_are_eq(&self)
@@ -5573,7 +5584,10 @@ pub fn primitives::listbox::Listbox<T, M>::value(self) -> M
 pub fn primitives::listbox::Listbox<T, M>::virtual_content(self, gui::element::Div) -> gui::element::Div
 pub fn primitives::listbox::Listbox<T, M>::virtual_option<O: primitives::listbox::Options<T> + ?core::marker::Sized>(self, gui::element::Div, &O, usize) -> gui::element::Div
 pub fn primitives::listbox::Options::focus(&self, usize) -> core::option::Option<gui::focus::FocusHandle>
+pub fn primitives::listbox::Options::item_at_row(&self, usize) -> core::option::Option<usize>
 pub fn primitives::listbox::Options::position(&self, &T) -> core::option::Option<usize> where T: core::cmp::PartialEq
+pub fn primitives::listbox::Options::row_count(&self) -> usize
+pub fn primitives::listbox::Options::row_of_item(&self, usize) -> core::option::Option<usize>
 pub fn primitives::listbox::Options::value(&self, usize) -> core::option::Option<T>
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::availability(&self, usize) -> primitives::availability::Availability
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::availability(&self, usize) -> primitives::availability::Availability
@@ -5586,6 +5600,8 @@ pub fn primitives::listbox::OptionsFn<'s, A, L, V>::focusable(&self, usize) -> b
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::is_empty(&self) -> bool
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::is_empty(&self) -> bool
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::is_empty(&self) -> bool
+pub fn primitives::listbox::OptionsFn<'s, A, L, V>::item_at_row(&self, usize) -> core::option::Option<usize>
+pub fn primitives::listbox::OptionsFn<'s, A, L, V>::item_at_row(&self, usize) -> core::option::Option<usize>
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::label(&self, usize) -> alloc::borrow::Cow<'_, str>
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::label(&self, usize) -> alloc::borrow::Cow<'_, str>
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::label(&self, usize) -> alloc::borrow::Cow<'_, str>
@@ -5594,6 +5610,10 @@ pub fn primitives::listbox::OptionsFn<'s, A, L, V>::len(&self) -> usize
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::len(&self) -> usize
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::position(&self, &T) -> core::option::Option<usize> where T: core::cmp::PartialEq
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::position(&self, &T) -> core::option::Option<usize> where T: core::cmp::PartialEq
+pub fn primitives::listbox::OptionsFn<'s, A, L, V>::row_count(&self) -> usize
+pub fn primitives::listbox::OptionsFn<'s, A, L, V>::row_count(&self) -> usize
+pub fn primitives::listbox::OptionsFn<'s, A, L, V>::row_of_item(&self, usize) -> core::option::Option<usize>
+pub fn primitives::listbox::OptionsFn<'s, A, L, V>::row_of_item(&self, usize) -> core::option::Option<usize>
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::value(&self, usize) -> core::option::Option<T>
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::value(&self, usize) -> core::option::Option<T>
 pub fn primitives::listbox::Pick::assert_fields_are_eq(&self)
@@ -6107,15 +6127,15 @@ pub fn primitives::select::Known<T>::label(self, alloc::rc::Rc<str>) -> Self
 pub fn primitives::select::Known<T>::new(T, alloc::rc::Rc<str>) -> Self
 pub fn primitives::select::Known<T>::value(self, T) -> Self
 pub fn primitives::select::Select<T, M>::aligned_min_height(self) -> f32
-pub fn primitives::select::Select<T, M>::alignment_part(self, T) -> gui::access::NodeRef
+pub fn primitives::select::Select<T, M>::alignment_part(self, &T) -> gui::access::NodeRef
 pub fn primitives::select::Select<T, M>::anchor(self) -> core::option::Option<T>
 pub fn primitives::select::Select<T, M>::arrow(gui::element::Div, &primitives::popper::Popper, core::option::Option<&gui::placement::Placement>) -> gui::element::Div
 pub fn primitives::select::Select<T, M>::availability(self) -> primitives::availability::Availability
 pub fn primitives::select::Select<T, M>::can_scroll(self) -> (bool, bool)
 pub fn primitives::select::Select<T, M>::clone(&self) -> Self
 pub fn primitives::select::Select<T, M>::close(self, bool, bool)
-pub fn primitives::select::Select<T, M>::content(self, gui::element::Div, bool) -> gui::element::Div
 pub fn primitives::select::Select<T, M>::content_bound(self, gui::element::Div, impl core::ops::function::Fn() -> gui::element::Positioning + 'static) -> gui::element::Deferred
+pub fn primitives::select::Select<T, M>::content_focus(self) -> gui::focus::FocusHandle
 pub fn primitives::select::Select<T, M>::direction(self) -> gui::style::Direction
 pub fn primitives::select::Select<T, M>::eq(&self, &Self) -> bool
 pub fn primitives::select::Select<T, M>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -6126,35 +6146,32 @@ pub fn primitives::select::Select<T, M>::holds(self, &T) -> bool
 pub fn primitives::select::Select<T, M>::is_empty(self) -> bool
 pub fn primitives::select::Select<T, M>::is_highlighted(self, &T) -> bool
 pub fn primitives::select::Select<T, M>::is_open(self) -> bool
-pub fn primitives::select::Select<T, M>::item(self, gui::element::Div, T, alloc::rc::Rc<str>, gui::focus::FocusHandle, primitives::availability::Availability) -> gui::element::Div
-pub fn primitives::select::Select<T, M>::item_bound<L, A>(self, gui::element::Div, T, impl gui::value::IntoValue<alloc::rc::Rc<str>, L>, gui::focus::FocusHandle, impl gui::value::IntoValue<primitives::availability::Availability, A>) -> gui::element::Div
 pub fn primitives::select::Select<T, M>::item_count(&self) -> usize
 pub fn primitives::select::Select<T, M>::item_position(&self, usize) -> core::option::Option<usize>
-pub fn primitives::select::Select<T, M>::keep_known(self)
 pub fn primitives::select::Select<T, M>::new(primitives::listbox::Bound<M>, primitives::listbox::Bound<bool>, impl core::convert::Into<primitives::direction::ReadDirection>) -> Self
 pub fn primitives::select::Select<T, M>::on_pick(self, impl core::convert::Into<gui::component::Callback<T, primitives::listbox::Pick>>)
 pub fn primitives::select::Select<T, M>::open(self, bool)
-pub fn primitives::select::Select<T, M>::options(self) -> alloc::rc::Rc<alloc::vec::Vec<primitives::select::Known<T>>>
+pub fn primitives::select::Select<T, M>::option(self, gui::element::Div, gui::list::virtual_list::windowed::ListRow, T) -> gui::element::Div
+pub fn primitives::select::Select<T, M>::options(self) -> core::option::Option<alloc::rc::Rc<dyn primitives::listbox::Options<T>>>
 pub fn primitives::select::Select<T, M>::positioning(self, bool, gui::element::Positioning) -> impl core::ops::function::Fn() -> gui::element::Positioning + 'static
-pub fn primitives::select::Select<T, M>::refresh(self)
 pub fn primitives::select::Select<T, M>::row_count(&self) -> u64
 pub fn primitives::select::Select<T, M>::scroll_button(self, gui::element::Div, bool) -> gui::element::Div
 pub fn primitives::select::Select<T, M>::search(self) -> alloc::string::String
 pub fn primitives::select::Select<T, M>::set_availability(self, primitives::availability::Availability)
 pub fn primitives::select::Select<T, M>::set_fallback(self, impl core::convert::Into<alloc::string::String>)
+pub fn primitives::select::Select<T, M>::set_options(self, gui::list::virtual_list::ListState, primitives::listbox::Source<T>, bool, f32)
 pub fn primitives::select::Select<T, M>::set_required(self, bool)
 pub fn primitives::select::Select<T, M>::set_value(&self, M)
 pub fn primitives::select::Select<T, M>::set_value(&self, M)
 pub fn primitives::select::Select<T, M>::set_wrap(self, primitives::keymap::Wrap)
 pub fn primitives::select::Select<T, M>::shown(self) -> core::option::Option<alloc::string::String>
-pub fn primitives::select::Select<T, M>::trigger(self, gui::element::Div, bool) -> gui::element::Div
 pub fn primitives::select::Select<T, M>::trigger_bound(self, gui::element::Div) -> gui::element::Div
 pub fn primitives::select::Select<T, M>::trigger_focus(self) -> gui::focus::FocusHandle
 pub fn primitives::select::Select<T, M>::value(&self) -> M
 pub fn primitives::select::Select<T, M>::value(&self) -> M
 pub fn primitives::select::Select<T, M>::value(self) -> M
 pub fn primitives::select::Select<T, M>::value_part(self) -> gui::access::NodeRef
-pub fn primitives::select::Select<T, M>::viewport(self, gui::element::Div, bool) -> gui::element::Div
+pub fn primitives::select::Select<T, M>::viewport(self, gui::element::Div) -> gui::element::Div
 pub fn primitives::select::group(gui::element::Div, gui::access::NodeRef) -> gui::element::Div
 pub fn primitives::select::group_label<K>(gui::element::Node<K>, gui::access::NodeRef) -> gui::element::Node<K>
 pub fn primitives::select::separator(gui::element::Div) -> gui::element::Div
@@ -6717,6 +6734,8 @@ pub fn primitives::tree::Rows<N, K>::is_empty(&self) -> bool
 pub fn primitives::tree::Rows<N, K>::is_empty(&self) -> bool
 pub fn primitives::tree::Rows<N, K>::is_empty(&self) -> bool
 pub fn primitives::tree::Rows<N, K>::is_empty(&self) -> bool
+pub fn primitives::tree::Rows<N, K>::item_at_row(&self, usize) -> core::option::Option<usize>
+pub fn primitives::tree::Rows<N, K>::item_at_row(&self, usize) -> core::option::Option<usize>
 pub fn primitives::tree::Rows<N, K>::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = &primitives::tree::Row<N, K>>
 pub fn primitives::tree::Rows<N, K>::label(&self, usize) -> alloc::borrow::Cow<'_, str>
 pub fn primitives::tree::Rows<N, K>::label(&self, usize) -> alloc::borrow::Cow<'_, str>
@@ -6727,6 +6746,10 @@ pub fn primitives::tree::Rows<N, K>::len(&self) -> usize
 pub fn primitives::tree::Rows<N, K>::len(&self) -> usize
 pub fn primitives::tree::Rows<N, K>::position(&self, &K) -> core::option::Option<usize>
 pub fn primitives::tree::Rows<N, K>::position(&self, &K) -> core::option::Option<usize>
+pub fn primitives::tree::Rows<N, K>::row_count(&self) -> usize
+pub fn primitives::tree::Rows<N, K>::row_count(&self) -> usize
+pub fn primitives::tree::Rows<N, K>::row_of_item(&self, usize) -> core::option::Option<usize>
+pub fn primitives::tree::Rows<N, K>::row_of_item(&self, usize) -> core::option::Option<usize>
 pub fn primitives::tree::Rows<N, K>::value(&self, usize) -> core::option::Option<K>
 pub fn primitives::tree::Rows<N, K>::value(&self, usize) -> core::option::Option<K>
 pub fn primitives::tree::Tree<N, K, M>::attach_list(self, &gui::list::virtual_list::ListState)
@@ -7256,6 +7279,7 @@ pub primitives::listbox::ListConfig::focus: primitives::listbox::ListFocus
 pub primitives::listbox::ListConfig::hover: bool
 pub primitives::listbox::ListConfig::keymap: primitives::keymap::Keymap
 pub primitives::listbox::ListConfig::select_all: bool
+pub primitives::listbox::ListFocus::Content
 pub primitives::listbox::ListFocus::Field
 pub primitives::listbox::ListFocus::Items
 pub primitives::listbox::ListKey::Chose(usize)
@@ -8073,6 +8097,7 @@ shape variant primitives::label::LabelFor::Activate exhaustive tuple 0:public 1:
 shape variant primitives::label::LabelFor::Focus exhaustive tuple 0:public
 shape variant primitives::listbox::HeldFork::Outside exhaustive tuple 0:public
 shape variant primitives::listbox::HeldFork::Signals exhaustive plain
+shape variant primitives::listbox::ListFocus::Content exhaustive plain
 shape variant primitives::listbox::ListFocus::Field exhaustive plain
 shape variant primitives::listbox::ListFocus::Items exhaustive plain
 shape variant primitives::listbox::ListKey::Chose exhaustive tuple 0:public

@@ -23,7 +23,12 @@
 use gui::app::Scenario;
 use gui::prelude::*;
 use gui::{Element, Signal, div, text};
+use primitives::Availability;
+use primitives::listbox::{Options, options_fn};
 use shadcn::{select, tabs};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
 
 #[global_allocator]
 static HEAP: gui::heap::Counting = gui::heap::COUNTING;
@@ -139,18 +144,23 @@ fn select_page(n: usize, open: Signal<bool>) -> Element {
             select(gui::Bind::<Option<String>>::default(), move |cx| {
                 vec![
                     cx.value("Pick"),
-                    cx.content(move |c| {
-                        (0..n)
-                            .map(move |i| c.item(format!("o{i}"), format!("Option {i}")).finish())
-                            .collect()
-                    })
-                    .finish(),
+                    cx.content_indexed(option_source(n), |_| Vec::new()).finish(),
                 ]
             })
             .open(open)
             .width(180.0),
         )
         .into_element()
+}
+
+fn option_source(n: usize) -> impl Fn() -> Rc<dyn Options<String>> {
+    let source: Rc<dyn Options<String>> = Rc::new(options_fn(
+        n,
+        |_| Availability::Enabled,
+        |i| format!("Option {i}").into(),
+        |i| Some(format!("o{i}")),
+    ));
+    move || Rc::clone(&source)
 }
 
 fn select_open_close(n: usize) -> (Sample, Sample) {
@@ -171,6 +181,90 @@ fn select_open_close(n: usize) -> (Sample, Sample) {
     (summary(&opens), summary(&closes))
 }
 
+fn counted_select_open(n: usize, disabled_prefix: bool) -> (Sample, (usize, usize)) {
+    let open = Signal::new(false);
+    let last = n.saturating_sub(1);
+    let reads = Rc::new(Cell::new((0_usize, 0_usize)));
+    let availability_reads = Rc::clone(&reads);
+    let value_reads = Rc::clone(&reads);
+    let source: Rc<dyn Options<String>> = Rc::new(options_fn(
+        n,
+        move |i| {
+            if !gui::engine::forking() {
+                let (availability, values) = availability_reads.get();
+                availability_reads.set((availability.saturating_add(1), values));
+            }
+            Availability::from_disabled(disabled_prefix && i < last)
+        },
+        |i| format!("Option {i}").into(),
+        move |i| {
+            if !gui::engine::forking() {
+                let (availability, values) = value_reads.get();
+                value_reads.set((availability, values.saturating_add(1)));
+            }
+            Some(format!("o{i}"))
+        },
+    ));
+    let chosen = (!disabled_prefix).then(|| format!("o{last}"));
+    let mut scene = Scenario::measuring(
+        move || {
+            let source = Rc::clone(&source);
+            div()
+                .child(
+                    select(gui::Bind::default_value(chosen.clone()), move |cx| {
+                        let source = Rc::clone(&source);
+                        vec![
+                            cx.value("Pick"),
+                            cx.content_indexed(move || Rc::clone(&source), |_| Vec::new()).finish(),
+                        ]
+                    })
+                    .open(open)
+                    .width(180.0),
+                )
+                .into_element()
+        },
+        800,
+        600,
+        1.0,
+    )
+    .expect("select");
+    scene.settle().expect("closed");
+    reads.set((0, 0));
+    let sample = measure(&mut scene, || open.set(true));
+    scene.settle().expect("opened");
+    (sample, reads.get())
+}
+
+#[test]
+fn select_open_reads_only_the_window() {
+    let reads = [true, false].map(|disabled_prefix| {
+        let (small, small_reads) = counted_select_open(1_000, disabled_prefix);
+        let (large, large_reads) = counted_select_open(10_000, disabled_prefix);
+        assert_eq!(small.bindings, large.bindings, "opening bindings at 1k and 10k");
+        (small_reads, large_reads)
+    });
+    assert!(
+        reads
+            .iter()
+            .all(|(small, large)| small == large && small.0 <= 512 && small.1 <= 512),
+        "1k and 10k reads (availability, value), disabled prefix then far selection: {reads:?}"
+    );
+}
+
+#[test]
+#[ignore = "a measurement: run in release with --ignored --nocapture"]
+fn slice_select_open_reads() {
+    for n in [1000, 10000] {
+        for (case, disabled_prefix) in [("disabled prefix", true), ("far selection", false)] {
+            let (sample, (availability, values)) = counted_select_open(n, disabled_prefix);
+            println!(
+                "SLICE-MEASURE select open {case} n={n}: availability_reads {availability} value_reads {values} bindings {}",
+                sample.bindings
+            );
+        }
+    }
+}
+
 /// Mounting `n` options into a closed select, in one act.
 fn options_mount(n: usize) -> Sample {
     let shown = Signal::new(false);
@@ -180,19 +274,12 @@ fn options_mount(n: usize) -> Sample {
             div()
                 .child(
                     select(gui::Bind::<Option<String>>::default(), move |cx| {
+                        let some = option_source(n);
+                        let none = option_source(0);
                         vec![
                             cx.value("Pick"),
-                            cx.content_layout(move |_, r| {
-                                r.show(
-                                    move || shown.get(),
-                                    move |c, r| {
-                                        for i in 0..n {
-                                            r.push(c.item(format!("o{i}"), format!("Option {i}")).finish());
-                                        }
-                                    },
-                                );
-                            })
-                            .finish(),
+                            cx.content_indexed(move || if shown.get() { some() } else { none() }, |_| Vec::new())
+                                .finish(),
                         ]
                     })
                     .open(open)
@@ -211,6 +298,31 @@ fn options_mount(n: usize) -> Sample {
     m
 }
 
+fn command_filter(n: usize) -> Sample {
+    let search = Signal::new(String::new());
+    let sections = Arc::new(vec![shadcn::CommandSection::group(
+        Some("Commands"),
+        (0..n).map(|i| shadcn::CommandItem::new(format!("Command {i}"))),
+    )]);
+    let mut scene = Scenario::measuring(
+        move || {
+            shadcn::command()
+                .search(search)
+                .child(shadcn::command_input("Search"))
+                .child(shadcn::command_list(Arc::clone(&sections), |item, row| {
+                    row.child(text(item.value.clone()))
+                }))
+                .into_element()
+        },
+        800,
+        600,
+        1.0,
+    )
+    .expect("command");
+    scene.settle().expect("settled");
+    measure(&mut scene, || search.set("Command 1".to_owned()))
+}
+
 #[test]
 #[ignore = "a measurement: run in release with --ignored --nocapture"]
 fn slice_tab_change() {
@@ -223,7 +335,7 @@ fn slice_tab_change() {
 #[test]
 #[ignore = "a measurement: run in release with --ignored --nocapture"]
 fn slice_select_open_close() {
-    for n in [10, 1000] {
+    for n in [10, 1000, 10000] {
         let (open, close) = select_open_close(n);
         print(&format!("select open n={n}"), open);
         print(&format!("select close n={n}"), close);
@@ -233,8 +345,16 @@ fn slice_select_open_close() {
 #[test]
 #[ignore = "a measurement: run in release with --ignored --nocapture"]
 fn slice_options_mount() {
-    for n in [1000, 10000] {
+    for n in [10, 1000, 10000] {
         print(&format!("options mount n={n}"), options_mount(n));
+    }
+}
+
+#[test]
+#[ignore = "a measurement: run in release with --ignored --nocapture"]
+fn slice_command_filter() {
+    for n in [1000, 10000] {
+        print(&format!("command filter n={n}"), command_filter(n));
     }
 }
 
@@ -286,4 +406,75 @@ fn select_window_measures_pinned_alignment_anchor() {
         "the built anchor is 48 px, but the extent uses {} px",
         list.offset_of(ANCHOR + 1) - list.offset_of(ANCHOR)
     );
+}
+
+#[test]
+fn select_window_can_close_with_its_highlight_scrolled_out() {
+    use gui::component::once;
+    use gui::events::NamedKey;
+    use gui::list::{ListState, virtual_each_in};
+    use primitives::listbox::Bound;
+    use primitives::select::{POPPER, Select};
+
+    const LAST: u64 = 999;
+    let open = Signal::new(true);
+    let chosen = Signal::new(None::<u64>);
+    let list = ListState::new(24.0);
+    let mut scene = Scenario::measuring(
+        move || {
+            once::component(move || {
+                let select = Select::new(Bound::new(chosen), Bound::new(open), Direction::Ltr);
+                let options: Rc<dyn Options<u64>> = Rc::new(options_fn(
+                    1_000,
+                    |_| Availability::Enabled,
+                    |index| format!("Option {index}").into(),
+                    |index| u64::try_from(index).ok(),
+                ));
+                select.set_options(list, Rc::new(move || Rc::clone(&options)), false, 24.0);
+                let window = virtual_each_in(
+                    &list,
+                    select,
+                    std::convert::identity,
+                    move |row| select.option(div().height(24.0), row, row.index_untracked()),
+                    move |viewport| select.viewport(viewport),
+                )
+                .width(180.0)
+                .height(160.0)
+                .role(gui::Role::GenericContainer);
+                select.trigger_bound(
+                    div()
+                        .width(180.0)
+                        .height(24.0)
+                        .child(select.content_bound(window, || POPPER.positioning())),
+                )
+            })
+            .into_element()
+        },
+        400,
+        300,
+        1.0,
+    )
+    .expect("select window");
+    scene.settle().expect("open");
+    scene.press(NamedKey::End, Default::default());
+    scene.settle().expect("last option revealed");
+    assert!(list.window().contains(&LAST));
+
+    scene.act("scroll away from the last option", || list.scroll_to_row(0));
+    scene.settle().expect("highlight pinned");
+    assert!(!list.window().contains(&LAST));
+    assert_eq!(list.pinned(), [LAST]);
+
+    scene.act("close", || open.set(false));
+    scene.settle().expect("closed with a pinned highlight");
+    assert!(scene.open_layers().is_empty());
+    assert_eq!(chosen.get_untracked(), None);
+
+    scene.act("reopen", || open.set(true));
+    scene.settle().expect("reopened at the first option");
+    assert!(list.window().contains(&0));
+    assert!(list.pinned().is_empty());
+    scene.press(NamedKey::Enter, Default::default());
+    scene.settle().expect("picked the first option");
+    assert_eq!(chosen.get_untracked(), Some(0));
 }

@@ -16,12 +16,12 @@ use std::rc::Rc;
 
 use gui::app::Scenario;
 use gui::component::{once, show};
+use gui::list::{ListState, virtual_each_in};
 use gui::prelude::*;
-use gui::{
-    Bind, Direction, Element, FocusHandle, Positioning, Side, SideAlign, Signal, div, on_cleanup, text, text_bound,
-};
+use gui::{Bind, Direction, Element, Positioning, Side, SideAlign, Signal, div, on_cleanup, text, text_bound};
 use primitives::Availability;
 use primitives::listbox::Bound;
+use primitives::listbox::{Options, options_fn};
 use primitives::select::Select;
 
 const FRUITS: [(&str, &str); 4] = [
@@ -62,50 +62,58 @@ fn fruit_select(value: Bind<Option<String>>, open: Bind<bool>, banana: Signal<St
             Direction::Ltr,
         );
         SELECT.set(Some(select));
-        select.keep_known();
-        let options = FRUITS.iter().map(|(v, l)| {
-            let (runs, cleanups) = (Rc::clone(&probes.runs), Rc::clone(&probes.cleanups));
-            let (v, l) = (*v, *l);
-            once::component(move || {
-                runs.set(runs.get() + 1);
-                let cleanups = Rc::clone(&cleanups);
-                on_cleanup(move || cleanups.set(cleanups.get() + 1));
-                let option = div().named("option").height(30.0).width(200.0);
-                if v == "banana" {
-                    select.item_bound(
-                        option.child(text_bound(move || banana.get())),
-                        v.to_owned(),
-                        move || Rc::from(banana.get()),
-                        FocusHandle::new(),
-                        Availability::Enabled,
-                    )
-                } else {
-                    select.item_bound(
-                        option.child(text(l)),
-                        v.to_owned(),
-                        Rc::<str>::from(l),
-                        FocusHandle::new(),
-                        Availability::Enabled,
-                    )
-                }
-            })
-            .into_element()
-        });
+        let state = ListState::new(30.0);
+        state.fit_rows(Some(120.0));
+        let source: Rc<dyn Options<String>> = Rc::new(options_fn(
+            FRUITS.len(),
+            |_| Availability::Enabled,
+            move |i| {
+                FRUITS.get(i).map_or("".into(), |&(v, label)| {
+                    if v == "banana" {
+                        banana.get().into()
+                    } else {
+                        label.into()
+                    }
+                })
+            },
+            |i| FRUITS.get(i).map(|&(v, _)| v.to_owned()),
+        ));
+        select.set_options(state, Rc::new(move || Rc::clone(&source)), false, 30.0);
+        let p = probes.clone();
+        let options = virtual_each_in(
+            &state,
+            select,
+            |i| i,
+            move |row| {
+                let Ok(i) = usize::try_from(row.index_untracked()) else {
+                    return div().into_element();
+                };
+                let Some(&(v, label)) = FRUITS.get(i) else {
+                    return div().into_element();
+                };
+                let (runs, cleanups) = (Rc::clone(&p.runs), Rc::clone(&p.cleanups));
+                once::component(move || {
+                    runs.set(runs.get() + 1);
+                    let cleanups = Rc::clone(&cleanups);
+                    on_cleanup(move || cleanups.set(cleanups.get() + 1));
+                    let option = div().named("option").height(30.0).width(200.0);
+                    let option = if v == "banana" {
+                        option.child(text_bound(move || banana.get()))
+                    } else {
+                        option.child(text(label))
+                    };
+                    select.option(option, row, v.to_owned()).aria_label(label)
+                })
+                .into_element()
+            },
+            move |d| select.viewport(d.named("viewport")),
+        );
         let list = div()
             .named("list")
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
             .width(200.0)
-            .child(
-                select.viewport(
-                    div()
-                        .named("viewport")
-                        .display(Display::Flex)
-                        .flex_direction(FlexDirection::Column)
-                        .children(options),
-                    false,
-                ),
-            );
+            .child(options);
         let below = Positioning::Anchored {
             side: Side::Bottom,
             align: SideAlign::Start,
@@ -221,7 +229,7 @@ fn a_label_edit_reaches_the_trigger_with_nothing_built_again() {
     act(&mut s, "rename", || banana.set("Plantain".to_owned()));
     assert!(trigger_shows(&s, "Plantain"), "the trigger follows the label");
     assert_eq!(probes.counts(), (4, 0));
-    assert_eq!(the_select().options().len(), 4);
+    assert_eq!(the_select().options().map(|o| o.len()).unwrap_or(0), 4);
 }
 
 /// Class 1 (panic part-way): the caller's `on_change` panics on a pick;
@@ -340,5 +348,9 @@ fn a_select_in_a_show_in_a_kept_panel() {
     act(&mut s, "inner on", || inner.set(true));
     assert_eq!(probes.counts(), (8, 4));
     assert!(trigger_shows(&s, "Banana"));
-    assert_eq!(the_select().options().len(), 4, "the new select knows its options");
+    assert_eq!(
+        the_select().options().map(|o| o.len()).unwrap_or(0),
+        4,
+        "the new select knows its options"
+    );
 }

@@ -930,7 +930,12 @@ fn probed_select(value: impl Into<Bind<Option<String>>>, open: Signal<bool>, pro
                     |(v, _)| *v,
                     move |c, r, row| {
                         let (v, l) = row.item_untracked();
-                        r.push(c.item(v, l).child(probes.probe(format!("probe {v}"))).finish());
+                        let probes = probes.clone();
+                        r.push(
+                            c.item(v, l)
+                                .body(move || vec![probes.probe(format!("probe {v}"))])
+                                .finish(),
+                        );
                         if v == "banana" {
                             r.push(c.separator());
                         }

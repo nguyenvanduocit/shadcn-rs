@@ -6665,12 +6665,8 @@ impl<'s, Kind> core::marker::Unpin for shadcn::ModalPanel<'s, Kind> where core::
 impl<'s, Kind> core::marker::Unpin for shadcn::ModalPanel<'s, Kind> where core::marker::PhantomData<Kind>: core::marker::Unpin
 impl<'s, Kind> core::marker::UnsafeUnpin for shadcn::ModalPanel<'s, Kind> where core::marker::PhantomData<Kind>: core::marker::UnsafeUnpin
 impl<'s, Kind> core::marker::UnsafeUnpin for shadcn::ModalPanel<'s, Kind> where core::marker::PhantomData<Kind>: core::marker::UnsafeUnpin
-impl<'s, M: shadcn::SelectModel> core::clone::Clone for shadcn::ContentCx<'s, M>
-impl<'s, M: shadcn::SelectModel> core::clone::Clone for shadcn::ContentCx<'s, M>
 impl<'s, M: shadcn::SelectModel> core::clone::Clone for shadcn::SelectCx<'s, M>
 impl<'s, M: shadcn::SelectModel> core::clone::Clone for shadcn::SelectCx<'s, M>
-impl<'s, M: shadcn::SelectModel> core::marker::Copy for shadcn::ContentCx<'s, M>
-impl<'s, M: shadcn::SelectModel> core::marker::Copy for shadcn::ContentCx<'s, M>
 impl<'s, M: shadcn::SelectModel> core::marker::Copy for shadcn::SelectCx<'s, M>
 impl<'s, M: shadcn::SelectModel> core::marker::Copy for shadcn::SelectCx<'s, M>
 impl<'s, M: shadcn::SelectModel> gui::styled::Fluent for shadcn::SelectContent<'s, M>
@@ -6687,64 +6683,62 @@ impl<'s, M: shadcn::SelectModel> shadcn::SelectCx<'s, M>
 impl<'s, M: shadcn::SelectModel> shadcn::SelectCx<'s, M>
 impl<'s, M: shadcn::SelectModel> shadcn::SelectItem<'s, M>
 impl<'s, M: shadcn::SelectModel> shadcn::SelectItem<'s, M>
-impl<'s, M: shadcn::SelectModel> shadcn::SelectItem<'s, M>
-impl<'s, M: shadcn::SelectModel> shadcn::SelectItem<'s, M>
 impl<'s, M: shadcn::SelectModel> shadcn::SelectSlots<'_, 's, M>
 impl<'s, M: shadcn::SelectModel> shadcn::SelectSlots<'_, 's, M>
-impl<'s, M> !core::marker::Send for shadcn::ContentCx<'s, M>
-impl<'s, M> !core::marker::Send for shadcn::ContentCx<'s, M>
 impl<'s, M> !core::marker::Send for shadcn::SelectContent<'s, M>
 impl<'s, M> !core::marker::Send for shadcn::SelectContent<'s, M>
 impl<'s, M> !core::marker::Send for shadcn::SelectCx<'s, M>
 impl<'s, M> !core::marker::Send for shadcn::SelectCx<'s, M>
 impl<'s, M> !core::marker::Send for shadcn::SelectItem<'s, M>
 impl<'s, M> !core::marker::Send for shadcn::SelectItem<'s, M>
-impl<'s, M> !core::marker::Sync for shadcn::ContentCx<'s, M>
-impl<'s, M> !core::marker::Sync for shadcn::ContentCx<'s, M>
 impl<'s, M> !core::marker::Sync for shadcn::SelectContent<'s, M>
 impl<'s, M> !core::marker::Sync for shadcn::SelectContent<'s, M>
 impl<'s, M> !core::marker::Sync for shadcn::SelectCx<'s, M>
 impl<'s, M> !core::marker::Sync for shadcn::SelectCx<'s, M>
 impl<'s, M> !core::marker::Sync for shadcn::SelectItem<'s, M>
 impl<'s, M> !core::marker::Sync for shadcn::SelectItem<'s, M>
-impl<'s, M> !core::panic::unwind_safe::RefUnwindSafe for shadcn::ContentCx<'s, M>
-impl<'s, M> !core::panic::unwind_safe::RefUnwindSafe for shadcn::ContentCx<'s, M>
 impl<'s, M> !core::panic::unwind_safe::RefUnwindSafe for shadcn::SelectContent<'s, M>
 impl<'s, M> !core::panic::unwind_safe::RefUnwindSafe for shadcn::SelectContent<'s, M>
 impl<'s, M> !core::panic::unwind_safe::RefUnwindSafe for shadcn::SelectItem<'s, M>
 impl<'s, M> !core::panic::unwind_safe::RefUnwindSafe for shadcn::SelectItem<'s, M>
-impl<'s, M> !core::panic::unwind_safe::UnwindSafe for shadcn::ContentCx<'s, M>
-impl<'s, M> !core::panic::unwind_safe::UnwindSafe for shadcn::ContentCx<'s, M>
 impl<'s, M> !core::panic::unwind_safe::UnwindSafe for shadcn::SelectContent<'s, M>
 impl<'s, M> !core::panic::unwind_safe::UnwindSafe for shadcn::SelectContent<'s, M>
 impl<'s, M> !core::panic::unwind_safe::UnwindSafe for shadcn::SelectItem<'s, M>
 impl<'s, M> !core::panic::unwind_safe::UnwindSafe for shadcn::SelectItem<'s, M>
-impl<'s, M> core::marker::Freeze for shadcn::ContentCx<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::Freeze
-impl<'s, M> core::marker::Freeze for shadcn::ContentCx<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::Freeze
+impl<'s, M> core::marker::Freeze for shadcn::ContentCx<'s, M> where core::marker::PhantomData<M>: core::marker::Freeze
+impl<'s, M> core::marker::Freeze for shadcn::ContentCx<'s, M> where core::marker::PhantomData<M>: core::marker::Freeze
 impl<'s, M> core::marker::Freeze for shadcn::SelectContent<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::Freeze, alloc::boxed::Box<dyn core::ops::function::FnOnce(primitives::select::Select<alloc::string::String, M>, shadcn::SelectPosition) -> gui::element::Node<alloc::vec::Vec<gui::element::Element>>>: core::marker::Freeze
 impl<'s, M> core::marker::Freeze for shadcn::SelectContent<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::Freeze, alloc::boxed::Box<dyn core::ops::function::FnOnce(primitives::select::Select<alloc::string::String, M>, shadcn::SelectPosition) -> gui::element::Node<alloc::vec::Vec<gui::element::Element>>>: core::marker::Freeze
 impl<'s, M> core::marker::Freeze for shadcn::SelectCx<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::Freeze
 impl<'s, M> core::marker::Freeze for shadcn::SelectCx<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::Freeze
 impl<'s, M> core::marker::Freeze for shadcn::SelectItem<'s, M> where shadcn::ContentCx<'s, M>: core::marker::Freeze
 impl<'s, M> core::marker::Freeze for shadcn::SelectItem<'s, M> where shadcn::ContentCx<'s, M>: core::marker::Freeze
-impl<'s, M> core::marker::Unpin for shadcn::ContentCx<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::Unpin
-impl<'s, M> core::marker::Unpin for shadcn::ContentCx<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::Unpin
+impl<'s, M> core::marker::Send for shadcn::ContentCx<'s, M> where core::marker::PhantomData<M>: core::marker::Send
+impl<'s, M> core::marker::Send for shadcn::ContentCx<'s, M> where core::marker::PhantomData<M>: core::marker::Send
+impl<'s, M> core::marker::Sync for shadcn::ContentCx<'s, M> where core::marker::PhantomData<M>: core::marker::Sync
+impl<'s, M> core::marker::Sync for shadcn::ContentCx<'s, M> where core::marker::PhantomData<M>: core::marker::Sync
+impl<'s, M> core::marker::Unpin for shadcn::ContentCx<'s, M> where core::marker::PhantomData<M>: core::marker::Unpin
+impl<'s, M> core::marker::Unpin for shadcn::ContentCx<'s, M> where core::marker::PhantomData<M>: core::marker::Unpin
 impl<'s, M> core::marker::Unpin for shadcn::SelectContent<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::Unpin, alloc::boxed::Box<dyn core::ops::function::FnOnce(primitives::select::Select<alloc::string::String, M>, shadcn::SelectPosition) -> gui::element::Node<alloc::vec::Vec<gui::element::Element>>>: core::marker::Unpin
 impl<'s, M> core::marker::Unpin for shadcn::SelectContent<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::Unpin, alloc::boxed::Box<dyn core::ops::function::FnOnce(primitives::select::Select<alloc::string::String, M>, shadcn::SelectPosition) -> gui::element::Node<alloc::vec::Vec<gui::element::Element>>>: core::marker::Unpin
 impl<'s, M> core::marker::Unpin for shadcn::SelectCx<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::Unpin
 impl<'s, M> core::marker::Unpin for shadcn::SelectCx<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::Unpin
 impl<'s, M> core::marker::Unpin for shadcn::SelectItem<'s, M> where shadcn::ContentCx<'s, M>: core::marker::Unpin
 impl<'s, M> core::marker::Unpin for shadcn::SelectItem<'s, M> where shadcn::ContentCx<'s, M>: core::marker::Unpin
-impl<'s, M> core::marker::UnsafeUnpin for shadcn::ContentCx<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::UnsafeUnpin
-impl<'s, M> core::marker::UnsafeUnpin for shadcn::ContentCx<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::UnsafeUnpin
+impl<'s, M> core::marker::UnsafeUnpin for shadcn::ContentCx<'s, M> where core::marker::PhantomData<M>: core::marker::UnsafeUnpin
+impl<'s, M> core::marker::UnsafeUnpin for shadcn::ContentCx<'s, M> where core::marker::PhantomData<M>: core::marker::UnsafeUnpin
 impl<'s, M> core::marker::UnsafeUnpin for shadcn::SelectContent<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::UnsafeUnpin, alloc::boxed::Box<dyn core::ops::function::FnOnce(primitives::select::Select<alloc::string::String, M>, shadcn::SelectPosition) -> gui::element::Node<alloc::vec::Vec<gui::element::Element>>>: core::marker::UnsafeUnpin
 impl<'s, M> core::marker::UnsafeUnpin for shadcn::SelectContent<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::UnsafeUnpin, alloc::boxed::Box<dyn core::ops::function::FnOnce(primitives::select::Select<alloc::string::String, M>, shadcn::SelectPosition) -> gui::element::Node<alloc::vec::Vec<gui::element::Element>>>: core::marker::UnsafeUnpin
 impl<'s, M> core::marker::UnsafeUnpin for shadcn::SelectCx<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::UnsafeUnpin
 impl<'s, M> core::marker::UnsafeUnpin for shadcn::SelectCx<'s, M> where primitives::select::Select<alloc::string::String, M>: core::marker::UnsafeUnpin
 impl<'s, M> core::marker::UnsafeUnpin for shadcn::SelectItem<'s, M> where shadcn::ContentCx<'s, M>: core::marker::UnsafeUnpin
 impl<'s, M> core::marker::UnsafeUnpin for shadcn::SelectItem<'s, M> where shadcn::ContentCx<'s, M>: core::marker::UnsafeUnpin
+impl<'s, M> core::panic::unwind_safe::RefUnwindSafe for shadcn::ContentCx<'s, M> where core::marker::PhantomData<M>: core::panic::unwind_safe::RefUnwindSafe
+impl<'s, M> core::panic::unwind_safe::RefUnwindSafe for shadcn::ContentCx<'s, M> where core::marker::PhantomData<M>: core::panic::unwind_safe::RefUnwindSafe
 impl<'s, M> core::panic::unwind_safe::RefUnwindSafe for shadcn::SelectCx<'s, M> where primitives::select::Select<alloc::string::String, M>: core::panic::unwind_safe::RefUnwindSafe
 impl<'s, M> core::panic::unwind_safe::RefUnwindSafe for shadcn::SelectCx<'s, M> where primitives::select::Select<alloc::string::String, M>: core::panic::unwind_safe::RefUnwindSafe
+impl<'s, M> core::panic::unwind_safe::UnwindSafe for shadcn::ContentCx<'s, M> where core::marker::PhantomData<M>: core::panic::unwind_safe::UnwindSafe
+impl<'s, M> core::panic::unwind_safe::UnwindSafe for shadcn::ContentCx<'s, M> where core::marker::PhantomData<M>: core::panic::unwind_safe::UnwindSafe
 impl<'s, M> core::panic::unwind_safe::UnwindSafe for shadcn::SelectCx<'s, M> where primitives::select::Select<alloc::string::String, M>: core::panic::unwind_safe::UnwindSafe
 impl<'s, M> core::panic::unwind_safe::UnwindSafe for shadcn::SelectCx<'s, M> where primitives::select::Select<alloc::string::String, M>: core::panic::unwind_safe::UnwindSafe
 impl<'s, Parent> !core::marker::Send for shadcn::part::ScopedPart<'s, Parent>
@@ -6892,6 +6886,8 @@ impl<'s> !core::marker::Send for shadcn::HoverPanel<'s>
 impl<'s> !core::marker::Send for shadcn::HoverPanel<'s>
 impl<'s> !core::marker::Send for shadcn::NavigationPanel<'s>
 impl<'s> !core::marker::Send for shadcn::NavigationPanel<'s>
+impl<'s> !core::marker::Send for shadcn::OptionPart<'s>
+impl<'s> !core::marker::Send for shadcn::OptionPart<'s>
 impl<'s> !core::marker::Send for shadcn::PopoverPanel<'s>
 impl<'s> !core::marker::Send for shadcn::PopoverPanel<'s>
 impl<'s> !core::marker::Send for shadcn::ResizableCx<'s>
@@ -6930,6 +6926,8 @@ impl<'s> !core::marker::Sync for shadcn::HoverPanel<'s>
 impl<'s> !core::marker::Sync for shadcn::HoverPanel<'s>
 impl<'s> !core::marker::Sync for shadcn::NavigationPanel<'s>
 impl<'s> !core::marker::Sync for shadcn::NavigationPanel<'s>
+impl<'s> !core::marker::Sync for shadcn::OptionPart<'s>
+impl<'s> !core::marker::Sync for shadcn::OptionPart<'s>
 impl<'s> !core::marker::Sync for shadcn::PopoverPanel<'s>
 impl<'s> !core::marker::Sync for shadcn::PopoverPanel<'s>
 impl<'s> !core::marker::Sync for shadcn::ResizableCx<'s>
@@ -6956,6 +6954,8 @@ impl<'s> !core::panic::unwind_safe::RefUnwindSafe for shadcn::EmptyHeader<'s>
 impl<'s> !core::panic::unwind_safe::RefUnwindSafe for shadcn::EmptyHeader<'s>
 impl<'s> !core::panic::unwind_safe::RefUnwindSafe for shadcn::HoverPanel<'s>
 impl<'s> !core::panic::unwind_safe::RefUnwindSafe for shadcn::HoverPanel<'s>
+impl<'s> !core::panic::unwind_safe::RefUnwindSafe for shadcn::OptionPart<'s>
+impl<'s> !core::panic::unwind_safe::RefUnwindSafe for shadcn::OptionPart<'s>
 impl<'s> !core::panic::unwind_safe::RefUnwindSafe for shadcn::PopoverPanel<'s>
 impl<'s> !core::panic::unwind_safe::RefUnwindSafe for shadcn::PopoverPanel<'s>
 impl<'s> !core::panic::unwind_safe::UnwindSafe for shadcn::AccordionItem<'s>
@@ -6974,6 +6974,8 @@ impl<'s> !core::panic::unwind_safe::UnwindSafe for shadcn::EmptyHeader<'s>
 impl<'s> !core::panic::unwind_safe::UnwindSafe for shadcn::EmptyHeader<'s>
 impl<'s> !core::panic::unwind_safe::UnwindSafe for shadcn::HoverPanel<'s>
 impl<'s> !core::panic::unwind_safe::UnwindSafe for shadcn::HoverPanel<'s>
+impl<'s> !core::panic::unwind_safe::UnwindSafe for shadcn::OptionPart<'s>
+impl<'s> !core::panic::unwind_safe::UnwindSafe for shadcn::OptionPart<'s>
 impl<'s> !core::panic::unwind_safe::UnwindSafe for shadcn::PopoverPanel<'s>
 impl<'s> !core::panic::unwind_safe::UnwindSafe for shadcn::PopoverPanel<'s>
 impl<'s> core::clone::Clone for shadcn::BreadcrumbCx<'s>
@@ -7038,6 +7040,8 @@ impl<'s> core::marker::Freeze for shadcn::HoverPanel<'s>
 impl<'s> core::marker::Freeze for shadcn::HoverPanel<'s>
 impl<'s> core::marker::Freeze for shadcn::NavigationPanel<'s>
 impl<'s> core::marker::Freeze for shadcn::NavigationPanel<'s>
+impl<'s> core::marker::Freeze for shadcn::OptionPart<'s>
+impl<'s> core::marker::Freeze for shadcn::OptionPart<'s>
 impl<'s> core::marker::Freeze for shadcn::PopoverPanel<'s>
 impl<'s> core::marker::Freeze for shadcn::PopoverPanel<'s>
 impl<'s> core::marker::Freeze for shadcn::QuestionParts<'s>
@@ -7100,6 +7104,8 @@ impl<'s> core::marker::Unpin for shadcn::HoverPanel<'s>
 impl<'s> core::marker::Unpin for shadcn::HoverPanel<'s>
 impl<'s> core::marker::Unpin for shadcn::NavigationPanel<'s>
 impl<'s> core::marker::Unpin for shadcn::NavigationPanel<'s>
+impl<'s> core::marker::Unpin for shadcn::OptionPart<'s>
+impl<'s> core::marker::Unpin for shadcn::OptionPart<'s>
 impl<'s> core::marker::Unpin for shadcn::PopoverPanel<'s>
 impl<'s> core::marker::Unpin for shadcn::PopoverPanel<'s>
 impl<'s> core::marker::Unpin for shadcn::QuestionParts<'s>
@@ -7146,6 +7152,8 @@ impl<'s> core::marker::UnsafeUnpin for shadcn::HoverPanel<'s>
 impl<'s> core::marker::UnsafeUnpin for shadcn::HoverPanel<'s>
 impl<'s> core::marker::UnsafeUnpin for shadcn::NavigationPanel<'s>
 impl<'s> core::marker::UnsafeUnpin for shadcn::NavigationPanel<'s>
+impl<'s> core::marker::UnsafeUnpin for shadcn::OptionPart<'s>
+impl<'s> core::marker::UnsafeUnpin for shadcn::OptionPart<'s>
 impl<'s> core::marker::UnsafeUnpin for shadcn::PopoverPanel<'s>
 impl<'s> core::marker::UnsafeUnpin for shadcn::PopoverPanel<'s>
 impl<'s> core::marker::UnsafeUnpin for shadcn::QuestionParts<'s>
@@ -7627,6 +7635,10 @@ impl<M: primitives::listbox::Choice<alloc::string::String> + core::fmt::Debug> s
 impl<M: primitives::listbox::Choice<alloc::string::String> + core::fmt::Debug> shadcn::SelectModel for M
 impl<M: primitives::toggle_group::Pressing<alloc::string::String> + core::default::Default + core::fmt::Debug> shadcn::ToggleGroupModel for M
 impl<M: primitives::toggle_group::Pressing<alloc::string::String> + core::default::Default + core::fmt::Debug> shadcn::ToggleGroupModel for M
+impl<M: shadcn::SelectModel> core::clone::Clone for shadcn::ContentCx<'_, M>
+impl<M: shadcn::SelectModel> core::clone::Clone for shadcn::ContentCx<'_, M>
+impl<M: shadcn::SelectModel> core::marker::Copy for shadcn::ContentCx<'_, M>
+impl<M: shadcn::SelectModel> core::marker::Copy for shadcn::ContentCx<'_, M>
 impl<M: shadcn::SelectModel> gui::element::IntoElement for shadcn::ComboboxRoot<M>
 impl<M: shadcn::SelectModel> gui::element::IntoElement for shadcn::ComboboxRoot<M>
 impl<M: shadcn::SelectModel> gui::element::IntoElement for shadcn::SelectRoot<M>
@@ -7796,10 +7808,24 @@ impl<V, K> !core::panic::unwind_safe::UnwindSafe for shadcn::CalendarRoot<V, K>
 impl<V, K> !core::panic::unwind_safe::UnwindSafe for shadcn::CalendarRoot<V, K>
 impl<V, K> core::marker::Freeze for shadcn::CalendarRoot<V, K> where gui::component::Bind<V>: core::marker::Freeze, core::option::Option<Prop<V>>: core::marker::Freeze, K: core::marker::Freeze
 impl<V, K> core::marker::Freeze for shadcn::CalendarRoot<V, K> where gui::component::Bind<V>: core::marker::Freeze, core::option::Option<Prop<V>>: core::marker::Freeze, K: core::marker::Freeze
+impl<V, K> core::marker::Freeze for shadcn::SelectRow<V, K> where V: core::marker::Freeze, K: core::marker::Freeze
+impl<V, K> core::marker::Freeze for shadcn::SelectRow<V, K> where V: core::marker::Freeze, K: core::marker::Freeze
+impl<V, K> core::marker::Send for shadcn::SelectRow<V, K> where V: core::marker::Send, K: core::marker::Send
+impl<V, K> core::marker::Send for shadcn::SelectRow<V, K> where V: core::marker::Send, K: core::marker::Send
+impl<V, K> core::marker::Sync for shadcn::SelectRow<V, K> where V: core::marker::Sync, K: core::marker::Sync
+impl<V, K> core::marker::Sync for shadcn::SelectRow<V, K> where V: core::marker::Sync, K: core::marker::Sync
 impl<V, K> core::marker::Unpin for shadcn::CalendarRoot<V, K> where gui::component::Bind<V>: core::marker::Unpin, core::option::Option<Prop<V>>: core::marker::Unpin, K: core::marker::Unpin
 impl<V, K> core::marker::Unpin for shadcn::CalendarRoot<V, K> where gui::component::Bind<V>: core::marker::Unpin, core::option::Option<Prop<V>>: core::marker::Unpin, K: core::marker::Unpin
+impl<V, K> core::marker::Unpin for shadcn::SelectRow<V, K> where V: core::marker::Unpin, K: core::marker::Unpin
+impl<V, K> core::marker::Unpin for shadcn::SelectRow<V, K> where V: core::marker::Unpin, K: core::marker::Unpin
 impl<V, K> core::marker::UnsafeUnpin for shadcn::CalendarRoot<V, K> where gui::component::Bind<V>: core::marker::UnsafeUnpin, core::option::Option<Prop<V>>: core::marker::UnsafeUnpin, K: core::marker::UnsafeUnpin
 impl<V, K> core::marker::UnsafeUnpin for shadcn::CalendarRoot<V, K> where gui::component::Bind<V>: core::marker::UnsafeUnpin, core::option::Option<Prop<V>>: core::marker::UnsafeUnpin, K: core::marker::UnsafeUnpin
+impl<V, K> core::marker::UnsafeUnpin for shadcn::SelectRow<V, K> where V: core::marker::UnsafeUnpin, K: core::marker::UnsafeUnpin
+impl<V, K> core::marker::UnsafeUnpin for shadcn::SelectRow<V, K> where V: core::marker::UnsafeUnpin, K: core::marker::UnsafeUnpin
+impl<V, K> core::panic::unwind_safe::RefUnwindSafe for shadcn::SelectRow<V, K> where V: core::panic::unwind_safe::RefUnwindSafe, K: core::panic::unwind_safe::RefUnwindSafe
+impl<V, K> core::panic::unwind_safe::RefUnwindSafe for shadcn::SelectRow<V, K> where V: core::panic::unwind_safe::RefUnwindSafe, K: core::panic::unwind_safe::RefUnwindSafe
+impl<V, K> core::panic::unwind_safe::UnwindSafe for shadcn::SelectRow<V, K> where V: core::panic::unwind_safe::UnwindSafe, K: core::panic::unwind_safe::UnwindSafe
+impl<V, K> core::panic::unwind_safe::UnwindSafe for shadcn::SelectRow<V, K> where V: core::panic::unwind_safe::UnwindSafe, K: core::panic::unwind_safe::UnwindSafe
 impl<V: 'static, K> gui::styled::Fluent for shadcn::CalendarRoot<V, K>
 impl<V: 'static, K> gui::styled::Fluent for shadcn::CalendarRoot<V, K>
 impl<V: 'static, K> gui::styled::Styled for shadcn::CalendarRoot<V, K>
@@ -7808,6 +7834,8 @@ impl<V: core::clone::Clone + 'static, K: core::clone::Clone> core::clone::Clone 
 impl<V: core::clone::Clone + 'static, K: core::clone::Clone> core::clone::Clone for shadcn::CalendarRoot<V, K>
 impl<V: core::clone::Clone + core::default::Default + core::cmp::PartialEq + 'static, K> shadcn::CalendarRoot<V, K>
 impl<V: core::clone::Clone + core::default::Default + core::cmp::PartialEq + 'static, K> shadcn::CalendarRoot<V, K>
+impl<V: core::clone::Clone, K: core::clone::Clone> shadcn::SelectRow<V, K>
+impl<V: core::clone::Clone, K: core::clone::Clone> shadcn::SelectRow<V, K>
 impl<V> shadcn::MenuEntry<primitives::dropdown_menu::DropdownMenu, V>
 impl<V> shadcn::MenuEntry<primitives::dropdown_menu::DropdownMenu, V>
 pub const fn shadcn::AttachmentProps::orientation(self, shadcn::AttachmentOrientation) -> Self
@@ -9183,8 +9211,8 @@ pub fn shadcn::CommandRoot::search(self, impl core::convert::Into<gui::component
 pub fn shadcn::CommandRoot::search(self, impl core::convert::Into<gui::component::Model<alloc::string::String>>) -> Self
 pub fn shadcn::CommandRoot::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
 pub fn shadcn::CommandRoot::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
-pub fn shadcn::ContentCx<'s, M>::clone(&self) -> Self
-pub fn shadcn::ContentCx<'s, M>::clone(&self) -> Self
+pub fn shadcn::ContentCx<'_, M>::clone(&self) -> Self
+pub fn shadcn::ContentCx<'_, M>::clone(&self) -> Self
 pub fn shadcn::ContentCx<'s, M>::group<L>(self, impl gui::value::IntoValue<alloc::string::String, L>, impl for<'g> core::ops::function::FnOnce(shadcn::ContentCx<'g, M>, &mut shadcn::SelectSlots<'_, 'g, M>)) -> shadcn::OptionPart<'s>
 pub fn shadcn::ContentCx<'s, M>::group<L>(self, impl gui::value::IntoValue<alloc::string::String, L>, impl for<'g> core::ops::function::FnOnce(shadcn::ContentCx<'g, M>, &mut shadcn::SelectSlots<'_, 'g, M>)) -> shadcn::OptionPart<'s>
 pub fn shadcn::ContentCx<'s, M>::item<L>(self, impl core::convert::Into<alloc::string::String>, impl gui::value::IntoValue<alloc::string::String, L>) -> shadcn::SelectItem<'s, M>
@@ -10460,6 +10488,8 @@ pub fn shadcn::SelectCx<'s, M>::clone(&self) -> Self
 pub fn shadcn::SelectCx<'s, M>::clone(&self) -> Self
 pub fn shadcn::SelectCx<'s, M>::content(self, impl for<'c> core::ops::function::FnOnce(shadcn::ContentCx<'c, M>) -> alloc::vec::Vec<shadcn::OptionPart<'c>> + 'static) -> shadcn::SelectContent<'s, M>
 pub fn shadcn::SelectCx<'s, M>::content(self, impl for<'c> core::ops::function::FnOnce(shadcn::ContentCx<'c, M>) -> alloc::vec::Vec<shadcn::OptionPart<'c>> + 'static) -> shadcn::SelectContent<'s, M>
+pub fn shadcn::SelectCx<'s, M>::content_indexed(self, impl core::ops::function::Fn() -> alloc::rc::Rc<dyn primitives::listbox::Options<alloc::string::String>> + 'static, impl core::ops::function::Fn(alloc::string::String) -> alloc::vec::Vec<gui::element::Element> + 'static) -> shadcn::SelectContent<'s, M>
+pub fn shadcn::SelectCx<'s, M>::content_indexed(self, impl core::ops::function::Fn() -> alloc::rc::Rc<dyn primitives::listbox::Options<alloc::string::String>> + 'static, impl core::ops::function::Fn(alloc::string::String) -> alloc::vec::Vec<gui::element::Element> + 'static) -> shadcn::SelectContent<'s, M>
 pub fn shadcn::SelectCx<'s, M>::content_layout(self, impl for<'c> core::ops::function::FnOnce(shadcn::ContentCx<'c, M>, &mut shadcn::SelectSlots<'_, 'c, M>) + 'static) -> shadcn::SelectContent<'s, M>
 pub fn shadcn::SelectCx<'s, M>::content_layout(self, impl for<'c> core::ops::function::FnOnce(shadcn::ContentCx<'c, M>, &mut shadcn::SelectSlots<'_, 'c, M>) + 'static) -> shadcn::SelectContent<'s, M>
 pub fn shadcn::SelectCx<'s, M>::display(self, impl shadcn::part::PartContent) -> shadcn::SelectPart<'s>
@@ -10478,8 +10508,8 @@ pub fn shadcn::SelectEvent::keep_open(&self)
 pub fn shadcn::SelectEvent::keep_open(&self)
 pub fn shadcn::SelectEvent::kept_open(&self) -> bool
 pub fn shadcn::SelectEvent::kept_open(&self) -> bool
-pub fn shadcn::SelectItem<'s, M>::child(self, impl shadcn::part::PartContent) -> Self
-pub fn shadcn::SelectItem<'s, M>::child(self, impl shadcn::part::PartContent) -> Self
+pub fn shadcn::SelectItem<'s, M>::body(self, impl core::ops::function::Fn() -> alloc::vec::Vec<gui::element::Element> + 'static) -> Self
+pub fn shadcn::SelectItem<'s, M>::body(self, impl core::ops::function::Fn() -> alloc::vec::Vec<gui::element::Element> + 'static) -> Self
 pub fn shadcn::SelectItem<'s, M>::class(self, impl core::ops::function::Fn(gui::element::Div) -> gui::element::Div + 'static) -> Self
 pub fn shadcn::SelectItem<'s, M>::class(self, impl core::ops::function::Fn(gui::element::Div) -> gui::element::Div + 'static) -> Self
 pub fn shadcn::SelectItem<'s, M>::disabled<K>(self, impl gui::value::IntoValue<bool, K>) -> Self
@@ -10520,6 +10550,12 @@ pub fn shadcn::SelectRoot<M>::size(self, shadcn::SelectSize) -> Self
 pub fn shadcn::SelectRoot<M>::size(self, shadcn::SelectSize) -> Self
 pub fn shadcn::SelectRoot<M>::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
 pub fn shadcn::SelectRoot<M>::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
+pub fn shadcn::SelectRow<V, K>::item(&self) -> V
+pub fn shadcn::SelectRow<V, K>::item(&self) -> V
+pub fn shadcn::SelectRow<V, K>::item_untracked(&self) -> V
+pub fn shadcn::SelectRow<V, K>::item_untracked(&self) -> V
+pub fn shadcn::SelectRow<V, K>::key(&self) -> K
+pub fn shadcn::SelectRow<V, K>::key(&self) -> K
 pub fn shadcn::SelectSize::assert_fields_are_eq(&self)
 pub fn shadcn::SelectSize::assert_fields_are_eq(&self)
 pub fn shadcn::SelectSize::clone(&self) -> shadcn::SelectSize
@@ -10530,10 +10566,10 @@ pub fn shadcn::SelectSize::eq(&self, &shadcn::SelectSize) -> bool
 pub fn shadcn::SelectSize::eq(&self, &shadcn::SelectSize) -> bool
 pub fn shadcn::SelectSize::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn shadcn::SelectSize::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn shadcn::SelectSlots<'_, 's, M>::dynamic<K: core::clone::Clone + core::cmp::Eq + core::fmt::Debug + 'static>(&mut self, impl core::ops::function::Fn() -> K + 'static, impl for<'r> core::ops::function::Fn(shadcn::ContentCx<'r, M>, &mut shadcn::SelectSlots<'_, 'r, M>, &K) + 'static)
-pub fn shadcn::SelectSlots<'_, 's, M>::dynamic<K: core::clone::Clone + core::cmp::Eq + core::fmt::Debug + 'static>(&mut self, impl core::ops::function::Fn() -> K + 'static, impl for<'r> core::ops::function::Fn(shadcn::ContentCx<'r, M>, &mut shadcn::SelectSlots<'_, 'r, M>, &K) + 'static)
-pub fn shadcn::SelectSlots<'_, 's, M>::each<V, K>(&mut self, impl core::ops::function::Fn() -> alloc::vec::Vec<V> + 'static, impl core::ops::function::Fn(&V) -> K + 'static, impl for<'r> core::ops::function::Fn(shadcn::ContentCx<'r, M>, &mut shadcn::SelectSlots<'_, 'r, M>, gui::component::control::Row<V, K>) + 'static) where V: core::clone::Clone + core::cmp::Eq + 'static, K: core::clone::Clone + core::cmp::Eq + core::hash::Hash + core::fmt::Debug + 'static
-pub fn shadcn::SelectSlots<'_, 's, M>::each<V, K>(&mut self, impl core::ops::function::Fn() -> alloc::vec::Vec<V> + 'static, impl core::ops::function::Fn(&V) -> K + 'static, impl for<'r> core::ops::function::Fn(shadcn::ContentCx<'r, M>, &mut shadcn::SelectSlots<'_, 'r, M>, gui::component::control::Row<V, K>) + 'static) where V: core::clone::Clone + core::cmp::Eq + 'static, K: core::clone::Clone + core::cmp::Eq + core::hash::Hash + core::fmt::Debug + 'static
+pub fn shadcn::SelectSlots<'_, 's, M>::dynamic<K: core::hash::Hash + 'static>(&mut self, impl core::ops::function::Fn() -> K + 'static, impl for<'r> core::ops::function::Fn(shadcn::ContentCx<'r, M>, &mut shadcn::SelectSlots<'_, 'r, M>, &K) + 'static)
+pub fn shadcn::SelectSlots<'_, 's, M>::dynamic<K: core::hash::Hash + 'static>(&mut self, impl core::ops::function::Fn() -> K + 'static, impl for<'r> core::ops::function::Fn(shadcn::ContentCx<'r, M>, &mut shadcn::SelectSlots<'_, 'r, M>, &K) + 'static)
+pub fn shadcn::SelectSlots<'_, 's, M>::each<V, K>(&mut self, impl core::ops::function::Fn() -> alloc::vec::Vec<V> + 'static, impl core::ops::function::Fn(&V) -> K + 'static, impl for<'r> core::ops::function::Fn(shadcn::ContentCx<'r, M>, &mut shadcn::SelectSlots<'_, 'r, M>, shadcn::SelectRow<V, K>) + 'static) where V: core::clone::Clone + 'static, K: core::clone::Clone + core::hash::Hash + 'static
+pub fn shadcn::SelectSlots<'_, 's, M>::each<V, K>(&mut self, impl core::ops::function::Fn() -> alloc::vec::Vec<V> + 'static, impl core::ops::function::Fn(&V) -> K + 'static, impl for<'r> core::ops::function::Fn(shadcn::ContentCx<'r, M>, &mut shadcn::SelectSlots<'_, 'r, M>, shadcn::SelectRow<V, K>) + 'static) where V: core::clone::Clone + 'static, K: core::clone::Clone + core::hash::Hash + 'static
 pub fn shadcn::SelectSlots<'_, 's, M>::push(&mut self, shadcn::OptionPart<'s>)
 pub fn shadcn::SelectSlots<'_, 's, M>::push(&mut self, shadcn::OptionPart<'s>)
 pub fn shadcn::SelectSlots<'_, 's, M>::show(&mut self, impl core::ops::function::Fn() -> bool + 'static, impl for<'r> core::ops::function::Fn(shadcn::ContentCx<'r, M>, &mut shadcn::SelectSlots<'_, 'r, M>) + 'static)
@@ -13815,6 +13851,7 @@ pub struct shadcn::NavigationPanel<'s>
 pub struct shadcn::NavigationRoot
 pub struct shadcn::NumberFieldParts<'a>
 pub struct shadcn::NumberFieldRoot
+pub struct shadcn::OptionPart<'s>
 pub struct shadcn::PaginationCx<'a>
 pub struct shadcn::PinInputRoot
 pub struct shadcn::PopoverPanel<'s>
@@ -13843,6 +13880,7 @@ pub struct shadcn::SelectCx<'s, M: shadcn::SelectModel>
 pub struct shadcn::SelectEvent
 pub struct shadcn::SelectItem<'s, M: shadcn::SelectModel>
 pub struct shadcn::SelectRoot<M: shadcn::SelectModel>
+pub struct shadcn::SelectRow<V, K>
 pub struct shadcn::SelectSlots<'lay, 's, M: shadcn::SelectModel>
 pub struct shadcn::Shimmer
 pub struct shadcn::SidebarCx<'s>
@@ -13981,10 +14019,12 @@ pub struct shadcn::range_calendar::RangeCalendarSettings(_)
 pub struct shadcn::resizable::ResizableCx<'s>
 pub struct shadcn::scroll_area::ScrollAreaRoot
 pub struct shadcn::select::ContentCx<'s, M: shadcn::SelectModel>
+pub struct shadcn::select::OptionPart<'s>
 pub struct shadcn::select::SelectContent<'s, M: shadcn::SelectModel>
 pub struct shadcn::select::SelectCx<'s, M: shadcn::SelectModel>
 pub struct shadcn::select::SelectItem<'s, M: shadcn::SelectModel>
 pub struct shadcn::select::SelectRoot<M: shadcn::SelectModel>
+pub struct shadcn::select::SelectRow<V, K>
 pub struct shadcn::select::SelectSlots<'lay, 's, M: shadcn::SelectModel>
 pub struct shadcn::shimmer::Shimmer
 pub struct shadcn::sidebar::SidebarCx<'s>
@@ -14047,7 +14087,6 @@ pub type shadcn::Colors::Target = shadcn::theme::Palette<gui::color::Color>
 pub type shadcn::FilledCardSection<'s> = shadcn::part::ScopedPart<'s, shadcn::CardScope>
 pub type shadcn::MenuScope::Family
 pub type shadcn::NavigationPanelPart<'s> = shadcn::part::ScopedPart<'s, primitives::navigation_menu::NavigationMenuItem>
-pub type shadcn::OptionPart<'s> = shadcn::part::ScopedPart<'s, shadcn::OptionsParent>
 pub type shadcn::QuestionnaireCardPart<'s, 'p, K> = shadcn::QuestionnaireNode<'s, shadcn::base_parts::Parts<'p, K>>
 pub type shadcn::RangeCalendarPicker = shadcn::CalendarRoot<primitives::range_calendar::DateRange, shadcn::RangeCalendarSettings>
 pub type shadcn::ResizablePart<'s> = shadcn::part::ScopedPart<'s, shadcn::ResizableParent>
@@ -14074,7 +14113,6 @@ pub type shadcn::navigation_menu::NavigationPanelPart<'s> = shadcn::part::Scoped
 pub type shadcn::questionnaire::QuestionnaireCardPart<'s, 'p, K> = shadcn::QuestionnaireNode<'s, shadcn::base_parts::Parts<'p, K>>
 pub type shadcn::range_calendar::RangeCalendarPicker = shadcn::CalendarRoot<primitives::range_calendar::DateRange, shadcn::RangeCalendarSettings>
 pub type shadcn::resizable::ResizablePart<'s> = shadcn::part::ScopedPart<'s, shadcn::ResizableParent>
-pub type shadcn::select::OptionPart<'s> = shadcn::part::ScopedPart<'s, shadcn::OptionsParent>
 pub type shadcn::select::SelectPart<'s> = shadcn::part::ScopedPart<'s, shadcn::SelectParent>
 pub type shadcn::sidebar::SidebarPart<'s> = shadcn::part::ScopedPart<'s, shadcn::SidebarParent>
 pub type shadcn::sonner::ToastClass = alloc::rc::Rc<dyn core::ops::function::Fn(gui::style::Style) -> gui::style::Style>
@@ -14498,10 +14536,12 @@ shape struct shadcn::resizable::PanelEvents non_exhaustive
 shape struct shadcn::resizable::ResizableCx opaque private_fields
 shape struct shadcn::scroll_area::ScrollAreaRoot opaque private_fields
 shape struct shadcn::select::ContentCx opaque private_fields
+shape struct shadcn::select::OptionPart opaque private_fields
 shape struct shadcn::select::SelectContent opaque private_fields
 shape struct shadcn::select::SelectCx opaque private_fields
 shape struct shadcn::select::SelectItem opaque private_fields
 shape struct shadcn::select::SelectRoot opaque private_fields
+shape struct shadcn::select::SelectRow opaque private_fields
 shape struct shadcn::select::SelectSlots opaque private_fields
 shape struct shadcn::shimmer::Shimmer opaque private_fields
 shape struct shadcn::sidebar::SidebarCx opaque private_fields

@@ -328,7 +328,9 @@ pub fn render() -> Render {
                                         cx.content(move |c| {
                                             CURRENCIES
                                                 .map(|(symbol, name)| {
-                                                    c.item(symbol, symbol).child(text(name).text_color(muted)).finish()
+                                                    c.item(symbol, symbol)
+                                                        .body(move || vec![text(name).text_color(muted).into_element()])
+                                                        .finish()
                                                 })
                                                 .into_iter()
                                                 .collect()

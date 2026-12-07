@@ -47,11 +47,11 @@ mod combobox_items_without_list {}
 /// ```
 mod group_without_label {}
 
-/// ```compile_fail,E0277
+/// ```compile_fail,E0308
 /// use shadcn::ContentCx;
 ///
 /// fn misplaced(c: ContentCx<Option<String>>) {
-///     let _ = c.item("a", "First").child(c.item("b", "Second"));
+///     let _ = c.item("a", "First").body(move || vec![c.item("b", "Second")]);
 /// }
 ///
 /// fn main() {}
