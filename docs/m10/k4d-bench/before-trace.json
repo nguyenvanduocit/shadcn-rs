@@ -1,0 +1,3 @@
+[
+{"page":"trace","grade":"PASS","steady_p50_ms":0.005,"steady_p95_ms":0.011,"best_p50_ms":0.005,"build_ms":0.000,"layout_ms":0.003,"paint_ms":0.002,"script_p95_ms":31.387,"nodes":394,"image_bytes":20398080,"allocations":15,"allocated_bytes":3860,"heap_bytes":28194151,"best_instructions":102476,"growth_image_bytes":-131072,"growth_heap_bytes":32100}
+]

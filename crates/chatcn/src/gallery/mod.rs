@@ -10,6 +10,7 @@
 //! [`FOUNDATION`] and the batches' [`ELEMENTS`].
 
 pub mod agents;
+pub mod app_builder;
 pub mod chat_layouts;
 pub mod code;
 pub mod composer;
@@ -27,6 +28,7 @@ pub mod primitives;
 pub mod research;
 pub mod runs;
 pub mod workspace;
+pub mod writing;
 
 use gui::prelude::*;
 use gui::{Div, Element, Scenario, ScenarioError, div, text};
@@ -138,6 +140,14 @@ pub const PAGES: &[Category] = &[
     Category {
         title: "Computer use",
         pages: computer_use::PAGES,
+    },
+    Category {
+        title: "App builder",
+        pages: app_builder::PAGES,
+    },
+    Category {
+        title: "Writing",
+        pages: writing::PAGES,
     },
 ];
 

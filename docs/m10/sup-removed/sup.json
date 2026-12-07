@@ -1,0 +1,31 @@
+{
+  "runs": "docs/m10/runs",
+  "guard": {
+    "cmd": ["python3", ".claude/guard/guard.py"],
+    "as": ["--as", "engineering-manager"],
+    "ledger": ".claude/guard/ledger.json"
+  },
+  "exempt": ["docs/", ".claude/", "references/", "tools/sup/"],
+  "models": {
+    "engineer": {
+      "core": { "provider": "codex/gpt-6.2-sol", "mode": "full-access", "thinking": "medium" }
+    }
+  },
+  "prompts": {
+    "project": "Rust GPU GUI library; crates gui <- primitives <- shadcn",
+    "read": ["AGENTS.md", ".claude/agents/engineer.md"],
+    "firstRound": "do the research note and failing failure-class tests that .claude/agents/engineer.md requires before the code.",
+    "buildCheck": "Check the tree compiles for the crates you touch (`cargo check --tests -p <crate>`). If it fails in paths you do not own, note it in your report and keep to your paths; if it fails in yours, fix that first.",
+    "finalChecks": "Narrow tests while fixing; at the end run fmt, clippy -D warnings, the relevant tests, and the full set plain and with GUI_COLD_CHECK=1 when the change touches incremental frames.",
+    "commitChecks": ["cargo fmt --all --check", "cargo clippy --workspace --all-targets --locked -- -D warnings"],
+    "rules": ["Edit source only with Edit/Write (no sed -i, redirections, stash, restore, reset or clean)."],
+    "issue": "Record anything outside scope with `python3 .claude/guard/guard.py issue ...`; do not fix it on the side.",
+    "reviewBrief": ".claude/skills/review/SKILL.md section 2",
+    "reproFile": "crates/<crate>/tests/repro_{task}_{provider}.rs",
+    "reviewLook": "Look for: every class in docs/failure-classes.md the change touches (say which you probed); whether each test would still pass with the fix removed; ordering and reentrancy; allocation on steady frames; unbounded growth; panic safety.",
+    "architectRead": ".claude/agents/architect.md",
+    "architectResearch": "Research how the peers in references/ hold this contract and where they broke (use refx), as AGENTS.md says.",
+    "architectRecord": "`python3 .claude/guard/guard.py decide architecture ...`",
+    "commitTrailer": "the Co-Authored-By line the repo uses."
+  }
+}

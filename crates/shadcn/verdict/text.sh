@@ -13,7 +13,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$("$root/tools/bin/target-dir")}"
 reports="$CARGO_TARGET_DIR/shadcn-verdict"
 out="${1:-$reports/text-sample}"
 mkdir -p "$reports"

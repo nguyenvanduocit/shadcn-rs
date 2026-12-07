@@ -1,5 +1,6 @@
-# One compiler for every machine and CI: the lints and their findings are the same everywhere.
+# One compiler for every machine: the lints and their findings are the same everywhere.
+# `shadcn-forge` is rustc 1.100.1 (the rustc Forge's backend plugin is built for) whose `cargo` is tools/bin/cargo:
+# it compiles through Forge into this agent's own target directory (D236, D237). Make it once per machine with
+# tools/setup-toolchain.sh.
 [toolchain]
-channel = "1.99.1"
-components = ["clippy", "rustfmt"]
-profile = "minimal"
+channel = "shadcn-forge"

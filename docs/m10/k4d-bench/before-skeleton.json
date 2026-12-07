@@ -1,0 +1,3 @@
+[
+{"page":"skeleton","grade":"PASS","steady_p50_ms":0.017,"steady_p95_ms":0.039,"best_p50_ms":0.016,"build_ms":0.000,"layout_ms":0.012,"paint_ms":0.005,"script_p95_ms":16.144,"nodes":24,"image_bytes":16334848,"allocations":47,"allocated_bytes":4476,"heap_bytes":18076535,"best_instructions":240364,"growth_image_bytes":0,"growth_heap_bytes":102284}
+]

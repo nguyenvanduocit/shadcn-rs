@@ -1,0 +1,3 @@
+[
+{"page":"input-otp","grade":"PASS","steady_p50_ms":0.002,"steady_p95_ms":0.003,"best_p50_ms":0.002,"build_ms":0.000,"layout_ms":0.000,"paint_ms":0.001,"script_p95_ms":21.076,"nodes":77,"image_bytes":16334848,"allocations":8,"allocated_bytes":744,"heap_bytes":19804817,"best_instructions":58929,"growth_image_bytes":0,"growth_heap_bytes":33512}
+]

@@ -1,0 +1,12 @@
+K4g progress (engineer)
+[x] D028 dispatch_kinds CATCHES: access/bound.rs x9 (test module), component.rs x2 (referee raise in a check)
+[x] 1 Port/port/spawn (gui/src/port.rs + port/tests.rs), Sender::send -> Result<(), Closed> (mailbox.rs), callers updated
+[x] 2 clipboard::write(text, context, answer Port) + crate answered(); copy removed; interact.rs copy/cut confirm-then-act (D029)
+[x] 3 Callback::call -> Option<R>; None when owner disposed (tests/signatures.rs)
+[x] 4 Signal::new T: Clone (+ Holder/Registry::new, derives)
+[x] 5 gui::random (SplitMix64, seed, below, unit; fork-local)
+[x] 6-8 lints in tests/component_lints.rs (signal cells, captured Rc<Cell>, clock/rand, clippy-config keeper) + fixtures/revert fixtures
+[x] 9 clippy bans: crates/{primitives,shadcn}/clippy.toml; expects at test/app sites
+[x] 10 kept_closures gaps: impl-only bounds, wrappers in stores (fixpoint), AppHandle, closure traits; 32 new entries
+[x] 11 dup keys: no eprintln; FrameReport.duplicate_keys filled in app.rs (D029 for inspect.rs); tests/duplicate_keys.rs
+[ ] verification: blocked while K4e's tree does not compile; then fmt, clippy, tests

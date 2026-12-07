@@ -1,0 +1,170 @@
+**Verdict: FAIL.** Round 16 does not close the class by construction. I found four important problems, each reproduced with a test I ran (4 of 4 failed). They break claims 1, 3 and 4.
+
+## Important
+
+### I1. The live UI loop's resize and visibility changes run user effects outside any turn (breaks claim 1)
+- **Class:** architectural. Root cause: rule 1's list of entries is a list kept by hand. The real platform loop calls engine setters directly and never goes through `turn`. Only the test-only `Scenario::told` (`#[cfg(test)]`) was wrapped.
+- **Code path:**
+  - `window.rs:704-731`: `ToUi::Told` → `Said::Visible` calls `environment::set_window_visible(visible)`, and `Said::Resized` calls `environment::set_window_size(..)`. Both run directly in `ui_loop`, with no `handler.*` call and no turn.
+  - `environment.rs:24/43`: `commit` → batch end → flush runs the effects.
+  - `reactive/runtime.rs:1565` → `engine::reach`. At `turn.rs:reach`, `!dispatching()` is true, so the effect runs bare and any panic goes on, outside the arbiter.
+  - The same loop also runs these outside a turn: `handler.chrome` (`app.rs:1708` `self.chrome.set`, a raw write of an engine signal), `focused`, `take_gesture`, `hand_gesture` and `renderer_lost`. I traced those paths but did not reproduce them; I saw no user code on them.
+- **Repro:**
+```rust
+#[test]
+fn r4_live_resize_runs_effects_outside_a_turn() {
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let l = Arc::clone(&log);
+    let mut off = gui::offscreen(move || {
+        let l1 = Arc::clone(&l);
+        std::mem::forget(Effect::new(move || { let s = env::window_size(); l1.lock().unwrap().push(format!("setup effect: {s:?}")); }));
+        let l = Arc::clone(&l);
+        move || { let l = Arc::clone(&l); div().child(gui::component((), move |_| {
+            let l = Arc::clone(&l);
+            std::mem::forget(Effect::new(move || {
+                let Some(s) = env::window_size() else { return };
+                if s.0 < 299.0 { return; }
+                // inside a turn the gate answers None; outside, the panic goes on
+                let r = catch_unwind(AssertUnwindSafe(|| gui::engine::call_out(gui::engine::Site::Callback, || -> u8 { std::panic::panic_any("probe") })));
+                l.lock().unwrap().push(format!("component effect: {s:?} {}", if r.is_err() {"OUTSIDE a turn"} else {"inside a turn"}));
+            }));
+            || div().size(10.).into_element() })).into_element() }
+    }, gui::RunOptions::default(), (200, 100), 1.0, Duration::from_millis(8)).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    off.send(Event::Told(Told::Resized { size: (300, 150), scale: 1.0 }));
+    /* poll up to 3 s */
+    let log = log.lock().unwrap().clone();
+    let in_turn = log.iter().any(|s| s.contains("inside a turn"));
+    let setup_saw = log.iter().any(|s| s.starts_with("setup effect: Some((300.0, 150.0))"));
+    assert!(in_turn && setup_saw, "{log:?}");
+}
+```
+- **Expected:** the component effect runs inside a turn. **Actual:**
+```
+R4 setup effect: None
+R4 component effect: (300.0, 150.0) OUTSIDE a turn
+R4 resize reached the effect inside a turn: false; setup's effect saw the resize: false
+FAILED
+```
+
+### I2. The app's setup runs outside any turn and outside its window (breaks claim 3: "window creation")
+- **Class:** architectural. Root cause: `live()` calls `setup()` before the window (`FocusRoot`) exists and outside a turn. "Making a window makes nothing current" therefore leaves setup's ambient reads on a phantom window.
+- **Code path:**
+  - `app.rs:1806`: `decorate(chrome, .., setup())` runs before `Pipeline::new` creates `FocusRoot` (`app.rs:1808` → `app.rs:234`).
+  - In setup, `env::window_size()` → `focus::window_signals` → `cx::current()` (`focus.rs:50`). That inserts `FocusRoot::new_detached`, a thread-local root that is not the window.
+  - The first top-level turn's `enter_window` (`focus.rs:71`) replaces it. When the `Entered` drops, the detached root is dropped and its signals are disposed.
+  - The setup's effects (`Here` captured at `reactive/effect.rs:33`) stay subscribed to the dead signals and never see the window.
+  - Setup panics also raise outside any arbiter.
+- **Repro:** the same test as I1, its `setup_saw` half.
+- **Expected:** the setup effect logs `Some((300.0, 150.0))`. **Actual:** it logs only `setup effect: None` and never re-runs (output above).
+
+### I3. A window's unmount cleanups, run as the window closes, run outside any turn in whichever window ran last (breaks claim 3)
+- **Class:** architectural. Root cause: cleanups and `Drop` of user values at window close carry no `Here` and no turn. `Pipeline::drop` forgets its window before its root unmounts.
+- **Code path:**
+  - `app.rs:219-223`: `Pipeline::drop` calls `self.focus.close()`, which runs `cx::forget` (`focus.rs:96`). The `root` field then drops: `component.rs:1741-1757` `Root::drop` → `unmount`.
+  - `reactive/runtime.rs:558` `settle` → `:586` `reach(Site::Cleanup, ..)`, which is not dispatching, so the cleanup runs bare.
+  - The current window is then the last turn's window (`focus.rs:40-41`).
+  - App shutdown takes the same path (`window.rs` `Said::Quit` → return → handler dropped). A cleanup that panics at shutdown panics out of a `Drop`.
+- **Repro:**
+```rust
+#[test]
+fn r1_unmount_at_window_close_runs_in_another_window() {
+    let seen = Rc::new(Cell::new(None)); let out = Rc::clone(&seen);
+    let mut a = Scenario::measuring(move || { let out = Rc::clone(&out);
+        div().child(gui::component((), move |_| { let out = Rc::clone(&out);
+            gui::on_unmounted(move || out.set(Some(env::window_visible())));
+            move || div().size(10.).into_element() })).into_element() }, 100, 100, 1.).expect("scenario");
+    a.settle().expect("frame");
+    let mut b = window();
+    b.act("hide b", || env::set_window_visible(false));
+    drop(a);
+    assert_eq!(seen.get(), Some(true), "a's cleanup ran in b's window");
+}
+```
+- **Expected:** `Some(true)`, a's own visibility. **Actual:**
+```
+R1 a's on_unmounted read window_visible = Some(false) (a is visible: expected Some(true))
+assertion `left == right` failed: a's cleanup ran in b's window  left: Some(false) right: Some(true)
+```
+
+### I4. Timers (and effects) from a closed window run in the dead window, and any ambient read panics in another window's turn (breaks claim 3)
+- **Class:** architectural. Root cause: `Here` keeps an `Rc<FocusRoot>` (`turn.rs`, `Here`) but nothing ties the scheduled work to the window's life. `close()` disposes the window's signals (`focus.rs:234-249`), and `Here::within` re-enters the closed root anyway.
+- **Code path:**
+  - `clock.rs:54` keeps `Timer.here`; `clock.rs:62` runs `timer.here.within(..)`, which calls `enter_window` on the closed root.
+  - `env::window_visible()` → `Owned::get` on a disposed signal → panic at `reactive/runtime.rs:649`. That panic lands in b's turn.
+  - Effects take the same path (`reactive/effect.rs:33-34`).
+  - `Here` also pins the closed window's `Rc` for as long as the timer or effect lives.
+- **Repro:**
+```rust
+#[test]
+fn r2_timer_of_a_closed_window() {
+    let mut a = window(); let mut b = window();
+    let seen = Rc::new(Cell::new(None)); let out = Rc::clone(&seen);
+    a.act("schedule", move || { clock::after(Duration::from_millis(5), move || out.set(Some(env::window_visible()))); });
+    drop(a);
+    b.act("hide b", || env::set_window_visible(false));
+    let r = catch_unwind(AssertUnwindSafe(|| b.at(Duration::from_millis(10))));
+    assert!(r.is_ok(), "b's turn panicked running a dead window's timer");
+}
+```
+- **Actual:**
+```
+panicked at crates/gui/src/reactive/runtime.rs:649:5:
+this signal was disposed (its owner scope ended); it was created at crates/gui/src/engine/turn.rs:507:13
+R2 timer of closed a: ran? None; b.at panicked? true
+```
+
+### I5. A fault held anywhere on the thread silently turns off every window's cold check, with no bound (breaks claim 4 / rule 6)
+- **Class:** systemic. Root cause: `FAULTS` and `HELD` are per thread, not per root, and `Skipped` is dropped without a word. One held fault hides real mismatches in every other window, or in the rest of the same tree, for as long as it is held.
+- **How long that can be:**
+  - A render or binding that panicked before it read any signal has no dependencies, so it never runs again.
+  - The check is then off forever.
+- **Code path:**
+  - `component.rs:1062-1065`: `[Fork] static FAULTS` and `HELD` are thread-wide.
+  - `component.rs:1153` `holds_faults()`.
+  - `component.rs:1677-1680`: `Root::check` returns `Skipped` for any root.
+  - `app.rs:1105`: `CheckReport::Skipped(_) => {}`, with no report and no count.
+- **Repro:**
+```rust
+#[test]
+fn r3_a_fault_held_in_one_window_silences_anothers_cold_check() {
+    fn stale_frame() -> Result<(), String> {       // a missed dependency the cold check must catch
+        let width = Rc::new(Cell::new(10.0_f32)); let other = Signal::new(0_i32); let w = Rc::clone(&width);
+        let mut s = Scenario::measuring(move || { let w = Rc::clone(&w);
+            div().child(gui::component((), move |_| { let w = Rc::clone(&w); move || div().width(w.get()).height(10.).into_element() }))
+                 .child(gui::component((), move |_| move || gui::text(format!("o {}", other.get())).into_element()))
+                 .into_element() }, 100, 100, 1.).map_err(|e| format!("{e:?}"))?;
+        s.check_cold(true); s.settle().map_err(|e| format!("{e:?}"))?;
+        s.act("stale", || { width.set(40.0); other.set(1); });
+        catch_unwind(AssertUnwindSafe(|| s.settle())).map(|_| ()).map_err(|p| /* message */ String::new())
+    }
+    let control = stale_frame();
+    let boom = Signal::new(false);
+    let mut a = Scenario::measuring(move || div().child(gui::component((), move |_| move || {
+        if boom.get() { panic!("a") } gui::text("a").into_element() })).into_element(), 100, 100, 1.).expect("scenario");
+    a.settle().expect("frame");
+    a.act("boom", || boom.set(true));
+    assert!(catch_unwind(AssertUnwindSafe(|| a.settle())).is_err());
+    let held = stale_frame();
+    assert!(control.is_err() && held.is_err(), "B's cold check was skipped because A holds a fault");
+}
+```
+- **Actual:**
+```
+R3 control (nothing held): Err("incremental frame 2 differs from a cold one:")
+R3 with a fault held in window A: Ok(())
+B's cold check was skipped because A holds a fault — FAILED
+```
+
+## Plausible (no repro run)
+- **`Here(None)`:** work scheduled with no window current (for example in setup, before any turn) runs in whatever window is current when it fires.
+- **`Live::chrome`:** `self.chrome.set` (`app.rs:1708`) writes an engine-owned signal outside both a turn and `commit`, against claim 6's spirit. Only the root render reads it, so I found no user-code effect.
+
+## Nit
+- `Live` drops the outer `Effect` handles in places. That is not a defect; I mention it only because the `forget` I used in the repro hides the `let _` warning.
+
+## Not judged
+I did not get to the structural registry for user-closure kinds in primitives and shadcn, the sealed writer beyond `Live::chrome`, or the cost per input and frame.
+
+My repro file `crates/gui/tests/repro_opusclip16.rs` is deleted (confirmed with `ls`). I made no git writes.
+

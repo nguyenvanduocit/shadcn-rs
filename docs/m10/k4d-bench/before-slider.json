@@ -1,0 +1,3 @@
+[
+{"page":"slider","grade":"PASS","steady_p50_ms":0.002,"steady_p95_ms":0.007,"best_p50_ms":0.002,"build_ms":0.000,"layout_ms":0.001,"paint_ms":0.001,"script_p95_ms":65.899,"nodes":53,"image_bytes":16728064,"allocations":9,"allocated_bytes":1180,"heap_bytes":18856568,"best_instructions":57648,"growth_image_bytes":0,"growth_heap_bytes":32920}
+]

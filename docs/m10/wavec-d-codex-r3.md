@@ -1,0 +1,8 @@
+Codex Astra r3 on wave C (d): FAIL 5
+Root (my merge): the published layer list is a set of node keys with an "own grid vs canvas" flag; it loses the per-layer sampling stage (parent-relative transform), is not tied to the frame whose clips the hit uses, and only one of three hit paths reads it.
+1. arch: `own` compares a layer's transform with the canvas, but the GPU samples a layer into its immediate parent. 2× outside, 0.5× inside about the same origin → inner publishes own=false though resampled; edges at device x=8, origin 8.6875, pixel 8.5: GPU 0.830 vs hit 0.484. frame.rs:1320, 747; interact.rs:1496.
+2. systemic: wheel routing (compositor/mod.rs:1001) evaluates every clip on the canvas; devtools adapter (interact.rs:1467) returns false for every layer → wheel/devtools pick differs from click (3× fixture pixel: 0.55 sampled vs 0.42 canvas).
+3. arch: 6-level cap counts ancestor layers, not resampling composites: five identity filter groups inside the 4×/0.75× fixture eat slots, outer 4× composite dropped → 0.47 pixel hits. clip.rs:344, 880.
+4. systemic: input stamped on frame N's Presented is routed against the current (refreshed) layout tree → old layer decision + new clip geometry (radius changed). app.rs:335, 352. Threaded path publishes after submit, before scanout confirmation (compositor/thread.rs:1048).
+5. systemic: tall headless capture (> max texture height): render_scene returns before publishing; headless copies previous list; banded capture builds fresh plan → input gets stale/empty list. frame.rs:1626, compositor/mod.rs:1210, frame.rs:2004.
+Note: broad run had 15 failures in replay, scroll/input ordering, acquire timing (the (a) agent's in-progress redesign).

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Prints this agent's cargo target directory (D237). Every agent builds into its own directory, so no agent waits
+# on another's build lock; Forge's store (/Volumes/Build/forge-store) gives each directory the crates already
+# compiled elsewhere as copy-on-write clones. The key is the Paseo agent, else the Claude Code session, else
+# "shared" (a person at a terminal). Subagents of one agent share its directory and cargo's fine-grained locks.
+# The build directory (intermediates) is "<target>/build"; tools/bin/cargo sets both.
+key="${SHADCN_RS_AGENT:-${PASEO_AGENT_ID:-${CLAUDE_CODE_SESSION_ID:-shared}}}"
+key="$(printf '%s' "$key" | tr -c 'A-Za-z0-9_-' '_' | cut -c1-40)"
+printf '%s\n' "${SHADCN_RS_AGENT_ROOT:-/Volumes/Build/shadcn-rs/agents}/$key"

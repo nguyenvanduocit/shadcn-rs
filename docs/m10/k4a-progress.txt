@@ -1,0 +1,9 @@
+K4a progress (engineer, round 0) — core round finished
+Fixed: clippy in control/tests.rs (Seen alias, drop(take_duplicate_keys())); NEXT_ROW -> engine::unique_id(IdKind "control row");
+ Life::end doc updated for ADR-0035 D3; cold-only tests gated on debug_assertions (release build).
+Green: fmt (my files); clippy -p gui --all-targets -D warnings; workspace clippy except a reviewer repro (repro_codexf1b1.rs:38, since fixed);
+ gui lib component:: 70 passed plain and with GUI_COLD_CHECK=1.
+process_state: NEXT_ROW passes; 6 CLOSURES entries needed in process_state.rs (F1b's claim) -> issue filed with exact text.
+Release timing 10k rows: mount 44.7 ms; per commit+resolve reverse 9.7 ms, rotate-by-one 9.2 ms, shuffle 11.0 ms.
+ Allocations per commit flat (1k: 34/14, 10k: 31/14).
+Left: signatures and lints (EM decides split); dup-key into FrameReport; body-read diagnostic; Lay methods; O(n) resolve per commit.

@@ -8,7 +8,7 @@
     reason = "each rig's `RefCell` records what its callbacks heard; only that rig and its test touch it"
 )]
 
-mod support;
+use crate::support;
 
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;

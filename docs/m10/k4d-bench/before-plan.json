@@ -1,0 +1,3 @@
+[
+{"page":"plan","grade":"PASS","steady_p50_ms":0.002,"steady_p95_ms":0.007,"best_p50_ms":0.002,"build_ms":0.000,"layout_ms":0.001,"paint_ms":0.002,"script_p95_ms":83.577,"nodes":194,"image_bytes":17907712,"allocations":9,"allocated_bytes":2580,"heap_bytes":22360017,"best_instructions":64421}
+]

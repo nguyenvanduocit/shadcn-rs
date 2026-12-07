@@ -1,0 +1,3 @@
+[
+{"page":"form_tanstack","grade":"PASS","steady_p50_ms":0.013,"steady_p95_ms":0.015,"best_p50_ms":0.007,"build_ms":0.001,"layout_ms":0.009,"paint_ms":0.003,"script_p95_ms":60.397,"nodes":344,"image_bytes":16334848,"allocations":27,"allocated_bytes":2683,"heap_bytes":26302445,"best_instructions":127943}
+]

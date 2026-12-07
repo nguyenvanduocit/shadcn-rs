@@ -1,13 +1,10 @@
 //! Evals elements, as a user meets them: what they see, what the reader hears, what a press does.
 
-mod support;
+use crate::support;
 
 // Each group's tests, in `tests/evals/<group>.rs`.
-#[path = "evals/prompts.rs"]
 mod prompts;
-#[path = "evals/review.rs"]
 mod review;
-#[path = "evals/scores.rs"]
 mod scores;
 
 /// Every Evals gallery page builds and plays its script headless (as `tests/gallery.rs` does for the registered

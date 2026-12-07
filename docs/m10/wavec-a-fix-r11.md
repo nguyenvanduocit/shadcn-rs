@@ -1,0 +1,20 @@
+# Scroll — fix round 11. Reviews r11: Codex FAIL 4 (public PoCs run; /tmp/m10/wavec-a-codex-r11.md; full code via paseo get_agent_activity 666dd94a-783b-4ea4-9d27-b286065fb4b5), Opus FAIL 3 (PoCs run, measured; summary below).
+Rules: /tmp/m10/rules.md, AGENTS.md. Edit/Write only. FIRST STEP: each PoC is a regression test shown failing (perf ones as counted/bounded assertions plus timings recorded).
+
+## Decisions (three root causes)
+A. The one producer is complete (Codex 3 + Opus plausible). Every platform message bound for the UI — Resized, scale change, Focused, Visible, Chrome, Access, Quit — goes through the render thread in platform order with input, and into the log at the point the UI takes it. No message reaches the UI except through that one stream (fallback: the same stream via the platform while diverted). Replay applies resize/scale/focus/visibility from the log. ADR-0033 I1 states it for all messages, not just input.
+B. The log is lossless for everything the app observes:
+   - each drawn frame's display time (present_at / the clock the compositor ticked to), and replay ticks/composes at it (Codex 2: fling 40 vs 78.79);
+   - keys: every Key/NamedKey/Code round-trips (encode by stable name for every variant; a test enumerates all NamedKey variants through write → parse) (Codex 4: Redo → Unidentified);
+   - divert and restore points (Opus plausible).
+   Add a property test: a recorded live run of a mixed scenario (wheels, fling, drag, keys, resize, divert) replays to the same frames' offsets and the same handler calls.
+C. Accepted input is never lost or re-targeted when the compositor is replaced or diverted (Codex 1 + Opus I3). Rule: the compositor's accepted-input state — outbox sums, the gesture predictor's pending displacement, and the wheel latch — is one record. `Compositor::after` carries all of it; diverting first settles the predictor into the outbox (as stop_gesture would) and pulls; diverted wheels carry the latched target so the UI scrolls the same container (no latch of its own for them). A device rebuild does NOT divert at all: the compositor keeps its tables and can scroll; input queues behind the rebuild only if it must, and the rebuild runs off the input path or input is serviced around it (the switch follows "the compositor can scroll"). Tests: Codex panic_before_first_trackpad_tick (5 vs 35), Opus wheels_during_a_device_rebuild_keep_the_gestures_latch (outer 60 vs 0), and the panic-path latch case.
+D. Cost at 20k scrollers (Opus I1, I2, measured):
+   - compose: thumb lookup is a linear scan per thumb (compose.rs:594/608) → O(S²), 60 ms per compositor frame and forwarding hop p99 34 ms at 20k. Index thumbs by id, and visit only thumbs whose scroller moved or whose table changed (ADR-0032 I7: work touches only moved containers). Target: compose at rest O(1) in S; hop p99 < 1 ms at 20k scrollers.
+   - after_layout: `ran.iter().any(|h| h.same(handle))` (app.rs:1155-1169) O(H²), 2.3 s per UI frame at 20k handles → hash set; mount_scrollers walks only changed subtrees if it shows in a profile.
+   Tests: counted (visits/lookups) at 20k, plus timings in ADR-0033.
+E. Nits: GUI_INPUT_HOPS — bounded ring, format outside the mutex, writer thread exits with the window; ensure_device stops diverting/restoring per retry; fallback logging test goes through Threads::input; Opus plausible "UI clamps a pull against latest layout, not the commit's range" — check against ADR-0032 I5, fix if it shows wrong rows.
+
+Files others edit now: clip fix r11 (interact.rs, app.rs dispatch/route_in/hover, paint.rs, compositor/mod.rs Presented/hover, clip.rs), F1 fix r11 (engine.rs, component.rs Root::cold API, reactive/*). compose.rs thumbs and app.rs after_layout are yours for this round; re-read before each edit.
+Checks: fail-without; fmt; clippy -p gui -p gui-display --all-targets -D warnings; gui lib filters plain + GUI_COLD_CHECK=1; layers/interaction/presented_routing/shown_frames; gui-display; primitives scroll_area; shadcn message_scroller; stress threads release; the 20k measurement.
+Report: per item change + test + fails-without + numbers, files, command results, anything left.

@@ -34,7 +34,7 @@ macro_rules! bind_setters {
 }
 
 mod glyphs;
-mod parts;
+pub(crate) mod parts;
 pub use parts::{ActionKind, Screen, clock_text, host_of, split_url};
 mod agent_cursor;
 pub use agent_cursor::{

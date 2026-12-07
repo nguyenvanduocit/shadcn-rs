@@ -6,14 +6,11 @@
     reason = "each rig's `RefCell` records what its callbacks heard; only that rig and its test touch it"
 )]
 
-mod support;
+use crate::support;
 
 // Each group's tests, in `tests/knowledge/<group>.rs`.
-#[path = "knowledge/ingest.rs"]
 mod ingest;
-#[path = "knowledge/notebook.rs"]
 mod notebook;
-#[path = "knowledge/search.rs"]
 mod search;
 
 /// Every Knowledge gallery page builds and plays its script headless (as `tests/gallery.rs` does for the

@@ -1,0 +1,3 @@
+[
+{"page":"chat","grade":"PASS","steady_p50_ms":0.003,"steady_p95_ms":0.010,"best_p50_ms":0.003,"build_ms":0.000,"layout_ms":0.001,"paint_ms":0.002,"script_p95_ms":57.611,"nodes":229,"image_bytes":17907712,"allocations":11,"allocated_bytes":3096,"heap_bytes":50520995,"best_instructions":79663,"growth_image_bytes":0,"growth_heap_bytes":32420}
+]

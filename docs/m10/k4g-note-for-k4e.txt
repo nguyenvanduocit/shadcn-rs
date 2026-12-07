@@ -1,0 +1,20 @@
+K4g r2 -> K4e: for ADR-0026's lint section (K4e holds the ADR; K4g does not edit it).
+
+The component lints (crates/gui/tests/component_lints.rs) now resolve names per module:
+- `use` aliases are scoped to the module that declares them (a sibling module's import no longer leaks or hides);
+- `crate::`, `self::`, `super::`, crate names and paths relative to the current module resolve to the one definition
+  they name (e.g. `use crate::tabs::State` picks tabs' State of 17);
+- clock: jiff `Timestamp::now` / `Zoned::now`, any `.elapsed()`, renamed clocks inside macros;
+- cells: OnceLock, LazyLock, LazyCell; a renamed `Signal`;
+- capture: `Rc::downgrade`, a plain move, trait default methods, per-block shadowing.
+
+What it deliberately does not catch (stated in the lint's module doc; suggest ADR-0026 says the same):
+- a signal whose T is inferred (no type written), or a type reached through a glob import or a `pub use` re-export
+  when two definitions share its name;
+- a cell captured through a field, a function's return, a pattern other than a name/tuple/typed name, or a closure
+  parameter that shadows it;
+- a `use` inside a function body (counts as its whole module's);
+- a clock read through another crate's function under another name, or a macro that expands to one without naming it.
+Revisit as a compiler lint if the source lint misses a real leak (ADR-0028).
+
+Also: `std::os::unix::fs::symlink` is now banned in primitives/shadcn clippy.toml.

@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { width: 100%; height: 100%; overflow: hidden; background: #09090b; }
+  body {
+    width: 1080px; height: 1350px; overflow: hidden; justify-content: space-between;
+    font-family: "Inter", "SF Pro Display", -apple-system, "Helvetica Neue", sans-serif;
+    background: radial-gradient(1200px 700px at 85% -10%, #3b1d6e 0%, transparent 60%) no-repeat,
+                radial-gradient(900px 600px at -10% 110%, #0f3b4a 0%, transparent 60%) no-repeat,
+                #09090b;
+    color: #fafafa;
+    padding: 56px 60px 44px;
+    display: flex; flex-direction: column; gap: 26px;
+  }
+  .mono { font-family: "JetBrains Mono", "SF Mono", Menlo, monospace; }
+  header .tag { display: inline-flex; gap: 10px; align-items: center; font-size: 17px; color: #a1a1aa;
+    border: 1px solid #27272a; border-radius: 999px; padding: 6px 14px; background: #18181b99; }
+  header .dot { width: 9px; height: 9px; border-radius: 50%; background: #f97316; box-shadow: 0 0 12px #f97316; }
+  h1 { font-size: 72px; font-weight: 800; letter-spacing: -2.5px; margin-top: 18px; line-height: 1; }
+  h1 .rs { background: linear-gradient(90deg, #f97316, #f43f5e); -webkit-background-clip: text; color: transparent; }
+  .sub { font-size: 25px; color: #d4d4d8; margin-top: 14px; line-height: 1.35; }
+  .sub b { color: #fff; }
+
+  .grid { display: grid; grid-template-columns: 430px 1fr; gap: 26px; }
+  .panel { border: 1px solid #27272a; border-radius: 22px; background: #111113cc; padding: 22px; }
+  .panel h2 { font-size: 15px; letter-spacing: 2px; text-transform: uppercase; color: #a1a1aa; margin-bottom: 14px; font-weight: 600; }
+
+  .stack { display: flex; flex-direction: column; gap: 8px; }
+  .layer { border-radius: 14px; padding: 12px 14px; border: 1px solid; }
+  .layer .name { font-size: 20px; font-weight: 700; display: flex; justify-content: space-between; align-items: baseline; }
+  .layer .name small { font-size: 13px; font-weight: 500; opacity: .7; }
+  .layer .desc { font-size: 14px; color: #d4d4d8; margin-top: 4px; line-height: 1.35; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .chip { font-size: 12.5px; padding: 3px 8px; border-radius: 7px; background: #ffffff12; border: 1px solid #ffffff1c; }
+  .arrow { text-align: center; color: #52525b; font-size: 15px; line-height: 1; }
+  .app  { border-color: #3f3f46; background: #18181b; }
+  .sh   { border-color: #f9731655; background: linear-gradient(135deg, #f9731622, #f43f5e14); }
+  .pr   { border-color: #a855f755; background: linear-gradient(135deg, #a855f722, #6366f114); }
+  .gui  { border-color: #22d3ee55; background: linear-gradient(135deg, #22d3ee1f, #3b82f614); }
+  .disp { border-color: #ef444466; background: #ef444414; }
+  .os   { border-color: #3f3f46; background: #0c0c0e; color: #a1a1aa; }
+
+  .wins { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .win { border: 1px solid #27272a; border-radius: 16px; padding: 14px 15px; background: #18181bcc; }
+  .win .ic { font-size: 24px; }
+  .win h3 { font-size: 18.5px; font-weight: 700; margin: 6px 0 5px; line-height: 1.2; }
+  .win p { font-size: 14px; color: #a1a1aa; line-height: 1.38; }
+  .win p code { color: #fda4af; font-size: 13px; }
+
+  .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+  .stat { border: 1px solid #27272a; border-radius: 16px; padding: 14px 10px; text-align: center; background: #111113cc; }
+  .stat .n { font-size: 34px; font-weight: 800; letter-spacing: -1px;
+    background: linear-gradient(180deg, #fff, #a1a1aa); -webkit-background-clip: text; color: transparent; }
+  .stat .l { font-size: 13.5px; color: #a1a1aa; margin-top: 2px; }
+  footer { display: flex; justify-content: space-between; color: #71717a; font-size: 15px; }
+</style>
+</head>
+<body>
+  <header>
+    <span class="tag"><span class="dot"></span> v0.2 · Rust · GPU-native · không WebView</span>
+    <h1>shadcn<span class="rs">-rs</span></h1>
+    <p class="sub">Bộ GUI toolkit viết lại <b>shadcn/ui</b> bằng Rust — tự làm <b>toàn bộ stack</b> từ tín hiệu
+      đầu vào tới pixel trên GPU. Không Electron, không trình duyệt, không DOM.</p>
+  </header>
+
+  <div class="grid">
+    <section class="panel">
+      <h2>Kiến trúc</h2>
+      <div class="stack">
+        <div class="layer app"><div class="name">App của bạn</div></div>
+        <div class="arrow">▼</div>
+        <div class="layer sh">
+          <div class="name">shadcn <small>component có style</small></div>
+          <div class="desc">70+ component: form, menu, dialog, table, chart, sidebar…</div>
+          <div class="chips"><span class="chip">style vega</span><span class="chip">Design / Theme typed</span><span class="chip">dark mode</span></div>
+        </div>
+        <div class="arrow">▼</div>
+        <div class="layer pr">
+          <div class="name">primitives <small>hành vi, không style</small></div>
+          <div class="desc">Bàn phím, focus, layer, controlled / uncontrolled, a11y</div>
+        </div>
+        <div class="arrow">▼</div>
+        <div class="layer gui">
+          <div class="name">gui <small>engine</small></div>
+          <div class="chips">
+            <span class="chip">reactive signals</span><span class="chip">typed layout</span>
+            <span class="chip">list window</span><span class="chip">text · parley</span>
+            <span class="chip">a11y · accesskit</span><span class="chip">compositor</span>
+            <span class="chip">GPU · wgpu</span><span class="chip">record / replay</span>
+          </div>
+        </div>
+        <div class="arrow">▼</div>
+        <div class="layer disp">
+          <div class="name">gui-display <small>crate duy nhất có unsafe</small></div>
+          <div class="desc">Ranh giới OS — mọi crate khác <span class="mono">forbid(unsafe_code)</span></div>
+        </div>
+        <div class="arrow">▼</div>
+        <div class="layer os"><div class="name" style="font-size:17px">Hệ điều hành · GPU (wgpu)</div></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Vì sao nó khác</h2>
+      <div class="wins">
+        <div class="win"><div class="ic">⚡</div><h3>Component chạy 1 lần</h3>
+          <p>Không re-render cả cây. Đọc signal chỉ làm bẩn <b>1 phase của 1 node</b>.</p></div>
+        <div class="win"><div class="ic">📐</div><h3>Layout 1 lượt</h3>
+          <p><code>row</code> / <code>column</code> / <code>stack</code> + <code>Lay</code>: tối đa 2 lần đo, 1 lần layout mỗi node.</p></div>
+        <div class="win"><div class="ic">📜</div><h3>Danh sách hàng triệu dòng</h3>
+          <p>Chỉ mount dòng đang thấy. Không có việc tốn kém theo từng dòng.</p></div>
+        <div class="win"><div class="ic">🔋</div><h3>Đứng yên = 0 việc</h3>
+          <p>Frame tĩnh: 0 binding, 0 redraw. Tiết kiệm pin, CPU, GPU.</p></div>
+        <div class="win"><div class="ic">⏪</div><h3>Replay tất định</h3>
+          <p>Thời gian & random qua <code>gui::clock</code> / <code>gui::random</code>. Ghi một phiên, phát lại y hệt để debug.</p></div>
+        <div class="win"><div class="ic">🧪</div><h3>Tự kiểm chứng</h3>
+          <p>Mỗi bước được đối chiếu với bản dựng lại từ đầu (cold check) + generator ngẫu nhiên có seed.</p></div>
+        <div class="win"><div class="ic">🛡️</div><h3>An toàn mặc định</h3>
+          <p>Không unsafe ngoài 1 crate. Thư viện không panic. App lỗi không làm hỏng engine.</p></div>
+        <div class="win"><div class="ic">🎨</div><h3>Đẹp như shadcn</h3>
+          <p>389 demo, chấm <b>99/100</b> so với shadcn-vue trên Chrome — pixel thật, không CSS.</p></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="n">~396K</div><div class="l">dòng Rust</div></div>
+    <div class="stat"><div class="n">3.169</div><div class="l">test</div></div>
+    <div class="stat"><div class="n">70+</div><div class="l">component</div></div>
+    <div class="stat"><div class="n">43</div><div class="l">ADR kiến trúc</div></div>
+    <div class="stat"><div class="n">99/100</div><div class="l">điểm hình ảnh</div></div>
+  </div>
+
+  <footer><span>shadcn → primitives → gui · một chiều phụ thuộc</span><span class="mono">built in Rust 🦀</span></footer>
+</body>
+</html>

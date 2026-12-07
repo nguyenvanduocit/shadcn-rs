@@ -1,0 +1,5 @@
+# F1 Opus r15 (new design) — FAIL 1 (repro run)
+I1 (arch): quarantine (mem::forget) after a disposal fault pins opaque values that CONTAIN live handles (Rc<Views> in a closure/Box<dyn Any>/Vec<Rc>); Parts for Vec/HashMap don't recurse; Rc let-go only top-level (engine.rs:1061-1073,1131-1145; frame.rs:333-362). Live Views never dropped → worker not closed, loans, waiters never woken (list/view.rs:364-445). Real shape: stress/scenes.rs:597-631 rebuild Rc closure cloned into on_click. Fix: obligations owned by scope (owned_by_scope) independent of refcount; or no quarantine for engine-Rc-only glue; V2/V3 with teardown fault then live owner drop.
+P1 cancel_point lacks thread::panicking() guard (engine.rs:2478-2491) → abort risk. P2 V2 never produces Faulted; compares few id kinds (not turn/interaction/focus/chunk ids, worker closure).
+NIT: font face ids order of first use shared (text/fonts.rs:250-262); Parts containers don't recurse.
+OUT: release build has check compiled out (is_cold const false) — F2.

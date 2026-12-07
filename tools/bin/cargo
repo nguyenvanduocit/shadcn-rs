@@ -1,0 +1,58 @@
+#!/bin/sh
+# `cargo` for this repo (D236, D237). Agents, check.sh, score.py, measures.txt, the bench and verdict all call
+# plain `cargo` and get, without naming any of it:
+#   - Forge (https://github.com/0xtlt/forge) for the commands that compile; the rest go to the real cargo;
+#   - a target and build directory per agent (tools/bin/target-dir), so agents never queue on one build lock;
+#   - cargo's per-unit locks (-Zfine-grain-locking) for subagents that share their agent's directory.
+# Outside this repo, or with SHADCN_RS_PLAIN_CARGO=1, it is the real cargo with nothing added. An explicit
+# CARGO_TARGET_DIR other than the repo's target/ is kept. Forge finds the real cargo in the rustup toolchain
+# directory, so it never calls back into this script.
+# It is reached as the `cargo` of the `shadcn-forge` rustup toolchain (tools/setup-toolchain.sh), which
+# rust-toolchain.toml pins, so rustup's proxy runs it for every `cargo` in the repo. The real cargo is the base
+# toolchain's, by absolute path: rustup's proxy would come back here. Forge runs that cargo with __FORGE_WRAPPER.
+real="${RUSTUP_HOME:-$HOME/.rustup}/toolchains/1.100.1-aarch64-apple-darwin/bin/cargo"
+[ -n "${__FORGE_WRAPPER:-}" ] && exec "$real" "$@"
+self="$0"
+while [ -L "$self" ]; do
+  link="$(readlink "$self")"
+  case "$link" in /*) self="$link" ;; *) self="$(dirname "$self")/$link" ;; esac
+done
+here="$(cd "$(dirname "$self")" && pwd -P)"
+repo="$(cd "$here/../.." && pwd -P)"
+forge="$HOME/.forge/bin/forge"
+case "$(pwd -P)/" in
+  "$repo"/*) ;;
+  *) exec "$real" "$@" ;;
+esac
+[ -n "${SHADCN_RS_PLAIN_CARGO:-}" ] && exec "$real" "$@"
+
+if [ -z "${CARGO_TARGET_DIR:-}" ] || [ "$CARGO_TARGET_DIR" = "$repo/target" ]; then
+  CARGO_TARGET_DIR="$("$here/target-dir")"
+  export CARGO_TARGET_DIR
+  export CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR/build"
+fi
+mkdir -p "$CARGO_TARGET_DIR" && touch "$CARGO_TARGET_DIR/.used"
+# Only cargo reads this (rustc does not): it unlocks -Z flags on the stable cargo for fine-grained locking.
+export __CARGO_TEST_CHANNEL_OVERRIDE_DO_NOT_USE_THIS=nightly
+export CARGO_UNSTABLE_FINE_GRAIN_LOCKING=true
+
+# Directories of agents unused for three days are removed, checked at most once an hour, in the background.
+root="$(dirname "$CARGO_TARGET_DIR")"
+stamp="$root/.pruned"
+if [ ! -e "$stamp" ] || [ -n "$(find "$stamp" -mmin +60 2>/dev/null)" ]; then
+  touch "$stamp"
+  ( for d in "$root"/*/; do
+      [ -e "$d.used" ] && [ -z "$(find "$d.used" -mtime -3 2>/dev/null)" ] && rm -rf "$d"
+    done ) >/dev/null 2>&1 &
+fi
+
+[ -x "$forge" ] || exec "$real" "$@"
+# The subcommand is the first argument that is not `+toolchain` or a global flag.
+for a in "$@"; do
+  case "$a" in
+    +*|-*) continue ;;
+    build|b|test|t|run|r|check|c|clippy|bench|doc|d|rustc|rustdoc|install) exec "$forge" "$@" ;;
+    *) exec "$real" "$@" ;;
+  esac
+done
+exec "$real" "$@"

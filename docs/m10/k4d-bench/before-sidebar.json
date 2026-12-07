@@ -1,0 +1,3 @@
+[
+{"page":"sidebar","grade":"PASS","steady_p50_ms":0.021,"steady_p95_ms":0.026,"best_p50_ms":0.010,"build_ms":0.001,"layout_ms":0.013,"paint_ms":0.007,"script_p95_ms":28.824,"nodes":240,"image_bytes":20267008,"allocations":26,"allocated_bytes":6624,"heap_bytes":24799708,"best_instructions":156757,"growth_image_bytes":0,"growth_heap_bytes":46032}
+]

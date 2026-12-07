@@ -1,0 +1,6 @@
+Codex scroll r10 FAIL (4 public PoCs run; full code in get_agent_activity a1cfbf3f). Keeps one-producer design.
+1 (arch) wheel lost after recovery before first full commit: recover makes empty compositor (thread.rs:657, mod.rs:1234), forwarding restored at once (634), wheel hits old visible frame but instance missing in empty table (1436) → Dispatched::Nothing discarded (895). PoC wheel_after_recovery_before_full_commit.
+2 (systemic) commit sums outstanding pulls then clamps (scroll.rs:857/886); UI clamps each (interact.rs:1981/1587). Shrink to 10 with +30,-20: UI 0, compositor 10. PoC shrink_with_two_outstanding_pulls.
+3 (arch) replay misses two nondeterministic inputs: frame visible at event time (window.rs:1253 vs replay.rs:1331/1349: click row 0 live vs 2 replay, PoC click_before_first_scrolled_present) and grant present_at deadline used by drag resampling (window.rs:523/563, thread.rs:1119/1129; replay.rs:1340/1354; PoC grant_time_changes_the_delivered_drag 60 vs 100).
+Plausible: recording during fallback bypasses recorder (thread.rs:577, window.rs:705/745); acquire blocking get_current_texture (gpu/mod.rs:264) unmeasured on real surface; mount_scrollers walks all nodes (paint.rs:1084) unmeasured.
+Nit: narrow ADR reference claims (cc has direct-to-widget branch :795; main_thread_event_queue.cc:158).

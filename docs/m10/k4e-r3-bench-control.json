@@ -1,0 +1,5 @@
+[
+{"page":"badge","grade":"PASS","steady_p50_ms":0.002,"steady_p95_ms":0.003,"best_p50_ms":0.002,"build_ms":0.000,"layout_ms":0.000,"paint_ms":0.001,"script_p95_ms":44.634,"nodes":33,"image_bytes":16334848,"allocations":8,"allocated_bytes":1228,"heap_bytes":18280803,"best_instructions":55982,"growth_image_bytes":0,"growth_heap_bytes":67304},
+{"page":"button","grade":"PASS","steady_p50_ms":0.014,"steady_p95_ms":0.018,"best_p50_ms":0.014,"build_ms":0.001,"layout_ms":0.009,"paint_ms":0.005,"script_p95_ms":131.382,"nodes":102,"image_bytes":17055744,"allocations":18,"allocated_bytes":1824,"heap_bytes":19680401,"best_instructions":111078,"growth_image_bytes":0,"growth_heap_bytes":39968},
+{"page":"card","grade":"PASS","steady_p50_ms":0.005,"steady_p95_ms":0.007,"best_p50_ms":0.005,"build_ms":0.001,"layout_ms":0.001,"paint_ms":0.003,"script_p95_ms":44.920,"nodes":27,"image_bytes":16334848,"allocations":9,"allocated_bytes":1120,"heap_bytes":18394596,"best_instructions":56846,"growth_image_bytes":0,"growth_heap_bytes":33768}
+]

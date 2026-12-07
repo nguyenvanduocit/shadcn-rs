@@ -1,0 +1,8 @@
+Codex Astra r4 on wave C (d): FAIL 6
+1. systemic: hit_in returns only the path key; presented hit also has the component owner. A on screen, B mounts at same path before dispatch → A's click activates B. Keep and validate HitTarget (key + owner) through dispatch. clip.rs:244, interact.rs:1561, fixture interact.rs:5643.
+2. arch: render thread publishes B after queue.present returns (no display acknowledgement); B queued for next refresh while A still visible → click on A's rounded corner uses B's square clip. gpu/mod.rs:364, compositor/thread.rs:1042. Publish on presentation feedback.
+3. systemic: wheel ring advances on every compose; 5 failed presents evict the on-screen frame A; tables(A) falls back to newest → wheel scrolls B's container while click picks A. Keep the displayed snapshot until a successful replacement. compose.rs:309, compositor/mod.rs:964.
+4. arch: Properties::clone_from (derived Clone → default clone_from replaces vectors) reallocates all three property arrays per changed draw: 20,000 entries → 3.76 MB per frame for one radius change. compose.rs:400, scene.rs:186. At-rest alloc test skips this.
+5. arch: bilinear hit recursion recomputes inner samples per tap: 12 alternating 2×/½× layers → 16,777,216 leaf samples for 576 distinct texels. clip.rs:524, 599. (Memoize per level / evaluate texel sets bottom-up.)
+6. systemic: named devtools click: point from latest layout, pick through displayed snapshot; buttons swapped in pending commit → reports "covered by" and still clicks the other button. Verify displayed target before dispatch or error. devtools.rs:485, 905.
+Memory: ring keeps 4 + current; 20,000 hits × 112 B × 5 = 11.2 MB before properties/stages.

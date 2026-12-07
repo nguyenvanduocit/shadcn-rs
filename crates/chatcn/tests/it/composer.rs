@@ -6,16 +6,12 @@
     reason = "each rig's `RefCell` records what its callbacks heard; only that rig and its test touch it"
 )]
 
-mod support;
+use crate::support;
 
 // Each group's tests, in `tests/composer/<group>.rs`.
-#[path = "composer/composites.rs"]
 mod composites;
-#[path = "composer/edges.rs"]
 mod edges;
-#[path = "composer/pickers.rs"]
 mod pickers;
-#[path = "composer/rich.rs"]
 mod rich;
 
 use std::cell::{Cell, OnceCell, RefCell};

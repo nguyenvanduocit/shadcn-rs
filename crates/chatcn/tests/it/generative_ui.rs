@@ -7,7 +7,7 @@
     reason = "each RefCell is a log of calls owned by its one test"
 )]
 
-mod support;
+use crate::support;
 
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;

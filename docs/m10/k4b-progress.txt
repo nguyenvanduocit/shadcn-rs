@@ -1,0 +1,33 @@
+K4b progress (bound Div attributes, a11y binding phase)
+- D015 (EM): K4b may make narrow edits in layout/patch.rs, mod.rs, binding.rs; may claim new layout/attrs.rs.
+- Design: Common.attrs (Attrs: semantics + disabled/inert/dormant/pass_through_all/tab_reversed) holds fixed values;
+  Common.bound (AttrOps) holds bound ones, given via IntoValue (value, closure, source, signal) like tab_stop and style.
+  Per node, layout/attrs.rs AttrBinding keeps one Tracked run per bound attribute under the node's RESOLVE mark
+  (same mechanism as text/draw bindings). resolve_own reads the effective attrs; a change rebuilds Behaviour ->
+  place logs Changed{repainted:false} -> access patch writes that node alone.
+- 23:2x: `cargo check -p gui --all-targets` passes (workspace check --all-targets passes too). The coordinator saw an
+  intermediate state.
+- Claim of layout/mod.rs, binding.rs, patch.rs, list/virtual_list.rs REFUSED (overlaps F1b); EM decision D015 allows
+  the edits. The EM needs to release them or share them.
+- Tests: crates/gui/src/access/bound.rs, 9 tests, all pass. Mutant (held attrs dropped) is killed by the panic test.
+- Numbers: one flip of 1000 bound aria_selected: 1000 nodes sent, 1000 bindings, 1000 resolved, 0 layout calls,
+  0 chunks recorded; frame allocs 1025 (1.02/node), a11y update allocs 1015. Unchanged bound attribute on a node
+  resolved for its colour: 9174 allocs fixed vs 9174 bound (identical).
+- Checks green: fmt (mine), clippy --workspace --all-targets -D warnings, gui lib 1264 pass, GUI_COLD_CHECK=1 on
+  access/layout/element/motion/list 200 pass, primitives all pass, gui dumps + components pass.
+- Counting tests turn the env cold check off (the repo's pattern); parity is its own test (check_cold(true)).
+- Open: the guard refuses K4b's claim on layout/{mod,binding,patch}.rs and list/virtual_list.rs (F1b holds them).
+  EM D015 allowed the edits; the EM still has to release or share those files.
+- Not done: ADR-0026 "As built" note. K4b's paths do not include docs/adr.
+== ROUND 2 (brief /tmp/m10/k4b-fix-r2.md) ==
+- A: Extra::trackers()/take_waits() in layout/mod.rs enumerate every binding kind; hide() uses them.
+- B: AttrBinding runs keyed by attribute name (attrs.rs resolve); held keyed by name.
+- C: Common.attrs/bound_attrs private; attrs_to_resolve() (patch.rs only) + role_given() (virtual_list);
+  row_wrapper binds row index to a bound role; lint test only_the_resolve_reads_a_nodes_fixed_attributes.
+- D: aria_hidden(IntoValue<bool>), relations take IntoValue<Targets> (NodeRef converts); 16 callers updated (D017
+  for select/menu). Lint + closure-compile test over SETTERS.
+- Nit: aria_pos_in_set told only when both parts given (Attrs.set_parts).
+- Revert proofs (env-gated mutants, removed): A -> r9 fails; B -> r5 + fixed-fallback fail; C -> r8 + follows-role fail.
+- gui access/layout/list/element/motion: 211 pass plain and with GUI_COLD_CHECK=1. fmt + clippy clean.
+- Lints (D018): kept_closures 2/2, process_state 15/15 after listing Def.read, HeldWrite, RoleGiven::Bound, AttrOp.
+- primitives all pass; shadcn lib 47; gui dumps 20, components 2.

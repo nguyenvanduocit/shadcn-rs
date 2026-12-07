@@ -1,0 +1,6 @@
+# Clip review r17 hunt — Codex (paseo 74031357-8d59-44c7-948d-874f76e483dd, get_agent_activity limit 1 = full repro target). FAIL 4, all run.
+1 SYSTEMIC: Pipeline::close ends A's turn before cancelling A's scheduled work (app.rs:345) → guard restores B (focus.rs:116) → timer cancel (focus.rs:342) drops capture under B (clock.rs:81). (cancellation_drops_timer_capture_in_its_window)
+2 SYSTEMIC: close takes the window's effect list once (focus.rs:387); a cleanup (effect.rs:119) creates an effect registered to the emptied list (effect.rs:55, focus.rs:380); work record removed (focus.rs:337) without disposing it. (close_disposes_effect_made_by_cleanup)
+3 ARCH: implicit dispatch with no current window opens the arbiter without a window guard (turn.rs:95); nested B.act sees depth 0 and leaves B current (turn.rs:68, focus.rs:98/116) → callback continuation reads B. (nested_turn_restores_thread_window)
+4 SYSTEMIC: closed pipeline still dispatches: act after close() runs (app.rs:350/444/309, turn.rs:67). (closed_pipeline_rejects_new_work)
+Plausible: whole-style hold (binding.rs:333, patch.rs:1092) may hide a stale height on the same node (not compiled due to concurrent engine.rs edits); KEPT_CLOSURES lint is text-based over gui/src only (window_owns_work.rs:757) — generic F fields and primitives/shadcn escape it.

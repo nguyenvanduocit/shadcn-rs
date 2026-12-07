@@ -33,7 +33,7 @@ for a in "$@"; do
   esac
 done
 run="$(IFS=+; echo "${pages[*]:-all}")"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$("$root/tools/bin/target-dir")}"
 out="$CARGO_TARGET_DIR/shadcn-bench${dark:+-dark}/$run"
 
 # Release only: a debug build's frame times say nothing about the app's.

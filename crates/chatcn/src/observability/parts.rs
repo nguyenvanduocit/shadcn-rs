@@ -591,7 +591,7 @@ pub fn span_rows(spans: &[TraceSpan]) -> Vec<SpanRow> {
             index: i,
             id: span.id.clone(),
             depth,
-            parent: parent.clone(),
+            parent,
             has_children,
             position,
             siblings,

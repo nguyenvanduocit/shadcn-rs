@@ -1,0 +1,3 @@
+[
+{"page":"progress","grade":"PASS","steady_p50_ms":0.004,"steady_p95_ms":0.007,"best_p50_ms":0.004,"build_ms":0.001,"layout_ms":0.001,"paint_ms":0.003,"script_p95_ms":20.811,"nodes":25,"image_bytes":16334848,"allocations":8,"allocated_bytes":1108,"heap_bytes":18067255,"best_instructions":55560,"growth_image_bytes":0,"growth_heap_bytes":58088}
+]

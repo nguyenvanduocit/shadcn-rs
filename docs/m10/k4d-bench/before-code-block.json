@@ -1,0 +1,3 @@
+[
+{"page":"code-block","grade":"PASS","steady_p50_ms":0.006,"steady_p95_ms":0.025,"best_p50_ms":0.005,"build_ms":0.000,"layout_ms":0.003,"paint_ms":0.002,"script_p95_ms":102.721,"nodes":1298,"image_bytes":16859136,"allocations":12,"allocated_bytes":7860,"heap_bytes":79649191,"best_instructions":122795}
+]

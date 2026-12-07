@@ -5,7 +5,7 @@
 
 // Scores and runs: confusion matrix, calibration, leaderboard, score delta, results, summary, progress, datasets,
 // expected against actual.
-mod scores_parts;
+pub(crate) mod scores_parts;
 pub use scores_parts::{ScoreDirection, ScoreFormat, ScoreKind};
 mod score_delta;
 pub use score_delta::{

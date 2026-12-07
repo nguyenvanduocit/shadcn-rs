@@ -1,0 +1,10 @@
+F1 r17: done, reported.
+- fork_r17: 8/8 passing (initially 7 failed).
+- Lints: obligations 4/4, process_state 18/18.
+- Suites: fork_doom 27, fork_owns 13, window_owns_work 29.
+- gui lib: plain 1204/1 and COLD 1205/1. The one failure in each is the Scroll agent's replay test.
+- primitives lib 110 and shadcn lib 47 pass.
+- primitives tests/blocks.rs: 9 fail. Cause is Clip's thread-window rule (top-level focused()); reported to Clip.
+- gui doctests pass.
+- clippy: my lines are clean. Others' errors were reported to Clip: kept_closures.rs:383, tooltip.rs:843 type_complexity, tooltip window field, window_owns_work forget, replay sort_by.
+- Mutants M1–M4 were each caught, then reverted.

@@ -1,0 +1,17 @@
+# Committee: how should program scroll jumps be ordered against user scroll input? (shadcn-rs)
+
+Repo: /Users/firegroup/projects/shadcn-rs (Rust GPU GUI toolkit; three threads per ADR-0015: platform, UI, render/compositor; the compositor scrolls on its own and sends deltas to the UI; the UI runs handlers and can make program jumps like scroll_to / list jump_to). Goal from AGENTS.md: input-to-photon latency limits, deterministic replay, every frame equals a cold rebuild; "choose the simplest mechanism that can deliver its guarantees at the target scale; extra complexity must buy a specific guarantee".
+
+## The problem
+A program jump (scroll_to(500), virtual list jump_to(row 5000)) made on the UI thread races with wheel/trackpad/touch input the compositor already applied or still holds. Since round 4 the design is "physical order": every input carries its OS event-time stamp end to end (a folded u64 HLC, Kulkarni 2014), every scroll write carries its cause stamp, the scroll position is a last-writer-wins register by stamp, the compositor keeps owed (un-acked) input per stamp so a jump stamped between two inputs cancels the older and keeps the newer, a native AppKit monitor taps scroll events to get OS timestamps.
+
+Seven review rounds; every round finds new holes, almost all of one kind: some path forgets, fabricates, merges or mis-orders a stamp. Latest review (round 7, /tmp/m10/wavec-a-codex-r7.md): three writes in one handler share a stamp so the third is lost; a rejected virtual-list jump still moves rows; owed-entry compaction (needed to bound memory) replays pre-jump input; compaction breaks clamping when the range changes; a gesture start drops predictor motion; native keys stamped at delivery vs wheels at OS time reverse order; scenario/script clock resets roll stamps back under live handles; folded HLC read as a duration; a per-grant scan of 20k scrollers.
+
+Earlier rounds: /tmp/m10/wavec-a-codex-r5.md, r6.md; decisions /tmp/m10/wavec-a-fix-r4.md (if present), r5.md, r6.md. Code: crates/gui/src/compositor/{scroll.rs,latch.rs,mod.rs}, crates/gui/src/scroll.rs, crates/gui/src/clock.rs, crates/gui/src/list/virtual_list.rs (jump_to), crates/gui-display/src/{scroll.rs,macos.rs}; ADR-0015 (docs/adr/0015*). References in references/ (chromium partial checkout: cc/ input & scroll tree may be there; also flutter, compose, etc.).
+
+## Question
+Keep physical order (and if so, what single structural change ends the leak class), or switch to a causal model like Chromium's (the UI applies every compositor delta it has been sent before running script; a jump overrides what the UI knew; compositor deltas not yet acknowledged are rebased on top of the jump — ScrollTree / sent_delta / active delta), or something better?
+
+For each option state: the user-visible guarantee it gives (what the user sees when they wheel just before/after an app jump), what it costs (state, per-path obligations, memory under a stalled UI, replay determinism, cold-check equality), how it fails, and evidence (Chromium cc code in references/ if present, papers, other toolkits' known bugs). Recommend one, with the minimal set of invariants and who owns each, and what to delete from the current code. Be concrete about how the recommendation handles each round-7 finding (resolved by construction / still needs work).
+
+This is analysis only. Do NOT edit, create, or delete any files. Do NOT write code.

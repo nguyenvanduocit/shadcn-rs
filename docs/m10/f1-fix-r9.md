@@ -1,0 +1,23 @@
+# F1 — fix round 9. Reviews r9: Codex FAIL with 6 run PoCs + 1 private (/tmp/m10/f1-codex-r9.md; full PoC code in your brief below), Opus FAIL 1 (process_state staleness) + plausibles/nits.
+Rules: /tmp/m10/rules.md, AGENTS.md. Edit/Write only. Cite evidence (snapshot isolation / ARIES undo: a transaction's undo record is written BEFORE the change; a rolled-back transaction leaves the database as if it never began, including never-created rows).
+
+FIRST STEP for every item: add the reviewer's PoC as a regression test (engine.rs tests or crates/gui/tests/fork_doom.rs) and show it fails on the current code. A PoC that passes now is reported back, not "fixed".
+
+## Root cause (one decision): the fork is a transaction whose doom, undo and verdict are not ordered as one.
+Rules, owned in engine.rs ColdFrame/Registry:
+1. Begin is exception-safe: construct the rollback guard BEFORE setting `cold` or entering any piece; a panic during entry rolls back the pieces already entered and leaves forking() false (Codex 3, failed_enter).
+2. Doom is decided at the START of a stand-in init, not after it returns: mark Rerun and record the piece as due before calling init. A caught init panic therefore still dooms (Codex 5, caught_stand_in_panic). `due` keeps START (pre-)order, so live init after rollback mints ids in the order a no-check run would (Codex 4, nested_order).
+3. The verdict is read only after the fork's drain is complete. If the fork ends doomed, the closure's result is dropped INSIDE the fork (before closing it), never on the live side (Codex 1, late_doom). Order: run closure → drain to fixpoint (may doom) → if doomed drop result in fork → close → act on verdict.
+4. Undo restores "never initialised": a registered piece whose slot was first initialised inside a fork is reset to uninitialised at rollback, not restored to a snapshot taken after its (fork-tainted) init (Codex 2, cached_stand_in). Generalise: registration inside a fork logs "uninit" as the undo record before init runs.
+5. Live init after rollback: process `due` in start order, skip pieces already initialised, stop at the first failure and raise it once; a failed piece is not retried in that pass (Codex 6, nested_failure: ATTEMPTS == 1).
+6. Shared pieces are immutable after init (Codex 7 / Opus plausible 1). A Shared piece never holds a write-once or mutable cell; mutable state is [Fork]. TooltipProvider::window: options live in a [Fork] cell (or are passed per use); the Shared piece holds only the provider identity. Fix the existing test tooltip.rs:~619 which asserts the speculative 5 ms survives — it must assert the first LIVE caller's options win. Add a process_state lint: a Shared(...) piece whose type contains Cell/RefCell/OnceCell/Mutex/RwLock/Atomic* fails unless allowlisted as an arena handle with a reason.
+Write these rules into ADR-0028's round-9 section (they replace/complete the round-8 doom text) with the evidence. Note Opus plausible 2 (Shared init runs at rollback, not at first live touch) as a recorded consequence: inits may read only state equal at rollback and at first live touch; say why that holds for check_cold.
+
+## Also fix (ordinary)
+- Opus I1: process_state COUNTS staleness check looks up dotted `Struct.field` entries with statics() → always fails. Check dotted entries against the fields found by logged_structs. process_state must be green for your entries.
+- Opus nits: lint the two-line advance `let rev = s.requests.wrapping_add(1); s.requests = rev;` (virtual_list.rs:617) — mint `requests` via unique_id or allowlist with reason; handle pub(super)/pub(in …) fields, Cell<u64> wrapped counters, tuple structs; recursion guard in stand-in init (clean panic, not stack overflow); check_cold must not swallow a build panic when the frame is also Dropped.
+- Codex nit: mailbox deliver doc says one batch per mailbox — fix to one batch per delivery.
+
+Files others edit now: scroll agent (compositor/*, scroll.rs, clock.rs scroll parts, interact.rs scroll parts, app.rs input loop, window.rs, list/virtual_list.rs jump/keep/poke, gui-display), clip agent (clip.rs, gpu/*, scene.rs, devtools.rs, app.rs hover/converge, compositor mod/thread/compose). Re-read before editing shared files; targeted edits only.
+Checks: each fix fails without it (targeted revert of your own lines); fmt own files; clippy -p gui -p primitives -p shadcn --all-targets -D warnings (note others'); gui lib plain and GUI_COLD_CHECK=1; cargo test -p gui --doc reactive; process_state; primitives; shadcn.
+Report: per item change + test + fails-without yes/no, files touched, command results, anything left.

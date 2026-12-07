@@ -1,0 +1,3 @@
+[
+{"page":"avatar","grade":"PASS","steady_p50_ms":0.005,"steady_p95_ms":0.008,"best_p50_ms":0.005,"build_ms":0.001,"layout_ms":0.001,"paint_ms":0.003,"script_p95_ms":20.532,"nodes":25,"image_bytes":19070656,"allocations":9,"allocated_bytes":1404,"heap_bytes":20913344,"best_instructions":57260,"growth_image_bytes":0,"growth_heap_bytes":72896}
+]

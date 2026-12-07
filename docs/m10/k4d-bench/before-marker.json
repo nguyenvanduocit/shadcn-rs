@@ -1,0 +1,3 @@
+[
+{"page":"marker","grade":"PASS","steady_p50_ms":0.007,"steady_p95_ms":0.023,"best_p50_ms":0.006,"build_ms":0.000,"layout_ms":0.005,"paint_ms":0.002,"script_p95_ms":19.983,"nodes":128,"image_bytes":16859136,"allocations":21,"allocated_bytes":1956,"heap_bytes":19765715,"best_instructions":128633,"growth_image_bytes":0,"growth_heap_bytes":30236}
+]

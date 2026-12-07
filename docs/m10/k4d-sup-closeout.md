@@ -1,0 +1,7 @@
+# K4d closeout under sup
+
+Finish the existing ADR-0036 implementation in the shared checkout. The user-visible goal is that a leaving row can finish its exit and revive with the same identity while user work obeys its owner's lifecycle. Use the existing D044/D045/D046 decisions and the acceptance evidence in `docs/m10/k4d-progress.txt`, `docs/m10/k4d-review-r2-merged.md`, and `docs/m10/arch-k4d-one-gate.md`.
+
+- Round 4 is the takeover and final independent review of the round 3 implementation. Read the current diff and report the existing implementation and test coverage for both reviewers. Diagnose the unfinished `dispatch_kinds` log and complete the remaining checks. Use the existing cold logs when reporting what was already verified. Fix reproduced K4d acceptance failures in the claimed paths.
+- Read `docs/m10/k4e-progress.txt` and the open issue ledger for integrations in K4e-owned files. The review includes the integration behavior. Coordinate ownership before editing or staging those files. Verify that the planned checkpoint builds with what it stages. If the two tasks require a joint checkpoint, report the exact dependency and the minimal file set so the owner can coordinate that checkpoint after both reviews.
+- Preserve unrelated working-tree edits. Keep the benchmark settings from D045, and measure only at the load required by AGENTS.md. Record any ordinary deferred findings in `docs/issues.tsv` with an owner.

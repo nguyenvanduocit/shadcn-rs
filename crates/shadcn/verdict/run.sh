@@ -60,7 +60,7 @@ main() {
     esac
     shift
   done
-  export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
+  export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$("$root/tools/bin/target-dir")}"
   reports="$CARGO_TARGET_DIR/shadcn-verdict"
 
   # Release: scoring paints and diffs 2x pixmaps, ~15x faster optimised (164 demos: 26 s, not 7 min).

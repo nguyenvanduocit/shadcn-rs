@@ -1,0 +1,15 @@
+Code review of a Rust GUI library's input pipeline (a UI toolkit, nothing security related). Repo /Users/firegroup/projects/shadcn-rs, branch m10-style. The change under review is the UNCOMMITTED diff on top of commit e7c9e49, in these files ONLY: crates/gui/src/window.rs, crates/gui/src/compositor/tests.rs, crates/gui/src/compositor/replay.rs, docs/adr/0033-all-input-goes-through-the-render-thread.md. Other uncommitted files belong to other tasks (F1b: engine/, layout, focus, app.rs...; K4a: component.rs, component/control*); ignore them. They may break the build for a while: wait and retry.
+
+Read-only, except ONE regression test file crates/gui/tests/repro_<your-tag>.rs (or a unit test you describe, if it needs private API) that you create, run, and delete. No git writes, no cargo clean. CARGO_BUILD_JOBS=4.
+
+This is SCROLL review round 16, the last. It verifies exactly three items and looks for regressions they introduce. Do not hunt elsewhere; record other ideas as one-line OUT-OF-SCOPE.
+
+1. A pressed drag (and layout/repaint after a wheel or key) no longer waits for a frame grant after the render thread's terminal failure: window.rs `OwnFrames` (~:494) is a UI-owned frame clock started on `Failed` (~:763), with an own `Begin` (~:610), carrying over a frame already asked for. Repro: compositor::tests::past_the_last_recovery_a_drag_a_key_and_a_wheel_go_on_with_no_grant. Judge: does the own clock run only after Failed (never while a render thread lives)? Can it busy-loop, starve input, drift, or keep running when nothing is asked? Does the live path (no failure) change at all (allocation, latency)? Is the interval sane when no grant ever arrived?
+2. The fault matrix under GUI_COLD_CHECK=1: the owner was the test page's impure build (it swapped a Scope held in app heap during render); the page now changes state only in its click handler (replay.rs a_faulted_page ~:2475). Judge: is that diagnosis right (the cold check legitimately surfaces an impure render), or does it hide a real engine leak? Does the matrix still exercise what it claimed?
+3. ADR-0033 text narrowing the deep-position claim (plain containers exact to 2^22 device px; virtual lists to the motion account's range; P12 owns the rest) and the test a_plain_container_is_exact_to_its_stated_depth (compositor/tests.rs ~:5334). Judge: does the test really pin the stated depth at scale 1 and 2 (drawn, 1 px steps exact, shown = UI, cold on)?
+
+EVIDENCE: an IMPORTANT finding needs file:line for each step, a regression test given in full, and its run output. Without a run it is at most PLAUSIBLE. Tiny numeric differences that are sub-visible, do not accumulate, keep determinism and flip no discrete outcome are NITs. Tag each finding systemic / architectural / long-term / minor.
+
+You may run: cargo test -p gui --lib compositor:: (plain and GUI_COLD_CHECK=1), and your one repro target.
+
+Final answer: verdict PASS or FAIL; per item RESOLVED / NOT RESOLVED with evidence; findings ranked important / plausible / nit / out-of-scope. Confirm your repro file is deleted. Be concise.

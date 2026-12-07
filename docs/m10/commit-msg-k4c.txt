@@ -1,0 +1,20 @@
+checkpoint(wave 2): K4c virtual list as a windowed each; K4e NodeId and K4g signatures in review
+
+K4c (done, 4 review rounds, all findings verified fixed):
+- the virtual list is a keyed `each` over the visible window, pinned rows
+  and a trailing spacer;
+- every plan input is behind the list version, or is recorded in the plan;
+- a debug referee checks the pins;
+- focus is resolved before any discard of the built rows;
+- a debug-only whole-source duplicate-key effect (D033).
+Structural targets hold at 10k and 10M rows, plain and with GUI_COLD_CHECK=1.
+
+K4e (in review, round 1): NodeId (domain, slot, generation) replaces NodePath
+in frames, focus, motion, interact, access, paint and the compositor. Unkeyed
+siblings keep their place beside a growing range.
+
+K4g (fixing review round 1): port/spawn, Sender::send Result,
+clipboard::write confirm-then-act, Callback::call Option, Signal::new Clone,
+gui::random, duplicate keys in FrameReport, component lints.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

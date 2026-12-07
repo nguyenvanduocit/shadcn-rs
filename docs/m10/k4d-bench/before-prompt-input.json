@@ -1,0 +1,3 @@
+[
+{"page":"prompt-input","grade":"PASS","steady_p50_ms":0.005,"steady_p95_ms":0.008,"best_p50_ms":0.002,"build_ms":0.001,"layout_ms":0.001,"paint_ms":0.003,"script_p95_ms":20.984,"nodes":39,"image_bytes":16465920,"allocations":10,"allocated_bytes":1436,"heap_bytes":19160912,"best_instructions":61287,"growth_image_bytes":-131072,"growth_heap_bytes":31376}
+]

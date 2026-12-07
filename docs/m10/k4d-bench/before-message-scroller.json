@@ -1,0 +1,3 @@
+[
+{"page":"message-scroller","grade":"PASS","steady_p50_ms":0.008,"steady_p95_ms":0.016,"best_p50_ms":0.008,"build_ms":0.000,"layout_ms":0.005,"paint_ms":0.003,"script_p95_ms":59.062,"nodes":703,"image_bytes":18694144,"allocations":36,"allocated_bytes":11257,"heap_bytes":35540730,"best_instructions":283251}
+]

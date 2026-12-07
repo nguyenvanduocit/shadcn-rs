@@ -1,0 +1,3 @@
+[
+{"page":"subagent","grade":"PASS","steady_p50_ms":0.006,"steady_p95_ms":0.013,"best_p50_ms":0.005,"build_ms":0.000,"layout_ms":0.003,"paint_ms":0.002,"script_p95_ms":29.079,"nodes":94,"image_bytes":16334848,"allocations":17,"allocated_bytes":2876,"heap_bytes":19851135,"best_instructions":109247}
+]

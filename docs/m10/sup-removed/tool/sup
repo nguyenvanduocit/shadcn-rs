@@ -1,0 +1,10 @@
+#!/bin/sh
+# sup: the task supervisor CLI. Needs Node 23.6 or newer (runs the TypeScript source directly) and `paseo`.
+# Link it onto PATH to use it in any project: ln -s "$PWD/tools/sup/sup" ~/.local/bin/sup
+set -eu
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+exec node --no-warnings "$(cd "$(dirname "$self")" && pwd)/src/cli.ts" "$@"

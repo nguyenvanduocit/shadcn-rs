@@ -1,0 +1,22 @@
+# Scroll — fix round 15 (the LAST round under the ledger cap 15). Reviews r14:
+- Verify (Codex, r13 lineage): all RESOLVED. off_grid_jump CHANGED by design (0.1 → 0.10000038 px; the user rules tiny numeric differences ignorable). Opus r13 I2 RESOLVED, but the permanent test only times the emission of Returned.
+- Hunt Codex FAIL 3 (/tmp/m10/wavec-a-codex-r14.md; full code: paseo get_agent_activity b1558160-e695-434c-9cd8-c153914f5bb3 limit 1).
+- Hunt Opus FAIL 2 (/tmp/m10/wavec-a-opus-r14.md; full code in /private/tmp/claude-502/-Users-firegroup-projects-shadcn-rs/39db7698-b1de-49e7-ab38-ae5d702e2229/tasks/a77fe111952bc8803.output, last assistant message).
+- Deep coordinates in plain containers (Codex 2 = Opus I1) go to the architect for an owner decision (likely L2 or a paint task). You will get a separate note on what this round does for it (probably: ADR-0033 text plus a test that pins the current limit). Do not start rebasing layout or shaders.
+FIRST STEP: each repro below as a regression test, shown failing.
+
+This is the final round. Whatever is not closed with evidence at its end becomes a `guard.py issue` with an owner milestone, and the task closes. So prioritise root fixes for these, in order:
+1. **Terminal fallback stalls a pressed drag** (Codex 1). After the terminal failure, nothing may wait on render-frame grants. The UI's direct mode delivers buffered pressed moves on its own schedule (at once, or at the UI's own frame tick), never on a Begin that cannot come. Audit every other place that waits for a grant or a render-thread message (Begin, Returned, presented) and make the terminal state independent of each. Test: Codex terminal_drag, plus a key repeat and a wheel in terminal mode.
+2. **The fault matrix fails under GUI_COLD_CHECK=1** (Opus I2; CI runs that way). Find the owner with evidence. Either the matrix page's build is impure (it disposes and replaces a Scope kept outside the engine while building, which the run-once model forbids), in which case fix the harness so the build is pure, or forked Scope disposal acts on a live scope, in which case it is F1's (tell me, with the repro). Show the run passing under GUI_COLD_CHECK=1.
+3. **Forwarded handler wheels have no latency samples** (Codex 3). Every route an input can take (forwarded to the UI, handled by an app on_wheel, compositor-handled, terminal direct) contributes hop and take samples. Add a test that fails if any route yields zero samples. Re-run the release matrix and report hop and take p99/max per route.
+4. **A wheel is logged before dispatch** (Opus plausible: thread.rs:1294-1304). If dispatch panics, the input is lost but the log says it was taken, so replay diverges. Log at the point of hand-off, or log the loss. Make the test deterministic with a test-only injection point. If it reproduces, fix it.
+5. **The UI-take regression** (verify note): a permanent test that times the held input reaching the UI handler while a device rebuild is held (the verifier measured 129 µs), not only the emission of Returned.
+6. Opus nits: cap InputLatencies in offscreen runs; make mailbox::retire indexed rather than O(n²), if the change is local.
+7. Plausible, platform pre-send time (AppKit tap → queue → proxy wake → take_scrolls): measure on a live NSApplication if you can (gui-display, a release run with a real window). If you cannot, record it as a guard issue with a method.
+
+Files others edit:
+- F1 (ROUND 18): engine/*, holder.rs, members.rs, mailbox owner path, LayoutTree publication, Pipeline::drop.
+- CLIP (round 18 review): focus.rs window state machine and stack, app.rs Pipeline close, engine/turn.rs.
+Guard: tag messages [guard:SCROLL r15]; stay inside SCROLL's claimed paths (crates/gui/src/compositor, crates/gui-display), plus window.rs where your input path is (note any edit outside the claims in the report).
+Reference: /tmp/m10/prior-agents.md. Checks: fail-without for each; fmt own lines; clippy -p gui -p gui-display --all-targets -D warnings; gui lib plain + GUI_COLD_CHECK=1 (the matrix included); layers/interaction/presented_routing/shown_frames/compose_alloc/shown_reads; gui-display; primitives scroll_area; shadcn message_scroller; stress threads release; the 20k measurement. CARGO_BUILD_JOBS=4, and respect the guard's cargo limit.
+Report as before, plus the per-route latency table and the list of anything left open, each with its proposed guard issue text.

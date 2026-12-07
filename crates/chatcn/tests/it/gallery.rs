@@ -1,7 +1,7 @@
 //! Every gallery page builds and plays its script headless, under the themes the gallery shell installs; with
 //! `GUI_COLD_CHECK=1` every frame of it also equals a cold rebuild.
 
-mod support;
+use crate::support;
 
 #[test]
 fn every_gallery_page_plays_its_script() {

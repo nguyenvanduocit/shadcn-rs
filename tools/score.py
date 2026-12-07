@@ -35,7 +35,9 @@ ROOT = Path(__file__).resolve().parents[1]
 TSV = ROOT / "docs" / "m10" / "score.tsv"
 MEASURES_TSV = ROOT / "docs" / "m10" / "measures.tsv"
 MEASURES_CMDS = ROOT / "tools" / "measures.txt"
-TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+# This agent's target directory (tools/bin/target-dir, D237), where verdict and bench write their reports.
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR") or subprocess.run(
+    [str(ROOT / "tools" / "bin" / "target-dir")], capture_output=True, text=True, check=True).stdout.strip())
 WARN = 0.20
 
 # Family of each component file (crates/shadcn/src and crates/primitives/src), from the port plan (D113).
@@ -60,7 +62,7 @@ FAMILY_TESTS = {"structure": "data", "blocks": "base", "form_controls": "form", 
 
 # The K8 deletion list (plan, K8 row) as call-site patterns. Definitions are skipped (SKIP).
 LEGACY = [
-    ("component(props, setup)", re.compile(r"(?<!once::)(?<![\w:])component\((?!\s*(move\s*)?\|\|)(?!\))")),
+    ("component(props, setup)", re.compile(r"(?<![\w:.])component\((?!\s*(move\s*)?\|\|)(?!\))")),
     ("gui::component(props,…)", re.compile(r"gui::component\((?!\s*(move\s*)?\|\|)")),
     ("use_model(props, …)", re.compile(r"(?<!once::)(?<![\w])use_model\(\s*[\w.]+\s*,")),
     ("UseModel<P, T>", re.compile(r"\bUseModel<\s*[\w:]+\s*,")),

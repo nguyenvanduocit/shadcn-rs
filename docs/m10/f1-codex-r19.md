@@ -1,0 +1,6 @@
+# F1 review r19 hunt — Codex (paseo 84ce25f9-ea7f-425d-acf8-981b335f9115; full code via get_agent_activity limit 1). FAIL 4, all run (primitives/tests/repro_codexf19h.rs, 5 tests all failed).
+1 ARCH: LogCell::borrow (engine/log_key.rs:182) lends a guard over the same RefCell the engine drains/rolls back; mem::forget(guard) in a check → drain (engine.rs:300) and rollback (305) fail; switch catches (frame.rs:485); live ForkMap::get (engine.rs:1888) returns the check's value 9 (want 7), while the report says "live state is whole".
+2 SYSTEMIC: chart snapshot lends shared Arc<Page> (chunk/series.rs:441) whose RwLock is public (series.rs:238, y pub :141); a check writes page.data → live get returns 9.0 (want 2.0). cell_fields.rs:68 allowlist premise ("writes need &mut SeriesState") wrong.
+3 ARCH: WorldRefCell checks world only when granting the borrow (world_cell.rs:199/183); a RefMut taken live and used inside the check queues a live Close (window/decoration.rs:145 Actions); a Ref taken in a check and returned outlives the switch and blocks the live borrow_mut (app.rs:1906). Check entry (frame.rs:159) admits a check with an outstanding guard.
+4 SYSTEMIC: world identity = thread-local serial (frame.rs:171, engine.rs:3553); a WorldCell moved between threads compares equal (world_cell.rs:69/78/93) → another thread's check writes it.
+

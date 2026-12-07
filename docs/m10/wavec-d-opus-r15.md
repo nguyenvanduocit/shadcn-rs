@@ -1,0 +1,6 @@
+# Clip Opus r15 — FAIL 2 (4 PoCs run)
+I1 (arch): Scenario render_for calls mailbox::deliver() outside dispatch (app.rs:1980-1982) while platform wraps it (1195) → gated call inside a mail handler unprotected (engine.rs:1556-1558); handler aborted in Scenario, runs to end on platform. Root: transaction opened by callers, not by the delivery primitive.
+I2 (systemic): more than one arbiter. Root::resolve render catch resumes its own panic (component.rs:1421-1426), mailbox own first/resume (mailbox.rs:261-290); dispatch Close drops the held first panic (engine.rs:1652-1656) and skips closing flush_unbatched. PoC A on_measured "hook" then render "render" → "render" wins; PoC B mailboxes → "second" wins. Ungated user code: render bodies, Value::Bound/TabStop::Bound, drawing make (element.rs:419), a11y bound text (427), list row recipes (list/view.rs:209-214), Derive. Render panic in input routing drops the input after refresh took stale (app.rs:592,610-612).
+PLAUSIBLE: sites_are_all_in_the_harness counts only `call_out(` text and element.rs on_*; commit check debug_assert only.
+NIT: Take::All mail drain stops on first panic → reorder vs input.
+Cold failure mail test: sizes fixed → not WindowSignals; shift 35/40 = scroll offset → scroll pull/mount area (ADR-0033).

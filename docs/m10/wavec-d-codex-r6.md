@@ -1,0 +1,8 @@
+Codex r6 (clip tree): FAIL 7
+1. Systemic: hit-only commit (hits change, no chunk/property/pixel) on a clean window → no blit → timeline stays on A → control unreachable until unrelated damage. Root: hit changes create no presentation obligation. compositor/mod.rs:1030, thread.rs:1046.
+2. Systemic: interact::laid (BeforeFirst snapshot) leaves Presented.scrollers empty → first wheel in an overflow list dropped before first present. interact.rs:1580, mod.rs:1305. Test used a UI wheel handler that returns early.
+3. Systemic: UI handles B's Presented notification before B's vblank; a move in between stamped A resets hover to A; idle → B never rechecked. Root: notification and input stamp use different transitions. thread.rs:1048, window.rs:1069, app.rs:397.
+4. Architectural: every present enqueues a strong Arc<Presented> on the unbounded UI channel; UI stall + compositor animation pins property trees (60 frames ≈ 53 MB at 20k); pool forced to fresh copies. window.rs:631, thread.rs:1048, compose.rs:432.
+5. Systemic: click/hover cost test counts index visits only; take_turns scans all 20k nodes for identity transforms, take_shift walks with a scroll offset; rehover per present pays it. interact.rs:1689,1724,5965.
+6. Systemic: Shown::Gone → empty Presented → hit None → dismiss_outside_closing treats as outside press → delayed press closes a popup opened after. Root: "unknowable" collapsed into "bare ground". app.rs:384, interact.rs:2256.
+7. Systemic: headless capture with different stages: publish_layers clones presented frame, changes stages, keeps id/present_at; Headless::capture appends clone → two snapshots one id; wheel vs click disagree. Root: identity at compose, capture publishes without composing. mod.rs:1411,1568,779.

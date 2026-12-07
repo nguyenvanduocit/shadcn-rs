@@ -37,11 +37,13 @@
 //! here, its arrow included only if the look makes it readable, and a
 //! caller's own label replaces its text (`aria-label`).
 
+use std::cell::Cell;
+// A use of its own: clippy 1.100 does not see a disallowed type inside a grouped `use`.
 #[expect(
     clippy::disallowed_types,
     reason = "per-thread singletons: the window's provider, the open tooltip, the triggers' boxes each tooltip writes at layout and takes out as it unmounts"
 )]
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 

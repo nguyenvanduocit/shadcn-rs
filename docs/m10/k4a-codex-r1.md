@@ -1,0 +1,6 @@
+# K4a review r1 — Codex (paseo b24366cc-ad62-49e5-a8f9-acc0157a0a0a; full repro code via get_agent_activity limit 1). FAIL 3, run.
+1 ARCH: nested range lost — show { each [1,2] } directly as a branch: inner control caches both, expand (component.rs:2304) keeps the first, referee checks the inner cached range (control.rs:935) and cold expand repeats the truncation → row "2" never shown, cold check passes. Physical child order (ADR-0026:427) not refereed.
+2 SYSTEMIC: each T: PartialEq; unchanged NaN item fails the referee (control.rs:648 v != item) on first mount; Chosen declares Eq over PartialEq (control.rs:255).
+3 LONG-TERM: opening a show before an unkeyed sibling changes the sibling's path Index(0)->Index(1) (component.rs:2439, element.rs:773). K4e owns identity; interim not documented as safe.
+Plausible: legacy boundary not enforced for old-path components inside rows (component.rs:2316); a retained row with empty output escapes the referee (control.rs:659/675), panicking cleanup and re-entrant source write untested; duplicate keys not in FrameReport.
+Cost measured: 10k release mount 57.4 ms, reverse 10.9, rotate 9.5, shuffle 10.0 (> 8.33 ms at 120 Hz before layout/paint); LIS O(n log n). K4c (windowed) is where M11 scroll targets are judged.

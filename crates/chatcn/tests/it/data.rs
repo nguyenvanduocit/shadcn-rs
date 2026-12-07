@@ -1,6 +1,6 @@
 //! Scenario tests of the Data elements: what each page promises, plain and under `GUI_COLD_CHECK=1`.
 
-mod support;
+use crate::support;
 use support::*;
 
 use std::cell::OnceCell;

@@ -1,0 +1,3 @@
+[
+{"page":"range-calendar","grade":"PASS","steady_p50_ms":0.003,"steady_p95_ms":0.011,"best_p50_ms":0.002,"build_ms":0.000,"layout_ms":0.001,"paint_ms":0.002,"script_p95_ms":32.795,"nodes":269,"image_bytes":16465920,"allocations":9,"allocated_bytes":2036,"heap_bytes":24297187,"best_instructions":68714,"growth_image_bytes":0,"growth_heap_bytes":33104}
+]

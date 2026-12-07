@@ -724,7 +724,7 @@ fn sentence_card(
                 };
                 if seen.contains(&name) {
                     // A repeated slot mirrors the first and stays out of the tab order.
-                    let n = name.clone();
+                    let n = name;
                     sentence = sentence.child(
                         text_bound(move || state.value(&n))
                             .aria_hidden(true)
@@ -733,7 +733,7 @@ fn sentence_card(
                     );
                     continue;
                 }
-                seen.push(name.clone());
+                seen.push(name);
                 let (prev, next) = (i.checked_sub(1).and_then(&focus_of), focus_of(i.saturating_add(1)));
                 let first_blank = Rc::clone(&send);
                 sentence = sentence.child(slot_field(

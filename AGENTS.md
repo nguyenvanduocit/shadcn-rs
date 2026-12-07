@@ -51,9 +51,12 @@ Process
 - Round caps are hard. The engineering-manager grants up to base+2; beyond that is the user's call. A class that
   repeats goes to the architect, not into another round. [guard hook]
 - Out-of-scope findings go to `guard.py issue`. A task with open issues is not done. [guard `done`]
-- Test what you changed (D106). Before a commit, run `tools/check.sh`. Local runs decide; CI does not (D102). [`tools/check.sh`]
-- One checkout on `master`. Edit with Edit/Write only. No stash, restore, reset, clean, branch, worktree, other
+- Test only what you just wrote (D106, D238). Never run a full suite on your own initiative; full suites run only
+  at RELEASE, launched by the owner. Before a commit, run `tools/check.sh`. Local runs decide; CI does not (D102). [`tools/check.sh`]
+- One checkout on `master`. Edit with Edit/Write only. No stash, restore, reset, clean, branch, worktree, hand-set
   target dir or `/tmp`. Commit per task once its review passes. [guard hook; review skill]
+- Build with plain `cargo`: the pinned `shadcn-forge` toolchain's cargo (`tools/bin/cargo`) runs Forge and gives
+  each agent its own target dir (D236, D237). New machine: `tools/setup-toolchain.sh`. [`rust-toolchain.toml`]
 
 Measurement
 - `tools/score.py` ratchets: legacy sites only go down, the test count never does, flows only go up, measure
@@ -149,8 +152,11 @@ Measurement
     agents must follow it themselves.
   - Leave the tree compiling when you hand back a claim.
   - Trunk-based: everyone works in this one checkout on `master`. No branches per task, no worktrees, no
-    scratch copies, no other `--target-dir`. Code is edited here and built into this repo's `target/`
-    (a symlink to the build volume); that is the only thing outside the repo. Never write to `/tmp`.
+    scratch copies, no hand-set `--target-dir` or `CARGO_TARGET_DIR`. Code is edited here. `cargo` resolves to
+    `tools/bin/cargo` (through the pinned toolchain), which compiles through Forge and builds into this agent's own directory on the build
+    volume (`tools/bin/target-dir` prints it), so agents never wait on each other's build lock; Forge's store
+    shares compiled crates between those directories. Scripts read built binaries from `$CARGO_TARGET_DIR`
+    or `tools/bin/target-dir`, never from `target/` directly. Never write to `/tmp`.
   - Coordination notes (progress, briefs, findings, handoffs, research drafts) go in `docs/m10/` and are
     committed with each task's checkpoint; `*.log` and `*.output` there are ignored.
   - Take perf measurements only on a quiet machine, with the 1-minute load below the CPU count.
@@ -201,11 +207,18 @@ its goals. See the [architecture research](docs/research-2026-11-21.md) for desi
   [CI workflow](.github/workflows/ci.yml) lists the canonical commands; run them here.
 - **Minimal testing (the user, 2026-11-30, D106).** Test only what you changed: the touched modules' unit
   tests, the test files that cover them, the repro, and the task's own scenario tests (those also with
-  `GUI_COLD_CHECK=1`). Before a commit, run `tools/check.sh`. It builds the workspace with all targets and
-  `--locked`, checks fmt on the changed files, runs clippy with `-D warnings` on the touched crates, checks
-  the dependency bans, and runs the scoreboard ratchets. Do not run
-  `cargo test --workspace`, the stress suite, the docs bench over every page or a full verdict as a routine
-  step; run verdict only on the demos the change touches. Reviewers keep to narrow repro tests too.
+  `GUI_COLD_CHECK=1`). Before a commit, run `tools/check.sh`. It is scoped to what changed (D238): `cargo check`
+  of the workspace libraries and binaries (no linking), fmt on the changed files, clippy `-D warnings` on the
+  touched crates with all targets, and the scoreboard ratchets. The motion walks, public API snapshots and
+  doctests run only when gui, primitives or shadcn changed, the dependency bans only when a Cargo or deny
+  file changed. `tools/check.sh --full` runs every step on every crate and is for RELEASE only.
+  Pass your task's claimed paths (`tools/check.sh <paths>`) so the scope is your files, not other agents'
+  dirty ones; it prints these rules as a reminder.
+  **No full suite, ever, during work (the user, 2026-12-07, D238).** Full suites are extremely heavy; they run
+  only at RELEASE, launched by the owner. No agent runs on its own initiative `cargo test --workspace` (plain
+  or cold), a whole crate's tests (`cargo test -p <crate>` without a filter), the stress suite, the docs bench
+  over every page or a full verdict. Filter every test command to the tests you just wrote or changed; run
+  verdict only on the demos the change touches. Reviewers run only their repro tests.
   Turn each hole a reviewer finds into a generator edit or generated test, so the class is caught by
   machine next time.
 - **Release standard and scoreboard (D111, D114, D115).** The first release has a definition:

@@ -1,0 +1,11 @@
+# V3 fix round 2 (LAST; Codex Sol FAIL 5, Sonnet PASS nits). Rules: /tmp/m10/rules.md. After this I verify myself.
+
+Root cause of all five: the test compares declarations with declarations; the GPU's real users (pipeline creation, set_bind_group with offsets, the strides the shaders compute, the device features) are not exercised. Decision: check against the real thing.
+
+1. **Create every real pipeline on the test device** (Codex 4, 5). A test builds the renderer's actual pipelines and bind group layouts with the renderer's own code, on the headless test device the gpu tests already use, for both dual-source variants, requesting the device features exactly as the renderer does for that variant (features come from the variant flag, never from the shader text). Capture wgpu validation errors with error scopes and fail on any. Also issue one real draw/dispatch per pipeline with the real bind groups and dynamic offsets (the frame.rs set_bind_group path), so a `dynamic` mismatch fails.
+2. **GPU round trips for strides and flags** (Codex 1, 2). M4: run page + merge on a small known series and compare with a CPU result, so `k * 20u` vs PARTIAL 24 fails. Paths: render one fill, one even-odd fill, one stroke (small target, read back) and check they differ as expected, so F_STROKE == F_EVEN_ODD fails. Also make `flags_fit_their_words` check every pair of flags/fields separately (no OR-ing before the overlap check).
+3. **Member types** (Codex 3, Sonnet nit). Reflection compares each member's scalar/vector type with the Rust field's type (a small trait mapping f32/u32/i32/[f32;4]… to naga types), not only offsets.
+4. Sonnet nits: reflect texture sample type and sampler binding type and compare with the tables; compare storage struct/element sizes where the Rust side owns a type.
+Out of scope (record): other chunk kinds' shaders.
+
+Each fix: a test that fails without it (targeted revert with Edit). Note the build may be broken briefly by the D1 fix agent (window.rs) — wait and retry. Checks: fmt own files, clippy gui -D warnings, cargo test -p gui --lib -- gpu:: chunk::, GUI_COLD_CHECK=1 same, bench.sh 0 SLOWER, and run `crates/shadcn/verdict/run.sh button badge progress` once the build is green (this was not run last round). Report briefly.

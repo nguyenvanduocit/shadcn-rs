@@ -37,7 +37,7 @@ its number):
 | `crates/chatcn/src/conversation/mod.rs` | `mod message_feedback;` and one `pub use message_feedback::{...};` naming its public items (no globs) |
 | `crates/chatcn/src/gallery/conversation/message_feedback.rs` | its gallery page: `render()` and `script(&mut Scenario)` |
 | `crates/chatcn/src/gallery/conversation/mod.rs` | `pub mod message_feedback;` and one `Page::new("message-feedback", ...)` line in `PAGES` |
-| `crates/chatcn/tests/conversation.rs` | its scenario tests, named `message_feedback_<what it proves>` |
+| `crates/chatcn/tests/it/conversation.rs` | its scenario tests, named `message_feedback_<what it proves>` |
 
 A category's first page also adds its `Category { title, pages }` to `PAGES` in `src/gallery/mod.rs` and a
 `pub mod <category>;` there. Callers write `chatcn::conversation::message_feedback(...)`. Several batches touch the
@@ -81,7 +81,7 @@ plus those shared files with `guard.py claim`.
 
   The regression tests `tool_call_follows_a_variant_its_props_closure_changes_while_mounted`,
   `tool_call_offers_retry_once_its_props_closure_gives_one` and `tool_call_calls_the_retry_handler_its_props_hold_when_pressed`
-  (`tests/agents.rs`) show the shape a batch's own test takes: drive the prop or the handler through a signal the
+  (`tests/it/agents.rs`) show the shape a batch's own test takes: drive the prop or the handler through a signal the
   props closure reads, and assert the frame (or the handler called) follows.
 - Setup may read untracked only what is not a prop: the instance's own signals, and the first value of a
   `gui::watch` source to run the watch's action once at mount (`gui::watch` does not call back for the first
@@ -189,10 +189,20 @@ plus those shared files with `guard.py claim`.
 - A gesture is claimed only once it is one (D231): `gui::interact::claim_press()` goes in `DragPhase::Move` after the
   pointer passes `primitives::carousel::CLICK_SLOP`, never in `DragPhase::Start` (Start fires on press, so claiming
   there kills every click). Test both: a drag does not pick, a plain click still does.
+- A pointer is hit-tested in the space its targets are drawn in (B21): a scrolled list adds its scroll offset, or
+  better, uses the windowed list's own index. An edit mode has an exit on every path (Enter, Escape, Tab, click away,
+  unmount): blur commits edited text or resyncs from the model, and only a text change enters the mode. Controls
+  hidden at rest (row actions at opacity 0) are not tab stops; reveal them on the row's `focus_within` or reach them
+  by key. Every list of rows, including trees and timelines, is the windowed list, and a thumbnail is built only near
+  the viewport. A relative time ("5 min ago") reads a clock tick the instance owns, never `now` read once in setup.
 - No flattened identity collisions (B18): compare structured values on their structure (a JSON path as key and index
   segments, not `a.b` text) and make imported ids unique (a repeated id gets a fresh one), so two different things
-  never compare equal. Every answer button (Allow, Ignore, Run, Retry, Compact) has its own in-flight guard, reset when
-  the status changes; it does not rely on the app to flip a controlled status in time. An unknown number (a missing
+  never compare equal. Press guards come in two kinds, from one shared helper
+  (`crate::evals::scores_parts::OnePress`, imported, never copied). A decision (Allow, Ignore, Keep, Undo) uses
+  `take`: one answer per state, lifted when that state changes. An action the app answers (Send, Run, Retry,
+  Regenerate, Compact, Generate) uses `run`: held only while the app's callback runs, because `Signal::set` drops
+  equal writes, so an app that answers with the same state (the same error again) must still hear the next press
+  (B18, B22). An unknown number (a missing
   logprob, a limit of 0) is left out or shown as unknown, never counted as the best value. No size cap may silently
   degrade a result (a diff over N cells becoming a whole swap): use a linear-space algorithm, or show the cap.
 - A selection is kept by what it means (a bin by its range, a row by its id), never by an index into data that can
@@ -227,7 +237,7 @@ plus those shared files with `guard.py claim`.
 `render()` builds its own state (a `ChatcnStream`, signals) and returns `page_frame(title, lead,
 [example(caption, preview), ...]).into_element()`; the shell has installed the shadcn theme and chatcn's ink
 preset around it. `script(s)` drives it and takes frames: `s.frame("ready")?`, `s.wait(Duration)`,
-`crate::gallery::click_named(s, "<node>")?`. `tests/gallery.rs` plays every registered page's script, plain and
+`crate::gallery::click_named(s, "<node>")?`. `tests/it/gallery.rs` plays every registered page's script, plain and
 cold, so a page that panics or stalls fails there.
 
 ## A scenario test
@@ -245,21 +255,26 @@ fn message_feedback_thumbs_down_asks_why() {
 }
 ```
 
-`tests/support/mod.rs`: `mount` / `mount_sized` (headless, both themes installed), `has`, `count`, `bounds`,
+`tests/it/support/mod.rs` (every category file reaches it as `crate::support`): `mount` / `mount_sized` (headless, both themes installed), `has`, `count`, `bounds`,
 `texts`, `shows`, `text_in(s, name)`, `heard` / `with_role` (the accessibility tree: role, name, disabled,
 expanded, hidden), `click(s, name)`, `press`, `type_text`, `step(s, ms)` (the clock), `act(s, || signal.set(..))`.
 To drive an instance's state from the test, create the signals inside the mount closure and keep the first ones
-with `slot.get_or_init(...)` (a cold rebuild runs the closure again); see the `Rig` in `tests/composer.rs`. Assert
+with `slot.get_or_init(...)` (a cold rebuild runs the closure again); see the `Rig` in `tests/it/composer.rs`. Assert
 what the page promises: timings (`step` to just before and just after), names and roles, focusability, that a
 press calls back once, that a state change keeps the footprint (`bounds`).
 
 ## Commands
 
+chatcn has one test binary, `it` (`crates/chatcn/tests/it/main.rs`): each category is a module of it
+(`tests/it/<category>.rs`, its parts under `tests/it/<category>/`), declared in `main.rs`. Twenty binaries each
+linked about 4 GB and swapped a 16 GiB machine (BUILD-RAM); one links once. A new category adds its `mod` line
+to `main.rs`; never add a file directly under `tests/`.
+
 ```sh
 cargo build -p chatcn --all-targets --locked
-cargo test -p chatcn --test <category>            # and the lib tests you touched
-GUI_COLD_CHECK=1 cargo test -p chatcn --test <category>
-cargo test -p chatcn --test gallery               # plain and GUI_COLD_CHECK=1
+cargo test -p chatcn --features gallery --test it <category>::   # and the lib tests you touched
+GUI_COLD_CHECK=1 cargo test -p chatcn --features gallery --test it <category>::
+cargo test -p chatcn --features gallery --test it gallery::       # plain and GUI_COLD_CHECK=1
 cargo clippy -p chatcn --all-targets -- -D warnings
 rustfmt --edition 2024 <your files>              # never cargo fmt --all
 cargo run -p chatcn --features gallery --example gallery                        # the window

@@ -32,8 +32,8 @@ later batch, build it to the standard in its own category file now and say so in
 
 ## Checks before you report
 
-The guide's command list for your category: build `--locked`, your category's test file plain and `GUI_COLD_CHECK=1`,
-`tests/gallery.rs` plain and cold, clippy `-D warnings` on chatcn, rustfmt on your files only. Look at gallery shots of
+The guide's command list for your category: build `--locked`, `--test it <category>::` plain and `GUI_COLD_CHECK=1`,
+`--test it gallery::` plain and cold, clippy `-D warnings` on chatcn, rustfmt on your files only. Look at gallery shots of
 your pages beside the preview PNGs. Failures in crates other tasks are editing are not yours; say which.
 
 ## Report

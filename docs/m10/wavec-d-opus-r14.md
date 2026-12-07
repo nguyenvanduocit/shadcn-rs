@@ -1,0 +1,5 @@
+# Clip Opus r14 — FAIL 2 (PoCs run)
+I1 (systemic): layer on_dismiss (layer.rs:204, 275-284 via bare engine::call_out) and ScrollHandle::on_reveal (scroll.rs:523 → interact.rs:3810, Input::Act) bypass told; a panicking dismiss in dismiss_outside (interact.rs:2124-2125, 2207) stops lower layers, focus move (2240) and write_pressed (2253) → no click. Also dismiss_scrolled 2153. Root: call_out is the real user-code gate, not in_owner. PoC a_panicking_dismiss_answer_stops_the_press: clean asked [P2,P1] clicks 1 focused; panic asked [P2] clicks 0.
+I2 (systemic): devtools Showing::send (devtools.rs:332) calls pipeline.input_on without dispatch (also app.rs:1524 live); told runs uncaught when TELLING None (engine.rs:1519-1522). Root: dispatch wraps public entries, not the routing primitive. PoC: devtools path log [A true, A false] no B true.
+PLAUSIBLE: BatchGuard::drop (runtime.rs:1950-1958) leaves effects queued when a handler panics in its own batch; IME cache vs reload_text_settings.
+NIT: fault harness misses on_dismiss, on_reveal/Act, on_wheel, on_ime, touch/long_press, focus_on_press, on_window_key, KeyRepeat, devtools path.

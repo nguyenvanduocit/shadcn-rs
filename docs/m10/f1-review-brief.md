@@ -1,0 +1,25 @@
+You are an independent code reviewer. Repo: /Users/firegroup/projects/shadcn-rs (Rust GPU GUI library; crates gui ← primitives ← shadcn, plus gui-tls, gui-display), branch m10-style. The change under review is UNCOMMITTED in the working tree.
+
+STRICTLY READ-ONLY. Do not edit files, change git state, run cargo clean, or create extra target dirs. Two other agents are editing now: the GPU clip tree (gpu/*, clip.rs) and cold-check/scroll (interact.rs, scroll.rs `Move`/`laying`, edit.rs, layer.rs, compositor/*, paint.rs scene_differs, scene.rs depends, layout/place.rs). Their hunks are NOT under review. If the build breaks briefly, wait and retry.
+
+SCOPE. F1 = the registry of ADR-0028 (docs/adr/0028-a-frame-can-fork-in-release.md, rules 1–5; plan docs/plan-2026-11-21.md M13 F1). A frame can fork in release; every piece of process/thread state is registered as Fork / Fork(log) / Shared with a reason; a fork must not leak writes (aliases put back, captured senders silenced, ids not perturbed). Rank IMPORTANT only: a fork that leaks or loses state; state not registered that a fork can change; handle lifetime/ownership bugs; steady-frame cost regressions; ADR claims the code doesn't meet. Out-of-scope: one line each. Minor: NIT. Verdict PASS when no IMPORTANT.
+
+CLASS. Tag each finding systemic / architectural / long-term / minor; one-line root cause for systemic/architectural.
+
+Claims (agent report):
+- engine::unique_id is the only unique-id source: thread ordinal in top 20 bits (bit 63 free for ChunkId), per-thread [Fork] counter in low 43; replaces process-wide counters (series/pages, scene chunks/generations, text revisions, grids, bytes, readbacks, canvas worlds, layout runs, mailboxes). Ordinal taken at first id (ADR updated).
+- ListState, ScrollHandle, Columns are Copy ids into one [Fork(log)] store per type (engine::ForkSlab); a fork saves a handle's state on first write and restores after; row heights persistent tree so cost = rows touched. Each handle belongs to the scope that made it; public methods panic in debug after the scope ends (release: no-op); engine late reads quiet. primitives select now owns its scroll handles (gui::detached, disposed on drop).
+- Mailbox open-set in the registry; inside a fork Sender::send drops the value and returns true, deliver does nothing.
+- Style interner Shared; sweep waits while a fork is open.
+- crates/gui/tests/process_state.rs reads the source of the four crates and fails on an unregistered static (not immutable type, not allowlisted with reason) and on a gui type sharing cells behind Rc without a listed fork policy.
+- Perf: per-layout list work reads state once; scroll handle passed in; id = one state access; gui-tls TOUCHES counter removed (cold frame uses "nothing was noted"). bench 0 SLOWER.
+- Bugs fixed: list laid out after owner ended is inert (bindings read through handle); dispose uses try_with at thread-local teardown.
+- Tests: what_a_fork_writes_through_a_list_is_put_back, a_scroll_a_fork_made_is_put_back, widths_a_fork_observed_are_put_back, what_a_fork_sends_through_a_sender_it_captured_goes_with_it, a_cold_frame_leaves_the_content_ids_as_they_were, ids_of_two_threads_never_meet, process_state::the_lint_catches_a_new_static / a_new_shared_handle, a_list_laid_out_after_its_owner_ended_is_inert, a_handle_used_after_its_scope_ended_is_a_loud_bug.
+Admitted open: Members<T> OPEN (generic, needs type-erased store); NodeFlags, Views, Group Shared with reasons; detached-mount test waits for spawn (K4a); Sender::send stays bool until K4a.
+Files: git diff for crates/gui/src/{engine.rs, list/*, scroll.rs (handle parts only), mailbox.rs, element.rs, style.rs, canvas/mod.rs, chunk/*, access/tests.rs, layout/engine/mod.rs, layout/patch.rs, layout/layers.rs ...}, crates/gui-tls, crates/primitives/src/{command,listbox,scroll_area,select,tree}.rs + tests, crates/shadcn/src/message_scroller.rs, crates/shadcn/examples/stress/scenes.rs, crates/gui/tests/process_state.rs, ADR-0028. Use `git diff --stat` and judge which hunks are F1's.
+
+Look for: anything a fork writes that survives (a ForkSlab entry created inside a fork? a handle disposed inside a fork? an id taken inside a fork then used after?); first-write save missing on some write path (direct field access bypassing the slab); restore order with nested forks; Shared justifications that don't hold (Views worker? Group?); the source-scanning lint's blind spots (statics in macros, thread_local!, OnceLock, lazy, atomics); unique_id ordinal exhaustion (20 bits of threads over a long session with thread churn) and counter overflow; release behaviour of a dead handle silently doing nothing where data loss results; steady-frame cost; does select's detached ownership leak if the select never drops.
+
+You may run: cargo test -p gui -p gui-tls -p primitives -- <filters>; GUI_COLD_CHECK=1 for gui lib.
+
+Final answer: verdict PASS or FAIL, findings ranked important / nit / out-of-scope with class, file:line and a concrete failure scenario. Be concise.

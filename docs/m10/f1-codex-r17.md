@@ -1,0 +1,7 @@
+# F1 review r17 hunt — Codex (paseo b422479a-c819-43c7-b391-fe263654b05e, get_agent_activity limit 1 = full repro target). FAIL 5, all run.
+1 SYSTEMIC: Vec<Rc<dyn Fn()>> admitted as ForkValue (engine.rs:1123); overlay drain boxes whole Vec (1925); one catch (frame.rs:417) → second capture drops during unwind → SIGABRT. (separate_logged_jobs, subprocess)
+2 ARCH: Rc<dyn Any> admitted (1065,1125); ForkMap::get lends base row (1769); downcast → Cell<Option<Root>>::take empties live row. (erased_owner) — same as verify variants.
+3 SYSTEMIC: Pipeline::close inside a check → window.close (app.rs:351) → registrations copied (focus.rs:347), cold unmount suppressed (component.rs:1864), but FocusRoot::end queues a LIVE release (focus.rs:400) that drops the live work table (408) without running registrations; live close then returns early (app.rs:339, focus.rs:359) → root never unmounted. (window_owns_root_after_check_close)
+4 ARCH: Root recovery flag + instance id are plain Cells on the shared Root (component.rs:1679,1631-1633), not forked → a check's resolve clears live poisoned state. (poisoned_live_root)
+5 SYSTEMIC: Views::new with no window and no scope registers nothing (view.rs:503/506, focus.rs:228, engine.rs:2543); runaway forgets Rc<Views> (frame.rs:431) → mailbox handler retained after last live caller. (ownerless_views_mailbox)
+Oracle gaps: V2 doesn't exercise ownerless handlers, speculative close then live close, poisoned root remount state (verify.rs:581,742,760).

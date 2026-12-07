@@ -1,0 +1,3 @@
+[
+{"page":"textarea","grade":"PASS","steady_p50_ms":0.002,"steady_p95_ms":0.013,"best_p50_ms":0.002,"build_ms":0.000,"layout_ms":0.000,"paint_ms":0.001,"script_p95_ms":17.212,"nodes":14,"image_bytes":18038784,"allocations":10,"allocated_bytes":1324,"heap_bytes":18413298,"best_instructions":58081,"growth_image_bytes":0,"growth_heap_bytes":33536}
+]

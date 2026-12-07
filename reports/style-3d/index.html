@@ -1,0 +1,1433 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ADR-0022 · Style là giá trị có kiểu · 3D</title>
+<style>
+:root{
+  --page:#0d0d0d;--surface:#1a1a19;--line:#2c2c2a;--line2:#383835;
+  --ink:#f0efec;--ink2:#c3c2b7;--muted:#898781;
+  --s1:#3987e5;--s2:#d95926;--s3:#199e70;--s4:#c98500;--s5:#d55181;--s7:#9085e9;
+  --critical:#d03b3b;--warning:#fab219;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --panel-w:420px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--page);color:var(--ink);font:14px/1.5 var(--sans);overflow:hidden}
+#gl,#labels{position:fixed;inset:0}
+#labels{pointer-events:none}
+code,.mono{font-family:var(--mono);font-size:.92em}
+#top{position:fixed;left:20px;top:14px;right:calc(var(--panel-w) + 40px);pointer-events:none}
+#top h1{margin:0;font-size:15px;font-weight:600}
+#top p{margin:2px 0 0;color:var(--muted);font-size:12px}
+#panel{position:fixed;top:14px;right:14px;bottom:14px;width:var(--panel-w);background:rgba(26,26,25,.93);border:1px solid var(--line2);border-radius:14px;backdrop-filter:blur(10px);display:flex;flex-direction:column;overflow:hidden;z-index:5}
+#panel .head{padding:16px 20px 10px;border-bottom:1px solid var(--line)}
+#kicker{color:var(--muted);font-size:12px;font-family:var(--mono)}
+#title{margin:4px 0 0;font-size:19px;line-height:1.3;font-weight:650}
+#body{padding:14px 20px 18px;overflow:auto;flex:1;color:var(--ink2)}
+#body p{margin:0 0 10px}
+#body ul,#body ol{margin:0 0 10px;padding-left:18px}
+#body li{margin:3px 0}
+#body b{color:var(--ink);font-weight:600}
+#body pre{background:#111110;border:1px solid var(--line);border-radius:8px;padding:10px 12px;overflow:auto;font:12px/1.5 var(--mono);color:var(--ink2);margin:0 0 12px}
+#body table{width:100%;border-collapse:collapse;font-size:12.5px;margin:0 0 12px}
+#body th,#body td{text-align:left;padding:5px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+#body th{color:var(--muted);font-weight:500}
+#body td.num{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink)}
+#body tr[tabindex]{cursor:default}
+#body tr[tabindex]:hover,#body tr[tabindex]:focus{background:#262624;outline:none}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 12px}
+button.act{font:500 13px var(--sans);color:var(--ink);background:#262624;border:1px solid var(--line2);border-radius:8px;padding:7px 11px;cursor:pointer}
+button.act:hover{background:#30302e}
+button.act:focus-visible,#nav button:focus-visible{outline:2px solid var(--s1);outline-offset:2px}
+button.act[aria-pressed=true]{border-color:var(--s1);background:#1d2a3b}
+.counters{display:flex;gap:10px;margin:0 0 12px}
+.counter{flex:1;background:#111110;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.counter .v{font:600 22px var(--mono);color:var(--ink)}
+.counter .k{font-size:11.5px;color:var(--muted)}
+.note{font-size:12px;color:var(--muted)}
+.status{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2);border:1px solid var(--line2);border-radius:999px;padding:2px 10px;margin:4px 0 0}
+.status i{font-style:normal;color:var(--warning)}
+.sw{display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--c);margin-right:6px}
+.dec{border:1px solid var(--line2);border-left:3px solid var(--warning);border-radius:8px;padding:10px 12px;margin:0 0 12px;background:#141413}
+.dec h3{margin:0 0 6px;font-size:14px;color:var(--ink)}
+.dec.ok{border-left-color:var(--s3)}
+.dec.hold{border-left-color:var(--muted)}
+#nav{position:fixed;left:20px;bottom:14px;right:calc(var(--panel-w) + 40px);display:flex;align-items:center;gap:12px;pointer-events:none;z-index:5}
+#nav>*{pointer-events:auto}
+#nav button.nb{font:500 13px var(--sans);color:var(--ink);background:rgba(34,34,33,.92);border:1px solid var(--line2);border-radius:999px;padding:8px 14px;cursor:pointer}
+#nav button.nb:hover{background:#30302e}
+#nav button.nb:disabled{opacity:.4;cursor:default}
+#dots{display:flex;gap:7px;flex-wrap:wrap}
+#dots button{width:10px;height:10px;padding:0;border-radius:50%;background:#3d3d3b;border:none;cursor:pointer}
+#dots button[aria-current=step]{background:var(--ink);transform:scale(1.3)}
+#nav .hint{color:var(--muted);font-size:12px;margin-left:auto;pointer-events:none}
+#tip{position:fixed;z-index:10;pointer-events:none;max-width:330px;background:#111110;border:1px solid var(--line2);border-radius:8px;padding:8px 10px;font-size:12.5px;color:var(--ink2);box-shadow:0 8px 24px rgba(0,0,0,.5);opacity:0;transition:opacity .12s}
+#tip b{color:var(--ink)}
+#tip .t{font:600 13px var(--mono);color:var(--ink);margin-bottom:2px}
+#err{position:fixed;left:20px;top:60px;z-index:20;max-width:640px;background:#3a1212;color:#ffd7d7;border:1px solid var(--critical);border-radius:8px;padding:10px;font:12px var(--mono);display:none;white-space:pre-wrap}
+#loading{position:fixed;inset:0;display:grid;place-items:center;color:var(--muted);font-size:13px}
+/* 3D labels */
+.lbl{font:500 12px var(--sans);color:var(--ink2);white-space:nowrap;text-shadow:0 1px 3px #000}
+.lbl.small{font-size:11px;color:var(--muted)}
+.lbl.mono{font-family:var(--mono)}
+.ztitle{font:600 14px var(--sans);color:var(--ink);background:rgba(13,13,13,.7);border:1px solid var(--line2);border-radius:999px;padding:4px 12px;white-space:nowrap;pointer-events:auto;cursor:pointer}
+.ztitle:hover{border-color:var(--ink2)}
+.tier{width:360px;background:rgba(17,17,16,.9);border:1px solid var(--line2);border-left:3px solid var(--c);border-radius:8px;padding:7px 10px;font-size:11px;color:var(--ink2)}
+.tier .n{font:600 14px var(--mono);color:var(--ink)}
+.tier .r{color:var(--muted);margin-left:8px;font:500 11.5px var(--sans)}
+.tier .new{font:600 10px var(--sans);color:var(--c);border:1px solid var(--c);border-radius:4px;padding:0 4px;margin-left:6px}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.chip{border:1px solid var(--line2);border-radius:4px;padding:0 5px;color:var(--ink2);background:#1a1a19;line-height:17px}
+.chip.no{color:#e9a0a0;border-color:#5a2a2a;text-decoration:line-through;text-decoration-color:rgba(233,160,160,.6)}
+.upcard{width:250px;background:rgba(17,17,16,.88);border:1px solid var(--line2);border-right:3px solid #6b6b66;border-radius:8px;padding:6px 10px;font-size:11.5px;color:var(--ink2);text-align:right}
+.upcard .n{font:600 13px var(--mono);color:var(--ink)}
+.upcard .w{color:#e9a0a0}
+.maplbl{font:11px var(--sans);color:var(--muted);white-space:nowrap;background:rgba(13,13,13,.6);padding:1px 6px;border-radius:4px}
+.warnlbl{width:230px;background:rgba(40,14,14,.88);border:1px solid #5a2a2a;border-right:3px solid var(--critical);border-radius:8px;padding:7px 10px;font-size:11.5px;color:#efc9c9;text-align:right}
+.warnlbl b{color:#ffdede}
+.guardlbl{width:250px;background:rgba(38,30,10,.9);border:1px solid #5a4a1a;border-right:3px solid var(--warning);border-radius:8px;padding:7px 10px;font-size:11.5px;color:#efe2c2;text-align:right}
+.guardlbl b{color:#fff3d6}
+.sig{text-align:center;pointer-events:none}
+.sig .pt{font:600 12px var(--mono);color:var(--ink);white-space:nowrap}
+.sig .ps{font:11px var(--sans);color:var(--muted);white-space:nowrap}
+.sig .ps.on{color:var(--warning)}
+.barlbl span{position:absolute;right:0;top:0;transform:rotate(-52deg);transform-origin:100% 0;font:11px var(--mono);color:var(--ink2);white-space:nowrap}
+.vallbl{font:600 12px var(--sans);color:var(--ink);font-variant-numeric:tabular-nums}
+.ticklbl{font:11px var(--sans);color:var(--muted);font-variant-numeric:tabular-nums}
+.charttitle .ct{font:600 15px var(--sans);color:var(--ink)}
+.charttitle .cs{font:12px var(--sans);color:var(--muted)}
+.fact{font:11.5px var(--mono);color:var(--ink2);background:#151514;border:1px solid var(--line2);border-radius:6px;padding:2px 7px;white-space:nowrap;pointer-events:auto;cursor:default}
+.fact.on{color:var(--ink);border-color:var(--s1);background:#16243a}
+.swl{font:11px var(--mono);color:var(--ink2);text-align:center;white-space:nowrap}
+.swl .hx{color:var(--muted);font-size:10px}
+.pnode{text-align:center;pointer-events:none}
+.pnode .pt{font:600 12.5px var(--mono);color:var(--ink);white-space:nowrap}
+.pnode .ps{font:11px var(--sans);color:var(--muted);white-space:nowrap}
+.lanenote{font:11.5px var(--mono);color:var(--ink);background:rgba(17,17,16,.9);border:1px solid var(--line2);border-left:3px solid var(--c);border-radius:6px;padding:2px 8px;white-space:nowrap;transition:opacity .3s}
+.errlbl{font:12px var(--mono);color:#ffd7d7;background:rgba(58,18,18,.95);border:1px solid var(--critical);border-radius:6px;padding:5px 9px;white-space:nowrap;transition:opacity .3s}
+.stone{width:104px;text-align:center;font:11px/1.35 var(--sans);color:var(--ink2);white-space:normal}
+.stone b{font:700 13px var(--mono);color:var(--ink);display:block}
+@media (max-width:900px){
+  #panel{top:auto;left:8px;right:8px;bottom:60px;width:auto;max-height:44vh}
+  #nav{right:20px;bottom:12px}
+  #top{right:20px}
+  #nav .hint{display:none}
+}
+</style>
+</head>
+<body>
+<div id="gl"></div>
+<div id="labels"></div>
+<div id="loading">Đang tải three.js…</div>
+<header id="top">
+  <h1>ADR-0022 · Một style là một giá trị có kiểu mà component đọc</h1>
+  <p>shadcn-rs · đã chấp nhận, chưa xây · kéo để xoay, cuộn để zoom</p>
+</header>
+<aside id="panel" aria-live="polite">
+  <div class="head"><div id="kicker"></div><h2 id="title"></h2></div>
+  <div id="body"></div>
+</aside>
+<nav id="nav" aria-label="Các điểm dừng">
+  <button class="nb" id="prev" type="button">← Trước</button>
+  <div id="dots"></div>
+  <button class="nb" id="next" type="button">Tiếp →</button>
+  <span class="hint">phím ← → để đi</span>
+</nav>
+<div id="tip" role="tooltip"></div>
+<div id="err"></div>
+<script>
+  window.__errors = [];
+  function __showErr(m){ window.__errors.push(m); var e=document.getElementById('err'); if(e){ e.style.display='block'; e.textContent += m + '\n'; } }
+  addEventListener('error', function(e){ __showErr('Lỗi: ' + (e.message || e)); });
+  addEventListener('unhandledrejection', function(e){ __showErr('Lỗi: ' + ((e.reason && e.reason.stack) || e.reason)); });
+  setTimeout(function(){ if(!window.__booted) __showErr('Không tải được three.js từ cdn.jsdelivr.net. Kiểm tra mạng rồi tải lại trang.'); }, 20000);
+</script>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+window.__booted = true;
+const $ = (s) => document.querySelector(s);
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const SANS = 'system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif';
+const MONO = 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
+const C = { page: '#0d0d0d', ink: '#f0efec', ink2: '#c3c2b7', muted: '#898781', grid: '#2c2c2a', base: '#383835',
+  s1: '#3987e5', s2: '#d95926', s3: '#199e70', s4: '#c98500', s5: '#d55181', s7: '#9085e9', critical: '#d03b3b', warning: '#fab219' };
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const fmt = (n) => n.toLocaleString('vi-VN');
+const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+
+// ---------------------------------------------------------------- data
+const THEME = {
+  light: { background: '#ffffff', foreground: '#0a0a0a', card: '#ffffff', primary: '#171717', primaryFg: '#fafafa', secondary: '#f5f5f5', muted: '#f5f5f5', mutedFg: '#737373', accent: '#f5f5f5', destructive: '#e7000b', border: '#e5e5e5', input: '#e5e5e5', ring: '#a1a1a1' },
+  dark: { background: '#0a0a0a', foreground: '#fafafa', card: '#171717', primary: '#e5e5e5', primaryFg: '#171717', secondary: '#262626', muted: '#262626', mutedFg: '#a1a1a1', accent: '#262626', destructive: '#ff6467', border: 'rgba(255,255,255,0.1)', input: 'rgba(255,255,255,0.15)', ring: '#737373' },
+};
+const SWATCH = [['background', 'background'], ['foreground', 'foreground'], ['card', 'card'], ['primary', 'primary'], ['primary-fg', 'primaryFg'], ['secondary', 'secondary'], ['muted', 'muted'], ['muted-fg', 'mutedFg'], ['accent', 'accent'], ['destructive', 'destructive'], ['border', 'border'], ['input', 'input'], ['ring', 'ring']];
+// The eight `Design` consts, as far as this page shows them. Every value comes from research §3.8 (radius in px with
+// --radius = 10; "→ stadium" is a step CSS shrinks into a pill). `btn`, `input`, `card` are what the canvas draws.
+const SQUARE = { control: '0', field: '0', item: '0', popup: '0', modal: '0', card: '0' };
+const STYLES = [
+  { name: 'vega', desc: 'mặc định · bo md · ring 3', size: [24, 32, 36, 40], px: [8, 10, 10, 10],
+    corner: { control: 'md 8', field: 'md 8', item: 'sm 6', popup: 'md 8', modal: 'xl 14', card: 'xl 14' },
+    text: { control: '14 M', title: '14 M (card 16)', label: '14/1 M' }, focus: { ring: 3, alpha: 0.5 },
+    elev: { card: 'ring fg/10 + xs', popup: 'ring fg/10 + md' }, field: { kind: 'Outline', pad: '10 × 4', fill: 'không · tối input/30' },
+    density: { card: '24 (sm 16)', group: '28', menu: 'p 4 · item 8 × 6' }, motion: { dur: '150 ms', field: 'TextAndRing' },
+    colors: { hover: 'All', unchecked: 'viền input' }, parts: { accordion: 'Divided', drawer: 'Edge', alert: 'Plain', badge: 'Box', menu: 'Padded', otp: 'Joined' },
+    btn: { r: 8, h: 36, px: 10, fs: 14, fw: 500, ring: 3, ringA: 0.5 }, input: { kind: 'outline', r: 8, h: 36, px: 10, fs: 14, fill: [0, 0.3] }, card: { r: 14 } },
+  { name: 'nova', desc: 'thấp hơn · bo lg · ring 3', size: [24, 28, 32, 36], px: [8, 10, 10, 10],
+    corner: { control: 'lg 10', field: 'lg 10', item: 'md 8', popup: 'lg 10', modal: 'xl 14', card: 'xl 14' },
+    text: { control: '14 M', title: '16 M', label: '14/1 M' }, focus: { ring: 3, alpha: 0.5 },
+    elev: { card: 'ring fg/10', popup: 'ring fg/10 + md' }, field: { kind: 'Outline', pad: '10 × 4', fill: 'không · tối input/30' },
+    density: { card: '16 (sm 12)', group: '20', menu: 'p 4 · item 6 × 4' }, motion: { dur: '150 ms', field: 'AllColors' },
+    colors: { hover: 'LinksOnly', unchecked: 'viền input' }, parts: { accordion: 'Divided', drawer: 'Edge', alert: 'Plain', badge: 'Box', menu: 'Padded', otp: 'Joined' },
+    btn: { r: 10, h: 32, px: 10, fs: 14, fw: 500, ring: 3, ringA: 0.5, linksOnly: true }, input: { kind: 'outline', r: 10, h: 32, px: 10, fs: 14, fill: [0, 0.3] }, card: { r: 14 } },
+  { name: 'maia', desc: 'stadium · field có nền', size: [24, 32, 36, 40], px: [10, 12, 12, 16],
+    corner: { control: '4xl → stadium', field: '4xl → stadium', item: 'xl 14', popup: '2xl 18', modal: '4xl 26', card: '2xl 18' },
+    text: { control: '14 M', title: '16 M', label: '14/1 M' }, focus: { ring: 3, alpha: 0.5 },
+    elev: { card: 'ring fg/10', popup: 'ring fg/5 + 2xl' }, field: { kind: 'Outline', tint: true, pad: '12 × 4', fill: 'input/30 · tối input/30' },
+    density: { card: '24 (sm 16)', group: '28', menu: 'p 4 · item 12 × 8' }, motion: { dur: '150 ms', field: 'AllColors' },
+    colors: { hover: 'All', unchecked: 'viền input' }, parts: { accordion: 'Boxed', drawer: 'Floating', alert: 'Plain', badge: 'Box', menu: 'Padded', otp: 'Joined' },
+    btn: { r: 26, h: 36, px: 12, fs: 14, fw: 500, ring: 3, ringA: 0.5 }, input: { kind: 'outline', r: 26, h: 36, px: 12, fs: 14, fill: [0.3, 0.3] }, card: { r: 18 } },
+  { name: 'lyra', desc: 'vuông · chữ 12 · ring 1', size: [24, 28, 32, 36], px: [8, 10, 10, 10], square: true, corner: SQUARE,
+    text: { control: '12 M', title: '14 M', label: '12/1 (400)' }, focus: { ring: 1, alpha: 0.5 },
+    elev: { card: 'ring fg/10', popup: 'ring fg/10 + md' }, field: { kind: 'Outline', pad: '10 × 4', fill: 'không · tối input/30' },
+    density: { card: '16 (sm 12, gap 8)', group: '20', menu: 'p 0 · item 8 × 8' }, motion: { dur: '150 ms', field: 'AllColors' },
+    colors: { hover: 'LinksOnly', unchecked: 'viền input' }, parts: { accordion: 'Divided', drawer: 'Edge', alert: 'Plain', badge: 'Box', menu: 'Flush', otp: 'Joined' },
+    btn: { r: 0, h: 32, px: 10, fs: 12, fw: 500, ring: 1, ringA: 0.5, linksOnly: true }, input: { kind: 'outline', r: 0, h: 32, px: 10, fs: 12, fill: [0, 0.3] }, card: { r: 0 } },
+  { name: 'mira', desc: 'thấp nhất · chữ 12 · ring 2', size: [20, 24, 28, 32], px: [8, 8, 8, 10],
+    corner: { control: 'md 8', field: 'md 8', item: 'md 8', popup: 'lg 10', modal: 'xl 14', card: 'lg 10' },
+    text: { control: '12/r M', title: '14 M', label: '12/1 M' }, focus: { ring: 2, alpha: 0.3 },
+    elev: { card: 'ring fg/10', popup: 'ring fg/10 + md' }, field: { kind: 'Outline', tint: true, pad: '8 × 2', fill: 'input/20 · tối input/30' },
+    density: { card: '16 (sm 12)', group: '16', menu: 'p 4 · item 8 × 4' }, motion: { dur: '150 ms', field: 'AllColors' },
+    colors: { hover: 'All', unchecked: 'viền input' }, parts: { accordion: 'Boxed', drawer: 'Floating', alert: 'Plain', badge: 'Box', menu: 'Padded', otp: 'Joined' },
+    btn: { r: 8, h: 28, px: 8, fs: 12, fw: 500, ring: 2, ringA: 0.3 }, input: { kind: 'outline', r: 8, h: 28, px: 8, fs: 12, fill: [0.2, 0.3] }, card: { r: 10 } },
+  { name: 'luma', desc: 'stadium · field filled', size: [24, 32, 36, 40], px: [10, 12, 12, 16],
+    corner: { control: '4xl → stadium', field: '3xl → stadium', item: '2xl 18', popup: '3xl 22', modal: '4xl 26', card: '4xl 26' },
+    text: { control: '14 M', title: '16 M', label: '14/1 M' }, focus: { ring: 3, alpha: 0.3 },
+    elev: { card: 'ring fg/5 (tối /10) + md', popup: 'ring fg/5 (tối /10) + lg' }, field: { kind: 'Filled', pad: '12 × 4', fill: 'input/50 · tối input/50' },
+    density: { card: '24 (sm 16)', group: '28', menu: 'p 6 · item 12 × 8' }, motion: { dur: '150 ms', field: 'TextRingAndFill' },
+    colors: { hover: 'All', unchecked: 'nền input/90' }, parts: { accordion: 'Boxed', drawer: 'Floating', alert: 'Plain', badge: 'Box', menu: 'Padded', otp: 'Joined' },
+    btn: { r: 26, h: 36, px: 12, fs: 14, fw: 500, ring: 3, ringA: 0.3 }, input: { kind: 'filled', r: 22, h: 36, px: 12, fs: 14, fill: [0.5, 0.5] }, card: { r: 26 } },
+  { name: 'rhea', desc: '2xl → stadium · field filled', size: [24, 28, 32, 36], px: [10, 12, 12, 16],
+    corner: { control: '2xl → stadium', field: '2xl → stadium', item: 'xl 14', popup: '2xl 18', modal: 'min(4xl, 24)', card: '24' },
+    text: { control: '14 M', title: '16 M', label: '14/1 M' }, focus: { ring: 3, alpha: 0.3 },
+    elev: { card: 'ring fg/5 (tối /10) + sm', popup: 'ring fg/5 (tối /10) + lg' }, field: { kind: 'Filled', pad: '10 × 4', fill: 'input/50 · tối input/50' },
+    density: { card: '20 (sm 16)', group: '24', menu: 'p 4 · item 8 × 6' }, motion: { dur: '200 ms', field: 'TextAndRing' },
+    colors: { hover: 'All', unchecked: 'nền input/90' }, parts: { accordion: 'Boxed', drawer: 'Floating', alert: 'Plain', badge: 'Box', menu: 'Padded', otp: 'Joined' },
+    btn: { r: 18, h: 32, px: 12, fs: 14, fw: 500, ring: 3, ringA: 0.3 }, input: { kind: 'filled', r: 18, h: 32, px: 10, fs: 14, fill: [0.5, 0.5] }, card: { r: 24 } },
+  { name: 'sera', desc: 'vuông · chữ hoa · field gạch chân', size: [28, 36, 40, 44], px: [12, 16, 24, 32], square: true, corner: SQUARE,
+    text: { control: '12 SB UC widest', title: '18 SB UC wider', label: '12/r SB UC wide' }, focus: { ring: 2, alpha: 0.3 },
+    elev: { card: 'ring fg/5 + sm', popup: 'ring fg/10 + md' }, field: { kind: 'Underline', pad: '0 × 4', fill: 'không' },
+    density: { card: '32 (sm 20)', group: '40', menu: 'p 6 · item 12 × 8' }, motion: { dur: '150 ms', field: 'TextAndBorder' },
+    colors: { hover: 'All', unchecked: 'viền input' }, parts: { accordion: 'Divided', drawer: 'Edge', alert: 'AccentBar', badge: 'Text', menu: 'Padded', otp: 'Separate' },
+    btn: { r: 0, h: 40, px: 24, fs: 12, fw: 600, ring: 2, ringA: 0.3, upper: true, track: 0.1 }, input: { kind: 'underline', r: 0, h: 40, px: 0, fs: 14, fill: [0, 0] }, card: { r: 0 } },
+];
+const styleBy = (n) => STYLES.find((s) => s.name === n);
+const constName = (s) => s.name.toUpperCase();
+const fieldKind = (s) => s.field.kind + (s.field.tint ? ' có nền' : '');
+const TIER_GAP = 4;
+// Research §7.1 and the ADR's Decision table. Three crates; `app` is the user of `shadcn`.
+const TIERS = [
+  { name: 'gui', role: 'Engine', color: C.s1, holds: ['reactive · component', 'layout · paint · text', 'input · focus', 'overlay · layout neo', 'motion · a11y', 'setter nhận giá trị hoặc closure', 'Interaction theo node', 'Shape · decoration', 'màu OKLCH', 'ContentStyle'], not: ['token', 'bậc có tên', 'giá trị của shadcn', 'tầng style', 'thuộc tính kế thừa'] },
+  { name: 'primitives', tag: 'mới', role: 'Hành vi', color: C.s2, holds: ['state machine', 'bàn phím · roving focus', 'typeahead', 'focus scope · dismiss', 'presence · collection', 'Model<T>', 'role, state a11y', 'open · checked · side · highlighted', 'placement'], not: ['giá trị thị giác'] },
+  { name: 'shadcn', role: 'Design system', color: C.s3, holds: ['component: cấu trúc, cách vẽ, defaults', 'Theme · preset', 'Design · 8 hằng', 'bộ icon (cargo feature)'], not: ['màu literal trong component'] },
+  { name: 'app', role: 'Ứng dụng', color: C.s5, holds: ['install(theme, VEGA)', 'with_theme · with_design', 'tham số có kiểu', 'setter thô'], not: [] },
+];
+// `to` is the index in TIERS each upstream tier maps to: base, styles and themes all become `shadcn`.
+const UPS = [
+  { name: 'Vue · DOM · CSS', role: 'trình duyệt làm engine', to: 0, map: 'Compose runtime, ui · Flutter rendering, widgets' },
+  { name: 'reka-ui', role: 'hành vi, không có look', to: 1, map: 'Compose foundation · Flutter raw widget' },
+  { name: 'bases/reka/ui', role: 'một DOM · 435 hook cn-*', to: 2, map: 'material3: component' },
+  { name: 'styles/style-*.css ×8 · themes.ts', role: '@apply theo hook · twMerge khi cài · biến CSS', warn: 'code vẽ tách ra vì CSS buộc', to: 2, map: 'thành giá trị: Design, Theme' },
+  { name: 'app', role: 'class + twMerge', to: 3, map: '' },
+];
+const MECH = [
+  ['data-[k=v]', 1754, 'style chỉ đọc được attribute: side 726, slot 321, variant 180, size 150', 'enum'],
+  ['data-open …', 1200, 'một style phục vụ hai phương ngữ: data-state="open" của Reka và data-open của Base UI', 'prim'],
+  ['group/name', 1009, 'tên group: con không đọc được state của tổ tiên nếu tổ tiên không khai báo group', 'state'],
+  ['group-*', 878, 'đọc state của tổ tiên', 'state'],
+  ['has-*', 784, 'cha không biết con nào có mặt', 'slot'],
+  ['[&_x] [&>x]', 666, 'style cho con do app đưa vào, theo kiểu phần tử', 'inherit'],
+  ['dark:', 548, 'scheme đặt bằng class', 'dark'],
+  ['aria-*', 514, 'state chỉ lộ ra qua attribute', 'aria'],
+  ['*:', 504, 'style cho con trực tiếp', 'inherit'],
+  ['hover:', 456, 'pseudo-class', 'inter'],
+  ['focus-visible:', 456, 'pseudo-class', 'inter'],
+  ['-[…]', 454, 'giá trị nằm ngoài thang', 'value'],
+  ['focus:', 412, 'pseudo-class', 'inter'],
+  ['**:', 263, 'style cho mọi hậu duệ', 'inherit'],
+  ['sm: md:', 198, 'media query theo viewport', 'width'],
+  ['before:', 174, 'thiếu node phụ: backdrop, viền phủ, dấu *', 'deco'],
+  ['group-has-*', 163, 'cha không biết con nào có mặt', 'slot'],
+  ['!', 161, 'thắng twMerge hoặc specificity', 'order'],
+  ['peer-*', 140, 'anh em không thấy nhau', 'ctx'],
+  ['after:', 119, 'thiếu node phụ: vùng bấm, vạch hai bên nhãn', 'deco'],
+  ['in-*', 88, 'biết mình nằm trong part nào', 'ctx'],
+  ['last:', 56, 'vị trí trong anh em', 'pos'],
+  ['not-*', 55, 'phủ định selector', 'not'],
+  ['focus-within:', 55, 'pseudo-class', 'inter'],
+  ['active:', 43, 'pseudo-class', 'inter'],
+  ['supports-*:', 32, 'dò tính năng (backdrop-filter)', 'always'],
+  ['first:', 31, 'vị trí trong anh em', 'pos'],
+  ['disabled:', 28, 'pseudo-class', 'inter'],
+  ['[p:v]', 28, 'thuộc tính tuỳ ý', 'value'],
+];
+// "Thành gì" of research §7.9: what each CSS mechanism becomes. [short, long]
+const FACT = {
+  enum: ['enum tham số', 'enum là tham số của component; match đủ nhánh'],
+  prim: ['open: Prop<bool>', 'sự thật có kiểu của primitive: open: Prop<bool>, checked: CheckedState. Chỉ có một thư viện primitive nên không có hai phương ngữ'],
+  state: ['biến Rust · context', 'trong một component: một biến Rust trong cùng closure (trigger.interaction()); khác component: context'],
+  slot: ['slot có kiểu', 'slot có kiểu, đã biết lúc render: icon_end.is_some(), has_footer'],
+  inherit: ['ContentStyle', 'ContentStyle cho chữ và icon; part khác là hàm builder của chính nó'],
+  dark: ['Tone {light, dark}', 'Tone { light, dark } trong dữ liệu'],
+  aria: ['invalid · expanded', 'tham số và sự thật có kiểu: invalid, expanded, selected'],
+  inter: ['Interaction', 'Interaction của node, disabled'],
+  value: ['giá trị Rust', 'giá trị Rust (18.4, Corner::Capped(Xl4, 24.0)), calc() của layout'],
+  width: ['width_at_least', 'viewport().width_at_least(640.0), một computed có cắt: chỉ chạy lại khi vượt ngưỡng'],
+  deco: ['decoration · node', 'decoration của node, hoặc node thật của component'],
+  order: ['một chủ', 'không cần: mỗi thuộc tính có một chủ'],
+  ctx: ['context', 'peer-*: context chung FieldCx { disabled, invalid, required }. in-*: context do container cung cấp cho slot, Surface::Tooltip, GroupSlot'],
+  pos: ['Place', 'Place do cha tính lúc render, như divideTiles và ToggleButtons của Flutter'],
+  not: ['!', '! của Rust'],
+  always: ['luôn đúng', 'luôn đúng: GPU luôn có'],
+};
+// Rows of §7.9 that are not variants. [mechanism, count, becomes]
+const FACT_MORE = [
+  ['cn-*, @apply, twMerge', '435 hook', 'không có gì tương ứng: component viết cách vẽ một lần, giá trị đến từ <code>Design</code>'],
+  ['--reka-*', '—', 'giá trị placement có kiểu từ layout neo'],
+  ['--radius, --spacing(n)', '—', '<code>Theme</code> có kiểu; khoảng cách là số px trong <code>Design</code>'],
+  ['IconPlaceholder', '—', '<code>IconRole</code>; <code>Theme.icons</code> chọn glyph'],
+  ['cn-menu-target, cn-menu-translucent', '8, 8', 'nội dung menu đọc <code>Theme.menu</code>'],
+  ['cn-rtl-flip', '11', '<code>Direction</code>; icon có hướng tự lật'],
+  ['cn-font-heading', '10', 'vai chữ tiêu đề trong <code>Design</code> chọn font heading'],
+];
+// The `Design` board: one cell per group of research §7.4, with values of the selected const (research §3.8).
+// v(s) gives [key, value, span] slots; n is the number of slot columns in the cell.
+const DGROUPS = [
+  { f: 'size', ty: 'BySize<f32>', note: 'chiều cao control; size chỉ có icon là hình vuông', n: 4, v: (s) => [['xs', s.size[0]], ['sm', s.size[1]], ['default', s.size[2]], ['lg', s.size[3]]],
+    tip: 'Chiều cao control theo size: xs, sm, default, lg. Size chỉ có icon là hình vuông của cùng chiều cao. Bốn thang khác nhau trong tám style.' },
+  { f: 'spacing', ty: 'Spacing', note: 'padding x của button, độc lập với chiều cao', n: 4, v: (s) => [['xs', s.px[0]], ['sm', s.px[1]], ['default', s.px[2]], ['lg', s.px[3]]],
+    tip: 'Thang padding, độc lập với chiều cao: control_x, beside_icon (phía có icon), gap, glyph (cỡ icon).' },
+  { f: 'corners', ty: 'Corners', note: '8 vai dùng chung; ở đây 5', n: 2, v: (s) => ['control', 'field', 'item', 'popup', 'modal'].map((k) => [k, s.corner[k]]),
+    tip: 'Góc của vai mà nhiều component dùng chung: control theo size và trong button group, field một dòng và nhiều dòng, item, popup, modal, indicator. Góc của card, alert, tooltip, checkbox, badge và kbd nằm ở parts. Corner là bậc radius của Theme, nên đổi radius thì mọi vai theo.' },
+  { f: 'text', ty: 'TextRoles', note: '12 vai chữ; ở đây 3', n: 1, v: (s) => [['control', s.text.control], ['title', s.text.title], ['label', s.text.label]],
+    tip: 'Vai chữ: cỡ, line height, weight, chữ hoa, tracking, font. M = 500, SB = 600, UC = chữ hoa, /r = relaxed.' },
+  { f: 'focus', ty: 'Focus', note: 'ring quanh control', n: 2, v: (s) => [['ring', s.focus.ring], ['ring_alpha', s.focus.alpha]],
+    tip: 'Độ dày và alpha của ring; ring của invalid cùng độ dày. Ô nhập gạch chân (FieldKind::Underline) báo focus ở viền dưới, nên Focus không có field riêng cho ô nhập.' },
+  { f: 'elevation', ty: 'Elevation', note: 'ring và bóng theo bề mặt', n: 1, v: (s) => [['card', s.elev.card], ['popup', s.elev.popup]],
+    tip: 'Tone của ring và bậc bóng của card, popup, sub-menu, modal, sheet; bóng của control.' },
+  { f: 'field', ty: 'Field', note: 'ô nhập', n: 2, v: (s) => [['kind', s.field.kind], ['padding', s.field.pad], ['fill · sáng, tối', s.field.fill, 2]],
+    tip: 'kind: Outline | Filled | Underline. Outline có nền là Outline cộng một tone nền. Cộng tone nền, padding, textarea có resize không.' },
+  { f: 'density', ty: 'Density', note: 'container, menu, bảng', n: 2, v: (s) => [['card', s.density.card], ['field_group', s.density.group], ['menu', s.density.menu, 2]],
+    tip: 'Khoảng cách của container (card, dialog, alert, popover, sheet, empty, field group), của menu và của bảng. Không có một hệ số chung.' },
+  { f: 'motion', ty: 'Motion', note: 'transition theo state', n: 2, v: (s) => [['duration', s.motion.dur], ['field', s.motion.field]],
+    tip: 'Thời lượng transition, và field transition thuộc tính nào. Motion của popup giống nhau ở cả tám style nên không nằm ở đây.' },
+  { f: 'colors', ty: 'ColorUse', note: 'chỗ style chọn tone khác', n: 1, v: (s) => [['default_hover', s.colors.hover], ['unchecked', s.colors.unchecked]],
+    tip: 'Chỗ style chọn tone khác: outline, hover (nova và lyra chỉ hover link), backdrop, separator, switch tắt, track của slider, chip, trạng thái chọn.' },
+  { f: 'parts', ty: 'Parts', note: 'phần vai không giải thích', n: 3, v: (s) => Object.entries(s.parts),
+    tip: 'Một struct cho mỗi component, như component token của M3: góc của từng bề mặt (card, alert, empty…), hình học riêng, offset, và lựa chọn cấu trúc trên cùng một cây: AccordionFrame, DrawerFrame, AlertKind, BadgeKind, MenuFrame, OtpSlots, Footer. Gần một nửa số giá trị.' },
+];
+const DOUT = { t: 'không có trong Design', note: 'giống nhau ở cả 8 style: component viết một lần',
+  items: [['motion của popup', 'fade, zoom 95, slide 2, 100 ms'], ['màu ring của invalid', 'destructive/20, tối /40'], ['avatar', '32; sm 24, lg 40'], ['radio', 'tròn']],
+  tip: 'Giá trị cả tám style giống nhau không nằm trong Design. Component viết chúng một lần. Style nào cần khác thì thêm field: không có gì phải giữ tương thích.' };
+// Research §9.
+const REJ = [
+  ['Engine CSS trong gui', 'Selector, cascade, specificity, class dạng chuỗi lúc chạy. Thêm một cơ chế invalidation thứ hai, trong khi ta đã có binding theo node và pha. Lỗi chỉ lộ lúc chạy. Trái nguyên tắc.'],
+  ['Sinh mã CSS → Rust', 'Code sinh ra mang hình CSS, không mang quyết định có kiểu. Selector nào thành sự thật nào là phán đoán: last:border-b-0 là vị trí, [&_p:not(:last-child)]:mb-4 là gap. lightningcss là MPL-2.0, deny.toml không cho. Không công cụ nào được đọc CSS của upstream.'],
+  ['Công cụ bám CSS của upstream', 'Pin cho từng style, script liệt kê rule đổi, so computed style với Chrome. Nó buộc code theo hình file CSS: mỗi thay đổi ở upstream thành "port lại hook X". So computed style ép mô hình thuộc tính giống CSS. Verdict chấm pixel là đủ.'],
+  ['Một hàm look cho mỗi hook', 'Bản nháp đầu của ADR này: look trên một State có kiểu cho mỗi part, gộp theo tầng. Mỗi mảnh là một engineering CSS buộc: hàm theo hook là file CSS, look là @apply, tầng là cascade, thuộc tính kế thừa là kế thừa CSS, tên part là data-slot. Khoảng 3.200 hàm, 20–30 nghìn dòng, 350 struct State.', 'draft'],
+  ['Template theo style', 'Qt Quick Controls 2, Slint, WinUI/WPF. shadcn bảo đảm tám style chung một DOM; tám bản cấu trúc chỉ sinh lệch về hành vi và a11y. Slint đang lùi khỏi cách này.'],
+  ['Object style "túi"', 'ButtonStyle với mọi thuộc tính nullable của Flutter, Styles API của Compose. Hướng dẫn của Compose khuyên tránh. Null nghĩa là nhường, nên đọc code không biết ai thắng. Lớp ưu tiên theo state là specificity ẩn.'],
+  ['Style là delta trên vega', 'Sửa vega sẽ lặng lẽ đổi bảy style kia. Phần dùng chung là logic của component, đọc từ Design, không phải giá trị của vega.'],
+  ['Design với field Option', 'Đọc một style không thấy giá trị thật của nó, và đó lại là delta. Mỗi hằng ghi đủ mọi giá trị.'],
+  ['Thuộc tính kế thừa trong gui', 'Một giá trị đặt ở một chỗ đổi node ở xa mà không đọc code nào thấy. Compose và Flutter dùng context tường minh: container cung cấp, Text và Icon đọc.'],
+  ['Tên part làm khoá style', '.part("button") là data-slot của CSS. Part ở đây là hàm builder có kiểu; tên chỉ dùng cho devtools.'],
+  ['Một signal cho mỗi token', 'Mỗi binding thêm một link cho mỗi token nó đọc, trong khi token trong một nhóm thường đổi cùng nhau. Signal theo nhóm cắt như vậy với ít link hơn.'],
+  ['Một signal cho cả Theme', 'Hoặc cho cả Design. Đổi sáng/tối sẽ chạy lại cả binding hình học; sửa radius sẽ chạy lại mọi binding màu. M3 và Theme.of của Flutter đang trả giá này.'],
+  ['Crate shadcn-styles riêng', 'Bốn crate. Không còn ranh giới nào cần compiler giữ: style là dữ liệu, component là code đọc dữ liệu. Lint giữ phần còn lại.'],
+  ['Hình học là hằng trong component', 'Token của M3, gen_defaults của Flutter. Chỉ đúng khi mỗi thư viện có một design language. Tám style đổi được lúc chạy cần hình học là dữ liệu.'],
+  ['Mỗi variant một component', 'OutlinedButton, TextButton. Variant của shadcn chung mọi tham số, chỉ khác dữ liệu màu. Enum có kiểu giữ API mà người dùng shadcn đã biết.'],
+  ['Gộp primitives vào shadcn', 'Mất bảo đảm lúc compile rằng hành vi không có look. Design system khác không dùng lại được.'],
+  ['Đọc cây lúc giải (:has)', 'Phá tính cục bộ của pha: con đổi thì cha phải giải lại. Slot có kiểu biết sẵn lúc render, rẻ hơn và chính xác.'],
+  ['Giữ new-york-v4 làm đích', 'shadcn/ui gọi nó là legacy, và DOM của nó khác base. Nó không phải một style trên base.'],
+];
+// Research §10. `c` is the column (order), `z` spreads stones so labels do not collide; `ext` is a dependency outside M10.
+const PLAN = [
+  { id: 'S1', c: 0, z: -10, k: 'gui', t: 'gui: setter nhận giá trị hoặc closure', chk: 'Build; verdict không đổi', deps: [] },
+  { id: 'S2', c: 0, z: 0, k: 'gui', t: 'gui: Interaction theo node', chk: 'Test hover: chỉ binding paint của node đó chạy lại', deps: [], ext: 'C4' },
+  { id: 'S4', c: 0, z: 10, k: 'gui', t: 'gui: Color theo OKLCH', chk: 'So với Chrome trên bảng màu mẫu', deps: [] },
+  { id: 'S5', c: 1, z: -5, k: 'gui', t: 'gui: ContentStyle', chk: 'Test: màu hover của container tới text của nó, chỉ paint bẩn', deps: ['S1'] },
+  { id: 'S3', c: 1, z: 5, k: 'gui', t: 'gui: Shape, decoration, Placement', chk: 'Fixture Chrome cho luật góc; verdict avatar, menu translucent; test cấp phát', deps: ['S2'] },
+  { id: 'S6', c: 2, z: 5, k: 'primitives', t: 'crate primitives theo reka-ui', chk: 'Test hành vi; snapshot a11y', deps: [], ext: 'C1–C5' },
+  { id: 'S7', c: 2, z: -10, k: 'shadcn', t: 'shadcn: Theme, Design, signal theo nhóm', chk: 'Test đơn vị; đổi theme: 0 render, 0 layout', deps: ['S1', 'S4'] },
+  { id: 'S8', c: 3, z: 5, k: 'shadcn', t: 'shadcn: viết lại mọi component; lint màu', chk: 'Build; lint', deps: ['S2', 'S3', 'S4', 'S5', 'S6', 'S7'] },
+  { id: 'S9', c: 4, z: 0, k: 'shadcn', t: 'hằng VEGA', chk: 'Verdict vega ≥ 99/100', deps: ['S8', 'S10'] },
+  { id: 'S10', c: 3, z: -5, k: 'verify', t: 'verdict theo style; docs nhận --style, --theme', chk: 'Báo cáo theo style', deps: ['S7'] },
+  { id: 'S11', c: 5, z: 0, k: 'shadcn', t: '7 hằng còn lại, mỗi style một agent', chk: 'Verdict mỗi style ≥ 99/100', deps: ['S9', 'S10'] },
+  { id: 'S12', c: 6, z: -10, k: 'app', t: 'docs app: chọn style, theme lúc chạy', chk: 'Test 0 render khi đổi', deps: ['S9'] },
+  { id: 'S13', c: 6, z: 2, k: 'gui', t: 'devtools: binding đọc field nào; set style, theme, design', chk: 'Snapshot lệnh', deps: ['S7', 'S8'] },
+  { id: 'S14', c: 6, z: 10, k: 'verify', t: 'quy tắc port; mục style trong AGENTS.md', chk: 'Review', deps: ['S8'] },
+];
+const KCOL = { gui: C.s1, primitives: C.s2, shadcn: C.s3, app: C.s5, verify: '#8a8a86' };
+const DECS = [
+  { k: 'ok', h: '✓ đã xác nhận · 2026-11-21', t: 'Vega mặc định, new-york-v4 thôi là đích', b: ['shadcn/ui gọi new-york-v4 là legacy', 'DOM của nó khác base', 'verdict chấm 8 style trên base Reka'] },
+  { k: 'ok', h: '✓ đã xác nhận · 2026-11-21', t: 'Thiết kế lại theo Compose và Flutter', b: ['port giá trị, không port engineering mà CSS buộc', 'style và theme là giá trị mà component đọc'] },
+  { k: 'ok', h: '✓ đã chấp nhận · 2026-11-21', t: 'ADR-0022 bản viết lại', b: ['status accepted, chưa xây', 'AGENTS.md có thêm mục style', 'plan có thêm M10 (S1–S14)'] },
+  { k: 'hold', h: '‖ chưa xây', t: 'Chờ một agent khác', b: ['M10 không chạy song song với C6 (M2) của agent đó', 'S1 đổi mọi call site'] },
+];
+const DKC = { ok: C.s3, wait: C.warning, hold: C.muted };
+const ui = { dark: false, hover: false, press: false, style: 'vega', radius0: false, styleSel: 0, missing: false, ovHover: false, appStyle: 'vega' };
+const counters = { bind: 0 };
+
+// ---------------------------------------------------------------- renderer
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+$('#gl').appendChild(renderer.domElement);
+const labelRenderer = new CSS2DRenderer({ element: $('#labels') });
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(C.page);
+scene.fog = new THREE.Fog(C.page, 120, 340);
+const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.1, 1400);
+camera.position.set(0, 64, 122);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.08; controls.maxDistance = 260; controls.minDistance = 3;
+controls.target.set(0, 5, 6);
+scene.add(new THREE.HemisphereLight(0xe8ecff, 0x121212, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 2.0); sun.position.set(40, 80, 60); scene.add(sun);
+const fillL = new THREE.DirectionalLight(0x9fb8ff, 0.7); fillL.position.set(-60, 30, -40); scene.add(fillL);
+const MAXANI = renderer.capabilities.getMaxAnisotropy();
+const TICK = [];
+
+// floor and stars
+{
+  const grid = new THREE.GridHelper(520, 208, 0x2c2c2a, 0x1a1a19);
+  grid.position.y = -2.6; grid.material.transparent = true; grid.material.opacity = 0.6; scene.add(grid);
+  const n = 1800, pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const r = 300 + Math.random() * 260, th = Math.random() * Math.PI * 2, ph = Math.acos(Math.random());
+    pos[i * 3] = r * Math.sin(ph) * Math.cos(th); pos[i * 3 + 1] = r * Math.cos(ph) * 0.7 + 5; pos[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  scene.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0x8a8a86, size: 1.3, fog: false, transparent: true, opacity: 0.7 })));
+}
+
+// ---------------------------------------------------------------- helpers
+function canvasTex(w, h, draw) {
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const g = cv.getContext('2d');
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = MAXANI;
+  tex.userData.paint = () => { g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, h); draw(g, w, h); tex.needsUpdate = true; };
+  tex.userData.paint();
+  return tex;
+}
+function plane(tex, w, h, o = {}) {
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: o.transparent ?? true, side: o.side ?? THREE.FrontSide, depthWrite: o.depthWrite ?? true, toneMapped: false }));
+}
+function rr(g, x, y, w, h, r) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  g.beginPath(); g.moveTo(x + r, y); g.lineTo(x + w - r, y); g.arcTo(x + w, y, x + w, y + r, r); g.lineTo(x + w, y + h - r);
+  g.arcTo(x + w, y + h, x + w - r, y + h, r); g.lineTo(x + r, y + h); g.arcTo(x, y + h, x, y + h - r, r); g.lineTo(x, y + r); g.arcTo(x, y, x + r, y, r); g.closePath();
+}
+const font = (g, wt, px, fam = SANS) => { g.font = `${wt} ${px}px ${fam}`; };
+function wrap(g, text, x, y, maxW, lh) {
+  let line = '';
+  for (const wd of text.split(' ')) {
+    const t = line ? line + ' ' + wd : wd;
+    if (g.measureText(t).width > maxW && line) { g.fillText(line, x, y); y += lh; line = wd; } else line = t;
+  }
+  if (line) { g.fillText(line, x, y); y += lh; }
+  return y;
+}
+function fitText(g, s, x, y, maxW, px, fam, color, align = 'left', wt = 500) {
+  let size = px; font(g, wt, size, fam);
+  while (g.measureText(s).width > maxW && size > 8) { size -= 1; font(g, wt, size, fam); }
+  g.fillStyle = color; g.textAlign = align; g.fillText(s, x, y); g.textAlign = 'left';
+}
+function trackedWidth(g, s, tr) { if (!tr) return g.measureText(s).width; let w = 0; for (const ch of s) w += g.measureText(ch).width + tr; return w - tr; }
+function fillTracked(g, s, x, y, tr) { if (!tr) { g.fillText(s, x, y); return; } for (const ch of s) { g.fillText(ch, x, y); x += g.measureText(ch).width + tr; } }
+function alpha(c, a) {
+  if (c.startsWith('#')) { const n = parseInt(c.slice(1), 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; }
+  const p = c.match(/rgba?\(([^)]+)\)/)[1].split(',').map(Number);
+  return `rgba(${p[0]},${p[1]},${p[2]},${(p[3] ?? 1) * a})`;
+}
+function solid(c, bg) {
+  if (c.startsWith('#')) return c;
+  const p = c.match(/rgba?\(([^)]+)\)/)[1].split(',').map(Number), b = parseInt(bg.slice(1), 16);
+  const m = (v, bv) => Math.round(v * p[3] + bv * (1 - p[3]));
+  return '#' + ((1 << 24) | (m(p[0], (b >> 16) & 255) << 16) | (m(p[1], (b >> 8) & 255) << 8) | m(p[2], b & 255)).toString(16).slice(1);
+}
+function roundTop(w, h, r) {
+  const s = new THREE.Shape(); r = Math.min(r, w / 2, h);
+  s.moveTo(-w / 2, 0); s.lineTo(w / 2, 0); s.lineTo(w / 2, h - r); s.quadraticCurveTo(w / 2, h, w / 2 - r, h);
+  s.lineTo(-w / 2 + r, h); s.quadraticCurveTo(-w / 2, h, -w / 2, h - r); s.lineTo(-w / 2, 0);
+  return s;
+}
+function roundRect(w, h, r) {
+  const s = new THREE.Shape(), x = -w / 2, y = -h / 2; r = Math.min(r, w / 2, h / 2);
+  if (r < 0.002) { s.moveTo(x, y); s.lineTo(x + w, y); s.lineTo(x + w, y + h); s.lineTo(x, y + h); s.lineTo(x, y); return s; }
+  s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r);
+  s.quadraticCurveTo(x + w, y + h, x + w - r, y + h); s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r);
+  s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
+  return s;
+}
+const edgeBox = (w, h, d, color) => new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d)), new THREE.LineBasicMaterial({ color }));
+
+const LABELS = [], OBJS = [], PICK = [];
+function label(parent, html, pos, o = {}) {
+  const el = document.createElement('div'); el.className = o.cls || 'lbl'; el.innerHTML = html;
+  if (o.css) el.style.cssText += ';' + o.css;
+  const obj = new CSS2DObject(el); obj.position.set(pos[0], pos[1], pos[2]);
+  const c = o.center || [0.5, 0.5]; obj.center.set(c[0], c[1]);
+  parent.add(obj); LABELS.push({ obj, z: o.z || [] });
+  return obj;
+}
+const tagObj = (obj, z) => { OBJS.push({ obj, z }); return obj; };
+function applyVisibility(show) {
+  for (const l of LABELS) l.obj.visible = l.z.some((z) => show.includes(z));
+  for (const o of OBJS) o.obj.visible = o.z.some((z) => show.includes(z));
+}
+function pickable(mesh, zone, data) { Object.assign(mesh.userData, { zone }, data); PICK.push(mesh); return mesh; }
+
+const TWEENS = [];
+function cancelTweens(obj) { for (let i = TWEENS.length - 1; i >= 0; i--) if (TWEENS[i].obj === obj) TWEENS.splice(i, 1); }
+function tweenTo(obj, o) {
+  cancelTweens(obj);
+  TWEENS.push({ obj, p0: null, p1: o.pos ? o.pos.clone() : null, s0: null, s1: o.scale, t: -(o.delay || 0), dur: o.dur || 0.6, onDone: o.onDone });
+}
+TICK.push((dt) => {
+  for (let i = TWEENS.length - 1; i >= 0; i--) {
+    const w = TWEENS[i]; w.t += dt; if (w.t < 0) continue;
+    if (w.p0 === null) { w.p0 = w.obj.position.clone(); w.s0 = w.obj.scale.x; }
+    const k = reduced ? 1 : Math.min(1, w.t / w.dur), e = easeOut(k);
+    if (w.p1) w.obj.position.lerpVectors(w.p0, w.p1, e);
+    if (w.s1 !== undefined) w.obj.scale.setScalar(w.s0 + (w.s1 - w.s0) * e);
+    if (k >= 1) { TWEENS.splice(i, 1); if (w.onDone) w.onDone(); }
+  }
+});
+
+const R = 46, zones = {};
+function zone(name, deg) {
+  const g = new THREE.Group(), t = THREE.MathUtils.degToRad(deg);
+  g.position.set(R * Math.sin(t), 0, R * Math.cos(t)); g.rotation.y = t; scene.add(g); zones[name] = g;
+  return g;
+}
+const Z = (name, x, y, z) => { zones[name].updateMatrixWorld(true); return zones[name].localToWorld(V(x, y, z)); };
+
+// ---------------------------------------------------------------- style drawing (canvas)
+function btnWidth(g, b, text) { font(g, b.fw, b.fs); const t = b.upper ? text.toUpperCase() : text; return Math.ceil(trackedWidth(g, t, (b.track || 0) * b.fs)) + b.px * 2; }
+// o.hover: the button is hovered (the default variant then reads `StateTones.hovered`, primary/80, unless the style
+// hovers only links); o.fill / o.ink: an instance's own container and content colours.
+function drawButton(g, x, y, b, text, variant, T, o = {}) {
+  const w = btnWidth(g, b, text), h = b.h, t = b.upper ? text.toUpperCase() : text;
+  if (o.focus && b.ring) {
+    rr(g, x - b.ring / 2, y - b.ring / 2, w + b.ring, h + b.ring, b.r === 0 ? 0 : b.r + b.ring / 2);
+    g.lineWidth = b.ring; g.strokeStyle = alpha(T.ring, b.ringA); g.stroke();
+  }
+  rr(g, x + 0.5, y + 0.5, w - 1, h - 1, b.r);
+  if (variant === 'default') { g.fillStyle = o.fill || (o.hover && !b.linksOnly ? alpha(T.primary, 0.8) : T.primary); g.fill(); }
+  else { g.fillStyle = ui.dark ? alpha(T.input, 0.3) : T.background; g.fill(); g.lineWidth = 1; g.strokeStyle = o.focus ? T.ring : (ui.dark ? T.input : T.border); g.stroke(); }
+  g.fillStyle = o.ink || (variant === 'default' ? T.primaryFg : T.foreground); font(g, b.fw, b.fs); g.textBaseline = 'middle';
+  fillTracked(g, t, x + b.px, y + h / 2 + 0.5, (b.track || 0) * b.fs); g.textBaseline = 'alphabetic';
+  return w;
+}
+// The three `FieldKind`s, one implementation: every kind keeps the same box, only the paint differs.
+function drawInput(g, x, y, w, inp, T, text = 'ban@vidu.com') {
+  const h = inp.h, fa = inp.fill[ui.dark ? 1 : 0];
+  if (inp.kind === 'underline') {
+    if (fa) { g.fillStyle = alpha(T.input, fa); g.fillRect(x, y, w, h); }
+    g.fillStyle = T.input; g.fillRect(x, y + h - 1, w, 1);
+  } else {
+    rr(g, x + 0.5, y + 0.5, w - 1, h - 1, inp.r);
+    if (fa) { g.fillStyle = alpha(T.input, fa); g.fill(); }
+    if (inp.kind === 'outline') { g.lineWidth = 1; g.strokeStyle = T.input; g.stroke(); }
+  }
+  font(g, 400, inp.fs); g.fillStyle = T.mutedFg; g.textBaseline = 'middle'; g.fillText(text, x + inp.px, y + h / 2 + 0.5); g.textBaseline = 'alphabetic';
+}
+function styleLines(s) {
+  return [
+    `size     ${s.size.join('/')}`,
+    `control  ${s.corner.control}${s.square ? ' (SQUARE)' : ''} · ring ${s.focus.ring}, ring/${Math.round(s.focus.alpha * 100)}`,
+    `field    ${fieldKind(s)} · ${s.corner.field}`,
+    `card     ${s.corner.card}  (parts.card)`,
+  ];
+}
+function drawStyleCard(g, W, H, s) {
+  const T = ui.dark ? THEME.dark : THEME.light, k = 2, w = W / k;
+  g.save(); g.scale(k, k);
+  rr(g, 0.5, 0.5, w - 1, H / k - 1, 16); g.fillStyle = T.background; g.fill(); g.lineWidth = 1; g.strokeStyle = ui.dark ? '#2a2a2a' : '#e5e5e5'; g.stroke();
+  font(g, 700, 28); g.fillStyle = T.foreground; g.fillText(s.name, 24, 48);
+  font(g, 400, 13); g.fillStyle = T.mutedFg; g.fillText(s.desc, 24, 70);
+  const cx = 24, cy = 90, cw = w - 48, pad = 20, ch = 26 + 44 + 22 + s.input.h + 22 + s.btn.h + 24;
+  rr(g, cx + 0.5, cy + 0.5, cw - 1, ch - 1, s.card.r); g.fillStyle = T.card; g.fill(); g.strokeStyle = T.border; g.stroke();
+  let y = cy + 26;
+  font(g, 600, 16); g.fillStyle = T.foreground; g.fillText('Đăng nhập', cx + pad, y + 6);
+  font(g, 400, 13); g.fillStyle = T.mutedFg; g.fillText('Nhập email để tiếp tục.', cx + pad, y + 28);
+  y += 44;
+  font(g, 500, 13); g.fillStyle = T.foreground; g.fillText('Email', cx + pad, y + 10);
+  y += 22;
+  drawInput(g, cx + pad, y, cw - pad * 2, s.input, T);
+  y += s.input.h + 22;
+  const w1 = btnWidth(g, s.btn, 'Tiếp tục');
+  drawButton(g, cx + pad, y, s.btn, 'Tiếp tục', 'default', T);
+  drawButton(g, cx + pad + w1 + 10, y, s.btn, 'Huỷ', 'outline', T, { focus: true });
+  let fy = cy + ch + 30;
+  font(g, 400, 11.5, MONO); g.fillStyle = T.mutedFg;
+  for (const line of styleLines(s)) { g.fillText(line, 24, fy); fy += 19; }
+  font(g, 400, 11); g.fillText('nút "Huỷ" đang focus-visible để thấy ring', 24, fy + 6);
+  g.restore();
+}
+
+// ---------------------------------------------------------------- the stack (centre)
+const stack = new THREE.Group(); scene.add(stack);
+TIERS.forEach((t, i) => {
+  const y = i * TIER_GAP; t.y = y;
+  const slab = new THREE.Mesh(new RoundedBoxGeometry(13, 0.7, 7, 3, 0.22), new THREE.MeshStandardMaterial({ color: '#1c1d21', roughness: 0.5, metalness: 0.2, emissive: new THREE.Color(t.color), emissiveIntensity: 0.08 }));
+  slab.position.y = y; stack.add(slab);
+  const e = edgeBox(13.04, 0.74, 7.04, t.color); e.position.y = y; stack.add(e);
+  const top = plane(canvasTex(1300, 700, (g, w, h) => {
+    g.fillStyle = t.color; g.fillRect(0, 0, 16, h);
+    font(g, 650, 120, MONO); g.fillStyle = C.ink; g.fillText(t.name, 70, 200);
+    font(g, 500, 56); g.fillStyle = C.ink2; g.fillText(t.role + (t.tag ? ' · ' + t.tag : ''), 74, 290);
+  }), 13, 7);
+  top.rotation.x = -Math.PI / 2; top.position.set(0, y + 0.37, 0); stack.add(top);
+  const chips = t.holds.map((h) => `<span class="chip">${esc(h)}</span>`).join('') + t.not.map((h) => `<span class="chip no">${esc(h)}</span>`).join('');
+  // the bottom label hangs down and the top one rises, so the tallest two do not meet
+  const cy = i === 0 ? 0.3 : i === TIERS.length - 1 ? 0.7 : 0.5;
+  label(stack, `<div class="n">${t.name}${t.tag ? `<span class="new">${t.tag}</span>` : ''}<span class="r">${t.role}</span></div><div class="chips">${chips}</div>`, [6.9, y, 0], { cls: 'tier', z: ['tiers'], center: [0, cy], css: `--c:${t.color}` });
+  label(stack, `<span style="color:${t.color}">■</span> ${t.name}`, [0, y - 0.45, 3.6], { cls: 'lbl mono', z: ['stackname'], center: [0.5, 0] });
+});
+for (let i = 1; i < TIERS.length; i++) stack.add(new THREE.ArrowHelper(V(0, -1, 0), V(-5.6, TIERS[i].y - 0.42, 3.1), TIER_GAP - 0.9, C.muted, 0.5, 0.32));
+label(stack, 'phụ thuộc ↓', [-6.1, TIER_GAP * 0.5, 3.1], { cls: 'lbl small', z: ['tiers'], center: [1, 0.5] });
+// The compiler keeps `primitives` apart: it cannot see `shadcn`, so behaviour has no look.
+const barrierY = (TIERS[1].y + TIERS[2].y) / 2;
+const stripes = canvasTex(256, 256, (g, w, h) => { g.strokeStyle = 'rgba(208,59,59,0.95)'; g.lineWidth = 14; for (let k = -h; k < w + h; k += 64) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k + h, h); g.stroke(); } });
+stripes.wrapS = stripes.wrapT = THREE.RepeatWrapping; stripes.repeat.set(6, 3.6);
+{
+  const b = new THREE.Mesh(new THREE.PlaneGeometry(15, 9), new THREE.MeshBasicMaterial({ map: stripes, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }));
+  b.rotation.x = -Math.PI / 2; b.position.y = barrierY; stack.add(b);
+  const be = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(15, 9)), new THREE.LineBasicMaterial({ color: C.critical }));
+  be.rotation.x = -Math.PI / 2; be.position.y = barrierY; stack.add(be);
+  TICK.push((dt) => { stripes.offset.x -= dt * 0.08; });
+}
+label(stack, '<b>Compiler giữ</b><br><code>primitives</code> không phụ thuộc <code>shadcn</code>:<br>hành vi không có look', [-6.2, barrierY, 4.5], { cls: 'warnlbl', z: ['tiers'], center: [0, 0.5] });
+// Inside `shadcn` the boundary is "a component writes no fixed visual value". No crate keeps it: a lint and the verdict do.
+{
+  const sy = TIERS[2].y;
+  const box = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(14.4, 1.9, 8.4)), new THREE.LineDashedMaterial({ color: C.warning, dashSize: 0.4, gapSize: 0.28 }));
+  box.computeLineDistances(); box.position.y = sy; stack.add(box); tagObj(box, ['tiers']);
+  label(stack, '<b>Lint và verdict giữ</b><br>component không viết<br>giá trị thị giác cố định', [-6.2, sy + 2.0, 4.5], { cls: 'guardlbl', z: ['tiers'], center: [0, 0.5] });
+}
+
+// ---------------------------------------------------------------- eight styles ring (around `shadcn`, which holds the eight consts)
+const RING_R = 12.5;
+const ring = new THREE.Group(); ring.position.y = TIERS[2].y + 0.3; scene.add(ring); tagObj(ring, ['overview', 'styles']);
+STYLES.forEach((s, i) => {
+  s.angle = (i / STYLES.length) * Math.PI * 2;
+  const holder = new THREE.Group(); holder.rotation.y = s.angle; ring.add(holder);
+  const cardG = new THREE.Group(); cardG.position.z = RING_R; holder.add(cardG); s.cardG = cardG;
+  s.tex = canvasTex(840, 1050, (g, w, h) => drawStyleCard(g, w, h, s));
+  const face = plane(s.tex, 5.2, 6.5, { transparent: true }); face.position.z = 0.03; cardG.add(face);
+  const back = new THREE.Mesh(new RoundedBoxGeometry(5.3, 6.6, 0.08, 2, 0.04), new THREE.MeshStandardMaterial({ color: '#151516', roughness: 0.8 })); back.position.z = -0.05; cardG.add(back);
+  s.outline = edgeBox(5.45, 6.75, 0.1, C.s4); s.outline.visible = false; cardG.add(s.outline);
+  pickable(face, 'styles', { tip: () => `<div class="t">${s.name}</div>bấm để xem giá trị`, click: () => selectStyle(i) });
+});
+let ringGoal = 0, ringRot = 0, ringIdle = true;
+TICK.push((dt) => {
+  if (ringIdle && !reduced) ringGoal += dt * 0.07;
+  ringRot += (ringGoal - ringRot) * Math.min(1, dt * 3.2); ring.rotation.y = ringRot;
+});
+// Choose which const the panel and the Design board show.
+function chooseStyle(i) {
+  const changed = i !== ui.styleSel; ui.styleSel = i;
+  const el = $('#styleDetail'); if (el) el.innerHTML = styleDetail(STYLES[i]);
+  const mc = $('#missConst'); if (mc) mc.textContent = constName(STYLES[i]);
+  document.querySelectorAll('[data-act=sel]').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.i === i)));
+  boardTex.userData.paint();
+  if (changed && cur >= 0 && STOPS[cur].key === 'design') plugsEnter();
+}
+// Choose it and bring its card forward on the ring.
+function selectStyle(i) {
+  chooseStyle(i); ringIdle = false;
+  let d = -STYLES[i].angle - ringGoal; d = Math.atan2(Math.sin(d), Math.cos(d)); ringGoal += d;
+  STYLES.forEach((s, j) => { tweenTo(s.cardG, { pos: V(0, 0, j === i ? 16.2 : RING_R), scale: j === i ? 1.18 : 1, dur: 0.7 }); s.outline.visible = j === i; });
+}
+function releaseRing() { ringIdle = true; STYLES.forEach((s) => { tweenTo(s.cardG, { pos: V(0, 0, RING_R), scale: 1, dur: 0.6 }); s.outline.visible = false; }); }
+
+// ---------------------------------------------------------------- upstream
+const up = zone('upstream', -42);
+UPS.forEach((u, i) => {
+  const y = i * TIER_GAP; u.y = y;
+  const slab = new THREE.Mesh(new RoundedBoxGeometry(10, 0.6, 5, 3, 0.2), new THREE.MeshStandardMaterial({ color: '#1a1a1c', roughness: 0.7, metalness: 0.1 }));
+  slab.position.y = y; up.add(slab);
+  const e = edgeBox(10.04, 0.64, 5.04, '#6b6b66'); e.position.y = y; up.add(e);
+  label(up, `<div class="n">${esc(u.name)}</div><div>${esc(u.role)}</div>${u.warn ? `<div class="w">⚠ ${esc(u.warn)}</div>` : ''}`, [-5.3, y, 0], { cls: 'upcard', z: ['upstream'], center: [1, 0.5] });
+});
+
+// ---------------------------------------------------------------- CSS mechanism wall
+const wall = zone('wall', -92);
+const HMAX = 13, PITCH = 1.06, BW = 0.78, FZ = 7.5;
+const barMeshes = [], barLines = [], factEls = {};
+const factOrder = [...new Set(MECH.map((m) => m[3]))].map((k) => {
+  const idx = MECH.map((m, i) => (m[3] === k ? i : -1)).filter((i) => i >= 0);
+  return { k, mean: idx.reduce((a, b) => a + b, 0) / idx.length };
+}).sort((a, b) => a.mean - b.mean);
+factOrder.forEach((f, j) => { f.x = (j - (factOrder.length - 1) / 2) * (30 / (factOrder.length - 1)); f.y = [-1.2, -2.3, -3.4][j % 3]; });
+const factPos = Object.fromEntries(factOrder.map((f) => [f.k, f]));
+for (let v = 250; v <= 1750; v += 250) {
+  const y = (v / 1754) * HMAX;
+  wall.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(-16.2, y, -0.32), V(16.2, y, -0.32)]), new THREE.LineBasicMaterial({ color: C.grid })));
+  label(wall, fmt(v), [-16.5, y, -0.32], { cls: 'ticklbl', z: ['wall'], center: [1, 0.5] });
+}
+{ const bl = new THREE.Mesh(new THREE.BoxGeometry(32.6, 0.05, 0.7), new THREE.MeshBasicMaterial({ color: C.base })); bl.position.y = -0.03; wall.add(bl); }
+label(wall, '<div class="ct">Cơ chế CSS mà 8 style của shadcn dùng · số lần</div><div class="cs">18.901 utility, 8.390 có variant · dây nối mỗi cột tới thứ thay nó trong Rust</div>', [-16.2, HMAX + 1.4, 0], { cls: 'charttitle', z: ['wall'], center: [0, 0.5] });
+MECH.forEach((m, i) => {
+  const x = (i - (MECH.length - 1) / 2) * PITCH, h = Math.max(0.14, (m[1] / 1754) * HMAX);
+  const geo = new THREE.ExtrudeGeometry(roundTop(BW, h, 0.14), { depth: 0.6, bevelEnabled: false, curveSegments: 6 }); geo.translate(0, 0, -0.3);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: C.s1, roughness: 0.45, metalness: 0.05, emissive: new THREE.Color(C.s1), emissiveIntensity: 0.12 }));
+  mesh.position.x = x; wall.add(mesh); barMeshes.push(mesh);
+  const hit = new THREE.Mesh(new THREE.BoxGeometry(PITCH, HMAX + 0.6, 1), new THREE.MeshBasicMaterial({ visible: false }));
+  hit.position.set(x, (HMAX + 0.6) / 2 - 0.3, 0); wall.add(hit);
+  pickable(hit, 'wall', { tip: () => barTip(i), hover: (on) => highlightBar(on ? i : -1) });
+  label(wall, `<span>${esc(m[0])}</span>`, [x + 0.2, -0.3, 0.3], { cls: 'barlbl', z: ['wall'], center: [0, 0] });
+  if (i < 3 || i === MECH.length - 1) label(wall, fmt(m[1]), [x, h + 0.45, 0], { cls: 'vallbl', z: ['wall'] });
+  const f = factPos[m[3]];
+  const curve = new THREE.CubicBezierCurve3(V(x, -0.05, 0.3), V(x, -0.5, 3.4), V(f.x, f.y + 1.0, FZ - 2.6), V(f.x, f.y + 0.3, FZ));
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(28)), new THREE.LineBasicMaterial({ color: C.base, transparent: true, opacity: 0.9 }));
+  wall.add(line); barLines.push(line);
+});
+factOrder.forEach((f) => {
+  const o = label(wall, esc(FACT[f.k][0]), [f.x, f.y, FZ], { cls: 'fact', z: ['wall'] });
+  factEls[f.k] = o.element;
+  o.element.addEventListener('mouseenter', (e) => { highlightFact(f.k); showTip(factTip(f.k), e.clientX, e.clientY); });
+  o.element.addEventListener('mousemove', (e) => showTip(factTip(f.k), e.clientX, e.clientY));
+  o.element.addEventListener('mouseleave', () => { highlightFact(null); hideTip(); });
+});
+function barTip(i) { const m = MECH[i]; return `<div class="t">${esc(m[0])}</div><b>${fmt(m[1])}</b> lần trong 8 style<br>CSS cần nó vì: ${esc(m[2])}<br>Trong Rust: <b>${esc(FACT[m[3]][0])}</b> · ${esc(FACT[m[3]][1])}`; }
+function factTip(k) { const ms = MECH.filter((m) => m[3] === k); return `<div class="t">${esc(FACT[k][0])}</div>${esc(FACT[k][1])}<br>thay cho: ${ms.map((m) => `<code>${esc(m[0])}</code>`).join(', ')} (${fmt(ms.reduce((a, m) => a + m[1], 0))} lần)`; }
+function paintBars(on) {
+  MECH.forEach((m, j) => {
+    const lit = on(j);
+    barMeshes[j].material.color.set(lit === null ? C.s1 : lit ? '#6aa8f2' : '#25466f');
+    barLines[j].material.color.set(lit ? C.s1 : C.base); barLines[j].material.opacity = lit === false ? 0.3 : 0.9;
+  });
+}
+function highlightBar(i) {
+  paintBars((j) => (i < 0 ? null : j === i));
+  const k = i >= 0 ? MECH[i][3] : null;
+  for (const [fk, el] of Object.entries(factEls)) el.classList.toggle('on', fk === k);
+}
+function highlightFact(k) {
+  paintBars((j) => (k === null ? null : MECH[j][3] === k));
+  for (const [fk, el] of Object.entries(factEls)) el.classList.toggle('on', fk === k);
+}
+
+// ---------------------------------------------------------------- Design board: the selected const, one cell per group
+const designZ = zone('design', 42);
+const DB = { w: 1800, h: 1100, x0: 50, y0: 150, cols: 4, gx: 20, gy: 16, top: 76, kh: 22, bh: 38, rg: 10 };
+DB.cw = (DB.w - 2 * DB.x0 - (DB.cols - 1) * DB.gx) / DB.cols; DB.ch = (DB.h - DB.y0 - 40 - 2 * DB.gy) / 3;
+const cellXY = (i) => ({ x: DB.x0 + (i % DB.cols) * (DB.cw + DB.gx), y: DB.y0 + Math.floor(i / DB.cols) * (DB.ch + DB.gy) });
+// Slot boxes of cell i, flowed into dg.n columns; a slot may span several.
+function layoutSlots(i, dg, s) {
+  const { x, y } = cellXY(i), one = (DB.cw - 32 - (dg.n - 1) * DB.rg) / dg.n, out = [];
+  let col = 0, row = 0;
+  for (const [key, val, span = 1] of dg.v(s)) {
+    if (col + span > dg.n) { col = 0; row++; }
+    out.push({ key, val: String(val), x: x + 16 + col * (one + DB.rg), y: y + DB.top + DB.kh + row * (DB.kh + DB.bh + 8), w: one * span + DB.rg * (span - 1), h: DB.bh });
+    col += span;
+  }
+  return out;
+}
+const boardTex = canvasTex(DB.w, DB.h, (g, w, h) => {
+  const s = STYLES[ui.styleSel];
+  rr(g, 2, 2, w - 4, h - 4, 28); g.fillStyle = 'rgba(17,17,16,0.95)'; g.fill(); g.lineWidth = 3; g.strokeStyle = C.base; g.stroke();
+  font(g, 650, 44, MONO); g.fillStyle = C.ink; g.fillText(`pub const ${constName(s)}: Design`, 50, 80);
+  font(g, 400, 27); g.fillStyle = C.muted; g.fillText('khoảng 250 giá trị · không field nào là Option · không hằng nào xây trên hằng khác', 50, 124);
+  DGROUPS.forEach((dg, i) => {
+    const { x, y } = cellXY(i), miss = ui.missing && dg.f === 'focus';
+    rr(g, x, y, DB.cw, DB.ch, 16); g.fillStyle = miss ? 'rgba(208,59,59,0.16)' : '#1c1c1b'; g.fill(); g.lineWidth = miss ? 5 : 2; g.strokeStyle = miss ? C.critical : C.base; g.stroke();
+    fitText(g, `${dg.f}: ${dg.ty}`, x + 16, y + 36, DB.cw - 32, 25, MONO, miss ? '#f3a9a9' : C.ink, 'left', 600);
+    fitText(g, dg.note, x + 16, y + 62, DB.cw - 32, 19, SANS, C.muted, 'left', 400);
+    for (const sl of layoutSlots(i, dg, s)) {
+      fitText(g, sl.key, sl.x + 2, sl.y - 6, sl.w - 4, 16, MONO, C.muted, 'left', 500);
+      rr(g, sl.x, sl.y, sl.w, sl.h, 9); g.setLineDash([7, 6]); g.lineWidth = 2; g.strokeStyle = miss ? C.critical : '#5b5b55'; g.stroke(); g.setLineDash([]);
+      if (!miss) fitText(g, sl.val, sl.x + sl.w / 2, sl.y + sl.h / 2 + 8, sl.w - 14, 22, MONO, C.ink, 'center', 600);
+    }
+  });
+  // what is not in `Design`: values all eight styles share
+  const { x, y } = cellXY(DGROUPS.length);
+  rr(g, x, y, DB.cw, DB.ch, 16); g.setLineDash([10, 8]); g.lineWidth = 2; g.strokeStyle = '#4a4a45'; g.stroke(); g.setLineDash([]);
+  fitText(g, DOUT.t, x + 16, y + 36, DB.cw - 32, 25, MONO, C.muted, 'left', 600);
+  fitText(g, DOUT.note, x + 16, y + 62, DB.cw - 32, 19, SANS, C.muted, 'left', 400);
+  DOUT.items.forEach(([k, v], j) => {
+    const yy = y + DB.top + 22 + j * 48;
+    fitText(g, k, x + 16, yy, DB.cw - 32, 16, MONO, C.muted, 'left', 500);
+    fitText(g, v, x + 16, yy + 22, DB.cw - 32, 20, SANS, C.ink2, 'left', 500);
+  });
+});
+const boardXY = (px, py) => V(px / 100 - 9, 12 - py / 100, 0);
+{
+  const board = plane(boardTex, 18, 11); board.position.set(0, 6.5, 0); designZ.add(board);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(18.1, 11.1, 0.3), new THREE.MeshStandardMaterial({ color: '#141415', roughness: 0.8 })); back.position.set(0, 6.5, -0.2); designZ.add(back);
+  // hover a cell to read what its group holds
+  [...DGROUPS, DOUT].forEach((dg, i) => {
+    const { x, y } = cellXY(i), m = new THREE.Mesh(new THREE.PlaneGeometry(DB.cw / 100, DB.ch / 100), new THREE.MeshBasicMaterial({ visible: false }));
+    m.position.copy(boardXY(x + DB.cw / 2, y + DB.ch / 2)).setZ(0.05); designZ.add(m);
+    pickable(m, 'design', { tip: () => `<div class="t">${esc(dg.f ? `${dg.f}: ${dg.ty}` : dg.t)}</div>${esc(dg.tip)}` });
+  });
+}
+// One plug per value: the const fills every slot. The slot count of a group is the same in all eight consts.
+const plugs = [];
+{
+  const mat = new THREE.MeshStandardMaterial({ color: C.s4, emissive: new THREE.Color(C.s4), emissiveIntensity: 0.45, transparent: true, opacity: 0.42, roughness: 0.4 });
+  const geos = {};
+  DGROUPS.forEach((dg, i) => layoutSlots(i, dg, STYLES[0]).forEach((sl) => {
+    const key = sl.w.toFixed(1);
+    const geo = geos[key] || (geos[key] = new RoundedBoxGeometry(sl.w / 100 - 0.08, sl.h / 100 - 0.06, 0.22, 2, 0.06));
+    const m = new THREE.Mesh(geo, mat), home = boardXY(sl.x + sl.w / 2, sl.y + sl.h / 2).setZ(0.18);
+    m.position.copy(home); designZ.add(m); plugs.push({ m, home, group: dg.f, k: plugs.length });
+  }));
+}
+const focusCell = cellXY(DGROUPS.findIndex((dg) => dg.f === 'focus'));
+const errLabel = label(designZ, 'error[E0063]: missing field `focus` in initializer of `Design`', boardXY(focusCell.x + 10, focusCell.y - 6).setZ(0.4).toArray(), { cls: 'errlbl', z: ['design'], center: [0, 1] });
+errLabel.element.style.opacity = 0;
+function plugsEnter() {
+  for (const p of plugs) {
+    const out = ui.missing && p.group === 'focus';
+    p.m.position.set(p.home.x, p.home.y, p.home.z + 8); p.m.scale.setScalar(0.2);
+    tweenTo(p.m, { pos: out ? p.home.clone().add(V(3, 2, 6)) : p.home, scale: out ? 0 : 1, delay: p.k * 0.014, dur: 0.6 });
+  }
+}
+// A const without `focus` does not compile: no field is an Option.
+function setMissing(v) {
+  ui.missing = v; boardTex.userData.paint(); errLabel.element.style.opacity = v ? 1 : 0;
+  for (const p of plugs) if (p.group === 'focus') tweenTo(p.m, { pos: v ? p.home.clone().add(V(3, 2, 6)) : p.home, scale: v ? 0 : 1, dur: 0.7 });
+  syncButtons();
+}
+
+// ---------------------------------------------------------------- theme
+const themeZ = zone('theme', 88);
+const swatches = SWATCH.map(([name, key], i) => {
+  const x = (i - 6) * 1.95;
+  const m = new THREE.Mesh(new RoundedBoxGeometry(1.5, 1.5, 1.5, 3, 0.16), new THREE.MeshStandardMaterial({ color: solid(THEME.light[key], '#ffffff'), roughness: 0.42 }));
+  m.position.set(x, 9.6, 0); themeZ.add(m);
+  const lab = label(themeZ, '', [x, 8.5, 0.8], { cls: 'swl', z: ['theme'], center: [0.5, 0] });
+  pickable(m, 'theme', { tip: () => { const T = ui.dark ? THEME.dark : THEME.light; return `<div class="t">colors.${ui.dark ? 'dark' : 'light'}.${key === 'primaryFg' ? 'primary_foreground' : key === 'mutedFg' ? 'muted_foreground' : key}</div>palette ${ui.dark ? 'tối' : 'sáng'} · ${esc(T[key])}`; } });
+  return { m, lab, key, name, target: null };
+});
+function updateSwatches(animate) {
+  const T = ui.dark ? THEME.dark : THEME.light;
+  for (const s of swatches) {
+    s.target = new THREE.Color(solid(T[s.key], T.background)); if (!animate) s.m.material.color.copy(s.target);
+    const v = T[s.key]; const shown = v.startsWith('#') ? v : `trắng ${Math.round(parseFloat(v.split(',')[3]) * 100)}%`;
+    s.lab.element.innerHTML = `<div>${s.name}</div><div class="hx">${shown}</div>`;
+  }
+}
+TICK.push((dt) => { for (const s of swatches) if (s.target) s.m.material.color.lerp(s.target, Math.min(1, dt * 6)); });
+updateSwatches(false);
+const RADII = [['sm', 0.6], ['md', 0.8], ['lg', 1], ['xl', 1.4], ['2xl', 1.8], ['3xl', 2.2], ['4xl', 2.6]];
+let radiusF = 1, radiusGoal = 1;
+const radGeo = (px) => { const g = new THREE.ExtrudeGeometry(roundRect(2.4, 2.4, (px * 2.4) / 56), { depth: 0.3, bevelEnabled: false, curveSegments: 10 }); g.translate(0, 0, -0.15); return g; };
+const radMeshes = RADII.map(([n, mul], i) => {
+  const m = new THREE.Mesh(radGeo(10 * mul), new THREE.MeshStandardMaterial({ color: '#d8d8d4', roughness: 0.5 })); m.position.set((i - 3) * 3.1, 4.6, 0); themeZ.add(m);
+  const lab = label(themeZ, '', [(i - 3) * 3.1, 3.05, 0.3], { cls: 'swl', z: ['theme'], center: [0.5, 0] });
+  return { m, lab, n, mul };
+});
+function updateRadiusLabels() { for (const r of radMeshes) r.lab.element.innerHTML = `<div>${r.n} · ${Math.round(10 * r.mul * radiusGoal)}</div><div class="hx">${r.mul} × radius</div>`; }
+updateRadiusLabels();
+TICK.push((dt) => {
+  if (Math.abs(radiusF - radiusGoal) < 0.001) return;
+  radiusF += (radiusGoal - radiusF) * Math.min(1, dt * 5); if (Math.abs(radiusF - radiusGoal) < 0.01 || reduced) radiusF = radiusGoal;
+  for (const r of radMeshes) { r.m.geometry.dispose(); r.m.geometry = radGeo(10 * r.mul * radiusF); }
+});
+{
+  const t = plane(canvasTex(2400, 360, (g) => {
+    let x = 40;
+    for (const [n, px] of [['xs', 12], ['sm', 14], ['base', 16], ['lg', 18], ['xl', 20], ['2xl', 24]]) {
+      font(g, 600, px * 5); g.fillStyle = C.ink; g.fillText('Aa', x, 220); const ww = g.measureText('Aa').width;
+      font(g, 500, 34, MONO); g.fillStyle = C.muted; g.fillText(`${n} ${px}`, x, 300); x += Math.max(ww, 170) + 110;
+    }
+  }), 24, 3.6);
+  t.position.set(0, 0.6, 0); themeZ.add(t);
+}
+label(themeZ, '<code>colors: Palettes</code> · neutral; <code>scheme</code> chọn sáng hay tối', [-12.6, 11.2, 0], { cls: 'lbl', z: ['theme'], center: [0, 0.5] });
+label(themeZ, '<code>radius: f32</code> · bậc sm … 4xl suy ra', [-10.9, 6.6, 0], { cls: 'lbl', z: ['theme'], center: [0, 0.5] });
+label(themeZ, '<code>type_scale: TypeScale</code>', [-12, 2.0, 0], { cls: 'lbl', z: ['theme'], center: [0, 0.5] });
+// One signal per group (research §7.12). Writing a whole Theme writes every group; an unchanged one stops at equality cutoff.
+const TGROUPS = [
+  ['scheme', 'Light | Dark'], ['colors', 'Palettes: một Palette sáng, một Palette tối: background, foreground, card, popover, primary, …, chart, sidebar'],
+  ['radius', '--radius của upstream, px; bậc sm … 4xl là radius × 0,6 … 2,6'], ['fonts', 'sans, heading, mono'],
+  ['type_scale', 'xs … 9xl: cỡ và line height'], ['shadows', '2xs … 2xl'],
+  ['menu', 'accent: Subtle | Bold; inverted: bool (menu luôn tối); translucent: bool'], ['icons', 'Lucide | Tabler | Hugeicons | Phosphor | Remix, mỗi bộ một cargo feature'],
+];
+const sigs = TGROUPS.map(([n, tip], i) => {
+  const x = (i - 3.5) * 3.2;
+  const mat = new THREE.MeshStandardMaterial({ color: '#1c1d21', roughness: 0.5, metalness: 0.15, emissive: new THREE.Color(C.warning), emissiveIntensity: 0 });
+  const m = new THREE.Mesh(new RoundedBoxGeometry(2.85, 1.1, 0.4, 3, 0.12), mat); m.position.set(x, 13.2, 0); themeZ.add(m);
+  const e = edgeBox(2.87, 1.12, 0.42, '#6b6b66'); e.position.copy(m.position); themeZ.add(e);
+  const o = label(themeZ, `<div class="pt">${n}</div><div class="ps">Signal</div>`, [x, 13.2, 0.3], { cls: 'sig', z: ['theme'] });
+  pickable(m, 'theme', { tip: () => `<div class="t">${n}</div>${esc(tip)}<br>một signal; binding chỉ đọc nhóm nó cần` });
+  return { n, mat, glow: 0, ps: o.element.querySelector('.ps') };
+});
+label(themeZ, '<code>Theme</code>: mỗi nhóm một signal', [-12.6, 14.45, 0], { cls: 'lbl', z: ['theme'], center: [0, 0.5] });
+let sigTimer = 0;
+TICK.push((dt) => { for (const s of sigs) { s.glow = Math.max(0, s.glow - dt * 0.5); s.mat.emissiveIntensity = s.glow * 0.7; } });
+function writeTheme(changed) {
+  for (const s of sigs) {
+    const on = changed.includes(s.n); s.glow = on ? 1 : 0;
+    s.ps.textContent = on ? 'đổi' : '= cắt'; s.ps.classList.toggle('on', on);
+  }
+  clearTimeout(sigTimer);
+  sigTimer = setTimeout(() => { for (const s of sigs) { s.ps.textContent = 'Signal'; s.ps.classList.remove('on'); } }, 2400);
+}
+function setDark(d) {
+  ui.dark = d; STYLES.forEach((s) => s.tex.userData.paint()); updateSwatches(true); demoTex.userData.paint(); ovTex.forEach((t) => t.userData.paint());
+  writeTheme(['scheme']); syncButtons();
+}
+function setRadius0(v) { ui.radius0 = v; radiusGoal = v ? 0 : 1; updateRadiusLabels(); writeTheme(['radius']); syncButtons(); }
+
+// ---------------------------------------------------------------- pipeline: inputs → bindings → their phase (no style phase)
+const pipe = zone('pipeline', 135);
+const LANEC = { layout: C.s1, text: C.s2, paint: C.s3, prop: C.s4 };
+const PN = {
+  inter: { x: -11.5, y: 9.3, w: 4.6, h: 1.35, t: 'Interaction', s: 'hover, nhấn, focus' },
+  theme: { x: -11.5, y: 7.2, w: 4.6, h: 1.35, t: 'Theme · nhóm', s: 'scheme, palettes, radius…' },
+  design: { x: -11.5, y: 5.1, w: 4.6, h: 1.35, t: 'Design · nhóm', s: 'size, corners, text…' },
+  bHeight: { x: -1, y: 11.55, w: 5.6, h: 1.15, t: '.height(..)', s: 'Design.size', c: C.s7 },
+  bText: { x: -1, y: 9.9, w: 5.6, h: 1.15, t: 'ContentStyle.text', s: 'Design.text · Theme', c: C.s7 },
+  bShape: { x: -1, y: 8.25, w: 5.6, h: 1.15, t: '.shape(..)', s: 'Design.corners · Theme.radius', c: C.s7 },
+  bBg: { x: -1, y: 6.6, w: 5.6, h: 1.15, t: '.background(..)', s: 'Interaction · Theme · Design', c: C.s7 },
+  bInk: { x: -1, y: 4.95, w: 5.6, h: 1.15, t: 'ContentStyle.color', s: 'Theme · Design.colors', c: C.s7 },
+  bMove: { x: -1, y: 3.3, w: 5.6, h: 1.15, t: 'transform', s: 'Interaction: nhấn', c: C.s7 },
+  layout: { x: 9.5, y: 10.7, w: 4.6, h: 1.35, t: 'layout', s: '', c: LANEC.layout },
+  text: { x: 9.5, y: 8.5, w: 4.6, h: 1.35, t: 'text layout', s: '', c: LANEC.text },
+  paint: { x: 9.5, y: 6.3, w: 4.6, h: 1.35, t: 'paint', s: '', c: LANEC.paint },
+  prop: { x: 9.5, y: 4.1, w: 4.6, h: 1.35, t: 'property', s: 'render thread', c: LANEC.prop },
+  render: { x: -1, y: 13.45, w: 5.6, h: 1.3, t: 'render component', s: 'không nằm trên đường này' },
+};
+const BINDS = ['bHeight', 'bText', 'bShape', 'bBg', 'bInk', 'bMove'];
+const pnodes = {};
+for (const [k, n] of Object.entries(PN)) {
+  const mat = new THREE.MeshStandardMaterial({ color: '#1c1d21', roughness: 0.5, metalness: 0.15, emissive: new THREE.Color(n.c || '#c3c2b7'), emissiveIntensity: 0 });
+  const m = new THREE.Mesh(new RoundedBoxGeometry(n.w, n.h, 0.5, 3, 0.14), mat); m.position.set(n.x, n.y, 0); pipe.add(m);
+  const e = edgeBox(n.w + 0.02, n.h + 0.02, 0.52, n.c || '#6b6b66'); e.position.copy(m.position); pipe.add(e);
+  label(pipe, `<div class="pt">${esc(n.t)}</div>${n.s ? `<div class="ps">${esc(n.s)}</div>` : ''}`, [n.x, n.y, 0.3], { cls: 'pnode', z: ['pipeline'] });
+  pnodes[k] = { mat, glow: 0, keep: 0 };
+}
+const laneNotes = {};
+for (const k of Object.keys(LANEC)) { const n = PN[k]; const o = label(pipe, '', [n.x + n.w / 2 + 0.35, n.y, 0.3], { cls: 'lanenote', z: ['pipeline'], center: [0, 0.5], css: `--c:${LANEC[k]}` }); o.element.style.opacity = 0; laneNotes[k] = o.element; }
+const bindNotes = {};
+for (const k of BINDS) { const n = PN[k]; const o = label(pipe, '', [n.x + n.w / 2 + 0.3, n.y, 0.3], { cls: 'lanenote', z: ['pipeline'], center: [0, 0.5], css: '--c:#6b6b66' }); o.element.style.opacity = 0; bindNotes[k] = o.element; }
+const renderNote = label(pipe, 'render lại: 0', [PN.render.x + PN.render.w / 2 + 0.35, PN.render.y, 0.3], { cls: 'lanenote', z: ['pipeline'], center: [0, 0.5], css: '--c:#6b6b66' });
+const PE = {};
+function pEdge(a, b) {
+  const A = PN[a], B = PN[b], p0 = V(A.x + A.w / 2, A.y, 0), p3 = V(B.x - B.w / 2, B.y, 0), dx = (p3.x - p0.x) * 0.5;
+  const curve = new THREE.CubicBezierCurve3(p0, V(p0.x + dx, p0.y, 0), V(p3.x - dx, p3.y, 0), p3);
+  pipe.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(32)), new THREE.LineBasicMaterial({ color: '#4a4a45' })));
+  PE[a + '>' + b] = curve;
+}
+// what each binding reads, and the phase it dirties
+[['inter', 'bBg'], ['inter', 'bMove'], ['theme', 'bText'], ['theme', 'bShape'], ['theme', 'bBg'], ['theme', 'bInk'],
+  ['design', 'bHeight'], ['design', 'bText'], ['design', 'bShape'], ['design', 'bBg'], ['design', 'bInk']].forEach(([a, b]) => pEdge(a, b));
+[['bHeight', 'layout'], ['bText', 'text'], ['bShape', 'paint'], ['bBg', 'paint'], ['bInk', 'paint'], ['bMove', 'prop']].forEach(([a, b]) => pEdge(a, b));
+const pulses = [], pulseGeo = new THREE.SphereGeometry(0.2, 16, 12);
+function pulse(path, color, onDone) {
+  const m = new THREE.Mesh(pulseGeo, new THREE.MeshBasicMaterial({ color, toneMapped: false })); pipe.add(m);
+  m.position.copy(PE[path[0]].getPointAt(0)); pulses.push({ m, path, seg: 0, t: 0, onDone });
+}
+TICK.push((dt) => {
+  for (let i = pulses.length - 1; i >= 0; i--) {
+    const p = pulses[i]; p.t += dt / (reduced ? 0.05 : 0.38);
+    while (p.t >= 1 && p.seg < p.path.length) { p.t -= 1; pnodes[p.path[p.seg].split('>')[1]].glow = 1; p.seg++; }
+    if (p.seg >= p.path.length) { pipe.remove(p.m); p.m.material.dispose(); pulses.splice(i, 1); if (p.onDone) p.onDone(); continue; }
+    p.m.position.copy(PE[p.path[p.seg]].getPointAt(Math.min(1, p.t)));
+  }
+  for (const n of Object.values(pnodes)) { n.glow = Math.max(n.keep, n.glow - dt * 1.5); n.mat.emissiveIntensity = n.glow * 0.85; }
+});
+const demoTex = canvasTex(700, 300, (g, w, h) => {
+  const T = ui.dark ? THEME.dark : THEME.light, s = styleBy(ui.style), k = 3;
+  rr(g, 4, 4, w - 8, h - 8, 24); g.fillStyle = T.background; g.fill(); g.lineWidth = 3; g.strokeStyle = ui.dark ? '#2a2a2a' : '#e5e5e5'; g.stroke();
+  g.save(); g.scale(k, k);
+  font(g, 500, 11); g.fillStyle = T.mutedFg; g.fillText(`${s.name} · ${ui.dark ? 'tối' : 'sáng'}${ui.hover ? ' · hover' : ''}${ui.press ? ' · nhấn' : ''}`, 12, 20);
+  const bw = btnWidth(g, s.btn, 'Lưu thay đổi');
+  drawButton(g, (w / k - bw) / 2, (h / k - s.btn.h) / 2 + 6 + (ui.press ? 1 : 0), s.btn, 'Lưu thay đổi', 'default', T, { hover: ui.hover });
+  g.restore();
+});
+{ const d = plane(demoTex, 7, 3); d.position.set(-11.5, 12.6, 0.2); pipe.add(d); }
+label(pipe, 'nút thật, vẽ theo state hiện tại', [-11.5, 14.35, 0.2], { cls: 'lbl small', z: ['pipeline'], center: [0.5, 1] });
+// Which bindings rerun for an event, and where each one stops. A rerun whose value is unchanged is cut by the style diff
+// (ADR-0014) and dirties no phase: lyra's default button has no hover (only links hover, research §3.8.11), and the
+// content colour reads `Design.colors` through `ButtonDefaults::colors` but is the same in vega and lyra.
+function bindingRuns(kind, a, b) {
+  const sa = styleBy(a.style), sb = styleBy(b.style);
+  if (kind === 'hover') {
+    if (sb.btn.linksOnly) return { runs: [{ i: 'inter', b: 'bBg', cut: `= không đổi: ${sb.name} chỉ hover link` }], notes: {} };
+    return { runs: [{ i: 'inter', b: 'bBg', lane: 'paint' }], notes: { paint: b.hover ? 'nền: primary → primary/80' : 'nền: primary/80 → primary' } };
+  }
+  if (kind === 'press') return { runs: [{ i: 'inter', b: 'bMove', lane: 'prop' }], notes: { prop: b.press ? 'transform: dịch xuống 1 px' : 'transform: về 0' } };
+  if (kind === 'theme') return { runs: [{ i: 'theme', b: 'bBg', lane: 'paint' }, { i: 'theme', b: 'bInk', lane: 'paint' }], notes: { paint: `nền, màu chữ: ${a.dark ? 'tối → sáng' : 'sáng → tối'}` } };
+  const hovA = a.hover && !sa.btn.linksOnly, hovB = b.hover && !sb.btn.linksOnly;
+  return {
+    runs: [{ i: 'design', b: 'bHeight', lane: 'layout' }, { i: 'design', b: 'bText', lane: 'text' }, { i: 'design', b: 'bShape', lane: 'paint' },
+      hovA !== hovB ? { i: 'design', b: 'bBg', lane: 'paint' } : { i: 'design', b: 'bBg', cut: '= không đổi: diff cắt' },
+      { i: 'design', b: 'bInk', cut: '= không đổi: diff cắt' }],
+    notes: { layout: `height ${sa.btn.h} → ${sb.btn.h}`, text: `chữ ${sa.btn.fs} → ${sb.btn.fs}`, paint: `góc ${sa.corner.control} → ${sb.corner.control}${hovA !== hovB ? ' · nền' : ''}` },
+  };
+}
+function fire(kind) {
+  const a = { ...ui };
+  if (kind === 'hover') ui.hover = !ui.hover;
+  else if (kind === 'press') ui.press = !ui.press;
+  else if (kind === 'style') ui.style = ui.style === 'vega' ? 'lyra' : 'vega';
+  if (kind === 'theme') setDark(!ui.dark); else demoTex.userData.paint();
+  const { runs, notes } = bindingRuns(kind, a, ui);
+  for (const k of Object.keys(LANEC)) { pnodes[k].keep = 0; laneNotes[k].style.opacity = 0; }
+  for (const k of BINDS) bindNotes[k].style.opacity = 0;
+  for (const r of runs) {
+    pnodes[r.i].glow = 1;
+    if (r.lane) pulse([`${r.i}>${r.b}`, `${r.b}>${r.lane}`], LANEC[r.lane], () => { pnodes[r.lane].keep = 0.4; laneNotes[r.lane].textContent = notes[r.lane]; laneNotes[r.lane].style.opacity = 1; });
+    else pulse([`${r.i}>${r.b}`], C.muted, () => { bindNotes[r.b].textContent = r.cut; bindNotes[r.b].style.opacity = 1; });
+  }
+  counters.bind += runs.length; const c = $('#cBind'); if (c) c.textContent = counters.bind;
+  syncButtons();
+}
+
+// ---------------------------------------------------------------- overrides: three scopes, one owner per property
+const ovZ = zone('override', 180);
+const BRAND = '#3987e5'; // an app's own colour, `Ink::Fixed(BRAND)`; which colour does not matter here
+const SCOPES = [
+  { n: '1 · App', who: () => `install(theme, ${constName(styleBy(ui.appStyle))})`, c: C.s5 },
+  { n: '2 · Cây con', who: () => 'with_design(|d| …, children)', c: C.s4 },
+  { n: '3 · Instance', who: () => 'tham số có kiểu, hoặc setter thô', c: C.s1 },
+];
+function drawCursor(g, x, y) {
+  g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + 15); g.lineTo(x + 4, y + 11); g.lineTo(x + 7, y + 17); g.lineTo(x + 9, y + 16); g.lineTo(x + 6.5, y + 10); g.lineTo(x + 11, y + 10); g.closePath();
+  g.fillStyle = '#ffffff'; g.fill(); g.lineWidth = 1.2; g.strokeStyle = '#111111'; g.stroke();
+}
+function drawScope(g, W, H, i) {
+  const L = SCOPES[i], T = ui.dark ? THEME.dark : THEME.light, s = styleBy(ui.appStyle), k = 2.4, w = W / k, h = H / k;
+  g.save(); g.scale(k, k);
+  rr(g, 1.5, 1.5, w - 3, h - 3, 12); g.fillStyle = 'rgba(17,17,16,0.94)'; g.fill(); g.lineWidth = 2.5; g.strokeStyle = L.c; g.stroke();
+  font(g, 700, 20); g.fillStyle = C.ink; g.fillText(L.n, 14, 28);
+  fitText(g, L.who(), 14, 46, w - 28, 12, MONO, C.muted, 'left', 500);
+  const dx = 12, dy = 58, dw = w - 24, dh = h - 70, px = dx + 12, iw = dw - 24;
+  rr(g, dx, dy, dw, dh, 10); g.fillStyle = T.background; g.fill(); g.lineWidth = 1; g.strokeStyle = ui.dark ? '#333' : T.border; g.stroke();
+  if (i === 0) {
+    font(g, 600, 14); g.fillStyle = T.foreground; g.fillText('Hồ sơ', px, dy + 24);
+    drawInput(g, px, dy + 34, iw, s.input, T, 'Tên hiển thị');
+    drawButton(g, px, dy + 46 + s.input.h, s.btn, 'Lưu', 'default', T);
+    fitText(g, `${s.name}: Theme và Design cho cả cây`, dx + dw - 10, dy + dh - 10, iw, 11, MONO, T.mutedFg, 'right', 400);
+  }
+  if (i === 1) {
+    fitText(g, 'ngoài cây con', px, dy + 16, iw, 11, MONO, T.mutedFg, 'left', 400);
+    drawInput(g, px, dy + 22, iw, s.input, T, 'Email');
+    const ry = dy + 32 + s.input.h, rh = dy + dh - 8 - ry;
+    rr(g, dx + 6, ry, dw - 12, rh, 8); g.setLineDash([5, 4]); g.lineWidth = 1.5; g.strokeStyle = C.s4; g.stroke(); g.setLineDash([]);
+    fitText(g, 'd.field.kind = FieldKind::Underline', px, ry + 16, iw, 11, MONO, C.s4, 'left', 600);
+    drawInput(g, px, ry + 24, iw, { ...s.input, kind: 'underline' }, T, 'Email');
+    fitText(g, 'computed của Design bên ngoài: theo style của app', px, ry + 42 + s.input.h, iw, 11, SANS, T.mutedFg, 'left', 400);
+  }
+  if (i === 2) {
+    const hv = ui.ovHover, cw = iw / 2, b = s.btn;
+    [['.colors(..)', hv ? alpha(BRAND, 0.8) : BRAND, 'hover: brand_hover', 'chủ của nền: component'],
+      ['.background(BRAND)', BRAND, 'hover: nền không đổi', 'chủ của nền: instance']].forEach(([code, fill, l1, l2], j) => {
+      const x = px + j * cw;
+      fitText(g, code, x, dy + 20, cw - 8, 11, MONO, T.foreground, 'left', 600);
+      const bw = drawButton(g, x, dy + 30, b, 'Lưu', 'default', T, { fill, ink: T.primaryFg });
+      if (hv) drawCursor(g, x + bw - 12, dy + 30 + b.h - 14);
+      fitText(g, l1, x, dy + 50 + b.h, cw - 8, 11, SANS, T.mutedFg, 'left', 400);
+      fitText(g, l2, x, dy + 66 + b.h, cw - 8, 11, SANS, T.foreground, 'left', 500);
+    });
+    fitText(g, hv ? 'đang hover cả hai nút' : 'chưa hover', dx + dw - 10, dy + dh - 10, iw, 11, MONO, T.mutedFg, 'right', 400);
+  }
+  g.restore();
+}
+const ovTex = SCOPES.map((L, i) => canvasTex(760, 608, (g, w, h) => drawScope(g, w, h, i)));
+SCOPES.forEach((L, i) => {
+  const phi = (i - 1) * 0.255, rad = 30, cz = 29;
+  const p = plane(ovTex[i], 7.0, 5.6); p.position.set(rad * Math.sin(phi), 7.3, cz - rad * Math.cos(phi)); p.rotation.y = -phi; ovZ.add(p);
+});
+label(ovZ, 'Component chỉ gắn binding mặc định cho thuộc tính mà instance không đặt · quyết định một lần, lúc dựng', [0, 3.85, -1], { cls: 'lbl', z: ['override'] });
+
+// ---------------------------------------------------------------- rejected options (three rows of six, rising to the back)
+const grave = zone('graveyard', -142);
+const GROWS = [{ z: 4.2, base: -2.6 }, { z: 0, base: -0.6 }, { z: -4.2, base: 1.4 }];
+GROWS.forEach((r, k) => {
+  if (r.base + 2.6 < 0.01) return; // the front row stands on the floor
+  const hgt = r.base + 2.6, step = new THREE.Mesh(new THREE.BoxGeometry(23.4, hgt, 4.2), new THREE.MeshStandardMaterial({ color: '#19191c', roughness: 0.9 }));
+  step.position.set(0, -2.6 + hgt / 2, r.z); grave.add(step);
+  const e = edgeBox(23.44, hgt + 0.02, 4.24, '#2e2e33'); e.position.copy(step.position); grave.add(e);
+});
+REJ.forEach((r, i) => {
+  const row = Math.floor(i / 6), j = i % 6, R0 = GROWS[row], h = 3.6 + ((i * 37) % 7) * 0.12, draft = r[2] === 'draft';
+  const x = (j - 2.5) * 3.6 + (row === 1 ? 0.9 : row === 2 ? -0.9 : 0), z = R0.z;
+  const m = new THREE.Mesh(new RoundedBoxGeometry(2.9, h, 0.7, 3, 0.14), new THREE.MeshStandardMaterial({ color: '#26262a', roughness: 0.95 }));
+  m.position.set(x, R0.base + h / 2, z); grave.add(m);
+  const tex = canvasTex(290, Math.round(h * 100), (g, w, ch) => {
+    g.fillStyle = draft ? C.warning : C.critical; g.fillRect(24, 26, w - 48, 4);
+    font(g, 600, 24, MONO); g.fillStyle = draft ? '#f5cf7a' : '#e88b8b'; g.fillText(`✕ ${String(i + 1).padStart(2, '0')}`, 24, 70);
+    font(g, 650, 31); g.fillStyle = C.ink; wrap(g, r[0], 24, 116, w - 44, 40);
+    if (draft) { font(g, 600, 22, MONO); g.fillStyle = C.warning; g.fillText('bản nháp đầu', 24, ch - 34); }
+  });
+  const f = plane(tex, 2.9, h); f.position.set(x, R0.base + h / 2, z + 0.36); grave.add(f);
+  pickable(f, 'graveyard', { tip: () => `<div class="t">${esc(r[0])}</div>${esc(r[1])}` });
+});
+
+// ---------------------------------------------------------------- plan M10
+const planG = new THREE.Group(); planG.position.set(0, 0, 66); scene.add(planG); zones.plan = planG;
+const stoneAt = {}, PLAN_DX = 6.0;
+PLAN.forEach((p) => {
+  const x = (p.c - 3) * PLAN_DX, z = p.z;
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.5, 0.5, 40), new THREE.MeshStandardMaterial({ color: '#1f2023', roughness: 0.6, emissive: new THREE.Color(KCOL[p.k]), emissiveIntensity: 0.25 }));
+  m.position.set(x, -2.3, z); planG.add(m);
+  const ringE = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.05, 8, 48), new THREE.MeshBasicMaterial({ color: KCOL[p.k] })); ringE.rotation.x = Math.PI / 2; ringE.position.set(x, -2.04, z); planG.add(ringE);
+  stoneAt[p.id] = V(x, -2.25, z);
+  label(planG, `<b>${p.id}</b>${esc(p.t)}`, [x, -1.75, z - 1.55], { cls: 'stone', z: ['plan'], center: [0.5, 1] }); // above the far rim
+  const after = [p.ext, ...p.deps].filter(Boolean).join(', ') || '—';
+  pickable(m, 'plan', { tip: () => `<div class="t">${p.id}</div>${esc(p.t)}<br>phụ thuộc: ${esc(after)}<br>Kiểm: <b>${esc(p.chk)}</b>` });
+});
+PLAN.forEach((p) => p.deps.forEach((d) => {
+  const a = stoneAt[d], b = stoneAt[p.id];
+  const curve = new THREE.QuadraticBezierCurve3(V(a.x + 1.4, -2.3, a.z), V((a.x + b.x) / 2, -2.3, (a.z + b.z) / 2 + 0.8), V(b.x - 1.4, -2.3, b.z));
+  planG.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(24)), new THREE.LineBasicMaterial({ color: '#6b6b66' })));
+}));
+
+// ---------------------------------------------------------------- status: what is confirmed, what waits
+const decG = new THREE.Group(); scene.add(decG); tagObj(decG, ['overview', 'decisions', 'plan']);
+const DEC_X = 4.8, DEC_Y = [28.4, 22.3];
+DECS.forEach((d, i) => {
+  const col = DKC[d.k];
+  const tex = canvasTex(900, 560, (g, w, h) => {
+    rr(g, 3, 3, w - 6, h - 6, 26); g.fillStyle = 'rgba(17,17,16,0.95)'; g.fill(); g.lineWidth = 4; g.strokeStyle = col; g.stroke();
+    font(g, 600, 30); g.fillStyle = col; g.fillText(d.h, 44, 70);
+    font(g, 700, 48); g.fillStyle = C.ink; let y = wrap(g, d.t, 44, 138, w - 88, 58);
+    font(g, 400, 34); y += 16;
+    for (const b of d.b) { g.fillStyle = C.muted; g.fillText('•', 44, y); g.fillStyle = C.ink2; y = wrap(g, b, 76, y, w - 124, 46) + 10; }
+  });
+  const p = plane(tex, 9, 5.6); p.position.set(i % 2 ? DEC_X : -DEC_X, DEC_Y[i >> 1], 3); decG.add(p);
+});
+
+// ---------------------------------------------------------------- mapping lines upstream → crates, zone titles
+scene.updateMatrixWorld(true);
+UPS.forEach((u) => {
+  const T = TIERS[u.to], a = up.localToWorld(V(5, u.y, 0)), b = V(-6.5, T.y, 3.5);
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), new THREE.LineDashedMaterial({ color: T.color, dashSize: 0.7, gapSize: 0.45, transparent: true, opacity: 0.85 }));
+  line.computeLineDistances(); scene.add(line); tagObj(line, ['upstream']);
+  if (u.map) label(scene, esc(u.map), a.clone().lerp(b, 0.42).toArray(), { cls: 'maplbl', z: ['upstream'] });
+});
+function zoneTitle(parent, text, pos, stop) { const o = label(parent, esc(text), pos, { cls: 'ztitle', z: ['overview'] }); o.element.addEventListener('click', () => go(stop)); }
+zoneTitle(up, '1 · Upstream', [0, 19.5, 0], 1);
+zoneTitle(wall, '2 · CSS buộc shadcn làm gì', [0, 17, 0], 2);
+zoneTitle(stack, '3 · Ba crate', [-9, 14.8, 0], 3);
+zoneTitle(designZ, '4 · Design: style là giá trị', [0, 14, 0], 4);
+zoneTitle(stack, '5 · Tám hằng', [9, 14.8, 0], 5);
+zoneTitle(themeZ, '6 · Theme', [0, 15, 0], 6);
+zoneTitle(pipe, '7 · Binding theo pha', [0, 15.5, 0], 7);
+zoneTitle(ovZ, '8 · Ghi đè: một chủ', [0, 17.5, -1], 8);
+zoneTitle(grave, '9 · Đã bác bỏ', [0, 6.6, 0], 9);
+zoneTitle(planG, '10 · Kế hoạch M10', [0, 1.5, -10], 10);
+zoneTitle(decG, '11 · Trạng thái', [0, 31.9, 3], 11);
+
+// ---------------------------------------------------------------- panel content
+const code = (s) => `<pre>${esc(s)}</pre>`;
+function styleDetail(s) {
+  const c = s.corner;
+  return `<table><tr><th colspan="2"><b>${constName(s)}</b> · ${esc(s.desc)}</th></tr>
+<tr><td>size</td><td class="mono">${s.size.join(' / ')}</td></tr>
+<tr><td>corners</td><td class="mono">${s.square ? 'Corners::SQUARE' : `control ${esc(c.control)} · field ${esc(c.field)} · modal ${esc(c.modal)}`}</td></tr>
+<tr><td>focus</td><td class="mono">ring ${s.focus.ring} · alpha ${s.focus.alpha}${s.field.kind === 'Underline' ? ' · ô nhập: viền dưới' : ''}</td></tr>
+<tr><td>field</td><td class="mono">${esc(fieldKind(s))} · fill ${esc(s.field.fill)}</td></tr>
+<tr><td>text.control</td><td class="mono">${esc(s.text.control)}</td></tr>
+<tr><td>parts</td><td class="mono">card ${esc(c.card)} · ${Object.entries(s.parts).map(([k, v]) => `${k} ${v}`).join(' · ')}</td></tr></table>`;
+}
+const styleButtons = () => `<div class="btns">${STYLES.map((s, i) => `<button class="act" data-act="sel" data-i="${i}" aria-pressed="${i === ui.styleSel}">${s.name}</button>`).join('')}</div>`;
+const STOPS = [
+  { key: 'overview', kicker: 'tổng quan', title: 'Một style là một giá trị có kiểu mà component đọc', show: ['overview', 'stackname'],
+    cam: () => [V(0, 96, 150), V(0, 0, 8)],
+    html: () => `<p>Upstream tách code vẽ ra file CSS, vì CSS buộc vậy. Ở Rust, thứ tách ra là giá trị. Cách vẽ vẫn là code của component, viết một lần.</p>
+<ul><li><b>Ba crate:</b> <code>gui</code> ← <code>primitives</code> ← <code>shadcn</code> ← app. Không có crate style riêng.</li>
+<li><b>Hai giá trị:</b> <code>Theme</code> là token. <code>Design</code> là style, khoảng 250 giá trị có kiểu.</li>
+<li><b>Tám hằng:</b> <code>VEGA</code> … <code>SERA</code>. Không field nào là <code>Option</code>.</li>
+<li><b>Ghi đè:</b> mỗi thuộc tính một chủ, ở ba phạm vi. Không tầng, không cascade.</li>
+<li><b>Hover, đổi theme, đổi style:</b> 0 component render lại. Chỉ binding chạy lại.</li></ul>
+<p class="note">Kéo để xoay, cuộn để zoom. Bấm tên một khu để bay tới, hoặc dùng ← →.</p>
+<span class="status"><i>✓</i> ADR-0022 · accepted 2026-11-21 · chưa xây</span>` },
+  { key: 'upstream', kicker: 'upstream', title: 'Upstream tách code vẽ, ta tách giá trị', show: ['upstream', 'stackname'],
+    cam: () => [Z('upstream', 13.5, 11, 31), Z('upstream', -3, 7, -12)],
+    html: () => `<p>shadcn-vue dựng trên <code>bases/reka/ui</code>: một DOM, 435 hook <code>cn-*</code>. Tám file <code>styles/style-*.css</code> gán utility cho từng hook bằng <code>@apply</code>. CLI gộp chúng bằng twMerge khi cài.</p>
+<p>CSS chỉ cho style đọc cây DOM và attribute, nên upstream phải tách code vẽ ra stylesheet. Rust có kiểu, có biến, có hàm, nên ta tách giá trị: <code>Design</code> và <code>Theme</code>.</p>
+<table><tr><th>Crate</th><th>Upstream</th><th>Compose · Flutter</th></tr>
+<tr><td><code>gui</code></td><td>Vue + trình duyệt</td><td>runtime, ui · rendering, widgets</td></tr>
+<tr><td><code>primitives</code></td><td>reka-ui</td><td>foundation · raw widget</td></tr>
+<tr><td><code>shadcn</code></td><td>bases/reka/ui, styles/*.css, themes.ts</td><td>material3</td></tr></table>
+<p class="note">Dây đứt nối mỗi tầng upstream sang crate tương ứng. Base, style và theme cùng về <code>shadcn</code>.</p>` },
+  { key: 'wall', kicker: 'vì sao CSS phải làm vậy', title: 'Mỗi cột là một cách lách giới hạn của CSS', show: ['wall'],
+    cam: () => [Z('wall', 0, 8.5, 47), Z('wall', 0, 4.0, 2)],
+    html: () => `<p>Style CSS chỉ đọc được cây DOM và attribute. Nên ở mỗi cột, style phải dò lại một sự thật mà component đã biết: variant nào, có icon cuối không, là item cuối không, menu mở về phía nào.</p>
+<p>Ở Rust, sự thật đó là biến hoặc context có kiểu ngay trong component. Style là dữ liệu, nên không cần biết nó. Dây nối mỗi cột tới thứ thay nó. Di chuột lên cột, lên ô bên dưới, hoặc lên hàng trong bảng.</p>
+<table><tr><th>Cơ chế</th><th style="text-align:right">Số lần</th><th>Thành gì</th></tr>
+${MECH.map((m, i) => `<tr tabindex="0" data-bar="${i}"><td><code>${esc(m[0])}</code></td><td class="num">${fmt(m[1])}</td><td>${esc(FACT[m[3]][0])}</td></tr>`).join('')}</table>
+<p><b>Ngoài variant</b></p>
+<table><tr><th>Cơ chế</th><th style="text-align:right">Số lần</th><th>Thành gì</th></tr>
+${FACT_MORE.map((m) => `<tr><td><code>${esc(m[0])}</code></td><td class="num">${esc(m[1])}</td><td>${m[2]}</td></tr>`).join('')}</table>
+<p class="note">Không style nào dùng <code>checked:</code>, <code>invalid:</code>, <code>placeholder-shown:</code>, odd/even/nth, <code>lg:</code> trở lên, <code>@container</code>, <code>rtl:</code>/<code>ltr:</code>, <code>motion-*</code>.</p>`,
+    bind: (body) => body.querySelectorAll('tr[data-bar]').forEach((tr) => {
+      const i = +tr.dataset.bar;
+      const on = () => { highlightBar(i); const p = barMeshes[i].localToWorld(V(0, (MECH[i][1] / 1754) * HMAX + 0.4, 0)).project(camera); showTip(barTip(i), ((p.x + 1) / 2) * innerWidth, ((1 - p.y) / 2) * innerHeight - 60); };
+      const off = () => { highlightBar(-1); hideTip(); };
+      tr.addEventListener('mouseenter', on); tr.addEventListener('focus', on); tr.addEventListener('mouseleave', off); tr.addEventListener('blur', off);
+    }) },
+  { key: 'tiers', kicker: 'kiến trúc', title: 'Ba crate; component không viết giá trị cố định', show: ['tiers'],
+    cam: () => [V(-4.5, 8.8, 32.5), V(5.2, 6.4, 0)],
+    html: () => `<p>Chiều phụ thuộc: <code>gui</code> ← <code>primitives</code> ← <code>shadcn</code> ← app.</p>
+<ul><li><b>Compiler giữ <code>primitives</code> tách.</b> Nó không thấy <code>shadcn</code>, nên hành vi không có look. Design system khác dùng lại được, như Cupertino dựng trên raw widget của Flutter.</li>
+<li><b>Trong <code>shadcn</code>, ranh giới là:</b> component không viết giá trị thị giác cố định. Mọi giá trị đến từ <code>Design</code> hoặc <code>Theme</code>.</li>
+<li><b>Lint giữ màu.</b> <code>crates/shadcn/clippy.toml</code> cấm hàm tạo <code>Color</code>. Chỉ module palette của theme được phép, bằng một <code>#[allow]</code> có ghi lý do.</li>
+<li><b>Verdict giữ hình học.</b> Một số <code>f32</code> là cấu trúc (<code>flex_grow(1.0)</code>), nên không lint được. Giá trị viết cứng sẽ sai ở style có giá trị khác, và verdict theo style bắt được.</li>
+<li><b>Không cần crate thứ tư.</b> Bản nháp đầu cần <code>shadcn-styles</code> để chặn base viết look. Giờ không còn code vẽ nào để tách.</li></ul>
+<p class="note">Clippy chỉ đọc file <code>clippy.toml</code> gần nhất, nên file này chép lại các dòng cho phép trong test của file ở gốc.</p>` },
+  { key: 'design', kicker: 'Design', title: 'Design: một style là một giá trị', show: ['design'],
+    cam: () => [Z('design', 0, 6.8, 22), Z('design', 0, 6.5, 0)],
+    enter: () => plugsEnter(),
+    html: () => code(`pub struct Design {
+    pub name: &'static str,
+    pub size: BySize<f32>,  // chiều cao
+    pub spacing: Spacing,   // padding, gap
+    pub corners: Corners,   // góc theo vai
+    pub text: TextRoles,    // chữ theo vai
+    pub focus: Focus,       // ring
+    pub elevation: Elevation,
+    pub field: Field,       // ô nhập
+    pub density: Density,
+    pub motion: Motion,
+    pub colors: ColorUse,
+    pub parts: Parts,       // theo component
+}`) + `<ul><li><b>Khoảng 250 giá trị</b> mỗi style, đặt tên theo nghĩa, không theo hook. Gần một nửa nằm trong <code>parts</code>.</li>
+<li><b>Không field nào là <code>Option</code>.</b> Mỗi hằng ghi đủ mọi giá trị. Thêm một field thì tám hằng không compile cho tới khi hằng nào cũng có giá trị.</li>
+<li><b>Giá trị cả tám style giống nhau không nằm ở đây.</b> Component viết chúng một lần (ô viền đứt).</li>
+<li><b>Component đọc qua defaults công khai,</b> như <code>ButtonDefaults</code> của Compose: <code>ButtonDefaults::height(d, size)</code>, <code>ButtonDefaults::colors(d, variant)</code>.</li>
+<li><b>Màu theo state là dữ liệu:</b> <code>ButtonColors</code> giữ nền và màu chữ là <code>StateTones</code>, một bảng 2 × 2 theo hover và expanded ghi đúng màu Chrome hiện, cùng viền, viền khi focus và ring. Thứ tự giữa invalid và focus là code của component, viết một lần.</li></ul>
+${styleButtons()}
+<div class="btns"><button class="act" data-act="missing" aria-pressed="${ui.missing}">Bỏ field <code>focus</code> khỏi <code id="missConst">${constName(STYLES[ui.styleSel])}</code></button></div>
+<p class="note">Bảng hiện giá trị của hằng đang chọn (nghiên cứu §3.8). Mỗi khối vàng là một giá trị hằng điền vào. Di chuột lên một ô để đọc nhóm đó giữ gì.</p>` },
+  { key: 'styles', kicker: 'tám style', title: 'Tám hằng, một cài đặt', show: ['styles'],
+    cam: () => [V(0, 9.6, 35), V(0, 8.6, 8)],
+    enter: () => selectStyle(ui.styleSel), leave: () => releaseRing(),
+    html: () => code(`pub const VEGA: Design = Design {
+    name: "vega",
+    size: BySize { xs: 24.0, sm: 32.0,
+                   default: 36.0, lg: 40.0 },
+    focus: Focus { ring: 3.0, ring_alpha: 0.5 },
+    /* … */
+};
+pub const SERA: Design = Design {
+    name: "sera",
+    size: BySize { xs: 28.0, sm: 36.0,
+                   default: 40.0, lg: 44.0 },
+    corners: Corners::SQUARE,
+    field: Field { kind: FieldKind::Underline,
+                   /* … */ },
+    /* … */
+};`) + `<ul><li><b>Một component, tám bộ giá trị.</b> Button đọc <code>ButtonDefaults::height(d, size)</code>, hằng nào đang cài cũng vậy.</li>
+<li><b>Không hằng nào xây trên hằng khác.</b> Viết <code>..NOVA</code> trong <code>LYRA</code> thì sửa nova sẽ lặng lẽ đổi lyra.</li>
+<li><b>Giá trị chung chỉ có tên khi nó là một khái niệm,</b> như <code>Corners::SQUARE</code> của lyra và sera.</li>
+<li><b>Không module <code>common</code>, không tag hook, không pin upstream.</b> Khi upstream đổi, verdict cho thấy pixel nào lệch.</li></ul>
+${styleButtons()}
+<div id="styleDetail">${styleDetail(STYLES[ui.styleSel])}</div>
+<p class="note">Bấm một thẻ hoặc một nút. Giá trị lấy từ nghiên cứu §3.8, radius tính với <code>--radius</code> = 10. M = 500, SB = 600, UC = chữ hoa. "→ stadium": góc lớn hơn nửa chiều cao, nên thành hình viên thuốc.</p>` },
+  { key: 'theme', kicker: 'theme', title: 'Theme là token có kiểu, mỗi nhóm một signal', show: ['theme'],
+    cam: () => [Z('theme', 0, 7.5, 30), Z('theme', 0, 6.4, 0)],
+    html: () => code(`pub struct Theme {
+    pub scheme: Scheme,       // Light | Dark
+    pub colors: Palettes,     // sáng, tối
+    pub radius: f32,          // bậc sm … 4xl
+    pub fonts: Fonts,
+    pub type_scale: TypeScale,
+    pub shadows: Shadows,
+    pub menu: Menu,
+    pub icons: IconSet,       // cargo feature
+}
+
+Theme::new(BaseColor::Neutral)
+    .accent(Accent::Blue)`) + `<ul><li><b>Theme là trục thứ hai,</b> độc lập với style. App chọn hai thứ riêng: <code>install(theme, VEGA)</code>.</li>
+<li><b>Thứ có tên là token:</b> vai màu, bậc radius, bậc chữ, bậc bóng, font. Chiều cao và padding là giá trị của <code>Design</code>.</li>
+<li><b>Mỗi nhóm một signal.</b> Ghi cả <code>Theme</code> là ghi từng nhóm. Nhóm nào bằng giá trị cũ thì dừng ở equality cutoff.</li>
+<li><b>Như <code>InheritedModel</code> của Flutter:</b> binding chỉ chạy lại khi đúng nhóm nó đọc đổi.</li>
+<li><code>dark:</code> (548 lần) thành <code>Tone { light, dark }</code> trong dữ liệu. Màu là OKLCH: <code>a.mix(b, 0.05)</code> thay <code>color-mix</code>.</li></ul>
+<div class="btns"><button class="act" data-act="theme" aria-pressed="${ui.dark}">Sáng ↔ tối</button><button class="act" data-act="radius0" aria-pressed="${ui.radius0}">radius = 0</button></div>
+<p class="note">Sáng ↔ tối chỉ đổi nhóm <code>scheme</code>; bảy nhóm kia dừng ở cutoff. Nó cũng vẽ lại tám thẻ style, nút ở khu 7 và các khung ở khu 8.</p>` },
+  { key: 'pipeline', kicker: 'reactive và pha', title: 'Binding đi thẳng tới pha của nó', show: ['pipeline'],
+    cam: () => [Z('pipeline', 1.8, 9.2, 42), Z('pipeline', 1.8, 8.6, 0)],
+    html: () => `<p>Mỗi thuộc tính của nút là một binding. Binding đọc <code>Interaction</code>, nhóm của <code>Theme</code> và nhóm của <code>Design</code>, rồi làm bẩn đúng pha của thuộc tính nó gắn. Không có pha style, không có phép gộp.</p>
+<div class="btns"><button class="act" data-act="hover" aria-pressed="${ui.hover}">Hover</button><button class="act" data-act="press" aria-pressed="${ui.press}">Nhấn</button><button class="act" data-act="theme" aria-pressed="${ui.dark}">Sáng ↔ tối</button><button class="act" data-act="style" aria-pressed="${ui.style === 'lyra'}">vega ↔ lyra</button></div>
+<div class="counters"><div class="counter"><div class="v" id="cBind">${counters.bind}</div><div class="k">lần binding chạy lại</div></div><div class="counter"><div class="v">0</div><div class="k">component render lại</div></div></div>
+<table><tr><th>Thuộc tính</th><th>Pha bẩn</th></tr>
+<tr><td>kích thước, padding, độ dày viền, gap, flex</td><td><span class="sw" style="--c:${C.s1}"></span>layout</td></tr>
+<tr><td>cỡ chữ, font, weight, tracking, chữ hoa</td><td><span class="sw" style="--c:${C.s2}"></span>text layout</td></tr>
+<tr><td>màu chữ, nền, màu viền, shape, bóng, ring</td><td><span class="sw" style="--c:${C.s3}"></span>paint</td></tr>
+<tr><td>opacity, transform</td><td><span class="sw" style="--c:${C.s4}"></span>property, ở render thread</td></tr></table>
+<ul><li><b>Hover:</b> chỉ <code>.background(..)</code> chạy lại.</li>
+<li><b>Sáng ↔ tối:</b> chỉ binding gọi <code>t.ink</code> chạy lại.</li>
+<li><b>Đổi style:</b> chỉ binding đọc <code>d</code> chạy lại. Giá trị không đổi thì style diff (ADR-0014) cắt, không pha nào bẩn.</li></ul>
+<p class="note">Sơ đồ vẽ sáu binding của nút. Nút thật còn có viền, ring, opacity, và chúng chạy theo cùng cách.</p>` },
+  { key: 'override', kicker: 'ghi đè', title: 'Ghi đè: mỗi thuộc tính một chủ', show: ['override'],
+    cam: () => [Z('override', 0, 7.6, 28.5), Z('override', 0, 6.4, -1)],
+    html: () => `<table><tr><th>Phạm vi</th><th>Viết gì</th></tr>
+<tr><td>App</td><td><code>install(theme, VEGA)</code></td></tr>
+<tr><td>Cây con</td><td><code>with_theme(|t| …, children)</code>, <code>with_design(|d| …, children)</code></td></tr>
+<tr><td>Instance</td><td>tham số có kiểu: <code>.variant</code>, <code>.size</code>, <code>.corner</code>, <code>.colors</code>, <code>.padding</code>; hoặc setter thô (<code>.shape(..)</code>, <code>.background(..)</code>)</td></tr></table>
+<ul><li><b>Một chủ cho mỗi thuộc tính.</b> Component chỉ gắn binding mặc định cho thuộc tính mà instance không đặt. Việc này quyết định một lần lúc dựng, không gộp tầng lúc chạy.</li>
+<li><b>Cây con theo kịp thay đổi ở trên.</b> <code>with_design</code> là computed của <code>Design</code> bên ngoài cộng phép sửa. Đổi style của app thì cây con nhận style mới, vẫn giữ phép sửa.</li>
+<li><b>Tham số có kiểu giữ hành vi theo state.</b> <code>.colors(..)</code> có bảng <code>StateTones</code> riêng cho hover và expanded, và giữ viền, màu chữ, focus và invalid của style.</li>
+<li><b>Setter thô làm instance thành chủ.</b> Với <code>.background(BRAND)</code>, hover không đổi nền nữa, trừ khi app tự viết closure đọc <code>Interaction</code>.</li>
+<li><b>Không tầng, không cascade,</b> không thứ tự ưu tiên giữa các state.</li></ul>
+${code(`let tones = StateTones::hover(brand, brand_hover);
+button("Lưu").colors(ButtonColors {
+    container: tones,
+    ..ButtonDefaults::colors(d, variant)
+})
+
+button("Lưu").background(BRAND)`)}
+<div class="btns"><button class="act" data-act="ovhover" aria-pressed="${ui.ovHover}">Hover hai nút</button><button class="act" data-act="appstyle" aria-pressed="${ui.appStyle === 'maia'}">Style của app: vega ↔ maia</button></div>
+<p class="note">Đổi style của app: ô nhập trong cây con vẫn gạch chân, còn padding và nền theo style mới.</p>` },
+  { key: 'graveyard', kicker: 'bác bỏ', title: `${REJ.length} phương án đã cân nhắc và bác bỏ`, show: ['graveyard'],
+    cam: () => [Z('graveyard', 0, 9, 29), Z('graveyard', 0, 1.4, 0)],
+    html: () => `<p>Mỗi phương án bị bác vì một lý do chất lượng, không vì công sức. Bia vàng là bản nháp đầu của ADR này. Di chuột lên bia để đọc.</p><ol>${REJ.map((r) => `<li><b>${esc(r[0])}.</b> ${esc(r[1])}</li>`).join('')}</ol>` },
+  { key: 'plan', kicker: 'kế hoạch', title: 'M10: style là giá trị', show: ['plan'],
+    cam: () => [V(0, 62, 106), V(0, -2.5, 66)],
+    html: () => `<p>Mốc mới gắn với ADR-0022. C6 (M2) đưa mỗi component có state thành instance; S6 chuyển phần hành vi đó sang <code>primitives</code>, S8 viết lại phần look một lần, đọc <code>Design</code> và <code>Theme</code>.</p>
+<ol><li>S1, S2 và S4 song song; S3 sau S2, S5 sau S1.</li><li>S6 và S7 song song. Rồi S8, chia theo nhóm của C6a–C6d; S10 sau S7.</li><li>S9, rồi S11 song song (mỗi style một agent).</li><li>S12–S14 làm cuối.</li></ol>
+<p><b>Mục tiêu</b></p>
+<ul><li>Verdict mỗi style ≥ 99/100 trên 389 demo, so với shadcn-vue trong Chrome.</li><li>0 render khi đổi style hoặc theme.</li><li>Lint: component không tạo được <code>Color</code>.</li></ul>
+<p class="note"><span class="sw" style="--c:${KCOL.gui}"></span>gui <span class="sw" style="--c:${KCOL.primitives}"></span>primitives <span class="sw" style="--c:${KCOL.shadcn}"></span>shadcn <span class="sw" style="--c:${KCOL.app}"></span>docs app <span class="sw" style="--c:${KCOL.verify}"></span>kiểm chứng</p>
+<p class="note">Không task nào bám CSS của upstream. Di chuột lên viên đá để xem phụ thuộc và cách kiểm.</p>` },
+  { key: 'decisions', kicker: 'trạng thái', title: 'Đã chấp nhận, còn chờ gì', show: ['decisions'],
+    cam: () => [V(0, 25.4, 29), V(0, 25.4, 3)],
+    html: () => `<div class="dec ok"><h3>✓ Đã xác nhận · 2026-11-21</h3><ul><li>Vega là style mặc định. new-york-v4 thôi là đích.</li><li>Thiết kế lại theo Compose và Flutter: port giá trị, không port engineering mà CSS buộc.</li></ul></div>
+<div class="dec ok"><h3>✓ ADR-0022 được chấp nhận · 2026-11-21</h3><ul><li>Status: accepted, chưa xây.</li><li>AGENTS.md có thêm mục style.</li><li>Plan có thêm M10 (S1–S14).</li></ul></div>
+<div class="dec hold"><h3>‖ Chưa xây</h3><p>M10 không chạy song song với C6 (M2) mà một agent khác đang làm: S1 đổi mọi call site, và S1, S2, S3, S5 sửa cùng file <code>gui</code>.</p></div>` },
+];
+
+// ---------------------------------------------------------------- panel, nav, actions
+function syncButtons() {
+  const map = { hover: ui.hover, press: ui.press, theme: ui.dark, style: ui.style === 'lyra', radius0: ui.radius0, missing: ui.missing, ovhover: ui.ovHover, appstyle: ui.appStyle === 'maia' };
+  document.querySelectorAll('#body [data-act]').forEach((b) => { if (b.dataset.act in map) b.setAttribute('aria-pressed', String(map[b.dataset.act])); });
+}
+const ACTIONS = {
+  hover: () => fire('hover'), press: () => fire('press'), style: () => fire('style'),
+  theme: () => (STOPS[cur].key === 'pipeline' ? fire('theme') : setDark(!ui.dark)),
+  radius0: () => setRadius0(!ui.radius0), missing: () => setMissing(!ui.missing),
+  sel: (el) => (STOPS[cur].key === 'styles' ? selectStyle(+el.dataset.i) : chooseStyle(+el.dataset.i)),
+  ovhover: () => { ui.ovHover = !ui.ovHover; ovTex[2].userData.paint(); syncButtons(); },
+  appstyle: () => { ui.appStyle = ui.appStyle === 'vega' ? 'maia' : 'vega'; ovTex.forEach((t) => t.userData.paint()); syncButtons(); },
+};
+$('#body').addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && ACTIONS[b.dataset.act]) ACTIONS[b.dataset.act](b); });
+const dots = $('#dots');
+STOPS.forEach((s, i) => { const b = document.createElement('button'); b.type = 'button'; b.title = `${i + 1}. ${s.title}`; b.setAttribute('aria-label', b.title); b.onclick = () => go(i); dots.appendChild(b); });
+$('#prev').onclick = () => go(cur - 1); $('#next').onclick = () => go(cur + 1);
+addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowRight' || e.key === 'PageDown') { go(cur + 1); e.preventDefault(); }
+  else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { go(cur - 1); e.preventDefault(); }
+});
+const fly = { t: 1, dur: 1.8, p0: V(0, 0, 0), p1: V(0, 0, 0), q0: V(0, 0, 0), q1: V(0, 0, 0) };
+function flyTo(pos, target, instant) {
+  if (instant || reduced) { camera.position.copy(pos); controls.target.copy(target); fly.t = 1; controls.update(); return; }
+  fly.p0.copy(camera.position); fly.q0.copy(controls.target); fly.p1.copy(pos); fly.q1.copy(target); fly.t = 0;
+  fly.dur = THREE.MathUtils.clamp(fly.p0.distanceTo(fly.p1) / 45, 1.1, 2.4);
+}
+TICK.push((dt) => {
+  if (fly.t >= 1) return;
+  fly.t = Math.min(1, fly.t + dt / fly.dur); const e = easeInOut(fly.t);
+  camera.position.lerpVectors(fly.p0, fly.p1, e); camera.position.y += Math.sin(Math.PI * e) * Math.min(16, fly.p0.distanceTo(fly.p1) * 0.14);
+  controls.target.lerpVectors(fly.q0, fly.q1, e);
+});
+let cur = -1;
+function go(i, instant = false) {
+  i = THREE.MathUtils.clamp(i, 0, STOPS.length - 1);
+  if (i === cur && !instant) return;
+  if (cur >= 0 && STOPS[cur].leave) STOPS[cur].leave();
+  cur = i; const s = STOPS[i];
+  applyVisibility(s.show);
+  const [p, t] = s.cam(); flyTo(p, t, instant);
+  $('#kicker').textContent = `${i + 1} / ${STOPS.length} · ${s.kicker}`; $('#title').textContent = s.title;
+  const body = $('#body'); body.innerHTML = s.html(); body.scrollTop = 0; if (s.bind) s.bind(body);
+  if (s.enter) s.enter();
+  [...dots.children].forEach((b, j) => (j === i ? b.setAttribute('aria-current', 'step') : b.removeAttribute('aria-current')));
+  $('#prev').disabled = i === 0; $('#next').disabled = i === STOPS.length - 1;
+  setHover(null); hideTip(); highlightBar(-1);
+  history.replaceState(null, '', `?stop=${i}`);
+}
+
+// ---------------------------------------------------------------- picking, tooltip
+const tip = $('#tip');
+function showTip(html, x, y) {
+  tip.innerHTML = html; tip.style.opacity = 1;
+  const r = tip.getBoundingClientRect(); let tx = x + 14, ty = y + 14;
+  if (tx + r.width > innerWidth - 8) tx = x - r.width - 14; if (ty + r.height > innerHeight - 8) ty = y - r.height - 14;
+  tip.style.left = Math.max(8, tx) + 'px'; tip.style.top = Math.max(8, ty) + 'px';
+}
+function hideTip() { tip.style.opacity = 0; }
+const mouse = new THREE.Vector2(), ray = new THREE.Raycaster();
+let mouseIn = false, mx = 0, my = 0, downX = 0, downY = 0, hovered = null;
+const cv = renderer.domElement;
+cv.addEventListener('pointermove', (e) => { mx = e.clientX; my = e.clientY; mouse.set((mx / innerWidth) * 2 - 1, -(my / innerHeight) * 2 + 1); mouseIn = true; });
+cv.addEventListener('pointerleave', () => { mouseIn = false; setHover(null); });
+cv.addEventListener('pointerdown', (e) => { downX = e.clientX; downY = e.clientY; });
+cv.addEventListener('pointerup', (e) => { if (Math.hypot(e.clientX - downX, e.clientY - downY) < 5 && hovered && hovered.userData.click) hovered.userData.click(); });
+function setHover(o) {
+  if (o === hovered) return;
+  if (hovered && hovered.userData.hover) hovered.userData.hover(false);
+  hovered = o; if (o && o.userData.hover) o.userData.hover(true);
+  cv.style.cursor = o && o.userData.click ? 'pointer' : '';
+  if (!o) hideTip();
+}
+function pick() {
+  if (!mouseIn || cur < 0) return;
+  ray.setFromCamera(mouse, camera);
+  const hit = ray.intersectObjects(PICK.filter((m) => m.userData.zone === STOPS[cur].key), false)[0];
+  setHover(hit ? hit.object : null);
+  if (hovered && hovered.userData.tip) showTip(hovered.userData.tip(), mx, my);
+}
+
+// ---------------------------------------------------------------- resize, loop
+function resize() {
+  const W = innerWidth, H = innerHeight, r = $('#panel').getBoundingClientRect();
+  const wide = W > 900, p = wide ? r.width + 28 : 0, q = wide ? 0 : Math.min(r.height + 70, H * 0.55);
+  renderer.setSize(W, H); labelRenderer.setSize(W, H);
+  // Stops are framed for a view 1152 px wide and 1000 px tall beside the panel. A narrower view widens the field of
+  // view, so it shows the same width instead of cropping the sides.
+  const half = Math.max(Math.tan(THREE.MathUtils.degToRad(21)), (0.4422 * (H + q)) / Math.max(1, W - p));
+  camera.fov = Math.min(75, 2 * THREE.MathUtils.radToDeg(Math.atan(half)));
+  camera.aspect = (W + p) / (H + q); camera.setViewOffset(W + p, H + q, p, q, W, H); camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+new ResizeObserver(resize).observe($('#panel'));
+resize();
+const clock = new THREE.Clock();
+let frames = 0;
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  for (const f of TICK) f(dt);
+  controls.update(); pick();
+  renderer.render(scene, camera); labelRenderer.render(scene, camera);
+  if (++frames === 2) { $('#loading').remove(); window.__ready = true; }
+});
+const start = +(new URLSearchParams(location.search).get('stop') || 0);
+go(Number.isFinite(start) ? start : 0, true);
+window.__tour = { go, count: STOPS.length, ui, fire, selectStyle, chooseStyle, setDark, setMissing, ACTIONS };
+</script>
+</body>
+</html>

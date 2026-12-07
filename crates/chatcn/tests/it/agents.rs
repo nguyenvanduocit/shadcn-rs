@@ -2,7 +2,7 @@
 
 #![expect(clippy::expect_used, reason = "a rig that did not mount fails the test")]
 
-mod support;
+use crate::support;
 
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;

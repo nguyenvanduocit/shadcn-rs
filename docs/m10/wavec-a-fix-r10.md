@@ -1,0 +1,19 @@
+# Scroll — fix round 10. Reviews r10: Codex FAIL 4 PoCs run (/tmp/m10/wavec-a-codex-r10.md; full code via paseo get_agent_activity a1cfbf3f-9243-4864-955c-30f44d5a78f6 if you can, else from the summaries below), Opus FAIL 1 PoC run + P1–P3. Both reviewers keep the one-producer design.
+Rules: /tmp/m10/rules.md, AGENTS.md. Edit/Write only. Cite evidence. FIRST STEP: each PoC becomes a regression test shown failing.
+
+## Decisions
+1. The switch follows "the compositor can scroll", not "the thread is alive" (Codex 1 + Opus I1, both; 21–23 of 100 wheels lost after a panic). Input stays diverted to the UI until the recovered compositor has applied its full commit (restore where awaiting_full clears). While diverted, wheels reach the UI as Input::Wheel keeping point, precise and phase (Opus nit). Tests: Codex wheel_after_recovery_before_full_commit; Opus poc_wheels_after_a_render_panic_are_kept (100 wheels of 3 px around panic_render() → 300 px) through the real run → recover → restore path (Opus nit: the existing fallback test bypasses it).
+2. Commit replays each sent pull on the running clamped position in hand-off order, exactly as the UI applied them (Codex 2: shrink to 10 with +30, −20 → UI 0, compositor 10). Stays linear. Test: Codex shrink_with_two_outstanding_pulls.
+3. The log records every nondeterministic input at the point it is consumed (rr / ReVirt: record what the execution observed, at a reproducible point) — Codex 3 + Opus P1/P2:
+   a. the frame each UI-bound input was routed against (its `seen` frame id) — replay presents frames as recorded so a click before the first scrolled present hits the same row (Codex click_before_first_scrolled_present: live row 0, replay row 2);
+   b. each grant's present_at — replay resamples held drags at it (Codex grant_time_changes_the_delivered_drag: 60 vs 100);
+   c. input taken on the fallback path (diverted drain at thread.rs:574-596 and direct sends window.rs:692-750) — one recorder owned with the Forwarding switch so both paths log (Opus P1);
+   d. AccessKit actions (ToRender::Act) (Opus out-of-scope; cheap, same rule).
+   Tests: the Codex/Opus scenarios, plus a recorder-through-recovery test.
+4. Latency on a real surface (Codex plausible + Opus P3): measure on the macOS live display (gui-display live test or a stress run on a real window) the forwarding hop p99 while drawing, including during a resize drag (surface reconfigure) and around acquire. If any path makes UI input wait on GPU work beyond the ADR-0033 budget (<1 ms p99 added), move that GPU call off the forwarding path (service the queue around it) — do not just document it. Record numbers in ADR-0033.
+5. ADR-0033 citations narrowed (Codex nit + Opus nit): cc has a direct-to-widget branch (widget_input_handler_manager.cc:795); main_thread_event_queue.cc:154 lets a move coalesce past another class; say our rule is stricter. Divert's wheel details stated.
+
+Files others edit now: clip fix r10 (clip.rs, interact.rs, paint.rs texts/cursor, compositor/mod.rs hover/Presented, app.rs route_in guard), F1 fix r10 (engine.rs, reactive/*, tests/fork_doom.rs, process_state.rs). Re-read shared files (compositor/mod.rs, app.rs, window.rs, paint.rs); targeted edits.
+Also: process_state CLOSURES has a stale `outbox.rs | Observer.0` entry (yours) — remove it; delete crates/gui/tests/poc_codexscroll.rs or poc_opusscroll.rs if either is still present (reviewers' leftovers; check first, they should be gone).
+Checks: fail-without for each; fmt; clippy -p gui -p gui-display --all-targets -D warnings; gui lib filters plain + GUI_COLD_CHECK=1; layers/interaction/presented_routing/shown_frames; gui-display; primitives scroll_area; shadcn message_scroller; stress threads release.
+Report: per item change + test + fails-without + numbers, files, command results, anything left.

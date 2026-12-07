@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { background: #09090b; overflow: hidden; }
+  body { width: 1080px; height: 1350px; overflow: hidden; color: #fafafa;
+    font-family: "Inter", "SF Pro Display", -apple-system, "Helvetica Neue", sans-serif; }
+  .mono, code { font-family: "JetBrains Mono", "SF Mono", Menlo, monospace; }
+  .slide { display: none; width: 1080px; height: 1350px; padding: 72px 72px 56px; flex-direction: column; gap: 34px;
+    background: radial-gradient(1100px 700px at 90% -10%, var(--g1, #3b1d6e) 0%, transparent 60%) no-repeat,
+                radial-gradient(900px 600px at -10% 110%, var(--g2, #0f3b4a) 0%, transparent 60%) no-repeat, #09090b; }
+  .slide.on { display: flex; }
+  .top { display: flex; justify-content: space-between; align-items: center; color: #a1a1aa; font-size: 20px; }
+  .brand { font-weight: 800; color: #fff; font-size: 24px; letter-spacing: -0.5px; }
+  .brand span, .grad { background: linear-gradient(90deg, #f97316, #f43f5e); -webkit-background-clip: text; color: transparent; }
+  .num { font-family: "SF Mono", Menlo, monospace; border: 1px solid #27272a; border-radius: 999px; padding: 6px 14px; }
+  .kicker { font-size: 20px; letter-spacing: 3px; text-transform: uppercase; color: var(--accent, #f97316); font-weight: 700; }
+  h1 { font-size: 76px; font-weight: 800; letter-spacing: -2.5px; line-height: 1.02; }
+  h2 { font-size: 72px; font-weight: 800; letter-spacing: -2px; line-height: 1.05; margin-top: 10px; }
+  .lead { font-size: 29px; color: #d4d4d8; line-height: 1.4; }
+  .lead b { color: #fff; }
+  .card { border: 1px solid #27272a; border-radius: 26px; background: #111113d9; padding: 30px; }
+  .label { font-size: 16px; letter-spacing: 2px; text-transform: uppercase; color: #a1a1aa; font-weight: 600; margin-bottom: 16px; }
+  .fill { flex: 1; display: flex; flex-direction: column; gap: 22px; justify-content: center; }
+  .foot { display: flex; justify-content: space-between; color: #71717a; font-size: 19px; }
+  .pill { display: inline-block; font-size: 18px; padding: 6px 14px; border-radius: 10px; background: #ffffff12; border: 1px solid #ffffff22; }
+  .bad { color: #f87171; } .good { color: #4ade80; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+  .two .card h3 { font-size: 24px; margin-bottom: 18px; }
+
+  /* tree */
+  .tree { display: flex; flex-direction: column; align-items: center; gap: 22px; }
+  .lvl { display: flex; gap: 18px; justify-content: center; }
+  .n { width: 62px; height: 62px; border-radius: 12px; background: #27272a; border: 1px solid #3f3f46; }
+  .n.hot { background: #ef4444; border-color: #fca5a5; box-shadow: 0 0 22px #ef4444aa; }
+  .n.one { background: #22c55e; border-color: #86efac; box-shadow: 0 0 26px #22c55eaa; }
+  .n.small { width: 46px; height: 46px; border-radius: 9px; }
+  .cap { font-size: 21px; color: #a1a1aa; text-align: center; margin-top: 18px; line-height: 1.4; }
+
+  /* stack */
+  .stack { display: flex; flex-direction: column; gap: 12px; }
+  .layer { border-radius: 20px; padding: 22px 26px; border: 1px solid; }
+  .layer .name { font-size: 32px; font-weight: 800; display: flex; justify-content: space-between; align-items: baseline; }
+  .layer .name small { font-size: 19px; font-weight: 500; opacity: .75; }
+  .layer .desc { font-size: 21px; color: #d4d4d8; margin-top: 6px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .chip { font-size: 17px; padding: 5px 11px; border-radius: 9px; background: #ffffff12; border: 1px solid #ffffff1f; }
+  .arrow { text-align: center; color: #52525b; font-size: 18px; line-height: 1; }
+  .app { border-color: #3f3f46; background: #18181b; }
+  .sh { border-color: #f9731666; background: linear-gradient(135deg, #f9731626, #f43f5e14); }
+  .pr { border-color: #a855f766; background: linear-gradient(135deg, #a855f726, #6366f114); }
+  .gui { border-color: #22d3ee66; background: linear-gradient(135deg, #22d3ee22, #3b82f614); }
+  .disp { border-color: #ef444477; background: #ef444418; }
+
+  /* layout */
+  .row { display: flex; gap: 10px; align-items: stretch; height: 92px; }
+  .slot { border-radius: 14px; display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 600;
+    border: 1px dashed #ffffff44; }
+  .s-fixed { width: 120px; background: #3b82f633; } .s-hug { padding: 0 22px; background: #a855f733; }
+  .s-fill { flex: 1; background: #22c55e2b; } .s-spacer { width: 70px; background: repeating-linear-gradient(45deg, #ffffff0a 0 8px, transparent 8px 16px); }
+  .s-fit { padding: 0 34px; background: #f9731633; }
+  .metric { display: flex; gap: 22px; }
+  .metric .card { flex: 1; text-align: center; padding: 26px 16px; }
+  .metric .v { font-size: 76px; font-weight: 800; letter-spacing: -2px; }
+  .metric .k { font-size: 22px; color: #a1a1aa; margin-top: 4px; }
+
+  /* list */
+  .list { position: relative; display: flex; flex-direction: column; gap: 8px; }
+  .r { height: 54px; border-radius: 10px; border: 1px dashed #3f3f46; display: flex; align-items: center; padding: 0 18px; font-size: 21px; color: #52525b; }
+  .r.on { border: 1px solid #22d3ee88; background: #22d3ee1c; color: #e4e4e7; }
+  .vp { position: absolute; left: -14px; right: -14px; border: 3px solid #22d3ee; border-radius: 16px; box-shadow: 0 0 30px #22d3ee55; }
+  .vp span { position: absolute; right: 14px; top: -16px; background: #22d3ee; color: #082f49; font-size: 16px; font-weight: 800; padding: 2px 10px; border-radius: 8px; }
+
+  /* timeline */
+  .tl { display: flex; align-items: flex-end; gap: 7px; height: 320px; border-bottom: 2px solid #3f3f46; padding: 0 4px; }
+  .b { flex: 1; border-radius: 4px 4px 0 0; }
+  .b.x { background: #ef4444; } .b.y { background: #22c55e; } .b.z { height: 3px; background: #3f3f46; }
+
+  /* flow */
+  .flow { display: flex; align-items: center; gap: 16px; }
+  .flow .box { flex: 1; border-radius: 22px; padding: 40px 22px; text-align: center; border: 1px solid #3f3f46; background: #18181b; }
+  .flow .box .t { font-size: 34px; font-weight: 800; } .flow .box .d { font-size: 22px; color: #a1a1aa; margin-top: 8px; line-height: 1.35; }
+  .flow .to { font-size: 40px; color: #52525b; }
+  .term { background: #0c0c0e; border: 1px solid #27272a; border-radius: 20px; padding: 34px 36px; font-size: 25px; line-height: 1.8; color: #d4d4d8; font-family: "SF Mono", Menlo, monospace; }
+  .term .c { color: #71717a; } .term .k { color: #f472b6; } .term .s { color: #86efac; }
+
+  /* checks */
+  .checks { display: flex; flex-direction: column; gap: 16px; }
+  .ck { display: flex; gap: 22px; align-items: flex-start; font-size: 30px; line-height: 1.35; padding: 30px 32px; border-radius: 20px; background: #111113d9; border: 1px solid #27272a; }
+  .ck .i { font-size: 36px; line-height: 1.1; } .ck small { display: block; font-size: 22px; color: #a1a1aa; margin-top: 4px; }
+
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .stat { border: 1px solid #27272a; border-radius: 24px; padding: 30px; background: #111113d9; }
+  .stat .v { font-size: 78px; font-weight: 800; letter-spacing: -3px; background: linear-gradient(180deg, #fff, #a1a1aa); -webkit-background-clip: text; color: transparent; }
+  .stat .k { font-size: 22px; color: #a1a1aa; }
+</style>
+</head>
+<body>
+
+<!-- 1 COVER -->
+<section class="slide" id="s1">
+  <div class="top"><span class="tag pill">🦀 v0.2 · Rust · GPU-native</span><span class="num">1 / 11</span></div>
+  <div class="fill">
+    <h1 style="font-size:128px;letter-spacing:-5px">shadcn<span class="grad">-rs</span></h1>
+    <p class="lead" style="font-size:36px">Mình viết lại <b>shadcn/ui</b> bằng Rust —<br>và tự làm <b>toàn bộ stack</b> từ tín hiệu
+      đầu vào tới pixel trên GPU.</p>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:10px">
+      <span class="pill">không Electron</span><span class="pill">không WebView</span><span class="pill">không DOM</span><span class="pill">không CSS</span>
+    </div>
+  </div>
+  <div class="card" style="display:flex;justify-content:space-around;text-align:center">
+    <div><div style="font-size:52px;font-weight:800">~396K</div><div style="color:#a1a1aa;font-size:19px">dòng Rust</div></div>
+    <div><div style="font-size:52px;font-weight:800">3.169</div><div style="color:#a1a1aa;font-size:19px">test</div></div>
+    <div><div style="font-size:52px;font-weight:800">70+</div><div style="color:#a1a1aa;font-size:19px">component</div></div>
+    <div><div style="font-size:52px;font-weight:800">99/100</div><div style="color:#a1a1aa;font-size:19px">điểm hình ảnh</div></div>
+  </div>
+  <div class="foot"><span>Vuốt để xem kiến trúc và vì sao nó khác →</span><span class="mono">#rust #gui</span></div>
+</section>
+
+<!-- 2 ARCHITECTURE -->
+<section class="slide" id="s2" style="--accent:#22d3ee">
+  <div class="top"><span class="brand">shadcn<span>-rs</span></span><span class="num">2 / 11</span></div>
+  <div><div class="kicker">Kiến trúc</div><h2>Ba tầng,<br>phụ thuộc một chiều</h2></div>
+  <div class="stack" style="flex:1;justify-content:center">
+    <div class="layer app"><div class="name">App của bạn</div></div>
+    <div class="arrow">▼</div>
+    <div class="layer sh"><div class="name">shadcn <small>component có style</small></div>
+      <div class="desc">70+ component: form, menu, dialog, table, chart, sidebar…</div>
+      <div class="chips"><span class="chip">style vega</span><span class="chip">Design / Theme typed</span><span class="chip">dark mode</span></div></div>
+    <div class="arrow">▼</div>
+    <div class="layer pr"><div class="name">primitives <small>hành vi, không style</small></div>
+      <div class="desc">Bàn phím, focus, layer, controlled / uncontrolled, a11y</div></div>
+    <div class="arrow">▼</div>
+    <div class="layer gui"><div class="name">gui <small>engine</small></div>
+      <div class="chips"><span class="chip">reactive signals</span><span class="chip">typed layout</span><span class="chip">list window</span>
+        <span class="chip">text · parley</span><span class="chip">a11y · accesskit</span><span class="chip">compositor</span>
+        <span class="chip">GPU · wgpu</span><span class="chip">record / replay</span></div></div>
+    <div class="arrow">▼</div>
+    <div class="layer disp"><div class="name">gui-display <small>crate duy nhất có unsafe</small></div>
+      <div class="desc">Ranh giới với hệ điều hành — mọi crate khác <code>forbid(unsafe_code)</code></div></div>
+  </div>
+</section>
+
+<!-- 3 RUN ONCE -->
+<section class="slide" id="s3" style="--accent:#facc15">
+  <div class="top"><span class="brand">shadcn<span>-rs</span></span><span class="num">3 / 11</span></div>
+  <div><div class="kicker">⚡ Component chạy 1 lần</div><h2>Đổi 1 giá trị,<br>chỉ 1 node làm việc</h2></div>
+  <div class="two" style="flex:1">
+    <div class="card"><h3 class="bad">Re-render kiểu cũ</h3>
+      <div class="tree"><div class="lvl"><div class="n hot"></div></div>
+        <div class="lvl"><div class="n hot"></div><div class="n hot"></div></div>
+        <div class="lvl"><div class="n hot small"></div><div class="n hot small"></div><div class="n hot small"></div><div class="n hot small"></div></div>
+        <div class="lvl"><div class="n hot small"></div><div class="n hot small"></div><div class="n hot small"></div><div class="n hot small"></div></div></div>
+      <p class="cap">State đổi → chạy lại cả component,<br>dựng cây mới rồi diff</p></div>
+    <div class="card"><h3 class="good">shadcn-rs</h3>
+      <div class="tree"><div class="lvl"><div class="n"></div></div>
+        <div class="lvl"><div class="n"></div><div class="n"></div></div>
+        <div class="lvl"><div class="n small"></div><div class="n small one"></div><div class="n small"></div><div class="n small"></div></div>
+        <div class="lvl"><div class="n small"></div><div class="n small"></div><div class="n small"></div><div class="n small"></div></div></div>
+      <p class="cap">Signal đổi → chỉ <b style="color:#fff">1 phase của 1 node</b><br>(build, layout, paint hoặc composite)</p></div>
+  </div>
+  <p class="lead">Component chạy setup <b>đúng một lần</b>. Giá trị gắn thẳng vào node qua binding — không virtual DOM, không diff.</p>
+</section>
+
+<!-- 4 LAYOUT -->
+<section class="slide" id="s4" style="--accent:#a855f7">
+  <div class="top"><span class="brand">shadcn<span>-rs</span></span><span class="num">4 / 11</span></div>
+  <div><div class="kicker">📐 Layout có kiểu</div><h2>Layout xong<br>trong một lượt</h2></div>
+  <div class="fill">
+    <div class="card"><div class="label"><code>row</code> với các slot của <code>Lay</code></div>
+      <div class="row"><div class="slot s-fixed">fixed</div><div class="slot s-hug">hug</div><div class="slot s-fill">fill</div><div class="slot s-spacer"></div><div class="slot s-fit">fit</div></div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:20px"><span class="pill">fixed</span><span class="pill">hug</span><span class="pill">fit</span><span class="pill">fill</span><span class="pill">spacer</span><span class="pill">overlay</span></div>
+    </div>
+    <div class="metric">
+      <div class="card"><div class="v">1</div><div class="k">lượt layout</div></div>
+      <div class="card"><div class="v">≤ 2</div><div class="k">lần đo mỗi node</div></div>
+      <div class="card"><div class="v">1</div><div class="k">lần layout mỗi node</div></div>
+    </div>
+  </div>
+  <p class="lead"><code>row</code>, <code>column</code>, <code>stack</code> nhận con qua slot có kiểu — sai là <b>lỗi biên dịch</b>, không phải lỗi giao diện. CSS chỉ dùng ở chỗ thật sự cần.</p>
+</section>
+
+<!-- 5 LIST -->
+<section class="slide" id="s5" style="--accent:#22d3ee">
+  <div class="top"><span class="brand">shadcn<span>-rs</span></span><span class="num">5 / 11</span></div>
+  <div><div class="kicker">📜 Danh sách dài</div><h2>Chỉ dựng những dòng<br>đang nhìn thấy</h2></div>
+  <div class="card fill" style="flex:1">
+    <div class="list">
+      <div class="r">dòng 1.204</div><div class="r">dòng 1.205</div>
+      <div class="r on">dòng 1.206</div><div class="r on">dòng 1.207</div><div class="r on">dòng 1.208</div><div class="r on">dòng 1.209</div><div class="r on">dòng 1.210</div><div class="r on">dòng 1.211</div>
+      <div class="r">dòng 1.212</div><div class="r">dòng 1.213</div><div class="r">…</div>
+      <div class="vp" style="top:116px;height:380px"><span>màn hình</span></div>
+    </div>
+  </div>
+  <p class="lead">Danh sách chỉ mount các dòng trong khung nhìn. Cuộn không remount, <b>không có việc tốn kém theo từng dòng</b> — và một máy đo trong repo chặn mọi thay đổi làm con số đó tăng lên.</p>
+</section>
+
+<!-- 6 IDLE -->
+<section class="slide" id="s6" style="--accent:#4ade80">
+  <div class="top"><span class="brand">shadcn<span>-rs</span></span><span class="num">6 / 11</span></div>
+  <div><div class="kicker">🔋 Tiết kiệm năng lượng</div><h2>Màn hình đứng yên<br>= 0 việc</h2></div>
+  <div class="fill">
+    <div class="card"><div class="label">Công việc mỗi frame</div>
+      <div class="tl">
+        <div class="b z"></div><div class="b z"></div><div class="b z"></div><div class="b y" style="height:220px"></div><div class="b y" style="height:80px"></div><div class="b z"></div><div class="b z"></div><div class="b z"></div><div class="b z"></div><div class="b z"></div><div class="b y" style="height:160px"></div><div class="b z"></div><div class="b z"></div><div class="b z"></div><div class="b z"></div><div class="b z"></div><div class="b z"></div><div class="b y" style="height:290px"></div><div class="b y" style="height:60px"></div><div class="b z"></div><div class="b z"></div><div class="b z"></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;margin-top:14px;color:#a1a1aa;font-size:18px"><span>gõ phím</span><span>hover</span><span>click</span></div>
+    </div>
+    <div class="metric"><div class="card"><div class="v good">0</div><div class="k">binding chạy khi đứng yên</div></div>
+      <div class="card"><div class="v good">0</div><div class="k">lần vẽ lại khi không có gì đổi</div></div></div>
+  </div>
+  <p class="lead">Chỉ làm việc khi có thứ thật sự thay đổi. Pin, CPU và GPU được nghỉ.</p>
+</section>
+
+<!-- 7 REPLAY -->
+<section class="slide" id="s7" style="--accent:#60a5fa">
+  <div class="top"><span class="brand">shadcn<span>-rs</span></span><span class="num">7 / 11</span></div>
+  <div><div class="kicker">⏪ Replay tất định</div><h2>Ghi một phiên,<br>phát lại y hệt</h2></div>
+  <div class="fill">
+    <div class="flow">
+      <div class="box"><div class="t">🎥 Ghi</div><div class="d">người dùng gặp lỗi trên máy họ</div></div><div class="to">→</div>
+      <div class="box"><div class="t">📄 session.log</div><div class="d">input, thời gian, random — đã che chữ gõ</div></div><div class="to">→</div>
+      <div class="box"><div class="t">🔁 Phát lại</div><div class="d">đúng từng frame trên máy dev</div></div>
+    </div>
+    <div class="term"><span class="c"># ghi lại</span><br><span class="k">GUI_FIELD</span>=<span class="s">field-reports</span> ./app<br><span class="c"># phát lại y hệt</span><br><span class="k">GUI_REPLAY</span>=<span class="s">field-reports/session.log</span> ./app</div>
+  </div>
+  <p class="lead">Thời gian và số ngẫu nhiên chỉ đi qua <code>gui::clock</code> và <code>gui::random</code> — nên lần chạy lại <b>giống hệt</b> lần đầu. Bug không còn "chỉ xảy ra trên máy khách".</p>
+</section>
+
+<!-- 8 VERIFY -->
+<section class="slide" id="s8" style="--accent:#f472b6">
+  <div class="top"><span class="brand">shadcn<span>-rs</span></span><span class="num">8 / 11</span></div>
+  <div><div class="kicker">🧪 Tự kiểm chứng</div><h2>Mỗi bước đều được<br>đối chiếu lại từ đầu</h2></div>
+  <div class="fill">
+    <div class="flow">
+      <div class="box" style="border-color:#22c55e66"><div class="t">Live</div><div class="d">cập nhật từng phần, nhanh</div></div>
+      <div class="to">＝</div>
+      <div class="box" style="border-color:#f472b666"><div class="t">Cold</div><div class="d">dựng lại toàn bộ từ đầu, chậm nhưng chắc</div></div>
+    </div>
+    <div class="checks">
+      <div class="ck"><span class="i">🎲</span><div>Generator ngẫu nhiên có seed cho từng vùng engine<small>cấu trúc, layout, dispatch, presence, list, reactive</small></div></div>
+      <div class="ck"><span class="i">⚖️</span><div>Trọng tài độc lập với đường chạy thật<small>và được chứng minh bắt được lỗi bằng một bản cố tình làm hỏng</small></div></div>
+      <div class="ck"><span class="i">📊</span><div>Scoreboard chỉ cho đi lên<small>số test không bao giờ giảm, số đếm hiệu năng không bao giờ tăng</small></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 9 SAFETY -->
+<section class="slide" id="s9" style="--accent:#f87171">
+  <div class="top"><span class="brand">shadcn<span>-rs</span></span><span class="num">9 / 11</span></div>
+  <div><div class="kicker">🛡️ An toàn mặc định</div><h2>Code app lỗi,<br>engine vẫn đúng</h2></div>
+  <div class="checks fill">
+    <div class="ck"><span class="i">🔒</span><div><code>forbid(unsafe_code)</code> ở mọi crate<small>trừ đúng một crate làm ranh giới với hệ điều hành</small></div></div>
+    <div class="ck"><span class="i">🚫</span><div>Thư viện không panic, không âm thầm đổi giá trị<small>bị chặn bằng lint của cả workspace</small></div></div>
+    <div class="ck"><span class="i">💥</span><div>App panic giữa chừng, gọi ngược vào engine, bị huỷ khi đang chạy, trả lời muộn<small>mỗi kiểu lỗi đều có test — engine vẫn đúng</small></div></div>
+    <div class="ck"><span class="i">🧾</span><div>Không phụ thuộc thư viện dùng trạng thái toàn cục unsafe<small>bị chặn trong <code>deny.toml</code></small></div></div>
+  </div>
+</section>
+
+<!-- 10 LOOKS -->
+<section class="slide" id="s10" style="--accent:#fb923c">
+  <div class="top"><span class="brand">shadcn<span>-rs</span></span><span class="num">10 / 11</span></div>
+  <div><div class="kicker">🎨 Đẹp như shadcn</div><h2>Pixel thật,<br>không phải CSS</h2></div>
+  <div class="fill">
+    <div class="metric">
+      <div class="card"><div class="v grad">389</div><div class="k">demo được chấm</div></div>
+      <div class="card"><div class="v grad">99/100</div><div class="k">điểm giống bản gốc</div></div>
+      <div class="card"><div class="v grad">vega</div><div class="k">style mặc định của shadcn</div></div>
+    </div>
+    <div class="card" style="font-size:24px;line-height:1.5;color:#d4d4d8">
+      Mỗi demo được chụp và so với <b style="color:#fff">shadcn-vue chạy trên Chrome</b>. Chỗ nào kém hơn là bug;
+      chỗ nào cố ý làm tốt hơn thì được ghi lại có lý do.</div>
+  </div>
+  <p class="lead">Lấy <b>giá trị</b> của shadcn — thiết kế, hành vi, accessibility — chứ không bê cơ chế CSS. Style là giá trị có kiểu mà component đọc trực tiếp.</p>
+</section>
+
+<!-- 11 NUMBERS -->
+<section class="slide" id="s11">
+  <div class="top"><span class="brand">shadcn<span>-rs</span></span><span class="num">11 / 11</span></div>
+  <div><div class="kicker">Con số</div><h2>Bản 0.2 đã ra</h2></div>
+  <div class="stats fill" style="flex:1;align-content:center">
+    <div class="stat"><div class="v">~396K</div><div class="k">dòng Rust</div></div>
+    <div class="stat"><div class="v">3.169</div><div class="k">test</div></div>
+    <div class="stat"><div class="v">70+</div><div class="k">component</div></div>
+    <div class="stat"><div class="v">43</div><div class="k">ADR kiến trúc</div></div>
+  </div>
+  <p class="lead">Bước tiếp theo: xây app thật trên nó. Dữ liệu từ app thật sẽ quyết định cải tiến tiếp theo.</p>
+  <div class="foot"><span>shadcn → primitives → gui</span><span class="mono">built in Rust 🦀</span></div>
+</section>
+
+<script>
+  const n = (location.hash || '#1').slice(1);
+  document.getElementById('s' + n).classList.add('on');
+</script>
+</body>
+</html>
